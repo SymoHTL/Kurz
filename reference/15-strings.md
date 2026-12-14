@@ -1562,7 +1562,8 @@ print("{name:Q}")
 `TextBuilder` builds a text in place (§12, the owner, 2026-12-11, issue 766, answer 2). A builder is a
 value, as `Bytes` is (M3, M9): `mut tb = TextBuilder()`, a member that changes it takes it through a `mut`
 variable, parameter or field (M5), and `Append` gives nothing, as Rust's `push_str`, so that no call is
-chained on it (§12, answer 1). `ToString()` gives a string that shares the builder's block, and the
+chained on it (§12, answer 1); `AppendLine`, `AppendJoin`, `Insert`, `Remove`, `Replace` and `Clear` give nothing
+too, so that no call is chained on any of them *(assumed, §12: by answer 1)*. `ToString()` gives a string that shares the builder's block, and the
 builder's own write after it copies the block first, so that a build that ends in one `ToString()` copies
 nothing *(assumed, §12: by M3, said with the round's answers)*. Its block is a `Bytes` that holds UTF-8
 alone, as Rust's `String` holds a `Vec<u8>`, grown as a list grows (M9) *(assumed, §12)*. `tb.Bytes` reads that
@@ -1589,27 +1590,60 @@ line of the call, as a read of a negative count does (S3) (§12, the owner, 2026
 766, comment 7671177573, TB1b, "Plus a capacity line") *(assumed, §12: the words of the line, beside C#'s
 `capacity ('-1') must be a non-negative value.`, checked 2026-12-13 on .NET 10)*. A position counts bytes (X2): one outside the text, a
 negative position or length among them, raises `index-out-of-range`, and one inside a code point
-`not-char-boundary`, with X10's line, as `Substring` does, before the builder is copied or grows
-*(assumed, §12: by X2, said with the round's answers)*. A member's arguments are made in the order
+`not-char-boundary`, with X10's line, as `Substring` does, the bounds read first (X2), before the builder
+is copied or grows *(assumed, §12: by X2, said with the round's answers)*. A member's arguments are made in the order
 written, before the builder is read, so that `tb.Append(tb.ToString())` appends the text the builder held,
 as `xs.AddRange(xs)` appends the items the list held (X9) *(assumed, §12)*. A growth past T15's bound of
-a string, or one the system refuses, ends the process with `allocation-failed`, as a list's growth does
-(M9) *(assumed, §12)*; no case holds it, since a case cannot make memory run out (the row of
+a string, or a growth or the room of `TextBuilder(capacity)` that the system refuses, ends the process
+with `allocation-failed`, as a list's growth does (M9) *(assumed, §12)*; no case holds it, since a case cannot make memory run out (the row of
 `allocation-failed` in the table of errors).
 
-A builder has no index and no `Length`: `tb[i]` is `string-index`, as a string's index is (T15),
+The set of members is C#'s that mean something for a builder of UTF-8 (§12, the owner, 2026-12-13, issue
+39, comment 7674963409, "Add the useful C# members", against the eight members alone and against the same
+with `Length`). `tb.Append(value, repeatCount)` writes the `char` `repeatCount` times;
+`tb.AppendJoin(separator, values)` writes what `string.Join` gives of the same arguments, a `string` or a
+`char` separator and a list, with its errors (X6); `tb.Insert(index, value, count)` writes the `string`
+`count` times at the byte `index`; `tb.Replace(oldValue, newValue, startIndex, count)` and
+`tb.Replace(oldChar, newChar, startIndex, count)` write the new value in place of each occurrence of the
+old one that stands whole within the `count` bytes from `startIndex`, a part read as `Substring` reads it
+(X2), and leave one that crosses the end of the part as it stands, an empty old value changing nothing,
+as in X5; `TextBuilder(value)` makes a builder that holds the text, with the room of the text's block;
+`tb.Capacity` is an `int`, the count of bytes the builder's block has room for, 0
+with no block, and `tb.Capacity = n` gives the block room for exactly `n` bytes, a room under the count of
+its bytes raising `index-out-of-range`, as C#'s setter refuses one under its `Length`; and
+`tb.EnsureCapacity(capacity)` sets `Capacity` to `capacity` where it is less and gives `Capacity` after
+it. A negative `repeatCount`, `count` or `capacity` raises `index-out-of-range` before the builder is
+copied or grows, and the line under the error line names it with C#'s name of the parameter,
+`repeatCount -1 is negative`, and `capacity` for the setter, as a negative capacity of
+`TextBuilder(capacity)` does; `Insert(index, value, count)` reads its count before its position, as C#'s
+does *(assumed, §12: C#'s names and parameters, of `Replace` with a start and a count C#'s two forms
+alone, the occurrence that crosses the end of the part and the order of `Insert`'s reads as C#'s, checked
+2026-12-13 on .NET 10, an empty old value as in X5 where C#'s throws, a negative count read as a negative
+capacity is, `capacity` where C#'s setter names `value`, an exact room, the room of a text's block where
+C#'s takes at least 16, and `Capacity` set through a path from a `mut` variable or parameter, as a field
+of a data value is set (M4), and through a field of an instance `not supported`, as an assignment into a
+value held there is (K2), a limit of the build)*. `AppendFormat` stays out, the holes of
+an interpolation giving its formats (A4), and so do `CopyTo`, `MaxCapacity` and `Length` (§12, the same
+comment). Where UTF-8 differs from C#'s UTF-16, a position, a count and a capacity count bytes, a `char`
+writes the one to four bytes of its code point for each of its copies, and a part whose start or end
+falls inside a code point is `not-char-boundary` (X2).
+
+A builder has no index: `tb[i]` is `string-index`, as a string's index is (T15),
 `tb.Bytes[i]` reads a byte, `tb.Chars` walks its characters (T16), and the count of its bytes is
-`tb.Bytes.Count` (§12, answer 5). The build says `not supported` to `tb.Chars` as a list, as it says
+`tb.Bytes.Count` (§12, answer 5); it has no `Length` (§12, the owner, 2026-12-13, issue 39, comment
+7674963409, "Add the useful C# members", against the same members with `Length`). The build says `not supported` to `tb.Chars` as a list, as it says
 it to `s.Chars` (T15) *(assumed, §12: a limit of the build)*. `print(tb)` and a hole `{tb}` write the
 text the builder holds, as `ToString()` gives it, with no copy of it (A4) (§12, the owner, 2026-12-13,
 issue 766, comment 7671177573, TB2, "The text it holds"). `==` and `!=` between two builders compare the texts they hold, as
-two strings compare (T18), alone, in a field (D3) and as items (M9); a builder is no key of a `Map`:
+two strings compare (T18), alone, in a field (D3) and as items (M9), while `==` and `!=` between a
+builder and a string, and `<`, `<=`, `>` and `>=` between two builders, are `type-mismatch`, as an
+operator on two values it does not take is (T18) *(assumed, §12: by T18)*; a builder is no key of a `Map`:
 `Map<TextBuilder, V>` is `mutable-key`, as a class whose `equal by` names a `mut` field is (K12), and a
 key type that holds a builder is `not supported` (§12, the owner, 2026-12-13, issue 766, comment 7671177573,
 TB3, "== by text, key refused", and TB3b, "mutable-key"). `T.Kind` in a copy of a generic function made for a builder is `TypeKind.List`, the kind of
 its layout (M9, T33) (§12, the owner, 2026-12-13, issue 766, comment 7671177573, T33, "List"), and the list
-arm of a `match` on it reads the builder's own members, an index of the value there being `string-index`
-and its `Count` `unknown-name` (T33) *(assumed, §12: the build's reading of the cost the question named, a
+arm of a `match` on it reads the builder's own members, an index of the value there being `string-index`,
+its `Count` `unknown-name`, a `for` over it `type-mismatch` (C6) and `T.Fields` `kind-not-read` (T33) *(assumed, §12: the build's reading of the cost the question named, a
 builder has no index, which a list's arm may read)*.
 
 Case: [strings/text-builder.kz](../corpus/strings/text-builder.kz)
@@ -1748,7 +1782,8 @@ print(tb.Bytes.Count)
 ```
 
 A member that changes a builder held without `mut` is `mut-required` (M5); `tb.Append(a).Append(b)` is
-`unknown-name`, the error a member of a call that gives nothing has (V10), with no id of its own; a value
+`unknown-name`, as a call on what `AppendLine`, `AppendJoin`, `Insert`, `Remove`, `Replace` or `Clear` gives is,
+`tb.Clear().Append(a)` among them, the error a member of a call that gives nothing has (V10), with no id of its own; a value
 no hole takes is the error that hole gives, `no-text` or `not-visible` (A4, A5); and `TextBuilder` is a name
 every file sees, as `List` and `Bytes` are (W1), so that a file's own `TextBuilder` is `redeclared` (V9)
 *(assumed, §12: the defaults of the product pass of issue 766, comment 7664241306)*.
@@ -1757,6 +1792,13 @@ Case: [strings/text-builder-without-mut.kz](../corpus/strings/text-builder-witho
 ```kurz
 tb = TextBuilder()
 tb.Append("a")
+print(tb.ToString())
+```
+
+Case: [strings/text-builder-bytes-assign.kz](../corpus/strings/text-builder-bytes-assign.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Bytes[0] = byte(255)
 print(tb.ToString())
 ```
 
@@ -1832,26 +1874,197 @@ less = TextBuilder(n - 1)
 print(less.Bytes.Count)
 ```
 
+Case: [strings/text-builder-append-repeat.kz](../corpus/strings/text-builder-append-repeat.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("a")
+// a character written a number of times, as C#'s `Append(char, int)`
+tb.Append('-', 3)
+print(tb)
+print(tb.Bytes.Count)
+// `ä` is two bytes: each copy writes both
+tb.Append('ä', 2)
+print(tb)
+print(tb.Bytes.Count)
+// a count of 0 writes nothing
+tb.Append('x', 0)
+print(tb)
+```
+
+Case: [strings/text-builder-append-repeat-negative.kz](../corpus/strings/text-builder-append-repeat-negative.kz)
+```kurz
+n = 0
+mut tb = TextBuilder()
+tb.Append('a', n + 1)
+print(tb)
+// a negative count is read as a negative capacity is: the line under the error line names it, `repeatCount -1 is negative`
+tb.Append('b', n - 1)
+print(tb)
+```
+
+Case: [strings/text-builder-append-join.kz](../corpus/strings/text-builder-append-join.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append('<')
+// the texts of the items with the separator between two of them, as `string.Join` writes them
+tb.AppendJoin(", ", [1, 2, 3])
+tb.Append('>')
+print(tb)
+mut paths = TextBuilder()
+paths.AppendJoin('/', ["a", "b"])
+print(paths)
+// an empty list writes nothing
+mut none = TextBuilder()
+none.AppendJoin(", ", List<int>())
+print(none.Bytes.Count)
+```
+
+Case: [strings/text-builder-insert-repeat.kz](../corpus/strings/text-builder-insert-repeat.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("ab")
+// the text written a number of times at a byte, as C#'s `Insert(int, string, int)`
+tb.Insert(1, "<>", 3)
+print(tb)
+// a count of 0 writes nothing
+tb.Insert(0, "x", 0)
+print(tb)
+// `ä` is two bytes, so the end of the text is at byte 10
+tb.Append('ä')
+tb.Insert(10, "!", 2)
+print(tb)
+```
+
+Case: [strings/text-builder-insert-repeat-negative.kz](../corpus/strings/text-builder-insert-repeat-negative.kz)
+```kurz
+n = 0
+mut tb = TextBuilder()
+tb.Insert(0, "ab", n + 1)
+print(tb)
+// a negative count is read as a negative capacity is: the line under the error line names it, `count -1 is negative`
+tb.Insert(0, "c", n - 1)
+print(tb)
+```
+
+Case: [strings/text-builder-replace-range.kz](../corpus/strings/text-builder-replace-range.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("aXbXcXd")
+// within the 4 bytes from byte 0 alone, as C#'s `Replace` with a start and a count
+tb.Replace("X", "_", 0, 4)
+print(tb)
+// an occurrence that starts in the part and ends past it stays
+tb.Replace("cX", "!", 3, 2)
+print(tb)
+tb.Replace("cX", "!", 4, 2)
+print(tb)
+// a `char` by a `char`
+tb.Replace('_', '-', 0, 2)
+print(tb)
+// `ä` is two bytes: the part from byte 2 is `X` alone
+mut text = TextBuilder()
+text.Append("äXäX")
+text.Replace('X', 'y', 2, 1)
+print(text)
+```
+
+Case: [strings/text-builder-replace-range-inside-char.kz](../corpus/strings/text-builder-replace-range-inside-char.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("hä")
+print(tb)
+// the part starts at byte 2, inside `ä`: the position is read as `Substring` reads it
+tb.Replace("a", "b", 2, 1)
+print(tb)
+```
+
+Case: [strings/text-builder-of-text.kz](../corpus/strings/text-builder-of-text.kz)
+```kurz
+// a builder that starts with the text, as C#'s `StringBuilder(string)`
+mut tb = TextBuilder("hello")
+print(tb)
+s = tb.ToString()
+// it holds the text as a value: the builder's write leaves the text as it was
+mut more = TextBuilder(s)
+more.Append('!')
+print(more)
+print(s)
+print(TextBuilder("").Bytes.Count)
+```
+
+Case: [strings/text-builder-capacity.kz](../corpus/strings/text-builder-capacity.kz)
+```kurz
+data Note(TextBuilder Body)
+
+// no block, no room
+mut tb = TextBuilder()
+print(tb.Capacity)
+tb.Capacity = 16
+print(tb.Capacity)
+tb.Append("abc")
+// `EnsureCapacity` gives the room after it: 16 holds 10 bytes, and 50 grows it
+print(tb.EnsureCapacity(10))
+print(tb.EnsureCapacity(50))
+// the room set to the count of its bytes, the text kept
+tb.Capacity = 3
+print(tb.Capacity)
+print(tb)
+mut none = TextBuilder(8)
+none.Capacity = 0
+print(none.Capacity)
+// a builder in a field of a data value is set through the path, as the field is
+mut note = Note(TextBuilder())
+note.Body.Capacity = 4
+print(note.Body.Capacity)
+```
+
+Case: [strings/text-builder-capacity-under-count.kz](../corpus/strings/text-builder-capacity-under-count.kz)
+```kurz
+mut tb = TextBuilder()
+tb.Append("abc")
+tb.Capacity = 3
+print(tb.Capacity)
+// a room under the count of its bytes, as C#'s setter refuses one under its `Length`
+tb.Capacity = 2
+print(tb.Capacity)
+```
+
+Case: [strings/text-builder-ensure-capacity-negative.kz](../corpus/strings/text-builder-ensure-capacity-negative.kz)
+```kurz
+n = 0
+mut tb = TextBuilder()
+print(tb.EnsureCapacity(n + 4))
+// the line under the error line names the capacity: `capacity -1 is negative`
+print(tb.EnsureCapacity(n - 1))
+```
+
 ### X16 (decided, §12) An append grows a string in place
 
 `s = "{s}{piece}"`, an assignment to a variable, a `mut` parameter among them, of an interpolation whose
 first part is a hole of that variable and which has a part after it *(assumed, §12: the form of an
 append, which the answer names by no syntax)*, writes the parts after the first into the block the
-variable holds, after its bytes, where no other value holds that block, as Rust's `String::push_str`
-writes into its buffer (§12, the owner, 2026-12-11, "Grow in place" and then "Both", issue 764, comment
-7631531410, with `TextBuilder` (X15)); where the block has no room for them, it grows to the larger of
-twice its room and what the parts need, as a list's block grows (M9) *(assumed, §12: the default of Q1
+variable holds, after its bytes, where no other value holds that block and the variable still holds it
+once the parts are made, a part after the first that changes the variable through a `mut` parameter's
+instance having given the read a count of its own (M7), as Rust's `String::push_str` writes into its
+buffer (§12, the owner, 2026-12-11, "Grow in place", issue 763, comment 7630313591, and then "Both",
+issue 764, comment 7631531410, with `TextBuilder` (X15)); where the block has no room for them, it grows
+to the larger of twice its room and the count of the string's bytes after the append, as a list's block
+grows (M9) *(assumed, §12: the default of Q1
 of comment 7666880466)*. So a loop of such appends takes time in proportion to the text it builds,
 where a new string at each append copies the whole text each time. The cost is a test of the block's
 count at each such append, and memory: a string that grew keeps the room of its block while the block
 lives, up to about twice its text *(assumed, §12: the default of Q2 of comment 7666880466)*.
 
-What a program sees does not change (M3): the variable holds the text the interpolation makes, and every
+What a program reads of its strings does not change (M3), but for the address a `raw` block reads through
+`s.Pointer`, which an append that fits the room of the block keeps (R15, `strings/append-in-place.kz`):
+the variable holds the text the interpolation makes, and every
 part is made first, in the order written, so that `s = "{s}{s}"` doubles the text. Every other value that
 holds the block keeps its text: where a variable, a field, an item, a key of a map, a lambda's capture,
 `s.Bytes` or the string a builder's `ToString()` gave (X15) holds it too, the block is left as it is and
 the append makes a block of its own for the text alone, as every other interpolation makes one (L6); so
-does the first append to a literal or to the empty string, which hold no block (T15). The growth is the
+does the first append to a literal or to the empty string, which hold no block (T15); a block made so has
+the room of its text, no more, so that the first append to it grows it *(assumed, §12: the default of Q3 of
+comment 7666880466)*. The growth is the
 one of a list's block and of a `TextBuilder`'s, at least 8 bytes *(assumed, §12: the default of Q1 of
 comment 7666880466)*; a part after the first that holds the variable's bytes, `s = "{s}{s}"`, makes the
 text in a block of its own, since a growth could free the bytes it reads *(assumed, §12: a reading of the
@@ -1867,7 +2080,10 @@ largest `int`, so it raises no error at the limit that a growth to the exact siz
 
 An append to a field of an instance or to an item of a list, `box.Text = "{box.Text}x"`, makes a block of
 its own at every append, as built, where no other value holds the field's block too: a limit of the build
-(§12, the owner, 2026-12-13, comment 7671177721, Q6 of comment 7666880466, "Local + mut param").
+(§12, the owner, 2026-12-13, comment 7671177721, Q6 of comment 7666880466, "Local + mut param"). An append
+to a `mut` parameter writes in place whatever its caller passed, a `mut` field of the instance named alone
+in its method and a path of `data` fields among them (M7), since the callee reads the parameter alone
+*(assumed, §12: the reading of Q6's "a `mut` parameter")*.
 
 Case: [strings/append.kz](../corpus/strings/append.kz)
 ```kurz
@@ -1884,7 +2100,7 @@ t = "{t}b"
 print(t)
 t = "{t}c"
 print(t)
-// every part is made before the block grows: the text doubles
+// the second part holds the bytes of `t`: every part is made first, the text is made in a block of its own, and it doubles
 t = "{t}{t}"
 print(t)
 // and a part that reads the variable in a call reads its text before the append

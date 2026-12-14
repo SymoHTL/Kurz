@@ -20,8 +20,9 @@ abbreviation written out: `NotFound`, `PermissionDenied`, `AlreadyExists`, `NotA
 `NetworkUnreachable`, `HostUnreachable`, `ConnectionRefused`, `ConnectionReset`,
 `ConnectionAborted` and `NotConnected`; beside them `WriteZero` and `InvalidData`, which no number gives,
 and `Other` for a number none of them has, which Rust gives `Uncategorized`. In a build for Windows a
-failure's kind is the one Rust 1.82's `ErrorKind` gives the error code of Windows, `Code` is that code, and
-the text is the same, `other (os error 6): probe.txt` (§12, the owner, 2026-12-12, issue 775, comment
+failure's kind is the one Rust 1.82's `ErrorKind` gives the error code of Windows, `Other` for a code to
+which it gives `Uncategorized`, and `Other` with the number 0 where the system names no code, `Code` is
+that code, and the text is the same, `other (os error 6): probe.txt` (§12, the owner, 2026-12-12, issue 775, comment
 7649853468, Q5, "Same kinds, Windows code", against the numbers of Linux on Windows). A path that holds a NUL byte is `InvalidInput` and a write
 of which the system takes no byte `WriteZero`, each with the number 0, which every error that is not the system's has, but for a socket's own read, write
 or `Accept` whose bound (S9) the poller's timer ends, which gives 11 outside the HTTP client's call (§12, the owner, 2026-11-13, #519, comment 6851105334, "Keep 11
@@ -83,13 +84,17 @@ relative to the working directory of the process where it does not start with `/
 close-on-exec. A read of a file opened by `File.Create`, or a write of one opened by `File.Open`, is
 the error the system gives, `Other` with the number 9. *(assumed, §12: the path a `string`, the
 working directory, close-on-exec and the error of the wrong direction)* In a build for Windows a path
-takes `/` and `\` alike as a separator, is relative where it starts with neither a drive nor a
-separator, and reaches the system as Rust 1.82 gives it: made absolute and given the prefix `\\?\`
-of a verbatim path unless it is absolute and shorter than 248 units, so that a path past the 260
+takes `/` and `\` alike as a separator and reaches the system as Rust 1.82's `maybe_verbatim` gives
+it: as it is where it is a drive alone, starts with a drive and a separator or with two separators,
+and is shorter than 248 units with its NUL, or is empty or verbatim already; else made absolute by
+`GetFullPathNameW`, against the current directory of its drive where it starts with a drive and no
+separator and against the root of the current directory's drive where it starts with one separator,
+and given the prefix `\\?\` of a verbatim path, so that a path past the 260
 units of `MAX_PATH` is taken whole; a file takes the security its directory gives it, a handle is
 one no child takes, each file is opened so that a read, a write and a delete beside it are let
 through, as Rust opens it, and the error of the wrong direction is the one Windows gives. *(assumed,
-§12: the form of a path on Windows, its prefix and the sharing, as Rust 1.82)*
+§12: the form of a path on Windows, its prefix, the sharing, the security of a file, the handle no
+child takes and the error of the wrong direction, as Rust 1.82)*
 
 Case: [system/write-read.kz](../corpus/system/write-read.kz)
 ```kurz
@@ -417,6 +422,38 @@ Show() else {
 }
 ```
 
+Case: [system/read-buffer-failed-windows.kz](../corpus/system/read-buffer-failed-windows.kz)
+```kurz
+// `read-buffer-failed.kz` on Windows: each read whose time runs out is `TimedOut` with `WSAETIMEDOUT`, 10060 (section 12, issue 775, comment 7659105967, Q2 at its default)
+void | IoError Show() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(50ms)
+    mut got = Bytes()
+
+    // a read that would fill the buffer, and one that goes straight to the list, each run out of time with nothing sent: each stores
+    // nothing and lets the read after it in
+    match server.Read(mut got, 1) {
+        int n => print(n)
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+
+    match server.Read(mut got, 10000) {
+        int n => print(n)
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+
+    client.Write("x".Bytes)
+    n = server.Read(mut got, 1)
+    print("{n} {got[0]}")
+}
+
+Show() else {
+    IoError e => print(e)
+}
+```
+
 Case: [system/read-buffer-failed.kz](../corpus/system/read-buffer-failed.kz)
 ```kurz
 void | IoError Show() {
@@ -661,6 +698,31 @@ void | IoError Show() {
     end = Reads()
     print("{given} {start > 0 && end - start >= 1000}")
     f.Close()
+}
+
+Show() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/fill-timeout-windows.kz](../corpus/system/fill-timeout-windows.kz)
+```kurz
+// `fill-timeout.kz` on Windows: the fill whose time runs out is `TimedOut` with `WSAETIMEDOUT`, 10060 (section 12, issue 775, comment 7659105967, Q2 at its default)
+// a fill that waits on a stream with nothing sent runs out of time as a read does, stores nothing, and lets the fill after it in
+void | IoError Show() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(50ms)
+    mut got = Bytes()
+    match server.Fill(mut got) {
+        int n => print(n)
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+
+    client.Write("x".Bytes)
+    n = server.Fill(mut got)
+    print("{n} {got[0]}")
 }
 
 Show() else {
@@ -978,6 +1040,44 @@ Run() else {
 }
 ```
 
+Case: [system/seek-stream-windows.kz](../corpus/system/seek-stream-windows.kz)
+```kurz
+// `seek-stream.kz` on Windows: the seek of a stream is `NotSeekable` with `ERROR_SEEK_ON_DEVICE`, 132, which the runtime of Windows gives (`Seek`)
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+// a stream cannot seek: the system's `ERROR_SEEK_ON_DEVICE` is `NotSeekable`, and the failed seek keeps the bytes the buffer holds for the read
+// after it
+void | IoError Run() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    client.Write("hello".Bytes)
+    client.ShutdownWrite()
+    mut seen = Bytes()
+    server.Fill(mut seen)
+    server.Seek(0) else {
+        IoError e => {
+            print(e.Kind)
+            print(e.Code)
+        }
+    }
+
+    mut read = Bytes()
+    server.Read(mut read, 100)
+    print(Text(read))
+}
+
+Run() else {
+    IoError e => print(e)
+}
+```
+
 Case: [system/seek-stream.kz](../corpus/system/seek-stream.kz)
 ```kurz
 string Text(Bytes bytes) {
@@ -1042,12 +1142,19 @@ Case: [system/write-read.kz](../corpus/system/write-read.kz)
 
 A `File` is a handle: a copy is a second holder of the one file, as a list's copy holds its block
 (section 3 of the record), and the file closes when the last value that holds it lets go of it,
-ignoring an error of that close. A file that no value lets go of, held by the code a crash ends or in
-a field of an actor that crashes or ends, closes so where the heap that holds it is freed or emptied,
-each heap holding the list of its handles, and a read or a write that the pool of threads for blocking
-calls still makes on it when its actor falls holds that close to the end of the call (§12, the owner,
-2026-12-13, issue 799, comment 7671177412, "List per heap"; the cost is two links in each handle, 80
-bytes where it was 64). `f.Close()` closes it before that and returns `void | IoError`; a
+ignoring an error of that close. A file, or a listener or a stream (S9), that no value lets go of, held
+by the code a crash ends or in a field of an actor that crashes or ends, closes so where the heap that
+holds it is freed or emptied, before the crash or the end reaches the code that waits on it (§12, the
+owner, 2026-12-13, issue 39, comment 7678817479, "Close first, as Rust"), each heap holding the list
+of its handles and leaving as it is a handle whose descriptor a `Close` with no call in flight
+released, and a read or a write that the pool of threads for blocking calls still makes on it when its
+actor falls holds that close to the end of the call, in a build for Linux and in one for Windows, as a
+`Close` waits for a cut call (S10) *(assumed, §12: that the fall puts such a call among the cut
+calls)* (§12, the owner, 2026-12-13, issue 39, comment 7675992810, "Close waits, as Rust", and issue
+799, comment 7671177412, "List per heap"; the cost is two links in each handle, 80 bytes where it was
+64, a block of the allocator's class of 128 bytes, 64 bytes more for each handle, which the owner
+kept, issue 799, comment 7675244745, "Keep 80 → 128 class (Recommended)", and a table of 128 bytes in
+a heap that holds a handle and had none). `f.Close()` closes it before that and returns `void | IoError`; a
 `Close` through one holder ends the handle for every holder at once: it marks the handle closed, its
 mark, so that every later call through any holder, `Close` among them, returns the error the system
 gives a descriptor that is not open, `Other` with the number 9, in a build for Windows the code of a handle
@@ -1130,7 +1237,7 @@ Case: [system/crash-closes-file.kz](../corpus/system/crash-closes-file.kz)
 ```kurz
 // Issue 799's program: a `File` that the code of an `attempt` holds when it crashes, which no value lets go of, closes where the
 // heap of that code is freed, as a file whose last value lets go of it closes, so that the count of the descriptors of the process
-// in `/proc/self/fd` one second after each run is the count before it. The first two measured runs are the controls, a file whose
+// in `/proc/self/fd` right after each run is the count before it. The first two measured runs are the controls, a file whose
 // code ends with no crash and a crash with no file, and the warm-up runs each shape once first, so that what the runtime opens at
 // its first use stands on both sides of each count.
 void Fail(bool fail) {
@@ -1167,7 +1274,6 @@ int Run(bool open, bool fail) {
 void | IoError Measure(bool open, bool fail) {
     before = Directory.List("/proc/self/fd").Count
     v = Run(open, fail)
-    Environment.Sleep(1s)
     after = Directory.List("/proc/self/fd").Count
     print("file {open}, crash {fail}: {v}, {after - before} descriptor more")
 }
@@ -1190,7 +1296,7 @@ Case: [system/crash-closes-socket.kz](../corpus/system/crash-closes-socket.kz)
 ```kurz
 // The shape of `system/crash-closes-file.kz` with a listener and the two streams of one connection, three handles of one heap: the
 // crash of the code of an `attempt` that holds them closes each where the heap of that code is freed, as their last values close
-// them, so that the count of the descriptors of the process in `/proc/self/fd` one second after each run is the count before it
+// them, so that the count of the descriptors of the process in `/proc/self/fd` right after each run is the count before it
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -1229,7 +1335,6 @@ int Run(bool open, bool fail) {
 void | IoError Measure(bool open, bool fail) {
     before = Directory.List("/proc/self/fd").Count
     v = Run(open, fail)
-    Environment.Sleep(1s)
     after = Directory.List("/proc/self/fd").Count
     print("sockets {open}, crash {fail}: {v}, {after - before} descriptors more")
 }
@@ -1252,7 +1357,8 @@ Case: [system/field-file-crash-end.kz](../corpus/system/field-file-crash-end.kz)
 // A `File` in a field of an actor closes where the actor's heap goes, which no value lets go of: at a crash of `Keeper`, whose
 // heap the restart empties (U21), the first in the heap the actor was made in and the second in the heap its restart made, and at
 // the end of the `Keeper` that `Parent` spawned, which the crash of `Parent` ends with its other children (U13), so that the count
-// of the descriptors of the process in `/proc/self/fd` after each is the count before it. A file a `Close` closed stays closed at
+// of the descriptors of the process in `/proc/self/fd` after each is the count before it, taken right after the call the restart
+// answers, which on one thread comes after the heap is emptied and the idle child ended (U21, U13). A file a `Close` closed stays closed at
 // the crash: the descriptor the top-level code opens after that `Close`, which takes its number, still writes. A first round opens
 // what the runtime opens at its first use.
 actor Keeper {
@@ -1324,12 +1430,10 @@ void | IoError Main() {
     before = Count()
     print(k.Open("field-crash.txt"))
     Crash(k)
-    Environment.Sleep(1s)
     print("crash {Count() - before} descriptor more")
     again = Count()
     print(k.Open("field-crash.txt"))
     Crash(k)
-    Environment.Sleep(1s)
     print("crash again {Count() - again} descriptor more")
     print(k.Shut("field-shut.txt"))
     other = File.Create("field-other.txt")
@@ -1343,7 +1447,6 @@ void | IoError Main() {
     print(p.Make("field-end.txt"))
     send p.Boom()
     print(p.Ping())
-    Environment.Sleep(1s)
     print("end {Count() - middle} descriptor more")
     for name in ["warm", "crash", "shut", "other", "end"] {
         File.Delete("field-{name}.txt")
@@ -1359,8 +1462,12 @@ Case: [system/parallel-file-crash.kz](../corpus/system/parallel-file-crash.kz)
 ```kurz
 // Two files, each opened by a statement of a `parallel` block, whose heap the heap of the code around the block takes over at
 // the block's end with the files it holds (Z2), close where the crash of that code, the code of an `attempt`, frees its heap, as
-// their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` one second after the run
-// is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use.
+// their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` right after the run
+// is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use. Each
+// worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each count leaves
+// out every `epoll` that waits on something, whose fdinfo lists it in `tfd:` lines, whoever opened it, and counts one that
+// waits on nothing; the files of a run are counted. A count under the three standard streams, which an fdinfo that cannot be
+// read gives, prints a second line.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -1393,12 +1500,41 @@ int Run(bool fail) {
     return v
 }
 
+// whether the descriptor `name` counts: an fdinfo that can be read and lists no `tfd:` line; the listing's own number, closed by
+// then, is the lowest free one, which the read of its fdinfo opens, so that it counts in every count alike
+bool Counted(string name) {
+    info = File.ReadAll("/proc/self/fdinfo/{name}") else {
+        IoError => return false
+    }
+
+    text = string.FromUtf8(info) else {
+        InvalidUtf8 => ""
+    }
+
+    return !text.Contains("tfd:")
+}
+
+// the descriptors of the process but each `epoll` that waits on something
+int | IoError Count() {
+    mut count = 0
+    for name in Directory.List("/proc/self/fd") {
+        if Counted(name) {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
 void | IoError Main() {
     warm = Run(false) + Run(true)
-    before = Directory.List("/proc/self/fd").Count
+    before = Count()
+    if before < 3 {
+        print("counted {before} descriptors, fewer than the standard streams")
+    }
+
     v = Run(true)
-    Environment.Sleep(1s)
-    after = Directory.List("/proc/self/fd").Count
+    after = Count()
     print("{warm} {v}, {after - before} descriptor more")
     File.Delete("parallel-file-crash-a.txt")
     File.Delete("parallel-file-crash-b.txt")
@@ -1415,7 +1551,8 @@ Case: [system/park-file-fell.kz](../corpus/system/park-file-fell.kz)
 // `system/park-file-crash.kz`: the free of its heap closes the file its frame held (S5), and the close waits for the end of the
 // read, which the fall puts among the cut calls, so that the descriptor stays open, beside the top-level code's end of the FIFO,
 // while the read runs, and is closed once the top-level code's write ends it. `Reader`'s read first makes the pool, whose
-// descriptor stands on both sides of each count.
+// descriptor stands on both sides of each count. The count after the read's end is taken again every 10 milliseconds, for at
+// most 5 seconds, while it differs from the count before, since the pool's thread closes the descriptor at the read's end.
 string Text(Bytes bytes) {
     text = string.FromUtf8(bytes) else {
         InvalidUtf8 => "?"
@@ -1481,6 +1618,18 @@ int Count() {
     return names.Count
 }
 
+int Settled(int before) {
+    mut more = Count() - before
+    mut tries = 0
+    while more != 0 && tries < 500 {
+        Environment.Sleep(10ms)
+        more = Count() - before
+        tries = tries + 1
+    }
+
+    return more
+}
+
 void | IoError | ExitError Main() {
     k = File.Create("park-file-fell.txt")
     k.Write("k".Bytes)
@@ -1505,8 +1654,7 @@ void | IoError | ExitError Main() {
     print("read running: {Count() - before} descriptors more")
     w.Write("x".Bytes)
     w.Close()
-    Environment.Sleep(1s)
-    print("read ended: {Count() - before} descriptors more")
+    print("read ended: {Settled(before)} descriptors more")
     File.Delete("park-file-fell")
     File.Delete("park-file-fell.txt")
 }
@@ -1526,6 +1674,30 @@ void | IoError Show() {
 }
 
 Show() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/setter-after-close-windows.kz](../corpus/system/setter-after-close-windows.kz)
+```kurz
+// `setter-after-close.kz` on Windows: the error of a handle that is not open is `Other` with `ERROR_INVALID_HANDLE`, 6 (S5; section 12, issue 775, comment 7649853468, Q5)
+// a stream's setter and a listener's on a handle closed before get the system's error of a descriptor that is not open, as every
+// call after `Close` does
+void | IoError Closed() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    client.Close()
+    client.SetReadTimeout(1s) else {
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+
+    listener.Close()
+    listener.SetAcceptTimeout(1s) else {
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+}
+
+Closed() else {
     IoError e => print(e)
 }
 ```
@@ -1834,7 +2006,8 @@ Move() else {
 
 `Directory.Create(path)` creates the directory at `path` and every directory above it that is
 missing, with the permissions 0777 less the `umask`, on Windows the security the directory above gives
-it, `void | IoError`, and succeeds where the
+it *(assumed, §12: the security of a directory on Windows, as Rust 1.82's `DirBuilder::mkdir` gives
+it)*, `void | IoError`, and succeeds where the
 directory exists; `Directory.List(path)` is the names of the directory's entries, without `.` and
 `..`, in the order the system gives them, or an `IoError`: each name that is UTF-8 as a string, and
 each that is not as a case that carries its bytes, so that one such name hides no other entry (§12,
@@ -1937,7 +2110,9 @@ the last address tried, and the string a connection's error names)*
 
 On Windows a listener's socket sets no `SO_REUSEADDR`, as Rust's `TcpListener::bind` sets none there,
 where it lets another socket take a port in use; a listener on `[::]` takes IPv6 alone, Windows's own
-default of `IPV6_V6ONLY`, which the runtime leaves as Rust leaves it; and a socket's errors carry the
+default of `IPV6_V6ONLY`, which the runtime leaves as Rust leaves it (§12, the owner, 2026-12-13,
+issue 39, comment 7674428053, "IPv6 only, as Rust (Recommended)", against `IPV6_V6ONLY` set to 0 there
+and against the option set to 1 on Linux); and a socket's errors carry the
 code of Winsock, of the kind Rust 1.82 gives it (S1; §12, the owner, 2026-12-12, issue 775, comment
 7649853468, Q5, "Same kinds, Windows code"). A lookup that `getaddrinfo` fails there is the code that
 `WSAGetLastError` reads after the call, as Rust 1.82's `cvt_gai` reads it on Windows, `WSAHOST_NOT_FOUND`
@@ -1946,7 +2121,10 @@ code of Winsock, of the kind Rust 1.82 gives it (S1; §12, the owner, 2026-12-12
 after `ShutdownWrite` is `WSAESHUTDOWN` (10058), of the kind `Other`, where Linux gives `BrokenPipe`
 with 32 (§12, the owner, 2026-12-13, issue 775, comment 7671177079, S2 of comment 7662273836, "Other
 10058"); and a write on a socket hands `WSASend` at most 64 KiB in one call, so that the bound of a
-write holds as on Linux, where Winsock takes a whole write into its buffers at once (§12, the owner,
+write holds as on Linux, where Winsock copies a whole send into its buffers while the socket is within
+its `SO_SNDBUF` quota, and past it where one send is buffered, as Microsoft's note on sends over TCP
+with Winsock (KB 214397) says, a send of 32 MiB taken whole in run 49053299994 of `compiler-windows`
+(inferred from the case's 8 seconds and its missing `TimedOut`, not seen) (§12, the owner,
 2026-12-13, pull request 800, comment 7671177250, W1, "64 KiB pieces"; the cost is a call of the
 system for each 64 KiB).
 
@@ -2049,9 +2227,11 @@ the lookup running on (§6, §12, Q2 and Q3 of comment 7624109333).
 `TcpStream::shutdown(Shutdown::Write)` ends them: the peer's read then gives 0, the end of its stream
 (S3), and the stream still reads what the peer sends until it closes. It gives `void | IoError`, S5's
 error on a closed stream, and what the system answers as it is: a second call passes, and a call on a
-stream whose peer reset the connection is `NotConnected` with the number 107. A call through one
-holder ends the writes of every holder, so that a later write through any holder is `BrokenPipe` with
-the number 32, and the reads go on. A listener has no such member, and there is no `ShutdownRead` and
+stream whose peer reset the connection is `NotConnected` with the number 107 on Linux, and on Windows
+the code Winsock gives, of the kind Rust 1.82's table gives it (§12, Q5 of comment 7649853468). A call
+through one holder ends the writes of every holder, so that a later write through any holder is
+`BrokenPipe` with the number 32 on Linux, and `Other` with `WSAESHUTDOWN`, 10058, on Windows (§12: S2
+of comment 7662273836), and the reads go on. A listener has no such member, and there is no `ShutdownRead` and
 no `Shutdown(how)` (§12, the owner, 2026-11-02, a half-close on `TcpStream` for the staged close of
 the HTTP server, and the answers to the product pass of the call).
 
@@ -2095,6 +2275,27 @@ void | IoError Named() {
 }
 
 Named() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/connect-refused-windows.kz](../corpus/system/connect-refused-windows.kz)
+```kurz
+// `connect-refused.kz` on Windows: the refused connect is `ConnectionRefused` with `WSAECONNREFUSED`, 10061, the kind Rust 1.82's table gives it (section 12, issue 775, comment 7649853468, Q5)
+void | IoError Refused() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    port = listener.Port
+    listener.Close()
+    match TcpStream.Connect("127.0.0.1:{port}") {
+        TcpStream => print("connected")
+        IoError e => {
+            print(e.Kind)
+            print(e.Code)
+        }
+    }
+}
+
+Refused() else {
     IoError e => print(e)
 }
 ```
@@ -2194,6 +2395,43 @@ Wait() else {
 }
 ```
 
+Case: [system/write-timeout-windows.kz](../corpus/system/write-timeout-windows.kz)
+```kurz
+// `write-timeout.kz` on Windows: the write whose time runs out is `TimedOut` with `WSAETIMEDOUT`, 10060 (section 12, issue 775, comment 7659105967, Q2 at its default)
+// a peer that never reads: the writes fill what the system holds for it, and the one that waits longer than its time is `TimedOut`.
+// All of it takes less than 4 s, a margin no rule fixes, for the buffers the kernel sizes and the one wait of 50 ms, set under the 5 s
+// of the default, so that a setter that set nothing, whose last write would wait the default, prints `false`
+void | IoError Stall() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    client.SetWriteTimeout(50ms)
+    piece = "0123456789abcdef".Bytes
+    mut chunk = Bytes()
+    while chunk.Count < 65536 {
+        chunk.AddRange(piece)
+    }
+
+    start = timestamp.Now
+    mut writing = true
+    while writing {
+        client.Write(chunk) else {
+            IoError e => {
+                print("{e.Kind} {e.Code}")
+                writing = false
+            }
+        }
+    }
+
+    print(timestamp.Now - start < 4s)
+    server.Close()
+}
+
+Stall() else {
+    IoError e => print(e)
+}
+```
+
 Case: [system/write-timeout.kz](../corpus/system/write-timeout.kz)
 ```kurz
 // a peer that never reads: the writes fill what the system holds for it, and the one that waits longer than its time is `TimedOut`.
@@ -2265,6 +2503,38 @@ Full() else {
 }
 ```
 
+Case: [system/accept-timeout-windows.kz](../corpus/system/accept-timeout-windows.kz)
+```kurz
+// `accept-timeout.kz` on Windows: the `Accept` whose time runs out is `TimedOut` with `WSAETIMEDOUT`, 10060 (section 12, issue 775, comment 7659105967, Q2 at its default)
+// an `Accept` whose time runs out is `TimedOut`, with the number of `WSAETIMEDOUT`, 10060, which the runtime of Windows gives as it gives a read's (S9),
+// after its time, which the poller's timer counts in whole milliseconds; the listener stays open, and the `Accept` after it takes the
+// connection that came. The time it took lies between the poller's timer's floor, the 50 ms it was given, which it waits at least,
+// and 4 s, a margin no rule fixes, set under the 5 s a stream's call waits by default, so that a setter that gave the listener that
+// default in place of its time prints `false`; that `Accept` waits without a bound by default, and that the stream it gives gets the
+// default, `FileTests` reads back by `getsockopt`
+void | IoError Wait() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    listener.SetAcceptTimeout(50ms)
+    start = timestamp.Now
+    match listener.Accept() {
+        TcpStream => print("accepted")
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+
+    elapsed = timestamp.Now - start
+    print(elapsed >= 40ms && elapsed < 4s)
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    client.Write("x".Bytes)
+    mut buffer = Bytes()
+    print(server.Read(mut buffer, 1))
+}
+
+Wait() else {
+    IoError e => print(e)
+}
+```
+
 Case: [system/accept-timeout.kz](../corpus/system/accept-timeout.kz)
 ```kurz
 // an `Accept` whose time runs out is `TimedOut`, with the number of `EAGAIN`, 11, which the runtime gives as it gives a read's (S9),
@@ -2330,6 +2600,8 @@ Refused() else {
 }
 ```
 
+Case: [system/setter-after-close-windows.kz](../corpus/system/setter-after-close-windows.kz)
+
 Case: [system/setter-after-close.kz](../corpus/system/setter-after-close.kz)
 
 Case: [system/shutdown-write.kz](../corpus/system/shutdown-write.kz)
@@ -2382,9 +2654,13 @@ Half() else {
 
 Case: [system/read-buffer-zero.kz](../corpus/system/read-buffer-zero.kz)
 
+Case: [system/read-buffer-failed-windows.kz](../corpus/system/read-buffer-failed-windows.kz)
+
 Case: [system/read-buffer-failed.kz](../corpus/system/read-buffer-failed.kz)
 
 Case: [system/read-buffer-close-stream.kz](../corpus/system/read-buffer-close-stream.kz)
+
+Case: [system/fill-timeout-windows.kz](../corpus/system/fill-timeout-windows.kz)
 
 Case: [system/fill-timeout.kz](../corpus/system/fill-timeout.kz)
 
@@ -2471,8 +2747,17 @@ cut read took and no read after it took serving the reads after it in turn, befo
 that took a part of them standing before that cut read where its own wait is cut, before it took them or after, and going at a close of the descriptor or at a write on it, which takes that read out of the list with them,
 a write no program reaches)*, and a close of the descriptor returns at once and its number is closed when its last cut
 call ends, as Tokio's `File` closes its file when the operation in flight ends, so that no cut call reaches a descriptor
-that took the number (§6, the owner, 2026-12-13, issue 39, comment 7671176767, Q3 of the reading of pull request 792's round, "Close returns"; the cost is a mark on each cut call that runs at the close and a walk of the
-descriptor's cut calls at each such call's end, and a number held open past the close, with no end behind a cut read with no writer); the top-level code under such a block hands its calls to the pool, as an actor
+that took the number (§6, the owner, 2026-12-13, issue 39, comment 7671176767, Q3 of the reading of pull request 792's round, "Close returns"; the cost is a mark on each cut call that has not ended at the close, one the pool has not started among them, and a walk of the
+descriptor's cut calls at each such call's end, and a number held open past the close, with no end behind a cut read with no writer);
+such a close returns with no failure, a failure of the number's close at the end of its last cut call dropped, as Rust's
+`OwnedFd` drops a failure of its close (§6, the owner, 2026-12-13, issue 39, comment 7674428053, Q1 of the reading of pull
+request 798's round, "Dropped, as Rust (Recommended)", against a log line at `Warning` and against an `IoError` of a kind of
+its own with the number held; the cost is a failure of that close that no program sees), and a build for Windows closes such
+a handle so too, at the end of the last cut call on it, since Windows gives a closed handle's value to another (§6, §12, the
+owner, 2026-12-13, issue 39, comment 7675992810, Q1 of the reading of pull request 802's round, "Close waits, as Rust
+(Recommended)", against a mark under which a job that has not made its call makes none, a duplicate of the descriptor for
+each job, and the gap kept as a limit of the build; the cost is a descriptor that a cut call with no end keeps open to the
+program's end, and a pipe whose other end sees the close at the end of the cut call); the top-level code under such a block hands its calls to the pool, as an actor
 does, so that its wait can end at the deadline (§6, the owner, 2026-12-11, issue 762, comment 7628822743, "Hop under within").
 
 Case: [system/park-accept-first.kz](../corpus/system/park-accept-first.kz)
@@ -2842,6 +3127,71 @@ void | IoError Main() {
     t.Set(h)
     send h.Fail()
     print(h.Get())
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
+Case: [system/park-read-close-windows.kz](../corpus/system/park-read-close-windows.kz)
+```kurz
+// `park-read-close.kz` on Windows: the read in flight ends with the closed handle's error, `ERROR_INVALID_HANDLE`, 6 (S5; section 12, issue 775, comment 7649853468, Q5)
+// `Shut`, a call of the chain, is let in while `Run` waits in the poller on its read, and its `Close` shuts the socket down, whose
+// event wakes the read: the read in flight ends with the closed handle's error, `ERROR_INVALID_HANDLE`, 6 (S5), at once and not at its bound of
+// 5 seconds (S9), since the shutdown reaches the poller as any event does (S10). The top-level code prints both lines: its call of
+// `Result`, of a chain of its own, waits in `Helper`'s inbox behind `Poke` (U17), so that the order of the lines rests on no
+// order of the scheduler
+actor Helper {
+    mut string result = "none"
+
+    pub void Poke(Holder h) {
+        result = "shut {h.Shut()}"
+    }
+
+    pub string Result() => result
+}
+
+actor Holder {
+    mut TcpStream? held = null
+
+    pub string Run(Helper helper, int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => return "connect {e.Kind}"
+        }
+
+        held = stream
+        send helper.Poke(this)
+        start = instant.Now
+        mut buffer = Bytes()
+        got = match stream.Read(mut buffer, 1) {
+            int n => "read {n}"
+            IoError e => "{e.Kind} {e.Code}"
+        }
+
+        return "{got} {instant.Now - start < 2s}"
+    }
+
+    pub int Shut() {
+        s = held
+        if s == null {
+            return 0
+        }
+
+        s.Close() else {
+            IoError e => return -e.Code
+        }
+
+        return 1
+    }
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    helper = spawn Helper()
+    h = spawn Holder()
+    print(h.Run(helper, listener.Port))
+    print(helper.Result())
 }
 
 Main() else {
@@ -4275,6 +4625,8 @@ Windows gets the whole language: every feature that runs on Linux runs on Window
 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language, everything needs to
 work on windows too", against the parts of §12 that a build for Windows refuses, the calls on files
 and sockets of 2026-10-29, the monotonic clock of 2026-11-04, Q6 (a), and the log of 2026-11-05, L2).
+The part this build of the runtime of Windows does not give, a `Command`'s calls, is a gap against that
+answer and no part of the language.
 This build of the runtime of Windows gives the calls on a file and a directory (§12, the owner, 2026-12-12, issue 775, comment
 7649781445), `Environment.Exit` (S23; §12, the owner, 2026-11-11, "Build
 it for Windows"), the command line, the environment and both clocks, `args`, `Environment.Args()`,
@@ -4296,14 +4648,19 @@ Linux alone, its `// system:` line naming Linux (chapter 0), the bound's with a 
 library through `extern "C"`, `fork` among them, is neither built nor run for Windows, whose link
 refuses the name (R16); and a case of the closed handle runs on Windows alone with Windows's 6 (S5).
 A `Command`'s calls build for Windows, and the runtime of Windows starts, waits for and kills a child as
-Rust 1.82 does there (S17 to S21; §12, the owner, 2026-12-12, issue 775, comment 7649853468, Q1, Q2, Q4
-and Q5); a case that starts a program of Linux, `sh`, `printf` or `mkfifo`, runs on Linux alone, its
+Rust 1.82 does there, but where S21 sets it apart: the names of the variables compared with case (Q2), a
+relative path with a separator found from `Dir` (§12, the owner, 2026-12-13, issue 775, comment
+7671177079, C1, "From Dir on both"), an empty program `NotFound` with the empty path and a NUL byte
+`InvalidInput` before the search (S17 to S21; §12, the owner, 2026-12-12, issue 775, comment 7649853468,
+Q1, Q2, Q4 and Q5); a case that starts a program of Linux, `sh`, `printf` or `mkfifo`, runs on Linux alone, its
 `// system:` line naming Linux, and a case that starts a program of Windows, `cmd` or `ping`, runs on
 Windows alone.
 Standard input, `Stdin`, builds for Windows too, and the runtime of Windows reads it, its cases
 running there as on Linux (S22; §12, the owner, 2026-12-12, issue 775, comment 7649781445).
 
-No case: a case does not name its target (record, section 14).
+No case: what this rule refuses, a `Command`'s calls, is a `not supported`, which carries no id a case
+could expect, and what a build for Windows lays out the cases of the rules it names show where they
+run there (record, section 14).
 
 ### S12 (decided, §13) Grants
 
@@ -5262,9 +5619,12 @@ and its buffer, the order of the bytes a failed `WaitWithOutput()` gives back, t
 the number of the `InvalidInput` of an `Input` beside `Spawn()` or a `Stdin`, and a piped `Stderr` under `Status()` closed as a piped `Stdout` is)*
 
 On Windows `Kill()` ends the child with `TerminateProcess` and the exit code 1, as Rust 1.82's `kill`
-ends one there, a refusal the system gives a child that ended giving `void` (§12, the owner, 2026-12-12,
-issue 775, comment 7649853468, Q1, "Windows' own status", against `SIGKILL`'s code 137 and signal 9);
-`Id` is the number Windows gives the process; and a call waits on the child's process and on reads of
+ends one there (§12, the owner, 2026-12-12, issue 775, comment 7649853468, Q1, "Windows' own status",
+against `SIGKILL`'s code 137 and signal 9); the refusal the system gives a child that ended,
+`ERROR_ACCESS_DENIED` where a look at the process does not fail, gives `void`, as Rust 1.82's `kill`
+reads it, and `Id` is the number Windows gives the process, as Rust 1.82's `id` gives it *(assumed, §12:
+`Kill()` after the end and `Id`, the readings section 12 holds for Linux, as Rust gives them on
+Windows)*; and a call waits on the child's process and on reads of
 its pipes that run beside it, inside a message on the pool of threads for blocking calls (S10), so that
 a child holds a thread of the pool while an actor waits for it, and a child an actor that fell waited
 for holds it to the child's end *(assumed, §12: the wait on the pool and the thread a fallen actor's
@@ -5569,7 +5929,12 @@ reads it), and given `.exe` where that file is there; a name that ends in a
 separator is `InvalidInput` with the number 0; and a script of `cmd`, a path that ends in `.bat` or
 `.cmd`, runs through the system's `cmd.exe`, each argument quoted as Rust quotes one for `cmd`, an
 argument that holds a carriage return or a line feed, which `cmd` would read as the line's end, being
-`InvalidInput` with the number 0 before the start. The names of the environment's variables compare with
+`InvalidInput` with the number 0 before the start, once the program is looked up: a NUL byte and an
+`Input` beside a `Stdin` or `Spawn()` are refused first, then an empty program is `NotFound`, a name that
+ends in a separator `InvalidInput`, a name with no separator is looked for and `NotFound` where no file
+is found, and then a script's arguments are read, so that the argument of a script named by a path is
+refused whether its file is there or not *(assumed, §12: the order, Rust 1.82's `spawn` but for the NUL
+byte)*. The names of the environment's variables compare with
 case, as on Linux (Q2, "With case, as Linux", against Windows's own compare without case), so that
 `EnvRemove("path")` takes away no `Path`; the block the child gets is sorted by name without case, as
 Rust's is, a variable a member set coming before one of the program's whose name differs in case alone,
@@ -5579,11 +5944,16 @@ of the search is read the same way *(assumed, §12: the order of two names that 
 `InvalidInput` of a name that ends in a separator, each as Rust 1.82's `resolve_exe` does, and the path found
 from `Dir` as Rust 1.82's `PathBuf::push` joins them: a path
 with a prefix, a drive, `C:x\y` among them, or two separators, as it stands, one from the root with no prefix,
-`\x`, on the prefix of `Dir`, a drive or two separators and two names, or as it stands where `Dir` has none,
-and any other after `Dir`)*. Each stream the child gets is a pipe the program reads or writes, the
+`\x`, on the prefix of `Dir` as Rust 1.82's `parse_prefix` reads it, a drive, two separators and two names,
+or `\\?\UNC\` and the two names after it, or as it stands where `Dir` has none, and any other after `Dir`,
+with a `\` between them where `Dir` ends in no separator and is no drive alone, a letter and its colon, and
+a path the join takes past the 32768 units the runtime holds for it `NotFound`, as a candidate of the
+search that does not fit is not found, where Rust 1.82's `PathBuf::push` has no bound)*. Each stream the
+child gets is a pipe the program reads or writes, the
 device `\\.\NUL` or the program's own stream, made inheritable for the start, which takes every
 inheritable handle, under a lock of the process, so that two starts at one time hand each child its own
-streams alone. Every kind of these calls' failures is the kind of S1 for the code of Windows (Q5,
+streams alone *(assumed, §12: the streams a child gets as Rust 1.82 gives them, a reading of Q4's "As
+Rust")*. Every kind of these calls' failures is the kind of S1 for the code of Windows (Q5,
 "Same kinds, Windows code").
 
 Case: [system/command-not-found.kz](../corpus/system/command-not-found.kz)
@@ -5717,7 +6087,9 @@ alone among them, is the end of the input: `ReadLine` gives `null`, `ReadAll` an
 2026-11-11, "End of input" and "End of input, as Rust")*. A descriptor 0 that the program's caller
 closed is `/dev/null` from the start on Linux, so that no file the program opens takes its number,
 and a read of it is the end, as of an empty input *(decided, §12: the owner, 2026-11-11, "0, 1, 2 as
-Rust"; assumed there: Linux alone, the check, and the end of the process where `/dev/null` cannot be
+Rust"; assumed there: Linux alone, where for Windows the owner decided on 2026-12-12 that its runtime
+opens no `NUL` for descriptor 0 (comment 7650080158, "Leave it missing") and no other target is named,
+the check, and the end of the process where `/dev/null` cannot be
 opened)*. A `ReadAll` whose read fails gives its `IoError` and consumes nothing: the bytes it took
 are the next read's *(decided, §12: the owner, 2026-11-11, "Keep for next read")*.
 
@@ -5726,15 +6098,24 @@ S11; §12, the owner, 2026-12-12, issue 775, comment 7649781445). A pipe or a fi
 there, as on Linux, and a console by `ReadConsoleW`, its UTF-16 put in UTF-8, so that typed text
 reaches `Stdin` as UTF-8 whatever the console's code page; a Ctrl-Z ends what a read gives, so that
 one typed alone ends the input, as Rust reads a console *(decided, §12: the owner, 2026-12-12,
-comment 7650080158, "UTF-8, as Rust")*. Typed text that holds a surrogate that is not one of a pair
-is an `IoError` `InvalidData` with the number 0, and a read the console ends at Ctrl-C with no text
+comment 7650080158, "UTF-8, as Rust", whose option says "Ctrl-Z ends the input")*. The console wakes
+its read at a Ctrl-Z where command extensions are enabled, the standard output handle is a console
+output handle and the input is Unicode, the conditions Microsoft's page of `ReadConsole` gives that
+wake, and where they do not hold a read in the console's line mode returns at the line's end alone
+*(assumed, §12: Microsoft's page, not run)*. Typed text that holds a surrogate that is not one of a pair
+is an `IoError` `InvalidData` with the number 0, a high surrogate that ends a read short of its bound,
+before a Ctrl-Z, among them, where Rust keeps it for the read after it, and a read the console ends
+at Ctrl-C with no text
 is made again, as Rust's, and a read of a console whose `count` is 1 to 3 bytes, which no read of
 `Stdin` asks of the runtime, is refused with `ERROR_INVALID_PARAMETER`, where Rust keeps the rest of
 a code point for the read after it *(assumed, §12)*. The end of a pipe whose writer closed it,
 `ERROR_BROKEN_PIPE` (109) and `ERROR_NO_DATA` (232), and a handle that is not open,
 `ERROR_INVALID_HANDLE` (6), which Rust's `handle_ebadf` reads as the end there, are the end of the
-input, as error 9 is on Linux, and a console's line mode is not specified *(decided, §12: the owner,
-2026-12-12, comment 7649853468, Q6 at its default)*. A program started with no standard input reads
+input, as error 9 is on Linux, and a console's line mode is not specified *(assumed, §12: the default
+of Q6 of the product pass, comment 7649798124, DEFAULT-OK and not put to the owner, taken at its
+default in comment 7649853468 under the owner's standing answer of the recommended option;
+`ERROR_NO_DATA` beside it as the runtime of Windows reads the end of a pipe)*. A program started with
+no standard input reads
 its missing handle as the end, and the runtime of Windows opens no `NUL` in its place *(decided, §12:
 the owner, 2026-12-12, comment 7650080158, "Leave it missing")*. A standard input open without read
 access is an `IoError` `PermissionDenied` with Windows's 5, not the end *(decided, §12: the owner,
@@ -5904,7 +6285,8 @@ print(a.Measured())
 
 Case: [actors/sleep-top-level-runs.kz](../corpus/actors/sleep-top-level-runs.kz)
 ```kurz
-// the top-level code's sleep runs the messages its wait on a call runs, since every actor runs on its thread
+// on one thread the top-level code's sleep runs the messages its wait on a call runs, since every actor runs on its thread (U35),
+// the message sent before it first, before the time ends
 actor Worker {
     pub void Work() {
         print("ran")

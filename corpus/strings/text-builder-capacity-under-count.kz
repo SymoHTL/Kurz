@@ -1,0 +1,11 @@
+// expect: throws index-out-of-range at 10
+// | 3
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Append("abc")
+tb.Capacity = 3
+print(tb.Capacity)
+// a room under the count of its bytes, as C#'s setter refuses one under its `Length`
+tb.Capacity = 2
+print(tb.Capacity)

@@ -1493,7 +1493,8 @@ public sealed class ThrowSetTests(ITestOutputHelper output)
     {
         // section 5, assumed there: one kind for each run-time id of the reference's chapter 12 but `thrown`, a `throw` of the program,
         // in the order of the table, each id in Pascal case, and after them `invalid-argument` (S13), which the chapter names outside its
-        // table and an actor's read of the command line raises (U30; assumed: its place after the table's)
+        // table and an actor's read of the command line raises (U30; assumed: its place after the table's), and `unknown-name`, the stop
+        // at run time of a read of a name not made so far (J17), whose id stands among the compile errors (U30; assumed: its place)
         var lines = File.ReadAllLines(Path.Combine(CorpusTests.Root, "reference", "12-errors.md"));
         var start = Array.IndexOf(lines, "## Run-time errors");
         Assert.True(start >= 0, "the table of run-time errors has no heading");
@@ -1506,7 +1507,8 @@ public sealed class ThrowSetTests(ITestOutputHelper output)
         Assert.Contains("thrown", ids); // the positive control of the one id left out
         Assert.True(ids.Count >= 15, $"only {ids.Count} run-time rows read");
         Assert.DoesNotContain("invalid-argument", ids); // the chapter names it outside its table
-        ids = [.. ids.Where(id => id != "thrown"), "invalid-argument"];
+        Assert.DoesNotContain("unknown-name", ids); // a compile error's id
+        ids = [.. ids.Where(id => id != "thrown"), "invalid-argument", "unknown-name"];
         var kinds = ids.Select(id => string.Concat(id.Split('-').Select(word => char.ToUpperInvariant(word[0]) + word[1..]))).ToList();
 
         var error = CorpusTests.StdChecker.Value.Model.DataTypes.Single(d => d.Name == "RuntimeError");
@@ -1516,7 +1518,7 @@ public sealed class ThrowSetTests(ITestOutputHelper output)
         Assert.Equal(kinds, kind.Symbol.Declaration.Values.Select(v => v.Name));
 
         // U30: std's `RuntimeErrorOf`, which the emitted block of `on crash` makes the runtime's error with, names each id of the table,
-        // and `invalid-argument`, with its kind, in that order
+        // `invalid-argument` and `unknown-name`, with its kind, in that order
         var std = File.ReadAllText(Path.Combine(CorpusTests.Root, "std", "std.kz"));
         var of = std[std.IndexOf("pub RuntimeError RuntimeErrorOf(", StringComparison.Ordinal)..];
         of = of[..of.IndexOf("\n}\n", StringComparison.Ordinal)];

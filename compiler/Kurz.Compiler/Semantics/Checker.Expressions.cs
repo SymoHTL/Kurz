@@ -952,6 +952,8 @@ public sealed partial class Checker
                 return new Typed(new ListType(Types.Byte)); // X15: the bytes of its text, as a string's (T15; the owner, 2026-12-11, issue 766, answer 5)
             case TextBuilderType when member == "Chars":
                 return new Typed(new ListType(Types.Char)); // X15: its characters, as a string's (T15)
+            case TextBuilderType when member == "Capacity":
+                return new Typed(Types.Int); // X15: the bytes its block has room for, as C#'s `Capacity` (the owner, 2026-12-13, issue 39, comment 7674963409)
             case ListType list:
                 if (member == "Count")
                 {

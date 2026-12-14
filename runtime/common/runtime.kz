@@ -469,18 +469,19 @@ pub void NotCharBoundary(long at, string file, int line) {
     sys.Exit(1)
 }
 
-// The error line of `index-out-of-range` for a `TextBuilder` of a negative capacity (X15): `error: index-out-of-range at
-// <file>:<n>:`, the capacity on the line under it, `capacity <capacity> is negative`, as the position of `not-char-boundary`
-// stands (X10), the trace of the calls under that, and the end of the process with the exit code 1; inside a message, the
-// crash of the actor that runs it, which keeps that capacity for its log line (U19, U24).
-pub void NegativeCapacity(long capacity, string file, int line) {
+// The error line of `index-out-of-range` for a negative capacity or count of a `TextBuilder` (X15), the `capacity` of
+// `TextBuilder(capacity)`, of its `Capacity` and of its `EnsureCapacity`, the `repeatCount` of its `Append` and the `count` of its
+// `Insert`: `error: index-out-of-range at <file>:<n>:`, the value on the line under it, `<name> <value> is negative`, as the
+// position of `not-char-boundary` stands (X10), the trace of the calls under that, and the end of the process with the exit code
+// 1; inside a message, the crash of the actor that runs it, which keeps that value for its log line (U19, U24).
+pub void NegativeCount(string name, long value, string file, int line) {
     mut bool inside = false
     raw {
         inside = running != null
     }
 
     if inside {
-        CrashActor("index-out-of-range", file, line, true, "capacity {capacity} is negative")
+        CrashActor("index-out-of-range", file, line, true, "{name} {value} is negative")
     }
 
     sys.Crashing()
@@ -488,8 +489,10 @@ pub void NegativeCapacity(long capacity, string file, int line) {
     WriteError(file)
     WriteError(":")
     WriteNumber(ulong(line))
-    WriteError(":\ncapacity -")
-    WriteNumber(ulong(-capacity))
+    WriteError(":\n")
+    WriteError(name)
+    WriteError(" -")
+    WriteNumber(ulong(-value))
     WriteError(" is negative\n")
     sys.Trace()
     sys.Exit(1)
@@ -10794,7 +10797,8 @@ void RootEnded() {
 // given back to the pool, so that a caller the answer wakes finds each child of the actor ended or ending; the swap of the reply
 // goes with its answer, since a child that waits on such a call and falls at the same moment waits in its own fall for the answer
 // of a reply the callee swapped first, while the end of the children waits for that child's hold. The message each activation
-// runs stands through that answer, since the actor's heap, which holds it, is freed after it (`Emptied`): it was copied into that
+// runs stands through that answer, since the actor's heap, which holds it, is freed after it (`Emptied`), the handles of the heaps
+// the fall frees closed before the first answer (`std.HandlesShut`): it was copied into that
 // heap at its queueing, and a block's message was made there (`Pending`),
 // holds no reply and stays when `BlockLeft` gives back its child's stack; the heaps freed before the end of the children are those
 // of the messages the actor was building, which no activation runs. The inbox's messages are
@@ -10855,8 +10859,9 @@ bool FallAnswering(byte* state, byte* header, byte* kept, byte* crash) {
             // a call handed to the pool of threads for blocking calls (`BlockingWaited`): its wait taken out of `handedWaits` and its
             // job dropped, which the pool's thread makes to its end in the job's own bytes and the scheduler gives back once it is
             // done (`PoolDrain`), or given back here where the wait's word is set, the job's end taken before the fall
-            // (`PoolDrain`, `PoolLost`); a read or a write on the descriptor of a handle that the free of the actor's heaps closes
-            // (`std.HandleHolds`, `Emptied`) put among the cut calls first (`sys.JobFell`), so that the close waits for its end
+            // (`PoolDrain`, `PoolLost`); a read or a write on the descriptor of a handle of the two heaps the fall empties (`Emptied`),
+            // the only heaps of the fall that hold a handle, since a handle crosses into no `attempt`, statement or actor (U12)
+            // (`std.HandleHolds`), put among the cut calls first (`sys.JobFell`), so that the close waits for its end
             // (issue 799, comment 7671177412)
             if waited != null && *Ptr<byte*>(at + 432) == null && *Ptr<long>(waited + 40) == -1 {
                 HandedOut(waited)
@@ -10927,6 +10932,10 @@ bool FallAnswering(byte* state, byte* header, byte* kept, byte* crash) {
             *Ptr<byte*>(state - 32) = sideFirst
         }
 
+        // the handles of the two heaps `Emptied` frees closed before the first answer (the owner, 2026-12-13, issue 39, comment
+        // 7678817479, "Close first, as Rust"), a call of the pool on one of them put among the cut calls by the first loop, so that its close waits for it
+        std.HandlesShut(*Ptr<byte*>(state - 64))
+        std.HandlesShut(state - 192)
         EndChildren(state)
         at = header
         while at != null {
@@ -11152,6 +11161,8 @@ void EndActor(byte* state) {
         RingLeft(state)
         StopLeft(state)
         *Ptr<byte*>(state - 80) = null
+        std.HandlesShut(*Ptr<byte*>(state - 64)) // closed before the calls of the inbox are answered (`HandlesShut`)
+        std.HandlesShut(state - 192)
         Drained(state)
         EndChildren(state)
         if Threaded() {

@@ -808,7 +808,10 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // (`Unhanded`), and a cut read or write put among the cut calls (`CutListed`); the pool's thread makes those four kinds by the
         // code a thread with no waiter runs (`JobRun`, `JobMade`), a read or a write after the cut calls on its descriptor ended
         // (`Behind`, which waits with no bound, -1, on the condition the end of a read or a write wakes, `JobEnded`, after `JobRun`);
-        // a close takes the descriptor's cut calls out of the list before `CloseHandle` (`CutDropped`); and a job the scheduler drops
+        // a close takes the descriptor's ended cut calls out of the list and marks those that have not ended, 16 at 72, returning 0
+        // before its `CloseHandle` where one has not (`CutDropped`), and the end of the last such call, `(flags & 17) == 16` giving -1
+        // where another runs (`Closing`), closes the handle once the pool's lock is let go (`JobEnded`; issue 772; the owner,
+        // 2026-12-13, issue 39, comment 7675992810, "Close waits, as Rust", as a build for Linux closes it); and a job the scheduler drops
         // closes the handle an opening gave and gives back the list a lookup gave (`JobDropped`). The pool's thread and the drop make a
         // lookup's calls through the function its `Lookup` stores in the job before it hands it (`LookupCall`, `LookupCalled`), 1 the
         // lookup and every other the list given back, so that a program that looks up no name links no `ws2_32` (S11)
@@ -837,10 +840,15 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
             InOrder(arch, "JobMade", made, @"store i64 -87, ptr %", @"call i64 @""?rt\.sys\.Behind\b", @"call i64 @""?rt\.sys\.ReadHandle\b", @"call i64 @""?rt\.sys\.WriteHandle\b",
                 @"call i64 @""?rt\.sys\.OpenFile\b", @"call i64 @""?rt\.sys\.LookupCalled\b");
             InOrder(arch, "PoolThread", body("PoolThread"), @"call void @""?rt\.sys\.JobRun\b", @"call void @""?rt\.sys\.JobEnded\b", @"atomicrmw xchg ptr %");
-            InOrder(arch, "JobEnded", body("JobEnded"), @"call void @AcquireSRWLockExclusive\(", @"call void @WakeAllConditionVariable\(", @"call void @ReleaseSRWLockExclusive\(");
+            InOrder(arch, "JobEnded", body("JobEnded"), @"call void @AcquireSRWLockExclusive\(", @"or i32 %[\w.]+, 1\b", @"and i32 %[\w.]+, 16\b",
+                @"call i64 @""?rt\.sys\.Closing\b", @"call void @WakeAllConditionVariable\(", @"call void @ReleaseSRWLockExclusive\(", @"icmp sge i64 %[\w.]+, 0\b",
+                @"call i32 @CloseHandle\(");
             InOrder(arch, "Behind", body("Behind"), @"call void @AcquireSRWLockExclusive\(", @"call i32 @SleepConditionVariableSRW\(ptr %[\w.]+, ptr %[\w.]+, i32 -1, i32 0\)",
                 @"call void @ReleaseSRWLockExclusive\(");
-            InOrder(arch, "CloseFile", body("CloseFile"), @"call void @""?rt\.sys\.CutDropped\b", @"call i32 @CloseHandle\(");
+            InOrder(arch, "CloseFile", body("CloseFile"), @"call i1 @""?rt\.sys\.CutDropped\b", @"br i1 %", @"ret i64 0\b", @"call i32 @CloseHandle\(");
+            InOrder(arch, "CutDropped", body("CutDropped"), @"and i32 %[\w.]+, 1\b", @"or i32 %[\w.]+, 16\b", @"call void @""?rt\.sys\.Unlisted\b");
+            InOrder(arch, "Closing", body("Closing"), @"and i32 %[\w.]+, 17\b", @"icmp eq i32 %[\w.]+, 16\b", @"store i64 -1, ptr %",
+                @"call void @""?rt\.sys\.Unlisted\b");
             InOrder(arch, "JobDropped", body("JobDropped"), @"call i32 @CloseHandle\(", @"call i64 @""?rt\.sys\.LookupCalled\b", unhanded);
         }
     }
@@ -870,7 +878,7 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // of the list (`Unlisted`); a call's end, 1 at 72, reads the mark and, where no call on the descriptor runs, `(flags & 17) == 16`
         // giving -1 (`Closing`), takes them out of the list and closes the number once the pool's mutex is let go (`JobEnded`). Read in
         // the IR of x64 and Arm64: no program of this build closes a file while a cut call on it runs, since the crash a cut raises
-        // leaves the files of the code it ends open
+        // leaves the files of the code it ends open, a defect against the close at the last count (S5, section 12; issue 799)
         const string text = "void | IoError Main() {\n    w = File.Create(\"x\")\n    w.Write(Bytes())\n    w.Close()\n}\n\nMain() else {\n    IoError e => print(e)\n}\n";
         foreach (var (arch, cpu) in new[] { (Arch.X64, Cpu.Baseline), (Arch.Arm64, Cpu.ArmBaseline) })
         {
@@ -890,6 +898,35 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 @"call void @""?rt\.sys\.Unlisted\b");
             InOrder(arch, "JobEnded", Body("JobEnded"), @"or i32 %[\w.]+, 1\b", @"and i32 %[\w.]+, 16\b", @"call i64 @""?rt\.sys\.Closing\b",
                 @"call i32 @pthread_mutex_unlock\(", @"icmp sge i64 %[\w.]+, 0\b", @"call i32 @close\(");
+        }
+    }
+
+    [Fact]
+    public void A_build_for_linux_reads_the_page_of_the_pool_of_blocking_calls_from_its_word_with_acquire_as_a_build_for_windows_does()
+    {
+        // S10 (issue 39, the reading of pull request 798's round): the page of the pool of blocking calls stands at 8 of `sysWords`
+        // alone, published by a compare-exchange (`PoolMade`), and every thread reads it from there by a load with acquire (`Pool`), as
+        // the runtime of Windows reads its own, so that a thread that reads the address reads the stores that filled the page; no
+        // `static` copy of the address is kept, whose store on one thread and load on another race. Read in the IR of x64 and Arm64,
+        // the users of the page, the submission, the look at the jobs done and the close, each through `Pool`
+        const string text = "void | IoError Main() {\n    w = File.Create(\"x\")\n    w.Write(Bytes())\n    w.Close()\n}\n\nMain() else {\n    IoError e => print(e)\n}\n";
+        foreach (var (arch, cpu) in new[] { (Arch.X64, Cpu.Baseline), (Arch.Arm64, Cpu.ArmBaseline) })
+        {
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], Builder.CheckRuntime(Target.Linux, arch), true, cpu: () => cpu);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var ir = compilation.Program.Ir.ReplaceLineEndings("\n");
+            string Body(string function)
+            {
+                var defined = Regex.Match(ir, $@"^define [^\n]*@""?rt\.sys\.{function}\b[^\n]*\n(.*?)\n\}}", RegexOptions.Multiline | RegexOptions.Singleline);
+                Assert.True(defined.Success, $"{arch}: no `{function}` in the module");
+                return defined.Groups[1].Value;
+            }
+
+            Assert.Matches(@"load atomic i64, ptr %[\w.]+ acquire", Body("Pool"));
+            foreach (var user in new[] { "Submit", "PoolDone", "CutDropped" })
+            {
+                Assert.Matches(@"call ptr @""?rt\.sys\.Pool\b", Body(user));
+            }
         }
     }
 
@@ -928,7 +965,8 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Assert.DoesNotMatch(@"call void @""?rt\.common\.ThreadsRead\b", plain.Ir);
             InOrder(arch, "Cores", Body(@"rt\.sys\.Cores"), @"call void @GetSystemInfo\(ptr %", @"sext i32 32 to i64", @"load i32, ptr %",
                 @"call ptr @GetCurrentProcess\(\)", @"call i32 @GetProcessGroupAffinity\(ptr %[\w.]+, ptr %[\w.]+, ptr null\)", @"call i32 @GetLastError\(\)",
-                @"icmp eq i32 %[\w.]+, 122\b", @"call i32 @GetActiveProcessorCount\(i16 -1\)", @"call ptr @GetCurrentProcess\(\)",
+                @"icmp eq i32 %[\w.]+, 122\b", @"load i16, ptr %v\.groups\b", @"icmp sgt i32 %[\w.]+, %[\w.]+", @"call i32 @GetActiveProcessorCount\(i16 -1\)",
+                @"call ptr @GetCurrentProcess\(\)",
                 @"call i32 @GetProcessAffinityMask\(ptr %[\w.]+, ptr %[\w.]+, ptr %[\w.]+\)",
                 @"call i32 @QueryInformationJobObject\(ptr null, i32 15, ptr %[\w.]+, i32 8, ptr null\)", @"\b9999\b", @"\b10000\b", @"ret i32 1\b");
             InOrder(arch, "ThreadStart", Body(@"rt\.sys\.ThreadStart"), @"store i32 20480, ptr %", @"call i32 @SetThreadStackGuarantee\(ptr %");
@@ -2021,7 +2059,8 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void An_append_to_a_string_writes_into_its_block_where_the_variable_alone_holds_it_and_else_makes_a_block()
     {
-        // X16 (section 12, the owner, 2026-12-11, issue 764, "Grow in place"): `s = "{s}{n}"` tests that the string holds a block, that
+        // X16 (section 12, the owner, 2026-12-11, "Grow in place", recorded on issue 763, comment 7630313591, and then "Both", issue
+        // 764, comment 7631531410): `s = "{s}{n}"` tests that the string holds a block, that
         // one value holds it and that the variable holds it still, then writes the digits after its bytes in the room the helper of a
         // builder's write makes, with no text made of them; where a test fails, the interpolation is made in a block of its own
         // (`AllocateString`) and assigned, as built. A part that is a text is tested against the variable's bytes too; `s = "{n}{s}"`,
@@ -2061,6 +2100,28 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var main = Regex.Match(ir, @"^define [^\n]*@kz\.main\([^\n]*\n(.*?)\n\}\n", RegexOptions.Multiline | RegexOptions.Singleline).Groups[1].Value;
         Assert.Contains("ListString", main, StringComparison.Ordinal);
         Assert.DoesNotContain("AllocateString", main, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_builder_copies_a_repeat_into_its_block_and_sets_its_room_through_one_function()
+    {
+        // X15 (section 12, the owner, 2026-12-13, issue 39, comment 7674963409, "Add the useful C# members"): `Append(value, repeatCount)`
+        // and `Insert(index, value, count)` copy the bytes into the builder's block with the standard library's `CopyRepeated`, after a
+        // negative count is read by the runtime's `NegativeCount`, before the room is made, with C#'s name of the parameter; `AppendJoin`
+        // writes the text the helper of `string.Join` makes; `Capacity` reads the room with `ListRoom`, and its setter and `EnsureCapacity`
+        // set it with `BytesRoom`
+        var ir = Compile("mut tb = TextBuilder()\nn = 3\ntb.Append('-', n)\ntb.Insert(0, \"ab\", n)\ntb.AppendJoin(\",\", [1, 2])\ntb.Capacity = 32\nprint(tb.EnsureCapacity(8))\nprint(tb.Capacity)\n",
+            Builder.CheckRuntime(Builder.HostTarget!.Value)).Program!.Ir.ReplaceLineEndings("\n");
+        var main = Regex.Match(ir, @"^define [^\n]*@kz\.main\([^\n]*\n(.*?)\n\}\n", RegexOptions.Multiline | RegexOptions.Singleline).Groups[1].Value;
+        Assert.Equal(2, Regex.Count(main, "@[^ (]*CopyRepeated[^ (]*\\("));
+        Assert.Equal(4, Regex.Count(main, "@[^ (]*NegativeCount[^ (]*\\("));
+        Assert.True(main.IndexOf("NegativeCount", StringComparison.Ordinal) < main.IndexOf("@\"builder.room\"", StringComparison.Ordinal), "the count is read after the room is made");
+        Assert.Contains("c\"repeatCount\"", ir, StringComparison.Ordinal);
+        Assert.Contains("c\"count\"", ir, StringComparison.Ordinal);
+        Assert.Contains("c\"capacity\"", ir, StringComparison.Ordinal);
+        Assert.Contains("call %kz.str @\"join.", main, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Count(main, "@[^ (]*BytesRoom[^ (]*\\("));
+        Assert.Contains("ListRoom", main, StringComparison.Ordinal);
     }
 
     [Fact]

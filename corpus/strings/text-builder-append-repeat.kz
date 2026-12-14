@@ -1,0 +1,21 @@
+// expect: output
+// | a---
+// | 4
+// | a---ää
+// | 8
+// | a---ää
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Append("a")
+// a character written a number of times, as C#'s `Append(char, int)`
+tb.Append('-', 3)
+print(tb)
+print(tb.Bytes.Count)
+// `ä` is two bytes: each copy writes both
+tb.Append('ä', 2)
+print(tb)
+print(tb.Bytes.Count)
+// a count of 0 writes nothing
+tb.Append('x', 0)
+print(tb)

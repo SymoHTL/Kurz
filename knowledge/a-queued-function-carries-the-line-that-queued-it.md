@@ -31,16 +31,19 @@ construct is emitted at puts its target on a line that nothing else the program 
 the line of a neighbour cannot pass for it.
 
 `HttpResponseTests.A_guarded_side_in_the_write_a_lambda_reaches_carries_the_line_of_the_statement_that_made_the_lambda`
-holds the five rows: `first`, `lambda`, `capture`, `default` and `constructor`. `lambda`, `capture`,
-`default` and `constructor` are each red under the mutation of their own enqueue or emission (579's
-description, "Tests"); `first`, whose line the lambda's mutation passed, is red under the mutation that gives
+holds the five rows: `first`, `lambda`, `capture`, `default` and `constructor`. On the theory of the
+refusal that pull request 801 took out, `lambda`, `capture`, `default` and `constructor` were each red
+under the mutation of their own enqueue or emission (579's description, "Tests"); `first`, whose line the lambda's mutation passed, is red under the mutation that gives
 a lambda that reads no variable the line 0 in its enqueue (`Origin = origin` to 0 in `Emitter.Lambdas.cs`), run
 on 2026-11-18 on the tree of pull request 584's commit `dc1fe751`, whose `Emitter.Lambdas.cs` is that of
 581's squash `3993b7ee`, which turned `first`, `lambda`, `default` and
-`constructor` red. Since a call on a socket, a read of standard input and a program run build for
+`constructor` red, each of those runs on the test's earlier form, whose rows held the refusal of a call
+on a socket. Since a call on a socket, a read of standard input and a program run build for
 Windows (issue 775, pull request 801), no refusal of that build is left to name the line, and the
 theory reads it in the IR: the build is given Linux's library with the writes of a response starting
 with a side of a conditional that a test of SSE4.1 guards (`HttpResponseTests.GuardedWriteLines`),
 whose function's name and subprogram carry the line. On 2026-12-13, on that theory, the lambda's
 mutation turned `lambda` red (line 0 for 2) and the mutation of the enqueue turned `first`, `lambda`,
-`default` and `constructor` red, as on the refusal.
+`default` and `constructor` red, as on the refusal. On 2026-12-14, on the same theory, the mutation of
+the enqueue of a lambda that reads a variable (`Origin = origin` to 0 in the second enqueue of
+`Emitter.Lambdas.cs`) turned `capture` red alone (line 0 for 3).

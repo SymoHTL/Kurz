@@ -131,10 +131,14 @@ system fails with error 9, a descriptor 1 open for reading alone, counts as writ
 `Stdout` reads it, and where `/dev/null` can be neither opened nor taken again by `dup` the process ends by
 `abort`, with no report, as Rust's *(decided, §12: the owner, 2026-11-11, "0, 1, 2 as Rust" and "Success,
 as Rust"; assumed there: Linux alone, and the end by `abort`)*. In a build for Windows no standard handle is
-opened again: a file the program opens takes a handle of its own, never standard output's or standard
-error's, so that a `print` and an `eprint` never write into it, and a write the system refuses, to a
-standard handle the caller did not give among them, raises `print-failed` (§12, assumed there: Linux
-alone).
+opened again: a file the program opens takes a handle of its own, never a standard handle the caller
+gave open; a standard handle value the caller gave that is not open in the process can be the one a
+file opened afterwards takes, and a `print` then writes into that file, as in a Rust program; a write to
+a standard handle the caller did not give, which the system refuses with `ERROR_INVALID_HANDLE` (6),
+counts as written whole, as Rust's `Stdout` reads that code, and any other write the system refuses
+raises `print-failed` *(assumed, §12: R1 of the reading of the answers of pull request 777's round,
+issue 39, comment 7661447154, which reads the owner's "Success, as Rust" with the owner's answer of
+2026-12-12 that every part builds for Windows, issue 775, comment 7649781445)*.
 
 No case: every case that expects output shows it, and no case can make a write of standard output
 fail, which `print-failed` needs.
@@ -371,6 +375,8 @@ print(w)
 ```
 
 Case: [data/print-union-field.kz](../corpus/data/print-union-field.kz)
+
+Case: [data/print-fields.kz](../corpus/data/print-fields.kz)
 
 ### A5 (decided, §8) How a class declares its text
 

@@ -2,7 +2,7 @@
 // | Point { X = -1, Y = 2 }
 // | Line { From = Point { X = 0, Y = 0 }, To = Point { X = 3, Y = -4 }, Kind = Low, Shown = true, Name = edge }
 // | Low
-// rules: A3
+// rules: A3, A4
 
 enum Level { Low = 1, High = 5 }
 data Point(int X, long Y)
