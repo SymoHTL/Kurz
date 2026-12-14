@@ -102,7 +102,7 @@ public sealed partial class Emitter
             case LambdaExpression l when Model.LambdaOf(l).Captures.Count == 0:
                 {
                     // its code's address and no environment, which allocates nothing; the function is queued with the line of the use whose
-                    // entry made it, which a refusal of its code names (S11), not the line of the list's declaration
+                    // entry made it, which a guarded side in its code carries (T40, R18), not the line of the list's declaration
                     var outer = origin;
                     origin = entryLine;
                     try

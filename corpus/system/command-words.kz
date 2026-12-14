@@ -1,5 +1,6 @@
 // expect: output
 // | $HOME *
+// system: linux
 // rules: S21
 
 void | IoError | ExitError | InvalidUtf8 Run() {

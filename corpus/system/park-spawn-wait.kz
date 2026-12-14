@@ -1,6 +1,7 @@
 // expect: output
 // | tick
 // | ended
+// system: linux
 // threads: 1
 // rules: S10
 

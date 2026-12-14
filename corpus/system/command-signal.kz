@@ -3,6 +3,7 @@
 // | 143
 // | 15
 // | false
+// system: linux
 // rules: S18
 
 match Command.New("sh").Args(["-c", "kill -TERM $$"]).Output() {

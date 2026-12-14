@@ -1,5 +1,6 @@
-// expect: throws call-timeout at 11
+// expect: throws call-timeout at 12
 // | running
+// system: linux
 // rules: S20
 
 // a run of a child with no bound of its own, in sequential code under a `within` block, ends at the block's deadline: the child is

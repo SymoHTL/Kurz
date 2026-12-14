@@ -508,15 +508,20 @@ Gate: review rule "rules for sessions".
 
 - **A function the emitter queues carries the line of the statement that queued it.** A lambda, the
   defaults of a class's body and a constructor are emitted after the function that made or first needed
-  them, and a refusal of the build names the line the emitter stands on. They took the line of the function
+  them, and the code of `std/` they reach carries the line the emitter stands on, which a side of a
+  conditional there that a test of a set guards takes as the name and the line of its function in the
+  line tables (T40, R18). They took the line of the function
   emitted before them, and on the first head of pull request 579, which queued functions of the runtime at
   line 0, a streamed response's lambda was emitted at line 0 and ten tests of the Windows job ended in the
-  compiler's own error (run 44295220997). A test of a line puts its target on a line nothing else the program emits stands
+  compiler's own error (run 44295220997), where a refusal of a build for Windows named that line. A test of a line puts its target on a line nothing else the program emits stands
   on: the mutation that kept the line before the lambda passed twice where that line was the lambda's own
   ([knowledge/a-queued-function-carries-the-line-that-queued-it.md](knowledge/a-queued-function-carries-the-line-that-queued-it.md)).
   Gate: `compiler-tests`
-  (`HttpResponseTests.A_build_for_windows_says_not_supported_at_the_statement_that_made_a_lambda_whose_write_runs_a_program`)
+  (`HttpResponseTests.A_guarded_side_in_the_write_a_lambda_reaches_carries_the_line_of_the_statement_that_made_the_lambda`)
   for the three queues; another queue: review rule "compiler"; the line a test's target stands on alone: `judgment step`.
+  Gated anew on 2026-12-13 by pull request 801, which builds a program run for Windows and so leaves no
+  refusal of a build for Windows: the gate was the refusal of a program run in a write of `std/` at the
+  program's line, `HttpResponseTests.A_build_for_windows_says_not_supported_at_the_statement_that_made_a_lambda_whose_write_runs_a_program`.
 
 - **A read of a block an actor's end frees names what keeps it, on one thread too.** The runtime frees the
   heap of an actor that ends, the child of a statement of a `parallel` block after its one message among them,
