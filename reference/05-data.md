@@ -47,7 +47,8 @@ map's keys, and compares the case and then the value as a field of a union compa
 `float` case by IEEE's `==` where the union stands alone or in a list that stands alone, and as C#'s
 `Equals` in a key, a union that is a key itself among them (M9) (§4, the owner, 2026-10-30, "Case and
 value, as Rust") *(assumed, §4: a union key's case read as a key under "Equals inside data/keys")*. Where
-they stand alone, `==` takes two unions of different cases too, whose first cases are the same and one
+they stand alone *(assumed, §4: alone, and not as a list's items or a map's keys, which the answer did not
+name)*, `==` takes two unions of different cases too, whose first cases are the same and one
 of which holds every case of the other, in either order, as the one that holds every case, as C#
 compares an `int` with a `long` after it widens the `int`, and a pair whose first cases differ,
 `int | string` beside `string | int | bool`, is `type-mismatch` (§4, the owner, 2026-12-14, issue 817,
