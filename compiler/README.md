@@ -555,7 +555,7 @@ that holds itself, through a list too, among them, the three errors of those rul
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member, a
 write of an item through a variable without `mut` whose value or position is an error too, where the C# compiler gives two errors,
 a member of a value that is no `data` value and no value of an enum, read or assigned, which the C# compiler reads or refuses
-with `unknown-name` (V10),
+with `unknown-name` (V10), but a list's `Count` and a string's `Bytes`, which this section names,
 a union with generic parameters or one that holds itself, through a list too, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a `char`, `Map`, `Split` and `string.Join`, the `int?` of the `IndexOf` of a
 string and of a list, which it reads with no `null`, a change of case, a list's other members, a change of a list that no variable
