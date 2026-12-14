@@ -1,0 +1,20 @@
+// expect: output
+// | 6
+// | Node { Left = Leaf { Value = 1 }, Right = Node { Left = Leaf { Value = 2 }, Right = Leaf { Value = 3 } } }
+// | true
+// rules: D22
+
+data Leaf(int Value)
+data Node(Tree Left, Tree Right)
+
+union Tree(Leaf, Node)
+
+int Sum(Tree tree) => match tree {
+    Leaf l => l.Value
+    Node n => Sum(n.Left) + Sum(n.Right)
+}
+
+t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
+print(Sum(t))
+print(t)
+print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))

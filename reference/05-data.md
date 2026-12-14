@@ -238,6 +238,17 @@ print(k == Wrap<Wrap<int>>(Wrap<int>(4)))
 print(k == Wrap<Wrap<int>>(Wrap<int>(5)))
 ```
 
+Case: [data/equality-recursive.kz](../corpus/data/equality-recursive.kz)
+```kurz
+data Tree(int Value, List<Tree> Kids)
+
+a = Tree(1, [Tree(2, List<Tree>()), Tree(3, [Tree(4, List<Tree>())])])
+b = Tree(1, [Tree(2, List<Tree>()), Tree(3, [Tree(4, List<Tree>())])])
+print(a == b)
+print(a == Tree(1, [Tree(2, List<Tree>())]))
+print(a)
+```
+
 ### D4 (decided, §4) Immutable
 
 A field of a `data` value that is held in an immutable variable cannot be assigned: the compile
@@ -899,6 +910,24 @@ data Cat(string Name)
 
 union Pet(Cat, Herd)
 union Herd(Pet, Cat)
+```
+
+Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
+```kurz
+data Leaf(int Value)
+data Node(Tree Left, Tree Right)
+
+union Tree(Leaf, Node)
+
+int Sum(Tree tree) => match tree {
+    Leaf l => l.Value
+    Node n => Sum(n.Left) + Sum(n.Right)
+}
+
+t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
+print(Sum(t))
+print(t)
+print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))
 ```
 
 ### D23 (decided, §4, §5) A named union is one type

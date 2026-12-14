@@ -80,6 +80,25 @@ head = null
 print("freed")
 ```
 
+Case: [memory/data-chain-freed.kz](../corpus/memory/data-chain-freed.kz)
+```kurz
+data End
+data Link(int Value, Link | End Rest)
+
+mut Link | End head = End
+for i in 0..<1000000 {
+    head = Link(i, head)
+}
+
+match head {
+    Link l => print(l.Value)
+    End => print(-1)
+}
+
+head = End
+print("freed")
+```
+
 ### R2 (decided, §3) A possible reference cycle is an error
 
 Judged by types, over the whole program: a class may not reach itself through strong fields when
@@ -534,6 +553,19 @@ before = root
 root.Left = Tree(3, null, null)
 print(root.Left?.Key ?? 0)
 print(before.Left?.Key ?? 0)
+```
+
+Case: [memory/tree-union-value.kz](../corpus/memory/tree-union-value.kz)
+```kurz
+data Leaf
+data Tree(int Key, Tree | Leaf Left, Tree | Leaf Right)
+
+mut root = Tree(8, Leaf, Leaf)
+before = root
+root.Left = Tree(3, Leaf, Leaf)
+root.Key = 9
+print(root)
+print(before)
 ```
 
 ### R7 (decided, §3) `raw` blocks

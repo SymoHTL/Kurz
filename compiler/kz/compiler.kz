@@ -2407,7 +2407,9 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // 763, comment 7682210617): the functions, the `data` types and the enums of the file by their names, each to its place in its
 // list; the variables in sight by their names, each to its place in `Vars`, which holds the depth of its scope, since a name in
 // sight is declared once (V9); the names every file sees and the functions the runtime's IR declares; and the names of the
-// outermost level of the top-level code.
+// outermost level of the top-level code. `Blocks` holds the `data` types that hold a value of their own type (HoldsItself), `Others`
+// the functions of the module written after the program's beside the counts' (OtherHelper), and `Seen` the types a walk of the types
+// read already.
 class Emit(
     string File,
     bool Release,
@@ -2461,7 +2463,10 @@ class Emit(
     mut int LoopRegion,
     mut int LoopDepth,
     mut List<Type> Counts,
-    mut Map<string, int> CountAt)
+    mut Map<string, int> CountAt,
+    mut Map<string, int> Blocks,
+    mut List<string> Others,
+    mut Map<string, int> Seen)
 
 Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
     mut utf8 = false
@@ -2556,7 +2561,7 @@ Fail Alone(Emit e, Fail f) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", rt.Free, -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, List<Type>(), Map<string, int>())
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", rt.Free, -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -2592,7 +2597,13 @@ Bytes | Fail Generated(Emit e, Program program) {
             fields.Add(Ir(f.Type))
         }
 
-        Global(e, "{Ir(RecordType(r.Id))} = type \{ {string.Join(", ", fields)} }\n")
+        if IsBlock(e, RecordType(r.Id)) {
+            // D10: the value is the address of its block, which holds the count of its holders and its type's number before its fields
+            Global(e, "{Ir(RecordType(r.Id))} = type ptr\n")
+            Global(e, "{BlockIr(r.Id)} = type \{ i64, i32, {string.Join(", ", fields)} }\n")
+        } else {
+            Global(e, "{Ir(RecordType(r.Id))} = type \{ {string.Join(", ", fields)} }\n")
+        }
     }
 
     e.FileText = Constant(e, e.File)
@@ -2697,19 +2708,16 @@ void | Fail Declarations(Emit e) {
     }
 
     e.Records = records
-    for r in e.Records {
-        if Holds(e, r, r.Id, 0) {
-            return Unsupported(r.Line, "a `data` type that holds a value of its own type, a block with a count (D10)")
-        }
-    }
-
     for a in e.Aliases {
+        e.Seen = Map<string, int>()
         for c in ShapeOf(e, UnionOf(a.Id)).Cases {
-            if Encloses(e, c, a.Id, 0) {
-                return Unsupported(a.Line, "a union that holds itself through its cases")
+            if Encloses(e, c, a.Id) {
+                return Unsupported(a.Line, "a union that holds itself through a list")
             }
         }
     }
+
+    HoldsItself(e)
 
     mut functions = List<Function>()
     for f in e.Functions {
@@ -2727,10 +2735,12 @@ void | Fail Declarations(Emit e) {
 }
 
 // D22: the cases of each named union, each a type of the subset or of the file: one that names no type is `unknown-name` at its
-// line, one listed a second time `union-case-twice` there, a union of one case `union-one-case` at its declaration; `void` and a
-// name every file sees as a case are not read, nor a union with more than one of those errors.
+// line, one listed a second time `union-case-twice` there, a union of one case `union-one-case` at its declaration, and a union that
+// lists itself `union-cycle` (UnionCycles); `void` and a name every file sees as a case are not read, nor a union with more than
+// one of those errors, nor a file with more than one among its unions, each of which the C# checker names.
 void | Fail Unions(Emit e) {
     mut shapes = List<Shape>()
+    mut errors = List<Fail>()
     for a in e.Aliases {
         mut cases = List<Type>()
         mut twice = 0
@@ -2784,18 +2794,12 @@ void | Fail Unions(Emit e) {
         }
 
         if unknown == 1 && twice == 0 && a.Cases.Count > 1 {
-            return Fail(unknownLine, "unknown-name", "a case of `{a.Id}` names no type (D22, V10)")
-        }
-
-        if twice == 1 && unknown == 0 && cases.Count > 1 {
-            return Fail(twiceLine, "union-case-twice", "`{a.Id}` lists a case twice (D22)")
-        }
-
-        if a.Cases.Count == 1 && unknown == 0 {
-            return Fail(a.Line, "union-one-case", "`{a.Id}` has one case: a union has two or more (D22)")
-        }
-
-        if unknown > 0 || twice > 0 {
+            errors.Add(Fail(unknownLine, "unknown-name", "a case of `{a.Id}` names no type (D22, V10)"))
+        } else if twice == 1 && unknown == 0 && cases.Count > 1 {
+            errors.Add(Fail(twiceLine, "union-case-twice", "`{a.Id}` lists a case twice (D22)"))
+        } else if a.Cases.Count == 1 && unknown == 0 {
+            errors.Add(Fail(a.Line, "union-one-case", "`{a.Id}` has one case: a union has two or more (D22)"))
+        } else if unknown > 0 || twice > 0 {
             return Unsupported(a.Line, "a union with more than one error among its cases")
         }
 
@@ -2803,32 +2807,107 @@ void | Fail Unions(Emit e) {
     }
 
     e.Unions = shapes
-}
-
-// Whether a value of the type holds the named union, as a case of a union or in a field of a `data` value, at any depth.
-bool Encloses(Emit e, Type type, string id, int depth) {
-    if depth > e.Records.Count + e.Unions.Count {
-        return true
+    for f in UnionCycles(e) {
+        errors.Add(f)
     }
 
+    if errors.Count > 1 {
+        return Unsupported(errors[0].Line, "more than one error among the unions of a file")
+    }
+
+    if errors.Count == 1 {
+        return errors[0]
+    }
+}
+
+// D22: a named union that lists itself, directly or through other named unions, is `union-cycle` at the union of the cycle read last,
+// once for the cycle, as the C# checker's `RefuseUnionCycles` reads the unions, the last declared first, and passes over a union of a
+// cycle it named; a union that a field of a `data` type reaches again is no such cycle.
+List<Fail> UnionCycles(Emit e) {
+    mut found = List<Fail>()
+    mut reported = Map<string, int>()
+    mut k = e.Unions.Count - 1
+    while k >= 0 {
+        s = e.Unions[k]
+        if !reported.ContainsKey(s.Key) {
+            e.Seen = Map<string, int>()
+            way = PathBack(e, s.Key, s.Key)
+            if way.Count > 0 {
+                mut through = ""
+                for i in 1..<way.Count {
+                    mut joint = " and "
+                    if i == 1 {
+                        joint = " through "
+                    }
+
+                    through = "{through}{joint}`{way[i]}`"
+                }
+
+                found.Add(Fail(s.Line, "union-cycle", "`{s.Key}` lists itself as a case{through}, and a value of it would hold itself in place (D22)"))
+                for u in way {
+                    reported[u] = 1
+                }
+            }
+        }
+
+        k = k - 1
+    }
+
+    return found
+}
+
+// D22: a way from the named union `from` back to `target` through cases that are named unions, as the C# checker's `PathBack` finds
+// it: `target` and the unions on the way, each union the walk enters marked in `Seen` for the whole walk; no union where there is none.
+List<string> PathBack(Emit e, string from, string target) {
+    for c in ShapeOf(e, UnionOf(from)).Cases {
+        mut ahead = ""
+        if IsNamedUnion(e, c) {
+            ahead = TypeName(c)
+        }
+
+        if ahead == target {
+            mut way = List<string>()
+            way.Add(target)
+            return way
+        }
+
+        if ahead != "" && !e.Seen.ContainsKey(ahead) {
+            e.Seen[ahead] = 1
+            rest = PathBack(e, ahead, target)
+            if rest.Count > 0 {
+                mut way = List<string>()
+                way.Add(target)
+                way.Add(ahead)
+                for i in 1..<rest.Count {
+                    way.Add(rest[i])
+                }
+
+                return way
+            }
+        }
+    }
+
+    return List<string>()
+}
+
+// Whether a value of the type holds the named union through the cases of unions and the items of lists alone, each union read once
+// (`Seen`): a union that holds itself so, with no `data` type on the way, is not read, since the C# checker's walk of what crosses into
+// an actor (`CrossingOf`) reads a `data` type once and a union or a list each time it meets one, and does not end there.
+bool Encloses(Emit e, Type type, string id) {
     mut found = false
     match type {
         UnionOf u => {
             found = u.Key == id
-            for c in CasesOf(e, type) {
-                if !found && Encloses(e, c, id, depth + 1) {
-                    found = true
+            if !found && !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    if !found && Encloses(e, c, id) {
+                        found = true
+                    }
                 }
             }
         }
-        DataOf d => {
-            for f in TheRecord(e, d.Name).Fields {
-                if !found && Encloses(e, f.Type, id, depth + 1) {
-                    found = true
-                }
-            }
-        }
-        ListOf l => found = Encloses(e, ItemOf(e, l), id, depth + 1)
+        ListOf l => found = Encloses(e, ItemOf(e, l), id)
         else => found = false
     }
 
@@ -2895,15 +2974,36 @@ void | Fail Values(Enumeration x) {
     }
 }
 
-// Whether a value of the `data` type holds a value of the type named, through its fields and theirs, a block with a count where
-// it does (D10, `Layout.IsBlock`); a chain deeper than the count of the file's types holds a cycle.
-bool Holds(Emit e, Record r, string id, int depth) {
-    if depth > e.Records.Count + e.Unions.Count {
-        return true
+// D10, `Layout.Register`: each `data` type that holds a value of its own type through the types of its fields and the cases of unions
+// among them is a block with a count, 1 in `Blocks`, numbered first, in the order of the declarations, as the C# emitter numbers its
+// blocks; one that holds a value of its own type through a list alone is a plain value, 2 in `Blocks`, whose list holds the values in
+// a block of its own, as the C# emitter's `Layout` reads no list there.
+void HoldsItself(Emit e) {
+    for r in e.Records {
+        e.Seen = Map<string, int>()
+        if HoldsType(e, r.Id, r.Id, false) {
+            e.Blocks[r.Id] = 1
+            TagOf(e, RecordType(r.Id))
+        } else {
+            e.Seen = Map<string, int>()
+            if HoldsType(e, r.Id, r.Id, true) {
+                e.Blocks[r.Id] = 2
+            }
+        }
+    }
+}
+
+// Whether a value of the `data` type `from` holds one of the `data` type `id` through the types of its fields and the cases of the
+// unions among them, and the items of lists where `lists` says so, each type read once (`Seen`), as the C# emitter's `Layout.Reaches`
+// walks them.
+bool HoldsType(Emit e, string from, string id, bool lists) {
+    if e.Seen.ContainsKey(from) {
+        return false
     }
 
-    for f in r.Fields {
-        if Reaches(e, f.Type, id, depth) {
+    e.Seen[from] = 1
+    for f in TheRecord(e, from).Fields {
+        if Within(e, f.Type, id, lists) {
             return true
         }
     }
@@ -2911,23 +3011,45 @@ bool Holds(Emit e, Record r, string id, int depth) {
     return false
 }
 
-// Whether a value of the type holds a value of the `data` type named: as that type, in its fields, or in a case of a union (D9).
-bool Reaches(Emit e, Type type, string id, int depth) {
-    if depth > e.Records.Count + e.Unions.Count {
-        return true
-    }
-
+// Whether a value of the type is or holds one of the `data` type `id` (HoldsType).
+bool Within(Emit e, Type type, string id, bool lists) {
     mut found = false
     match type {
-        DataOf d => found = d.Name == id || Holds(e, TheRecord(e, d.Name), id, depth + 1)
-        UnionOf => {
-            for c in CasesOf(e, type) {
-                if !found && Reaches(e, c, id, depth + 1) {
-                    found = true
+        DataOf d => found = d.Name == id || HoldsType(e, d.Name, id, lists)
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    if !found && Within(e, c, id, lists) {
+                        found = true
+                    }
                 }
             }
         }
-        ListOf l => found = Reaches(e, ItemOf(e, l), id, depth + 1)
+        ListOf l => found = lists && Within(e, ItemOf(e, l), id, lists)
+        else => found = false
+    }
+
+    return found
+}
+
+// D10: whether a value of the type is a block with a count (HoldsItself), its IR the address of the block.
+bool IsBlock(Emit e, Type type) {
+    mut found = false
+    match type {
+        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 1
+        else => found = false
+    }
+
+    return found
+}
+
+// Whether a value of the type is a `data` value that holds a value of its own type, in a block or through a list (HoldsItself), whose
+// equality and text are functions of the module, which call themselves for the values it holds, as the C# emitter's are.
+bool Recursive(Emit e, Type type) {
+    mut found = false
+    match type {
+        DataOf d => found = (e.Blocks[d.Name] ?? 0) > 0
         else => found = false
     }
 
@@ -3104,8 +3226,8 @@ string PrimIr(string name) => match name {
     else => "void"
 }
 
-// The type of the IR: a primitive's; a `data` type's, a named structure of its fields' types, in its variable's own place (D10);
-// an enum's, the `i32` of its number.
+// The type of the IR: a primitive's; a `data` type's, a named structure of its fields' types, in its variable's own place (D10),
+// or for a block a name of `ptr`, its address (Generated); an enum's, the `i32` of its number.
 string Ir(Type type) {
     mut ir = "void"
     match type {
@@ -3119,6 +3241,33 @@ string Ir(Type type) {
 
     return ir
 }
+
+// D10: the structure of a block of the `data` type named, as the C# emitter's `Layout.Block` lays it out: the count of its holders,
+// 8 bytes, the number of its type, then its fields.
+string BlockIr(string id) => "%\"stage1.b.{id}\""
+
+// D1, D10: field `i` of a `data` value, read from the plain value or loaded from its block (the C# emitter's `Field`).
+string FieldOf(Emit e, Type type, string value, int i) {
+    if IsBlock(e, type) {
+        at = FieldAt(e, type, value, i)
+        t = Temp(e)
+        Line(e, "  {t} = load {Ir(FieldsOf(e, type)[i].Type)}, ptr {at}")
+        return t
+    }
+
+    t = Temp(e)
+    Line(e, "  {t} = extractvalue {Ir(type)} {value}, {i}")
+    return t
+}
+
+// The address of field `i` in the block of a `data` value, after its count and its type's number (the C# emitter's `FieldPointer`).
+string FieldAt(Emit e, Type type, string block, int i) {
+    p = Temp(e)
+    Line(e, "  {p} = getelementptr {BlockIr(TypeName(type))}, ptr {block}, i32 0, i32 {i + 2}")
+    return p
+}
+
+List<Field> FieldsOf(Emit e, Type type) => TheRecord(e, TypeName(type)).Fields
 
 // ---- the unions ----------------------------------------------------------------------------------------------------------
 
@@ -3302,7 +3451,7 @@ bool KeepsCases(Emit e, Type written, Type whole) {
 }
 
 // The size and the alignment of a type in bytes, as the C# emitter's `Layout` measures it: a `data` value as a structure of its
-// fields, a union as its tag and its room (Room), `void` as nothing.
+// fields, a block as its address, a union as its tag and its room (Room), `void` as nothing.
 data Size(long Bytes, long Align)
 
 Size Measure(Emit e, Type type) {
@@ -3318,6 +3467,10 @@ Size Measure(Emit e, Type type) {
         }
         EnumOf => size = Size(4, 4)
         DataOf d => {
+            if IsBlock(e, type) {
+                return Size(8, 8)
+            }
+
             mut long at = 0
             mut long align = 1
             for f in TheRecord(e, d.Name).Fields {
@@ -4104,7 +4257,8 @@ void | Fail EmitPrint(Emit e, Print p) {
 data Shown(string Ir, bool Made)
 
 // The text of a value as `print` shows it (A2 to A4): an integer's digits, made by the runtime; `true` or `false`; a string as it
-// is; a value of an enum by its name (EnumText); a `data` value by the name of its type and its fields (RecordText).
+// is; a value of an enum by its name (EnumText); a `data` value by the name of its type and its fields (RecordText), one that holds a
+// value of its own type by a function of the module (`text`, OtherHelper), as the C# emitter's `DerivedText` writes it.
 Shown ShowOf(Emit e, Value v) {
     if IsList(v.Type) {
         return ListText(e, v)
@@ -4121,6 +4275,12 @@ Shown ShowOf(Emit e, Value v) {
         text = Temp(e)
         Line(e, "  {text} = select i1 {v.Ir}, %kz.str {e.TrueText}, %kz.str {e.FalseText}")
         return Shown(text, false)
+    }
+
+    if Recursive(e, v.Type) {
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {OtherHelper(e, "text", v.Type)}({Ir(v.Type)} {v.Ir})")
+        return Shown(text, true)
     }
 
     mut shown = Shown(v.Ir, false)
@@ -4210,8 +4370,7 @@ Shown RecordText(Emit e, Record r, string value) {
         }
 
         pieces.Add(Piece(Constant(e, "{before}{f.Id} = "), false, false))
-        field = Temp(e)
-        Line(e, "  {field} = extractvalue {Ir(type)} {value}, {i}")
+        field = FieldOf(e, type, value, i)
         if IsInteger(f.Type) {
             wide = Widen(e, Value(f.Type, field, false), LongType())
             pieces.Add(Piece(wide.Ir, true, false))
@@ -4354,7 +4513,8 @@ void | Fail EmitSetField(Emit e, SetField s) {
     v.Read = true
     fixed = v.Kind != 0 || !v.Mut
     mut type = v.Type
-    mut indexes = List<string>()
+    mut indexes = List<int>()
+    mut owners = List<Type>()
     for id in s.Path {
         mut owner = ""
         match type {
@@ -4396,7 +4556,8 @@ void | Fail EmitSetField(Emit e, SetField s) {
             return Fail(s.Line, "unknown-name", "{Article(type)} has no member `{id}` (V10)")
         }
 
-        indexes.Add("i32 {found}")
+        indexes.Add(found)
+        owners.Add(type)
         type = next
     }
 
@@ -4406,9 +4567,49 @@ void | Fail EmitSetField(Emit e, SetField s) {
 
     value = Owned(e, Given(e, s.Value, type))
     given = Coerce(e, value, type, s.Line)
-    place = Temp(e)
-    Line(e, "  {place} = getelementptr {Ir(v.Type)}, ptr {v.Slot}, i32 0, {string.Join(", ", indexes)}")
-    StoreOver(e, given, place)
+    StoreOver(e, given, WritablePath(e, v.Slot, owners, indexes))
+}
+
+// M4, M3: the place of a path of fields from a variable's slot, as the C# emitter's `WritablePath` finds it: each plain `data` value on
+// it changes in its place, the steps through them one `getelementptr`, and a block after it was copied into the place that held it
+// (`copy`, OtherHelper), since another value may hold the same block, the place letting go of the block it held.
+string WritablePath(Emit e, string slot, List<Type> owners, List<int> indexes) {
+    mut place = slot
+    mut whole = owners[0]
+    mut steps = List<string>()
+    for k in 0..<owners.Count {
+        owner = owners[k]
+        if IsBlock(e, owner) {
+            if steps.Count > 0 {
+                at = Temp(e)
+                Line(e, "  {at} = getelementptr {Ir(whole)}, ptr {place}, i32 0, {string.Join(", ", steps)}")
+                place = at
+                steps = List<string>()
+            }
+
+            old = Temp(e)
+            copy = Temp(e)
+            Line(e, "  {old} = load ptr, ptr {place}")
+            Line(e, "  {copy} = call ptr {OtherHelper(e, "copy", owner)}(ptr {old})")
+            Line(e, "  store ptr {copy}, ptr {place}")
+            Released(e, Value(owner, old, false))
+            place = FieldAt(e, owner, copy, indexes[k])
+        } else {
+            if steps.Count == 0 {
+                whole = owner
+            }
+
+            steps.Add("i32 {indexes[k]}")
+        }
+    }
+
+    if steps.Count > 0 {
+        at = Temp(e)
+        Line(e, "  {at} = getelementptr {Ir(whole)}, ptr {place}, i32 0, {string.Join(", ", steps)}")
+        place = at
+    }
+
+    return place
 }
 
 void | Fail EmitDeclare(Emit e, Declare d) {
@@ -4975,9 +5176,7 @@ Value | Fail EmitMember(Emit e, Member m) {
         r = TheRecord(e, owner)
         for i in 0..<r.Fields.Count {
             if r.Fields[i].Id == m.Id {
-                t = Temp(e)
-                Line(e, "  {t} = extractvalue {Ir(target.Type)} {target.Ir}, {i}")
-                return Value(r.Fields[i].Type, t, false)
+                return Value(r.Fields[i].Type, FieldOf(e, target.Type, target.Ir, i), false)
             }
         }
     } else if m.Id == "Number" {
@@ -5058,8 +5257,8 @@ Value | Fail EmitCall(Emit e, Call c) {
 }
 
 // D2: a `data` value, made by its type's name and an argument for each field in order, each given as its field's type takes it
-// (Coerce); a call with other than an argument for each field is `argument-mismatch` (D11), a call of a type without fields,
-// whose value is its bare name, `syntax` (D8).
+// (Coerce), a block's after them all (MakeBlock); a call with other than an argument for each field is `argument-mismatch` (D11), a
+// call of a type without fields, whose value is its bare name, `syntax` (D8).
 Value | Fail EmitRecord(Emit e, Call c) {
     r = TheRecord(e, c.Callee)
     if r.Fields.Count == 0 {
@@ -5071,8 +5270,10 @@ Value | Fail EmitRecord(Emit e, Call c) {
     }
 
     type = RecordType(r.Id)
+    block = IsBlock(e, type)
     mut made = "undef"
     mut taken = List<string>()
+    mut values = List<string>()
     for k in 0..<c.Args.Count {
         f = r.Fields[k]
         value = Given(e, c.Args[k], f.Type)
@@ -5083,9 +5284,17 @@ Value | Fail EmitRecord(Emit e, Call c) {
 
         taken.Add(value.Ir)
         given = Coerce(e, value, f.Type, c.Line)
-        t = Temp(e)
-        Line(e, "  {t} = insertvalue {Ir(type)} {made}, {Ir(f.Type)} {given.Ir}, {k}")
-        made = t
+        if block {
+            values.Add(given.Ir)
+        } else {
+            t = Temp(e)
+            Line(e, "  {t} = insertvalue {Ir(type)} {made}, {Ir(f.Type)} {given.Ir}, {k}")
+            made = t
+        }
+    }
+
+    if block {
+        made = MakeBlock(e, type, values)
     }
 
     for ir in taken {
@@ -5100,6 +5309,28 @@ Value | Fail EmitRecord(Emit e, Call c) {
     }
 
     return Value(type, made, false)
+}
+
+// D10, R1: a block of the `data` type from the runtime's `Allocate`, which holds one count, the caller's, the number of its type
+// and the values of its fields, as the C# emitter's `Make` makes it; its last count gives it back to `Free` (DropBody).
+string MakeBlock(Emit e, Type type, List<string> values) {
+    block = BlockIr(TypeName(type))
+    end = Temp(e)
+    size = Temp(e)
+    p = Temp(e)
+    Line(e, "  {end} = getelementptr {block}, ptr null, i32 1")
+    Line(e, "  {size} = ptrtoint ptr {end} to i64")
+    Line(e, "  {p} = call ptr {Fn(e, "rt.common.Allocate.")}(i64 {size})")
+    Line(e, "  store i64 1, ptr {p}")
+    number = Temp(e)
+    Line(e, "  {number} = getelementptr {block}, ptr {p}, i32 0, i32 1")
+    Line(e, "  store i32 {TagOf(e, type)}, ptr {number}")
+    fields = FieldsOf(e, type)
+    for i in 0..<values.Count {
+        Line(e, "  store {Ir(fields[i].Type)} {values[i]}, ptr {FieldAt(e, type, p, i)}")
+    }
+
+    return p
 }
 
 Value | Fail EmitUnary(Emit e, Unary u) {
@@ -5829,7 +6060,8 @@ string Predicate(string op) => match op {
 }
 
 // D3, D12: whether two values of one type are equal: a string by the runtime's `Same`; a `data` value by its fields, each by its
-// own type's equality, every field equal, one without fields equal to itself; a value of every other type by its bits.
+// own type's equality, every field equal, one without fields equal to itself, one that holds a value of its own type by a function
+// of the module (`equal`, OtherHelper), as the C# emitter's `EqualBody` compares; a value of every other type by its bits.
 string Equal(Emit e, Type type, string left, string right) {
     if type == StringType() {
         same = Temp(e)
@@ -5857,13 +6089,22 @@ string Equal(Emit e, Type type, string left, string right) {
         return same
     }
 
-    r = TheRecord(e, record)
+    if Recursive(e, type) {
+        same = Temp(e)
+        Line(e, "  {same} = call i1 {OtherHelper(e, "equal", type)}({Ir(type)} {left}, {Ir(type)} {right})")
+        return same
+    }
+
+    return FieldsEqual(e, type, left, right)
+}
+
+// D3: whether every field of two `data` values of one type is equal, each by its own type's equality.
+string FieldsEqual(Emit e, Type type, string left, string right) {
+    r = TheRecord(e, TypeName(type))
     mut all = "true"
     for i in 0..<r.Fields.Count {
-        a = Temp(e)
-        b = Temp(e)
-        Line(e, "  {a} = extractvalue {Ir(type)} {left}, {i}")
-        Line(e, "  {b} = extractvalue {Ir(type)} {right}, {i}")
+        a = FieldOf(e, type, left, i)
+        b = FieldOf(e, type, right, i)
         same = Equal(e, r.Fields[i].Type, a, b)
         if all == "true" {
             all = same
@@ -7106,10 +7347,11 @@ Value | Fail StringCall(Emit e, Call m) {
 
 // ---- the counts (R1) ------------------------------------------------------------------------------------------------------
 
-// R1: whether a value of the type holds a block with a count: a string, a `data` value with a field that holds one, a union with a
-// case that holds one. A literal string holds none, which the count of its bytes says at run time (T15).
+// R1: whether a value of the type holds a block with a count: a string, a list, a block of a `data` type (IsBlock), a `data` value
+// with a field that holds one, a union with a case that holds one. A literal string holds none, which the count of its bytes says at
+// run time (T15).
 bool Counted(Emit e, Type type) {
-    if type == StringType() || IsList(type) {
+    if type == StringType() || IsList(type) || IsBlock(e, type) {
         return true
     }
 
@@ -7190,21 +7432,33 @@ string CountHelper(Emit e, string kind, Type type) {
 }
 
 // R1: the functions of CountHelper, each type's pair, those of the types they reach among them, as the C# emitter's `EachHeld` walks a
-// value: a `data` value's counted fields in their order, a union's counted case by its tag. They carry no line of the source.
+// value: a `data` value's counted fields in their order, a union's counted case by its tag, a block's count raised or lowered
+// (BlockCount), and the parts of a value that holds a block let go of in R1's order (ReleasePart); then the functions of OtherHelper,
+// and R1's work lists where a block is let go of (Drain). They carry no line of the source.
 void CountHelpers(Emit e) {
     e.Scope = -1
     mut i = 0
-    while i < e.Counts.Count {
-        type = e.Counts[i]
-        CountBody(e, "retain", type)
-        CountBody(e, "release", type)
-        i = i + 1
+    mut k = 0
+    while i < e.Counts.Count || k < e.Others.Count {
+        if i < e.Counts.Count {
+            type = e.Counts[i]
+            CountBody(e, "retain", type)
+            CountBody(e, "release", type)
+            i = i + 1
+        } else {
+            OtherBody(e, e.Others[k])
+            k = k + 1
+        }
     }
+
+    Drain(e)
 }
 
 void CountBody(Emit e, string kind, Type type) {
     v = Value(type, "%a0", false)
-    if IsList(type) {
+    if IsBlock(e, type) {
+        BlockCount(e, kind, type)
+    } else if IsList(type) {
         // M9, R1: a list's block held once more, or once less, the last holder letting go of its items' blocks and freeing it, as the
         // C# emitter's `release` helper of a list does
         if kind == "retain" {
@@ -7217,7 +7471,21 @@ void CountBody(Emit e, string kind, Type type) {
             Line(e, "  br i1 {last}, label %{free}, label %{done}")
             Open(e, free)
             item = ItemType(e, type)
-            if Counted(e, item) {
+            if HoldsPart(e, item, 1) {
+                // R1: the items' parts that end at once in their order, then, back to front, the parts that put a block on a work
+                // list, with the lists held, as the C# emitter's `release` helper of such a list lets go of them
+                under = HoldLists(e)
+                if HoldsPart(e, item, 0) {
+                    each = Items(e, "%a0", item)
+                    ReleasePart(e, Value(item, each.Item, false), 0)
+                    NextItem(e, each)
+                }
+
+                back = ItemsBack(e, "%a0", item)
+                ReleasePart(e, Value(item, back.Item, false), 1)
+                NextBack(e, back)
+                DrainHeld(e, under)
+            } else if Counted(e, item) {
                 each = Items(e, "%a0", item)
                 Released(e, Value(item, each.Item, false))
                 NextItem(e, each)
@@ -7228,6 +7496,17 @@ void CountBody(Emit e, string kind, Type type) {
             Open(e, done)
         }
 
+        Line(e, "  ret void")
+    } else if kind == "release" && HoldsPart(e, type, 1) {
+        // R1: the parts that end at once in their order, then, in the reverse order, those that put a block on a work list, with the
+        // lists held, as the C# emitter's `release` helper of a value that holds a block lets go of them
+        under = HoldLists(e)
+        if HoldsPart(e, type, 0) {
+            ReleasePart(e, v, 0)
+        }
+
+        ReleasePart(e, v, 1)
+        DrainHeld(e, under)
         Line(e, "  ret void")
     } else if IsUnion(type) {
         cases = CasesOf(e, type)
@@ -7244,9 +7523,7 @@ void CountBody(Emit e, string kind, Type type) {
         fields = TheRecord(e, TypeName(type)).Fields
         for i in 0..<fields.Count {
             if Counted(e, fields[i].Type) {
-                t = Temp(e)
-                Line(e, "  {t} = extractvalue {Ir(type)} %a0, {i}")
-                Counting(e, kind, Value(fields[i].Type, t, false))
+                Counting(e, kind, Value(fields[i].Type, FieldOf(e, type, "%a0", i), false))
             }
         }
 
@@ -7262,6 +7539,397 @@ void Counting(Emit e, string kind, Value v) {
     } else {
         Released(e, v)
     }
+}
+
+// R1, D10: a block's count raised (`retain`) or lowered (`release`), as the C# emitter's `RetainBlock` and `ReleaseBlock` write them:
+// the last count puts the block on its type's work list, linked through that count, which counts nothing from there on, and, unless a
+// release is already working the lists off, works them off (Drain), so that a chain of any length is freed with no deeper stack than
+// the nesting of the types in it.
+void BlockCount(Emit e, string kind, Type type) {
+    count = Temp(e)
+    left = Temp(e)
+    Line(e, "  {count} = load i64, ptr %a0")
+    if kind == "retain" {
+        Line(e, "  {left} = add i64 {count}, 1")
+        Line(e, "  store i64 {left}, ptr %a0")
+        Line(e, "  ret void")
+        return
+    }
+
+    Line(e, "  {left} = sub i64 {count}, 1")
+    Line(e, "  store i64 {left}, ptr %a0")
+    none = Temp(e)
+    last = Label(e)
+    held = Label(e)
+    Line(e, "  {none} = icmp eq i64 {left}, 0")
+    Line(e, "  br i1 {none}, label %{last}, label %{held}")
+    Open(e, last)
+    OtherHelper(e, "drop", type)
+    list = Pending(TypeName(type))
+    head = Temp(e)
+    busy = Temp(e)
+    drain = Label(e)
+    waits = Label(e)
+    Line(e, "  {head} = load ptr, ptr {list}")
+    Line(e, "  store ptr {head}, ptr %a0")
+    Line(e, "  store ptr %a0, ptr {list}")
+    Line(e, "  {busy} = load i1, ptr @\"stage1.releasing\"")
+    Line(e, "  br i1 {busy}, label %{waits}, label %{drain}")
+    Open(e, drain)
+    Line(e, "  store i1 true, ptr @\"stage1.releasing\"")
+    Line(e, "  call void @\"stage1.drain\"()")
+    Line(e, "  store i1 false, ptr @\"stage1.releasing\"")
+    Line(e, "  ret void")
+    Open(e, waits)
+    Line(e, "  ret void")
+    Open(e, held)
+    Line(e, "  ret void")
+}
+
+// R1: the work list of the blocks of the `data` type named, a global of the thread's own (Drain).
+string Pending(string id) => "@\"stage1.pending.{id}\""
+
+// R1: the work lists held while a release lets go of several values, as the C# emitter's `Hold` holds them: the flag of a release under
+// way read, then set, so that each block whose last count it lets go of waits on its list; DrainHeld ends the hold.
+string HoldLists(Emit e) {
+    under = Temp(e)
+    Line(e, "  {under} = load i1, ptr @\"stage1.releasing\"")
+    Line(e, "  store i1 true, ptr @\"stage1.releasing\"")
+    return under
+}
+
+// R1: the end of HoldLists: unless a release was under way before it, the lists worked off and the flag cleared.
+void DrainHeld(Emit e, string under) {
+    drain = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {under}, label %{done}, label %{drain}")
+    Open(e, drain)
+    Line(e, "  call void @\"stage1.drain\"()")
+    Line(e, "  store i1 false, ptr @\"stage1.releasing\"")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+// R1: whether letting go of a value of the type may put a block on a work list, as the C# emitter's `Listed` reads it: a block, and a
+// list, a plain `data` value or a union that holds one, each plain `data` type read once (`Seen`).
+bool Listed(Emit e, Type type) {
+    e.Seen = Map<string, int>()
+    return ListedIn(e, type)
+}
+
+bool ListedIn(Emit e, Type type) {
+    if IsBlock(e, type) {
+        return true
+    }
+
+    mut found = false
+    match type {
+        DataOf d => {
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    if !found && ListedIn(e, f.Type) {
+                        found = true
+                    }
+                }
+            }
+        }
+        UnionOf => {
+            for c in CasesOf(e, type) {
+                if !found && ListedIn(e, c) {
+                    found = true
+                }
+            }
+        }
+        ListOf l => found = ListedIn(e, ItemOf(e, l))
+        else => found = false
+    }
+
+    return found
+}
+
+bool IsData(Type type) {
+    mut found = false
+    match type {
+        DataOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// R1: whether a value of the type holds a counted part that a walk lets go of, as the C# emitter's `Holds` reads it: a plain `data`
+// value's fields and a union's cases are its parts, and any other counted value is one part, of the walk 0 where it ends at once, of
+// the walk 1 where it puts a block on a work list (Listed).
+bool HoldsPart(Emit e, Type type, int walk) {
+    if IsUnion(type) || (IsData(type) && !IsBlock(e, type)) {
+        mut parts = CasesOf(e, type)
+        if IsData(type) {
+            parts = List<Type>()
+            for f in FieldsOf(e, type) {
+                parts.Add(f.Type)
+            }
+        }
+
+        for part in parts {
+            if part != VoidType() && HoldsPart(e, part, walk) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    return Counted(e, type) && Listed(e, type) == (walk == 1)
+}
+
+// R1: the counted parts of a value that a walk lets go of, as the C# emitter's `ReleasePart` does: of a plain `data` value or a union
+// that holds a part that puts a block on a work list, those of the walk, in their order in the walk 0 and in the reverse order in the
+// walk 1, which, the lists being last in, first out, ends the blocks in the order of the fields (`release.ends`, `release.listed`,
+// OtherHelper); any other value whole.
+void ReleasePart(Emit e, Value v, int walk) {
+    if (IsUnion(v.Type) || (IsData(v.Type) && !IsBlock(e, v.Type))) && HoldsPart(e, v.Type, 1) {
+        Line(e, "  call void {OtherHelper(e, WalkName(walk), v.Type)}({Ir(v.Type)} {v.Ir})")
+        return
+    }
+
+    Released(e, v)
+}
+
+string WalkName(int walk) => match walk {
+    0 => "release.ends"
+    else => "release.listed"
+}
+
+// A function of the module for a type, written once after the program's functions (CountHelpers): `equal` and `text` of a `data` type
+// that holds a value of its own type, `copy` and `drop` of a block, and the walks of ReleasePart; its name. Its key joins the kind and the
+// type's name, which holds no `.`, in the map of the counts' types.
+string OtherHelper(Emit e, string kind, Type type) {
+    key = "{kind}.{TypeName(type)}"
+    if !e.CountAt.ContainsKey(key) {
+        e.CountAt[key] = e.Others.Count
+        e.Others.Add(key)
+    }
+
+    return "@\"stage1.{key}\""
+}
+
+// The body of a function of OtherHelper, by the kind its key starts with.
+void OtherBody(Emit e, string key) {
+    for kind in ["release.ends", "release.listed", "equal", "text", "copy", "drop"] {
+        if key.StartsWith("{kind}.") {
+            type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
+            KindBody(e, kind, type)
+            return
+        }
+    }
+}
+
+void KindBody(Emit e, string kind, Type type) {
+    v = Value(type, "%a0", false)
+    name = "@\"stage1.{kind}.{TypeName(type)}\""
+    if kind == "equal" {
+        // D3: every field equal, as the C# emitter's `EqualBody` compares them; a block holds one type alone here, whose number it need not
+        // compare, since no type of the subset derives from another
+        all = FieldsEqual(e, type, "%a0", "%a1")
+        Line(e, "  ret i1 {all}")
+        Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
+    if kind == "text" {
+        // A3: the name of its type and its fields, as the C# emitter's `DerivedText` writes it
+        shown = RecordText(e, TheRecord(e, TypeName(type)), "%a0")
+        Line(e, "  ret %kz.str {shown.Ir}")
+        Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
+        return
+    }
+
+    if kind == "copy" {
+        CopyBody(e, type)
+        Close(e, "define internal ptr {name}(ptr %a0) \{")
+        return
+    }
+
+    if kind == "drop" {
+        DropBody(e, type)
+        Close(e, "define internal void {name}(ptr %a0) \{")
+        return
+    }
+
+    walk = match kind {
+        "release.ends" => 0
+        else => 1
+    }
+
+    if IsUnion(type) {
+        cases = CasesOf(e, type)
+        labels = ByCase(e, v, cases)
+        for i in 0..<cases.Count {
+            Open(e, labels[i])
+            if cases[i] != VoidType() && HoldsPart(e, cases[i], walk) {
+                ReleasePart(e, Payload(e, v, cases[i]), walk)
+            }
+
+            Line(e, "  ret void")
+        }
+    } else {
+        FieldsWalked(e, type, walk)
+        Line(e, "  ret void")
+    }
+
+    Close(e, "define internal void {name}({Ir(type)} %a0) \{")
+}
+
+// R1: the fields of the `data` value `%a0` that a walk lets go of (ReleasePart), in their order in the walk 0 and in the reverse order in
+// the walk 1, read from the plain value or from its block.
+void FieldsWalked(Emit e, Type type, int walk) {
+    fields = FieldsOf(e, type)
+    for n in 0..<fields.Count {
+        mut i = n
+        if walk == 1 {
+            i = fields.Count - 1 - n
+        }
+
+        if HoldsPart(e, fields[i].Type, walk) {
+            ReleasePart(e, Value(fields[i].Type, FieldOf(e, type, "%a0", i), false), walk)
+        }
+    }
+}
+
+// R1: the end of a block whose last count was let go of, as the C# emitter's `DropBlock` writes it: the counted values in its fields let
+// go of in R1's order, those that end at once in their order, then back to front those that put a block on a work list, which ends those
+// blocks in the order of the fields, then the block given back to the standard library's `Free` with its size.
+void DropBody(Emit e, Type type) {
+    FieldsWalked(e, type, 0)
+    FieldsWalked(e, type, 1)
+    end = Temp(e)
+    size = Temp(e)
+    Line(e, "  {end} = getelementptr {BlockIr(TypeName(type))}, ptr null, i32 1")
+    Line(e, "  {size} = ptrtoint ptr {end} to i64")
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr %a0, i64 {size})")
+    Line(e, "  ret void")
+}
+
+// M3, M4: a new block with the bytes of a block, whose one count the caller holds and which holds a count of each counted value in its
+// fields, as the C# emitter's `CopyBlock` makes it.
+void CopyBody(Emit e, Type type) {
+    Use(e, "llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)")
+    end = Temp(e)
+    size = Temp(e)
+    copy = Temp(e)
+    Line(e, "  {end} = getelementptr {BlockIr(TypeName(type))}, ptr null, i32 1")
+    Line(e, "  {size} = ptrtoint ptr {end} to i64")
+    Line(e, "  {copy} = call ptr {Fn(e, "rt.common.Allocate.")}(i64 {size})")
+    Line(e, "  call void @llvm.memcpy.p0.p0.i64(ptr {copy}, ptr %a0, i64 {size}, i1 false)")
+    Line(e, "  store i64 1, ptr {copy}")
+    fields = FieldsOf(e, type)
+    for i in 0..<fields.Count {
+        if Counted(e, fields[i].Type) {
+            Retained(e, Value(fields[i].Type, FieldOf(e, type, copy, i), false))
+        }
+    }
+
+    Line(e, "  ret ptr {copy}")
+}
+
+// R1: the work lists of the blocks let go of, each a global of the thread's own, and the function that works them off, as the C#
+// emitter's `EmitDrain` writes them: each block on a type's list taken off, its count set back to 0 and ended (DropBody), which may put
+// more on the lists, round after round while a list holds a block. The flag of a release under way is declared here, once, after every
+// function that names it.
+void Drain(Emit e) {
+    mut drops = List<string>()
+    for key in e.Others {
+        if key.StartsWith("drop.") {
+            drops.Add(key.Substring(5, key.Bytes.Count - 5))
+        }
+    }
+
+    if drops.Count == 0 {
+        return
+    }
+
+    Global(e, "@\"stage1.releasing\" = internal thread_local global i1 false\n")
+    for id in drops {
+        Global(e, "{Pending(id)} = internal thread_local global ptr null\n")
+    }
+
+    e.Slots = e.Slots + 1
+    progress = "%v{e.Slots}"
+    Alloca(e, "  {progress} = alloca i1\n")
+    round = Label(e)
+    Line(e, "  br label %{round}")
+    Open(e, round)
+    Line(e, "  store i1 false, ptr {progress}")
+    for id in drops {
+        check = Label(e)
+        one = Label(e)
+        empty = Label(e)
+        Line(e, "  br label %{check}")
+        Open(e, check)
+        block = Temp(e)
+        none = Temp(e)
+        Line(e, "  {block} = load ptr, ptr {Pending(id)}")
+        Line(e, "  {none} = icmp eq ptr {block}, null")
+        Line(e, "  br i1 {none}, label %{empty}, label %{one}")
+        Open(e, one)
+        rest = Temp(e)
+        Line(e, "  {rest} = load ptr, ptr {block}")
+        Line(e, "  store ptr {rest}, ptr {Pending(id)}")
+        Line(e, "  store i64 0, ptr {block}")
+        Line(e, "  call void @\"stage1.drop.{id}\"(ptr {block})")
+        Line(e, "  store i1 true, ptr {progress}")
+        Line(e, "  br label %{check}")
+        Open(e, empty)
+    }
+
+    again = Temp(e)
+    done = Label(e)
+    Line(e, "  {again} = load i1, ptr {progress}")
+    Line(e, "  br i1 {again}, label %{round}, label %{done}")
+    Open(e, done)
+    Line(e, "  ret void")
+    Close(e, "define internal void @\"stage1.drain\"() \{")
+}
+
+// The opening of a walk of the items of a list back to front, as Items walks them in their order; NextBack closes it.
+Each ItemsBack(Emit e, string list, Type item) {
+    count = ListCount(e, list)
+    items = ItemsOf(e, list)
+    e.Slots = e.Slots + 1
+    counter = "%v{e.Slots}"
+    Alloca(e, "  {counter} = alloca i32\n")
+    last = Temp(e)
+    Line(e, "  {last} = sub i32 {count}, 1")
+    Line(e, "  store i32 {last}, ptr {counter}")
+    check = Label(e)
+    body = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    i = Temp(e)
+    more = Temp(e)
+    Line(e, "  {i} = load i32, ptr {counter}")
+    Line(e, "  {more} = icmp sge i32 {i}, 0")
+    Line(e, "  br i1 {more}, label %{body}, label %{done}")
+    Open(e, body)
+    wide = Temp(e)
+    at = Temp(e)
+    x = Temp(e)
+    Line(e, "  {wide} = sext i32 {i} to i64")
+    Line(e, "  {at} = getelementptr {Ir(item)}, ptr {items}, i64 {wide}")
+    Line(e, "  {x} = load {Ir(item)}, ptr {at}")
+    return Each(counter, check, done, x, wide)
+}
+
+void NextBack(Emit e, Each each) {
+    i = Temp(e)
+    n = Temp(e)
+    Line(e, "  {i} = load i32, ptr {each.Counter}")
+    Line(e, "  {n} = sub i32 {i}, 1")
+    Line(e, "  store i32 {n}, ptr {each.Counter}")
+    Line(e, "  br label %{each.Check}")
+    Open(e, each.Done)
 }
 
 // R1: a region, a statement's or a condition's: the counted values made in it that no place took over, its loose values, are let
@@ -7842,6 +8510,17 @@ string VerdictSeeing(string names, string text) {
     return verdict
 }
 
+// The text of the error stage 1 gives for a program, "" where it reads the program.
+string ErrorText(string text) {
+    mut said = ""
+    match Compile("t.kz", text.Bytes, false, Unbuilt()) {
+        Bytes => said = ""
+        Fail f => said = f.Text
+    }
+
+    return said
+}
+
 // Whether the IR stage 1 writes for a program holds the text given.
 bool Writes(string program, string part) => WritesIn(program, part, false)
 
@@ -8089,16 +8768,102 @@ test "values of two types compared, or a field given another type, are type-mism
     check(Verdict("data A(int X)\nint n = A(1)\nprint(n)\n") == "2 type-mismatch")
 }
 
-test "a data type that holds itself, in a list too, a base, a default, a body and generic parameters are not supported" {
-    check(Verdict("data Node(int X, Node Next)\nprint(1)\n") == "1 not supported")
-    check(Verdict("data A(B Inner)\ndata B(A Outer)\nprint(1)\n") == "1 not supported")
+test "a base, a default, a body, generic parameters and a union that holds itself through lists alone are not supported" {
     check(Verdict("data A(int X)\ndata B(int Y) : A\nprint(1)\n") == "2 not supported")
     check(Verdict("data A(int X = 1)\nprint(1)\n") == "1 not supported")
     check(Verdict("data A(int X) \{\n}\nprint(1)\n") == "1 not supported")
     check(Verdict("data A<T>(T X)\nprint(1)\n") == "1 not supported")
-    check(Verdict("data Node(int X, List<Node> Rest)\nprint(1)\n") == "1 not supported")
-    check(Verdict("data A(List<B> X)\ndata B(A Outer)\nprint(1)\n") == "1 not supported")
     check(Verdict("union Tree(int, List<Tree>)\nprint(1)\n") == "1 not supported")
+    check(Verdict("union T(int, List<U>)\nunion U(string, T)\nprint(1)\n") == "1 not supported")
+}
+
+test "a data type that holds a value of its own type, directly, through a union, through another type or through a list, is read" {
+    check(Verdict("data Node(int X, Node Rest)\nprint(1)\n") == "ok true")
+    check(Verdict("data A(B Inner)\ndata B(A Outer)\nprint(1)\n") == "ok true")
+    check(Verdict("data Node(int X, List<Node> Rest)\nprint(1)\n") == "ok true")
+    check(Verdict("data A(List<B> X)\ndata B(A Outer)\nprint(1)\n") == "ok true")
+    check(Verdict("union T(int, Box)\ndata Box(List<T> Items)\nT t = Box([1, Box(List<T>())])\nprint(t)\n") == "ok true")
+    check(Verdict("union T(int, Box)\ndata Box(T Inner)\nT t = Box(Box(1))\nprint(t == t)\n") == "ok true")
+    end = "data End\ndata Node(int V, Node | End Rest)\n"
+    check(Verdict("{end}mut n = Node(1, End)\nn = Node(2, n)\nprint(n.V)\nprint(n)\nprint(n == n)\nmatch n.Rest \{\n    Node m => print(m.V)\n    End => print(0)\n}\n") == "ok true")
+    check(Verdict("{end}mut n = Node(1, End)\nn.V = 2\nn.Rest = Node(3, End)\nprint(n)\n") == "ok true")
+    check(Verdict("{end}n = Node(1, End)\nn.V = 2\nprint(n)\n") == "4 assign-immutable")
+    check(Verdict("{end}n = Node(\"1\", End)\nprint(n)\n") == "3 type-mismatch")
+    check(Verdict("{end}data Tree(int V)\nprint(Node(1, End) == Tree(1))\n") == "4 type-mismatch")
+}
+
+test "a data type that holds itself through its fields and the cases of unions is a block, one that holds itself through a list a plain value" {
+    chain = "data End\ndata Node(int V, Node | End Rest)\nprint(Node(1, End))\n"
+    check(Writes(chain, "%\"stage1.d.Node\" = type ptr\n"))
+    check(Writes(chain, "%\"stage1.b.Node\" = type \{ i64, i32, i32, %\"stage1.u.Node|End\" }\n"))
+    check(Writes(chain, "%\"stage1.u.Node|End\" = type \{ i8, [1 x i64] }\n"))
+    check(!Writes(chain, "%\"stage1.d.End\" = type ptr\n"))
+    both = "data End\ndata A(int X, B | End Inner)\ndata B(A Outer)\nprint(1)\n"
+    check(Writes(both, "%\"stage1.d.A\" = type ptr\n"))
+    check(Writes(both, "%\"stage1.d.B\" = type ptr\n"))
+    tree = "data Tree(int V, List<Tree> Kids)\nprint(Tree(1, List<Tree>()))\n"
+    check(Writes(tree, "%\"stage1.d.Tree\" = type \{ i32, ptr }\n"))
+    check(!Writes(tree, "stage1.b.Tree"))
+    plain = "data End\ndata Node(int V, Node | End Rest)\ndata Holder(Node First)\nprint(1)\n"
+    check(Writes(plain, "%\"stage1.d.Holder\" = type \{ %\"stage1.d.Node\" }\n"))
+}
+
+test "a block is made by the runtime's Allocate with one count and its type's number, and its fields are read from it" {
+    program = "data End\ndata Node(int V, Node | End Rest)\nn = Node(7, End)\nprint(n.V)\n"
+    check(Writes(program, " = getelementptr %\"stage1.b.Node\", ptr null, i32 1\n"))
+    check(Writes(program, " = call ptr @\"rt.common.Allocate.\"(i64 "))
+    check(Writes(program, "  store i64 1, ptr "))
+    check(Writes(program, "  store i32 7, ptr "))
+    check(Writes(program, ", i32 0, i32 2\n"))
+    check(Writes(program, ", i32 0, i32 3\n"))
+    check(Writes(program, " = load i32, ptr "))
+}
+
+test "the equality and the text of a data type that holds itself are functions of the module, through a list too" {
+    chain = "data End\ndata Node(int V, Node | End Rest)\nn = Node(1, End)\nprint(n == n)\nprint(n)\n"
+    check(Writes(chain, "define internal i1 @\"stage1.equal.Node\"(%\"stage1.d.Node\" %a0, %\"stage1.d.Node\" %a1) \{\n"))
+    check(Writes(chain, "define internal %kz.str @\"stage1.text.Node\"(%\"stage1.d.Node\" %a0) \{\n"))
+    tree = "data Tree(int V, List<Tree> Kids)\nt = Tree(1, List<Tree>())\nprint(t == t)\nprint(t)\n"
+    check(Writes(tree, "define internal i1 @\"stage1.equal.Tree\"("))
+    check(Writes(tree, "define internal %kz.str @\"stage1.text.Tree\"("))
+    flat = "data P(int X)\np = P(1)\nprint(p == p)\nprint(p)\n"
+    check(!Writes(flat, "@\"stage1.equal.P\""))
+    check(!Writes(flat, "@\"stage1.text.P\""))
+}
+
+test "a path of fields through a block copies the block before it writes into it" {
+    program = "data End\ndata Node(int V, Node | End Rest)\ndata Holder(string Name, Node First)\nmut h = Holder(\"a\", Node(1, End))\nh.First.V = 5\nprint(h)\n"
+    check(Writes(program, " = call ptr @\"stage1.copy.Node\"(ptr "))
+    check(Writes(program, "define internal ptr @\"stage1.copy.Node\"(ptr %a0) \{\n"))
+    check(Writes(program, "  call void @llvm.memcpy.p0.p0.i64(ptr "))
+    flat = "data P(int X)\ndata Q(P Inner)\nmut q = Q(P(1))\nq.Inner.X = 2\nprint(q)\n"
+    check(Writes(flat, " = getelementptr %\"stage1.d.Q\", ptr %v1, i32 0, i32 0, i32 0\n"))
+    check(!Writes(flat, "stage1.copy."))
+}
+
+test "the last count of a block puts it on its type's work list, which one function works off, and a block is freed with its size" {
+    program = "data End\ndata Node(string Text, Node | End Rest)\nn = Node(\"a\", Node(\"b\", End))\nprint(n.Text)\n"
+    check(Writes(program, "@\"stage1.releasing\" = internal thread_local global i1 false\n"))
+    check(Writes(program, "@\"stage1.pending.Node\" = internal thread_local global ptr null\n"))
+    check(Writes(program, "define internal void @\"stage1.drain\"() \{\n"))
+    check(Writes(program, "define internal void @\"stage1.drop.Node\"(ptr %a0) \{\n"))
+    check(Writes(program, "  call void @\"std.Free.\"(ptr %a0, i64 "))
+    check(Writes(program, "  store ptr %a0, ptr @\"stage1.pending.Node\"\n"))
+    flat = "data P(string X)\np = P(\"a\")\nprint(p)\n"
+    check(!Writes(flat, "stage1.drain"))
+    check(!Writes(flat, "stage1.releasing"))
+}
+
+test "a named union that lists itself is union-cycle at the union of the cycle read last, through the unions it passes" {
+    cat = "data Cat\n\n"
+    check(Verdict("{cat}union A(Cat, B)\nunion B(int, A)\nprint(1)\n") == "4 union-cycle")
+    check(ErrorText("{cat}union A(Cat, B)\nunion B(int, A)\nprint(1)\n") == "`B` lists itself as a case through `A`, and a value of it would hold itself in place (D22)")
+    check(ErrorText("{cat}union A(Cat, B)\nunion B(int, C)\nunion C(string, A)\nprint(1)\n") == "`C` lists itself as a case through `A` and `B`, and a value of it would hold itself in place (D22)")
+    check(Verdict("{cat}union A(Cat, B)\nunion B(int, A)\nunion C(string, A)\nprint(1)\n") == "4 union-cycle")
+    check(Verdict("{cat}union Pet(Cat, Herd)\nunion Herd(Pet, Cat)\nprint(1)\n") == "4 union-cycle")
+    check(Verdict("{cat}union A(Cat, B)\nunion B(int, A)\nunion C(string, D)\nunion D(bool, C)\nprint(1)\n") == "6 not supported")
+    check(Verdict("{cat}union Pet(Pet)\nprint(1)\n") == "3 not supported")
+    check(Verdict("{cat}union A(Cat, B)\nunion B(int, Cat)\nprint(1)\n") == "ok true")
 }
 
 test "a field of void is syntax" {
