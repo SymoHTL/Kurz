@@ -491,8 +491,9 @@ tables, so that a stack overflow names the line the C# compiler's program names.
 types, `%"stage1.d.Name"`, in its variable's own place, and a value of an enum the `i32` of its number, or of its place among the
 values of an enum that numbers none.
 
-It finds its variables, its functions, its types and the names every file sees through `Map` (M9), as Rust's compiler finds its
-names through hash maps (design record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Map"): one map of the
+It finds its variables and its functions through `Map` (M9), as Rust's compiler finds its names through hash maps (design
+record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Map"), and its types and the names every file sees
+so too *(assumed: the answer read for every table of names stage 1 keeps)*: one map of the
 variables in sight, each of which keeps the depth of its scope, whose end takes its variables out of the map. Its IR text is
 strings grown in place (X16), as Rust's `String::push_str` grows its buffer: a measurement of one IR text found `Bytes`,
 `TextBuilder` (X15) and such a string within 5% of each other, and where two are so the reading takes the string that grows in
