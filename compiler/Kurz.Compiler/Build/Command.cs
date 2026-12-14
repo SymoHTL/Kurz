@@ -622,12 +622,14 @@ public static class Command
 
     /// <summary>
     /// The program whose module, without its function <c>kz.main</c>, is the IR <c>kurz runtime-ir</c> writes: it reaches every function of
-    /// the runtime a program of the compiler written in Kurz calls, four of them, <c>rt.common.Print.</c>, the print of a text that every
-    /// print ends in, <c>rt.common.TextOfLong.</c>, the text of a number, <c>rt.common.Raise.</c>, the raise of an exception, and
-    /// <c>rt.common.Same.</c>, the comparison of two strings, as <c>CommandTests</c> holds them, so that the emitter writes them into the
-    /// module.
+    /// the runtime a program of the compiler written in Kurz calls, eight of them, <c>rt.common.Print.</c>, the print of a text that every
+    /// print ends in, <c>rt.common.TextOfLong.</c>, the text of a number, <c>rt.common.Raise.</c>, the raise of an exception,
+    /// <c>rt.common.Same.</c>, the comparison of two strings, and the four that write the text of a data value in one block, as an
+    /// interpolation writes its pieces, <c>rt.common.AllocateString.</c>, the room of a string, <c>rt.common.DigitCount.</c> and
+    /// <c>rt.common.WriteDigits.</c>, the digits of a number counted and written, and <c>std.StringTakeOver.</c>, the block taken over
+    /// as a string's, as <c>CommandTests</c> holds them, so that the emitter writes them into the module.
     /// </summary>
-    internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\n";
+    internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\nprint(\"{n}{s}\")\n";
 
     /// <summary>
     /// <c>kurz runtime-ir [--release] -o file.ll</c>: writes to the file the IR of the runtime of the machine's target and of <c>std/</c>, as
