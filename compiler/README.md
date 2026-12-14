@@ -362,9 +362,10 @@ failure exits with 1. `CommandTests` holds each of these.
 
 `kurz runtime-ir [--release] -o <file.ll> --object <file.o>`, the second form, also compiles that runtime once into the object, `.obj`
 on Windows, with the clang and the options a build of the command compiles its IR with, which stage 1 links its own module to
-instead of joining its IR to the runtime's text for every program, as Rust links a `std` it compiled once (design record, section
-2: the owner, 2026-12-13, issue 763, comment 7682210617, "Compile once, link"; the spelling of the flag and of the line that names
-the object, and no global made linkable *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:` and the
+instead of joining its IR to the runtime's text for every program, in a test build and in a release build alike, as Rust links a
+`std` it compiled once in both profiles (design record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617,
+"Compile once, link", and 2026-12-14, issue 39, comment 7690979429, "Link in both, as Rust"; the spelling of the flag and of the
+line that names the object, and no global made linkable *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:` and the
 object's full path; each function the module's `kz.main` calls, the eight this section names among them, defined without
 `internal` under its name, so that another module links to it; and `kz.main` declared where its definition stood, which that
 other module defines. Every other function and global of the runtime keeps its linkage, so that a release build's optimiser
@@ -460,7 +461,8 @@ Any other command line gets the usage on standard error and the exit code 1:
            stage1 check --runtime <runtime.ll> <file.kz>...
 
 `build` reads the file, checks it and writes its IR. Where the IR of `--runtime`, which `kurz runtime-ir` wrote for the same
-build, `--release` for a release build, names an object in its `; object:` line, `build` writes a module of its own, its
+build, `--release` for a release build, names an object in its `; object:` line, in a release build as in a test build (the
+owner, 2026-12-14, issue 39, comment 7690979429, "Link in both, as Rust"), `build` writes a module of its own, its
 functions, a declaration of each function of the runtime it calls, read from the line that defines that function in the IR, and
 the definitions of the runtime's types those name, and hands that module, on its standard input, and the object to the clang that
 file's `; clang:` line names, with the options of its `; options:` line; where the IR names no object, `build` joins its IR to

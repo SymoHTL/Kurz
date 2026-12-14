@@ -648,8 +648,9 @@ public static partial class Command
     /// <para>
     /// The second form, <c>kurz runtime-ir [--release] -o file.ll --object file.o</c> (<c>.obj</c> on Windows), writes the runtime compiled
     /// once into that object, as Rust links a <c>std</c> it compiled once (section 2, the owner, 2026-12-13, issue 763, comment 7682210617,
-    /// "Compile once, link"; assumed there: the spelling of the flag and of the line that names the object): the text is the module the
-    /// object is compiled from, in which the functions the top-level code of <see cref="RuntimeHarness"/> calls, those a program of the
+    /// "Compile once, link", and for a release build as for a test build, 2026-12-14, issue 39, comment 7690979429, "Link in both, as Rust";
+    /// assumed there: the spelling of the flag and of the line that names the object, and no global of the runtime made linkable): the text
+    /// is the module the object is compiled from, in which the functions the top-level code of <see cref="RuntimeHarness"/> calls, those a program of the
     /// compiler written in Kurz calls, are defined without <c>internal</c>, so that a module of its own links to them under the same names
     /// (<see cref="Linkable"/>), and <c>kz.main</c> is declared where its definition stood, after a fifth line, <c>; object:</c> and the
     /// object's full path; the object is the text compiled by the clang and with the options a build of this command compiles with
@@ -774,7 +775,8 @@ public static partial class Command
     /// <paramref name="stop"/>, made a declaration, which the module linked to the object defines, and each function that definition calls
     /// defined without <c>internal</c>, so that the other module links to it by its name, which carries the line of its declaration. Every
     /// other function and global keeps its linkage, so that the optimiser of a release build drops and inlines them inside the object as a
-    /// build does; the code of a program of the compiler written in Kurz names no global of the runtime.
+    /// build does; the code of a program of the compiler written in Kurz names no global of the runtime (that no global is made linkable is
+    /// assumed there).
     /// </summary>
     internal static string Linkable(string ir, int start, int stop, string newline)
     {
