@@ -2055,10 +2055,14 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // program's `PATH`, a part between quotes holding a `;`, an empty part passed over and a drive alone joined with no separator, as
         // Rust 1.82's `resolve_exe` and `split_paths` look, never in the working directory; the first file found is the program, none
         // is 1, `NotFound`; a name with a separator is the path, given `.exe` where the file with it is there and it does not end in
-        // `.exe` in any case; a name that ends in a separator is 2, `InvalidInput`
+        // `.exe` in any case; a name that ends in a separator is 2, `InvalidInput`; and a directory of the search that starts with `\\?\`
+        // is joined as Rust 1.82's `search_paths` joins it, by `PathBuf::push`'s branch for a verbatim prefix (`_push`, issue 815), a
+        // `/` there no separator and an empty component dropped
         const string childPath = $"A=1\0Path={Drive}\\c1;{Drive}\\c2\0\0";
+        const string verbatimPath = $"Path=\\\\?\\{Drive}\\c1/;\\\\?\\{Drive}\\c2\\\\\0\0";
         var text = ProcessTests.WindowsFunctions("long Resolved(", "bool SearchedIn(", "bool Candidate(", "long Joined(", "long Prefix(", "long WideAt(",
-            "long LowerUnit(", "long Ascii(", "long UnitsOf(", "bool Utf8(", "long VerbatimPrefix(", "long BackslashFrom(") + WindowsCalls + $$"""
+            "long LowerUnit(", "long Ascii(", "long UnitsOf(", "bool Utf8(", "long VerbatimPrefix(", "long BackslashFrom(", "bool Verbatim(",
+            "long JoinedVerbatim(", "long Dots(") + WindowsCalls + $$"""
             void Find(string name, bool changed, List<ushort> environment) {
                 units = Filled(256, 0)
                 path = Filled(32768, 0)
@@ -2093,6 +2097,7 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Find("{{Drive}}\\tools\\Run.EXE", false, none)
             Find("x\\", false, none)
             Find("x/", false, none)
+            Find("tool", true, {{Units(verbatimPath)}})
 
             """;
         var (code, output, error) = RanRaw(text, "windows-program-search");
@@ -2111,6 +2116,7 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 "look dir/y.exe", "dir/y: found dir/y",
                 $@"{Drive}\tools\Run.EXE: found {Drive}\tools\Run.EXE",
                 @"x\: 2", "x/: 2",
+                $@"look \\?\{Drive}\c1/\tool.exe", $@"look \\?\{Drive}\c2\tool.exe", .. Looks("tool.exe", 7), $@"tool: found {Drive}\p3\tool.exe",
             ],
             output);
     }
@@ -2124,7 +2130,13 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // is no drive alone; a path from the root with no prefix after the prefix of the directory, a drive, `\\server\share` or
         // `\\?\UNC\server\share`, as Rust 1.82's `parse_prefix` reads it, or as it
         // stands where the directory has none; a path with a prefix, a drive with or without a root or two separators, as it stands,
-        // and so every path where no `Dir` is set; and a path the join would take past the 32768 units of the buffer is 1, `NotFound`
+        // and so every path where no `Dir` is set; and a path the join would take past the 32768 units of the buffer is 1, `NotFound`.
+        // Under a directory that starts with `\\?\`, where Windows reads each unit as it stands, a path with no prefix is joined as Rust
+        // 1.82's `PathBuf::push` joins it in its branch for a verbatim prefix (`_push`, issue 815): the directory's components split at a
+        // `\` alone, its `.` and `..` kept and an empty one dropped, the path's split at a `/` or a `\`, a root back to the prefix, a `.`
+        // dropped, a `..` taking off the last name and dropped where the last is the root, a `.` or a `..`, a `\` between two of them and
+        // after the prefix where the root stands alone; a directory that starts with `\\.\` keeps the join of one with no `\\?\`; and the
+        // bound is read on the joined path, so that a `..` takes off a name past it and a path whose join is past it is 1
         var output = FoundFrom($$"""
             Find("dir\\x", "work")
             Find("dir/y", "work\\")
@@ -2140,12 +2152,29 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Find("\\\\host\\share\\x", "work")
             Find("\\\\host\\share\\x", "{{Drive}}\\work")
             Find("dir\\x", "")
+            Find("/tools/x", "\\\\?\\UNC\\host\\share\\work")
+            Find("x/y", "\\\\?\\UNC\\host\\share\\work")
+            Find(".\\x", "\\\\?\\UNC\\host\\share\\work")
+            Find("..\\x", "\\\\?\\UNC\\host\\share\\work")
+            Find("..\\..\\x", "\\\\?\\UNC\\host\\share\\work")
+            Find("x\\..", "\\\\?\\UNC\\host\\share")
+            Find("../x/y", "\\\\?\\{{Drive}}\\work")
+            Find("..\\..", "\\\\?\\{{Drive}}\\work")
+            Find("x/y", "\\\\?\\{{Drive}}\\a\\\\b\\")
+            Find("..\\x", "\\\\?\\{{Drive}}\\a\\.\\..")
+            Find("x/y", "\\\\.\\pipe\\work")
             mut deep = "d"
             while deep.Bytes.Count < 32768 {
                 deep = "{deep}{deep}"
             }
 
             Find("dir\\x", deep)
+            Find("..\\x", "\\\\?\\{{Drive}}\\{deep}")
+            Find("\\x", "\\\\?\\{{Drive}}\\{deep}")
+            Find("x\\y", "\\\\?\\{{Drive}}\\{deep}")
+            Find("x\\..\\y", "\\\\?\\{{Drive}}\\{deep}")
+            Find("..\\..\\x", "\\\\?\\{{Drive}}\\{deep}\\..")
+            Find("x\\..", "\\\\?\\{deep}")
 
             """, "windows-program-from-dir");
         Assert.Equal(
@@ -2164,7 +2193,21 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 @"look \\host\share\x.exe", @"\\host\share\x: found \\host\share\x",
                 @"look \\host\share\x.exe", @"\\host\share\x: found \\host\share\x",
                 @"look dir\x.exe", @"dir\x: found dir\x.exe",
+                @"look \\?\UNC\host\share\tools\x.exe", @"/tools/x: found \\?\UNC\host\share\tools\x",
+                @"look \\?\UNC\host\share\work\x\y.exe", @"x/y: found \\?\UNC\host\share\work\x\y",
+                @"look \\?\UNC\host\share\work\x.exe", @".\x: found \\?\UNC\host\share\work\x",
+                @"look \\?\UNC\host\share\x.exe", @"..\x: found \\?\UNC\host\share\x",
+                @"look \\?\UNC\host\share\x.exe", @"..\..\x: found \\?\UNC\host\share\x",
+                @"look \\?\UNC\host\share.exe", @"x\..: found \\?\UNC\host\share",
+                $@"look \\?\{Drive}\x\y.exe", $@"../x/y: found \\?\{Drive}\x\y",
+                $@"look \\?\{Drive}\.exe", $@"..\..: found \\?\{Drive}\",
+                $@"look \\?\{Drive}\a\b\x\y.exe", $@"x/y: found \\?\{Drive}\a\b\x\y",
+                $@"look \\?\{Drive}\a\.\..\x.exe", $@"..\x: found \\?\{Drive}\a\.\..\x",
+                @"look \\.\pipe\work\x/y.exe", @"x/y: found \\.\pipe\work\x/y",
                 @"dir\x: 1",
+                $@"look \\?\{Drive}\x.exe", $@"..\x: found \\?\{Drive}\x",
+                $@"look \\?\{Drive}\x.exe", $@"\x: found \\?\{Drive}\x",
+                @"x\y: 1", @"x\..\y: 1", @"..\..\x: 1", @"x\..: 1",
             ],
             output);
     }
@@ -2195,7 +2238,8 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
     private IReadOnlyList<string> FoundFrom(string finds, string name)
     {
         var text = ProcessTests.WindowsFunctions("long Resolved(", "bool SearchedIn(", "bool Candidate(", "long Joined(", "long Prefix(", "long WideAt(",
-            "long LowerUnit(", "long Ascii(", "long UnitsOf(", "bool Utf8(", "long VerbatimPrefix(", "long BackslashFrom(") + WindowsCalls + $$"""
+            "long LowerUnit(", "long Ascii(", "long UnitsOf(", "bool Utf8(", "long VerbatimPrefix(", "long BackslashFrom(", "bool Verbatim(",
+            "long JoinedVerbatim(", "long Dots(") + WindowsCalls + $$"""
             void Find(string name, string dir) {
                 units = Filled(256, 0)
                 directory = Filled(long(dir.Bytes.Count) + 1, 0)

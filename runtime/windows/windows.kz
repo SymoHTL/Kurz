@@ -3829,7 +3829,9 @@ void EnvironmentBlock(byte* at, byte* scratch, byte* index, ushort* block, List<
 // 2026-12-13, issue 775, comment 7671177079, C1, "From Dir on both"), as Rust 1.82's `PathBuf::push` joins them *(assumed in
 // section 12)*: a path with a prefix, a drive and its `:` or two separators, stands as it is; a path from the root with no prefix,
 // `\x` or `/x`, takes the prefix of `Dir` (`Prefix`), or stands as it is where `Dir` has none; any other path follows `Dir` and
-// the separator of `Joined`; and 1 where the two do not fit in `path`, as in `Candidate`. The path is given `.exe` where
+// the separator of `Joined`; and 1 where the two do not fit in `path`, as in `Candidate`. Under a `Dir` that starts with `\\?\`, a
+// path with no prefix is joined by the branch of `PathBuf::push` for a verbatim prefix, its `/`, `.` and `..` read there, and 1 where
+// the joined path does not fit (`JoinedVerbatim`, issue 815). The path is given `.exe` where
 // it does not end in it and the file with it is there (`GetFileAttributesW`), else as it is, for `CreateProcessW` to find or refuse;
 // a name that holds none is looked for, given `.exe` where it holds no `.`, in the directories of the `PATH` of the environment's
 // block `environment` where a member changed it, then in the directory of the program's own file, the system's directory, the
@@ -3860,7 +3862,8 @@ long Resolved(byte* name, long units, byte* path, byte* list, byte* environment,
             bool rooted = first == 47 || first == 92
             bool prefixed = second == 58 || (rooted && (second == 47 || second == 92))
             mut long at = 0
-            if directoryUnits > 0 && !prefixed {
+            bool verbatim = directoryUnits > 0 && !prefixed && Verbatim(directory, directoryUnits)
+            if directoryUnits > 0 && !prefixed && !verbatim {
                 mut long kept = directoryUnits
                 if rooted {
                     kept = Prefix(directory, directoryUnits)
@@ -3882,18 +3885,28 @@ long Resolved(byte* name, long units, byte* path, byte* list, byte* environment,
                 }
             }
 
-            mut long k = 0
-            while k <= units {
-                *Ptr<ushort>(path + (at + k) * 2) = *Ptr<ushort>(name + k * 2)
-                k = k + 1
+            mut long end = at + units
+            if verbatim {
+                end = JoinedVerbatim(path, directory, directoryUnits, name, units)
+                if end < 0 {
+                    return 1
+                }
+
+                *Ptr<ushort>(path + end * 2) = ushort(0)
+            } else {
+                mut long k = 0
+                while k <= units {
+                    *Ptr<ushort>(path + (at + k) * 2) = *Ptr<ushort>(name + k * 2)
+                    k = k + 1
+                }
             }
 
             bool exe = units >= 4 && LowerUnit(name, units - 4) == 46 && LowerUnit(name, units - 3) == 101 && LowerUnit(name, units - 2) == 120 && LowerUnit(name, units - 1) == 101
             if !exe {
-                Ascii(path, at + units, ".exe")
-                *Ptr<ushort>(path + (at + units + 4) * 2) = ushort(0)
+                Ascii(path, end, ".exe")
+                *Ptr<ushort>(path + (end + 4) * 2) = ushort(0)
                 if GetFileAttributesW(path) == 4294967295 {
-                    *Ptr<ushort>(path + (at + units) * 2) = ushort(0)
+                    *Ptr<ushort>(path + end * 2) = ushort(0)
                 }
             }
 
@@ -3988,22 +4001,35 @@ bool SearchedIn(byte* list, long count, byte* name, long units, bool dotted, byt
 }
 
 // The path of the program at `name`, `units` units, in the directory of `size` units at `path`, written there after it (`Joined`),
-// and `.exe` after the name where `dotted` is false: whether a file is there (`GetFileAttributesW`, as Rust's `program_exists` reads
-// it).
+// or, where the directory starts with `\\?\`, joined to it as Rust 1.82's `search_paths` joins it, by `PathBuf::push`'s branch for a
+// verbatim prefix (`JoinedVerbatim`, issue 815), and `.exe` after the name where `dotted` is false: whether a file is there
+// (`GetFileAttributesW`, as Rust's `program_exists` reads it).
 bool Candidate(byte* path, long size, byte* name, long units, bool dotted) {
-    if size + units + 6 > 32768 {
+    bool verbatim = Verbatim(path, size)
+    if !verbatim && size + units + 6 > 32768 {
         return false
     }
 
-    mut long at = Joined(path, size)
-    raw {
-        mut long k = 0
-        while k < units {
-            *Ptr<ushort>(path + (at + k) * 2) = *Ptr<ushort>(name + k * 2)
-            k = k + 1
+    mut long at = 0
+    if verbatim {
+        at = JoinedVerbatim(path, path, size, name, units)
+        if at < 0 {
+            return false
+        }
+    } else {
+        at = Joined(path, size)
+        raw {
+            mut long k = 0
+            while k < units {
+                *Ptr<ushort>(path + (at + k) * 2) = *Ptr<ushort>(name + k * 2)
+                k = k + 1
+            }
         }
 
         at = at + units
+    }
+
+    raw {
         if !dotted {
             at = Ascii(path, at, ".exe")
         }
@@ -4014,7 +4040,8 @@ bool Candidate(byte* path, long size, byte* name, long units, bool dotted) {
 }
 
 // The unit at which a name joins the directory of `size` units at `path`, as Rust 1.82's `PathBuf::push` joins them: after a `\`
-// written there where the directory ends in no separator and is no drive alone, else at the directory's end.
+// written there where the directory ends in no separator and is no drive alone, else at the directory's end; a directory that
+// starts with `\\?\` is joined by `JoinedVerbatim` (issue 815).
 long Joined(byte* path, long size) {
     long last = LowerUnit(path, size - 1)
     bool drive = size == 2 && last == 58
@@ -4027,6 +4054,121 @@ long Joined(byte* path, long size) {
     }
 
     return size + 1
+}
+
+// The count of the units of the path written at `path` that joins the name of `units` units at `name`, which has no prefix, to the
+// directory of `size` units at `directory`, which starts with `\\?\` (`Verbatim`) and may be `path`, as Rust 1.82's `PathBuf::push`
+// joins them in its branch for a verbatim prefix (`_push`, issue 815), where Windows reads each unit as it stands, a `/`, a `.` and a
+// `..` among them: the directory's prefix (`VerbatimPrefix`), then its components after its root, split at a `\` alone, each `.` and
+// `..` kept and an empty one dropped, then the name's, split at a `/` or a `\`, a root taking the path back to the prefix, a `.` and
+// an empty one dropped, and a `..` taking off the last component where that is a name, neither `.` nor `..` (`Dots`), else dropped;
+// a `\` written before each component, and after the prefix where the root stands with no component after it. -1 where the path,
+// `.exe` and a NUL pass 32768 units, read on the joined path: a component that would pass them is counted and not written, and a
+// `..` after it takes it off; the prefix is written once the path fits.
+long JoinedVerbatim(byte* path, byte* directory, long size, byte* name, long units) {
+    long prefix = VerbatimPrefix(directory, size)
+    mut long at = prefix
+    mut bool root = prefix < size
+    mut long over = 0
+    mut long named = 0
+    mut byte* from = directory
+    mut long count = size
+    mut bool own = false
+    mut long i = prefix + 1
+    while i < count || !own {
+        if i >= count {
+            // the name's components, after its root where it starts with one
+            from = name
+            count = units
+            own = true
+            i = 0
+            long first = LowerUnit(name, 0)
+            if first == 47 || first == 92 {
+                at = prefix
+                root = true
+                over = 0
+                named = 0
+                i = 1
+            }
+        } else {
+            mut long end = i
+            while end < count && LowerUnit(from, end) != 92 && (!own || LowerUnit(from, end) != 47) {
+                end = end + 1
+            }
+
+            long dots = Dots(from, i, end)
+            if own && dots == 2 {
+                if over > 0 && named > 0 {
+                    over = over - 1
+                    named = named - 1
+                } else if over == 0 && at > prefix {
+                    mut long start = at - 1
+                    while LowerUnit(path, start) != 92 {
+                        start = start - 1
+                    }
+
+                    if Dots(path, start + 1, at) == 0 {
+                        at = start
+                    }
+                }
+            } else if end > i && (!own || dots == 0) {
+                if over > 0 || at + end - i + 6 > 32768 {
+                    over = over + 1
+                    named = named + 1
+                    if dots > 0 {
+                        named = 0
+                    }
+                } else {
+                    raw {
+                        *Ptr<ushort>(path + at * 2) = ushort(92)
+                        mut long k = i
+                        while k < end {
+                            *Ptr<ushort>(path + (at + 1 + k - i) * 2) = *Ptr<ushort>(from + k * 2)
+                            k = k + 1
+                        }
+                    }
+
+                    at = at + 1 + end - i
+                }
+            }
+
+            i = end + 1
+        }
+    }
+
+    bool alone = root && at == prefix
+    if alone {
+        at = at + 1
+    }
+
+    if over > 0 || at + 5 > 32768 {
+        return -1
+    }
+
+    raw {
+        mut long d = 0
+        while d < prefix {
+            *Ptr<ushort>(path + d * 2) = *Ptr<ushort>(directory + d * 2)
+            d = d + 1
+        }
+
+        if alone {
+            *Ptr<ushort>(path + prefix * 2) = ushort(92)
+        }
+    }
+
+    return at
+}
+
+// 1 where the units from `start` to `end` at `text` are `.`, 2 where they are `..`, else 0: a component of a verbatim path that is
+// `CurDir`, `ParentDir` or a name, as Rust 1.82's `parse_single_component` reads it.
+long Dots(byte* text, long start, long end) {
+    long length = end - start
+    if length < 1 || length > 2 || LowerUnit(text, start) != 46 || LowerUnit(text, end - 1) != 46 {
+        return 0
+    }
+
+    return length
 }
 
 // The count of the units of the prefix of the path of `units` units at `path`, as Rust 1.82's `parse_prefix` reads one on Windows:
@@ -4048,7 +4190,7 @@ long Prefix(byte* path, long units) {
         return 0
     }
 
-    if units >= 4 && first == 92 && second == 92 && LowerUnit(path, 2) == 63 && LowerUnit(path, 3) == 92 {
+    if Verbatim(path, units) {
         return VerbatimPrefix(path, units)
     }
 
@@ -4067,6 +4209,12 @@ long Prefix(byte* path, long units) {
     }
 
     return units
+}
+
+// Whether the path of `units` units at `path` starts with `\\?\`, a verbatim prefix as Rust 1.82's `parse_prefix` reads one, its
+// four units as they stand, with no `/` among them (`\\.\` is none).
+bool Verbatim(byte* path, long units) {
+    return units >= 4 && LowerUnit(path, 0) == 92 && LowerUnit(path, 1) == 92 && LowerUnit(path, 2) == 63 && LowerUnit(path, 3) == 92
 }
 
 // The count of the units of the prefix of the path of `units` units at `path`, which starts with `\\?\`, as Rust 1.82's

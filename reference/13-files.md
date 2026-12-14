@@ -5912,9 +5912,15 @@ from `Dir` as Rust 1.82's `PathBuf::push` joins them: a path
 with a prefix, a drive, `C:x\y` among them, or two separators, as it stands, one from the root with no prefix,
 `\x`, on the prefix of `Dir` as Rust 1.82's `parse_prefix` reads it, a drive, two separators and two names,
 or `\\?\UNC\` and the two names after it, or as it stands where `Dir` has none, and any other after `Dir`,
-with a `\` between them where `Dir` ends in no separator and is no drive alone, a letter and its colon, and
-a path the join takes past the 32768 units the runtime holds for it `NotFound`, as a candidate of the
-search that does not fit is not found, where Rust 1.82's `PathBuf::push` has no bound)*. Each stream the
+with a `\` between them where `Dir` ends in no separator and is no drive alone, a letter and its colon,
+but under a `Dir` that starts with `\\?\`, where Windows reads each unit as it stands, a path with no
+prefix as the branch of `PathBuf::push` for a verbatim prefix joins them, and so a directory of the search
+that starts with `\\?\` (issue 815): the components of `Dir`, split at a `\` alone, its `.` and `..` kept,
+then the path's, split at a `/` or a `\`, a root taking the join back to the prefix of `Dir`, a `.`
+dropped and a `..` taking off the last component where that is a name, else dropped, with a `\` between
+two of them, and a path whose join, after the `.` and `..` it drops, passes the 32768 units the runtime
+holds for it `NotFound`, as a candidate of the search that does not fit is not found, where Rust 1.82's
+`PathBuf::push` has no bound)*. Each stream the
 child gets is a pipe the program reads or writes, the
 device `\\.\NUL` or the program's own stream, made inheritable for the start, which takes every
 inheritable handle, under a lock of the process, so that two starts at one time hand each child its own
