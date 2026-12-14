@@ -152,21 +152,22 @@ public sealed partial class Checker
     /// <summary>
     /// Whether a hole holding the value of <paramref name="e"/> runs a <c>Text()</c> method of the program as it is made text: an
     /// instance of a class, or a value of a data type, an interface or a type parameter whose type declares one (A5, A9, A10, D16), and
-    /// a value whose text holds the text of such a value, a list, a map, a nullable or a <c>data</c> value whose fields hold one
-    /// (A3, A4).
+    /// a value whose text holds the text of such a value, a list, a map, a nullable, a weak reference (A4 with R3) or a <c>data</c>
+    /// value whose fields hold one (A3, A4), its type arguments read at each use and its fields once for each data type.
     /// </summary>
     private bool MadeByText(Expression e) => model.HasType(e) && TextRuns(model.TypeOf(e).Type, []);
 
     private static bool TextRuns(KurzType type, HashSet<DataSymbol> seen) => type switch
     {
         ClassType c => c.Symbol.TextMethod is not null,
-        DataType d => d.Symbol.TextMethod is not null
-            || (seen.Add(d.Symbol) && (d.TypeArguments.Any(a => TextRuns(a, seen)) || d.Symbol.Fields.Any(f => TextRuns(f.Type, seen)))),
+        DataType d => d.Symbol.TextMethod is not null || d.TypeArguments.Any(a => TextRuns(a, seen))
+            || (seen.Add(d.Symbol) && d.Symbol.Fields.Any(f => TextRuns(f.Type, seen))),
         InterfaceType face => face.Symbol.TextMethod is not null,
         TypeParameterType p => p.Symbol.ClassLimit?.TextMethod is not null || p.Symbol.Limits.Any(face => face.TextMethod is not null),
         ListType l => TextRuns(l.Element, seen),
         MapType m => TextRuns(m.Key, seen) || TextRuns(m.Value, seen),
         UnionType u => u.Cases.Any(c => TextRuns(c, seen)),
+        WeakRefType w => TextRuns(w.Target, seen),
         _ => false,
     };
 
