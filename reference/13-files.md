@@ -1465,7 +1465,9 @@ Case: [system/parallel-file-crash.kz](../corpus/system/parallel-file-crash.kz)
 // their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` right after the run
 // is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use. Each
 // worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each count leaves
-// out the pollers, whose fdinfo lists what each waits on in `tfd:` lines.
+// out every `epoll` that waits on something, whose fdinfo lists it in `tfd:` lines, whoever opened it, and counts one that
+// waits on nothing; the files of a run are counted. A count under the three standard streams, which an fdinfo that cannot be
+// read gives, prints a second line.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -1498,8 +1500,8 @@ int Run(bool fail) {
     return v
 }
 
-// whether the descriptor `name` counts: not a poller of a thread, and still open at the read of its fdinfo, which the listing's
-// own is not
+// whether the descriptor `name` counts: an fdinfo that can be read and lists no `tfd:` line; the listing's own number, closed by
+// then, is the lowest free one, which the read of its fdinfo opens, so that it counts in every count alike
 bool Counted(string name) {
     info = File.ReadAll("/proc/self/fdinfo/{name}") else {
         IoError => return false
@@ -1512,7 +1514,7 @@ bool Counted(string name) {
     return !text.Contains("tfd:")
 }
 
-// the descriptors of the process but the pollers of its threads
+// the descriptors of the process but each `epoll` that waits on something
 int | IoError Count() {
     mut count = 0
     for name in Directory.List("/proc/self/fd") {
@@ -1527,6 +1529,10 @@ int | IoError Count() {
 void | IoError Main() {
     warm = Run(false) + Run(true)
     before = Count()
+    if before < 3 {
+        print("counted {before} descriptors, fewer than the standard streams")
+    }
+
     v = Run(true)
     after = Count()
     print("{warm} {v}, {after - before} descriptor more")
