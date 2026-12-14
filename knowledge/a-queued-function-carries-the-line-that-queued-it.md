@@ -39,7 +39,7 @@ on 2026-11-18 on the tree of pull request 584's commit `dc1fe751`, whose `Emitte
 581's squash `3993b7ee`, which turned `first`, `lambda`, `default` and
 `constructor` red, each of those runs on the test's earlier form, whose rows held the refusal of a call
 on a socket. Since a call on a socket, a read of standard input and a program run build for
-Windows (issue 775, pull request 801), no refusal of that build is left to name the line, and the
+Windows (issue 775, pull requests 800 and 801), no refusal of that build is left to name the line, and the
 theory reads it in the IR: the build is given Linux's library with the writes of a response starting
 with a side of a conditional that a test of SSE4.1 guards (`HttpResponseTests.GuardedWriteLines`),
 whose function's name and subprogram carry the line. On 2026-12-13, on that theory, the lambda's

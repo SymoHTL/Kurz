@@ -877,8 +877,9 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // the list of cut calls and returns 0 before its own `close` (`CloseFile`, `CutDropped`), and a cut call that ended is taken out
         // of the list (`Unlisted`); a call's end, 1 at 72, reads the mark and, where no call on the descriptor runs, `(flags & 17) == 16`
         // giving -1 (`Closing`), takes them out of the list and closes the number once the pool's mutex is let go (`JobEnded`). Read in
-        // the IR of x64 and Arm64: no program of this build closes a file while a cut call on it runs, since the crash a cut raises
-        // leaves the files of the code it ends open, a defect against the close at the last count (S5, section 12; issue 799)
+        // the IR of x64 and Arm64; a program reaches it where the crash a cut raises closes the files of the code it ends before the
+        // answer (`std.HandlesShut`; S5, issue 799, closed by pull request 810), as the case of `FileTests` of a cut write that lands in
+        // its own file runs
         const string text = "void | IoError Main() {\n    w = File.Create(\"x\")\n    w.Write(Bytes())\n    w.Close()\n}\n\nMain() else {\n    IoError e => print(e)\n}\n";
         foreach (var (arch, cpu) in new[] { (Arch.X64, Cpu.Baseline), (Arch.Arm64, Cpu.ArmBaseline) })
         {

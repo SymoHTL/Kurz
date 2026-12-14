@@ -315,7 +315,9 @@ public sealed partial class Emitter
     /// count of its own, kept while the holes after it run by M7: the checker refuses a change of a local variable in a hole after it
     /// (<c>changed-while-held</c>), and the read of a <c>mut</c> parameter before a hole that calls, or whose text a <c>Text()</c> of the
     /// program makes, takes a count held to the statement's end (<c>Calls</c> and <c>RecordHeldCopy</c> in
-    /// <c>Semantics/Checker.Reads.cs</c>, <see cref="HeldCopy"/>; issue 811).
+    /// <c>Semantics/Checker.Reads.cs</c>, <see cref="HeldCopy"/>; issue 811). A field of an instance takes a count of its own where a hole
+    /// reads it (K1, K2, <c>InstanceField</c>), so that the call of a hole after it that assigns the field frees no block the first hole
+    /// holds.
     /// </summary>
     private string EmitInterpolation(StringLiteral s)
     {
@@ -358,7 +360,8 @@ public sealed partial class Emitter
     /// (<c>changed-while-held</c>), and the read of a <c>mut</c> parameter before a part that calls, or whose text a <c>Text()</c> of the
     /// program makes, takes a count held to the statement's end (<c>Calls</c> and <c>RecordHeldCopy</c> in
     /// <c>Semantics/Checker.Reads.cs</c>, <see cref="HeldCopy"/>), so that its count is 2 and the append makes a block of its own (issue
-    /// 811). Then, where the variable holds a block, the first hole read that block,
+    /// 811). A field of an instance takes a count of its own where a hole reads it (K1, K2, <c>InstanceField</c>), so that the call of a
+    /// hole after it that assigns the field frees no block the first hole holds. Then, where the variable holds a block, the first hole read that block,
     /// no other value holds it (M3) and no piece after the first holds its bytes, which a growth could free under that piece, the pieces
     /// after the first are written after its bytes, in its room or in the room the helper of a builder's write and of a list's <c>AddRange</c> makes, twice the
     /// room or what the pieces need, as a list grows (<see cref="BuilderRoom"/>, M9), and the variable keeps its one count of the block.

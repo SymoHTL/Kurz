@@ -209,8 +209,10 @@ flowchart TD
         BrokenPipe, on a write a deadline cut that lands in a file other than its own, and on a build for Windows that does not lay
         out each call on a file and on a socket through the calls of Windows and of Winsock, that links `ws2_32` or reaches a call
         of Winsock in a program that makes no socket, that waits on a socket otherwise than by a poll of the driver of Winsock,
-        that sets `IPV6_V6ONLY` on a listener, or that refuses a corpus case a build for Linux builds other than at a program
-        run.
+        or polls a socket there beside another poll of it, that ends the creation of a directory in the root of a drive that is
+        not there otherwise than with `Other`,
+        that sets `IPV6_V6ONLY` on a listener, or that refuses a corpus case a build for Linux builds (`RunCase`, `NotEmitted`,
+        one list on every system).
         IntrinsicTests and HashTests, which run SSE4.1, AES and SHA, the build for native AVX and the build for
         x86-64-v3 its sets, are red on a machine without them, naming the set, IntrinsicTests is red where
         fewer than 20 of the start check's sets read as present or none reads as missing, and IntrinsicTests holds the start check of a build for a named CPU against

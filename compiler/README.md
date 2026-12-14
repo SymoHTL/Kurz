@@ -2078,7 +2078,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   cut one (issue 39, the owner, 2026-12-12, comment 7638651835, "Wait for the cut call (Recommended)"); a close takes the
   descriptor's cut calls that ended out of the list and leaves the descriptor open to the end of the last of the others, which
   closes it, its failure dropped (`CutDropped`, `JobEnded`, `Closing`; issue 39, the owner, 2026-12-13, comment 7671176767,
-  "Close returns", and comment 7674428053, "Dropped, as Rust (Recommended)"), and a job leaves the list or the scheduler's drop, whichever comes
+  "Close returns", comment 7674428053, "Dropped, as Rust (Recommended)", and comment 7675992810, "Close waits, as Rust"), and a job leaves the list or the scheduler's drop, whichever comes
   second, gives it back (`Unlisted`, `JobDropped`). A wait for a child on the pool, where the system refuses `pidfd_open`,
   marks its wait under the pool's mutex before its `waitid` with `WNOWAIT` and reaps the child under that mutex
   (`ChildReaped`); a cut takes the claim under the mutex: where the wait is not marked, it kills the child and reaps it on the
@@ -3132,7 +3132,8 @@ waits for a cut call on Linux and on Windows (`sys.JobFell`, `CutDropped`, `JobE
 the owner, 2026-12-13, issue 799, comment 7671177412, "List per heap", and issue 39, comment
 7675992810, "Close waits, as Rust"); the fall and the end of an actor close the handles of the heaps
 they free before their first answer (`std.HandlesShut`; issue 39, comment 7678817479, "Close first,
-as Rust"). `RunTests` holds it with
+as Rust"), an order no test holds: the cases that count right after the run stay green with both calls
+of `HandlesShut` taken out. `RunTests` holds that the handles close, with
 `system/crash-closes-file.kz`, `system/crash-closes-socket.kz`, `system/field-file-crash-end.kz`,
 `system/parallel-file-crash.kz` and `system/park-file-fell.kz`, on Linux alone, since they count the
 descriptors in `/proc/self/fd`, and the line `handle-walk-fenced` of `ListTests` the walk under the
