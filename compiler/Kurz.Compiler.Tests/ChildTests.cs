@@ -1750,6 +1750,24 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
     }
 
+    [Fact]
+    public void A_build_for_windows_refuses_an_empty_program_with_invalid_input_as_rust_1_82_s_resolve_exe_does()
+    {
+        // S21 (assumed, the default of the reading of pull request 812's round, entries 75 and 77): in a build for Windows an empty
+        // program is `InvalidInput` with the number 0, the 2 of `at` that `StartFailure` reads, as Rust 1.82's `resolve_exe` refuses it,
+        // "program path has no file name", so that the start of the runtime of Windows gives -87 at two places, the NUL byte or the
+        // `Input` beside a `Stdin` and the empty program, and -2, `NotFound`, at none; the case `system/command-empty-windows.kz` runs it
+        // in the Windows job, and the build for Linux keeps `NotFound`, as `execvp` gives it
+        var windows = Compile(EveryCommandCall, Builder.CheckRuntime(Target.Windows));
+        Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
+        var start = System.Text.RegularExpressions.Regex.Match(windows.Program.Ir.ReplaceLineEndings("\n"), @"^define [^\n]*@""?rt\.sys\.RunCommand\b[^\n]*\n(.*?)\n\}",
+            System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.True(start.Success, "no `RunCommand` of the runtime of Windows in the IR");
+        var body = start.Groups[1].Value;
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Count(body, @"\bret i64 -87\b"));
+        Assert.DoesNotMatch(@"\bret i64 -2\b", body);
+    }
+
     /// <summary>A string literal of Kurz that holds <paramref name="text"/>, each character but a letter, a digit and a space written as its escape (L7).</summary>
     private static string Kz(string text)
     {

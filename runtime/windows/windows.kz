@@ -135,8 +135,8 @@ pub void Start(int count, byte* values) {
     }
 }
 
-// `Write` for `print` and `eprint` (A1, A17): a write whose standard handle the caller did not give, null, which `WriteFile`
-// refuses with `ERROR_INVALID_HANDLE` (6, `Failed` -6), counted as written whole, as Linux counts a write that fails with `EBADF`
+// `Write` for `print` and `eprint` (A1, A17): a write that `WriteFile` refuses with `ERROR_INVALID_HANDLE` (6, `Failed` -6), to a
+// standard handle the caller did not give, null, or to one it gave that is not open, counted as written whole, as Linux counts a write that fails with `EBADF`
 // (`WriteOut` of the Linux runtime; design record, section 12, the owner's answer of 2026-11-11) and as Rust's `Stdout` reads
 // `ERROR_INVALID_HANDLE` (`handle_ebadf`) *(assumed: the reading of the answers cited, R1 of the reading of pull request 777's
 // round, issue 39, comment 7661447154, with the owner's answer of 2026-12-12, issue 775, comment 7649781445)*; any other refused
@@ -2362,7 +2362,8 @@ bool Console(void* handle) {
 // ends with no unit and `ERROR_OPERATION_ABORTED` (995), at Ctrl-C or Ctrl-Break, is made again; and `WideCharToMultiByte` puts the
 // units in UTF-8 (`CP_UTF8`, 65001) with `WC_ERR_INVALID_CHARS` (128), under which a surrogate that is not one of a pair fails, -4096,
 // `InvalidData` with the number 0, as Rust's read gives `InvalidData` there, but for a high surrogate that ends a read short of its
-// bound, before a Ctrl-Z, which fails that read where Rust keeps it for the read after it. 0 for a `count` of 0, with no read; -87,
+// bound, before a Ctrl-Z, which fails that read where Rust keeps it for the read after it *(assumed)*. 0 for a `count` of 0, with no
+// read; -87,
 // `ERROR_INVALID_PARAMETER`, for one of 1 to 3, which holds no unit with the room its UTF-8 may need, and which no read of `Stdin`
 // asks for, each read into its reader's buffer of 8 KiB or straight with 8 KiB or more (S3); -8, `ERROR_NOT_ENOUGH_MEMORY`, where the
 // system refuses the memory; or the failure of the read.
@@ -2783,8 +2784,9 @@ long MakeDirectory(byte* path) {
 // one above is created first and the directory made again. An empty path is created already. The byte after the `count` is written
 // NUL while the call runs and given back after it, so that a path ends where the directory above ends: at its last separator with
 // bytes in front of it, without the separators at its end. `modeAt` is Linux's (`StatModeAt`), which this call does not read. The
-// parent of a directory in the root of a drive is the drive alone, so that on a drive that is not there the failure is the system's
-// `NotFound`, where Rust's `create_dir_all` gives `Uncategorized`.
+// parent of a directory in the root of a drive is that root, its ASCII letter, its colon and its separator, as Rust 1.82's
+// `Path::parent` gives it, and the root has none: a `NotFound` of the root's creation, on a drive that is not there, ends the walk with
+// -4099, `Other` with the number 0, where Rust's `create_dir_all` gives `Uncategorized`, "failed to create whole tree".
 pub long CreateDirectories(byte* path, long count, long modeAt) {
     if count == 0 {
         return 0
@@ -2796,22 +2798,32 @@ pub long CreateDirectories(byte* path, long count, long modeAt) {
         path[count] = 0
         result = MakeDirectory(path)
         if NotFound(result) {
+            int letter = int(path[0]) | 32
+            bool drive = count >= 3 && path[1] == 58 && letter >= 97 && letter <= 122 && Separator(int(path[2]))
             mut long end = count
             while end > 1 && (path[end - 1] == 47 || path[end - 1] == 92) {
                 end = end - 1
             }
 
-            while end > 0 && path[end - 1] != 47 && path[end - 1] != 92 {
-                end = end - 1
-            }
+            if drive && end == 2 {
+                result = -4099
+            } else {
+                while end > 0 && path[end - 1] != 47 && path[end - 1] != 92 {
+                    end = end - 1
+                }
 
-            while end > 1 && (path[end - 1] == 47 || path[end - 1] == 92) {
-                end = end - 1
-            }
+                while end > 1 && (path[end - 1] == 47 || path[end - 1] == 92) {
+                    end = end - 1
+                }
 
-            result = CreateDirectories(path, end, modeAt)
-            if result == 0 {
-                result = MakeDirectory(path)
+                if drive && end == 2 {
+                    end = 3
+                }
+
+                result = CreateDirectories(path, end, modeAt)
+                if result == 0 {
+                    result = MakeDirectory(path)
+                }
             }
         }
 
@@ -3089,8 +3101,8 @@ IoError CommandError(long failure, string path) {
 
 // The `IoError` of a start that failed (S21), of a read of the child's output that failed (S18), or of a bound that passed (S20): its
 // path is the program, or the directory `Dir` named where that is what failed (`at` 1); `at` 2 is `InvalidInput` with the number 0, a
-// NUL byte in a string of the command, a name that ends in a separator, or a script of `cmd` that it would misread, as Rust gives each
-// before the start.
+// NUL byte in a string of the command, an empty program, a name that ends in a separator, or a script of `cmd` that it would misread,
+// as Rust gives each before the start.
 IoError StartFailure(List<string> command, long result, int at) {
     if at == 2 {
         return IoError(IoKind.InvalidInput, 0, command[0])
@@ -3359,8 +3371,8 @@ long RunCommand(List<string> command, int purpose, mut Bytes out, mut Bytes err,
     }
 
     if program.Bytes.Count == 0 {
-        at = 0
-        return -2 // S21: an empty program is `NotFound`, with the empty path, as on Linux
+        at = 2
+        return -87 // S21: an empty program is `InvalidInput` with the empty path, as Rust 1.82's `resolve_exe` gives it
     }
 
     // the texts of the start, each UTF-16 ended by a NUL unit, in memory of their own: the program, the directory, the command line,
@@ -5372,9 +5384,11 @@ long WinsockStarted() {
 }
 
 // The slot of the socket `fd` in the table of the sockets the runtime made, at 16 of `sysWords`, loaded with acquire, since another
-// thread may grow it while this reads: the count of its slots at 0, then from 16 a slot of 16 bytes for each descriptor divided by 4, a
+// thread may grow it while this reads: the count of its slots at 0, then from 16 a slot of 32 bytes for each descriptor divided by 4, a
 // handle of the kernel being a multiple of 4, at 0 the number the socket was made with, 0 for none, and at 8 its base handle
-// (`MarkSocket`); null where the table holds no slot for `fd`.
+// (`MarkSocket`), at 16 the poll state whose poll of the socket stands in the driver, and at 24 the poll state of another thread that
+// waits for that poll's packet to poll it (`PollTaken`), these two read and written under the lock of the table alone; null where the
+// table holds no slot for `fd`.
 byte* SocketSlot(int fd) {
     raw {
         long* word = Word(16)
@@ -5388,7 +5402,7 @@ byte* SocketSlot(int fd) {
             return null
         }
 
-        return Ptr<byte>(table) + 16 + index * 16
+        return Ptr<byte>(table) + 16 + index * 32
     }
 }
 
@@ -5525,11 +5539,11 @@ long MarkSocket(int fd) {
                 grown = index + 1024
             }
 
-            byte* made = Memory(16 + grown * 16)
+            byte* made = Memory(16 + grown * 32)
             if made != null {
                 *Ptr<long>(made) = grown
                 mut long i = 0
-                while i < slots * 16 {
+                while i < slots * 32 {
                     *Ptr<long>(made + 16 + i) = *Ptr<long>(Ptr<byte>(table) + 16 + i)
                     i = i + 8
                 }
@@ -5541,7 +5555,7 @@ long MarkSocket(int fd) {
         }
 
         if index < slots {
-            byte* slot = Ptr<byte>(table) + 16 + index * 16
+            byte* slot = Ptr<byte>(table) + 16 + index * 32
             if *Ptr<long>(sysWords + 40) == 0 {
                 *Ptr<extern "C" (int, int, byte*, long) => long>(sysWords + 40) = SocketCall
             }
@@ -5608,13 +5622,19 @@ long Opened(int fd) {
 // (`wepoll.c`) it stands on: one poll state for each socket a thread waits on, at most one poll of it pending in the driver through
 // the thread's one handle of the driver (`AfdOf`), which `mio` shares between at most 32 sockets *(assumed in section 6: one handle
 // for each thread)*; a wait for events the pending poll does not ask for cancels it and polls again for them at its packet, and a
-// state is freed at its packet alone, since the driver writes it until then. A poll state is 128 bytes: at 0 the `IO_STATUS_BLOCK` of
-// its poll, at 16 its `AFD_POLL_INFO` of one handle, 32 bytes, at 48 the `IO_STATUS_BLOCK` of its cancel, at 64 the socket's
-// descriptor, at 72 the number the socket was made with (`MarkSocket`), at 80 its base handle, at 88 the state of its poll, 0 for
-// none pending, 1 for one pending and 2 for one cancelled whose packet has not come, at 92 the events of `epoll` the pending poll asks
-// for, at 96 those its waits want (`SocketPoll`), at 100 the mark of a state no table holds, which its packet frees, at 104 the mark
-// of a hang-up (`Hangup`), and at 112 the next state freed (`StateNew`). A state is made, polled, cancelled and freed by its thread
-// alone, whose port its packet comes to.
+// state is freed at its packet alone, since the driver writes it until then. At most one poll of a socket stands in the driver in the
+// whole process, as `mio`'s one state of a socket submits no poll while one it cancelled has not come back (`SockState::update`): a
+// poll of a socket that another poll state's poll holds waits for that poll's packet, which hands the socket on (`PollTaken`,
+// `PollGiven`), so that a wait of an actor that left a thread with a poll cancelled there polls the socket on its new thread after
+// that poll ended, never beside it, the case wepoll's issue 35 reports can lose a wake *(assumed in section 6)*. A poll state is 128
+// bytes: at 0 the `IO_STATUS_BLOCK` of its poll, at 16 its `AFD_POLL_INFO` of one handle, 32 bytes, at 48 the `IO_STATUS_BLOCK` of its
+// cancel, at 64 the socket's descriptor, at 72 the number the socket was made with (`MarkSocket`), at 80 its base handle, at 88 the
+// state of its poll, 0 for none pending, 1 for one pending, 2 for one cancelled whose packet has not come and 3 for one that waits for
+// another poll's packet, at 92 the events of `epoll` the pending poll asks for, at 96 those its waits want (`SocketPoll`), at 100 the
+// mark of a state no table holds, which its packet frees, at 104 the mark of a hang-up (`Hangup`), at 112 the next state freed
+// (`StateNew`), and at 120 the port of its thread while it waits (`PollTaken`). A state is made, polled, cancelled and freed by its
+// thread alone, whose port its packet comes to, and the packet that wakes it is posted there by the thread whose poll's packet hands
+// the socket on.
 
 // The poll state of the socket `fd` in this thread's table (`Held`, at 48, its count of slots at 56, a slot of 8 bytes for each
 // descriptor divided by 4), whatever socket it was made for, or null.
@@ -5857,11 +5877,17 @@ int EpollEvents(int afd) {
 // `mio` makes it: `NtDeviceIoControlFile` with `IOCTL_AFD_POLL` (0x12024), the state as the context that its packet names, its
 // `IO_STATUS_BLOCK` at 0 set to `STATUS_PENDING` (0x103) first, and its `AFD_POLL_INFO` at 16 as input and output, with no time
 // (`Timeout` the largest `long`), one handle, the socket's base handle, and not exclusive. `STATUS_SUCCESS` and `STATUS_PENDING` both
-// give a packet, the poll pending until it comes: 0, or the failure, the status as the code of Windows.
+// give a packet, the poll pending until it comes; where another poll state's poll of the socket stands in the driver, no poll is made
+// and `state` waits for that poll's packet (`PollTaken`): 0, or the failure, the status as the code of Windows, the socket given up then
+// (`PollGiven`).
 long PollSubmit(byte* state, byte* page) {
     long afd = AfdOf(page)
     if afd < 0 {
         return afd
+    }
+
+    if !PollTaken(state, page) {
+        return 0
     }
 
     raw {
@@ -5875,6 +5901,7 @@ long PollSubmit(byte* state, byte* page) {
         *Ptr<long>(state + 8) = 0
         int asked = NtDeviceIoControlFile(Ptr<void>(afd), null, null, state, state, 73764, state + 16, 32, state + 16, 32)
         if asked != 0 && asked != 259 {
+            PollGiven(state)
             return -long(RtlNtStatusToDosError(asked))
         }
 
@@ -5883,6 +5910,58 @@ long PollSubmit(byte* state, byte* page) {
     }
 
     return 0
+}
+
+// Whether the poll of `state` may be made now (`PollSubmit`), under the lock of the table of the sockets: the socket's slot
+// (`SocketSlot`) held by `state` at 16 where no other poll state holds it, and else `state` set to wait at 24, its thread's port at
+// 120 and its state at 3, so that the packet of the poll that holds the socket wakes it (`PollGiven`), and a state that waited there
+// before it woken at once, so that no wait is left with no packet to come. True where the poll may be made.
+bool PollTaken(byte* state, byte* page) {
+    mut bool taken = true
+    raw {
+        AcquireSRWLockExclusive(Ptr<void>(sysWords + 64))
+        byte* slot = SocketSlot(int(*Ptr<long>(state + 64)))
+        if slot != null {
+            byte* holder = *Ptr<byte*>(slot + 16)
+            if holder == null || holder == state {
+                *Ptr<byte*>(slot + 16) = state
+            } else {
+                byte* before = *Ptr<byte*>(slot + 24)
+                if before != null && before != state {
+                    PostQueuedCompletionStatus(Ptr<void>(*Ptr<long>(before + 120)), 0, 0, Ptr<void>(before))
+                }
+
+                *Ptr<byte*>(slot + 24) = state
+                *Ptr<long>(state + 120) = *Ptr<long>(page)
+                *Ptr<int>(state + 88) = 3
+                taken = false
+            }
+        }
+
+        ReleaseSRWLockExclusive(Ptr<void>(sysWords + 64))
+    }
+
+    return taken
+}
+
+// The socket of `state` given up where its poll's packet came or its poll failed, under the lock of the table of the sockets: where
+// `state` holds the socket's slot (`PollTaken`), the slot let go of and the poll state that waits on it woken by a packet on its
+// thread's port, which names that state, so that its thread polls the socket (`Completed`).
+void PollGiven(byte* state) {
+    raw {
+        AcquireSRWLockExclusive(Ptr<void>(sysWords + 64))
+        byte* slot = SocketSlot(int(*Ptr<long>(state + 64)))
+        if slot != null && *Ptr<byte*>(slot + 16) == state {
+            *Ptr<byte*>(slot + 16) = null
+            byte* waiting = *Ptr<byte*>(slot + 24)
+            if waiting != null {
+                *Ptr<byte*>(slot + 24) = null
+                PostQueuedCompletionStatus(Ptr<void>(*Ptr<long>(waiting + 120)), 0, 0, Ptr<void>(waiting))
+            }
+        }
+
+        ReleaseSRWLockExclusive(Ptr<void>(sysWords + 64))
+    }
 }
 
 // The pending poll of `state` cancelled, as `mio` cancels it: `NtCancelIoFileEx` on this thread's handle of the driver, its own
@@ -5906,7 +5985,7 @@ void Cancel(byte* state, byte* page) {
 // registration, for `PollAdd`, as wepoll's `sock_update` sets it: made where none is pending (`PollSubmit`); where one is pending that asks
 // for every event the waits want, left, its packet with an event no wait wants ending none of them (`runtime/common/`'s `Polled`), which
 // poll again; where one is pending that does not, cancelled, so that its packet polls again for them (`Completed`); and where a
-// cancelled one waits for its packet, left to it. 0, or the failure: -10038 (`WSAENOTSOCK`) where `fd` is no socket the runtime made, -8
+// cancelled one waits for its packet, or the state for another poll's packet (`PollTaken`), left to that packet. 0, or the failure: -10038 (`WSAENOTSOCK`) where `fd` is no socket the runtime made, -8
 // where the system gives no memory, or that of the poll.
 long SocketPoll(int fd, int events) {
     raw {
@@ -5946,9 +6025,33 @@ long SocketPoll(int fd, int events) {
 // waits wanting nothing more; and a poll that reports events gives their events of `epoll` (`EpollEvents`), its waits then wanting
 // nothing until `runtime/common/` arms it again, as `EPOLLONESHOT` disarms a registration of `epoll`. A packet that gives no event while
 // the waits want events polls again for them (`PollSubmit`), and gives `EPOLLERR` where that fails, so that the waits end and their calls
-// are made again. The events, 0 for none.
+// are made again. A packet of a poll hands its socket on first (`PollGiven`); the packet that wakes a state that waited for another
+// poll's packet (`PollTaken`) polls for what its waits want, a state no table holds freed, and gives `EPOLLHUP` where a shutdown
+// marked it (`Hangup`). The events, 0 for none.
 int Completed(byte* state, byte* page) {
     raw {
+        if *Ptr<int>(state + 88) == 3 {
+            *Ptr<int>(state + 88) = 0
+            if *Ptr<int>(state + 100) != 0 {
+                StateFree(state, page)
+                return 0
+            }
+
+            if *Ptr<int>(state + 104) != 0 {
+                *Ptr<int>(state + 104) = 0
+                *Ptr<int>(state + 96) = 0
+                return 16
+            }
+
+            if *Ptr<int>(state + 96) != 0 && PollSubmit(state, page) < 0 {
+                *Ptr<int>(state + 96) = 0
+                return 8
+            }
+
+            return 0
+        }
+
+        PollGiven(state)
         int ended = *Ptr<int>(state)
         bool hangup = *Ptr<int>(state + 104) != 0
         *Ptr<int>(state + 88) = 0
