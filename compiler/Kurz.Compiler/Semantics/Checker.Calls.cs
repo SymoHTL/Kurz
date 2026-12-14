@@ -2276,25 +2276,40 @@ public sealed partial class Checker
             return typed;
         }
 
-        var item = Types.Substitute(new TypeParameterType(picked.TypeParameters[0]), picked.Map);
-        if (!HasText(item))
+        if (!JoinsItems(Types.Substitute(new TypeParameterType(picked.TypeParameters[0]), picked.Map), c.Line, "`string.Join`"))
         {
-            Report(ErrorIds.NoText, c.Line, $"{Types.A(item)} has no text for `string.Join` to write (X6, A4, A7, A10)");
-            return Typed.Error;
-        }
-
-        if (PrivateText(item, c.Line, join: true))
-        {
-            return Typed.Error;
-        }
-
-        if (HoldsRaw(item, []))
-        {
-            NotSupported(c.Line, "the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)");
             return Typed.Error;
         }
 
         return Record(c, CallKind.StringJoin, typed, picked);
+    }
+
+    /// <summary>
+    /// X6: whether the items of the list that <c>string.Join</c>, or a builder's <c>AppendJoin</c> as it (X15), joins have a text to write:
+    /// an item type that has no text, the text <c>print</c> writes (A4, A7), is <c>no-text</c>, and one whose text is a <c>Text()</c>
+    /// without <c>pub</c> is <c>not-visible</c>, as <c>print</c> of it is (A9, A15), each at <paramref name="line"/>, naming
+    /// <paramref name="callee"/>.
+    /// </summary>
+    private bool JoinsItems(KurzType item, int line, string callee)
+    {
+        if (!HasText(item))
+        {
+            Report(ErrorIds.NoText, line, $"{Types.A(item)} has no text for {callee} to write (X6, A4, A7, A10)");
+            return false;
+        }
+
+        if (PrivateText(item, line, join: callee))
+        {
+            return false;
+        }
+
+        if (HoldsRaw(item, []))
+        {
+            NotSupported(line, "the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)");
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>

@@ -417,7 +417,7 @@ public sealed class CommandTests : IDisposable
             : "define i32 @main(i32 %argc, ptr %argv) uwtable \"probe-stack\"=\"inline-asm\" {", lines);
         Assert.Contains("  call void @kz.main()", lines);
         Assert.DoesNotContain(lines, l => l.StartsWith("define internal void @kz.main(", StringComparison.Ordinal));
-        foreach (var name in new[] { "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "rt.common.AllocateString.", "rt.common.DigitCount.", "rt.common.WriteDigits.", "std.StringTakeOver." })
+        foreach (var name in new[] { "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "release.string", "rt.common.AllocateString.", "rt.common.DigitCount.", "rt.common.WriteDigits.", "std.StringTakeOver." })
         {
             Assert.Single(lines, l => l.StartsWith("define internal ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal));
         }

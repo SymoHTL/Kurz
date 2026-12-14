@@ -624,12 +624,13 @@ public static partial class Command
 
     /// <summary>
     /// The program whose module, without its function <c>kz.main</c>, is the IR <c>kurz runtime-ir</c> writes: it reaches every function of
-    /// the runtime a program of the compiler written in Kurz calls, eight of them, <c>rt.common.Print.</c>, the print of a text that every
+    /// the runtime a program of the compiler written in Kurz calls, nine of them, <c>rt.common.Print.</c>, the print of a text that every
     /// print ends in, <c>rt.common.TextOfLong.</c>, the text of a number, <c>rt.common.Raise.</c>, the raise of an exception,
-    /// <c>rt.common.Same.</c>, the comparison of two strings, and the four that write the text of a data value in one block, as an
-    /// interpolation writes its pieces, <c>rt.common.AllocateString.</c>, the room of a string, <c>rt.common.DigitCount.</c> and
-    /// <c>rt.common.WriteDigits.</c>, the digits of a number counted and written, and <c>std.StringTakeOver.</c>, the block taken over
-    /// as a string's, as <c>CommandTests</c> holds them, so that the emitter writes them into the module.
+    /// <c>rt.common.Same.</c>, the comparison of two strings, <c>release.string</c>, the release of a string's count, and the four that
+    /// write the text of a data value in one block, as an interpolation writes its pieces, <c>rt.common.AllocateString.</c>, the room of
+    /// a string, <c>rt.common.DigitCount.</c> and <c>rt.common.WriteDigits.</c>, the digits of a number counted and written, and
+    /// <c>std.StringTakeOver.</c>, the block taken over as a string's, as <c>CommandTests</c> holds them, so that the emitter writes them
+    /// into the module.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\nprint(\"{n}{s}\")\n";
 

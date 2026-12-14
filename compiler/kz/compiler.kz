@@ -4,11 +4,11 @@
 // comparisons and logic; `if`, `while` and `for` over a range; functions and their calls; `data` types, their values, fields,
 // equality and fields assigned through a `mut` variable, and enums, their values, equality, numbers and order. In that subset it
 // finds the errors `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
-// `break-outside-loop` and `enum-number` at the line the C# compiler names, and it says `not supported`, in the C# compiler's
-// form, to every other construct and to every other error. `stage1 build`
-// joins the IR it writes to the IR of the runtime that `kurz runtime-ir` writes and builds the whole with the clang and the
-// options that IR names, or where that IR names the object `kurz runtime-ir --object` compiled it into, builds its own module
-// and links the object to it; `stage1 check` reads files and builds nothing.
+// `break-outside-loop`, `enum-number`, `argument-mismatch` and, for an enum's number, `constant-overflow` at the line the C#
+// compiler names, and it says `not supported`, in the C# compiler's form, to every other construct and to every other error.
+// `stage1 build` joins the IR it writes to the IR of the runtime that `kurz runtime-ir` writes and builds the whole with the
+// clang and the options that IR names, or where that IR names the object `kurz runtime-ir --object` compiled it into, builds
+// its own module and links the object to it; `stage1 check` reads files and builds nothing.
 
 return Main(args)
 
@@ -1762,10 +1762,11 @@ class Var(string Id, Type Type, bool Mut, int Kind, int Line, int Depth, string 
 data Value(Type Type, string Ir, bool Fixed)
 
 // The names of the checker are found through maps, as Rust's compiler finds them through hash maps (the owner, 2026-12-13, issue
-// 763, comment 7682210617): the functions, the `data` types and the enums of the file by their names, each to its place in its
-// list; the variables in sight by their names, each to its place in `Vars`, which holds the depth of its scope, since a name in
-// sight is declared once (V9); the names every file sees and the functions the runtime's IR declares; and the names of the
-// outermost level of the top-level code.
+// 763, comment 7682210617, "Map", for the variables and the functions; the other maps *(assumed: the answer read for every
+// table of names stage 1 keeps)*): the functions, the `data` types and the enums of the file by their names, each to its place
+// in its list; the variables in sight by their names, each to its place in `Vars`, which holds the depth of its scope, since a
+// name in sight is declared once (V9); the names every file sees and the functions the runtime's IR declares; and the names of
+// the outermost level of the top-level code.
 class Emit(
     string File,
     bool Release,
@@ -1921,8 +1922,9 @@ Bytes | Fail Generate(string file, bool release, Runtime rt, Program program) {
 
 // The declarations of the file, put into their maps and checked, in this order: the `data` types, the enums, the functions,
 // then the types their fields, parameters and results name, each found among the file's (Resolve). A type or a function named as a
-// name every file sees is `redeclared` (V9, W1); a second type or function of one name, and a type named as a function, are not
-// read.
+// name every file sees is `redeclared` (V9, W1), and so is one named as a type of the file declared on a line before it (V9,
+// `NewType`); a second function of one name, and a type or a function named as a type of the file declared further down the
+// file, are not read.
 void | Fail Declarations(Emit e) {
     for i in 0..<e.Records.Count {
         r = e.Records[i]
@@ -1981,7 +1983,8 @@ void | Fail Declarations(Emit e) {
 
     e.Records = records
     for r in e.Records {
-        if Holds(e, r, r.Id, 0) {
+        mut walked = Map<string, int>()
+        if Holds(e, r, r.Id, mut walked) {
             return Unsupported(r.Line, "a `data` type that holds a value of its own type, a block with a count (D10)")
         }
     }
@@ -2002,7 +2005,10 @@ void | Fail Declarations(Emit e) {
 }
 
 // V9, W1: a type of the file named as a name every file sees, or as a type of the file declared on a line before it, is
-// `redeclared`; one named as a type declared on a later line is not read.
+// `redeclared`; one named as a type declared on a later line is not read. The `data` types are checked before the enums
+// (`Declarations`), so where an enum stands on a line before a `data` type of its name, the enum is the one not read, at its
+// own line, where the C# checker gives `redeclared` at the line of the `data` type (one of the three errors the record leaves
+// to the C# compiler).
 void | Fail NewType(Emit e, string id, int line) {
     if e.Sees.ContainsKey(id) {
         return Fail(line, "redeclared", "`{id}` is a name every file sees (V9, W1)")
@@ -2058,12 +2064,10 @@ void | Fail Values(Enumeration x) {
 }
 
 // Whether a value of the `data` type holds a value of the type named, through its fields and theirs, a block with a count where
-// it does (D10, `Layout.IsBlock`); a chain deeper than the count of the file's types holds a cycle.
-bool Holds(Emit e, Record r, string id, int depth) {
-    if depth > e.Records.Count {
-        return true
-    }
-
+// it does (D10, `Layout.IsBlock`). `walked` keeps the types walked for the type checked, so that each type is walked once for
+// each type checked, as the C# compiler's `Layout.Reaches` keeps the types it saw, and the walk of a type is linear in the
+// fields of the file; a cycle the type named is not in ends at a type walked.
+bool Holds(Emit e, Record r, string id, mut Map<string, int> walked) {
     for f in r.Fields {
         mut inner = ""
         match f.Type {
@@ -2071,8 +2075,17 @@ bool Holds(Emit e, Record r, string id, int depth) {
             else => inner = ""
         }
 
-        if inner != "" && (inner == id || Holds(e, TheRecord(e, inner), id, depth + 1)) {
-            return true
+        if inner != "" {
+            if inner == id {
+                return true
+            }
+
+            if !walked.ContainsKey(inner) {
+                walked[inner] = 1
+                if Holds(e, TheRecord(e, inner), id, mut walked) {
+                    return true
+                }
+            }
         }
     }
 
@@ -2144,8 +2157,10 @@ string Ir(Type type) {
 }
 
 // The IR text grows in place, as Rust's `String::push_str` grows its buffer (X16), by the measurement of the ways of building it
-// (the owner, 2026-12-13, issue 763, comment 7682210617): a field of `Emit` that holds a text gives its block to a local and holds
-// the empty string while the local grows, so that no other value holds the block then, and the local's text goes back into it.
+// (the owner, 2026-12-13, issue 763, comment 7682210617, "idk the most performant and bug free one"; *(assumed: the reading,
+// the fastest way whose tests and fenced runs pass and, where two are within noise, the string grown in place, which the
+// measurement of 2026-12-14 found)*): a field of `Emit` that holds a text gives its block to a local and holds the empty string
+// while the local grows, so that no other value holds the block then, and the local's text goes back into it.
 
 // A line of a function's body; an instruction of a test build carries the place of the statement it belongs to (`!dbg`), as the C#
 // compiler's do, so that the line tables name the line of a frame.
@@ -2783,10 +2798,18 @@ void | Fail EmitAssign(Emit e, Assign a) {
 // its path through the fields of fields; through an immutable variable, a parameter or a loop's variable `assign-immutable` (D4).
 // Through a `mut` variable, a member that is no field is `unknown-name` (V10), and the `Number` of a value of an enum that numbers
 // none `enum-number` (D20); through another variable the C# compiler names both errors, which this compiler does not name. A path
-// through a value of another type is not read.
+// through a value of another type is not read. In a function, a root named as a top-level variable is `unknown-name` (F16,
+// V10), as `Load` gives a read of it. No count is taken of the value stored, and none let go of the value it overwrites: a
+// string of the subset is a literal, a constant of the module whose count holds no block's bit (T15), the only string a value
+// can hold, and a `data` value is a structure in its variable's own place, no block (D10), so no statement frees what a field
+// holds (`knowledge/a-borrow-outlives-its-source.md`).
 void | Fail EmitSetField(Emit e, SetField s) {
     at = Find(e, s.Root)
     if at < 0 {
+        if e.InFunction && e.TopNames.ContainsKey(s.Root) {
+            return Fail(s.Line, "unknown-name", "`{s.Root}` is a top-level variable, which a top-level function does not read (F16, V10)")
+        }
+
         return Unsupported(s.Line, "an assignment to a member of a name that is no variable in sight")
     }
 
@@ -3189,7 +3212,9 @@ Value | Fail Load(Emit e, Name n) {
 // enum whose declaration numbers its values, `Number`, an `int`, which an enum that numbers none does not have (`enum-number`,
 // D20). Another member of a `data` value, of a value of an enum or of the name of a type of the file is `unknown-name` (D1, D12,
 // V10), but `From` of an enum's name, a function, which stands here with no call (`syntax`, D18, F11); a member of a value of
-// another type is not read.
+// another type is not read. No count is taken of the field read: a string of the subset is a literal, a constant of the module
+// whose count holds no block's bit (T15), the only string a value can hold, and a `data` value is a structure in its variable's
+// own place, no block (D10), so no statement frees what a field holds (`knowledge/a-borrow-outlives-its-source.md`).
 Value | Fail EmitMember(Emit e, Member m) {
     mut type = ""
     match m.Target {
@@ -3300,7 +3325,10 @@ Value | Fail EmitCall(Emit e, Call c) {
 
 // D2: a `data` value, made by its type's name and an argument for each field in order, each given as its field's type takes it
 // (Coerce); a call with other than an argument for each field is `argument-mismatch` (D11), a call of a type without fields,
-// whose value is its bare name, `syntax` (D8).
+// whose value is its bare name, `syntax` (D8). No count is taken of an argument put into the value: a string of the subset is a
+// literal, a constant of the module whose count holds no block's bit (T15), the only string a value can hold, and a `data`
+// value is a structure in its variable's own place, no block (D10), so no statement frees what a field holds
+// (`knowledge/a-borrow-outlives-its-source.md`).
 Value | Fail EmitRecord(Emit e, Call c) {
     r = TheRecord(e, c.Callee)
     if r.Fields.Count == 0 {
@@ -3662,6 +3690,7 @@ test "a declaration of a name in sight is redeclared" {
 test "a function reads no top-level variable and declares none of their names" {
     check(Verdict("n = 1\nprint(n)\nint F() => n\n") == "3 unknown-name")
     check(Verdict("n = 1\nprint(n)\nint F(int n) => 1\n") == "3 redeclared")
+    check(Verdict("data P(int X)\nmut p = P(1)\nvoid F() \{\n    p.X = 2\n}\nF()\nprint(p)\n") == "4 unknown-name")
 }
 
 test "a name nothing declared is unknown-name" {
@@ -3671,6 +3700,19 @@ test "a name nothing declared is unknown-name" {
 // A runtime's IR as `kurz runtime-ir` writes its lines for these tests: its head, with the names every file sees given, and a
 // definition of each function stage 1 calls.
 string TestRuntime(string names) => "; build: test\n; clang: clang\n; options: -O0 -lm\n; names: {names}\ndefine internal void @\"rt.common.Print.7\"(i32 %p0) \{\ndefine internal void @\"release.string\"(%kz.str %a0) \{\ndefine internal %kz.str @\"rt.common.TextOfLong.9\"(i64 %p0) \{\ndefine internal void @\"rt.common.Raise.3\"() \{\ndefine internal i1 @\"rt.common.Same.4\"() \{\ndefine internal ptr @\"rt.common.AllocateString.205\"(i64 %p0) \{\ndefine internal i64 @\"rt.common.DigitCount.3651\"(i64 %p0) \{\ndefine internal void @\"rt.common.WriteDigits.1276\"(ptr %p0, i64 %p1, i32 %p2) \{\ndefine internal void @\"std.StringTakeOver.1797\"(ptr %p0, i64 %p1) \{\n"
+
+// The lines of `TestRuntime("List")`, its head and each `define` line that defines no function whose name starts with the name
+// given.
+string Lacking(string name) {
+    mut text = ""
+    for line in TestRuntime("List").Split("\n") {
+        if line != "" && !line.Contains("@\"{name}") {
+            text = "{text}{line}\n"
+        }
+    }
+
+    return text
+}
 
 // What `stage1 check` says of a program on a runtime whose names every file sees are those given.
 string VerdictSeeing(string names, string text) {
@@ -3816,6 +3858,22 @@ test "a data type that holds itself, a base, a default, a body, generic paramete
     check(Verdict("data A(int X) \{\n}\nprint(1)\n") == "1 not supported")
     check(Verdict("data A<T>(T X)\nprint(1)\n") == "1 not supported")
     check(Verdict("data A(List<int> X)\nprint(1)\n") == "1 not supported")
+    // a type that holds a value of a type that holds itself is not the one refused: that type is, at its line
+    check(Verdict("data A(B Inner)\ndata B(B Next)\nprint(1)\n") == "2 not supported")
+    // 40 types, each with two fields of the type after it, checked within 10 s: the walk that keeps the types walked took under
+    // 1 ms in `kurz test` on Linux (2026-12-14), and 22 ms for 400 such types, so that 10 s holds a loaded runner; a walk that
+    // keeps none walks 2^39 paths from the first, and took 717 ms at 22 types, about twice as long for each type more, so about
+    // two days at 40, which `SelfHostTests` ends at the two minutes it gives `kurz test`
+    mut nested = ""
+    for i in 0..<39 {
+        nested = "{nested}data T{i}(T{i + 1} Left, T{i + 1} Right)\n"
+    }
+
+    nested = "{nested}data T39(int X)\nprint(1)\n"
+    instant start = instant.Now
+    verdict = Verdict(nested)
+    check(start.Elapsed < 10s)
+    check(verdict == "ok true")
 }
 
 test "a field of void is syntax" {
@@ -3873,9 +3931,19 @@ test "the names of the runtime are read from its IR" {
         Fail f => check(f.Text == "")
     }
 
-    match ReadRuntime("; build: test\n; clang: clang\n; options: -O0\n; names: List\ndefine internal void @\"rt.common.Print.7\"() \{\n".Bytes) {
-        Runtime => check(false)
-        Fail f => check(f.Line == 1)
+    // a runtime that defines no one of the nine functions stage 1 calls is refused, each taken out in turn; and the control,
+    // the same lines with none taken out, are read
+    match ReadRuntime(Lacking("rt.none.").Bytes) {
+        Runtime => check(true)
+        Fail => check(false)
+    }
+
+    for name in ["rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "release.string",
+                 "rt.common.AllocateString.", "rt.common.DigitCount.", "rt.common.WriteDigits.", "std.StringTakeOver."] {
+        match ReadRuntime(Lacking(name).Bytes) {
+            Runtime => check(name == "")
+            Fail f => check(f.Line == 1)
+        }
     }
 }
 

@@ -8,7 +8,7 @@
 
 // The shape of `system/crash-closes-file.kz` with a listener and the two streams of one connection, three handles of one heap: the
 // crash of the code of an `attempt` that holds them closes each where the heap of that code is freed, as their last values close
-// them, so that the count of the descriptors of the process in `/proc/self/fd` one second after each run is the count before it
+// them, so that the count of the descriptors of the process in `/proc/self/fd` right after each run is the count before it
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -47,7 +47,6 @@ int Run(bool open, bool fail) {
 void | IoError Measure(bool open, bool fail) {
     before = Directory.List("/proc/self/fd").Count
     v = Run(open, fail)
-    Environment.Sleep(1s)
     after = Directory.List("/proc/self/fd").Count
     print("sockets {open}, crash {fail}: {v}, {after - before} descriptors more")
 }

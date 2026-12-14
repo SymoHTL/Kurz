@@ -488,13 +488,17 @@ variable that holds the value, through fields of fields too (D4), and `==` and `
 (D3); and enums written on one line, their values numbered all or none by literals of an `int` (D12, D20), read as `Level.Low`,
 compared with `==` and `!=`, and, where numbered, ordered by their numbers and read as an `int` by `Number` (D18). It prints a
 `data` value as `Name { Field = text, ... }`, written in one block as the C# emitter writes it, and a value of an enum by its
-name (A3, A4); a string a field holds is a literal's, the only string it makes, which no count frees. In that subset it finds
+name (A3, A4); a string a field or a variable holds is a literal's, a constant of the module that no count frees, since the
+subset makes no other string a value holds; the text it makes of a number or of a `data` value to print it is a block of its
+own, counted (R1) and let go of once printed. In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
 `break-outside-loop`, `enum-number`, `argument-mismatch` and `constant-overflow`, as the rules it reads raise them, `redeclared`
 for a function or a type named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9,
 W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default, a list in a field and
 a `data` type that holds itself among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member,
+a member of a value that is no `data` value and no value of an enum, read or assigned, which the C# compiler reads or refuses
+with `unknown-name` (V10),
 and `unused-variable`, `constant-overflow` but for an enum's number,
 `constant-divide-by-zero`, `missing-return` and `narrowing-conversion`, it says `not supported`, at the line where it stops, and never an error id the C# compiler
 does not give there (Q10); it folds an expression of literals within limits narrower than a `long`'s and says `not supported`
@@ -535,9 +539,9 @@ both compilers' programs of it can run to the limit of a run *(assumed)*. A diff
 each has (Q5). The count of the cases stage 1 reads has a floor per system that only rises, Linux's measured in the image the
 `gates` job runs in, and 64-bit Arm's that count too, since stage 1's check of a case reads no machine *(assumed)*, which the job
 `compiler-arm` holds, running the gate among the tests its filter names (`ARM_FILTER` in `tools/compiler_gate.py`) (Q1). On Windows,
-whose runtime runs a program as Linux's does (S17 to S21), the gate holds stage 1 as on Linux, its floor 0, a bound that a run of
-the Windows job with the floor at 9999 counts, as `RunFloor`'s number for Windows is *(assumed: the floor on Windows, where Q1's
-"Floor per system" meets a count no run measured)*. The constructs stage 1 does not
+whose runtime runs a program as Linux's does (S17 to S21), the gate holds stage 1 as on Linux, its floor Linux's count, as Arm's,
+which the job `compiler-windows` holds *(assumed: the floor on Windows, read as Arm's, since stage 1's check of a case reads no
+machine and the corpus is checked out with LF line ends on every system)*. The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
 construct they do not read in one form (Q2 (a)). The gate holds stage 1 alone (Q4, "Stage 1 gate only"). A test of its own builds one
@@ -1593,14 +1597,20 @@ library a block of C functions names (R16), the Linux runtime's own block among 
 - the builder of text (X15): a `TextBuilder` laid out as a `Bytes`, the address of a list's block of bytes,
   which holds UTF-8 alone, as Rust's `String` holds a `Vec<u8>`, so that its count, its copy in meaning (M3), its
   `mut` parameter, its field and its message are those of a `Bytes`; `TextBuilder()` takes no block, and
-  `TextBuilder(capacity)` one with that room where it is more than 0, and of a negative one the runtime's `NegativeCapacity`
-  writes `index-out-of-range` with the capacity on the line under its error line (X15); `Append`, `AppendLine` and `Insert` measure
+  `TextBuilder(capacity)` one with that room where it is more than 0, `TextBuilder(value)` the block of the text, as `s.Bytes`
+  takes it (T15), and of a negative capacity or count the runtime's `NegativeCount` writes `index-out-of-range` with the
+  parameter's name and the value on the line under its error line (X15); `Append(value, repeatCount)` and `Insert(index, value,
+  count)` write the bytes of the character or the text that many times with the standard library's `CopyRepeated`, and
+  `AppendJoin` the text the helper of `string.Join` makes first; `Capacity` is the room of the block, read by the standard
+  library's `ListRoom` and set by its `BytesRoom`, a block with exactly that room and a copy of the bytes, after a room under
+  the count is refused, and `EnsureCapacity` sets it so where the room is less; `Append`, `AppendLine` and `Insert` measure
   and write the value's text with the one measure and writer of an interpolation's block, an integer's digits
   written in the builder's bytes by the runtime's `WriteDigits` with no text made of them, after a room the
   standard library's `ListHasRoomFor` finds in line or `ListReserve` makes out of line, a copy of a block other
   values hold or a block grown as a list's `AddRange` grows it; `Insert` and `Remove` move the bytes after their
   position with one `memmove`, after the cut is checked as `Substring`'s is (X2), and `Remove` of 0 bytes
-  copies nothing; `Replace` the standard library's `Replace` of a string, whose new block the builder takes;
+  copies nothing; `Replace` the standard library's `Replace` of a string, and with a start and a count its
+  `ReplaceWithin`, after the part is checked as `Substring`'s is, whose new block the builder takes;
   `Clear` a list's `Clear`; `ToString()` a string that takes a count of the builder's block, as
   `string.FromUtf8` takes one, with no check, and `ToString(startIndex, length)` that string's `Substring`; and
   `tb.Bytes` the builder's block as a `Bytes`, `tb.Chars` as a list `not supported`, as `s.Chars` is (T15), and a
@@ -2059,7 +2069,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   read or write stands in the pool's list of cut calls (`CutListed`), and a call on its descriptor after it waits in its thread
   of the pool for its end (`Behind`, `JobEnded`), a read taking the bytes the cut read took, so that a write lands after the
   cut one (issue 39, the owner, 2026-12-12, comment 7638651835, "Wait for the cut call (Recommended)"); a close takes the
-  descriptor's cut calls out of the list (`CutDropped`), and a job leaves the list or the scheduler's drop, whichever comes
+  descriptor's cut calls that ended out of the list and leaves the descriptor open to the end of the last of the others, which
+  closes it, its failure dropped (`CutDropped`, `JobEnded`, `Closing`; issue 39, the owner, 2026-12-13, comment 7671176767,
+  "Close returns", and comment 7674428053, "Dropped, as Rust (Recommended)"), and a job leaves the list or the scheduler's drop, whichever comes
   second, gives it back (`Unlisted`, `JobDropped`). A wait for a child on the pool, where the system refuses `pidfd_open`,
   marks its wait under the pool's mutex before its `waitid` with `WNOWAIT` and reaps the child under that mutex
   (`ChildReaped`); a cut takes the claim under the mutex: where the wait is not marked, it kills the child and reaps it on the
@@ -2086,7 +2098,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   stores, so that a program that looks up no name links no `ws2_32` (`LookupCall`); its runtime's pool takes Linux's shape, its
   threads started by `CreateThread` with 2 MiB of
   stack reserved, its queue, its list of cut calls and their waits under a slim reader/writer lock and condition variables of
-  the system, a handle in place of a descriptor, and every other kind of job given -87, `ERROR_INVALID_PARAMETER` (`JobRun`);
+  the system, a handle in place of a descriptor, and every other kind of job given -87, `ERROR_INVALID_PARAMETER` (`JobMade`,
+  whose result `JobRun` puts at 16 of the job), and a close of a handle on which a cut call has not ended leaving it open to
+  the end of the last such call, which closes it, as on Linux (`CutDropped`, `JobEnded`, `Closing`; issue 772; issue 39, the
+  owner, 2026-12-13, comment 7675992810, "Close waits, as Rust (Recommended)");
   `EmitterTests` and `FileTests` hold its calls of the system;
 - logging (P1 to P7 and P9), in a build for Linux and one for Windows: a program with a log call in one of its files reads
   `KURZ_LOG` alone, since the compiler builds no settings type whose `Logging` part P4 has win, through
@@ -2347,7 +2362,7 @@ together are the empty string with no block; an assignment `s = "{s}{piece}"` to
 first, and where the variable's block is the one that hole read, no other value holds it and no piece after the first holds its bytes,
 writes the pieces after the first after its bytes, in its room or in the room the helper of a builder's write makes by doubling, the variable keeping
 its one count, and else joins the pieces into a block of their own, as any interpolation (section 12, the owner, 2026-12-11, "Grow in
-place" and then "Both", issue 764, comment 7631531410); a hole with a format (X13) is the string the runtime's `FormatLong`, `FormatULong`, `FormatHex`, `FormatDouble`, `FormatFloat` or `FormatDecimal` makes from the value's exact digits, rounded at the cut as .NET rounds them, a temporary of its statement, after a test of null for a nullable number; the text of a `data` value, of a map's entry and of
+place", issue 763, comment 7630313591, and then "Both", issue 764, comment 7631531410); a hole with a format (X13) is the string the runtime's `FormatLong`, `FormatULong`, `FormatHex`, `FormatDouble`, `FormatFloat` or `FormatDecimal` makes from the value's exact digits, rounded at the cut as .NET rounds them, a temporary of its statement, after a test of null for a nullable number; the text of a `data` value, of a map's entry and of
 an `IoError`, an `EnvError` and a `HexError` is written into one block the same way, as Rust's
 `Debug` writes a value's parts into one `String`, and the helper that makes the text of a
 list or of a `data` value lets go of each text it joined after its block is written. The runtime
@@ -3105,10 +3120,12 @@ block, closing each handle still open by the target's `CloseFile` (`std.HandlesC
 handle held by the code a crash ends, or in a field of an actor that crashes or ends, closes there; a
 heap that takes over another takes over its list (`std.HandlesTaken`), and a read or a write that
 the pool of threads for blocking calls still makes on such a handle when its actor falls stands among
-the cut calls first, so that the close waits for the end of that call where the target's `CloseFile`
-waits for a cut call, as Linux's does (`sys.JobFell`; section 12, the owner, 2026-12-13, issue 799,
-comment 7671177412, "List per heap"); Windows's takes the cut calls off and closes at once
-(`CutDropped`), the gap of a close while a cut call runs that issue 39 holds (comment 7675952574). `RunTests` holds it with
+the cut calls first, so that the close waits for the end of that call, as the target's `CloseFile`
+waits for a cut call on Linux and on Windows (`sys.JobFell`, `CutDropped`, `JobEnded`; section 12,
+the owner, 2026-12-13, issue 799, comment 7671177412, "List per heap", and issue 39, comment
+7675992810, "Close waits, as Rust"); the fall and the end of an actor close the handles of the heaps
+they free before their first answer (`std.HandlesShut`; issue 39, comment 7678817479, "Close first,
+as Rust"). `RunTests` holds it with
 `system/crash-closes-file.kz`, `system/crash-closes-socket.kz`, `system/field-file-crash-end.kz`,
 `system/parallel-file-crash.kz` and `system/park-file-fell.kz`, on Linux alone, since they count the
 descriptors in `/proc/self/fd`, and the line `handle-walk-fenced` of `ListTests` the walk under the
@@ -4037,7 +4054,7 @@ an actor's `pub` method among them, two instantiations of one type in one text, 
 keep a lambda and the corpus case of a throw in the text of an instantiation, every kind of node of the tree to the table
 `ThrowSets.Kinds`, the walk of every corpus case and of `std/`, a runtime that
 throws nothing, and a kind of `RuntimeKind` for each run-time row of the error table and one for `invalid-argument`
-after them.
+and one for `unknown-name`, the stop at run time of J17, after them.
 
 The checker reads chapter 22's `parallel` block (`Semantics/Checker.Parallel.cs`): its statements in
 the scope around it (Z2), a name a statement written after another declares standing, while that other

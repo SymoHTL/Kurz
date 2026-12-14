@@ -367,7 +367,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
     /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the cases of Linux's C library (<see cref="LinuxCCases"/>); of the cases whose <c>system:</c> line names Linux, those of running a program start programs of Linux, such as <c>sh</c>, <c>printf</c> and <c>mkfifo</c>. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1086 : 1142;
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1105 : 1153;
 
     /// <summary>The cases that call a function of Linux's C library through <c>extern "C"</c> (R16), which no library of Windows holds: built and run on Linux alone, the link of a build for Windows refusing the name. Each entry names the functions the link refuses.</summary>
     internal static readonly string[] LinuxCCases =
@@ -499,11 +499,15 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// <summary>
     /// X15: the cases of a <c>TextBuilder</c> of a negative capacity, each with the line under its <c>index-out-of-range</c> line that
     /// names the capacity, as X10's line names a position (section 12, the owner, 2026-12-13, issue 766, comment 7671177573, TB1b, "Plus
-    /// a capacity line"; assumed: the words of the line).
+    /// a capacity line"; assumed: the words of the line), and of a negative count of a member of issue 39, comment 7674963409, read as
+    /// a negative capacity is, with the name C# gives the parameter (assumed: the reading and the name).
     /// </summary>
     private static readonly Dictionary<string, string> CapacityLines = new(StringComparer.Ordinal)
     {
         ["strings/text-builder-negative-capacity.kz"] = "capacity -1 is negative",
+        ["strings/text-builder-append-repeat-negative.kz"] = "repeatCount -1 is negative",
+        ["strings/text-builder-insert-repeat-negative.kz"] = "count -1 is negative",
+        ["strings/text-builder-ensure-capacity-negative.kz"] = "capacity -1 is negative",
     };
 
     /// <summary>U63, U64: a case whose <c>deadlock</c> names its loop below its error line, by its <c>rules:</c> line. A case of U64

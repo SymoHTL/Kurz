@@ -3136,11 +3136,13 @@ through the calls of that function, reads no name made by code that is not made 
 use's own before its code ended or one of a use after it, since a function reads the value the end of the use's code
 stores, where the use's statements read their own variable *(assumed, §9: the build's reading of Q-b)*: the build follows
 those calls and refuses such a
-read at the use, whether or not the call reaches it at run time (§9, the owner, 2026-12-09, pull request
+read at the use *(assumed, §9: the id, `unknown-name`, and the line, the use's, the build's reading of Q-b)*, whether or not the call reaches it at run time (§9, the owner, 2026-12-09, pull request
 747, comment 7543424866, Q-b, "Build-time refusal", and issue 39, comment 7543506745), the cost the answer names; a call
-through a lambda's value or an interface's method is not followed, and such a read ends the code that reads it with
-`unknown-name` at the read's line, at run time *(assumed, §9: the id, `unknown-name`, and the line, the use's, the
-build's)* (§9, the owner, 2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's round, "unknown-name crash", for the read through a call not followed). `move` of a declared name is `move-reachable` with a text of
+through a lambda's value or an interface's method is not followed, and such a read raises `unknown-name` at the read's
+line, at run time, as an exception of the run-time table is raised: the crash of the actor whose message reads it (U19), a
+`RuntimeError` of the kind `UnknownName` to an `attempt` around the read and to a block of `on crash` (U30, U46), and in the
+top-level code, which the code of a use that makes its names runs in, the end of the process with `error: unknown-name at
+<file>:<n>` on standard error, the trace and the exit code 1 (§6) (§9, the owner, 2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's round, "unknown-name crash", for the read through a call not followed). `move` of a declared name is `move-reachable` with a text of
 J17's own that names the declaring use and its line (§9, Q62).
 
 A name that a function, a type, a top-level variable, an actor or another use takes, whichever line

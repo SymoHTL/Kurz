@@ -12,7 +12,8 @@
 // `system/park-file-crash.kz`: the free of its heap closes the file its frame held (S5), and the close waits for the end of the
 // read, which the fall puts among the cut calls, so that the descriptor stays open, beside the top-level code's end of the FIFO,
 // while the read runs, and is closed once the top-level code's write ends it. `Reader`'s read first makes the pool, whose
-// descriptor stands on both sides of each count.
+// descriptor stands on both sides of each count. The count after the read's end is taken again every 10 milliseconds, for at
+// most 5 seconds, while it differs from the count before, since the pool's thread closes the descriptor at the read's end.
 string Text(Bytes bytes) {
     text = string.FromUtf8(bytes) else {
         InvalidUtf8 => "?"
@@ -78,6 +79,18 @@ int Count() {
     return names.Count
 }
 
+int Settled(int before) {
+    mut more = Count() - before
+    mut tries = 0
+    while more != 0 && tries < 500 {
+        Environment.Sleep(10ms)
+        more = Count() - before
+        tries = tries + 1
+    }
+
+    return more
+}
+
 void | IoError | ExitError Main() {
     k = File.Create("park-file-fell.txt")
     k.Write("k".Bytes)
@@ -102,8 +115,7 @@ void | IoError | ExitError Main() {
     print("read running: {Count() - before} descriptors more")
     w.Write("x".Bytes)
     w.Close()
-    Environment.Sleep(1s)
-    print("read ended: {Count() - before} descriptors more")
+    print("read ended: {Settled(before)} descriptors more")
     File.Delete("park-file-fell")
     File.Delete("park-file-fell.txt")
 }

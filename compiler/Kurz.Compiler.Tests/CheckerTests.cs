@@ -767,7 +767,7 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("mut tb = TextBuilder()\ntb.Remove(0)"));
         Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("mut tb = TextBuilder()\ntb.Replace(1, 2)"));
         Assert.Equal([(ErrorIds.ArgumentMismatch, 1)], Errors("tb = TextBuilder(1, 2)\nprint(tb.ToString())"));
-        Assert.Equal([(ErrorIds.ArgumentMismatch, 1)], Errors("tb = TextBuilder(\"a\")\nprint(tb.ToString())"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 1)], Errors("tb = TextBuilder(true)\nprint(tb.ToString())"));
         Assert.Equal([(ErrorIds.Redeclared, 1)], Errors("data TextBuilder(int X)"));
         Assert.Equal([(ErrorIds.Syntax, 1)], Errors("TextBuilder<int> tb = TextBuilder()\nprint(tb.ToString())"));
 
@@ -781,6 +781,46 @@ public sealed class CheckerTests
         Clean(Arm("value.Bytes.Count"));
         Assert.Equal([(ErrorIds.StringIndex, 2)], Errors(Arm("value[0]")));
         Assert.Equal([(ErrorIds.UnknownName, 2)], Errors(Arm("value.Count")));
+    }
+
+    [Fact]
+    public void A_text_builder_has_the_members_of_CSharp_that_mean_something_for_UTF_8()
+    {
+        // X15 (section 12, the owner, 2026-12-13, issue 39, comment 7674963409, "Add the useful C# members"): C#'s forms with C#'s names,
+        // `EnsureCapacity` giving the room as an `int`, and `Capacity` an `int` read on any builder
+        Assert.Equal("TextBuilder", TypeOf("tb = TextBuilder(\"a\")\nprint(tb)", "tb"));
+        Assert.Equal("int", TypeOf("mut tb = TextBuilder()\nn = tb.EnsureCapacity(4)\nprint(n)", "n"));
+        Assert.Equal("int", TypeOf("tb = TextBuilder()\nn = tb.Capacity\nprint(n)", "n"));
+        Clean("mut tb = TextBuilder()\ntb.Append('a', 3)\ntb.AppendJoin(\", \", [1, 2])\ntb.AppendJoin('/', [\"a\"])\ntb.Insert(0, \"x\", 2)\n"
+            + "tb.Replace(\"a\", \"b\", 0, 1)\ntb.Replace('a', 'b', 0, 1)\ntb.Capacity = 8\nprint(tb.EnsureCapacity(16))\nprint(tb.Capacity)");
+        Clean("data Note(TextBuilder Body)\n\nmut note = Note(TextBuilder())\nnote.Body.Capacity = 4\nprint(note.Body.Capacity)");
+        Clean("void Grow(mut TextBuilder b) {\n    b.Capacity = 4\n}\n\nmut tb = TextBuilder()\nGrow(mut tb)\nprint(tb.Capacity)");
+
+        // each changes the builder, so it takes a `mut` one (M5), and `Capacity` is set through a path from a `mut` variable alone (M4)
+        foreach (var call in (string[])["Append('a', 2)", "AppendJoin(\",\", [1])", "Insert(0, \"a\", 2)", "Replace(\"a\", \"b\", 0, 0)", "Replace('a', 'b', 0, 0)", "EnsureCapacity(1)"])
+        {
+            Assert.Equal([(ErrorIds.MutRequired, 2)], Errors($"tb = TextBuilder()\ntb.{call}\nprint(tb)"));
+        }
+
+        Assert.Equal([(ErrorIds.AssignImmutable, 2)], Errors("tb = TextBuilder()\ntb.Capacity = 4\nprint(tb)"));
+        Assert.Equal([(ErrorIds.TypeMismatch, 2)], Errors("mut tb = TextBuilder()\ntb.Capacity = \"4\"\nprint(tb)"));
+
+        // through a field of an instance, as an assignment into a value held there (K2, M4; assumed: a limit of the build)
+        var held = Assert.Single(NotSupported("class Notes(mut TextBuilder Lines)\n\nnotes = Notes(TextBuilder())\nnotes.Lines.Capacity = 8"));
+        Assert.StartsWith("4: ", held, StringComparison.Ordinal);
+
+        // C#'s forms and no other: no `char` by a `string` with a start and a count, no `Insert` of a `char` a number of times, no
+        // `Append` of a `string` a number of times, a separator a `string` or a `char`; `AppendFormat`, `CopyTo` and `MaxCapacity` stay out
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("mut tb = TextBuilder()\ntb.Replace('a', \"b\", 0, 1)"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("mut tb = TextBuilder()\ntb.Insert(0, 'a', 2)"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("mut tb = TextBuilder()\ntb.Append(\"ab\", 2)"));
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 2)], Errors("mut tb = TextBuilder()\ntb.AppendJoin(1, [1])"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("mut tb = TextBuilder()\ntb.AppendFormat(\"{0}\", 1)"));
+        Assert.Equal([(ErrorIds.UnknownName, 2)], Errors("tb = TextBuilder()\nprint(tb.MaxCapacity)"));
+
+        // the items of `AppendJoin` have a text to write, as those of `string.Join` (X6, A4, A9)
+        Assert.Equal([(ErrorIds.NoText, 4)], Errors("class C(int X)\n\nmut tb = TextBuilder()\ntb.AppendJoin(\",\", [C(1)])"));
+        Assert.Equal([(ErrorIds.NotVisible, 6)], Errors("data P(int X) {\n    string Text() => \"p\"\n}\n\nmut tb = TextBuilder()\ntb.AppendJoin(\",\", [P(1)])"));
     }
 
     [Fact]

@@ -2760,6 +2760,112 @@ if kid != null {
 print(p.Kid() == null)
 ```
 
+Case: [system/field-file-crash-end.kz](../corpus/system/field-file-crash-end.kz)
+```kurz
+// A `File` in a field of an actor closes where the actor's heap goes, which no value lets go of: at a crash of `Keeper`, whose
+// heap the restart empties (U21), the first in the heap the actor was made in and the second in the heap its restart made, and at
+// the end of the `Keeper` that `Parent` spawned, which the crash of `Parent` ends with its other children (U13), so that the count
+// of the descriptors of the process in `/proc/self/fd` after each is the count before it, taken right after the call the restart
+// answers, which on one thread comes after the heap is emptied and the idle child ended (U21, U13). A file a `Close` closed stays closed at
+// the crash: the descriptor the top-level code opens after that `Close`, which takes its number, still writes. A first round opens
+// what the runtime opens at its first use.
+actor Keeper {
+    mut File? held = null
+
+    pub int Open(string path) {
+        f = File.Create(path) else {
+            IoError e => return -1
+        }
+
+        held = f
+        return 1
+    }
+
+    pub int Shut(string path) {
+        f = File.Create(path) else {
+            IoError e => return -1
+        }
+
+        held = f
+        f.Close() else {
+            IoError e => return -2
+        }
+
+        return 1
+    }
+
+    pub int Ping() => 2
+
+    pub void Boom() {
+        throw "boom"
+    }
+}
+
+actor Parent {
+    mut Keeper? kid = null
+
+    pub int Make(string path) {
+        k = spawn Keeper()
+        kid = k
+        return k.Open(path)
+    }
+
+    pub int Ping() => 3
+
+    pub void Boom() {
+        throw "parent"
+    }
+}
+
+int Count() {
+    names = Directory.List("/proc/self/fd") else {
+        IoError e => return -1
+    }
+
+    return names.Count
+}
+
+void Crash(Keeper k) {
+    send k.Boom()
+    print(k.Ping())
+}
+
+void | IoError Main() {
+    warm = spawn Keeper()
+    print(warm.Open("field-warm.txt"))
+    Crash(warm)
+    k = spawn Keeper()
+    before = Count()
+    print(k.Open("field-crash.txt"))
+    Crash(k)
+    print("crash {Count() - before} descriptor more")
+    again = Count()
+    print(k.Open("field-crash.txt"))
+    Crash(k)
+    print("crash again {Count() - again} descriptor more")
+    print(k.Shut("field-shut.txt"))
+    other = File.Create("field-other.txt")
+    Crash(k)
+    other.Write("o".Bytes)
+    other.Close()
+    written = File.ReadAll("field-other.txt")
+    print("other {written.Count}")
+    middle = Count()
+    p = spawn Parent()
+    print(p.Make("field-end.txt"))
+    send p.Boom()
+    print(p.Ping())
+    print("end {Count() - middle} descriptor more")
+    for name in ["warm", "crash", "shut", "other", "end"] {
+        File.Delete("field-{name}.txt")
+    }
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
 ### U14 (decided, §6) `spawn` and `send` before what is not theirs
 
 `spawn` before a name and its argument list whose name is declared as no actor, a class, a data
@@ -3296,6 +3402,71 @@ if gate.Open(dialer) < 0 {
 } else {
     send gate.First(poker)
     print(gate.Count())
+}
+```
+
+Case: [system/park-read-close-windows.kz](../corpus/system/park-read-close-windows.kz)
+```kurz
+// `park-read-close.kz` on Windows: the read in flight ends with the closed handle's error, `ERROR_INVALID_HANDLE`, 6 (S5; section 12, issue 775, comment 7649853468, Q5)
+// `Shut`, a call of the chain, is let in while `Run` waits in the poller on its read, and its `Close` shuts the socket down, whose
+// event wakes the read: the read in flight ends with the closed handle's error, `ERROR_INVALID_HANDLE`, 6 (S5), at once and not at its bound of
+// 5 seconds (S9), since the shutdown reaches the poller as any event does (S10). The top-level code prints both lines: its call of
+// `Result`, of a chain of its own, waits in `Helper`'s inbox behind `Poke` (U17), so that the order of the lines rests on no
+// order of the scheduler
+actor Helper {
+    mut string result = "none"
+
+    pub void Poke(Holder h) {
+        result = "shut {h.Shut()}"
+    }
+
+    pub string Result() => result
+}
+
+actor Holder {
+    mut TcpStream? held = null
+
+    pub string Run(Helper helper, int port) {
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => return "connect {e.Kind}"
+        }
+
+        held = stream
+        send helper.Poke(this)
+        start = instant.Now
+        mut buffer = Bytes()
+        got = match stream.Read(mut buffer, 1) {
+            int n => "read {n}"
+            IoError e => "{e.Kind} {e.Code}"
+        }
+
+        return "{got} {instant.Now - start < 2s}"
+    }
+
+    pub int Shut() {
+        s = held
+        if s == null {
+            return 0
+        }
+
+        s.Close() else {
+            IoError e => return -e.Code
+        }
+
+        return 1
+    }
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    helper = spawn Helper()
+    h = spawn Holder()
+    print(h.Run(helper, listener.Port))
+    print(helper.Result())
+}
+
+Main() else {
+    IoError e => print(e)
 }
 ```
 
@@ -4794,112 +4965,6 @@ print(w.Ping())
 ```
 
 Case: [system/field-file-crash-end.kz](../corpus/system/field-file-crash-end.kz)
-```kurz
-// A `File` in a field of an actor closes where the actor's heap goes, which no value lets go of: at a crash of `Keeper`, whose
-// heap the restart empties (U21), the first in the heap the actor was made in and the second in the heap its restart made, and at
-// the end of the `Keeper` that `Parent` spawned, which the crash of `Parent` ends with its other children (U13), so that the count
-// of the descriptors of the process in `/proc/self/fd` after each is the count before it. A file a `Close` closed stays closed at
-// the crash: the descriptor the top-level code opens after that `Close`, which takes its number, still writes. A first round opens
-// what the runtime opens at its first use.
-actor Keeper {
-    mut File? held = null
-
-    pub int Open(string path) {
-        f = File.Create(path) else {
-            IoError e => return -1
-        }
-
-        held = f
-        return 1
-    }
-
-    pub int Shut(string path) {
-        f = File.Create(path) else {
-            IoError e => return -1
-        }
-
-        held = f
-        f.Close() else {
-            IoError e => return -2
-        }
-
-        return 1
-    }
-
-    pub int Ping() => 2
-
-    pub void Boom() {
-        throw "boom"
-    }
-}
-
-actor Parent {
-    mut Keeper? kid = null
-
-    pub int Make(string path) {
-        k = spawn Keeper()
-        kid = k
-        return k.Open(path)
-    }
-
-    pub int Ping() => 3
-
-    pub void Boom() {
-        throw "parent"
-    }
-}
-
-int Count() {
-    names = Directory.List("/proc/self/fd") else {
-        IoError e => return -1
-    }
-
-    return names.Count
-}
-
-void Crash(Keeper k) {
-    send k.Boom()
-    print(k.Ping())
-}
-
-void | IoError Main() {
-    warm = spawn Keeper()
-    print(warm.Open("field-warm.txt"))
-    Crash(warm)
-    k = spawn Keeper()
-    before = Count()
-    print(k.Open("field-crash.txt"))
-    Crash(k)
-    Environment.Sleep(1s)
-    print("crash {Count() - before} descriptor more")
-    again = Count()
-    print(k.Open("field-crash.txt"))
-    Crash(k)
-    Environment.Sleep(1s)
-    print("crash again {Count() - again} descriptor more")
-    print(k.Shut("field-shut.txt"))
-    other = File.Create("field-other.txt")
-    Crash(k)
-    other.Write("o".Bytes)
-    other.Close()
-    written = File.ReadAll("field-other.txt")
-    print("other {written.Count}")
-    middle = Count()
-    p = spawn Parent()
-    print(p.Make("field-end.txt"))
-    send p.Boom()
-    print(p.Ping())
-    Environment.Sleep(1s)
-    print("end {Count() - middle} descriptor more")
-    for name in ["warm", "crash", "shut", "other", "end"] {
-        File.Delete("field-{name}.txt")
-    }
-}
-
-Main() else {
-    IoError e => print(e)
-}
-```
 
 Case: [system/park-file-fell.kz](../corpus/system/park-file-fell.kz)
 ```kurz
@@ -4907,7 +4972,8 @@ Case: [system/park-file-fell.kz](../corpus/system/park-file-fell.kz)
 // `system/park-file-crash.kz`: the free of its heap closes the file its frame held (S5), and the close waits for the end of the
 // read, which the fall puts among the cut calls, so that the descriptor stays open, beside the top-level code's end of the FIFO,
 // while the read runs, and is closed once the top-level code's write ends it. `Reader`'s read first makes the pool, whose
-// descriptor stands on both sides of each count.
+// descriptor stands on both sides of each count. The count after the read's end is taken again every 10 milliseconds, for at
+// most 5 seconds, while it differs from the count before, since the pool's thread closes the descriptor at the read's end.
 string Text(Bytes bytes) {
     text = string.FromUtf8(bytes) else {
         InvalidUtf8 => "?"
@@ -4973,6 +5039,18 @@ int Count() {
     return names.Count
 }
 
+int Settled(int before) {
+    mut more = Count() - before
+    mut tries = 0
+    while more != 0 && tries < 500 {
+        Environment.Sleep(10ms)
+        more = Count() - before
+        tries = tries + 1
+    }
+
+    return more
+}
+
 void | IoError | ExitError Main() {
     k = File.Create("park-file-fell.txt")
     k.Write("k".Bytes)
@@ -4997,8 +5075,7 @@ void | IoError | ExitError Main() {
     print("read running: {Count() - before} descriptors more")
     w.Write("x".Bytes)
     w.Close()
-    Environment.Sleep(1s)
-    print("read ended: {Count() - before} descriptors more")
+    print("read ended: {Settled(before)} descriptors more")
     File.Delete("park-file-fell")
     File.Delete("park-file-fell.txt")
 }
@@ -6981,7 +7058,8 @@ a `RuntimeError` of its kind, with the detail its error line names, the kinds be
 `SettingsUnpublished`, `CheckFailed`, `InvalidInput` and `AdvanceNegative`, each run-time row's id of chapter 12 as one capitalised word for each of its
 parts, in the table's order, `thrown` left out, and `InvalidArgument` after them, for `invalid-argument`
 (S13), which chapter 12 names outside its table *(assumed: its place after the table's, which the order
-of the table does not give)*; the child's code is its
+of the table does not give)*, and `UnknownName` after it, for the stop at run time of `unknown-name` (J17), which chapter
+12 names among its compile errors *(assumed: its place, after `InvalidArgument`)*; the child's code is its
 construction and its methods, what they run, the construction of each actor they spawn, and the code
 of each actor they spawn under `escalate` or a block, whose crash can pass up to the child, with
 what that block throws (U32) *(assumed: as §5 marks it, the type's name, its kinds and its place,
@@ -7202,12 +7280,14 @@ its whole cores, rounded down and at least 1, as Rust's `available_parallelism` 
 `KURZ_THREADS` ends the process before its first statement with the line `error: threads-variable
 (<the value>)` on standard error and the exit code 1, as a bad `KURZ_LOG` ends it with `log-filter`
 (P5) *(assumed in §6)*. On Windows the cores the process may use are the processors of its affinity,
-capped by its job's CPU limit rounded up to whole cores, as .NET's `Environment.ProcessorCount` counts
-them there, the count of Linux staying as it was (§6, the owner, 2026-12-12, issue 39, comment
+capped by its job's CPU limit, the hard cap where the job's rate control holds one and else its largest rate, a weight
+being none, that share of the processors of its group, or of every group where it spans more than one, rounded up to whole
+cores, and at least 1, as .NET's `Environment.ProcessorCount` counts them there, the count of Linux staying as it was (§6, the owner, 2026-12-12, issue 39, comment
 7657533495, "Allowed cores + CPU limit (Recommended)", against the processors of its group that
 `GetSystemInfo` counts, as Rust's `available_parallelism` counts them there, and against the affinity
-alone) *(assumed in §6: a process over more than one processor group, and a call of the system that
-fails)*. A program built for Linux reads `KURZ_THREADS` only where it has a `spawn` or a form that
+alone) *(assumed in §6: a process over more than one processor group counting the active processors of every group, the
+job's limit a share of those, and a call of the system that fails, or an affinity mask of no processor, leaving the count
+it had, where .NET takes 1 and 64)*. A program built for Linux reads `KURZ_THREADS` only where it has a `spawn` or a form that
 splits its work, the forms that start the worker threads, as it reads `KURZ_LOG` (P5) *(assumed in
 §6: the form that splits its work)*, a build for Windows reading it so too (§6, the owner, 2026-12-12, issue 775, comment 7649853468, Q6b, "Worker threads (Recommended)"), and a value that is not UTF-8 ends its start with `error: threads-variable (not
 unicode)` (§6, the owner, 2026-11-26, #519, comment 7189038384). A worker thread that the system refuses at its start ends the program with an
@@ -8196,7 +8276,7 @@ Case: [system/crash-closes-file.kz](../corpus/system/crash-closes-file.kz)
 ```kurz
 // Issue 799's program: a `File` that the code of an `attempt` holds when it crashes, which no value lets go of, closes where the
 // heap of that code is freed, as a file whose last value lets go of it closes, so that the count of the descriptors of the process
-// in `/proc/self/fd` one second after each run is the count before it. The first two measured runs are the controls, a file whose
+// in `/proc/self/fd` right after each run is the count before it. The first two measured runs are the controls, a file whose
 // code ends with no crash and a crash with no file, and the warm-up runs each shape once first, so that what the runtime opens at
 // its first use stands on both sides of each count.
 void Fail(bool fail) {
@@ -8233,7 +8313,6 @@ int Run(bool open, bool fail) {
 void | IoError Measure(bool open, bool fail) {
     before = Directory.List("/proc/self/fd").Count
     v = Run(open, fail)
-    Environment.Sleep(1s)
     after = Directory.List("/proc/self/fd").Count
     print("file {open}, crash {fail}: {v}, {after - before} descriptor more")
 }
@@ -8256,7 +8335,7 @@ Case: [system/crash-closes-socket.kz](../corpus/system/crash-closes-socket.kz)
 ```kurz
 // The shape of `system/crash-closes-file.kz` with a listener and the two streams of one connection, three handles of one heap: the
 // crash of the code of an `attempt` that holds them closes each where the heap of that code is freed, as their last values close
-// them, so that the count of the descriptors of the process in `/proc/self/fd` one second after each run is the count before it
+// them, so that the count of the descriptors of the process in `/proc/self/fd` right after each run is the count before it
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -8295,7 +8374,6 @@ int Run(bool open, bool fail) {
 void | IoError Measure(bool open, bool fail) {
     before = Directory.List("/proc/self/fd").Count
     v = Run(open, fail)
-    Environment.Sleep(1s)
     after = Directory.List("/proc/self/fd").Count
     print("sockets {open}, crash {fail}: {v}, {after - before} descriptors more")
 }
@@ -8317,12 +8395,12 @@ Case: [system/parallel-file-crash.kz](../corpus/system/parallel-file-crash.kz)
 ```kurz
 // Two files, each opened by a statement of a `parallel` block, whose heap the heap of the code around the block takes over at
 // the block's end with the files it holds (Z2), close where the crash of that code, the code of an `attempt`, frees its heap, as
-// their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` after the run is the count
-// before it; a first run with no crash and one with a crash open what the runtime opens at its first use. On worker threads the
-// crash answers the `attempt` before its thread frees the heap, so that the run's value can come back while its files are still
-// open, and each worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each
-// count leaves out the pollers, whose fdinfo lists what each waits on in `tfd:` lines, and waits, for at most 10 seconds, for
-// the count it is held to, `before` for the count after the run with no crash and `after` for `before`.
+// their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` right after the run
+// is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use. Each
+// worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each count leaves
+// out every `epoll` that waits on something, whose fdinfo lists it in `tfd:` lines, whoever opened it, and counts one that
+// waits on nothing; the files of a run are counted. A count under the three standard streams, which an fdinfo that cannot be
+// read gives, prints a second line.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -8355,8 +8433,8 @@ int Run(bool fail) {
     return v
 }
 
-// whether the descriptor `name` counts: not a poller of a thread, and still open at the read of its fdinfo, which the listing's
-// own is not
+// whether the descriptor `name` counts: an fdinfo that can be read and lists no `tfd:` line; the listing's own number, closed by
+// then, is the lowest free one, which the read of its fdinfo opens, so that it counts in every count alike
 bool Counted(string name) {
     info = File.ReadAll("/proc/self/fdinfo/{name}") else {
         IoError => return false
@@ -8369,7 +8447,7 @@ bool Counted(string name) {
     return !text.Contains("tfd:")
 }
 
-// the descriptors of the process but the pollers of its threads
+// the descriptors of the process but each `epoll` that waits on something
 int | IoError Count() {
     mut count = 0
     for name in Directory.List("/proc/self/fd") {
@@ -8381,25 +8459,15 @@ int | IoError Count() {
     return count
 }
 
-// the count once it equals `want`, read every 10 ms, or as it stands 10 seconds on
-int | IoError Settled(int want) {
-    start = instant.Now
-    mut count = Count()
-    while count != want && instant.Now - start < 10s {
-        Environment.Sleep(10ms)
-        count = Count()
+void | IoError Main() {
+    warm = Run(false) + Run(true)
+    before = Count()
+    if before < 3 {
+        print("counted {before} descriptors, fewer than the standard streams")
     }
 
-    return count
-}
-
-void | IoError Main() {
-    first = Run(false)
-    settled = Count()
-    warm = first + Run(true)
-    before = Settled(settled)
     v = Run(true)
-    after = Settled(before)
+    after = Count()
     print("{warm} {v}, {after - before} descriptor more")
     File.Delete("parallel-file-crash-a.txt")
     File.Delete("parallel-file-crash-b.txt")
