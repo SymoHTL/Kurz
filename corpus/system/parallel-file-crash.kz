@@ -5,8 +5,12 @@
 
 // Two files, each opened by a statement of a `parallel` block, whose heap the heap of the code around the block takes over at
 // the block's end with the files it holds (Z2), close where the crash of that code, the code of an `attempt`, frees its heap, as
-// their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` one second after the run
-// is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use.
+// their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` after the run is the count
+// before it; a first run with no crash and one with a crash open what the runtime opens at its first use. On worker threads the
+// crash answers the `attempt` before its thread frees the heap, so that the run's value can come back while its files are still
+// open, and each worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each
+// count leaves out the pollers, whose fdinfo lists what each waits on in `tfd:` lines, and waits, for at most 10 seconds, for
+// the count it is held to, `before` for the count after the run with no crash and `after` for `before`.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -39,12 +43,46 @@ int Run(bool fail) {
     return v
 }
 
+// the descriptors of the process but the pollers of its threads; one closed since the listing, the listing's own among them, is
+// not counted
+int | IoError Count() {
+    mut count = 0
+    for name in Directory.List("/proc/self/fd") {
+        info = File.ReadAll("/proc/self/fdinfo/{name}") else {
+            IoError => continue
+        }
+
+        text = string.FromUtf8(info) else {
+            InvalidUtf8 => ""
+        }
+
+        if !text.Contains("tfd:") {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
+// the count once it equals `want`, read every 10 ms, or as it stands 10 seconds on
+int | IoError Settled(int want) {
+    start = instant.Now
+    mut count = Count()
+    while count != want && instant.Now - start < 10s {
+        Environment.Sleep(10ms)
+        count = Count()
+    }
+
+    return count
+}
+
 void | IoError Main() {
-    warm = Run(false) + Run(true)
-    before = Directory.List("/proc/self/fd").Count
+    first = Run(false)
+    settled = Count()
+    warm = first + Run(true)
+    before = Settled(settled)
     v = Run(true)
-    Environment.Sleep(1s)
-    after = Directory.List("/proc/self/fd").Count
+    after = Settled(before)
     print("{warm} {v}, {after - before} descriptor more")
     File.Delete("parallel-file-crash-a.txt")
     File.Delete("parallel-file-crash-b.txt")
