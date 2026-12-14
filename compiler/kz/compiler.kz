@@ -2556,13 +2556,18 @@ void | Fail EmitAssign(Emit e, Assign a) {
 // its path through the fields of fields; through an immutable variable, a parameter or a loop's variable `assign-immutable` (D4).
 // Through a `mut` variable, a member that is no field is `unknown-name` (V10), and the `Number` of a value of an enum that numbers
 // none `enum-number` (D20); through another variable the C# compiler names both errors, which this compiler does not name. A path
-// through a value of another type is not read. No count is taken of the value stored, and none let go of the value it
-// overwrites: a string of the subset is a literal, a constant of the module whose count holds no block's bit (T15), the only
-// string a value can hold, and a `data` value is a structure in its variable's own place, no block (D10), so no statement frees
-// what a field holds (`knowledge/a-borrow-outlives-its-source.md`).
+// through a value of another type is not read. In a function, a root named as a top-level variable is `unknown-name` (F16,
+// V10), as `Load` gives a read of it. No count is taken of the value stored, and none let go of the value it overwrites: a
+// string of the subset is a literal, a constant of the module whose count holds no block's bit (T15), the only string a value
+// can hold, and a `data` value is a structure in its variable's own place, no block (D10), so no statement frees what a field
+// holds (`knowledge/a-borrow-outlives-its-source.md`).
 void | Fail EmitSetField(Emit e, SetField s) {
     at = Find(e, s.Root)
     if at < 0 {
+        if e.InFunction && e.TopNames.ContainsKey(s.Root) {
+            return Fail(s.Line, "unknown-name", "`{s.Root}` is a top-level variable, which a top-level function does not read (F16, V10)")
+        }
+
         return Unsupported(s.Line, "an assignment to a member of a name that is no variable in sight")
     }
 
@@ -3443,6 +3448,7 @@ test "a declaration of a name in sight is redeclared" {
 test "a function reads no top-level variable and declares none of their names" {
     check(Verdict("n = 1\nprint(n)\nint F() => n\n") == "3 unknown-name")
     check(Verdict("n = 1\nprint(n)\nint F(int n) => 1\n") == "3 redeclared")
+    check(Verdict("data P(int X)\nmut p = P(1)\nvoid F() \{\n    p.X = 2\n}\nF()\nprint(p)\n") == "4 unknown-name")
 }
 
 test "a name nothing declared is unknown-name" {
