@@ -1338,6 +1338,31 @@ print(R(1))
 print(R(2))
 ```
 
+Case: [outcomes/else-void-block.kz](../corpus/outcomes/else-void-block.kz)
+```kurz
+data NotFound
+
+void | NotFound Remove(int id) {
+    if id != 1 {
+        return NotFound
+    }
+
+    print("removed")
+}
+
+Remove(1) else {
+    NotFound => {
+        print("none")
+    }
+}
+Remove(2) else {
+    NotFound => {
+        print("none")
+    }
+}
+print("after")
+```
+
 ### O6 (decided, §5, §6) Exceptions
 
 An exception is for a situation the function cannot recover from. There is no `catch`. An

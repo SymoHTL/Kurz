@@ -79,7 +79,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// of a case reads no machine (assumed); Windows's is 0, a bound that a run of the Windows job with the floor at 9999 counts, as
     /// <c>RunFloor</c>'s number for Windows is (assumed: the floor on Windows, where Q1's "Floor per system" meets a count no run measured).
     /// </summary>
-    private static readonly int Floor = OperatingSystem.IsWindows() ? 0 : 93;
+    private static readonly int Floor = OperatingSystem.IsWindows() ? 0 : 157;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
