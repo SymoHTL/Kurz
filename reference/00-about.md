@@ -376,6 +376,8 @@ print(w)
 
 Case: [data/print-union-field.kz](../corpus/data/print-union-field.kz)
 
+Case: [data/print-fields.kz](../corpus/data/print-fields.kz)
+
 ### A5 (decided, §8) How a class declares its text
 
 A class declares its text with a method named `Text` that takes no parameters and returns a
