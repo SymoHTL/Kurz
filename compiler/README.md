@@ -365,8 +365,10 @@ on Windows, with the clang and the options a build of the command compiles its I
 instead of joining its IR to the runtime's text for every program, in a test build and in a release build alike, as Rust links a
 `std` it compiled once in both profiles (design record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617,
 "Compile once, link", and 2026-12-14, issue 39, comment 7690979429, "Link in both, as Rust"; the spelling of the flag and of the
-line that names the object, and no global made linkable *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:` and the
-object's full path; each function the module's `kz.main` calls, the eight this section names among them, defined without
+line that names the object, and no global made linkable *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:`, the
+SHA-256 of the object's bytes in 64 lowercase hexadecimal digits and the object's full path, which stage 1 compares with the
+object's bytes before each link, as rustc refuses a crate another release of it built (E0514; the digest and its check
+*(assumed)*, a mechanism the owner's answer of 2026-12-14 takes at its default, issue 39, comment 7690979429); each function the module's `kz.main` calls, the eight this section names among them, defined without
 `internal` under its name, so that another module links to it; and `kz.main` declared where its definition stood, which that
 other module defines. Every other function and global of the runtime keeps its linkage, so that a release build's optimiser
 inlines and drops them inside the object as it does in a build. The form without `--object` writes the text it wrote before,
@@ -465,12 +467,15 @@ build, `--release` for a release build, names an object in its `; object:` line,
 owner, 2026-12-14, issue 39, comment 7690979429, "Link in both, as Rust"), `build` writes a module of its own, its
 functions, a declaration of each function of the runtime it calls, read from the line that defines that function in the IR, and
 the definitions of the runtime's types those name, and hands that module, on its standard input, and the object to the clang that
-file's `; clang:` line names, with the options of its `; options:` line; where the IR names no object, `build` joins its IR to
+file's `; clang:` line names, with the options of its `; options:` line, once the SHA-256 of the object's bytes is the one that
+line names *(assumed: the digest and its check)*; where the IR names no object, `build` joins its IR to
 that IR and hands the whole to that clang so. Both are as `kurz build` hands its IR to clang. It exits with 0 where it built
 the program; with 1 and one line on standard error, the first problem it met, where it refuses the program; and with 1 and the
 lines `error:`, `note:` and `help:` where the source or the runtime's IR cannot be read, where that IR is not in the form
-`kurz runtime-ir` writes or is of the other build, where the output is the source, where clang cannot be started and where clang
-refuses the program, with clang's lines under `note:`. `check` reads each file as `build` does and builds nothing
+`kurz runtime-ir` writes or is of the other build, where the object it names cannot be read or holds other bytes than those
+whose SHA-256 it names, `error: the runtime's object is not the one its IR names` with the note that names the object and the
+help `write the runtime's IR and its object again with kurz runtime-ir --object`, where the output is the source, where clang
+cannot be started and where clang refuses the program, with clang's lines under `note:`. `check` reads each file as `build` does and builds nothing
 *(assumed: the command)*: it writes the line of each file it stops at, and exits with 0 where it read every file clean, else 1.
 
 The line of a refusal is in the C# compiler's form: `file:line: id: message` for an error and `file:line: not supported: text`

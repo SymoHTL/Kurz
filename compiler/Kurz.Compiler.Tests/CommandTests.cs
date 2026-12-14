@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
 using Kurz.Compiler.Emit;
@@ -493,7 +494,7 @@ public sealed class CommandTests : IDisposable
     public void Runtime_ir_with_an_object_compiles_it_once_and_makes_linkable_there_alone_the_functions_a_program_calls(bool release)
     {
         // section 2 (issue 763, comment 7682210617, "Compile once, link"): the text the object is compiled from, after a fifth line that names
-        // it, with the functions the harness's top-level code calls defined without `internal` and `kz.main` declared; and the first form's
+        // it by the SHA-256 of its bytes and its path (assumed: the digest, issue 39, comment 7690979429), with the functions the harness's top-level code calls defined without `internal` and `kz.main` declared; and the first form's
         // text and a build's IR keep those functions internal, so that only the second form changes what a module links
         var path = Path.Combine(root, "rt.ll");
         var objectPath = Path.Combine(root, OperatingSystem.IsWindows() ? "rt.obj" : "rt.o");
@@ -503,7 +504,7 @@ public sealed class CommandTests : IDisposable
         var lines = File.ReadAllLines(path);
         Assert.Equal(release ? "; build: release" : "; build: test", lines[0]);
         Assert.StartsWith("; names: ", lines[3], StringComparison.Ordinal);
-        Assert.Equal($"; object: {objectPath}", lines[4]);
+        Assert.Equal($"; object: {Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(objectPath)))} {objectPath}", lines[4]);
         var first = Path.Combine(root, "first.ll");
         Assert.Equal((0, "", ""), Kurz(["runtime-ir", .. build, "-o", first]));
         var joined = File.ReadAllLines(first);

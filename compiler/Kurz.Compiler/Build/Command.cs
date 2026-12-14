@@ -652,9 +652,11 @@ public static partial class Command
     /// assumed there: the spelling of the flag and of the line that names the object, and no global of the runtime made linkable): the text
     /// is the module the object is compiled from, in which the functions the top-level code of <see cref="RuntimeHarness"/> calls, those a program of the
     /// compiler written in Kurz calls, are defined without <c>internal</c>, so that a module of its own links to them under the same names
-    /// (<see cref="Linkable"/>), and <c>kz.main</c> is declared where its definition stood, after a fifth line, <c>; object:</c> and the
-    /// object's full path; the object is the text compiled by the clang and with the options a build of this command compiles with
-    /// (<see cref="Clang.Compile"/>). The first form writes the text it wrote before the second form was added, byte for byte, and a build
+    /// (<see cref="Linkable"/>), and <c>kz.main</c> is declared where its definition stood, after a fifth line, <c>; object:</c>, the SHA-256
+    /// of the object's bytes in 64 lowercase hexadecimal digits and the object's full path, the digest stage 1 compares with the object's
+    /// bytes before each link, as rustc refuses a crate another release of it built (E0514; assumed there: the digest and its check, a
+    /// mechanism the owner's answer of 2026-12-14 takes at its default, issue 39, comment 7690979429); the object is the text compiled by
+    /// the clang and with the options a build of this command compiles with (<see cref="Clang.Compile"/>). The first form writes the text it wrote before the second form was added, byte for byte, and a build
     /// emits the IR it emitted, its functions all <c>internal</c>.
     /// </para>
     /// Exit code 0; 1 with the failure written where no clang of the pinned major is found, where an output is a directory or the object's
@@ -739,7 +741,6 @@ public static partial class Command
         if (objectPath is not null)
         {
             var module = Linkable(ir, start, end + close.Length, newline);
-            text = head + $"; object: {Path.GetFullPath(objectPath)}{newline}" + module;
             try
             {
                 clang.Compile(module, objectPath, release, program.Lines, null);
@@ -749,6 +750,9 @@ public static partial class Command
                 error.Write(ClangFailed(e));
                 return 1;
             }
+
+            var digest = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(objectPath))); // of the bytes clang wrote
+            text = head + $"; object: {digest} {Path.GetFullPath(objectPath)}{newline}" + module;
         }
 
         try
