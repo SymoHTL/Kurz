@@ -3,6 +3,7 @@
 // | read x
 // | Other 9
 // | done
+// system: linux
 // threads: 1
 // rules: S5, S10
 

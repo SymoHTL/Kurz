@@ -2,6 +2,7 @@
 // | child open Other 125
 // | parent open
 // allow: raw native
+// system: linux
 // threads: 1
 // rules: S10
 

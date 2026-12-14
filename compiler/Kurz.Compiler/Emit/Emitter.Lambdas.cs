@@ -28,7 +28,7 @@ public sealed partial class Emitter
         /// <summary>The sets of the function the lambda is made in, which a test there guarded it with (R18).</summary>
         public System.Collections.Immutable.ImmutableSortedSet<string> Features { get; init; } = NoFeatures;
 
-        /// <summary>The program's statement the lambda is made in, or that reached the function it is made in, which a refusal for Windows names (S11, W1).</summary>
+        /// <summary>The program's statement the lambda is made in, or that reached the function it is made in, which a guarded side in its code carries (T40, R18, W1).</summary>
         public int Origin { get; init; }
     }
 

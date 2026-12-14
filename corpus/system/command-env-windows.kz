@@ -1,0 +1,27 @@
+// expect: output
+// | v
+// | %KURZ_CASE_GONE%
+// | 1
+// system: windows
+// rules: S21
+
+// a variable a member sets reaches the child, one a member takes away does not, and the names of the members compare with case, so
+// that `EnvRemove("kurz_case_kept")` takes away no `KURZ_CASE_KEPT`, as on Linux (section 12, the owner, 2026-12-12, issue 775,
+// comment 7649853468, Q2, "With case, as Linux"); `cmd` writes the name of a variable it does not find as it was given
+string | IoError | ExitError | InvalidUtf8 Echo(Command c) {
+    out = c.Output()
+    text = string.FromUtf8(out.Stdout)
+    return text.Trim()
+}
+
+void | IoError | ExitError | InvalidUtf8 Show() {
+    print(Echo(Command.New("cmd").Args(["/c", "echo", "%KURZ_CASE%"]).Env("KURZ_CASE", "v")))
+    print(Echo(Command.New("cmd").Args(["/c", "echo", "%KURZ_CASE_GONE%"]).Env("KURZ_CASE_GONE", "1").EnvRemove("KURZ_CASE_GONE")))
+    print(Echo(Command.New("cmd").Args(["/c", "echo", "%KURZ_CASE_KEPT%"]).Env("KURZ_CASE_KEPT", "1").EnvRemove("kurz_case_kept")))
+}
+
+Show() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+    InvalidUtf8 e => print(e)
+}

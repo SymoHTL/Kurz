@@ -1,0 +1,24 @@
+// expect: output
+// | exit status 1: ping
+// | 1
+// | null
+// system: windows
+// rules: S19
+
+// a kill ends the child's process with the exit code 1, as Rust's `kill` ends one on Windows, and the wait after it reads that code
+// with no signal (section 12, the owner, 2026-12-12, issue 775, comment 7649853468, Q1, "Windows' own status")
+void | IoError | ExitError Run() {
+    child = Command.New("ping").Args(["-n", "30", "127.0.0.1"]).Stdout(Stdio.Null).Spawn()
+    child.Kill()
+    child.Wait()
+    print("not reached")
+}
+
+Run() else {
+    IoError e => print(e)
+    ExitError e => {
+        print(e)
+        print(e.Output.Status.Code)
+        print(e.Output.Status.Signal)
+    }
+}

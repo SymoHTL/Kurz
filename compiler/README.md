@@ -491,10 +491,10 @@ header names alone, since a release build need not keep its recursion as calls (
 both compilers' programs of it can run to the limit of a run *(assumed)*. A difference is red with the case, both verdicts, the first line that differs and how many lines
 each has (Q5). The count of the cases stage 1 reads has a floor per system that only rises, Linux's measured in the image the
 `gates` job runs in, and 64-bit Arm's that count too, since stage 1's check of a case reads no machine *(assumed)*, which the job
-`compiler-arm` holds, running the gate among the tests its filter names (`ARM_FILTER` in `tools/compiler_gate.py`) (Q1). On Windows
-this compiler refuses stage 1, whose command runs a program, which the runtime of Windows does not give (S11): there the gate
-holds that refusal, its one line, and no case, its floor 0, and a stage 1 that builds on Windows fails it, so that Windows's floor is
-measured then *(assumed: the gate on Windows, where Q1's "Floor per system" meets a runtime that runs no program)*. The constructs stage 1 does not
+`compiler-arm` holds, running the gate among the tests its filter names (`ARM_FILTER` in `tools/compiler_gate.py`) (Q1). On Windows,
+whose runtime runs a program as Linux's does (S17 to S21), the gate holds stage 1 as on Linux, its floor 0, a bound that a run of
+the Windows job with the floor at 9999 counts, as `RunFloor`'s number for Windows is *(assumed: the floor on Windows, where Q1's
+"Floor per system" meets a count no run measured)*. The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
 construct they do not read in one form (Q2 (a)). The gate holds stage 1 alone (Q4, "Stage 1 gate only").
@@ -1793,7 +1793,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   read of a console; and, run on Windows alone, the lines given as text, a missing standard input, a closed one and one without
   read access, which the program sets by kernel32's calls. The suite runs every program with an empty pipe
   whose writing end is closed as its standard input (`Processes.Capture`), as chapter 0 runs a case;
-- running a program (S17 to S21), in a build for Linux: a `Command` is the block of a list of strings, the program and then
+- running a program (S17 to S21), in a build for Linux and for Windows: a `Command` is the block of a list of strings, the program and then
   three strings for each member in the order of its calls, its tag and its two values, which `CommandAdd` of `runtime/common/`
   appends through a `mut` list. A member takes over the result of the member before it in a chain, which no other value holds,
   and changes it in place, and `cmd = cmd.Arg(x)` appends to the variable itself, its members' arguments read before the first
@@ -1871,8 +1871,22 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   `SIGKILL` to a child not yet waited for alone, whose number the system cannot have given away. The result is a
   union the runtime makes, whose tags are the program's (D9, above); `ExitError`'s text is `ExitErrorText` of
   `runtime/common/`. `Command`, `Stdio`, `ExitStatus`, `ProcessOutput`, `ExitError` and `ChildProcess` are names every file sees, so that a
-  file's own declaration of one is `redeclared` (V9). A build for Windows says `not supported` at the first call on a command,
-  where the build stops. `ChildTests` pins what no case can: a chain and `cmd = cmd.Arg(x)` built with no copy, under a runtime
+  file's own declaration of one is `redeclared` (V9). A build for Windows calls the same functions of the Windows file, which
+  apply the members as Linux's do and start the child as Rust 1.82's `std::process` does there (S21): the command line quotes
+  each word by the rules of Microsoft's C runtime (`CommandLine`), a script of `cmd` runs through the system's `cmd.exe` with
+  Rust's line for it, an argument that holds a carriage return or a line feed refused (`BatchLine`), a program named without a
+  separator is looked for in the child's `PATH` where a member changed the environment, the directory of the program's file,
+  the system's directory, the directory of Windows and the program's `PATH`, never in the working directory (`Resolved`), the
+  block of the environment is sorted by name without case through `CompareStringOrdinal` while its names compare with case
+  (`EnvironmentBlock`), a piped stream is a named pipe whose program's end reads or writes overlapped, `Stdio.Null` the device
+  `NUL` and an inherited stream a copy of the program's own handle, and `CreateProcessW` runs under a lock of the process, so
+  that a start beside it hands its child none of these handles (`RunCommand`). A wait waits on the child's process and on an
+  event of each read or write in flight through `WaitForMultipleObjects`, under the bound (`Drive`), inside a message as a
+  job of the pool of threads for blocking calls of the kind 4 (`JobWaited`), which closes the copies of the handles it was
+  given, or its drop where it never ran; the status is the code `GetExitCodeProcess` gives, its 32 bits read as an `int`, and
+  no signal (`ExitOf`), and a kill at the bound, at a cut deadline or by `Kill()` is `TerminateProcess` with the code 1. A
+  `ChildProcess` keeps the low 32 bits of its process's handle beside the number, which is all of a handle Windows gives, and
+  its last holder closes that handle (`ChildClosed`). `ChildTests` pins what no case can: a chain and `cmd = cmd.Arg(x)` built with no copy, under a runtime
   whose copy of a list fails; both pipes filled past what a pipe holds; the environment a child gets; the places a program is
   looked up in; the path of a start that fails, and a second `Dir` that replaces the first; a NUL byte in each string the child
   gets and in a replaced directory, and none in a variable taken away; a read of the output that fails, under a runtime whose
@@ -1886,7 +1900,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   read, an input that holds the call to its bound, and `Input` beside a `Stdin` member; a spawned child's status for every wait,
   its pipes read from where the program stopped, its piped input closed by the wait, a wait with output whose read fails, `Kill()` before and after the wait, its
   bound under the wait, a child let go of whose pipe the program still reads, a copy of a child and a command spawned again, and
-  a write through a pipe whose child ended or that the program closed; the refusal for Windows; and a use of a command or a
+  a write through a pipe whose child ended or that the program closed; for Windows, every call laid out through the calls of
+  Windows, the kill's code, the handle a child's last holder closes, the command line, a script's line and the arguments it
+  refuses, the block of the environment, the places a program is looked for and the status, through the functions of the
+  Windows file run on Linux beside stand-ins of the calls of Windows they read; and a use of a command or a
   child outside its members and a declaration of one of its names;
 - the command line, the environment and the clocks (S13 to S15, S25), in a build for Linux and for Windows: `args` is a
   slot of `kz.main`, the list `Arguments` fills from the second argument on before the first
@@ -2471,7 +2488,10 @@ as Rust's `std_detect` reads them; the test holds the bits of the class and of e
 from. The branch a constant test skips is not compiled, and code that a test of a class under `Arm`
 guards is never reached. The rest of a block from a statement that a test guards for classes the
 function being compiled lacks, and the right side of `&&` or `||` that such a test guards, are
-compiled as a function of their own, `f.main.guarded.3.1` for line 3 of the top level, with LLVM's
+compiled as a function of their own, `f.main.guarded.3.1` for line 3 of the top level (a side of a
+conditional that such a test guards too, at the line of its statement, and in the code of `std/` at the
+line of the program's statement whose call reached that code, which the queue of functions to emit
+carries with each function, T40), with LLVM's
 `target-features` of those classes and every class they derive from after the features clang's driver
 passes for the CPU, since a function's features take the place of the driver's; it takes the variables
 of the function it stands in by their address, and returns how it left: fell through, returned with
@@ -2735,9 +2755,7 @@ function holds no slot of the `loop` its caller runs (C11), a `break` or a `cont
 guarded block to a loop around the loop the block stands in, which its function does not hold (C12), and a construct of the other chapters the
 checker does not read. The line
 is the one where code first needs the construct or the type, in the words of the part the emitter
-does not lay out, so a declaration no code reaches builds (the owner, 2026-10-23, "At first use"); a
-program run that a function of `std/` makes in a build for Windows is refused at the line of the program's statement whose call
-reached that function, which the queue of functions to emit carries with each function (W1, S11).
+does not lay out, so a declaration no code reaches builds (the owner, 2026-10-23, "At first use").
 The reference counting of section 3 is emitted for lists, strings, maps, the environments of lambdas,
 instances of classes, values of block types and the values that hold them (above), and a plain value and
 a union take no count of their own. Retired by the owner's answer of 2026-11-01 ("Implements section 3"):
@@ -2745,7 +2763,7 @@ the answer of 2026-10-23 ("Accept, documented"), under which the memory of a val
 never given back. The `not supported` of an instance of a class such a value holds gave that as its
 one reason, and it is lifted on 2026-11-01, since the end of a block lets go of every counted field it
 holds *(assumed: a decision of the compiler, which no answer of the owner names)*. The corpus runner
-lists every case the checker reads in full and the emitter does not emit, 3 of the 299 cases that expect a run, and on Windows the cases of a program run besides, with the words the emitter says, and refuses a stale entry; the 37 the
+lists every case the checker reads in full and the emitter does not emit, 3 of the 299 cases that expect a run, with the words the emitter says, and refuses a stale entry; the 37 the
 checker says `not supported` to are held by the checker's theory and not built. On Windows it neither builds nor
 runs the cases of `LinuxCCases`, which call a function of Linux's C library through `extern "C"`, whose name the link
 of a build for Windows refuses (R16), each a case that expects a run, declares such a function and is laid out for

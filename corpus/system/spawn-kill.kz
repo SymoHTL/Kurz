@@ -2,6 +2,7 @@
 // | signal 9: sleep
 // | 137
 // | 9
+// system: linux
 // rules: S19
 
 void | IoError | ExitError Run() {

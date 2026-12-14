@@ -1,5 +1,6 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
-using Kurz.Compiler.Emit;
 using Kurz.Compiler.Text;
 using Xunit;
 
@@ -10,9 +11,9 @@ namespace Kurz.Compiler.Tests;
 /// 200 to 599 stops the program, a `1xx` among them, and so does a `205` given a body by <c>Text</c> or <c>Bytes</c>, and a streamed
 /// response of a status without a body (W11), which a case cannot hold since the error line names the line of std/ that throws; the
 /// member of a stream that std/'s writer of a streamed response calls and no program sees; a file whose
-/// size changes between the head and the body, which a program cannot time, read through a function an edited std/ adds; and a
-/// build for Windows, which lays out a program whose write reaches the socket through std/, says <c>not supported</c> at the line of
-/// the program where that write reaches standard input through an edited std/.
+/// size changes between the head and the body, which a program cannot time, read through a function an edited std/ adds; a
+/// build for Windows, which lays out a program whose write reaches the socket through std/; and the line of the program that a
+/// guarded side of that write carries, which an edited std/ adds.
 /// </summary>
 public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -205,16 +206,15 @@ public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolc
     [InlineData("capture", 3)]
     [InlineData("default", 9)]
     [InlineData("constructor", 9)]
-    public void A_build_for_windows_says_not_supported_at_the_statement_that_made_a_lambda_whose_write_runs_a_program(string made, int line)
+    public void A_guarded_side_in_the_write_a_lambda_reaches_carries_the_line_of_the_statement_that_made_the_lambda(string made, int line)
     {
-        // S11, W1, as the emitter's comment cites them, the response's write W8's: a lambda, one that reads a variable among them, the defaults of a class's body and a constructor are emitted
-        // after the function they are made in or first needed by, and the refusal names the program's statement that made or needed
-        // them, never the one of the function emitted before them, which the functions of the runtime queued after the program's last
-        // statement made line 0, so that the build of the first program ended in the compiler's own error; the second reaches std/
-        // from its lambda alone, at a line no other part of the program stands on. A build for Windows lays out a write to a socket
-        // (comment 7659105967) and a read of standard input, so the standard library the build is given runs a program, which the
-        // runtime of Windows does not give, at the start of the writer's write and of the response's (`Emitter.CommandNotOnWindows`), and
-        // the unedited one lays each program out
+        // T40, R18, as the emitter's comment cites them, the response's write W8's: a lambda, one that reads a variable among them, the defaults of a class's body and a constructor are emitted
+        // after the function they are made in or first needed by, and the code of std/ they reach carries the program's statement that
+        // made or needed them, never the one of the function emitted before them, which the functions of the runtime queued after the
+        // program's last statement made line 0; the second reaches std/ from its lambda alone, at a line no other part of the program
+        // stands on. The standard library the build is given starts the writer's write and the response's with a side of a conditional
+        // that a test of a set guards (`GuardedWrite`), a function of its own named and placed in the line tables at that line, as
+        // `f.main.guarded.3.1` is for line 3 of the program's own code (compiler/README.md)
         var stream = "HttpResponse.Stream(200, (HttpWriter w) => w.Write(\"x\"))";
         var text = made switch
         {
@@ -264,20 +264,32 @@ public sealed class HttpResponseTests(Toolchain toolchain) : IClassFixture<Toolc
                 print(h.R.Status)
                 """,
         };
-        var refused = Compile(text, RunningProgram.Value);
-        Assert.Null(refused.Program);
-        var diagnostic = Assert.Single(refused.Diagnostics.Items);
-        Assert.Equal((line, Emitter.CommandNotOnWindows), (diagnostic.Line, diagnostic.Message));
-        var built = Compile(text, Builder.CheckRuntime(Target.Windows)); // the positive control
-        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        Assert.All(GuardedWriteLines(text, []), lines => Assert.Equal((line, line), lines));
     }
 
     /// <summary>
-    /// The runtime and the standard library of Windows, the writer's <c>Write</c> of bytes and the response's <c>Write</c> to a stream starting
-    /// a program first, which a build for Windows says <c>not supported</c> to, for the line a refusal of std/ names.
+    /// The runtime and the standard library of Linux, the writer's <c>Write</c> of bytes and the response's <c>Write</c> to a stream starting
+    /// with a side of a conditional that a test of SSE4.1 guards, which a build for x86-64's baseline emits as a function of its own (T40,
+    /// R18), for the line the code of std/ that a queued function reaches carries.
     /// </summary>
-    internal static readonly Lazy<CheckedRuntime> RunningProgram = new(() => ListTests.EditedFor(Target.Windows, [
-        ("std/std.kz", "    pub void | IoError Write(Bytes bytes) {\n        s = stream\n", "    pub void | IoError Write(Bytes bytes) {\n        print(Command.New(\"true\").Spawn().Id)\n        s = stream\n"),
-        ("std/std.kz", "    pub void | IoError Write(TcpStream stream) {\n        mut none = HttpNoBytes()\n", "    pub void | IoError Write(TcpStream stream) {\n        print(Command.New(\"true\").Spawn().Id)\n        mut none = HttpNoBytes()\n"),
+    private static readonly Lazy<CheckedRuntime> GuardedWrite = new(() => ListTests.EditedFor(Target.Linux, [
+        ("std/std.kz", "    pub void | IoError Write(Bytes bytes) {\n        s = stream\n", "    pub void | IoError Write(Bytes bytes) {\n" + GuardedSide + "        s = stream\n"),
+        ("std/std.kz", "    pub void | IoError Write(TcpStream stream) {\n        mut none = HttpNoBytes()\n", "    pub void | IoError Write(TcpStream stream) {\n" + GuardedSide + "        mut none = HttpNoBytes()\n"),
     ]));
+
+    private const string GuardedSide = "        probe = X86.Sse41.IsSupported ? X86.Sse41.Extract(Vector128.Create(1, 2, 3, 4), 0) : 0\n        print(probe)\n";
+
+    /// <summary>
+    /// The program built with <see cref="GuardedWrite"/>: for the guarded side of each write it reaches, the line the name of the side's
+    /// function carries and the line of its subprogram in the line tables; at least one.
+    /// </summary>
+    internal static List<(int Name, int Subprogram)> GuardedWriteLines(string text, string[] grants)
+    {
+        var compilation = Builder.Compile(SourceText.FromString("program.kz", text), grants, GuardedWrite.Value, testBuild: true);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        List<(int, int)> sides = [.. Regex.Matches(compilation.Program.Ir, @"!DISubprogram\(name: ""(?:HttpWriter|HttpResponse)\.Write\.guarded"", linkageName: ""std\.(?:HttpWriter|HttpResponse)\.Write\.guarded\.([0-9]+)\.[0-9]+"", scope: [^,]*, file: ![0-9]+, line: ([0-9]+)")
+            .Select(m => (int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture)))];
+        Assert.NotEmpty(sides);
+        return sides;
+    }
 }

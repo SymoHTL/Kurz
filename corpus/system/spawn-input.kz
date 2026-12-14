@@ -1,6 +1,7 @@
 // expect: output
 // | invalid input: cat
 // | invalid input: cat
+// system: linux
 // rules: S19
 
 match Command.New("cat").Input("hi".Bytes).Spawn() {

@@ -1,0 +1,17 @@
+// expect: output
+// | invalid input: .\kurz-case.bat
+// | 0
+// system: windows
+// rules: S21
+
+// an argument of a script of `cmd` that holds a line feed, which would cut the line `cmd` reads, is refused before any start, as
+// Rust's `make_bat_command_line` refuses it (section 12, the owner, 2026-12-12, issue 775, comment 7649853468, Q4, "As Rust,
+// hardened"); the script's file need not be there
+match Command.New(".\\kurz-case.bat").Arg("a\nb").Output() {
+    ProcessOutput o => print(o.Status)
+    IoError e => {
+        print(e)
+        print(e.Code)
+    }
+    ExitError e => print(e)
+}

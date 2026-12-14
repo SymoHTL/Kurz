@@ -2,6 +2,7 @@
 // | CalleeCrashed
 // | done
 // | read 1 k
+// system: linux
 // threads: 1
 // rules: S10, U20
 

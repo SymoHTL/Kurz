@@ -4,6 +4,7 @@
 // | done
 // | read running: 2 descriptors more
 // | read ended: 0 descriptors more
+// system: linux
 // threads: 1
 // rules: S5, U21
 

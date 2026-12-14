@@ -3018,14 +3018,13 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void A_build_for_windows_lays_out_the_cases_of_files_and_of_sockets()
     {
         // S11 (comments 7649781445 and 7659105967): read on every system from the runtime of Windows, the cases of the corpus that a build
-        // for Windows says `not supported` to and a build for Linux builds are said it at a program run alone, at least the 29 of the
-        // run's list of them (`RunTests`), and at no call on a socket or on standard input; the cases whose program reaches a call on a file there are at least the 30 of files and directories that run there and
+        // for Windows says `not supported` to and a build for Linux builds are none, at standard input, at a program run or at a call on
+        // a socket; the cases whose program reaches a call on a file there are at least the 30 of files and directories that run there and
         // the 9 that print a number of Linux and run on Linux alone (their `system:` line), and those whose program opens a socket there
         // at least the 72 cases of sockets
         var windows = Builder.CheckRuntime(Target.Windows);
         var linux = Builder.CheckRuntime(Target.Linux);
-        var refused = new List<string>();
-        var messages = new List<string>();
+        var refused = new List<string>(); // each case with what the build for Windows said
         var files = 0;
         var sockets = 0;
         foreach (var relativePath in CorpusTests.CaseFiles())
@@ -3042,8 +3041,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             {
                 if (Builder.Compile(source, header.Grants, linux, testBuild: header.Build != Kurz.Compiler.Corpus.BuildKind.Release, tests: header.Tests, ordered: header.OneThread).Program is not null)
                 {
-                    refused.Add(relativePath);
-                    messages.AddRange(compilation.Diagnostics.Items.Select(d => d.Message));
+                    refused.Add($"{relativePath}: {string.Join("; ", compilation.Diagnostics.Items.Select(d => d.Message))}");
                 }
             }
             else if (compilation.Program?.Ir is { } ir)
@@ -3053,8 +3051,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
         }
 
-        Assert.True(refused.Count >= 29, $"only {refused.Count} cases are refused in a build for Windows, of the 29 of a program run");
-        Assert.All(messages, message => Assert.True(message is Emitter.CommandNotOnWindows, message));
+        Assert.Empty(refused);
         Assert.True(files >= 39, $"only {files} cases reach a call on a file in a build for Windows");
         Assert.True(sockets >= 72, $"only {sockets} cases open a socket in a build for Windows");
     }

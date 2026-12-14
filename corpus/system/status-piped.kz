@@ -1,5 +1,6 @@
 // expect: output
 // | signal 13: yes
+// system: linux
 // rules: S19
 
 Command.New("yes").Stdout(Stdio.Piped).Status() else {

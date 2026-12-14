@@ -1,5 +1,6 @@
 // expect: output
 // | 1||command-dir
+// system: linux
 // rules: S21
 
 void | IoError | ExitError | InvalidUtf8 Run() {

@@ -3,6 +3,7 @@
 // | [b]
 // | [x]
 // | []
+// system: linux
 // rules: S17
 
 void | IoError | ExitError | InvalidUtf8 Show() {
