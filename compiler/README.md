@@ -513,12 +513,16 @@ print of a list, `[1, 2]` (A4). It reads `byte` (T23, T28), which widens to an `
 operation, an `int` where a `byte` stands `narrowing-conversion` (T7); a string's `Bytes` and `string.FromUtf8Lossy` (T15); and
 the conversions `int(x)`, `long(x)` and `byte(x)` of an integer (T10, T20), a literal folded in the target and `constant-overflow`
 where it does not fit, and a value a narrower target does not hold `overflow` in a test build and wrapped in a release build, as
-an overflow is (T4, T5). In that subset it finds
+an overflow is (T4, T5). It reads `data` types and named unions that hold a value of their own type (D10, D22, R6), directly,
+through a union, through another `data` type of the file or through a list: their values made, their fields read and assigned
+into through a `mut` variable, compared, printed and matched, and held by a variable, a parameter, a field, a case and a list's
+item, as the C# compiler reads them; a named union that lists itself, directly or through other named unions, is `union-cycle`
+at the union of the cycle read last, through the unions on its way, once for the cycle (D22). In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
 `break-outside-loop`, `enum-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
 `narrowing-conversion`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
-`cannot-infer` and `mut-required`, as the
+`cannot-infer`, `mut-required` and `union-cycle`, as the
 rules it reads raise them, `syntax` for a hole that holds no expression or more than one, or a bracket that closes none,
 `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a change
 of case given an argument that none of their forms takes, and for `List<T>()`, `Bytes()` and a conversion given another count,
@@ -527,11 +531,12 @@ type and a conversion of a value that is no number, `constant-overflow` for a li
 `syntax` for an index or an end of a part that is missing, the count and the types of a member's arguments read before the `mut`
 of its variable, as the C# checker reads them, among them, `redeclared`
 for a function or a type named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9,
-W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default and a `data` type
-that holds itself, through a list too, among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
+W1). To every other construct and every other error, a base, `with`, a body, generic parameters and a default among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member, a
 write of an item through a variable without `mut` whose value or position is an error too, where the C# compiler gives two errors,
-a union with generic parameters or one that holds itself, through a list too, a union as the type of an arm, an arm over a value's
+a union with generic parameters, one that holds itself through lists alone, with no `data` type between, whose variable the C#
+checker's walk of what crosses into an actor (`CrossingOf`) does not end on, a file whose unions have more than one error among
+them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a `char`, `Map`, `Split` and `string.Join`, the `int?` of the `IndexOf` of a
 string and of a list, which it reads with no `null`, a change of case, a list's other members, a change of a list that no variable
 holds, a field's list among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list of items of more than one type where no
@@ -555,6 +560,13 @@ of its case's type, and room for its largest case in words of its cases' largest
 whose cases' numbers stay under 256 (`Layout.cs`); stage 1 numbers the types in the order it meets them. A list is the address of
 its block, `null` for a list without items, as the C# emitter lays it out and the standard library's `ListCount` and the functions
 after it read it: the count of its holders, the count of its items, the count it has room for and the items from its 16th byte.
+A `data` type that holds a value of its own type through its fields and the cases of the unions among them is a block with a
+count, as the C# emitter's `Layout` decides it (D10): its value is the address of its block, `%"stage1.d.Name"` a name of `ptr`,
+and the block, `%"stage1.b.Name"`, holds the count of its holders, the number of its type and its fields, made by the runtime's
+`Allocate` with one count, the maker's; stage 1 numbers those types first, as the C# emitter does, and reads the number nowhere,
+since no type it reads derives from another. One that holds itself through a list alone is a plain value, whose list holds its
+values in a block of its own. The equality and the text of such a type are functions of the module, `stage1.equal.` and
+`stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
 Its programs count their strings and lists as R1 decides and as the C# emitter emits them, so that both compilers give one program (design
 record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Counts, as R1"): a string or a list an interpolation, a
@@ -567,14 +579,26 @@ a loop's variable borrow their value, an item read takes a count of its own, and
 `retain.string` and `release.string` count a string's block, the standard library's `ListRetain` and `ListRelease` a list's, and
 functions of the module, `stage1.retain.` and `stage1.release.` with the name of the type, the strings and lists a `data`
 value's fields, a union's case and a list's items hold, field by field, by the case's tag and item by item, the last holder of a
-list's block freeing it by `ListFree`. A change of a list's block that other values hold copies it first, its items counted once
+list's block freeing it by `ListFree`. A block's count is raised and lowered by `stage1.retain.` and `stage1.release.` of its
+type; its last count puts it on its type's work list, `stage1.pending.` with the name of the type, a global of the thread's own,
+linked through that count, and, unless a release is working the lists off already (`stage1.releasing`), `stage1.drain` works
+them off, round after round while a list holds a block, each block's `stage1.drop.` letting go of the counted values of its fields
+that end at once in their order, then of those that put a block on a list in the reverse order, and giving the block back to the
+standard library's `Free` with its size, as the C# emitter's `ReleaseBlock`, `DropBlock` and `EmitDrain` do (R1), so that a chain
+of any length is freed with no deeper stack than the nesting of its types. A plain value, a union and a list that hold a block let
+go of their parts so too, with the lists held to their end, as the C# emitter's `Hold` holds them. An assignment into a path
+of fields copies each block on the path first, by `stage1.copy.` of its type, the counted values of its fields counted once more
+for the copy, and the place lets go of the block it held (M3, M4, R6). A change of a list's block that other values hold copies it first, its items counted once
 more for the copy (M3), and a `for` over a list holds its block while it walks it, so that a change of the list inside the loop
 copies it. `SelfHostTests` builds a program with stage 1 that makes strings and drops them in loops, assigns over them, holds them
 in a field and in a case, returns them, binds them in an arm and leaves a loop that holds one by `break`, and one that makes lists
 and drops them, holds them in a field and in a case, copies them and changes the copy by each change a list has, holds strings in
-them and walks one its loop changes, and runs each under the fenced allocator, which ends a run at a block read or freed after its
+them and walks one its loop changes, and one that makes a chain and drops it in a loop, holds a tree in a field and in a case,
+changes a copy through a path of fields after the copy, holds blocks in a list and writes an item of a copy of it, holds itself
+through a list and through another type, and makes twelve chains of 100,000 links one after another, and runs each under the
+fenced allocator, which ends a run at a block read or freed after its
 free, and behind the count that refuses the blocks a run did not give back past 64 mebibytes, which ends a run that leaks, in
-each round, one of the strings or one of the larger lists it makes.
+each round, one of the strings or one of the larger lists it makes, or the blocks of its chains.
 
 A hole is kept as the source of its expression, which the emitter reads where it makes the hole, and a call of a member is the
 call of `.` and the member's name with the value as its first argument, as Rust reads a method's call, so that the tree's types
