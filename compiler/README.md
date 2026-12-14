@@ -360,6 +360,20 @@ where it finds no clang of the pinned major and where the runtime has no directo
 a directory` where the output is a directory, and with `error: the IR cannot be written` where the file cannot be written; each
 failure exits with 1. `CommandTests` holds each of these.
 
+`kurz runtime-ir [--release] -o <file.ll> --object <file.o>`, the second form, also compiles that runtime once into the object, `.obj`
+on Windows, with the clang and the options a build of the command compiles its IR with, which stage 1 links its own module to
+instead of joining its IR to the runtime's text for every program, as Rust links a `std` it compiled once (design record, section
+2: the owner, 2026-12-13, issue 763, comment 7682210617, "Compile once, link"; the spelling of the flag and of the line that names
+the object, and no global made linkable *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:` and the
+object's full path; each function the module's `kz.main` calls, the eight this section names among them, defined without
+`internal` under its name, so that another module links to it; and `kz.main` declared where its definition stood, which that
+other module defines. Every other function and global of the runtime keeps its linkage, so that a release build's optimiser
+inlines and drops them inside the object as it does in a build. The form without `--object` writes the text it wrote before,
+byte for byte, and a build emits the IR it emitted, every function of the runtime `internal`. The second form refuses an object
+that is a directory, with `error: the output is a directory`, and one in a directory that is not there, with `error: the
+output's directory does not exist`, before it writes anything, and fails as `build` does where clang does not build the object;
+each failure exits with 1, and `CommandTests` holds each of these, with the linkage of both forms and of a build's IR.
+
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
@@ -367,7 +381,7 @@ Any other command line gets the usage on standard error and the exit code 1:
            kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
            kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
            kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>
-           kurz runtime-ir [--release] -o <file.ll>
+           kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]
            run and exec pass the words after -- to the program
 
 ### Readings the record leaves open to the command
@@ -437,7 +451,7 @@ ask about it.
 file, which this compiler builds (design record, section 2: the owner, 2026-12-03 and 2026-12-11, issue 763):
 
     kurz build compiler/kz/compiler.kz -o stage1
-    kurz runtime-ir -o runtime.ll
+    kurz runtime-ir -o runtime.ll --object runtime.o
     stage1 build hello.kz --runtime runtime.ll -o hello
 
 Any other command line gets the usage on standard error and the exit code 1:
@@ -445,9 +459,12 @@ Any other command line gets the usage on standard error and the exit code 1:
     usage: stage1 build [--release] <file.kz> --runtime <runtime.ll> -o <output>
            stage1 check --runtime <runtime.ll> <file.kz>...
 
-`build` reads the file, checks it and writes its IR, joins that IR to the IR of `--runtime`, which `kurz runtime-ir` wrote for
-the same build, `--release` for a release build, and hands the whole to the clang that file's `; clang:` line names, on its
-standard input, with the options of its `; options:` line, as `kurz build` hands its IR to clang. It exits with 0 where it built
+`build` reads the file, checks it and writes its IR. Where the IR of `--runtime`, which `kurz runtime-ir` wrote for the same
+build, `--release` for a release build, names an object in its `; object:` line, `build` writes a module of its own, its
+functions, a declaration of each function of the runtime it calls, read from the line that defines that function in the IR, and
+the definitions of the runtime's types those name, and hands that module, on its standard input, and the object to the clang that
+file's `; clang:` line names, with the options of its `; options:` line; where the IR names no object, `build` joins its IR to
+that IR and hands the whole to that clang so. Both are as `kurz build` hands its IR to clang. It exits with 0 where it built
 the program; with 1 and one line on standard error, the first problem it met, where it refuses the program; and with 1 and the
 lines `error:`, `note:` and `help:` where the source or the runtime's IR cannot be read, where that IR is not in the form
 `kurz runtime-ir` writes or is of the other build, where the output is the source, where clang cannot be started and where clang
@@ -489,7 +506,9 @@ past them.
 
 Its programs run on the runtime the C# compiler emits. The functions of the runtime it calls it finds in that IR by the start of
 their names, `rt.common.Print.` and the like, whose end is the line of their declaration, and never writes them in; it declares
-the overflow intrinsics and `llvm.memcpy` it calls where the IR declares none. Its own functions take the C# compiler's symbols,
+the overflow intrinsics and `llvm.memcpy` it calls where the IR declares none, and every one it calls where it links the object.
+Where it links the object, its module has a compile unit of its own and the flags of the runtime's module, which name the version
+and the form of the line tables, so that the line tables of both modules reach the program. Its own functions take the C# compiler's symbols,
 `f.`, the name and the line of the declaration, and a test build gives each instruction the line of its statement in the line
 tables, so that a stack overflow names the line the C# compiler's program names. A `data` type is a named structure of its fields'
 types, `%"stage1.d.Name"`, in its variable's own place, and a value of an enum the `i32` of its number, or of its place among the
@@ -504,8 +523,8 @@ strings grown in place (X16), as Rust's `String::push_str` grows its buffer: a m
 place *(assumed: the reading of that comment's "the most performant and bug free one")*. A field of `Emit` that holds a text
 gives its block to a local while the local grows, and takes the text back, since a field's append makes a block of its own.
 
-`SelfHostTests`, in `compiler-tests`, builds stage 1 once, writes the runtime's IR of both builds with `kurz runtime-ir`, runs
-stage 1's own `test` blocks under `kurz test`, and reads every corpus case but those run as tests with stage 1's `check` and
+`SelfHostTests`, in `compiler-tests`, builds stage 1 once, writes the runtime's IR of both builds and their objects once with
+`kurz runtime-ir --object`, which stage 1 links every case it builds to, runs stage 1's own `test` blocks under `kurz test`, and reads every corpus case but those run as tests with stage 1's `check` and
 with this compiler's front end and checker. Where stage 1 reads a case, its verdict, an error's id and line or a program that
 builds, equals the C# compiler's and the header's: every case that expects an error so, and then, in the order of their paths,
 as many cases of a run as `SelfHostTests.Budget`, 60 seconds *(assumed: the value)*, lets stage 1 build and run (Q3), each in the
@@ -525,7 +544,9 @@ which the job `compiler-windows` holds *(assumed: the floor on Windows, read as 
 machine and the corpus is checked out with LF line ends on every system)*. The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
-construct they do not read in one form (Q2 (a)). The gate holds stage 1 alone (Q4, "Stage 1 gate only").
+construct they do not read in one form (Q2 (a)). The gate holds stage 1 alone (Q4, "Stage 1 gate only"). A test of its own builds one
+program with stage 1 both ways, joined to the text of the first form and linked to the object of the second, and holds both to this
+compiler's program of it, the trace of its calls included, which on Linux names the frames of the program's function and of `main`.
 
 ## The runtime
 
