@@ -480,8 +480,9 @@ C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with ar
 of an enum's value, `else` and `else` with a name, each arm a statement or a block, and an expression where the `match` gives a
 value; and a call whose result lists cases beside its success, whose success it takes where no type that holds those cases
 stands, and whose other cases leave the function where its result lists them (O1 to O3), or that a postfix `else` takes, each
-arm a case's type, with a name or none, or `else`, with a name or none, recovering with a value of the success's type or
-returning, or, after a `void` success, a statement or a block after which the code goes on (O5, O10). In that subset it finds
+arm a case's type, with a name or none, or `else`, with a name or none, recovering with a value of the success's type,
+returning, or a `break` or a `continue` of the loop around the call, or, after a `void` success, a statement or a block after
+which the code goes on (O5, O10). In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
 `break-outside-loop`, `enum-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
 `narrowing-conversion`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
