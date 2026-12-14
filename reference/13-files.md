@@ -4614,8 +4614,11 @@ Linux alone, its `// system:` line naming Linux (chapter 0), the bound's with a 
 library through `extern "C"`, `fork` among them, is neither built nor run for Windows, whose link
 refuses the name (R16); and a case of the closed handle runs on Windows alone with Windows's 6 (S5).
 A `Command`'s calls build for Windows, and the runtime of Windows starts, waits for and kills a child as
-Rust 1.82 does there (S17 to S21; §12, the owner, 2026-12-12, issue 775, comment 7649853468, Q1, Q2, Q4
-and Q5); a case that starts a program of Linux, `sh`, `printf` or `mkfifo`, runs on Linux alone, its
+Rust 1.82 does there, but where S21 sets it apart: the names of the variables compared with case (Q2), a
+relative path with a separator found from `Dir` (§12, the owner, 2026-12-13, issue 775, comment
+7671177079, C1, "From Dir on both"), an empty program `NotFound` with the empty path and a NUL byte
+`InvalidInput` before the search (S17 to S21; §12, the owner, 2026-12-12, issue 775, comment 7649853468,
+Q1, Q2, Q4 and Q5); a case that starts a program of Linux, `sh`, `printf` or `mkfifo`, runs on Linux alone, its
 `// system:` line naming Linux, and a case that starts a program of Windows, `cmd` or `ping`, runs on
 Windows alone.
 Standard input, `Stdin`, builds for Windows too, and the runtime of Windows reads it, its cases
@@ -5582,9 +5585,12 @@ and its buffer, the order of the bytes a failed `WaitWithOutput()` gives back, t
 the number of the `InvalidInput` of an `Input` beside `Spawn()` or a `Stdin`, and a piped `Stderr` under `Status()` closed as a piped `Stdout` is)*
 
 On Windows `Kill()` ends the child with `TerminateProcess` and the exit code 1, as Rust 1.82's `kill`
-ends one there, a refusal the system gives a child that ended giving `void` (§12, the owner, 2026-12-12,
-issue 775, comment 7649853468, Q1, "Windows' own status", against `SIGKILL`'s code 137 and signal 9);
-`Id` is the number Windows gives the process; and a call waits on the child's process and on reads of
+ends one there (§12, the owner, 2026-12-12, issue 775, comment 7649853468, Q1, "Windows' own status",
+against `SIGKILL`'s code 137 and signal 9); the refusal the system gives a child that ended,
+`ERROR_ACCESS_DENIED` where a look at the process does not fail, gives `void`, as Rust 1.82's `kill`
+reads it, and `Id` is the number Windows gives the process, as Rust 1.82's `id` gives it *(assumed, §12:
+`Kill()` after the end and `Id`, the readings section 12 holds for Linux, as Rust gives them on
+Windows)*; and a call waits on the child's process and on reads of
 its pipes that run beside it, inside a message on the pool of threads for blocking calls (S10), so that
 a child holds a thread of the pool while an actor waits for it, and a child an actor that fell waited
 for holds it to the child's end *(assumed, §12: the wait on the pool and the thread a fallen actor's
@@ -5889,7 +5895,12 @@ reads it), and given `.exe` where that file is there; a name that ends in a
 separator is `InvalidInput` with the number 0; and a script of `cmd`, a path that ends in `.bat` or
 `.cmd`, runs through the system's `cmd.exe`, each argument quoted as Rust quotes one for `cmd`, an
 argument that holds a carriage return or a line feed, which `cmd` would read as the line's end, being
-`InvalidInput` with the number 0 before the start. The names of the environment's variables compare with
+`InvalidInput` with the number 0 before the start, once the program is looked up: a NUL byte and an
+`Input` beside a `Stdin` or `Spawn()` are refused first, then an empty program is `NotFound`, a name that
+ends in a separator `InvalidInput`, a name with no separator is looked for and `NotFound` where no file
+is found, and then a script's arguments are read, so that the argument of a script named by a path is
+refused whether its file is there or not *(assumed, §12: the order, Rust 1.82's `spawn` but for the NUL
+byte)*. The names of the environment's variables compare with
 case, as on Linux (Q2, "With case, as Linux", against Windows's own compare without case), so that
 `EnvRemove("path")` takes away no `Path`; the block the child gets is sorted by name without case, as
 Rust's is, a variable a member set coming before one of the program's whose name differs in case alone,
@@ -5899,11 +5910,16 @@ of the search is read the same way *(assumed, §12: the order of two names that 
 `InvalidInput` of a name that ends in a separator, each as Rust 1.82's `resolve_exe` does, and the path found
 from `Dir` as Rust 1.82's `PathBuf::push` joins them: a path
 with a prefix, a drive, `C:x\y` among them, or two separators, as it stands, one from the root with no prefix,
-`\x`, on the prefix of `Dir`, a drive or two separators and two names, or as it stands where `Dir` has none,
-and any other after `Dir`)*. Each stream the child gets is a pipe the program reads or writes, the
+`\x`, on the prefix of `Dir` as Rust 1.82's `parse_prefix` reads it, a drive, two separators and two names,
+or `\\?\UNC\` and the two names after it, or as it stands where `Dir` has none, and any other after `Dir`,
+with a `\` between them where `Dir` ends in no separator and is no drive alone, a letter and its colon, and
+a path the join takes past the 32768 units the runtime holds for it `NotFound`, as a candidate of the
+search that does not fit is not found, where Rust 1.82's `PathBuf::push` has no bound)*. Each stream the
+child gets is a pipe the program reads or writes, the
 device `\\.\NUL` or the program's own stream, made inheritable for the start, which takes every
 inheritable handle, under a lock of the process, so that two starts at one time hand each child its own
-streams alone. Every kind of these calls' failures is the kind of S1 for the code of Windows (Q5,
+streams alone *(assumed, §12: the streams a child gets as Rust 1.82 gives them, a reading of Q4's "As
+Rust")*. Every kind of these calls' failures is the kind of S1 for the code of Windows (Q5,
 "Same kinds, Windows code").
 
 Case: [system/command-not-found.kz](../corpus/system/command-not-found.kz)
