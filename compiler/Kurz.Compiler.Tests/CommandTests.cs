@@ -472,6 +472,21 @@ public sealed class CommandTests : IDisposable
         Assert.False(File.Exists(path), "a refused command wrote its file");
     }
 
+    [Fact]
+    public void Runtime_ir_with_an_object_leaves_no_object_where_its_text_cannot_be_written()
+    {
+        // the batch of issue 39 (comment 7689935930): the object is compiled before the text is written, and a text that cannot be written
+        // takes the object away, so that a command that fails leaves no object that a text of an earlier run names; the positive control,
+        // the same command with a text that can be written, leaves its object
+        var objectPath = Path.Combine(root, OperatingSystem.IsWindows() ? "rt.obj" : "rt.o");
+        Assert.Equal((0, "", ""), Kurz("runtime-ir", "-o", Path.Combine(root, "rt.ll"), "--object", objectPath));
+        Assert.True(File.Exists(objectPath), "the control left no object");
+        var (code, output, error) = Kurz("runtime-ir", "-o", Path.Combine(root, "missing", "rt.ll"), "--object", objectPath);
+        Assert.Equal((1, ""), (code, output));
+        Assert.StartsWith("error: the IR cannot be written\n  note: ", error, StringComparison.Ordinal);
+        Assert.False(File.Exists(objectPath), "a command whose text could not be written left its object");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

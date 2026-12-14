@@ -758,6 +758,11 @@ public static partial class Command
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            if (objectPath is not null)
+            {
+                File.Delete(objectPath); // a command that fails leaves no object that a text of an earlier run names
+            }
+
             error.Write($"error: the IR cannot be written\n  note: {e.Message}\n  help: name a file that can be written with -o\n");
             return 1;
         }
