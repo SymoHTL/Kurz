@@ -610,10 +610,9 @@ bool IsKeyword(string word) => match word {
 
 bool IsType(string word) => word == "int" || word == "long" || word == "bool" || word == "string" || word == "byte"
 
-// The words this compiler does not read: the core words outside the subset (L18, L19), the words of forms (L18), the words of the
-// keywords of std/ (J9), and the names of the top-level code and of the built-in functions outside the subset.
+// The words this compiler does not read: the core words outside the subset (L18, L19), the words of forms (L18) and the words of
+// the keywords of std/ (J9).
 bool IsRefused(string word) => match word {
-    "class" => true
     "interface" => true
     "flags" => true
     "with" => true
@@ -658,8 +657,6 @@ bool IsRefused(string word) => match word {
     "closed" => true
     "const" => true
     "assert" => true
-    "test" => true
-    "check" => true
     "mock" => true
     "advance" => true
     "base" => true
@@ -670,8 +667,6 @@ bool IsRefused(string word) => match word {
     "cache" => true
     "cached" => true
     "keyword" => true
-    "args" => true
-    "eprint" => true
     else => false
 }
 
@@ -734,7 +729,8 @@ List<Token> | Fail Lex(Bytes source, int first) {
                 return Unsupported(line, "a raw string literal")
             }
 
-            if IsRefused(word) {
+            // F9, K7: `pub` at the start of a statement, where the parser reads it before a method of a class's body alone
+            if IsRefused(word) && !(word == "pub" && tokens.Count > 0 && (tokens[tokens.Count - 1].Kind == Tk.Newline || IsSign(tokens[tokens.Count - 1], "\{"))) {
                 return Unsupported(line, "the word `{word}`")
             }
 
@@ -1152,7 +1148,8 @@ data Rescue(int Line, Call Target, List<MatchArm> Arms)
 data Interp(int Line, List<Part> Parts)
 union Expr(Num, Str, Truth, Name, Call, Unary, Binary, Member, MatchExpr, Rescue, Interp)
 
-data Print(int Line, Expr Value)
+// A1, A17: `print` writes to standard output (1), `eprint` to standard error (2).
+data Print(int Line, Expr Value, int Fd)
 data Run(int Line, Call Target)
 data Assign(int Line, string Id, Expr Value)
 data SetField(int Line, string Root, List<string> Path, Expr Value)
@@ -1169,13 +1166,15 @@ data Handle(int Line, Rescue Value)
 union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle)
 
 data Param(int Line, Type Type, string Id)
-data Function(int Line, Type Type, string Id, List<Param> Params, Block Body)
+// A function, or a method of a class (K7), named by its class and its name, which takes the instance first as `this`, and called
+// outside its class where it is `pub` (F9).
+data Function(int Line, Type Type, string Id, List<Param> Params, Block Body, bool Pub)
 
-// A field of a `data` type's primary constructor (D1).
-data Field(int Line, Type Type, string Id)
+// A field of a `data` type's primary constructor (D1), or of a class's, which `mut` lets a program assign (K1).
+data Field(int Line, Type Type, string Id, bool Mut)
 
-// A `data` type (D1), whose fields are none where its declaration writes no parentheses (D8).
-data Record(int Line, string Id, List<Field> Fields)
+// A `data` type (D1), whose fields are none where its declaration writes no parentheses (D8), or a class (K1).
+data Record(int Line, string Id, List<Field> Fields, bool Class)
 
 // A value of an `enum` (D12), with the number its declaration writes after `=` where it writes one (D18).
 data Choice(int Line, string Id, bool Numbered, long Number)
@@ -1185,7 +1184,9 @@ data Enumeration(int Line, string Id, List<Choice> Values)
 // A named union (D22): its name and its cases, each a type with its line.
 data Alias(int Line, string Id, List<Param> Cases)
 
-data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main)
+// A file read: its declarations, its top-level code, its tests (Y1), each read as a `void` function of no parameters, and whether
+// the top-level code names `args` (S13).
+data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main, List<Function> Tests, bool Args)
 
 int LineOf(Expr x) {
     mut line = 0
@@ -1321,11 +1322,20 @@ Program | Fail ParseProgram(Cursor c) {
     mut enums = List<Enumeration>()
     mut unions = List<Alias>()
     mut items = List<Stmt>()
+    mut tests = List<Function>()
+    mut named = Map<string, int>()
+    mut args = false
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
         t = Peek(c)
         n = TypeLength(c, 0)
-        if IsWord(t, "data") {
+        if IsWord(t, "test") && IsString(PeekAt(c, 1)) {
+            test = ParseTest(c, mut named)
+            tests.Add(test)
+        } else if IsWord(t, "class") {
+            r = ParseClass(c, mut functions)
+            records.Add(r)
+        } else if IsWord(t, "data") {
             r = ParseRecord(c)
             records.Add(r)
         } else if IsWord(t, "enum") {
@@ -1338,15 +1348,72 @@ Program | Fail ParseProgram(Cursor c) {
             f = ParseFunction(c)
             functions.Add(f)
         } else {
+            start = c.Pos
             s = ParseStatement(c)
             items.Add(s)
+            names = NamesArgs(c, start)
+            args = args || names
         }
 
         EndStatement(c)
         SkipNewlines(c)
     }
 
-    return Program(functions, records, enums, unions, Block(items))
+    return Program(functions, records, enums, unions, Block(items), tests, args)
+}
+
+// Whether a string literal stands here, with holes or without.
+bool IsString(Token t) => t.Kind == Tk.Text || t.Kind == Tk.Template
+
+// Y1: `check` starts its statement before a token that can start an expression and is no `[`; before `=`, `.` and `[` it is a name.
+bool StartsCheck(Token t) {
+    if t.Kind == Tk.Number || IsString(t) || IsSign(t, "(") || IsSign(t, "-") || IsSign(t, "!") {
+        return true
+    }
+
+    return t.Kind == Tk.Word && !IsKeyword(t.Text) || IsWord(t, "true") || IsWord(t, "false")
+}
+
+// S13: whether the tokens of a top-level statement, from `start` to the cursor, name `args`, in a hole of a string too.
+bool | Fail NamesArgs(Cursor c, int start) {
+    for i in start..<c.Pos {
+        t = c.Tokens[i]
+        if IsWord(t, "args") {
+            return true
+        }
+
+        if t.Kind == Tk.Template {
+            words = HoleWords(t)
+            if words.Contains("args") {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// Y1: `test "name" { ... }` at the top level, read as a `void` function of no parameters named `test`, which the build checks and
+// does not emit: a name with a hole, the empty name and a name an earlier test has are `syntax`, the first two at the line of the
+// `test`, as E4 reads them, and its block opens on the line of its name (C1).
+Function | Fail ParseTest(Cursor c, mut Map<string, int> named) {
+    t = Take(c)
+    name = Take(c)
+    if name.Kind == Tk.Template {
+        return Fail(name.Line, "syntax", "the name of a test holds no hole (Y1)")
+    }
+
+    if name.Text == "" {
+        return Fail(t.Line, "syntax", "the name of a test has at least one character (Y1)")
+    }
+
+    if named.ContainsKey(name.Text) {
+        return Fail(t.Line, "syntax", "a test named so stands on line {named[name.Text] ?? 0} (Y1)")
+    }
+
+    named[name.Text] = t.Line
+    body = ParseBlockAfter(c, name.Line)
+    return Function(t.Line, VoidType(), "test", List<Param>(), body, false)
 }
 
 // D9: how many tokens the type that starts `ahead` tokens on stands on, one type (OneTypeLength), then `|` and one type for each
@@ -1499,7 +1566,7 @@ Record | Fail ParseRecord(Cursor c) {
 
     mut fields = List<Field>()
     if !IsSign(Peek(c), "(") {
-        return Record(word.Line, name.Text, fields)
+        return Record(word.Line, name.Text, fields, false)
     }
 
     Take(c)
@@ -1522,7 +1589,7 @@ Record | Fail ParseRecord(Cursor c) {
             return Unexpected(id)
         }
 
-        fields.Add(Field(id.Line, type, id.Text))
+        fields.Add(Field(id.Line, type, id.Text, false))
         SkipNewlines(c)
         separator = Take(c)
         if IsSign(separator, ")") {
@@ -1532,7 +1599,93 @@ Record | Fail ParseRecord(Cursor c) {
         }
     }
 
-    return Record(word.Line, name.Text, fields)
+    return Record(word.Line, name.Text, fields, false)
+}
+
+// K1, K2, K7: a class: `class`, its name, its fields in parentheses, each a type and a name that starts with a capital, `mut` before
+// one a program can assign, and a body in braces of methods, each written as a function (chapter 8), `pub` before one called outside
+// the class (F9), read as a function of the file named by the class and the method, which takes the instance first as `this`. A class
+// without parentheses, with empty ones, a base, interfaces or generic parameters, a field of `void`, and a member of the body that is
+// no method, a field, a property, a constructor or a `static` member, are not read.
+Record | Fail ParseClass(Cursor c, mut List<Function> methods) {
+    word = Take(c)
+    name = Take(c)
+    if !IsCapital(name) {
+        return Unsupported(name.Line, "{Describe(name)} as the name of a class")
+    }
+
+    if !IsSign(Peek(c), "(") {
+        return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the name of a class")
+    }
+
+    Take(c)
+    SkipNewlines(c)
+    if IsSign(Peek(c), ")") {
+        return Unsupported(Peek(c).Line, "a class with empty parentheses")
+    }
+
+    mut fields = List<Field>()
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        mut isMut = false
+        if IsWord(Peek(c), "mut") {
+            Take(c)
+            isMut = true
+        }
+
+        kind = Peek(c)
+        if IsWord(kind, "void") && !IsSign(PeekAt(c, 1), "|") {
+            return Unsupported(kind.Line, "a field of `void`")
+        }
+
+        type = ParseType(c)
+        id = Take(c)
+        if !IsCapital(id) {
+            return Unsupported(id.Line, "{Describe(id)} as the name of a field of a class")
+        }
+
+        fields.Add(Field(id.Line, type, id.Text, isMut))
+        SkipNewlines(c)
+        separator = Take(c)
+        if IsSign(separator, ")") {
+            open = false
+        } else if !IsSign(separator, ",") {
+            return Unexpected(separator)
+        }
+    }
+
+    if IsSign(Peek(c), "\{") {
+        Take(c)
+        mut body = true
+        while body {
+            SkipNewlines(c)
+            t = Peek(c)
+            if IsSign(t, "}") {
+                Take(c)
+                body = false
+            } else {
+                mut isPub = false
+                if IsWord(t, "pub") {
+                    Take(c)
+                    isPub = true
+                }
+
+                n = TypeLength(c, 0)
+                if n == 0 || PeekAt(c, n).Kind != Tk.Word || !IsSign(PeekAt(c, n + 1), "(") {
+                    return Unsupported(t.Line, "a member of a class's body that is no method")
+                }
+
+                f = ParseFunction(c)
+                mut parameters = List<Param>()
+                parameters.Add(Param(f.Line, Named(name.Text), "this"))
+                parameters.AddRange(f.Params)
+                methods.Add(Function(f.Line, f.Type, "{name.Text}.{f.Id}", parameters, f.Body, isPub))
+            }
+        }
+    }
+
+    return Record(word.Line, name.Text, fields, true)
 }
 
 // An `enum` (D12): `enum`, its name and its values in braces on its line, separated by commas, each a name that starts with a
@@ -1648,7 +1801,7 @@ Function | Fail ParseFunction(Cursor c) {
     if IsSign(t, "\{") {
         Take(c)
         body = ParseBlockBody(c)
-        return Function(typeToken.Line, result, name.Text, parameters, body)
+        return Function(typeToken.Line, result, name.Text, parameters, body, false)
     }
 
     if IsSign(t, "=>") {
@@ -1664,7 +1817,7 @@ Function | Fail ParseFunction(Cursor c) {
             }
         }
 
-        return Function(typeToken.Line, result, name.Text, parameters, Block(items))
+        return Function(typeToken.Line, result, name.Text, parameters, Block(items), false)
     }
 
     if Ends(t) {
@@ -1677,7 +1830,7 @@ Function | Fail ParseFunction(Cursor c) {
 // A call that stands as a statement: `print` or a function's.
 Stmt CallStatement(Call call) {
     if call.Callee == "print" && call.Args.Count == 1 {
-        return Print(call.Line, call.Args[0])
+        return Print(call.Line, call.Args[0], 1)
     }
 
     return Run(call.Line, call)
@@ -1698,6 +1851,10 @@ Stmt | Fail ParseStatement(Cursor c) {
     }
 
     word = t.Text
+    if word == "pub" {
+        return Unsupported(t.Line, "the word `pub`")
+    }
+
     if word == "if" {
         return ParseIf(c)
     }
@@ -1744,7 +1901,7 @@ Stmt | Fail ParseStatement(Cursor c) {
         return ParseDeclare(c)
     }
 
-    if word == "print" {
+    if word == "print" || (word == "eprint" && IsSign(PeekAt(c, 1), "(")) {
         Take(c)
         if !IsSign(Peek(c), "(") {
             return Unsupported(t.Line, "`print` as a value")
@@ -1752,10 +1909,26 @@ Stmt | Fail ParseStatement(Cursor c) {
 
         arguments = ParseArguments(c)
         if arguments.Count != 1 {
-            return Unsupported(t.Line, "`print` with other than one argument")
+            return Unsupported(t.Line, "`{word}` with other than one argument")
         }
 
-        return Print(t.Line, arguments[0])
+        mut fd = 1
+        if word == "eprint" {
+            fd = 2
+        }
+
+        return Print(t.Line, arguments[0], fd)
+    }
+
+    if word == "test" && IsString(PeekAt(c, 1)) {
+        return Fail(t.Line, "syntax", "a `test` block stands at the top level of a file alone (Y1)")
+    }
+
+    if word == "check" && StartsCheck(PeekAt(c, 1)) {
+        // Y6: `check condition`, read as the call of `check` with the condition, which a test's body alone holds here
+        Take(c)
+        condition = ParseExpr(c)
+        return Run(t.Line, Call(t.Line, "check", [condition]))
     }
 
     if !IsName(t) {
@@ -1851,6 +2024,25 @@ Stmt | Fail ParsePath(Cursor c) {
 
         path.Add(field.Text)
         target = Member(dot.Line, target, field.Text)
+    }
+
+    if IsSign(Peek(c), "[") && path.Count == 1 {
+        // K1, M4: `x.Field[i] = value`, the write of an item of the list a field of an instance holds, read as ParseItemWrite reads one
+        Take(c)
+        index = ParseExpr(c)
+        close = Take(c)
+        if !IsSign(close, "]") {
+            return Unexpected(close)
+        }
+
+        sign = Take(c)
+        if !IsSign(sign, "=") {
+            return Unsupported(sign.Line, "a statement that starts with an item of a list and writes none")
+        }
+
+        SkipNewlines(c)
+        written = ParseExpr(c)
+        return Run(root.Line, Call(root.Line, "[]=", [target, index, written]))
     }
 
     equals = Take(c)
@@ -2518,7 +2710,8 @@ long Digits(string text) {
 
 // ---- the checker and the emitter ------------------------------------------------------------------------------------------
 
-// A variable: a local (0), a parameter (1) or a loop's variable (2), at the depth of its scope, in the slot of its function.
+// A variable: a local (0), a parameter (1), a loop's variable (2), the program's `args` (3, S13) or a value an arm holds with no
+// name (4, Hold), at the depth of its scope, in the slot of its function.
 class Var(string Id, Type Type, bool Mut, int Kind, int Line, int Depth, string Slot, mut bool Read, mut bool Live)
 
 // A value of the subset: its type and its IR, a constant where Fixed holds.
@@ -2594,7 +2787,9 @@ class Emit(
     mut Map<string, int> Blocks,
     mut List<string> Others,
     mut Map<string, int> Seen,
-    mut int Unit)
+    mut int Unit,
+    mut bool InTest,
+    mut string Class)
 
 Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
     mut utf8 = false
@@ -2698,7 +2893,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit)
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "")
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -2768,6 +2963,10 @@ Bytes | Fail Generated(Emit e, Program program) {
     e.FalseText = Constant(e, "false")
     main = Subprogram(e, "main", "kz.main", 1)
     Push(e)
+    if program.Args {
+        Arguments(e)
+    }
+
     EmitBlock(e, program.Main, "", "")
     Pop(e)
     Line(e, "  ret void")
@@ -2780,6 +2979,15 @@ Bytes | Fail Generated(Emit e, Program program) {
     Close(e, "define {linkage}void @kz.main() uwtable \"probe-stack\"=\"inline-asm\"{main} \{")
     for f in e.Functions {
         EmitFunction(e, f)
+    }
+
+    // Y7: every test is checked as a function is, and a build emits none, so its text leaves the module
+    for test in program.Tests {
+        code = e.Code
+        e.InTest = true
+        EmitFunction(e, test)
+        e.InTest = false
+        e.Code = code
     }
 
     CountHelpers(e)
@@ -2814,6 +3022,31 @@ Bytes | Fail Generated(Emit e, Program program) {
     return out.Bytes
 }
 
+// S13: `args`, the program's arguments without its name, a `List<string>` without `mut`, made before the first statement of a
+// top-level code that names it, as the C# emitter's `EmitArguments` makes it: an argument that is no UTF-8 ends the process with
+// `invalid-argument` and no place, by the runtime's `InvalidArgument`. The variable is of the kind 3, which no read leaves unused
+// (V5) and the end of the code lets go of.
+void Arguments(Emit e) {
+    type = ListOf("string")
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca ptr\n")
+    e.VarAt["args"] = e.Vars.Count
+    e.Vars.Add(Var("args", type, false, 3, 0, e.Depth, slot, true, true))
+    Line(e, "  store ptr null, ptr {slot}")
+    refused = Temp(e)
+    bad = Temp(e)
+    stop = Label(e)
+    ok = Label(e)
+    Line(e, "  {refused} = call i32 {Fn(e, "rt.sys.Arguments.")}(i32 1, ptr {slot})")
+    Line(e, "  {bad} = icmp ne i32 {refused}, 0")
+    Line(e, "  br i1 {bad}, label %{stop}, label %{ok}")
+    Open(e, stop)
+    Line(e, "  call void {Fn(e, "rt.common.InvalidArgument.")}()")
+    Line(e, "  unreachable")
+    Open(e, ok)
+}
+
 // The declarations of the file, put into their maps and checked, in this order: the `data` types, the enums, the functions,
 // then the types their fields, parameters and results name, each found among the file's (Resolve). A type or a function named as a
 // name every file sees is `redeclared` (V9, W1), and so is one named as a type of the file declared on a line before it (V9,
@@ -2845,12 +3078,29 @@ void | Fail Declarations(Emit e) {
             return Unsupported(f.Line, "a second function of one name")
         }
 
-        if f.Id == "print" || f.Id == "main" {
+        if f.Id == "eprint" {
+            return Fail(f.Line, "redeclared", "`eprint` is a name every file sees (A17)")
+        }
+
+        if f.Id == "print" || f.Id == "main" || f.Id == "args" || f.Id == "test" || f.Id == "check" {
             return Unsupported(f.Line, "a function named `{f.Id}`")
         }
 
         if e.Sees.ContainsKey(f.Id) {
             return Fail(f.Line, "redeclared", "`{f.Id}` is a name every file sees (V9, W1)")
+        }
+
+        if f.Id.Contains(".") {
+            owner = TheRecord(e, f.Id.Split(".")[0])
+            if FieldIndex(owner, f.Id.Split(".")[1]) >= 0 {
+                // V9: a member's name is its own in its class, as the C# checker reads a method named as a field
+                return Fail(f.Line, "redeclared", "`{f.Id.Split(".")[1]}` is a field of `{owner.Id}` already (V9)")
+            }
+
+            if f.Id.Split(".")[1] == "Equals" || f.Id.Split(".")[1] == "GetHashCode" {
+                // K5: a class's equality is its fields', or those `equal by` names (K8), never a method's
+                return Fail(f.Line, "equals-method", "a class names the fields its equality reads with `equal by`, not by a method (K5, K8)")
+            }
         }
 
         if e.RecordAt.ContainsKey(f.Id) || e.EnumAt.ContainsKey(f.Id) || e.UnionAt.ContainsKey(f.Id) {
@@ -2876,10 +3126,10 @@ void | Fail Declarations(Emit e) {
 
             seen[f.Id] = 1
             type = Resolve(e, f.Type, f.Line, false)
-            fields.Add(Field(f.Line, type, f.Id))
+            fields.Add(Field(f.Line, type, f.Id, f.Mut))
         }
 
-        records.Add(Record(r.Line, r.Id, fields))
+        records.Add(Record(r.Line, r.Id, fields, r.Class))
     }
 
     e.Records = records
@@ -2893,6 +3143,11 @@ void | Fail Declarations(Emit e) {
     }
 
     HoldsItself(e)
+    for r in e.Records {
+        if r.Class && Cycles(e, r.Id) {
+            return Fail(r.Line, "reference-cycle", "`{r.Id}` can reach itself through its fields, a `mut` one among them (R2)")
+        }
+    }
 
     mut functions = List<Function>()
     for f in e.Functions {
@@ -2903,7 +3158,7 @@ void | Fail Declarations(Emit e) {
         }
 
         result = Resolve(e, f.Type, f.Line, true)
-        functions.Add(Function(f.Line, result, f.Id, parameters, f.Body))
+        functions.Add(Function(f.Line, result, f.Id, parameters, f.Body, f.Pub))
     }
 
     e.Functions = functions
@@ -3158,6 +3413,13 @@ void | Fail Values(Enumeration x) {
 // a block of its own, as the C# emitter's `Layout` reads no list there.
 void HoldsItself(Emit e) {
     for r in e.Records {
+        if r.Class {
+            // K3: an instance is a reference, a block with a count, whatever its fields hold (IsClass)
+            e.Blocks[r.Id] = 3
+            TagOf(e, RecordType(r.Id))
+            continue
+        }
+
         e.Seen = Map<string, int>()
         if HoldsType(e, r.Id, r.Id, false) {
             e.Blocks[r.Id] = 1
@@ -3213,11 +3475,223 @@ bool Within(Emit e, Type type, string id, bool lists) {
     return found
 }
 
-// D10: whether a value of the type is a block with a count (HoldsItself), its IR the address of the block.
+// D10, K3: whether a value of the type is a block with a count (HoldsItself), its IR the address of the block: a `data` value that holds
+// one of its type, and an instance of a class.
 bool IsBlock(Emit e, Type type) {
     mut found = false
     match type {
-        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 1
+        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 1 || (e.Blocks[d.Name] ?? 0) == 3
+        else => found = false
+    }
+
+    return found
+}
+
+// K1, K3: whether a value of the type is an instance of a class, a reference to a block that a write through any reference changes
+// in place, compared by its address (K4).
+bool IsClass(Emit e, Type type) {
+    mut found = false
+    match type {
+        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 3
+        else => found = false
+    }
+
+    return found
+}
+
+// R2: whether the class `id` reaches itself through the types its fields hold, the fields of `data` values and classes, the cases
+// of unions and the items of lists, with a field marked `mut` on the way, as the C# checker judges it by the types alone; each type
+// is walked once for each of the two states of the way (`Seen`).
+bool Cycles(Emit e, string id) {
+    e.Seen = Map<string, int>()
+    for f in TheRecord(e, id).Fields {
+        if Reaches(e, f.Type, id, f.Mut) {
+            return true
+        }
+    }
+
+    return false
+}
+
+bool Reaches(Emit e, Type type, string id, bool changed) {
+    mut found = false
+    match type {
+        DataOf d => {
+            if d.Name == id {
+                found = changed
+            } else if !e.Seen.ContainsKey("{d.Name} {changed}") {
+                e.Seen["{d.Name} {changed}"] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    if !found && Reaches(e, f.Type, id, changed || f.Mut) {
+                        found = true
+                    }
+                }
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey("{u.Key} {changed}") {
+                e.Seen["{u.Key} {changed}"] = 1
+                for c in CasesOf(e, type) {
+                    if !found && Reaches(e, c, id, changed) {
+                        found = true
+                    }
+                }
+            }
+        }
+        ListOf l => found = Reaches(e, ItemOf(e, l), id, changed)
+        else => found = false
+    }
+
+    return found
+}
+
+// K4: whether two instances of the class compare by identity, a class with a `mut` field, as the C# checker's `ComparesByIdentity`
+// reads it; one without compares by its fields.
+bool ByIdentity(Record r) {
+    for f in r.Fields {
+        if f.Mut {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The place of the field of the name among a type's fields, -1 where it has none.
+int FieldIndex(Record r, string id) {
+    for i in 0..<r.Fields.Count {
+        if r.Fields[i].Id == id {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// K1, K2: a field of an instance, of a counted type with a count of its own that the statement's region lets go of, since another
+// reference may assign the field while its value is in use, as the C# emitter's `InstanceField` reads it.
+Value InstanceField(Emit e, Type type, string instance, int at) {
+    field = Value(FieldsOf(e, type)[at].Type, FieldOf(e, type, instance, at), false)
+    if Counted(e, field.Type) {
+        Retained(e, field)
+        return Loose(e, field)
+    }
+
+    return field
+}
+
+// K7: the instance a method runs on, its `this`.
+Value This(Emit e) {
+    self = e.Vars[Find(e, "this")]
+    t = Temp(e)
+    Line(e, "  {t} = load ptr, ptr {self.Slot}")
+    return Value(self.Type, t, false)
+}
+
+// K1, K2, K7: `x.Field = value` through any reference to an instance, and `Field = value` inside a method, into a `mut` field alone,
+// another `assign-immutable`: the value first, then the instance, then the field, which lets go of what it held after it holds the
+// new value, as the C# emitter's `EmitFieldAssignment` writes it. A path past the field is not read.
+void | Fail FieldWrite(Emit e, int line, Type type, string slot, List<string> path, Expr x) {
+    if path.Count != 1 {
+        return Unsupported(line, "an assignment to a member of a field of an instance")
+    }
+
+    r = TheRecord(e, TypeName(type))
+    at = FieldIndex(r, path[0])
+    if at < 0 {
+        if FindFunction(e, "{r.Id}.{path[0]}") >= 0 {
+            return Unsupported(line, "an assignment to a method")
+        }
+
+        return Fail(line, "unknown-name", "{Article(type)} has no member `{path[0]}` (V10)")
+    }
+
+    f = r.Fields[at]
+    if !f.Mut {
+        return Fail(line, "assign-immutable", "the field `{f.Id}` of `{r.Id}` is not `mut` (K1)")
+    }
+
+    value = Owned(e, Given(e, x, f.Type))
+    given = Coerce(e, value, f.Type, line)
+    instance = Temp(e)
+    Line(e, "  {instance} = load ptr, ptr {slot}")
+    StoreOver(e, given, FieldAt(e, type, instance, at))
+}
+
+// K7: a call of a method on an instance, the instance read first and borrowed for the call, then the arguments as a function's, as
+// the C# emitter's `EmitMethodCall` makes it; a method without `pub` is called inside its class alone (F9), a name the class does
+// not declare is `unknown-name` (V10).
+Value | Fail MethodCall(Emit e, Call c, Value instance, string name, List<Expr> args) {
+    owner = TypeName(instance.Type)
+    at = FindFunction(e, "{owner}.{name}")
+    if at < 0 {
+        return Fail(c.Line, "unknown-name", "`{owner}` has no method `{name}` (V10)")
+    }
+
+    f = e.Functions[at]
+    if !f.Pub && e.Class != owner {
+        return Fail(c.Line, "not-visible", "the method `{name}` of `{owner}` has no `pub` and is called outside its class (F9)")
+    }
+
+    return Called(e, c, f, args, instance.Ir)
+}
+
+// A4, A9: a value whose text holds an instance's: an instance's text is what its class's `pub string Text()` gives, a class without
+// `Text()` is `no-text` and one whose `Text()` has no `pub` `not-visible`, at the line that shows it, inside the class too (A15), as
+// the C# checker reads them; an instance whose text another value's holds is not read.
+void | Fail Showable(Emit e, Type type, int line) {
+    if IsClass(e, type) {
+        at = FindFunction(e, "{TypeName(type)}.Text")
+        if at < 0 {
+            return Fail(line, "no-text", "`{TypeName(type)}` has no `Text()`, whose text a value of it shows (A4)")
+        }
+
+        f = e.Functions[at]
+        if f.Params.Count != 1 || f.Type != StringType() {
+            return Unsupported(line, "a `Text` method of other parameters or another result than `string Text()`")
+        }
+
+        if !f.Pub {
+            return Fail(line, "not-visible", "the `Text()` of `{TypeName(type)}` has no `pub` (A9)")
+        }
+
+        return
+    }
+
+    e.Seen = Map<string, int>()
+    if HoldsClass(e, type) {
+        return Unsupported(line, "the text of a value that holds an instance of a class")
+    }
+}
+
+bool HoldsClass(Emit e, Type type) {
+    if IsClass(e, type) {
+        return true
+    }
+
+    mut found = false
+    match type {
+        DataOf d => {
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    if !found && HoldsClass(e, f.Type) {
+                        found = true
+                    }
+                }
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    if !found && c != VoidType() && HoldsClass(e, c) {
+                        found = true
+                    }
+                }
+            }
+        }
+        ListOf l => found = HoldsClass(e, ItemOf(e, l))
         else => found = false
     }
 
@@ -3229,7 +3703,7 @@ bool IsBlock(Emit e, Type type) {
 bool Recursive(Emit e, Type type) {
     mut found = false
     match type {
-        DataOf d => found = (e.Blocks[d.Name] ?? 0) > 0
+        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 1 || (e.Blocks[d.Name] ?? 0) == 2
         else => found = false
     }
 
@@ -4140,6 +4614,10 @@ void | Fail NameAllowed(Emit e, string id, int line) {
         return Unsupported(line, "a variable whose name starts with a capital")
     }
 
+    if id == "eprint" {
+        return Fail(line, "redeclared", "`eprint` is a name every file sees (A17)")
+    }
+
     if e.Sees.ContainsKey(id) {
         return Unsupported(line, "a variable named as a name every file sees")
     }
@@ -4179,6 +4657,11 @@ string Symbol(Function f) => "@\"f.{f.Id}.{f.Line}\""
 void | Fail EmitFunction(Emit e, Function f) {
     debug = Subprogram(e, f.Id, "f.{f.Id}.{f.Line}", f.Line)
     e.InFunction = true
+    e.Class = ""
+    if f.Id.Contains(".") {
+        e.Class = f.Id.Split(".")[0]
+    }
+
     e.Returns = f.Type
     e.Vars = List<Var>()
     e.VarAt = Map<string, int>()
@@ -4412,6 +4895,10 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
     match s {
         Print p => EmitPrint(e, p)
         Run r => {
+            if r.Target.Callee == "check" {
+                return EmitCheck(e, r)
+            }
+
             whole = EmitCall(e, r.Target)
             v = Unwrap(e, whole, r.Target.Line)
             if v.Type == NoType() {
@@ -4491,15 +4978,27 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
     Leave(e)
 }
 
-// A1: the text of the value (ShowOf), printed on its line, and let go of where it was made.
+// Y6: `check condition` in a test, its condition read as an `if`'s (C3); a test is checked and not emitted (Y7), and a `check` in
+// other code, which a false condition crashes with the text of the condition, is not read.
+void | Fail EmitCheck(Emit e, Run r) {
+    if !e.InTest {
+        return Unsupported(r.Line, "`check` outside a test")
+    }
+
+    Condition(e, r.Target.Args[0])
+}
+
+// A1, A17: the text of the value (ShowOf), printed on its line to standard output, by `eprint` to standard error, and let go of
+// where it was made.
 void | Fail EmitPrint(Emit e, Print p) {
     v = Evaluate(e, p.Value, NoType())
     if v.Type == VoidType() {
         return Unsupported(p.Line, "the print of a call with no value")
     }
 
+    Showable(e, v.Type, p.Line)
     shown = ShowOf(e, v)
-    Line(e, "  call void {Callee(e, e.Rt.Print)}(i32 1, %kz.str {shown.Ir}, %kz.str {e.FileText}, i32 {p.Line})")
+    Line(e, "  call void {Callee(e, e.Rt.Print)}(i32 {p.Fd}, %kz.str {shown.Ir}, %kz.str {e.FileText}, i32 {p.Line})")
     if shown.Made {
         Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {shown.Ir})")
     }
@@ -4532,6 +5031,13 @@ Shown ShowOf(Emit e, Value v) {
     if Recursive(e, v.Type) {
         text = Temp(e)
         Line(e, "  {text} = call %kz.str {OtherHelper(e, "text", v.Type)}({Ir(v.Type)} {v.Ir})")
+        return Shown(text, true)
+    }
+
+    if IsClass(e, v.Type) {
+        // A4: the text its class's `pub string Text()` gives (Showable), a string the call made
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Symbol(e.Functions[FindFunction(e, "{TypeName(v.Type)}.Text")])}(ptr {v.Ir})")
         return Shown(text, true)
     }
 
@@ -4723,6 +5229,12 @@ string Joined(Emit e, List<Piece> pieces) {
 
 void | Fail EmitAssign(Emit e, Assign a) {
     at = Find(e, a.Id)
+    if at < 0 && e.Class != "" && FieldIndex(TheRecord(e, e.Class), a.Id) >= 0 {
+        // K7: a field of the instance assigned by its name alone
+        self = e.Vars[Find(e, "this")]
+        return FieldWrite(e, a.Line, self.Type, self.Slot, [a.Id], a.Value)
+    }
+
     if at < 0 {
         // V8: `x = e` declares where no variable of the name is in sight
         if e.InFunction && e.TopNames.ContainsKey(a.Id) {
@@ -4741,6 +5253,11 @@ void | Fail EmitAssign(Emit e, Assign a) {
     }
 
     v = e.Vars[at]
+    if v.Kind == 3 {
+        // S13, V9: `args = value` declares the name the top-level code sees already, as the C# checker reads it
+        return Fail(a.Line, "redeclared", "`args` is the program's arguments, which the top-level code sees (S13, V9)")
+    }
+
     if v.Kind != 0 || !v.Mut {
         return Fail(a.Line, "assign-immutable", "`{a.Id}` is not `mut` (V7)")
     }
@@ -4771,6 +5288,10 @@ void | Fail EmitSetField(Emit e, SetField s) {
 
     v = e.Vars[at]
     v.Read = true
+    if IsClass(e, v.Type) {
+        return FieldWrite(e, s.Line, v.Type, v.Slot, s.Path, s.Value)
+    }
+
     fixed = v.Kind != 0 || !v.Mut
     mut type = v.Type
     mut indexes = List<int>()
@@ -4785,6 +5306,10 @@ void | Fail EmitSetField(Emit e, SetField s) {
 
         if owner == "" {
             return Unsupported(s.Line, "an assignment to a member of a value that is no `data` value and no value of an enum")
+        }
+
+        if IsClass(e, type) {
+            return Unsupported(s.Line, "an assignment through a field that holds an instance")
         }
 
         mut found = -1
@@ -4888,11 +5413,22 @@ void | Fail EmitDeclare(Emit e, Declare d) {
 }
 
 void | Fail EmitReturn(Emit e, Return r) {
-    if !e.InFunction {
-        return Unsupported(r.Line, "a `return` in the top-level code")
+    if !e.InFunction && r.Valued {
+        // F17: the value, held to `int` as where an `int` is required, ends the program as its exit code, at once, by the runtime's
+        // `Exit`, as the C# emitter's `EmitExitCode` writes it
+        value = Given(e, r.Value, IntType())
+        if value.Type == VoidType() {
+            return Fail(r.Line, "syntax", "a call with a `void` success used as a value (O10)")
+        }
+
+        code = Coerce(e, value, IntType(), r.Line)
+        Line(e, "  call void {Fn(e, "rt.sys.Exit.")}(i32 {code.Ir})")
+        Line(e, "  unreachable")
+        Ended(e)
+        return
     }
 
-    if e.Returns == VoidType() {
+    if !e.InFunction || e.Returns == VoidType() {
         if r.Valued {
             match r.Value {
                 Call => return Unsupported(r.Line, "a `return` of a call's value in a `void` function")
@@ -5346,6 +5882,12 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
 // a value.
 Value | Fail Load(Emit e, Name n) {
     at = Find(e, n.Id)
+    if at < 0 && e.Class != "" && FieldIndex(TheRecord(e, e.Class), n.Id) >= 0 {
+        // K7: a field of the instance by its name alone (`knowledge/a-name-without-a-variable-may-be-a-field.md`)
+        self = This(e)
+        return InstanceField(e, self.Type, self.Ir, FieldIndex(TheRecord(e, e.Class), n.Id))
+    }
+
     if at < 0 {
         if e.InFunction && e.TopNames.ContainsKey(n.Id) {
             return Fail(n.Line, "unknown-name", "`{n.Id}` is a top-level variable, which a top-level function does not read (F16, V10)")
@@ -5439,8 +5981,16 @@ Value | Fail EmitMember(Emit e, Member m) {
         r = TheRecord(e, owner)
         for i in 0..<r.Fields.Count {
             if r.Fields[i].Id == m.Id {
+                if IsClass(e, target.Type) {
+                    return InstanceField(e, target.Type, target.Ir, i)
+                }
+
                 return Value(r.Fields[i].Type, FieldOf(e, target.Type, target.Ir, i), false)
             }
+        }
+
+        if r.Class && FindFunction(e, "{owner}.{m.Id}") >= 0 {
+            return Unsupported(m.Line, "a method as a value")
         }
     } else if m.Id == "Number" {
         x = TheEnum(e, owner)
@@ -5486,19 +6036,40 @@ Value | Fail EmitCall(Emit e, Call c) {
     }
 
     at = FindFunction(e, c.Callee)
+    if e.Class != "" && FindFunction(e, "{e.Class}.{c.Callee}") >= 0 {
+        if at >= 0 {
+            return Unsupported(c.Line, "a call inside a class of a name both a method of it and a function of the file have")
+        }
+
+        // K7: a method of the instance by its name alone, on `this`
+        return MethodCall(e, c, This(e), c.Callee, c.Args)
+    }
+
     if at < 0 {
         return Unsupported(c.Line, "a call of a name that is no function of the file")
     }
 
-    f = e.Functions[at]
-    if c.Args.Count != f.Params.Count {
+    return Called(e, c, e.Functions[at], c.Args, "")
+}
+
+// F1, K7: the call of a function of the file, each argument given as its parameter takes it, after `first`, the instance a method
+// takes as `this`, read before them, where the function is a method; a call with other than an argument for each parameter is not
+// read.
+Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
+    mut skip = 0
+    mut parts = List<string>()
+    if first != "" {
+        skip = 1
+        parts.Add("ptr {first}")
+    }
+
+    if args.Count != f.Params.Count - skip {
         return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
     }
 
-    mut parts = List<string>()
-    for k in 0..<c.Args.Count {
-        p = f.Params[k]
-        value = Given(e, c.Args[k], p.Type)
+    for k in 0..<args.Count {
+        p = f.Params[k + skip]
+        value = Given(e, args[k], p.Type)
         if !Assignable(e, value.Type, p.Type) {
             return Unsupported(c.Line, "an argument of another type than its parameter's")
         }
@@ -6348,13 +6919,16 @@ string Equal(Emit e, Type type, string left, string right) {
         else => record = ""
     }
 
-    if record == "" {
+    if record == "" || (IsClass(e, type) && ByIdentity(TheRecord(e, record))) {
+        // K4: two instances of a class with a `mut` field are equal where they are one, compared by their addresses
         same = Temp(e)
         Line(e, "  {same} = icmp eq {Ir(type)} {left}, {right}")
         return same
     }
 
-    if Recursive(e, type) {
+    if Recursive(e, type) || IsClass(e, type) {
+        // K4: two instances of a class without a `mut` field are equal where their fields are, by a function of the module, since
+        // such a class can hold itself
         same = Temp(e)
         Line(e, "  {same} = call i1 {OtherHelper(e, "equal", type)}({Ir(type)} {left}, {Ir(type)} {right})")
         return same
@@ -7069,6 +7643,11 @@ Value | Fail ListPart(Emit e, Call c, Value list) {
 // The slot of the list a change goes through: a `mut` local variable that holds a list; through another variable the error given
 // (`mut-required` for a member, M5, M7; `assign-immutable` for a write of an item, M4, D4), at the line. Another place is not read.
 string | Fail ListPlace(Emit e, Expr target, string id, int line) {
+    owner = ListOwner(e, target)
+    if owner != "" {
+        return FieldListPlace(e, owner, target, line)
+    }
+
     mut name = ""
     match target {
         Name n => name = n.Id
@@ -7123,7 +7702,7 @@ Value | Fail ItemWrite(Emit e, Call c) {
     }
 
     slot = ListPlace(e, c.Args[0], "assign-immutable", c.Line)
-    item = ItemType(e, e.Vars[Find(e, Root(c.Args[0]))].Type)
+    item = ItemType(e, ListTypeOf(e, c.Args[0]))
     value = Owned(e, Given(e, c.Args[2], item))
     given = Coerce(e, value, item, c.Line)
     at = Index(e, c.Args[1], c.Line)
@@ -7151,6 +7730,79 @@ Value | Fail WrittenItem(Emit e, Call c, Type item) {
     return Value(given.Type, at.Ir, false)
 }
 
+// K1, K7, M5: the class whose instance holds the list a change goes through, where the list is a field of an instance a variable
+// holds, `x.Field`, or a field named alone inside a method, `Field`; the empty string for another expression.
+string ListOwner(Emit e, Expr x) {
+    mut owner = ""
+    match x {
+        Member m => {
+            at = Find(e, Root(m.Target))
+            if at >= 0 && IsClass(e, e.Vars[at].Type) {
+                owner = TypeName(e.Vars[at].Type)
+            }
+        }
+        Name n => {
+            if Find(e, n.Id) < 0 && e.Class != "" {
+                owner = e.Class
+            }
+        }
+        else => owner = ""
+    }
+
+    if owner == "" {
+        return ""
+    }
+
+    at = FieldIndex(TheRecord(e, owner), ListField(x))
+    if at < 0 || !IsList(TheRecord(e, owner).Fields[at].Type) {
+        return ""
+    }
+
+    return owner
+}
+
+// The name of the field a place of ListOwner names.
+string ListField(Expr x) {
+    mut name = ""
+    match x {
+        Member m => name = m.Id
+        Name n => name = n.Id
+        else => name = ""
+    }
+
+    return name
+}
+
+// The type of the list a change goes through, a variable's or a field's of an instance (ListOwner).
+Type ListTypeOf(Emit e, Expr target) {
+    owner = ListOwner(e, target)
+    if owner != "" {
+        r = TheRecord(e, owner)
+        return r.Fields[FieldIndex(r, ListField(target))].Type
+    }
+
+    return e.Vars[Find(e, Root(target))].Type
+}
+
+// K1, K7, M4, M5: the place of the list a field of an instance holds, for a change through any reference to the instance (K1), a
+// field marked `mut` alone, through another `mut-required`, for a member and for a write of an item, as the C# checker reads them:
+// the instance read from its variable, or `this` inside a method.
+string | Fail FieldListPlace(Emit e, string owner, Expr target, int line) {
+    r = TheRecord(e, owner)
+    at = FieldIndex(r, ListField(target))
+    if !r.Fields[at].Mut {
+        return Fail(line, "mut-required", "`{r.Fields[at].Id}` is a field without `mut`, and its list is changed here (M4, M5, K1)")
+    }
+
+    mut self = Value(RecordType(owner), "", false)
+    match target {
+        Member m => self = Evaluate(e, m.Target, NoType())
+        else => self = This(e)
+    }
+
+    return FieldAt(e, RecordType(owner), self.Ir, at)
+}
+
 // The name a place starts at, the empty string for another expression.
 string Root(Expr x) {
     mut name = ""
@@ -7172,7 +7824,7 @@ Value | Fail EmitListCall(Emit e, Call m) {
     }
 
     // D11, M5: the count of the arguments and their types are read before the variable's `mut`, as the C# checker reads them
-    item = ItemType(e, e.Vars[Find(e, Root(m.Args[0]))].Type)
+    item = ItemType(e, ListTypeOf(e, m.Args[0]))
     count = m.Args.Count - 1
     if (id == "Clear" && count != 0) || ((id == "Add" || id == "AddRange" || id == "RemoveAt") && count != 1) || (id == "Insert" && count != 2) {
         return Fail(m.Line, "argument-mismatch", "`{id}` is given another count of arguments than it takes (D11)")
@@ -8347,6 +8999,7 @@ Value | Fail EmitInterp(Emit e, Interp s) {
             Retained(e, x)
             return Loose(e, x)
         } else {
+            Showable(e, x.Type, line)
             shown = ShowOf(e, x)
             if shown.Made {
                 Loose(e, Value(StringType(), shown.Ir, false))
@@ -8472,11 +9125,20 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return StringCall(e, m)
     }
 
-    if named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type) {
+    if (named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type)) || ListOwner(e, m.Args[0]) != "" {
         return EmitListCall(e, m)
     }
 
     target = Evaluate(e, m.Args[0], NoType())
+    if IsClass(e, target.Type) {
+        mut rest = List<Expr>()
+        for k in 1..<m.Args.Count {
+            rest.Add(m.Args[k])
+        }
+
+        return MethodCall(e, m, target, After(m.Callee, 1), rest)
+    }
+
     if IsList(target.Type) {
         if IsChange(After(m.Callee, 1)) {
             return Unsupported(m.Line, "a change of a list that no variable holds")
@@ -8657,7 +9319,8 @@ Value Trimmed(Emit e, string id, Value text) {
 // The functions of the runtime's IR stage 1 calls beside those `Runtime` names, by their names or the start of their names: the count
 // of a string's block raised (R1), the text of an integer with its format (X13), the order of two strings (T32), a string's search
 // (X1), its part checked, refused and made (X2) and the ends of its trim (X4); a list's block, counted, copied, grown, changed and
-// freed (M3, M9, M11), its text (A4), the bytes of a string and the string of bytes (T15).
+// freed (M3, M9, M11), its text (A4), the bytes of a string and the string of bytes (T15); the program's arguments and their refusal
+// (S13), and the end of a top-level `return` with a value (F17).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -8694,6 +9357,9 @@ List<string> Wanted() {
     keys.Add("std.ListTakeOver.")
     keys.Add("std.ListString.")
     keys.Add("std.StringList.")
+    keys.Add("rt.sys.Arguments.")
+    keys.Add("rt.common.InvalidArgument.")
+    keys.Add("rt.sys.Exit.")
     return keys
 }
 
@@ -8740,6 +9406,113 @@ test "a function reads no top-level variable and declares none of their names" {
 
 test "a name nothing declared is unknown-name" {
     check(Verdict("print(y)\n") == "1 unknown-name")
+}
+
+test "args is the arguments of a top-level code that names it, made before its first statement, and a function and a test do not see it" {
+    program = "print(1)\nprint(args.Count)\n"
+    check(Writes(program, " = call i32 @\"rt.sys.Arguments.\"(i32 1, ptr %v"))
+    check(Writes(program, "  call void @\"rt.common.InvalidArgument.\"()\n"))
+    check(!Writes("print(1)\n", "rt.sys.Arguments."))
+    check(Writes("x = 1\nif x > 1 \{\n    print(args)\n}\n", "rt.sys.Arguments."))
+    check(Verdict("int F() => args.Count\nprint(F())\n") == "1 unknown-name")
+    check(Verdict("test \"t\" \{\n    print(args.Count)\n}\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("int F(int args) => args\nprint(F(1))\n") == "ok true")
+}
+
+test "args is declared without mut: a declaration of its name and an assignment to it are redeclared, a change mut-required" {
+    check(Verdict("List<string> args = [\"a\"]\nprint(args)\n") == "1 redeclared")
+    check(Verdict("args.Add(\"x\")\n") == "1 mut-required")
+    check(Verdict("args = [\"a\"]\nprint(args)\n") == "1 redeclared")
+}
+
+test "eprint writes the text of its value to standard error, and a declaration of its name is redeclared" {
+    check(Writes("eprint(1)\n", "  call void @print(i32 2, %kz.str "))
+    check(Writes("print(1)\n", "  call void @print(i32 1, %kz.str "))
+    check(Verdict("void eprint(string text) \{\n    print(text)\n}\nprint(1)\n") == "1 redeclared")
+    check(Verdict("eprint = 1\nprint(eprint)\n") == "1 redeclared")
+}
+
+test "a top-level return with a value ends the program with it through the runtime's Exit, held to an int, and a bare one returns" {
+    check(Writes("x = 1\nif x > 0 \{\n    return 3\n}\nprint(x)\n", "  call void @\"rt.sys.Exit.\"(i32 3)\n  unreachable\n"))
+    check(Verdict("x = 1\nif x > 0 \{\n    return\n}\nprint(x)\n") == "ok true")
+    check(Verdict("x = 1\nif x > 0 \{\n    return \"stop\"\n}\n") == "3 type-mismatch")
+    check(Verdict("long code = 3\nif code > 0 \{\n    return code\n}\n") == "3 narrowing-conversion")
+}
+
+test "a test is checked as a function of no parameters and not emitted, its name of one line, of at least one character, given once" {
+    program = "test \"adds\" \{\n    check 1 + 1 == 2\n}\nprint(1)\n"
+    check(Verdict(program) == "ok true")
+    check(!Writes(program, "f.test."))
+    check(Verdict("test \"counts\" \{\n    n = 1\n    n = 2\n    print(n)\n}\nprint(1)\n") == "3 assign-immutable")
+    check(Verdict("test \"\" \{\n    check true\n}\n") == "1 syntax")
+    check(Verdict("test \"a\" \{\n    check true\n}\ntest \"a\" \{\n    check true\n}\n") == "4 syntax")
+    check(Verdict("void F() \{\n    test \"inside\" \{\n        print(1)\n    }\n}\nF()\n") == "2 syntax")
+    check(Verdict("n = 1\ntest \"top\" \{\n    check n == 1\n}\nprint(n)\n") == "3 unknown-name")
+}
+
+test "a class is made, its fields read, a mut one assigned through any reference, and every reference holds its one block" {
+    program = "class Counter(mut int Count)\na = Counter(0)\nb = a\na.Count = 5\nprint(b.Count)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call ptr @\"rt.common.Allocate.\"(i64 "))
+    check(!Writes(program, "stage1.copy.Counter"))
+    check(Verdict("class User(string Name, mut int Age)\nu = User(\"Ann\", 31)\nu.Age = 32\nu.Name = \"Bea\"\nprint(u.Name)\n") == "4 assign-immutable")
+    check(Verdict("class C(mut int N)\nc = C(1)\nc.M = 2\nprint(c.N)\n") == "3 unknown-name")
+    check(Verdict("class C(int N) \{\n    pub int N() => 1\n}\nprint(C(1).N)\n") == "2 redeclared")
+    check(Verdict("class U(int Id) \{\n    pub bool Equals(U other) => Id == other.Id\n}\nprint(U(1) == U(1))\n") == "2 equals-method")
+    check(Verdict("class U(int Id) \{\n    pub int GetHashCode() => Id\n}\nprint(U(1) == U(1))\n") == "2 equals-method")
+}
+
+test "a list a mut field of an instance holds is changed through any reference to it, and by the field's name alone in a method" {
+    program = "class Bag(mut List<int> Items) \{\n    pub void Put(int n) \{\n        Items.Add(n)\n    }\n}\n\nb = Bag(List<int>())\nb.Put(1)\nb.Items.Add(2)\nprint(b.Items.Count)\n"
+    check(Verdict(program) == "ok true")
+    check(Verdict("class Bag(List<int> Items)\nb = Bag(List<int>())\nb.Items.Add(2)\n") == "3 mut-required")
+    check(Verdict("class Bag(mut List<int> Items)\nb = Bag([1])\nb.Items[0] = 2\nprint(b.Items)\n") == "ok true")
+    check(Verdict("class Bag(List<int> Items)\nb = Bag([1])\nb.Items[0] = 2\n") == "3 mut-required")
+}
+
+test "two instances of a class with a mut field are equal where they are one, of a class without one where their fields are" {
+    program = "class P(mut int X)\na = P(1)\nb = P(1)\nprint(a == b)\nprint(a == a)\n"
+    check(Writes(program, " = icmp eq %\"stage1.d.P\" "))
+    check(!Writes(program, "stage1.equal.P"))
+    fixed = "class P(int X)\na = P(1)\nb = P(1)\nprint(a == b)\n"
+    check(Writes(fixed, " = call i1 @\"stage1.equal.P\"(%\"stage1.d.P\" "))
+    check(!Writes(fixed, " = icmp eq %\"stage1.d.P\" "))
+}
+
+test "a method is a function of the class that takes the instance first and reads and assigns its fields by their names alone" {
+    program = "class Counter(mut int Count) \{\n    pub void Add(int n) \{\n        Count = Count + n\n    }\n\n    pub int Twice() => Count * 2\n}\n\nc = Counter(1)\nc.Add(2)\nprint(c.Twice())\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal void @\"f.Counter.Add.2\"(%\"stage1.d.Counter\" %p0, i32 %p1)"))
+    check(Writes(program, " = call i32 @\"f.Counter.Twice.6\"(ptr "))
+}
+
+test "a method without pub is called inside its class alone, and an instance's text is its pub Text(), no-text without one" {
+    check(Verdict("class C(mut int N) \{\n    void Add() \{\n        N = N + 1\n    }\n}\nc = C(0)\nc.Add()\n") == "7 not-visible")
+    check(Verdict("class C(mut int N) \{\n    void Add() \{\n        N = N + 1\n    }\n\n    pub void Twice() \{\n        Add()\n        Add()\n    }\n}\nc = C(0)\nc.Twice()\nprint(c.N)\n") == "ok true")
+    check(Verdict("class C(mut int N)\nc = C(0)\nprint(c)\n") == "3 no-text")
+    check(Verdict("class C(int N) \{\n    string Text() => \"c \{N}\"\n}\nprint(C(1))\n") == "4 not-visible")
+    text = "class C(int N) \{\n    pub string Text() => \"c \{N}\"\n}\nprint(C(1))\nprint(\"is \{C(2)}\")\n"
+    check(Verdict(text) == "ok true")
+    check(Writes(text, " = call %kz.str @\"f.C.Text.2\"(ptr "))
+}
+
+test "a class that reaches itself through its fields with a mut one on the way is reference-cycle, through immutable fields alone it is read" {
+    check(Verdict("class Node(mut List<Node> Children)\nn = Node(List<Node>())\nprint(n.Children.Count)\n") == "1 reference-cycle")
+    check(Verdict("class Customer(string Name, mut List<Order> Orders)\nclass Order(int Id, Customer Owner)\nc = Customer(\"Ann\", List<Order>())\nprint(c.Name)\n") == "1 reference-cycle")
+    check(Verdict("class Node(List<Node> Children)\nn = Node(List<Node>())\nprint(n.Children.Count)\n") == "ok true")
+}
+
+test "a counted field read through an instance holds a count to the statement's end, and the last count of an instance ends it through its class's work list" {
+    program = "class Box(string Name)\nb = Box(\"a\")\nprint(b.Name)\n"
+    check(Writes(program, "  call void @\"retain.string\"(%kz.str "))
+    check(Writes(program, "define internal void @\"stage1.drop.Box\"(ptr %a0) \{\n"))
+    check(Writes(program, "  store ptr %a0, ptr @\"stage1.pending.Box\"\n"))
+}
+
+test "check takes a bool in a test, is not read in other code, and is a name before =" {
+    check(Verdict("test \"t\" \{\n    check 1\n}\n") == "2 type-mismatch")
+    check(Verdict("check 1 == 1\n") == "1 not supported")
+    check(Verdict("check = 1\nprint(check)\n") == "ok true")
 }
 
 // A runtime's IR as `kurz runtime-ir` writes its lines for these tests: its head, with the names every file sees given, and a

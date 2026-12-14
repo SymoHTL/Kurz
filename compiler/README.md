@@ -540,12 +540,31 @@ an overflow is (T4, T5). It reads `data` types and named unions that hold a valu
 through a union, through another `data` type of the file or through a list: their values made, their fields read and assigned
 into through a `mut` variable, compared, printed and matched, and held by a variable, a parameter, a field, a case and a list's
 item, as the C# compiler reads them; a named union that lists itself, directly or through other named unions, is `union-cycle`
-at the union of the cycle read last, through the unions on its way, once for the cycle (D22). In that subset it finds
+at the union of the cycle read last, through the unions on its way, once for the cycle (D22). It reads classes (K1, K2, K7):
+`class Name(...)` with its fields in parentheses, `mut` before a field a program can assign, and a body of methods, `pub` before
+one called outside the class (F9); an instance, made by the class's name with an argument for each field, a reference to one
+block that every reference shares, so that a write of a `mut` field through any reference, a loop's variable over a list of
+instances among them, is seen through every other, a change of a list a `mut` field holds and a write of its item so too, by the field's name
+alone inside a method among them (M4, M5), and `assign-immutable` for a field without `mut` (K1), `mut-required` for a change
+of its list and a write of its item; a method's call, the
+instance first, as `this`, and a field and a method of the instance named alone inside a method (K7), `not-visible` for a method
+without `pub` called outside its class (F9); `==` and `!=` by identity for a class with a `mut` field and by the fields for one without (K4); a method named as a field
+`redeclared` (V9), and one named `Equals` or `GetHashCode` `equals-method` (K5); the print of an instance and a hole of one, its
+class's `pub string Text()`, `no-text` without one and `not-visible` for one without `pub` (A4, A9, A15); and `reference-cycle`
+for a class that reaches itself through the types of its fields with a `mut` field on the way, at the first class of the cycle
+in the file (R2). An instance's block holds the count of its holders, the number of its type and its fields, as a block of a
+`data` type that holds itself does (D10), where the C# emitter's holds a strong and a weak count before its fields *(assumed:
+the layout, which no program reads)*, and its last count lets go of it through its type's work list (R1). It reads `args`, the
+program's arguments, a `List<string>` without `mut`, made before the first statement of a top-level code that names it, whose
+argument that is no UTF-8 ends the process with `invalid-argument` (S13); `eprint`, which writes to standard error, a name every
+file sees (A17); a top-level `return` with a value, held to `int`, which ends the program with that exit code at once (F17); and
+`test` blocks, each checked as a function of no parameters whose code sees no top-level variable and no `args` (Y1, Y5) and
+emitted by no build (Y7), and `check` with a `bool` condition inside a test (Y6). In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
 `break-outside-loop`, `enum-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
 `narrowing-conversion`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
-`cannot-infer`, `mut-required` and `union-cycle`, as the
+`cannot-infer`, `mut-required`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible` and `equals-method`, as the
 rules it reads raise them, `syntax` for a hole that holds no expression or more than one, or a bracket that closes none,
 `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a change
 of case given an argument that none of their forms takes, and for `List<T>()`, `Bytes()` and a conversion given another count,
@@ -554,7 +573,10 @@ type and a conversion of a value that is no number, `constant-overflow` for a li
 `syntax` for an index or an end of a part that is missing, the count and the types of a member's arguments read before the `mut`
 of its variable, as the C# checker reads them, among them, `redeclared`
 for a function or a type named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9,
-W1). To every other construct and every other error, a base, `with`, a body, generic parameters and a default among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
+W1). To every other construct and every other error, a base, `with`, a body, generic parameters and a default among them, a class
+without parentheses or with empty ones, a member of a class's body that is no method, `this`, a method as a value, an assignment
+through a field that holds an instance or into a member of a field of an instance, the text of a value
+that holds an instance and `check` outside a test among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member, a
 write of an item through a variable without `mut` whose value or position is an error too, where the C# compiler gives two errors,
 a member of a value that is no `data` value and no value of an enum, read or assigned, which the C# compiler reads or refuses
@@ -623,7 +645,10 @@ in a field and in a case, returns them, binds them in an arm and leaves a loop t
 and drops them, holds them in a field and in a case, copies them and changes the copy by each change a list has, holds strings in
 them and walks one its loop changes, and one that makes a chain and drops it in a loop, holds a tree in a field and in a case,
 changes a copy through a path of fields after the copy, holds blocks in a list and writes an item of a copy of it, holds itself
-through a list and through another type, and makes twelve chains of 100,000 links one after another, and runs each under the
+through a list and through another type, and makes twelve chains of 100,000 links one after another, and one that makes
+instances of classes and changes them through a method, a function and a loop's variable over a list of them, replaces the
+string and the instance of their `mut` fields, adds to the list of a `mut` field, compares them and prints them through their
+classes' `Text()`, and makes twelve chains of 100,000 instances one after another, and runs each under the
 fenced allocator, which ends a run at a block read or freed after its
 free, and behind the count that refuses the blocks a run did not give back past 64 mebibytes, which ends a run that leaks, in
 each round, one of the strings or one of the larger lists it makes, or the blocks of its chains.

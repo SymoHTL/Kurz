@@ -425,7 +425,8 @@ public sealed class CommandTests : IDisposable
             "std.TrimEnd.", "rt.common.Allocate.", "rt.common.AllocationFailed.", "rt.common.ListText.", "rt.common.Utf8Invalid.",
             "rt.common.Utf8Lossy.", "std.Free.", "std.ListCount.", "std.ListItems.", "std.ListRetain.", "std.ListRelease.", "std.ListFree.",
             "std.ListHasRoom.", "std.ListShared.", "std.ListGrow.", "std.ListCopy.", "std.ListPush.", "std.ListShorten.", "std.ListClear.",
-            "std.ListOf.", "std.ListAllocate.", "std.ListTakeOver.", "std.ListString.", "std.StringList.",
+            "std.ListOf.", "std.ListAllocate.", "std.ListTakeOver.", "std.ListString.", "std.StringList.", "rt.sys.Arguments.",
+            "rt.common.InvalidArgument.", "rt.sys.Exit.",
         })
         {
             Assert.Single(lines, l => l.StartsWith("define internal ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal));
@@ -511,7 +512,7 @@ public sealed class CommandTests : IDisposable
             "rt.common.Allocate.", "rt.common.AllocationFailed.", "rt.common.ListText.", "rt.common.Utf8Invalid.", "rt.common.Utf8Lossy.", "std.Free.",
             "std.ListCount.", "std.ListItems.", "std.ListRetain.", "std.ListRelease.", "std.ListFree.", "std.ListHasRoom.", "std.ListShared.",
             "std.ListGrow.", "std.ListCopy.", "std.ListPush.", "std.ListShorten.", "std.ListClear.", "std.ListOf.", "std.ListAllocate.",
-            "std.ListTakeOver.", "std.ListString.", "std.StringList.",
+            "std.ListTakeOver.", "std.ListString.", "std.StringList.", "rt.sys.Arguments.", "rt.common.InvalidArgument.", "rt.sys.Exit.",
         })
         {
             bool Defines(string l) => l.StartsWith("define ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal);
