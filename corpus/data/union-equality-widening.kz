@@ -1,0 +1,16 @@
+// expect: output
+// | true
+// | false
+// | false
+// | true
+// rules: D3
+
+// `==` and `!=` take two unions whose first cases are the same and one of which holds every case of
+// the other, in either order, as C# compares an `int` with a `long` after it widens the `int` (D3)
+int | string a = 1
+int | string | bool b = 1
+int | string | bool c = "1"
+print(a == b)
+print(c == a)
+print(a != b)
+print(c != a)

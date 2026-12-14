@@ -41,12 +41,20 @@ owner, 2026-10-23). The two values of that case compare as a field of the case's
 type `object` (§4, the owner, 2026-10-24); there Kurz departs from Rust's `PartialEq`, which
 compares the two values with their `==`, under which NaN is unequal to itself (§4). `==` takes two
 values of one union type outside a field as well, the same first case and the same set of the others
-(D9, O1) *(assumed, §4: one type, as Rust compares two values of one enum, and `!=` as the negation of `==`
+(D9, O1) *(assumed, §4: `!=` as the negation of `==`
 here, in the refusal below too)*, alone, as a list's items, in a list a field holds and as a
 map's keys, and compares the case and then the value as a field of a union compares, a `double` or
 `float` case by IEEE's `==` where the union stands alone or in a list that stands alone, and as C#'s
 `Equals` in a key, a union that is a key itself among them (M9) (§4, the owner, 2026-10-30, "Case and
-value, as Rust") *(assumed, §4: a union key's case read as a key under "Equals inside data/keys")*. A
+value, as Rust") *(assumed, §4: a union key's case read as a key under "Equals inside data/keys")*. Where
+they stand alone *(assumed, §4: alone, and not as a list's items or a map's keys, which the answer did not
+name)*, `==` takes two unions of different cases too, whose first cases are the same and one
+of which holds every case of the other, in either order, as the one that holds every case, as C#
+compares an `int` with a `long` after it widens the `int`, and a pair whose first cases differ,
+`int | string` beside `string | int | bool`, is `type-mismatch` (§4, the owner, 2026-12-14, issue 817,
+comment 7690978582, "Keep the widening") *(assumed, §4: a case that goes to the other's case by widening
+into it or deriving from it, as a union goes where another is required (D9), read as that case, so that
+`int | string` beside `long | string` compares as `long | string`)*. A
 union with no `null` case beside a value of one of its cases takes no `==` and no `!=`, on either side:
 `type-mismatch`, as Rust refuses an enum beside the payload of one of its variants, `Ok(5) == 5` on a
 `Result<i32, String>` (§4, the owner, 2026-10-30, "Refuse, as Rust"); a side whose type is nullable is
@@ -163,6 +171,28 @@ Case: [data/union-equality-case-value.kz](../corpus/data/union-equality-case-val
 // `Result<i32, String>` (D3)
 int | string a = 1
 print(a == 1)
+```
+
+Case: [data/union-equality-widening.kz](../corpus/data/union-equality-widening.kz)
+```kurz
+// `==` and `!=` take two unions whose first cases are the same and one of which holds every case of
+// the other, in either order, as C# compares an `int` with a `long` after it widens the `int` (D3)
+int | string a = 1
+int | string | bool b = 1
+int | string | bool c = "1"
+print(a == b)
+print(c == a)
+print(a != b)
+print(c != a)
+```
+
+Case: [data/union-equality-first-case-differs.kz](../corpus/data/union-equality-first-case-differs.kz)
+```kurz
+// two unions whose first cases differ, `int` and `string`, take no `==`, though one holds every
+// case of the other (D3)
+int | string a = 1
+string | int | bool b = 1
+print(a == b)
 ```
 
 Case: [values/map-union-key.kz](../corpus/values/map-union-key.kz)

@@ -1,0 +1,11 @@
+// expect: throws index-out-of-range at 10
+// | a
+// rules: X15
+
+n = 0
+mut tb = TextBuilder()
+tb.Append('a', n + 1)
+print(tb)
+// a negative count is read as a negative capacity is: the line under the error line names it, `repeatCount -1 is negative`
+tb.Append('b', n - 1)
+print(tb)

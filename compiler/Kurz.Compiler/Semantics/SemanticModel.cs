@@ -410,22 +410,25 @@ public enum CallKind
     /// <summary><c>FixedTime.Equal(a, b)</c> (H4).</summary>
     FixedTimeEqual,
 
-    /// <summary><c>TextBuilder()</c> and <c>TextBuilder(capacity)</c> (X15).</summary>
+    /// <summary><c>TextBuilder()</c>, <c>TextBuilder(capacity)</c> and <c>TextBuilder(value)</c> (X15).</summary>
     TextBuilderNew,
 
-    /// <summary>A builder's <c>Append(value)</c> (X15).</summary>
+    /// <summary>A builder's <c>Append(value)</c> and <c>Append(value, repeatCount)</c> (X15).</summary>
     TextBuilderAppend,
 
     /// <summary>A builder's <c>AppendLine()</c> and <c>AppendLine(value)</c> (X15).</summary>
     TextBuilderAppendLine,
 
-    /// <summary>A builder's <c>Insert(index, value)</c> (X15).</summary>
+    /// <summary>A builder's <c>AppendJoin(separator, values)</c> in the two forms of <c>string.Join</c> (X15, X6).</summary>
+    TextBuilderAppendJoin,
+
+    /// <summary>A builder's <c>Insert(index, value)</c> and <c>Insert(index, value, count)</c> (X15).</summary>
     TextBuilderInsert,
 
     /// <summary>A builder's <c>Remove(startIndex, length)</c> (X15).</summary>
     TextBuilderRemove,
 
-    /// <summary>A builder's <c>Replace</c> in X5's three forms (X15).</summary>
+    /// <summary>A builder's <c>Replace</c> in X5's three forms and in C#'s two with a start and a count (X15).</summary>
     TextBuilderReplace,
 
     /// <summary>A builder's <c>Clear()</c> (X15).</summary>
@@ -433,6 +436,9 @@ public enum CallKind
 
     /// <summary>A builder's <c>ToString()</c> and <c>ToString(startIndex, length)</c> (X15).</summary>
     TextBuilderToString,
+
+    /// <summary>A builder's <c>EnsureCapacity(capacity)</c> (X15).</summary>
+    TextBuilderEnsureCapacity,
 
     /// <summary>A log call, <c>Log.Information("Paid {order.Id}")</c> (P1); <see cref="SemanticModel.LogSiteOf"/> is its record.</summary>
     Log,

@@ -200,14 +200,16 @@ Each line names a trap; its evidence is in the entry it links.
    not hold ([knowledge/a-paid-result-is-printed-before-it-is-posted.md](knowledge/a-paid-result-is-printed-before-it-is-posted.md));
    on 2026-10-30 the compiler gate on Windows ended so while it printed the output of a red test
    run, before it named the failing test ([knowledge/a-windows-log-takes-the-ansi-code-page.md](knowledge/a-windows-log-takes-the-ansi-code-page.md)).
-   A text the reviewer posts is made public after its joins and cuts, and its encoding, the marker,
-   is written so that it holds no shape its payload does not, so that its own guard refuses no paid
-   result whose payload holds none: on 2026-12-12 review run 49030419155 ended `failed` after
-   29 paid passes (9.25 USD), refusing its own note of lows, whose marker's JSON had put a backslash
+   A text the reviewer posts is made public whole before any cut of it and again after its joins
+   and cuts, and its encoding, the marker, is written so that it holds no shape its payload does
+   not, so that its own guard refuses no paid result whose payload holds none: on 2026-12-12 review
+   run 49030419155 ended `failed` after 29 paid passes (9.25 USD), refusing its own note of lows,
+   whose marker's JSON had put a backslash
    after a drive's colon in a title that `public` had passed (issue 797,
    [knowledge/a-post-s-own-encoding-can-make-a-shape-its-text-does-not-hold.md](knowledge/a-post-s-own-encoding-can-make-a-shape-its-text-does-not-hold.md)).
    Gate: `self-tests` (the reviewer's cases for the order, the encoding, the pace and the wait, and
-   of issue 797 for a post made public after its joins and cuts, and the compiler gate's cases for the
+   of issue 797 for a post made public after its joins and cuts, and of the round of pull request
+   804 for a title made public whole before its cut, and the compiler gate's cases for the
    encoding, one of them through `main`).
 6. **A paid run starts on a bill that was counted, not remembered.** Every review run a session
    starts spends the owner's seat: a run off the pipeline, a dispatch
@@ -439,7 +441,10 @@ Gate: review rule "rules for sessions".
   arguments were written into its callee's heap taken before an argument that waits, while the callee
   crashed or ended and its heap was freed or emptied, found on 2026-11-16 in pull request 554 (the lines
   `actor-crash-wait-fenced` and `actor-crash-wait-first-fenced` hold it, and `actor-end-wait-fenced` an end
-  that frees the first page too)
+  that frees the first page too), and a hole whose text a class's `Text()` makes, which assigned the field
+  that a `mut` parameter read before it names, in an append in place and in an interpolation that is no
+  append, found on 2026-12-13 in the reading of the round of pull request 806 (issue 811; the lines
+  `text-hole-append-fenced`, `text-hole-fenced` and `text-hole-kinds-fenced` hold it)
   ([knowledge/a-borrow-outlives-its-source.md](knowledge/a-borrow-outlives-its-source.md)). Each
   such construct has a line in a fenced program of `ListTests`, and a refusal counts every form that
   changes a place. Gate: `compiler-tests`

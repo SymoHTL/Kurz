@@ -311,7 +311,11 @@ public sealed partial class Emitter
 
     /// <summary>
     /// L6: the pieces of the segments, written into one block that holds their bytes together (<see cref="InOneBlock"/>); each text a
-    /// hole made is a temporary of the region, and so is the block.
+    /// hole made is a temporary of the region, and so is the block. A hole that reads a string from a place borrows its bytes with no
+    /// count of its own, kept while the holes after it run by M7: the checker refuses a change of a local variable in a hole after it
+    /// (<c>changed-while-held</c>), and the read of a <c>mut</c> parameter before a hole that calls, or whose text a <c>Text()</c> of the
+    /// program makes, takes a count held to the statement's end (<c>Calls</c> and <c>RecordHeldCopy</c> in
+    /// <c>Semantics/Checker.Reads.cs</c>, <see cref="HeldCopy"/>; issue 811).
     /// </summary>
     private string EmitInterpolation(StringLiteral s)
     {
@@ -346,9 +350,15 @@ public sealed partial class Emitter
     /// <summary>
     /// <c>s = "{s}{piece}"</c>: an assignment to a <c>string</c> variable, a <c>mut</c> parameter among them, of an interpolation whose first
     /// part is a hole of that variable and which has a part after it, appended in place where no other value holds the variable's block,
-    /// as Rust's <c>String::push_str</c> appends (section 12, the owner, 2026-12-11, issue 764, "Grow in place"). Every piece is made first,
+    /// as Rust's <c>String::push_str</c> appends (section 12, the owner, 2026-12-11, "Grow in place", recorded on issue 763, comment
+    /// 7630313591, and then "Both", issue 764, comment 7631531410). Every piece is made first,
     /// in the order written, the first hole as the interpolation makes it (Q7 of comment 7666880466), with the interpolation's measure and
-    /// writer (<see cref="Measured"/>, <see cref="WritePieces"/>). Then, where the variable holds a block, the first hole read that block,
+    /// writer (<see cref="Measured"/>, <see cref="WritePieces"/>). The first piece borrows the variable's bytes with no count of its own,
+    /// kept while the pieces after it run by M7: the checker refuses a change of a local variable in a part after the first
+    /// (<c>changed-while-held</c>), and the read of a <c>mut</c> parameter before a part that calls, or whose text a <c>Text()</c> of the
+    /// program makes, takes a count held to the statement's end (<c>Calls</c> and <c>RecordHeldCopy</c> in
+    /// <c>Semantics/Checker.Reads.cs</c>, <see cref="HeldCopy"/>), so that its count is 2 and the append makes a block of its own (issue
+    /// 811). Then, where the variable holds a block, the first hole read that block,
     /// no other value holds it (M3) and no piece after the first holds its bytes, which a growth could free under that piece, the pieces
     /// after the first are written after its bytes, in its room or in the room the helper of a builder's write and of a list's <c>AddRange</c> makes, twice the
     /// room or what the pieces need, as a list grows (<see cref="BuilderRoom"/>, M9), and the variable keeps its one count of the block.
@@ -680,6 +690,8 @@ public sealed partial class Emitter
 
             case TextBuilderType when m.Member == "Chars":
                 throw Unsupported(m.Line, "`tb.Chars` as a list (T15, X15)");
+            case TextBuilderType when m.Member == "Capacity":
+                return fn.Value($"call i32 {StdFunction("ListRoom")}(ptr {target()})"); // X15: the room of its block, 0 with none
             case ListType when m.Member == "Count":
                 return ListCount(target());
             case MapType when m.Member == "Count":

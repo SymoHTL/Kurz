@@ -1415,6 +1415,9 @@ public sealed partial class Emitter
             case MemberAccess m when TypeOf(m.Target) is ClassType c:
                 EmitFieldAssignment(a.Value, targetType, () => (EmitExpression(m.Target), c.Symbol), m.Member); // K2, K9
                 return;
+            case MemberAccess m when TypeOf(m.Target) is TextBuilderType:
+                EmitBuilderCapacity(a, m); // X15: `tb.Capacity = n`, the one member of a builder assigned
+                return;
             case MemberAccess:
                 EmitPathAssignment(a);
                 return;

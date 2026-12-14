@@ -486,10 +486,14 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void The_reads_after_two_reads_a_deadline_cut_get_the_bytes_in_the_order_of_the_stream()
     {
         // S10, U38 (issue 39, the reading of pull request 773, comment 7643843071, 119): a read of 64 KiB cut under `within 50ms` (A),
-        // then a read of one byte cut the same way, whose fill asks 8 KiB and waits behind A (B); the pipe's writer sends 40000 bytes
+        // then a read of one byte cut the same way, whose fill asks 8 KiB and waits behind A (B); the writer sends 40000 bytes
         // in one write after a second, `x` first, `a` to byte 20000 and `b` after it. B takes the first 8192 of A's bytes, and A keeps
         // the rest; B stands before A among the cut calls, so that the reads after the pause take B's bytes first, then A's rest, then
-        // the end of the input. With B listed after A, as it was cut, the first read got bytes 8192 to 40000 and the second the `x`
+        // the end of the input. With B listed after A, as it was cut, the first read got bytes 8192 to 40000 and the second the `x`.
+        // The program's standard input is a Unix socket of packets (`SOCK_SEQPACKET`), whose one write A's read takes whole, and not a
+        // pipe: a new pipe holds 8 KiB where the pipe buffers of the account pass `/proc/sys/fs/pipe-user-pages-soft`, and an
+        // unprivileged process cannot grow it then (`F_SETPIPE_SZ` refused with `EPERM`), so that A's read took no more than B's fill
+        // and the order went untested (issue 807); `python3` is the one of the image the `gates` job runs in (HAZARD #15)
         const string text = """
             string Read(int count) {
                 mut bytes = Bytes()
@@ -537,14 +541,18 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print("then {Read(65536)}")
             print("end {Read(65536)}")
             """;
-        const string writer = "python3 -c 'import sys, time; time.sleep(1); sys.stdout.buffer.write(bytes([120]) + bytes([97]) * 19999 + bytes([98]) * 20000); sys.stdout.flush(); time.sleep(0.5)'";
-        if (Ran(text, "stdin-cut-order", writer) is not { } run)
+        const string writer = "import os, socket, subprocess, sys, time; a, b = [s.detach() for s in socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)]; p = subprocess.Popen([sys.argv[1]], stdin=b); os.close(b); time.sleep(1); os.write(a, bytes([120]) + bytes([97]) * 19999 + bytes([98]) * 20000); time.sleep(0.5); os.close(a); sys.exit(p.wait())";
+        var compilation = Compile(text, toolchain.Runtime);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        if (Builder.HostTarget == Target.Windows)
         {
             return;
         }
 
-        Assert.Equal(["CallTimeout", "-1", "CallTimeout", "-1", "after 8192 120 97", "then 31808 97 98", "end 0"], run.Output);
-        Assert.Equal(0, run.Code);
+        var executable = toolchain.Build(compilation.Program, "stdin-cut-order");
+        var (code, output, _) = Processes.Capture("python3", ["-c", writer, executable], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
+        Assert.Equal(["CallTimeout", "-1", "CallTimeout", "-1", "after 8192 120 97", "then 31808 97 98", "end 0"], Toolchain.Lines(output));
+        Assert.Equal(0, code);
     }
 
     [Fact]
@@ -644,7 +652,7 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // S22 (the owner, 2026-12-12, issue 775, comment 7650080158, "UTF-8, as Rust"): the runtime of Windows reads descriptor 0 by
         // `ConsoleRead` where `GetConsoleMode` tells a console, and by `ReadFile` otherwise; `ConsoleRead` reads by `ReadConsoleW`, which
         // the control after the units wakes at Ctrl-Z (1 << 26), makes a read the console ended at Ctrl-C with no unit
-        // (`ERROR_OPERATION_ABORTED`, 995) again, drops a Ctrl-Z (26) that ends the units, and puts them in UTF-8 by `WideCharToMultiByte`
+        // (`ERROR_OPERATION_ABORTED`, 995) again, the read of the one unit more after a high surrogate among them, drops a Ctrl-Z (26) that ends the units, and puts them in UTF-8 by `WideCharToMultiByte`
         // (`CP_UTF8`, 65001) with `WC_ERR_INVALID_CHARS` (128), so that a surrogate that is not one of a pair fails, as Rust 1.82's
         // `Stdin::read` reads a console there. No job gives a program a console: the build is what a run on Linux holds. The build for
         // Linux reaches none of it
@@ -660,7 +668,7 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var console = Function(ir, "ConsoleRead");
         Assert.Contains("@ReadConsoleW(", console, StringComparison.Ordinal);
         Assert.Matches(@"store i32 67108864, ptr %", console);
-        Assert.Matches(@"icmp ne i32 %[\w.]+, 995\b", console);
+        Assert.Equal(2, Regex.Count(console, @"icmp ne i32 %[\w.]+, 995\b"));
         Assert.Matches(@"icmp eq i32 %[\w.]+, 26\b", console);
         Assert.Matches(@"@WideCharToMultiByte\(i32 65001, i32 128, ", console);
         var linux = Compile(text, Builder.CheckRuntime(Target.Linux));

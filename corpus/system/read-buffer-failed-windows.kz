@@ -1,0 +1,35 @@
+// expect: output
+// | TimedOut 10060
+// | TimedOut 10060
+// | 1 120
+// system: windows
+// rules: S3, S9
+
+// `read-buffer-failed.kz` on Windows: each read whose time runs out is `TimedOut` with `WSAETIMEDOUT`, 10060 (section 12, issue 775, comment 7659105967, Q2 at its default)
+void | IoError Show() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    server.SetReadTimeout(50ms)
+    mut got = Bytes()
+
+    // a read that would fill the buffer, and one that goes straight to the list, each run out of time with nothing sent: each stores
+    // nothing and lets the read after it in
+    match server.Read(mut got, 1) {
+        int n => print(n)
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+
+    match server.Read(mut got, 10000) {
+        int n => print(n)
+        IoError e => print("{e.Kind} {e.Code}")
+    }
+
+    client.Write("x".Bytes)
+    n = server.Read(mut got, 1)
+    print("{n} {got[0]}")
+}
+
+Show() else {
+    IoError e => print(e)
+}

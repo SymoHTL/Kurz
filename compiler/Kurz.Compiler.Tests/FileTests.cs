@@ -449,7 +449,10 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // after a cut call on it (the block of an `attempt` takes no file, U47, and a cut anywhere else ends its statement's code), so
         // a runtime whose `print` writes through `WriteFile` makes the writes on standard output, a pipe whose reader waits for the
         // file `ready`, which the program creates right before the block, and a second after it: the top-level code fills the pipe to
-        // 10 bytes short of its 64 KiB, the line of 4095 bytes printed in the block of an `attempt` under `within 50ms` waits on the
+        // 10 bytes short of its capacity, which it reads by `fcntl`'s `F_GETPIPE_SZ` (1032) and prints last, 64 KiB as a rule and 8 KiB
+        // where the pipe buffers of the account pass `/proc/sys/fs/pipe-user-pages-soft`, where a fill to 64 KiB waited for the reader
+        // and the block's write was not cut (issue 807), the line of 4095 bytes printed in the block of an `attempt` under
+        // `within 50ms` waits on the
         // pool for a slot of its own and is cut, and the top-level code's line of 9 bytes after it, which the pipe's last page holds at
         // once, waits for the cut write's end. A write that did not wait would land first. The reader's second runs from the file, not
         // from the program's start, which the load of the whole suite delayed past a second once, so that the pipe was drained before
@@ -460,6 +463,20 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
 
         const string text = """
+            extern "C" {
+                int fcntl(int fd, int command, ...)
+            }
+
+            // the capacity of standard output, a pipe, by `F_GETPIPE_SZ` (1032)
+            int Room() {
+                mut size = 0
+                raw {
+                    size = fcntl(1, 1032)
+                }
+
+                return size
+            }
+
             string Line(int count, int b) {
                 mut bytes = Bytes()
                 while bytes.Count < count {
@@ -478,7 +495,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 ready.Close()
             }
 
-            print(Line(65525, 120))
+            room = Room()
+            print(Line(room - 11, 120))
             Ready() else {
                 IoError e => print(e)
             }
@@ -494,14 +512,18 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
 
             print("BBBBB {v}")
+            print("room {room}")
             """;
         var through = ListTests.Edited(("runtime/common/runtime.kz", "written = sys.WriteOut(fd, buffer + done, total - done)", "written = sys.WriteFile(fd, buffer + done, total - done)"));
-        var compilation = Compile(text, through);
+        var compilation = Compile(text, through, ["raw", "native"]);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "write-after-cut");
         var (code, output, _) = Processes.Capture("/bin/sh", ["-c", "\"$0\" | { n=0; while [ ! -e ready ] && [ $n -lt 500 ]; do sleep 0.01; n=$((n+1)); done; sleep 1; cat; }", executable], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
         Assert.Equal(0, code);
-        Assert.Equal([new string('x', 65525), new string('A', 4095), "BBBBB -1"], Toolchain.Lines(output));
+        var lines = Toolchain.Lines(output);
+        var room = lines.Count == 4 && lines[3].StartsWith("room ", StringComparison.Ordinal) ? int.Parse(lines[3]["room ".Length..], System.Globalization.CultureInfo.InvariantCulture) : 0;
+        Assert.True(room >= 8192, $"no capacity of standard output in {lines.Count} lines");
+        Assert.Equal([new string('x', room - 11), new string('A', 4095), "BBBBB -1", $"room {room}"], lines);
     }
 
     [Fact]
@@ -581,6 +603,86 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Assert.Equal(["calling"], run.Output);
             Assert.Equal((1, $"error: call-timeout at program.kz:{line}\n"), (run.Code, run.Error));
             Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"the run took {clock.Elapsed}");
+        }
+    }
+
+    [Fact]
+    public void A_write_a_deadline_cut_lands_in_its_own_file_and_not_in_one_made_after_its_code_ended()
+    {
+        // S10, U38 (issue 772; the owner, 2026-12-13, issue 39, comment 7675992810, "Close waits, as Rust"): a write on the pool of
+        // threads for blocking calls that a deadline cut runs on after the code that made it ended, and a descriptor that code held is
+        // let go of while the write runs or waits in the pool, the handle staying open to the write's end (`CutDropped`, `JobEnded`), so
+        // that the write lands in its own file and in no file made after it, whose handle could take the number. A runtime whose pool's
+        // thread sleeps a second before each call it makes (`JobRun` on Linux, `JobMade` on Windows): the file made in the block of an
+        // `attempt` is written under `within 100ms`, the cut ends the block's child, and the top-level code makes another file and
+        // holds it open past the write's end, both files read after it. In this build the crash a cut raises leaves the files of the
+        // code it ends open, a defect against the close at the last count (S5, section 12; issue 799), so that the write's file is not
+        // let go of while the write runs; where that crash lets go of it, the case holds the close that waits for the cut call. Built
+        // on every system against each runtime, and run on the host's
+        const string text = """
+            string Text(string path) {
+                bytes = File.ReadAll(path) else {
+                    IoError e => return "{e.Kind}"
+                }
+
+                text = string.FromUtf8(bytes) else {
+                    InvalidUtf8 => "?"
+                }
+
+                return text
+            }
+
+            void | IoError Late() {
+                f = File.Create("own.txt")
+                within 100ms {
+                    f.Write("late".Bytes)
+                }
+            }
+
+            void | IoError Other() {
+                g = File.Create("other.txt")
+                g.Write("other".Bytes)
+                Environment.Sleep(2s)
+                g.Close()
+            }
+
+            v = attempt {
+                Late() else {
+                    IoError e => print(e)
+                }
+
+                return 0
+            } else {
+                Crashed c => -1
+            }
+
+            Other() else {
+                IoError e => print(e)
+            }
+
+            print("cut {v}")
+            print("own {Text("own.txt")}")
+            print("other {Text("other.txt")}")
+            """;
+        (Target, (string, string, string)[])[] slow =
+        [
+            (Target.Linux, [("runtime/linux/linux.kz", "void JobRun(byte* job) {\n    mut long result = -22\n    raw {\n",
+                "void JobRun(byte* job) {\n    mut long result = -22\n    raw {\n        poll(null, 0, 1000)\n")]),
+            (Target.Windows, [("runtime/windows/windows.kz", "    mut long result = -87\n    raw {\n        long kind = *Ptr<long>(job + 8)\n",
+                "    mut long result = -87\n    raw {\n        SleepEx(1000, 0)\n        long kind = *Ptr<long>(job + 8)\n")]),
+        ];
+        foreach (var (target, edits) in slow)
+        {
+            var compilation = Compile(text, ListTests.EditedFor(target, edits));
+            Assert.True(compilation.Program is not null, $"{target}: " + string.Join("; ", compilation.Diagnostics.Sorted));
+            if (Builder.HostTarget != target)
+            {
+                continue;
+            }
+
+            var run = Toolchain.Run(toolchain.Build(compilation.Program, "file-cut-own"));
+            Assert.Equal(["cut -1", "own late", "other other"], run.Output);
+            Assert.Equal(0, run.Code);
         }
     }
 
@@ -2375,6 +2477,43 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_build_for_windows_binds_a_listener_with_no_IPV6_V6ONLY_so_that_one_on_the_wildcard_of_ipv6_takes_ipv6_alone()
+    {
+        // S9 (section 12; the owner, 2026-12-13, issue 39, comment 7674428053, Q1 of the reading of pull request 800's round, "IPv6
+        // only, as Rust (Recommended)"): the runtime of Windows binds a listener with no `setsockopt` of `IPV6_V6ONLY` (the option 27 at
+        // the level `IPPROTO_IPV6`, 41), so that a listener on `[::]` takes IPv6 alone there, Windows's default, as Rust 1.82's
+        // `TcpListener::bind` leaves the option; read in the IR of a build for Windows, whose function that binds (`Attempt`) calls
+        // `bind` and `listen`, the control
+        var socket = Compile("match TcpListener.Bind(\"[::]:0\") {\n    TcpListener => print(\"bound\")\n    IoError e => print(e)\n}\n", Builder.CheckRuntime(Target.Windows));
+        Assert.True(socket.Program is not null, string.Join("; ", socket.Diagnostics.Sorted));
+        var ir = socket.Program.Ir.ReplaceLineEndings("\n");
+        var attempt = SysBody(ir, "Attempt");
+        Assert.Contains("call i32 @bind(", attempt, StringComparison.Ordinal);
+        Assert.Contains("call i32 @listen(", attempt, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"@setsockopt\([^\n)]*\bi32 27\b", ir);
+    }
+
+    [Fact]
+    public void A_build_for_windows_counts_a_write_on_a_standard_handle_not_given_as_written_and_reads_a_listing_s_failure_before_its_free()
+    {
+        // A1 *(assumed: R1 of the reading of pull request 777's round, issue 39, comment 7661447154)*: the runtime of Windows counts a
+        // write of `print` or `eprint` whose standard handle the caller did not give, which `WriteFile` refuses with
+        // `ERROR_INVALID_HANDLE` (6), as written whole (`WriteOut`), as Linux counts one that fails with `EBADF`; and `ListDirectory`
+        // reads the failure of `FindFirstFileW` (`Failed`) before it gives back the path's memory (`WideFree`), as every other call on a
+        // path reads it before its free (the reading's entry 12 (b)). Read in the IR of a build for Windows; its run is NOT RUN here
+        var windows = Compile(EveryFileCall, Builder.CheckRuntime(Target.Windows));
+        Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
+        var ir = windows.Program.Ir.ReplaceLineEndings("\n");
+        var writeOut = SysBody(ir, "WriteOut");
+        Assert.Matches(@"call i64 @""?rt\.sys\.Failed\b", writeOut);
+        Assert.Matches(@"icmp eq i64 %[\w.]+, -6\b", writeOut);
+        var listing = SysBody(ir, "ListDirectory");
+        var failed = System.Text.RegularExpressions.Regex.Match(listing, @"call i64 @""?rt\.sys\.Failed\b");
+        var freed = System.Text.RegularExpressions.Regex.Match(listing, @"call \w+ @""?rt\.sys\.WideFree\b");
+        Assert.True(failed.Success && freed.Success && failed.Index < freed.Index, $"Failed at {failed.Index}, WideFree at {freed.Index}");
+    }
+
+    [Fact]
     public void A_literal_of_ipv6_takes_a_scope_id_and_one_whose_port_has_a_sign_is_looked_up_as_rust_looks_it_up()
     {
         // Rust's parse of a socket address reads `[host%scope]:port`, a `u32` after the `%` and digits alone in the port; where it fails,
@@ -2923,7 +3062,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var linux = Compile(EveryFileCall, Builder.CheckRuntime(Target.Linux));
         Assert.True(linux.Program is not null, string.Join("; ", linux.Diagnostics.Sorted));
         string[] calls = ["@CreateFileW(", "@ReadFile(", "@WriteFile(", "@SetFilePointerEx(", "@CloseHandle(", "@GetFileSizeEx(", "@GetFileInformationByHandle(",
-            "@DeleteFileW(", "@MoveFileExW(", "@CreateDirectoryW(", "@RemoveDirectoryW(", "@FindFirstFileW(", "@FindNextFileW(", "@GetFullPathNameW(", "@MultiByteToWideChar(", "@WideCharToMultiByte("];
+            "@DeleteFileW(", "@MoveFileExW(", "@CreateDirectoryW(", "@RemoveDirectoryW(", "@FindFirstFileW(", "@FindNextFileW(", "@GetFullPathNameW(", "@MultiByteToWideChar(", "@WideCharToMultiByte(",
+            "@SetFileInformationByHandle(", "@FindClose("];
         foreach (var call in calls)
         {
             Assert.Contains(call, windows.Program.Ir, StringComparison.Ordinal);

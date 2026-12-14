@@ -738,6 +738,22 @@ print(1)
 break
 ```
 
+Case: [outcomes/else-arm-break-outside-loop.kz](../corpus/outcomes/else-arm-break-outside-loop.kz)
+```kurz
+data Bad(int N)
+
+int | Bad F(int i) {
+    return Bad(i)
+}
+
+// with no loop around the call, a `break` in an arm of a postfix `else` is `break-outside-loop` (O5, C7)
+n = F(1) else {
+    Bad => break
+}
+
+print(n)
+```
+
 Case: [control/break-continue.kz](../corpus/control/break-continue.kz)
 ```kurz
 mut xs = List<int>()

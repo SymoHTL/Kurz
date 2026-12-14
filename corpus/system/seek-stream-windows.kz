@@ -1,0 +1,41 @@
+// expect: output
+// | NotSeekable
+// | 132
+// | hello
+// system: windows
+// rules: S27
+
+// `seek-stream.kz` on Windows: the seek of a stream is `NotSeekable` with `ERROR_SEEK_ON_DEVICE`, 132, which the runtime of Windows gives (`Seek`)
+string Text(Bytes bytes) {
+    text = string.FromUtf8(bytes) else {
+        InvalidUtf8 => "?"
+    }
+
+    return text
+}
+
+// a stream cannot seek: the system's `ERROR_SEEK_ON_DEVICE` is `NotSeekable`, and the failed seek keeps the bytes the buffer holds for the read
+// after it
+void | IoError Run() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    client = TcpStream.Connect("127.0.0.1:{listener.Port}")
+    server = listener.Accept()
+    client.Write("hello".Bytes)
+    client.ShutdownWrite()
+    mut seen = Bytes()
+    server.Fill(mut seen)
+    server.Seek(0) else {
+        IoError e => {
+            print(e.Kind)
+            print(e.Code)
+        }
+    }
+
+    mut read = Bytes()
+    server.Read(mut read, 100)
+    print(Text(read))
+}
+
+Run() else {
+    IoError e => print(e)
+}
