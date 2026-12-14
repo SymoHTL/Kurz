@@ -3459,6 +3459,19 @@ test "a name nothing declared is unknown-name" {
 // definition of each function stage 1 calls.
 string TestRuntime(string names) => "; build: test\n; clang: clang\n; options: -O0 -lm\n; names: {names}\ndefine internal void @\"rt.common.Print.7\"(i32 %p0) \{\ndefine internal void @\"release.string\"(%kz.str %a0) \{\ndefine internal %kz.str @\"rt.common.TextOfLong.9\"(i64 %p0) \{\ndefine internal void @\"rt.common.Raise.3\"() \{\ndefine internal i1 @\"rt.common.Same.4\"() \{\ndefine internal ptr @\"rt.common.AllocateString.205\"(i64 %p0) \{\ndefine internal i64 @\"rt.common.DigitCount.3651\"(i64 %p0) \{\ndefine internal void @\"rt.common.WriteDigits.1276\"(ptr %p0, i64 %p1, i32 %p2) \{\ndefine internal void @\"std.StringTakeOver.1797\"(ptr %p0, i64 %p1) \{\n"
 
+// The lines of `TestRuntime("List")`, its head and each `define` line that defines no function whose name starts with the name
+// given.
+string Lacking(string name) {
+    mut text = ""
+    for line in TestRuntime("List").Split("\n") {
+        if line != "" && !line.Contains("@\"{name}") {
+            text = "{text}{line}\n"
+        }
+    }
+
+    return text
+}
+
 // What `stage1 check` says of a program on a runtime whose names every file sees are those given.
 string VerdictSeeing(string names, string text) {
     mut verdict = ""
@@ -3672,8 +3685,18 @@ test "the names of the runtime are read from its IR" {
         Fail f => check(f.Text == "")
     }
 
-    match ReadRuntime("; build: test\n; clang: clang\n; options: -O0\n; names: List\ndefine internal void @\"rt.common.Print.7\"() \{\n".Bytes) {
-        Runtime => check(false)
-        Fail f => check(f.Line == 1)
+    // a runtime that defines no one of the nine functions stage 1 calls is refused, each taken out in turn; and the control,
+    // the same lines with none taken out, are read
+    match ReadRuntime(Lacking("rt.none.").Bytes) {
+        Runtime => check(true)
+        Fail => check(false)
+    }
+
+    for name in ["rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "release.string",
+                 "rt.common.AllocateString.", "rt.common.DigitCount.", "rt.common.WriteDigits.", "std.StringTakeOver."] {
+        match ReadRuntime(Lacking(name).Bytes) {
+            Runtime => check(name == "")
+            Fail f => check(f.Line == 1)
+        }
     }
 }
