@@ -468,7 +468,7 @@ types, a string's escapes `\n`, `\t`, `\"` and `\\`, and comments. It reads `dat
 those types, of other `data` types and of enums, and a type without fields, whose one value is its bare name (D1, D2, D8): their
 values, made by the type's name and an argument for each field, their fields, read with a dot (D14) and assigned through a `mut`
 variable that holds the value, through fields of fields too (D4), and `==` and `!=` on two values of one type, field by field
-(D3); and enums written on one line, their values numbered all or none by literals of an `int` (D12, D20), read as `Plan.Free`,
+(D3); and enums written on one line, their values numbered all or none by literals of an `int` (D12, D20), read as `Level.Low`,
 compared with `==` and `!=`, and, where numbered, ordered by their numbers and read as an `int` by `Number` (D18). It prints a
 `data` value as `Name { Field = text, ... }`, written in one block as the C# emitter writes it, and a value of an enum by its
 name (A3, A4); a string a field holds is a literal's, the only string it makes, which no count frees. In that subset it finds
@@ -476,7 +476,9 @@ name (A3, A4); a string a field holds is a literal's, the only string it makes, 
 `break-outside-loop`, `enum-number`, `argument-mismatch` and `constant-overflow`, as the rules it reads raise them, `redeclared`
 for a function or a type named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9,
 W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default, a list in a field and
-a `data` type that holds itself among them, and `unused-variable`, `constant-overflow` but for an enum's number,
+a `data` type that holds itself among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
+is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member,
+and `unused-variable`, `constant-overflow` but for an enum's number,
 `constant-divide-by-zero`, `missing-return` and `narrowing-conversion`, it says `not supported`, at the line where it stops, and never an error id the C# compiler
 does not give there (Q10); it folds an expression of literals within limits narrower than a `long`'s and says `not supported`
 past them.

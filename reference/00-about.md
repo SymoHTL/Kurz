@@ -190,8 +190,8 @@ print(u)
 print("got {u}")
 ```
 
-The case below shows fields of other types: a negative number, another `data` value, a value of an
-enum, a `bool` and a string, the text of each field the text of its value (A2, A4).
+A case with fields of other types, a negative number, another `data` value, a value of an enum, a
+`bool` and a string, shows the text of each field as the text of its value (A2, A4).
 
 Case: [data/print-fields.kz](../corpus/data/print-fields.kz)
 ```kurz
