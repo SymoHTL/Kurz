@@ -217,7 +217,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             }
 
             Assert.DoesNotContain(Toolchain.Lines(File.ReadAllText(joined)).Take(5), l => l.StartsWith("; object: ", StringComparison.Ordinal));
-            Assert.Equal($"; object: {stage1.TestObject}", Toolchain.Lines(File.ReadAllText(stage1.TestIr))[4]);
+            Assert.Equal($"; object: {stage1.TestObject}", File.ReadAllLines(stage1.TestIr)[4]); // a line without its CR: the IR ends its lines in CRLF on Windows
             var compilation = Builder.Compile(SourceText.FromString("program.kz", source), [], stage1.Toolchain.Runtime, testBuild: true);
             Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
             var executable = stage1.Toolchain.Build(compilation.Program, "kurz-joined-linked");
