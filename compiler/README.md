@@ -473,8 +473,9 @@ compared with `==` and `!=`, and, where numbered, ordered by their numbers and r
 `data` value as `Name { Field = text, ... }`, written in one block as the C# emitter writes it, and a value of an enum by its
 name (A3, A4); a string a field holds is a literal's, the only string it makes, which no count frees. It reads unions, written
 `A | B` and named, `union Pet(Cat, Dog)`, of those types and of other unions, a `void` case in a function's result alone (D9,
-D22, D23, O10): a value of a case where its union stands, `==` and `!=` on two values of one union and on two unions one of which
-holds every case of the other (D3), and the print of a union, the text of its case; `match` as a statement and as a value (C4,
+D22, D23, O10): a value of a case where its union stands, `==` and `!=` on two values of one union (D3) and, as the C# checker
+reads them, on two unions one of which holds every case of the other *(assumed: that reading of D3, which issue 817 asks)*, and
+the print of a union, the text of its case; `match` as a statement and as a value (C4,
 C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with arms of a type, with a name or none, of a literal,
 of an enum's value, `else` and `else` with a name, each arm a statement or a block, and an expression where the `match` gives a
 value; and a call whose result lists cases beside its success, whose success it takes where no type that holds those cases
@@ -505,7 +506,8 @@ tables, so that a stack overflow names the line the C# compiler's program names.
 types, `%"stage1.d.Name"`, in its variable's own place, and a value of an enum the `i32` of its number, or of its place among the
 values of an enum that numbers none. A union is a named structure, `%"stage1.u.int|string"`, of a tag of one byte, the number
 of its case's type, and room for its largest case in words of its cases' largest alignment, as the C# emitter lays out a union
-whose cases' numbers stay under 256 (`Layout.cs`); stage 1 numbers the types in the order it meets them.
+whose cases' numbers stay under 256 (`Layout.cs`); stage 1 numbers the types in the order it meets them *(assumed: the width of
+the tag, the name of the structure and the order of the numbers)*.
 
 It finds its variables and its functions through `Map` (M9), as Rust's compiler finds its names through hash maps (design
 record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Map"), and its types and the names every file sees
