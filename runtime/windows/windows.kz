@@ -4040,11 +4040,11 @@ bool Candidate(byte* path, long size, byte* name, long units, bool dotted) {
 }
 
 // The unit at which a name joins the directory of `size` units at `path`, as Rust 1.82's `PathBuf::push` joins them: after a `\`
-// written there where the directory ends in no separator and is no drive alone, else at the directory's end; a directory that
-// starts with `\\?\` is joined by `JoinedVerbatim` (issue 815).
+// written there where the directory ends in no separator and is no drive alone, its 2 units a prefix (`Prefix`, issue 820), else at
+// the directory's end; a directory that starts with `\\?\` is joined by `JoinedVerbatim` (issue 815).
 long Joined(byte* path, long size) {
     long last = LowerUnit(path, size - 1)
-    bool drive = size == 2 && last == 58
+    bool drive = size == 2 && Prefix(path, size) == 2
     if last == 47 || last == 92 || drive {
         return size
     }

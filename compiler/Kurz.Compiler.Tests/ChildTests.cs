@@ -2132,8 +2132,9 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // stands where the directory has none; a path with a prefix, a drive with or without a root or two separators, as it stands,
         // and so every path where no `Dir` is set, a drive being an ASCII letter and its `:`, and two separators a prefix where the
         // server's name and the share's are not empty, or `\\.\` and a device's name, as Rust 1.82's `parse_prefix` reads them (issue
-        // 820), so that `1:x\tool` follows the directory, `\:x\tool`, `\\x`, `//x` and `\\\x` follow its prefix, and a directory of
-        // `1:\work`, `\\host` or `\\.` has none; and a path the join would take past the 32768 units of the buffer is 1, `NotFound`.
+        // 820), so that `1:x\tool` follows the directory, `\:x\tool`, `\\x`, `//x` and `\\\x` follow its prefix, a directory of `1:`
+        // is no drive alone, and a directory of `1:\work`, `\\host` or `\\.` has none; and a path the join would take past the 32768
+        // units of the buffer is 1, `NotFound`.
         // Under a directory that starts with `\\?\`, where Windows reads each unit as it stands, a path with no prefix is joined as Rust
         // 1.82's `PathBuf::push` joins it in its branch for a verbatim prefix (`_push`, issue 815): the directory's components split at a
         // `\` alone, its `.` and `..` kept and an empty one dropped, the path's split at a `/` or a `\`, a root back to the prefix, a `.`
@@ -2173,6 +2174,8 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Find("\\\\x", "{{Drive}}\\work")
             Find("//x", "{{Drive}}\\work")
             Find("\\\\\\x", "{{Drive}}\\work")
+            Find("x\\tool", "1:")
+            Find("x\\tool", "z:")
             Find("\\tool", "\\\\host")
             Find("//host/share/x", "{{Drive}}\\work")
             Find("\\tool", "\\\\.\\")
@@ -2226,6 +2229,8 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 $@"look {Drive}\\x.exe", $@"\\x: found {Drive}\\x",
                 $"look {Drive}//x.exe", $"//x: found {Drive}//x",
                 $@"look {Drive}\\\x.exe", $@"\\\x: found {Drive}\\\x",
+                @"look 1:\x\tool.exe", @"x\tool: found 1:\x\tool",
+                @"look z:x\tool.exe", @"x\tool: found z:x\tool",
                 @"look \tool.exe", @"\tool: found \tool",
                 "look //host/share/x.exe", "//host/share/x: found //host/share/x",
                 @"look \\.\\tool.exe", @"\tool: found \\.\\tool",
