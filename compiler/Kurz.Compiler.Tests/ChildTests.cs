@@ -2062,7 +2062,7 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         const string verbatimPath = $"Path=\\\\?\\{Drive}\\c1/;\\\\?\\{Drive}\\c2\\\\\0\0";
         var text = ProcessTests.WindowsFunctions("long Resolved(", "bool SearchedIn(", "bool Candidate(", "long Joined(", "long Prefix(", "long WideAt(",
             "long LowerUnit(", "long Ascii(", "long UnitsOf(", "bool Utf8(", "long VerbatimPrefix(", "long BackslashFrom(", "bool Verbatim(",
-            "long JoinedVerbatim(", "long Dots(") + WindowsCalls + $$"""
+            "long JoinedVerbatim(", "long Dots(", "long SeparatorFrom(") + WindowsCalls + $$"""
             void Find(string name, bool changed, List<ushort> environment) {
                 units = Filled(256, 0)
                 path = Filled(32768, 0)
@@ -2130,7 +2130,10 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // is no drive alone; a path from the root with no prefix after the prefix of the directory, a drive, `\\server\share` or
         // `\\?\UNC\server\share`, as Rust 1.82's `parse_prefix` reads it, or as it
         // stands where the directory has none; a path with a prefix, a drive with or without a root or two separators, as it stands,
-        // and so every path where no `Dir` is set; and a path the join would take past the 32768 units of the buffer is 1, `NotFound`.
+        // and so every path where no `Dir` is set, a drive being an ASCII letter and its `:`, and two separators a prefix where the
+        // server's name and the share's are not empty, or `\\.\` and a device's name, as Rust 1.82's `parse_prefix` reads them (issue
+        // 820), so that `1:x\tool` follows the directory, `\:x\tool`, `\\x`, `//x` and `\\\x` follow its prefix, and a directory of
+        // `1:\work`, `\\host` or `\\.` has none; and a path the join would take past the 32768 units of the buffer is 1, `NotFound`.
         // Under a directory that starts with `\\?\`, where Windows reads each unit as it stands, a path with no prefix is joined as Rust
         // 1.82's `PathBuf::push` joins it in its branch for a verbatim prefix (`_push`, issue 815): the directory's components split at a
         // `\` alone, its `.` and `..` kept and an empty one dropped, the path's split at a `/` or a `\`, a root back to the prefix, a `.`
@@ -2163,6 +2166,18 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Find("x/y", "\\\\?\\{{Drive}}\\a\\\\b\\")
             Find("..\\x", "\\\\?\\{{Drive}}\\a\\.\\..")
             Find("x/y", "\\\\.\\pipe\\work")
+            Find("1:x\\tool", "work")
+            Find("é:x\\tool", "work")
+            Find("\\:x\\tool", "{{Drive}}\\work")
+            Find("\\tool", "1:\\work")
+            Find("\\\\x", "{{Drive}}\\work")
+            Find("//x", "{{Drive}}\\work")
+            Find("\\\\\\x", "{{Drive}}\\work")
+            Find("\\tool", "\\\\host")
+            Find("//host/share/x", "{{Drive}}\\work")
+            Find("\\tool", "\\\\.\\")
+            Find("\\tool", "\\\\.")
+            Find("\\\\x", "\\\\?\\{{Drive}}\\work")
             mut deep = "d"
             while deep.Bytes.Count < 32768 {
                 deep = "{deep}{deep}"
@@ -2204,6 +2219,18 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 $@"look \\?\{Drive}\a\b\x\y.exe", $@"x/y: found \\?\{Drive}\a\b\x\y",
                 $@"look \\?\{Drive}\a\.\..\x.exe", $@"..\x: found \\?\{Drive}\a\.\..\x",
                 @"look \\.\pipe\work\x/y.exe", @"x/y: found \\.\pipe\work\x/y",
+                @"look work\1:x\tool.exe", @"1:x\tool: found work\1:x\tool",
+                @"look work\é:x\tool.exe", @"é:x\tool: found work\é:x\tool",
+                $@"look {Drive}\:x\tool.exe", $@"\:x\tool: found {Drive}\:x\tool",
+                @"look \tool.exe", @"\tool: found \tool",
+                $@"look {Drive}\\x.exe", $@"\\x: found {Drive}\\x",
+                $"look {Drive}//x.exe", $"//x: found {Drive}//x",
+                $@"look {Drive}\\\x.exe", $@"\\\x: found {Drive}\\\x",
+                @"look \tool.exe", @"\tool: found \tool",
+                "look //host/share/x.exe", "//host/share/x: found //host/share/x",
+                @"look \\.\\tool.exe", @"\tool: found \\.\\tool",
+                @"look \tool.exe", @"\tool: found \tool",
+                $@"look \\?\{Drive}\x.exe", $@"\\x: found \\?\{Drive}\x",
                 @"dir\x: 1",
                 $@"look \\?\{Drive}\x.exe", $@"..\x: found \\?\{Drive}\x",
                 $@"look \\?\{Drive}\x.exe", $@"\x: found \\?\{Drive}\x",
@@ -2239,7 +2266,7 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         var text = ProcessTests.WindowsFunctions("long Resolved(", "bool SearchedIn(", "bool Candidate(", "long Joined(", "long Prefix(", "long WideAt(",
             "long LowerUnit(", "long Ascii(", "long UnitsOf(", "bool Utf8(", "long VerbatimPrefix(", "long BackslashFrom(", "bool Verbatim(",
-            "long JoinedVerbatim(", "long Dots(") + WindowsCalls + $$"""
+            "long JoinedVerbatim(", "long Dots(", "long SeparatorFrom(") + WindowsCalls + $$"""
             void Find(string name, string dir) {
                 units = Filled(256, 0)
                 directory = Filled(long(dir.Bytes.Count) + 1, 0)

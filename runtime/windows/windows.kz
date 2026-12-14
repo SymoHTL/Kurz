@@ -3827,8 +3827,9 @@ void EnvironmentBlock(byte* at, byte* scratch, byte* index, ushort* block, List<
 // Q4, "As Rust, hardened"): a name that ends in `/` or `\` is refused; a name that holds a separator is the path, joined after the
 // directory `Dir` names, `directoryUnits` units at `directory`, where that is not empty, as on Linux (S21; section 12, the owner,
 // 2026-12-13, issue 775, comment 7671177079, C1, "From Dir on both"), as Rust 1.82's `PathBuf::push` joins them *(assumed in
-// section 12)*: a path with a prefix, a drive and its `:` or two separators, stands as it is; a path from the root with no prefix,
-// `\x` or `/x`, takes the prefix of `Dir` (`Prefix`), or stands as it is where `Dir` has none; any other path follows `Dir` and
+// section 12)*: a path with a prefix as `Prefix` reads it, a drive, an ASCII letter and its `:`, or two separators and two names,
+// neither empty (issue 820), stands as it is; a path from the root with no prefix, `\x`, `/x` or `\\x`, takes the prefix of `Dir`
+// (`Prefix`), or stands as it is where `Dir` has none; any other path follows `Dir` and
 // the separator of `Joined`; and 1 where the two do not fit in `path`, as in `Candidate`. Under a `Dir` that starts with `\\?\`, a
 // path with no prefix is joined by the branch of `PathBuf::push` for a verbatim prefix, its `/`, `.` and `..` read there, and 1 where
 // the joined path does not fit (`JoinedVerbatim`, issue 815). The path is given `.exe` where
@@ -3858,9 +3859,8 @@ long Resolved(byte* name, long units, byte* path, byte* list, byte* environment,
     raw {
         if separated {
             long first = LowerUnit(name, 0)
-            long second = LowerUnit(name, 1)
             bool rooted = first == 47 || first == 92
-            bool prefixed = second == 58 || (rooted && (second == 47 || second == 92))
+            bool prefixed = Prefix(name, units) > 0
             mut long at = 0
             bool verbatim = directoryUnits > 0 && !prefixed && Verbatim(directory, directoryUnits)
             if directoryUnits > 0 && !prefixed && !verbatim {
@@ -4172,8 +4172,11 @@ long Dots(byte* text, long start, long end) {
 }
 
 // The count of the units of the prefix of the path of `units` units at `path`, as Rust 1.82's `parse_prefix` reads one on Windows:
-// a drive and its `:`, two separators and the two names after them, as in `\\server\share`, or a prefix that starts with `\\?\`,
-// as in `\\?\UNC\server\share` and `\\?\C:` (`VerbatimPrefix`); 0 where it has none.
+// a drive, an ASCII letter and its `:`; two separators and the two names after them, the server's and the share's, neither empty,
+// each ended by a separator or the end, as in `\\server\share`, or `\\.\` and the one name after it, a device's, empty or not; or a
+// prefix that starts with `\\?\`, as in `\\?\UNC\server\share` and `\\?\C:` (`VerbatimPrefix`); 0 where it has none: after a unit
+// that is no ASCII letter, as in `1:x`, and after two separators where the server's name or the share's is empty, as in `\\x` and
+// `\\\x` (issue 820).
 long Prefix(byte* path, long units) {
     if units < 2 {
         return 0
@@ -4181,7 +4184,7 @@ long Prefix(byte* path, long units) {
 
     long first = LowerUnit(path, 0)
     long second = LowerUnit(path, 1)
-    if second == 58 {
+    if second == 58 && first >= 97 && first <= 122 {
         return 2
     }
 
@@ -4194,21 +4197,14 @@ long Prefix(byte* path, long units) {
         return VerbatimPrefix(path, units)
     }
 
-    mut long at = 2
-    mut long names = 0
-    while at < units {
-        long unit = LowerUnit(path, at)
-        if unit == 47 || unit == 92 {
-            names = names + 1
-            if names == 2 {
-                return at
-            }
-        }
-
-        at = at + 1
+    long server = SeparatorFrom(path, 2, units)
+    long share = SeparatorFrom(path, server + 1, units)
+    bool device = server == 3 && server < units && LowerUnit(path, 2) == 46
+    if !device && (server == 2 || share <= server + 1) {
+        return 0
     }
 
-    return units
+    return share
 }
 
 // Whether the path of `units` units at `path` starts with `\\?\`, a verbatim prefix as Rust 1.82's `parse_prefix` reads one, its
@@ -4261,6 +4257,21 @@ long BackslashFrom(byte* path, long from, long units) {
     mut long at = from
     while at < units {
         if LowerUnit(path, at) == 92 {
+            return at
+        }
+
+        at = at + 1
+    }
+
+    return units
+}
+
+// The index of the first `\` or `/` at or after `from` in the path of `units` units at `path`, or `units` where it has none.
+long SeparatorFrom(byte* path, long from, long units) {
+    mut long at = from
+    while at < units {
+        long unit = LowerUnit(path, at)
+        if unit == 47 || unit == 92 {
             return at
         }
 

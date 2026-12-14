@@ -5909,8 +5909,9 @@ of the search is read the same way *(assumed, §12: the order of two names that 
 `PATH` the search reads, the `.exe` a path with a separator is given where that file is there and the
 `InvalidInput` of a name that ends in a separator, each as Rust 1.82's `resolve_exe` does, and the path found
 from `Dir` as Rust 1.82's `PathBuf::push` joins them: a path
-with a prefix, a drive, `C:x\y` among them, or two separators, as it stands, one from the root with no prefix,
-`\x`, on the prefix of `Dir` as Rust 1.82's `parse_prefix` reads it, a drive, two separators and two names,
+with a prefix, a drive, an ASCII letter and its colon, `C:x\y` among them, or two separators and two names,
+neither empty (issue 820), as it stands, one from the root with no prefix, `\x` or `\\x`, on the prefix of
+`Dir` as Rust 1.82's `parse_prefix` reads it, a drive, two separators and two names,
 or `\\?\UNC\` and the two names after it, or as it stands where `Dir` has none, and any other after `Dir`,
 with a `\` between them where `Dir` ends in no separator and is no drive alone, a letter and its colon,
 but under a `Dir` that starts with `\\?\`, where Windows reads each unit as it stands, a path with no
