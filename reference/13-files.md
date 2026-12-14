@@ -1397,20 +1397,25 @@ int Run(bool fail) {
     return v
 }
 
-// the descriptors of the process but the pollers of its threads; one closed since the listing, the listing's own among them, is
-// not counted
+// whether the descriptor `name` counts: not a poller of a thread, and still open at the read of its fdinfo, which the listing's
+// own is not
+bool Counted(string name) {
+    info = File.ReadAll("/proc/self/fdinfo/{name}") else {
+        IoError => return false
+    }
+
+    text = string.FromUtf8(info) else {
+        InvalidUtf8 => ""
+    }
+
+    return !text.Contains("tfd:")
+}
+
+// the descriptors of the process but the pollers of its threads
 int | IoError Count() {
     mut count = 0
     for name in Directory.List("/proc/self/fd") {
-        info = File.ReadAll("/proc/self/fdinfo/{name}") else {
-            IoError => continue
-        }
-
-        text = string.FromUtf8(info) else {
-            InvalidUtf8 => ""
-        }
-
-        if !text.Contains("tfd:") {
+        if Counted(name) {
             count = count + 1
         }
     }
