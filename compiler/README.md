@@ -364,7 +364,7 @@ failure exits with 1. `CommandTests` holds each of these.
 on Windows, with the clang and the options a build of the command compiles its IR with, which stage 1 links its own module to
 instead of joining its IR to the runtime's text for every program, as Rust links a `std` it compiled once (design record, section
 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Compile once, link"; the spelling of the flag and of the line that names
-the object *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:` and the
+the object, and no global made linkable *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:` and the
 object's full path; each function the module's `kz.main` calls, the eight this section names among them, defined without
 `internal` under its name, so that another module links to it; and `kz.main` declared where its definition stood, which that
 other module defines. Every other function and global of the runtime keeps its linkage, so that a release build's optimiser
