@@ -4,10 +4,10 @@
 // comparisons and logic; `if`, `while` and `for` over a range; functions and their calls; `data` types, their values, fields,
 // equality and fields assigned through a `mut` variable, and enums, their values, equality, numbers and order. In that subset it
 // finds the errors `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
-// `break-outside-loop` and `enum-number` at the line the C# compiler names, and it says `not supported`, in the C# compiler's
-// form, to every other construct and to every other error. `stage1 build`
-// joins the IR it writes to the IR of the runtime that `kurz runtime-ir` writes and builds the whole with the clang and the
-// options that IR names; `stage1 check` reads files and builds nothing.
+// `break-outside-loop`, `enum-number`, `argument-mismatch` and, for an enum's number, `constant-overflow` at the line the C#
+// compiler names, and it says `not supported`, in the C# compiler's form, to every other construct and to every other error.
+// `stage1 build` joins the IR it writes to the IR of the runtime that `kurz runtime-ir` writes and builds the whole with the
+// clang and the options that IR names; `stage1 check` reads files and builds nothing.
 
 return Main(args)
 
@@ -1636,10 +1636,11 @@ class Var(string Id, Type Type, bool Mut, int Kind, int Line, int Depth, string 
 data Value(Type Type, string Ir, bool Fixed)
 
 // The names of the checker are found through maps, as Rust's compiler finds them through hash maps (the owner, 2026-12-13, issue
-// 763, comment 7682210617): the functions, the `data` types and the enums of the file by their names, each to its place in its
-// list; the variables in sight by their names, each to its place in `Vars`, which holds the depth of its scope, since a name in
-// sight is declared once (V9); the names every file sees and the functions the runtime's IR declares; and the names of the
-// outermost level of the top-level code.
+// 763, comment 7682210617, "Map", for the variables and the functions; the other maps *(assumed: the answer read for every
+// table of names stage 1 keeps)*): the functions, the `data` types and the enums of the file by their names, each to its place
+// in its list; the variables in sight by their names, each to its place in `Vars`, which holds the depth of its scope, since a
+// name in sight is declared once (V9); the names every file sees and the functions the runtime's IR declares; and the names of
+// the outermost level of the top-level code.
 class Emit(
     string File,
     bool Release,
@@ -1749,8 +1750,9 @@ Bytes | Fail Generate(string file, bool release, Runtime rt, Program program) {
 
 // The declarations of the file, put into their maps and checked, in this order: the `data` types, the enums, the functions,
 // then the types their fields, parameters and results name, each found among the file's (Resolve). A type or a function named as a
-// name every file sees is `redeclared` (V9, W1); a second type or function of one name, and a type named as a function, are not
-// read.
+// name every file sees is `redeclared` (V9, W1), and so is one named as a type of the file declared on a line before it (V9,
+// `NewType`); a second function of one name, and a type or a function named as a type of the file declared further down the
+// file, are not read.
 void | Fail Declarations(Emit e) {
     for i in 0..<e.Records.Count {
         r = e.Records[i]
@@ -1830,7 +1832,10 @@ void | Fail Declarations(Emit e) {
 }
 
 // V9, W1: a type of the file named as a name every file sees, or as a type of the file declared on a line before it, is
-// `redeclared`; one named as a type declared on a later line is not read.
+// `redeclared`; one named as a type declared on a later line is not read. The `data` types are checked before the enums
+// (`Declarations`), so where an enum stands on a line before a `data` type of its name, the enum is the one not read, at its
+// own line, where the C# checker gives `redeclared` at the line of the `data` type (one of the three errors the record leaves
+// to the C# compiler).
 void | Fail NewType(Emit e, string id, int line) {
     if e.Sees.ContainsKey(id) {
         return Fail(line, "redeclared", "`{id}` is a name every file sees (V9, W1)")
@@ -1972,8 +1977,10 @@ string Ir(Type type) {
 }
 
 // The IR text grows in place, as Rust's `String::push_str` grows its buffer (X16), by the measurement of the ways of building it
-// (the owner, 2026-12-13, issue 763, comment 7682210617): a field of `Emit` that holds a text gives its block to a local and holds
-// the empty string while the local grows, so that no other value holds the block then, and the local's text goes back into it.
+// (the owner, 2026-12-13, issue 763, comment 7682210617, "idk the most performant and bug free one"; *(assumed: the reading,
+// the fastest way whose tests and fenced runs pass and, where two are within noise, the string grown in place, which the
+// measurement of 2026-12-14 found)*): a field of `Emit` that holds a text gives its block to a local and holds the empty string
+// while the local grows, so that no other value holds the block then, and the local's text goes back into it.
 
 // A line of a function's body; an instruction of a test build carries the place of the statement it belongs to (`!dbg`), as the C#
 // compiler's do, so that the line tables name the line of a frame.
@@ -2541,7 +2548,10 @@ void | Fail EmitAssign(Emit e, Assign a) {
 // its path through the fields of fields; through an immutable variable, a parameter or a loop's variable `assign-immutable` (D4).
 // Through a `mut` variable, a member that is no field is `unknown-name` (V10), and the `Number` of a value of an enum that numbers
 // none `enum-number` (D20); through another variable the C# compiler names both errors, which this compiler does not name. A path
-// through a value of another type is not read.
+// through a value of another type is not read. No count is taken of the value stored, and none let go of the value it
+// overwrites: a string of the subset is a literal, a constant of the module whose count holds no block's bit (T15), the only
+// string a value can hold, and a `data` value is a structure in its variable's own place, no block (D10), so no statement frees
+// what a field holds (`knowledge/a-borrow-outlives-its-source.md`).
 void | Fail EmitSetField(Emit e, SetField s) {
     at = Find(e, s.Root)
     if at < 0 {
@@ -2947,7 +2957,9 @@ Value | Fail Load(Emit e, Name n) {
 // enum whose declaration numbers its values, `Number`, an `int`, which an enum that numbers none does not have (`enum-number`,
 // D20). Another member of a `data` value, of a value of an enum or of the name of a type of the file is `unknown-name` (D1, D12,
 // V10), but `From` of an enum's name, a function, which stands here with no call (`syntax`, D18, F11); a member of a value of
-// another type is not read.
+// another type is not read. No count is taken of the field read: a string of the subset is a literal, a constant of the module
+// whose count holds no block's bit (T15), the only string a value can hold, and a `data` value is a structure in its variable's
+// own place, no block (D10), so no statement frees what a field holds (`knowledge/a-borrow-outlives-its-source.md`).
 Value | Fail EmitMember(Emit e, Member m) {
     mut type = ""
     match m.Target {
@@ -3058,7 +3070,10 @@ Value | Fail EmitCall(Emit e, Call c) {
 
 // D2: a `data` value, made by its type's name and an argument for each field in order, each given as its field's type takes it
 // (Coerce); a call with other than an argument for each field is `argument-mismatch` (D11), a call of a type without fields,
-// whose value is its bare name, `syntax` (D8).
+// whose value is its bare name, `syntax` (D8). No count is taken of an argument put into the value: a string of the subset is a
+// literal, a constant of the module whose count holds no block's bit (T15), the only string a value can hold, and a `data`
+// value is a structure in its variable's own place, no block (D10), so no statement frees what a field holds
+// (`knowledge/a-borrow-outlives-its-source.md`).
 Value | Fail EmitRecord(Emit e, Call c) {
     r = TheRecord(e, c.Callee)
     if r.Fields.Count == 0 {
