@@ -1463,7 +1463,9 @@ Case: [system/parallel-file-crash.kz](../corpus/system/parallel-file-crash.kz)
 // Two files, each opened by a statement of a `parallel` block, whose heap the heap of the code around the block takes over at
 // the block's end with the files it holds (Z2), close where the crash of that code, the code of an `attempt`, frees its heap, as
 // their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` right after the run
-// is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use.
+// is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use. Each
+// worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each count leaves
+// out the pollers, whose fdinfo lists what each waits on in `tfd:` lines.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -1496,11 +1498,37 @@ int Run(bool fail) {
     return v
 }
 
+// whether the descriptor `name` counts: not a poller of a thread, and still open at the read of its fdinfo, which the listing's
+// own is not
+bool Counted(string name) {
+    info = File.ReadAll("/proc/self/fdinfo/{name}") else {
+        IoError => return false
+    }
+
+    text = string.FromUtf8(info) else {
+        InvalidUtf8 => ""
+    }
+
+    return !text.Contains("tfd:")
+}
+
+// the descriptors of the process but the pollers of its threads
+int | IoError Count() {
+    mut count = 0
+    for name in Directory.List("/proc/self/fd") {
+        if Counted(name) {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
 void | IoError Main() {
     warm = Run(false) + Run(true)
-    before = Directory.List("/proc/self/fd").Count
+    before = Count()
     v = Run(true)
-    after = Directory.List("/proc/self/fd").Count
+    after = Count()
     print("{warm} {v}, {after - before} descriptor more")
     File.Delete("parallel-file-crash-a.txt")
     File.Delete("parallel-file-crash-b.txt")
