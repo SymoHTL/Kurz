@@ -471,13 +471,17 @@ variable that holds the value, through fields of fields too (D4), and `==` and `
 (D3); and enums written on one line, their values numbered all or none by literals of an `int` (D12, D20), read as `Level.Low`,
 compared with `==` and `!=`, and, where numbered, ordered by their numbers and read as an `int` by `Number` (D18). It prints a
 `data` value as `Name { Field = text, ... }`, written in one block as the C# emitter writes it, and a value of an enum by its
-name (A3, A4); a string a field holds is a literal's, the only string it makes, which no count frees. In that subset it finds
+name (A3, A4); a string a field or a variable holds is a literal's, a constant of the module that no count frees, since the
+subset makes no other string a value holds; the text it makes of a number or of a `data` value to print it is a block of its
+own, counted (R1) and let go of once printed. In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
 `break-outside-loop`, `enum-number`, `argument-mismatch` and `constant-overflow`, as the rules it reads raise them, `redeclared`
 for a function or a type named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9,
 W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default, a list in a field and
 a `data` type that holds itself among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member,
+a member of a value that is no `data` value and no value of an enum, read or assigned, which the C# compiler reads or refuses
+with `unknown-name` (V10),
 and `unused-variable`, `constant-overflow` but for an enum's number,
 `constant-divide-by-zero`, `missing-return` and `narrowing-conversion`, it says `not supported`, at the line where it stops, and never an error id the C# compiler
 does not give there (Q10); it folds an expression of literals within limits narrower than a `long`'s and says `not supported`
