@@ -2,6 +2,7 @@
 // | true ended
 // | exit status 1: false
 // | 0
+// system: linux
 // rules: S18
 
 void | IoError | ExitError Run() {

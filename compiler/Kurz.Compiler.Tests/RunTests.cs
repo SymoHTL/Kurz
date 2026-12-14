@@ -366,14 +366,15 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// </summary>
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
-    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the cases of Linux's C library (<see cref="LinuxCCases"/>) and running a program. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1095 : 1153;
+    /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the cases of Linux's C library (<see cref="LinuxCCases"/>); of the cases whose <c>system:</c> line names Linux, those of running a program start programs of Linux, such as <c>sh</c>, <c>printf</c> and <c>mkfifo</c>. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1105 : 1153;
 
     /// <summary>The cases that call a function of Linux's C library through <c>extern "C"</c> (R16), which no library of Windows holds: built and run on Linux alone, the link of a build for Windows refusing the name. Each entry names the functions the link refuses.</summary>
     internal static readonly string[] LinuxCCases =
     [
         "parallel/deadline-fork.kz", // fork, waitpid
         "system/park-file-fork-done.kz", // mkfifo, fcntl, poll, usleep, __errno_location, fork, waitpid
+        "system/park-file-fork-wait.kz", // fcntl, fork, waitpid
         "http/client-get.kz", "http/client-limits.kz", "http/client-malformed.kz", "http/client-redirects.kz", "http/client-response.kz", // fork, kill, waitpid
         "http/client-pool.kz", "http/client-timeout.kz", "http/client-timeout-body.kz", // fork, kill, waitpid, usleep
         "parallel/deadline-fork-no-thread.kz", // fork, waitpid, sigaction
@@ -392,20 +393,6 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// <summary>Whether the case is one of <see cref="LinuxCCases"/> on Windows, which the runner neither builds nor runs there.</summary>
     private static bool NotBuiltHere(string relativePath) => OperatingSystem.IsWindows() && LinuxCCases.Contains(relativePath);
 
-    /// <summary>
-    /// The cases of running a program that expect a run, which a build for Windows says <c>not supported</c> to (S11, S17 to S21).
-    /// </summary>
-    private static readonly string[] CommandCases =
-    [
-        "system/command-exit-code.kz", "system/command-input.kz", "system/command-input-stdin.kz", "system/command-not-found.kz", "system/command-nul.kz", "system/command-nul-replaced.kz",
-        "system/command-output.kz", "system/command-reuse.kz", "system/command-signal.kz", "system/command-status.kz", "system/command-timeout.kz",
-        "system/command-words.kz", "system/spawn-input.kz", "system/spawn-kill.kz", "system/spawn-pipes.kz", "system/status-input.kz", "system/status-piped.kz",
-        "system/park-command-fifo.kz", "system/park-command-crash.kz", "system/park-file-fork-wait.kz", "system/park-command-status.kz", "system/park-spawn-wait.kz",
-        "system/command-within.kz",
-        "system/command-env-dir.kz", "system/park-file-fifo.kz", "system/park-file-crash.kz", "system/park-file-close.kz", "system/park-command-pipes.kz", "system/park-file-fifo-within.kz",
-        "system/park-file-fell.kz",
-    ];
-
     /// <summary>Cases the checker reads in full and the emitter does not lay out, each with what the emitter says.</summary>
     private static readonly Dictionary<string, string> NotEmitted = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -413,7 +400,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         ["values/text-more.kz"] = "`s.Chars` as a list (T15)",
         ["strings/text-builder-chars.kz"] = "`tb.Chars` as a list (T15, X15)",
         ["outcomes/throw-in-text-of-instantiation.kz"] = "a generic data type in a relation of inheritance, `Sub<Loud>` (D6, T19)",
-    }.Concat(OperatingSystem.IsWindows() ? CommandCases.Select(c => KeyValuePair.Create(c, Emitter.CommandNotOnWindows)) : []).ToDictionary(StringComparer.Ordinal);
+    };
 
     /// <summary>
     /// Whether the case whose header is <paramref name="header"/> is built and not run on this machine: its <c>system:</c> line names a

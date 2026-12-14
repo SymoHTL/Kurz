@@ -1,6 +1,7 @@
 // expect: output
 // | timed out: sleep
 // | TimedOut
+// system: linux
 // rules: S20
 
 void | IoError | ExitError Run() {

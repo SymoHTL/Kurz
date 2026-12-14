@@ -89,8 +89,8 @@ public sealed partial class Emitter
     // the function being emitted, and the file it is in
     private Unit unit;
 
-    // S11, W1: the line of the program's statement whose call led to the function being emitted, 0 where none did, so that a function of
-    // the standard library that reaches a program run is `not supported` in a build for Windows at the program's call
+    // the line of the program's statement whose call led to the function being emitted, 0 where none did, which a guarded side in
+    // its code carries (T40, R18)
     private int origin;
     private IrFunction fn = null!;
 
@@ -289,8 +289,8 @@ public sealed partial class Emitter
             }
             else if (defaultsPending.Count > 0)
             {
-                // S11, W1: each queued function is emitted with the program's statement that first needed it, which a refusal for
-                // Windows of what it reaches in the standard library names, never with the statement of the function emitted before it
+                // T40, R18, W1: each queued function is emitted with the program's statement that first needed it, which a guarded side of
+                // what it reaches in the standard library carries, never with the statement of the function emitted before it
                 var (symbol, name, from) = defaultsPending.Dequeue();
                 origin = from;
                 EmitClassDefaults(symbol, name);
@@ -630,12 +630,6 @@ public sealed partial class Emitter
         try
         {
             EmitFunctionCore(f, d, instanceMap, name);
-        }
-        catch (UnsupportedException e) when (unit.Runtime && origin > 0 && e.Construct is CommandNotOnWindows)
-        {
-            // S11, W1: a function of the standard library that reaches a call the runtime of Windows does not give, a program run,
-            // is `not supported` in a build for Windows at the program's statement that called it
-            throw Unsupported(origin, e.Construct);
         }
         catch (UnsupportedException e) when (unit.Runtime)
         {

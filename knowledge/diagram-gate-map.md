@@ -173,8 +173,8 @@ flowchart TD
         at, or handed on by a function between the emitted call and that read as another value than its own parameter,
         and on a function of sys that neither file gives whose error names not both files and the function, and on one
         that both give that is taken rather than refused or whose error names not each declaration by its file and line; and
-        HttpResponseTests, red on a build for Windows that says not supported at a line other than the statement that
-        made or first needed a queued lambda, class's defaults or constructor; and ListTests, red on a mut field of the
+        HttpResponseTests, red on a guarded side of std/ that a queued lambda, class's defaults or constructor reaches,
+        named or placed in the line tables at a line other than the statement that made or first needed it; and ListTests, red on a mut field of the
         instance passed as mut in its method that the
         callee's write does not reach, on a list's or a string's block read or written after it was
         freed, under an allocator that makes every freed block inaccessible (a borrow that outlived its source, the

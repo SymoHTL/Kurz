@@ -2,6 +2,7 @@
 // | invalid input: true
 // | 0
 // | started
+// system: linux
 // rules: S21
 
 void | IoError | ExitError Replaced() {

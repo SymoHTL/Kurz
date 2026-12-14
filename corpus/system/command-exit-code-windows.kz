@@ -1,0 +1,24 @@
+// expect: output
+// | exit status 3: cmd
+// | 3
+// | null
+// | false
+// | 0 0
+// system: windows
+// rules: S18
+
+// the status of a child on Windows is the code its process gave, with no signal, which Windows has none of (section 12, the owner,
+// 2026-12-12, issue 775, comment 7649853468, Q1, "Windows' own status")
+void Show(ExitError e) {
+    print(e)
+    print(e.Output.Status.Code)
+    print(e.Output.Status.Signal)
+    print(e.Output.Status.Success)
+    print("{e.Output.Stdout.Count} {e.Output.Stderr.Count}")
+}
+
+match Command.New("cmd").Args(["/c", "exit", "3"]).Output() {
+    ProcessOutput o => print(o.Status)
+    IoError e => print(e)
+    ExitError e => Show(e)
+}

@@ -4597,12 +4597,9 @@ This build of the runtime of Windows gives the calls on a file and a directory (
 7649781445), `Environment.Exit` (S23; §12, the owner, 2026-11-11, "Build
 it for Windows"), the command line, the environment and both clocks, `args`, `Environment.Args()`,
 `Environment.Variable`, `timestamp.Now`, `instant.Now` and `t.Elapsed` (S13 to S15, S25; §12, the
-owner, 2026-12-12, comment 7649781445), and `Environment.Sleep` (S28). In a build for Windows a
-`Command`'s calls are `not supported`, and the runtime of Windows gives
-none of these calls (S17 to S21; §12, assumed): a
-limit of this build of the runtime of Windows. A build for Windows writes a log call's line as a build
+owner, 2026-12-12, comment 7649781445), and `Environment.Sleep` (S28). A build for Windows writes a log call's line as a build
 for Linux does (P6; §12, the owner, 2026-12-12, comment 7649781445). A build for any other target whose runtime lacks them says `not supported` at the
-call as well, as the record says of a call of the program that reaches a function a target's runtime
+call, as the record says of a call of the program that reaches a function a target's runtime
 lacks (§2, §12, the owner, 2026-10-30). The calls on a file and a directory, `File.Modified` and a loop over
 a file's lines among them (S1 to S8, S15, S16, S24, S27, S29), build for Windows, and the runtime of Windows
 gives them (§12, the owner, 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language,
@@ -4616,6 +4613,11 @@ and of a read of a file opened to write, the 11 of a socket's bound and the numb
 Linux alone, its `// system:` line naming Linux (chapter 0), the bound's with a twin that runs on Windows alone with Windows's 10060; a case that calls a function of Linux's C
 library through `extern "C"`, `fork` among them, is neither built nor run for Windows, whose link
 refuses the name (R16); and a case of the closed handle runs on Windows alone with Windows's 6 (S5).
+A `Command`'s calls build for Windows, and the runtime of Windows starts, waits for and kills a child as
+Rust 1.82 does there (S17 to S21; §12, the owner, 2026-12-12, issue 775, comment 7649853468, Q1, Q2, Q4
+and Q5); a case that starts a program of Linux, `sh`, `printf` or `mkfifo`, runs on Linux alone, its
+`// system:` line naming Linux, and a case that starts a program of Windows, `cmd` or `ping`, runs on
+Windows alone.
 Standard input, `Stdin`, builds for Windows too, and the runtime of Windows reads it, its cases
 running there as on Linux (S22; §12, the owner, 2026-12-12, issue 775, comment 7649781445).
 
@@ -5431,7 +5433,48 @@ the words of what ended the child, a colon and the program: `exit status 3: sh`,
 `ExitError`, its fields and its text, `ProcessOutput` keeping the status, `Success` where `Code` is 0 and
 `Signal` is `null`)*
 
+On Windows `Signal` is always `null`, and `Code` is the code the child's process gave, its 32 bits read
+as an `int`: a child a kill ended reads `exit status 1: prog`, and one an exception ended the
+exception's code, `exit status -1073741819: prog` (§12, the owner, 2026-12-12, issue 775, comment
+7649853468, Q1, "Windows' own status", against Linux's code 137 and signal 9 for a kill).
+
 Case: [system/command-output.kz](../corpus/system/command-output.kz)
+
+Case: [system/command-output-windows.kz](../corpus/system/command-output-windows.kz)
+```kurz
+void | IoError | ExitError | InvalidUtf8 Show() {
+    out = Command.New("cmd").Args(["/c", "echo", "a-b"]).Output()
+    text = string.FromUtf8(out.Stdout)
+    print(text.Trim())
+    print(out.Status.Code)
+    print(out.Stderr.Count)
+}
+
+Show() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+    InvalidUtf8 e => print(e)
+}
+```
+
+Case: [system/command-exit-code-windows.kz](../corpus/system/command-exit-code-windows.kz)
+```kurz
+// the status of a child on Windows is the code its process gave, with no signal, which Windows has none of (section 12, the owner,
+// 2026-12-12, issue 775, comment 7649853468, Q1, "Windows' own status")
+void Show(ExitError e) {
+    print(e)
+    print(e.Output.Status.Code)
+    print(e.Output.Status.Signal)
+    print(e.Output.Status.Success)
+    print("{e.Output.Stdout.Count} {e.Output.Stderr.Count}")
+}
+
+match Command.New("cmd").Args(["/c", "exit", "3"]).Output() {
+    ProcessOutput o => print(o.Status)
+    IoError e => print(e)
+    ExitError e => Show(e)
+}
+```
 
 Case: [system/command-exit-code.kz](../corpus/system/command-exit-code.kz)
 ```kurz
@@ -5537,6 +5580,69 @@ error, no text and no `==`, the wait after a bound, `Status()` writing the input
 at once, a NUL byte in an input, the bound over the writing, a write that fails, a write that gets `EPIPE`, the input held as a `string`
 and its buffer, the order of the bytes a failed `WaitWithOutput()` gives back, the build's costs of the give-back, which a wait that succeeds pays too (every `File` handle 8 bytes wider, 64 bytes, for the room of its reader's buffer, and the whole output a failed call gathered, of any size, held in the `File`'s buffer until the program reads it, where the build before freed it), the build's readings of the answer of comment 6821985043 (the next wake within 4 ms while another holder holds a lock; each lock the call took held from its read of the bytes the `File` read ahead until they are taken or given back, so that a read through that `File` on another thread waits for the call, its thread held as behind a fill's lock (S16), the cost that stays; the bytes read ahead read once the lock is taken, before what the pipe still gives; the lock tried by a helper of the compiler's that the runtime calls as a C function (R17), the runtime's code reaching it through none of R19's types; and each wake trying the output's lock before the error's), the build's reading of item 6 of the round of pull request 509 (the call in flight on each pipe's `File` from before its poll until it let go of the lock, as a read is (S5), so that a `Close` through another holder meanwhile marks the `File` and leaves its descriptor open to the call), the build's readings of the answer "Child's end decides" of 2026-11-12, issue 174, comment 6825493833 (the child's end seen through the descriptor of its process the call opens with a bound or without one (S10, §12, issue 661, Q14 (a)), and, where the system refuses that descriptor to a call with no bound, by a look at the child at each wake while a lock is held elsewhere (`waitid`, which leaves the child to be waited for), so that such a call works where the system refuses one, as before that answer, Q14 (a) retiring "a call with no bound opens no descriptor"; a look a signal interrupts (`EINTR`) tried again at the next wake, as a look that finds the child running is, and a look the system refuses with any other error ending the call with the system's error at once, with the program as its path, the child left to a later `Wait()` or `Kill()` and the bytes read given back, as for a read that failed; and a lock still held elsewhere tried once more at the wake that follows the child's end, and then no more, while a call that a refused look ended tries no lock again, since it has ended), the later read of a pipe whose read failed, the path and
 the number of the `InvalidInput` of an `Input` beside `Spawn()` or a `Stdin`, and a piped `Stderr` under `Status()` closed as a piped `Stdout` is)*
+
+On Windows `Kill()` ends the child with `TerminateProcess` and the exit code 1, as Rust 1.82's `kill`
+ends one there, a refusal the system gives a child that ended giving `void` (§12, the owner, 2026-12-12,
+issue 775, comment 7649853468, Q1, "Windows' own status", against `SIGKILL`'s code 137 and signal 9);
+`Id` is the number Windows gives the process; and a call waits on the child's process and on reads of
+its pipes that run beside it, inside a message on the pool of threads for blocking calls (S10), so that
+a child holds a thread of the pool while an actor waits for it, and a child an actor that fell waited
+for holds it to the child's end *(assumed, §12: the wait on the pool and the thread a fallen actor's
+child holds)*.
+
+Case: [system/spawn-kill-windows.kz](../corpus/system/spawn-kill-windows.kz)
+```kurz
+// a kill ends the child's process with the exit code 1, as Rust's `kill` ends one on Windows, and the wait after it reads that code
+// with no signal (section 12, the owner, 2026-12-12, issue 775, comment 7649853468, Q1, "Windows' own status")
+void | IoError | ExitError Run() {
+    child = Command.New("ping").Args(["-n", "30", "127.0.0.1"]).Stdout(Stdio.Null).Spawn()
+    child.Kill()
+    child.Wait()
+    print("not reached")
+}
+
+Run() else {
+    IoError e => print(e)
+    ExitError e => {
+        print(e)
+        print(e.Output.Status.Code)
+        print(e.Output.Status.Signal)
+    }
+}
+```
+
+Case: [system/park-command-status-windows.kz](../corpus/system/park-command-status-windows.kz)
+```kurz
+// `Runner` waits for a child inside a message, a wait the runtime of Windows hands to the pool of threads for blocking calls as a job
+// that waits on the child's process (S10); the output does not tell the hand-off from a wait on the one thread, and the case runs it
+void | IoError | ExitError Runs() {
+    Command.New("cmd").Args(["/c", "exit", "0"]).Status()
+}
+
+actor Ticker {
+    pub string Tick() => "tick"
+}
+
+actor Runner {
+    mut string got = ""
+
+    pub void Run() {
+        got = "ended"
+        Runs() else {
+            IoError e => got = "run {e.Kind}"
+            ExitError e => got = "exit {e}"
+        }
+    }
+
+    pub string Got() => got
+}
+
+r = spawn Runner()
+t = spawn Ticker()
+send r.Run()
+print(t.Tick())
+print(r.Got())
+```
 
 Case: [system/spawn-pipes.kz](../corpus/system/spawn-pipes.kz)
 ```kurz
@@ -5693,6 +5799,24 @@ wait of the pool reaches a child the call reaped; in each case the call raises `
 the reap gives, the killed child's or that of a child that ended first, is the child's for a `Wait()` after it, as where
 `pidfd_open` serves *(assumed in §6: as built, taken at its lean by the instruction of comment 7543506745 through the
 reading of issue 39, comment 7635109698, 22, 40, 41 and 43, and the reading of comment 7643843071, 30 and 106)*.
+On Windows the kill at the bound and at a cut deadline is `TerminateProcess` with the exit code 1 (S19;
+§12, the owner, 2026-12-12, issue 775, comment 7649853468, Q1), and it reaches the child alone too.
+
+Case: [system/command-timeout-windows.kz](../corpus/system/command-timeout-windows.kz)
+```kurz
+void | IoError | ExitError Run() {
+    Command.New("ping").Args(["-n", "30", "127.0.0.1"]).Stdout(Stdio.Null).Timeout(100ms).Status()
+    print("not reached")
+}
+
+Run() else {
+    IoError e => {
+        print(e)
+        print(e.Kind)
+    }
+    ExitError e => print(e)
+}
+```
 
 Case: [system/command-timeout.kz](../corpus/system/command-timeout.kz)
 ```kurz
@@ -5749,10 +5873,79 @@ while the wait runs on the pool of threads for blocking calls, as a call on a fi
 an argument, the input or the output. A NUL byte in the program, an argument, any directory `Dir` was given,
 one a later `Dir` replaced among them, or a name or a value of the environment the child gets is
 `InvalidInput` with the number 0 at the call that starts the child, and a variable `EnvRemove` or `EnvClear`
-took away is none the child gets (§12, the owner, 2026-11-11, "Rust's split"). A build for Windows says
-`not supported` to each of these calls, as to a call on a file (S11).
+took away is none the child gets (§12, the owner, 2026-11-11, "Rust's split").
+
+On Windows the child starts through `CreateProcessW` as Rust 1.82 starts one there (§12, the owner,
+2026-12-12, issue 775, comment 7649853468, Q4, "As Rust, hardened", against `CreateProcessW` given the
+words as they are): the command line holds the program's name between quotes and each argument quoted
+by the rules of Microsoft's C runtime, which a child that splits its line by those rules reads back as it
+was given; a program named without a `/` or a `\` is looked for, `.exe` added where its name holds no
+`.`, in the directories of the `PATH` the child gets where a member changed the environment, then in the
+directory of the program's own file, the system's directory, the directory of Windows and the directories
+of the program's `PATH`, and never in the working directory; a program named with a separator is that
+path, found from the directory `Dir` names, as on Linux (§12, the owner, 2026-12-13,
+issue 775, comment 7671177079, C1, "From Dir on both", against the program's working directory, where Rust 1.82
+reads it), and given `.exe` where that file is there; a name that ends in a
+separator is `InvalidInput` with the number 0; and a script of `cmd`, a path that ends in `.bat` or
+`.cmd`, runs through the system's `cmd.exe`, each argument quoted as Rust quotes one for `cmd`, an
+argument that holds a carriage return or a line feed, which `cmd` would read as the line's end, being
+`InvalidInput` with the number 0 before the start. The names of the environment's variables compare with
+case, as on Linux (Q2, "With case, as Linux", against Windows's own compare without case), so that
+`EnvRemove("path")` takes away no `Path`; the block the child gets is sorted by name without case, as
+Rust's is, a variable a member set coming before one of the program's whose name differs in case alone,
+so that the child, which reads its variables without case, reads what the command set, and the `PATH`
+of the search is read the same way *(assumed, §12: the order of two names that differ in case alone, the
+`PATH` the search reads, the `.exe` a path with a separator is given where that file is there and the
+`InvalidInput` of a name that ends in a separator, each as Rust 1.82's `resolve_exe` does, and the path found
+from `Dir` as Rust 1.82's `PathBuf::push` joins them: a path
+with a prefix, a drive, `C:x\y` among them, or two separators, as it stands, one from the root with no prefix,
+`\x`, on the prefix of `Dir`, a drive or two separators and two names, or as it stands where `Dir` has none,
+and any other after `Dir`)*. Each stream the child gets is a pipe the program reads or writes, the
+device `\\.\NUL` or the program's own stream, made inheritable for the start, which takes every
+inheritable handle, under a lock of the process, so that two starts at one time hand each child its own
+streams alone. Every kind of these calls' failures is the kind of S1 for the code of Windows (Q5,
+"Same kinds, Windows code").
 
 Case: [system/command-not-found.kz](../corpus/system/command-not-found.kz)
+
+Case: [system/command-env-windows.kz](../corpus/system/command-env-windows.kz)
+```kurz
+// a variable a member sets reaches the child, one a member takes away does not, and the names of the members compare with case, so
+// that `EnvRemove("kurz_case_kept")` takes away no `KURZ_CASE_KEPT`, as on Linux (section 12, the owner, 2026-12-12, issue 775,
+// comment 7649853468, Q2, "With case, as Linux"); `cmd` writes the name of a variable it does not find as it was given
+string | IoError | ExitError | InvalidUtf8 Echo(Command c) {
+    out = c.Output()
+    text = string.FromUtf8(out.Stdout)
+    return text.Trim()
+}
+
+void | IoError | ExitError | InvalidUtf8 Show() {
+    print(Echo(Command.New("cmd").Args(["/c", "echo", "%KURZ_CASE%"]).Env("KURZ_CASE", "v")))
+    print(Echo(Command.New("cmd").Args(["/c", "echo", "%KURZ_CASE_GONE%"]).Env("KURZ_CASE_GONE", "1").EnvRemove("KURZ_CASE_GONE")))
+    print(Echo(Command.New("cmd").Args(["/c", "echo", "%KURZ_CASE_KEPT%"]).Env("KURZ_CASE_KEPT", "1").EnvRemove("kurz_case_kept")))
+}
+
+Show() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+    InvalidUtf8 e => print(e)
+}
+```
+
+Case: [system/command-batch-windows.kz](../corpus/system/command-batch-windows.kz)
+```kurz
+// an argument of a script of `cmd` that holds a line feed, which would cut the line `cmd` reads, is refused before any start, as
+// Rust's `make_bat_command_line` refuses it (section 12, the owner, 2026-12-12, issue 775, comment 7649853468, Q4, "As Rust,
+// hardened"); the script's file need not be there
+match Command.New(".\\kurz-case.bat").Arg("a\nb").Output() {
+    ProcessOutput o => print(o.Status)
+    IoError e => {
+        print(e)
+        print(e.Code)
+    }
+    ExitError e => print(e)
+}
+```
 
 Case: [system/command-env-dir.kz](../corpus/system/command-env-dir.kz)
 ```kurz

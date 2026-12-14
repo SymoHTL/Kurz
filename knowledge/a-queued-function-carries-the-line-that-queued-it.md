@@ -8,9 +8,11 @@ metadata:
 The emitter does not emit a lambda, the defaults of a class's body or a constructor where the
 program makes or first needs them: it queues them and emits each after the function it was queued
 in (`Emitter.cs`, `Emitter.Lambdas.cs`, `Emitter.Classes.cs`). The line the emitter stands on while it
-emits a function is what a refusal of the build names: a build for Windows says `not supported` at
-the statement whose code reaches a program run (S11, W1), and the code a lambda's body reaches is
-emitted with the lambda.
+emits a function is the line the code of `std/` that the function reaches carries: a side of a
+conditional there that a test of a set guards is a function of its own, named and placed in the line
+tables at that line (T40, R18), and the code a lambda's body reaches is emitted with the lambda. Up to
+pull request 801 it was also what a refusal of the build named, while a build for Windows said `not
+supported` at the statement whose code reached standard input or a program run (S11, W1).
 
 Before pull request 579 a queued lambda, class's defaults and constructor took the line of the
 function emitted before them. Pull request 579 added functions to the runtime that are queued at
@@ -28,7 +30,7 @@ other part of the program stands on, and only that row turned the mutation red. 
 construct is emitted at puts its target on a line that nothing else the program emits uses, so that
 the line of a neighbour cannot pass for it.
 
-`HttpResponseTests.A_build_for_windows_says_not_supported_at_the_statement_that_made_a_lambda_whose_write_runs_a_program`
+`HttpResponseTests.A_guarded_side_in_the_write_a_lambda_reaches_carries_the_line_of_the_statement_that_made_the_lambda`
 holds the five rows: `first`, `lambda`, `capture`, `default` and `constructor`. `lambda`, `capture`,
 `default` and `constructor` are each red under the mutation of their own enqueue or emission (579's
 description, "Tests"); `first`, whose line the lambda's mutation passed, is red under the mutation that gives
@@ -36,10 +38,10 @@ a lambda that reads no variable the line 0 in its enqueue (`Origin = origin` to 
 on 2026-11-18 on the tree of pull request 584's commit `dc1fe751`, whose `Emitter.Lambdas.cs` is that of
 581's squash `3993b7ee`, which turned `first`, `lambda`, `default` and
 `constructor` red, each of those runs on the test's earlier form, whose rows held the refusal of a call
-on a socket. Since a call on a socket and a read of standard input build for Windows (issue 775, comment
-7649781445, and comment 7659105967 for a socket's wait), the theory gives the build a library whose
-writes of a response start a program first (`HttpResponseTests.RunningProgram`), so that the refusal it
-holds is that of a `Command`; under pull request 800's library, whose writes read standard input first,
-the five rows were red under the mutation that keeps the program's line from a refusal of standard
-input (`StdinNotOnWindows` taken out of the `catch` in `Emitter.cs`), and no mutation of a queue was
-run again.
+on a socket. Since a call on a socket, a read of standard input and a program run build for
+Windows (issue 775, pull request 801), no refusal of that build is left to name the line, and the
+theory reads it in the IR: the build is given Linux's library with the writes of a response starting
+with a side of a conditional that a test of SSE4.1 guards (`HttpResponseTests.GuardedWriteLines`),
+whose function's name and subprogram carry the line. On 2026-12-13, on that theory, the lambda's
+mutation turned `lambda` red (line 0 for 2) and the mutation of the enqueue turned `first`, `lambda`,
+`default` and `constructor` red, as on the refusal.
