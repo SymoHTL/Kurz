@@ -8396,7 +8396,11 @@ Case: [system/parallel-file-crash.kz](../corpus/system/parallel-file-crash.kz)
 // Two files, each opened by a statement of a `parallel` block, whose heap the heap of the code around the block takes over at
 // the block's end with the files it holds (Z2), close where the crash of that code, the code of an `attempt`, frees its heap, as
 // their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` right after the run
-// is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use.
+// is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use. Each
+// worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each count leaves
+// out every `epoll` that waits on something, whose fdinfo lists it in `tfd:` lines, whoever opened it, and counts one that
+// waits on nothing; the files of a run are counted. A count under the three standard streams, which an fdinfo that cannot be
+// read gives, prints a second line.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -8429,11 +8433,41 @@ int Run(bool fail) {
     return v
 }
 
+// whether the descriptor `name` counts: an fdinfo that can be read and lists no `tfd:` line; the listing's own number, closed by
+// then, is the lowest free one, which the read of its fdinfo opens, so that it counts in every count alike
+bool Counted(string name) {
+    info = File.ReadAll("/proc/self/fdinfo/{name}") else {
+        IoError => return false
+    }
+
+    text = string.FromUtf8(info) else {
+        InvalidUtf8 => ""
+    }
+
+    return !text.Contains("tfd:")
+}
+
+// the descriptors of the process but each `epoll` that waits on something
+int | IoError Count() {
+    mut count = 0
+    for name in Directory.List("/proc/self/fd") {
+        if Counted(name) {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
 void | IoError Main() {
     warm = Run(false) + Run(true)
-    before = Directory.List("/proc/self/fd").Count
+    before = Count()
+    if before < 3 {
+        print("counted {before} descriptors, fewer than the standard streams")
+    }
+
     v = Run(true)
-    after = Directory.List("/proc/self/fd").Count
+    after = Count()
     print("{warm} {v}, {after - before} descriptor more")
     File.Delete("parallel-file-crash-a.txt")
     File.Delete("parallel-file-crash-b.txt")
