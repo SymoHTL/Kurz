@@ -622,14 +622,19 @@ public static class Command
 
     /// <summary>
     /// The program whose module, without its function <c>kz.main</c>, is the IR <c>kurz runtime-ir</c> writes: it reaches every function of
-    /// the runtime a program of the compiler written in Kurz calls, eight of them, <c>rt.common.Print.</c>, the print of a text that every
-    /// print ends in, <c>rt.common.TextOfLong.</c>, the text of a number, <c>rt.common.Raise.</c>, the raise of an exception,
-    /// <c>rt.common.Same.</c>, the comparison of two strings, and the four that write the text of a data value in one block, as an
-    /// interpolation writes its pieces, <c>rt.common.AllocateString.</c>, the room of a string, <c>rt.common.DigitCount.</c> and
-    /// <c>rt.common.WriteDigits.</c>, the digits of a number counted and written, and <c>std.StringTakeOver.</c>, the block taken over
-    /// as a string's, as <c>CommandTests</c> holds them, so that the emitter writes them into the module.
+    /// the runtime a program of the compiler written in Kurz calls, each called by <c>kz.main</c> itself, as <c>CommandTests</c> holds them,
+    /// so that the emitter writes them into the module: <c>rt.common.Print.</c>, the print of a text that every print ends in,
+    /// <c>rt.common.TextOfLong.</c>, the text of a number, <c>rt.common.Raise.</c>, the raise of an exception, <c>rt.common.Same.</c>, the
+    /// comparison of two strings, and the four that write an interpolation's pieces in one block, <c>rt.common.AllocateString.</c>, the
+    /// room of a string, <c>rt.common.DigitCount.</c> and <c>rt.common.WriteDigits.</c>, the digits of a number counted and written, and
+    /// <c>std.StringTakeOver.</c>, the block taken over as a string's; <c>retain.string</c> and <c>release.string</c>, the count of a
+    /// string's block raised and lowered (R1); <c>rt.common.FormatHex.</c> and <c>rt.common.FormatLong.</c>, the text of an integer with
+    /// its format (X13); <c>rt.common.Order.</c>, the order of two strings (T32); <c>std.Find.</c> and <c>std.BytesAt.</c>, a string's
+    /// search (X1); <c>std.SubstringCut.</c>, <c>rt.common.NotCharBoundary.</c> and <c>piece.string</c>, a part of a string checked, its
+    /// refusal written and the part made (X2); and <c>std.TrimStart.</c> and <c>std.TrimEnd.</c>, the ends of a trim (X4).
     /// </summary>
-    internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\nprint(\"{n}{s}\")\n";
+    internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
+        + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n";
 
     /// <summary>
     /// <c>kurz runtime-ir [--release] -o file.ll</c>: writes to the file the IR of the runtime of the machine's target and of <c>std/</c>, as
@@ -692,6 +697,27 @@ public static class Command
             ?? throw new InvalidOperationException("the compiler refused the program of runtime-ir");
         var ir = program.Ir;
         var newline = ir.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n"; // the IR ends its lines in CRLF on Windows
+        var head = $"; build: {(release ? "release" : "test")}{newline}; clang: {clang.Path}{newline}; options: {string.Join(' ', clang.Options(program.Libraries, release, program.Lines))}{newline}"
+            + $"; names: {string.Join(' ', Checker.NamesEveryFileSees.Distinct().Order(StringComparer.Ordinal))}{newline}";
+        try
+        {
+            File.WriteAllText(outputPath, head + WithoutMain(ir));
+            return 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            error.Write($"error: the IR cannot be written\n  note: {e.Message}\n  help: name a file that can be written with -o\n");
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// The module of <see cref="RuntimeHarness"/> with the definition of <c>kz.main</c> taken out, which the compiler written in Kurz writes
+    /// (<see cref="RuntimeIr"/>), its lines ended as the module ends them.
+    /// </summary>
+    internal static string WithoutMain(string ir)
+    {
+        var newline = ir.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n"; // the IR ends its lines in CRLF on Windows
         var start = ir.IndexOf("\ndefine internal void @kz.main(", StringComparison.Ordinal) + 1;
         var close = newline + "}" + newline;
         var end = start > 0 ? ir.IndexOf(close, start, StringComparison.Ordinal) : -1;
@@ -700,18 +726,7 @@ public static class Command
             throw new InvalidOperationException("the module of runtime-ir holds no definition of kz.main");
         }
 
-        var head = $"; build: {(release ? "release" : "test")}{newline}; clang: {clang.Path}{newline}; options: {string.Join(' ', clang.Options(program.Libraries, release, program.Lines))}{newline}"
-            + $"; names: {string.Join(' ', Checker.NamesEveryFileSees.Distinct().Order(StringComparer.Ordinal))}{newline}";
-        try
-        {
-            File.WriteAllText(outputPath, head + ir[..start] + ir[(end + close.Length)..]);
-            return 0;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            error.Write($"error: the IR cannot be written\n  note: {e.Message}\n  help: name a file that can be written with -o\n");
-            return 1;
-        }
+        return ir[..start] + ir[(end + close.Length)..];
     }
 
     private static int Usage1(TextWriter error)

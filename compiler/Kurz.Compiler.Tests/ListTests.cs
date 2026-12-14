@@ -4714,7 +4714,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// 64 mebibytes; its own `Memory`, `Release` and `Resize` run behind the count, a `Resize` counted by what it adds, with the edits
     /// <paramref name="more"/> beside them.
     /// </summary>
-    private static CheckedRuntime Bytes(params (string Path, string Old, string New)[] more) => Edited([.. Counting, .. more]);
+    internal static CheckedRuntime Bytes(params (string Path, string Old, string New)[] more) => Edited([.. Counting, .. more]);
 
     /// <summary>The edits of <see cref="Bytes"/>: the target's `Memory`, `Release` and `Resize` behind the count.</summary>
     private static (string Path, string Old, string New)[] Counting =>
