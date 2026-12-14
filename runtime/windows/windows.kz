@@ -4030,7 +4030,8 @@ long Joined(byte* path, long size) {
 }
 
 // The count of the units of the prefix of the path of `units` units at `path`, as Rust 1.82's `parse_prefix` reads one on Windows:
-// a drive and its `:`, or two separators and the two names after them, as in `\\server\share` and `\\?\C:`; 0 where it has none.
+// a drive and its `:`, two separators and the two names after them, as in `\\server\share`, or a prefix that starts with `\\?\`,
+// as in `\\?\UNC\server\share` and `\\?\C:` (`VerbatimPrefix`); 0 where it has none.
 long Prefix(byte* path, long units) {
     if units < 2 {
         return 0
@@ -4047,6 +4048,10 @@ long Prefix(byte* path, long units) {
         return 0
     }
 
+    if units >= 4 && first == 92 && second == 92 && LowerUnit(path, 2) == 63 && LowerUnit(path, 3) == 92 {
+        return VerbatimPrefix(path, units)
+    }
+
     mut long at = 2
     mut long names = 0
     while at < units {
@@ -4056,6 +4061,59 @@ long Prefix(byte* path, long units) {
             if names == 2 {
                 return at
             }
+        }
+
+        at = at + 1
+    }
+
+    return units
+}
+
+// The count of the units of the prefix of the path of `units` units at `path`, which starts with `\\?\`, as Rust 1.82's
+// `parse_prefix` reads one, each of its names ended by a `\` alone: `\\?\UNC\`, its `UNC` in capitals and its last separator a `\`
+// or a `/`, then the server's name and, where the share's is not empty, a `\` and the share's, so that a path from the root joined
+// to it stands under the share; a drive and its `:` followed by a separator or by nothing, as in `\\?\C:`; or the one name after
+// `\\?\`.
+long VerbatimPrefix(byte* path, long units) {
+    mut bool unc = false
+    raw {
+        if units >= 8 {
+            long last = long(*Ptr<ushort>(path + 14))
+            unc = long(*Ptr<ushort>(path + 8)) == 85 && long(*Ptr<ushort>(path + 10)) == 78 && long(*Ptr<ushort>(path + 12)) == 67 && (last == 47 || last == 92)
+        }
+    }
+
+    if unc {
+        long server = BackslashFrom(path, 8, units)
+        if server == units {
+            return units
+        }
+
+        long share = BackslashFrom(path, server + 1, units)
+        if share == server + 1 {
+            return server
+        }
+
+        return share
+    }
+
+    if units >= 6 {
+        long letter = LowerUnit(path, 4)
+        bool ended = units == 6 || LowerUnit(path, 6) == 47 || LowerUnit(path, 6) == 92
+        if letter >= 97 && letter <= 122 && LowerUnit(path, 5) == 58 && ended {
+            return 6
+        }
+    }
+
+    return BackslashFrom(path, 4, units)
+}
+
+// The index of the first `\` at or after `from` in the path of `units` units at `path`, or `units` where it has none.
+long BackslashFrom(byte* path, long from, long units) {
+    mut long at = from
+    while at < units {
+        if LowerUnit(path, at) == 92 {
+            return at
         }
 
         at = at + 1
@@ -4915,7 +4973,10 @@ void RoomDropped(byte* room) {
 // that the actor that waits for its child parks while the child runs, as `runtime/linux/`'s `ChildPolled` parks it in the poller
 // (S10), a job of the kind 4 (`JobRun`) that holds a copy of each handle, which its thread closes, and the room, which a fall over the
 // wait gives back (`JobDropped`), a job whose wait the deadline of the code that waits cut left to the scheduler with no room
-// (`DeadlineCut()`); `WaitForMultipleObjects` on this thread otherwise, and for the last look of a bound, 0 milliseconds, which waits
+// (`DeadlineCut()`), the room taken out of it on this thread before any free of the job: the scheduler gives such a job back in the
+// drain of the thread that handed it alone (`DoneDrain`, `PoolDrain` in `runtime/common/`), the activation that waited goes on on
+// the thread it parked on (`QueueHeld`), no drain runs between the cut and that write, and the pool's thread reads no room
+// (`JobWaited`); `WaitForMultipleObjects` on this thread otherwise, and for the last look of a bound, 0 milliseconds, which waits
 // for nothing. The index of the handle that ended the wait, 258 (`WAIT_TIMEOUT`) where the time ran out, or the failure of the
 // system, of the pool or of the poller, `DeadlineCut()` among them.
 long ChildWaits(byte* room, long count, long wait) {
