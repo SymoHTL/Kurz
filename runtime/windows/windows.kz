@@ -5917,7 +5917,7 @@ long PollSubmit(byte* state, byte* page) {
 // 120 and its state at 3, so that the packet of the poll that holds the socket wakes it (`PollGiven`), and a state that waited there
 // before it woken at once, so that no wait is left with no packet to come. True where the poll may be made.
 bool PollTaken(byte* state, byte* page) {
-    mut bool taken = true
+    mut bool mayPoll = true
     raw {
         AcquireSRWLockExclusive(Ptr<void>(sysWords + 64))
         byte* slot = SocketSlot(int(*Ptr<long>(state + 64)))
@@ -5934,14 +5934,14 @@ bool PollTaken(byte* state, byte* page) {
                 *Ptr<byte*>(slot + 24) = state
                 *Ptr<long>(state + 120) = *Ptr<long>(page)
                 *Ptr<int>(state + 88) = 3
-                taken = false
+                mayPoll = false
             }
         }
 
         ReleaseSRWLockExclusive(Ptr<void>(sysWords + 64))
     }
 
-    return taken
+    return mayPoll
 }
 
 // The socket of `state` given up where its poll's packet came or its poll failed, under the lock of the table of the sockets: where
