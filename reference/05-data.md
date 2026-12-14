@@ -74,6 +74,7 @@ data Point(int X, int Y)
 
 print(Point(1, 2) == Point(1, 2))
 print(Point(1, 2) == Point(2, 1))
+print(Point(1, 2) == Point(1, 3))
 ```
 
 Case: [data/equality-nan.kz](../corpus/data/equality-nan.kz)
