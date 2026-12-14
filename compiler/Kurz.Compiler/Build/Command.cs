@@ -631,10 +631,20 @@ public static class Command
     /// string's block raised and lowered (R1); <c>rt.common.FormatHex.</c> and <c>rt.common.FormatLong.</c>, the text of an integer with
     /// its format (X13); <c>rt.common.Order.</c>, the order of two strings (T32); <c>std.Find.</c> and <c>std.BytesAt.</c>, a string's
     /// search (X1); <c>std.SubstringCut.</c>, <c>rt.common.NotCharBoundary.</c> and <c>piece.string</c>, a part of a string checked, its
-    /// refusal written and the part made (X2); and <c>std.TrimStart.</c> and <c>std.TrimEnd.</c>, the ends of a trim (X4).
+    /// refusal written and the part made (X2); <c>std.TrimStart.</c> and <c>std.TrimEnd.</c>, the ends of a trim (X4); the block of a
+    /// list (M9, M11): <c>std.ListAllocate.</c>, <c>std.ListTakeOver.</c> and <c>std.ListOf.</c>, a block made, <c>std.ListCount.</c> and
+    /// <c>std.ListItems.</c>, its count and its items read, <c>std.ListRetain.</c>, <c>std.ListRelease.</c> and <c>std.ListFree.</c>, its
+    /// count raised and lowered and the block freed (R1), <c>std.ListShared.</c> and <c>std.ListCopy.</c>, a block other values hold
+    /// copied before it changes (M3), <c>std.ListHasRoom.</c>, <c>std.ListGrow.</c>, <c>std.ListPush.</c>, <c>std.ListShorten.</c> and
+    /// <c>std.ListClear.</c>, its items added, taken and cleared, and <c>rt.common.AllocationFailed.</c>, an allocation refused; the text
+    /// of a list (A4), <c>rt.common.Allocate.</c>, <c>rt.common.ListText.</c> and <c>std.Free.</c>; and the bytes of a string and the
+    /// string of bytes (T15), <c>std.StringList.</c>, <c>std.ListString.</c>, <c>rt.common.Utf8Invalid.</c> and
+    /// <c>rt.common.Utf8Lossy.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
-        + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n";
+        + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n"
+        + "mut xs = [n]\nxs.Add(n)\nxs[0] = n\nxs.Insert(0, n)\nprint(xs.RemoveAt(0))\nprint(xs[0..<1])\nprint(xs.Contains(n))\nzs = xs\n"
+        + "xs.Clear()\nprint(zs)\nys = [s]\nprint(ys)\nb = s.Bytes\nprint(string.FromUtf8Lossy(b))\n";
 
     /// <summary>
     /// <c>kurz runtime-ir [--release] -o file.ll</c>: writes to the file the IR of the runtime of the machine's target and of <c>std/</c>, as

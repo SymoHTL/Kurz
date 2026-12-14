@@ -422,7 +422,10 @@ public sealed class CommandTests : IDisposable
             "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "rt.common.AllocateString.", "rt.common.DigitCount.",
             "rt.common.WriteDigits.", "std.StringTakeOver.", "retain.string\"", "release.string\"", "rt.common.FormatHex.", "rt.common.FormatLong.",
             "rt.common.Order.", "std.Find.", "std.BytesAt.", "std.SubstringCut.", "rt.common.NotCharBoundary.", "piece.string\"", "std.TrimStart.",
-            "std.TrimEnd.",
+            "std.TrimEnd.", "rt.common.Allocate.", "rt.common.AllocationFailed.", "rt.common.ListText.", "rt.common.Utf8Invalid.",
+            "rt.common.Utf8Lossy.", "std.Free.", "std.ListCount.", "std.ListItems.", "std.ListRetain.", "std.ListRelease.", "std.ListFree.",
+            "std.ListHasRoom.", "std.ListShared.", "std.ListGrow.", "std.ListCopy.", "std.ListPush.", "std.ListShorten.", "std.ListClear.",
+            "std.ListOf.", "std.ListAllocate.", "std.ListTakeOver.", "std.ListString.", "std.StringList.",
         })
         {
             Assert.Single(lines, l => l.StartsWith("define internal ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal));

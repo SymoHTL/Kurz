@@ -473,6 +473,7 @@ bool IsKeyword(string word) => match word {
     "long" => true
     "bool" => true
     "string" => true
+    "byte" => true
     "print" => true
     "data" => true
     "enum" => true
@@ -481,7 +482,7 @@ bool IsKeyword(string word) => match word {
     else => false
 }
 
-bool IsType(string word) => word == "int" || word == "long" || word == "bool" || word == "string"
+bool IsType(string word) => word == "int" || word == "long" || word == "bool" || word == "string" || word == "byte"
 
 // The words this compiler does not read: the core words outside the subset (L18, L19), the words of forms (L18), the words of the
 // keywords of std/ (J9), and the names of the top-level code and of the built-in functions outside the subset.
@@ -504,7 +505,6 @@ bool IsRefused(string word) => match word {
     "throw" => true
     "null" => true
     "sbyte" => true
-    "byte" => true
     "short" => true
     "ushort" => true
     "uint" => true
@@ -864,8 +864,9 @@ HoleAt | Fail HoleEnd(Bytes source, int at, int line) {
 // The sign at `at`: `;`, which ends no statement (L5); the parentheses and the comma of a call and of parameters (F1); the braces
 // of a block (C1); the operators `+ - * / %`, `== != < <= > >=` and `&& || !` (T18); the `=` of a declaration or an assignment
 // (V1, V8); the `=>` of a function's body (F2) and of an arm (C4); the `|` between the cases of a union (D9); the ranges `..` and
-// `..<` (C8); and the `.` of a member (D1, D12). The wrapping
-// operators (T12), the shifts (T22), a compound assignment, a `.` before a digit and every other sign are `not supported`.
+// `..<` (C8); the `.` of a member (D1, D12); and the brackets of a list and of an index (M9, M11). The wrapping operators (T12),
+// the shifts (T22), a compound assignment, a `.` before a digit and every other sign are `not supported`; `>>` is two signs `>`,
+// which close two lists of a type, `List<List<int>>`, and which the parser reads as a shift where an operator stands.
 string | Fail LexSign(Bytes source, int at, int line) {
     n = source.Count
     c = source[at]
@@ -874,7 +875,7 @@ string | Fail LexSign(Bytes source, int at, int line) {
         d = source[at + 1]
     }
 
-    if c == 40 || c == 41 || c == 123 || c == 125 || c == 44 || c == 59 {
+    if c == 40 || c == 41 || c == 123 || c == 125 || c == 44 || c == 59 || c == 91 || c == 93 {
         return Cut(source, at, at + 1)
     }
 
@@ -899,7 +900,7 @@ string | Fail LexSign(Bytes source, int at, int line) {
             return Cut(source, at, at + 2)
         }
 
-        if (c == 60 && d == 60) || (c == 62 && d == 62) {
+        if c == 60 && d == 60 {
             return Unsupported(line, "a shift")
         }
 
@@ -946,13 +947,15 @@ string | Fail LexSign(Bytes source, int at, int line) {
 // A type of the subset (T1): a primitive, `int`, `long`, `bool`, `string` or `void`, the empty name where no type is written or
 // none is known; a name the parser read where a type stands, before the checker finds the type it names; and a `data` type or an
 // `enum` of the file (D1, D12), by its name; and a union (D9, D22), by its key (Shape), the cases of a written union joined by
-// `|` where the parser reads them.
+// `|` where the parser reads them; and a list (M9), by the name of its item's type (ItemOf), which holds no type of the tree, so that
+// no type of the tree reaches a union through it.
 data Prim(string Name)
 data Named(string Name)
 data DataOf(string Name)
 data EnumOf(string Name)
 data UnionOf(string Key)
-union Type(Prim, Named, DataOf, EnumOf, UnionOf)
+data ListOf(string Key)
+union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf)
 
 Type NoType() => Prim("")
 
@@ -966,11 +969,16 @@ Type StringType() => Prim("string")
 
 Type VoidType() => Prim("void")
 
+Type ByteType() => Prim("byte")
+
+// M9: `Bytes`, a second name of `List<byte>`.
+Type BytesType() => ListOf("byte")
+
 Type RecordType(string id) => DataOf(id)
 
 Type EnumType(string id) => EnumOf(id)
 
-// The name of a type, as a message writes it.
+// The name of a type, as a message writes it; a list of bytes `Bytes`, as the C# compiler names it (M9).
 string TypeName(Type type) {
     mut name = ""
     match type {
@@ -979,9 +987,18 @@ string TypeName(Type type) {
         DataOf d => name = d.Name
         EnumOf x => name = x.Name
         UnionOf u => name = u.Key
+        ListOf l => name = ListName(l.Key)
     }
 
     return name
+}
+
+string ListName(string item) {
+    if item == "byte" {
+        return "Bytes"
+    }
+
+    return "List<{item}>"
 }
 
 data Num(int Line, long Value)
@@ -1206,47 +1223,85 @@ Program | Fail ParseProgram(Cursor c) {
     return Program(functions, records, enums, unions, Block(items))
 }
 
-// D9: how many tokens the type that starts `ahead` tokens on stands on, a word of a type or `void`, then `|` and a word for each
+// D9: how many tokens the type that starts `ahead` tokens on stands on, one type (OneTypeLength), then `|` and one type for each
 // further case of a union; none where no type starts there.
 int TypeLength(Cursor c, int ahead) {
-    t = PeekAt(c, ahead)
-    if !IsTypeWord(t) && !IsWord(t, "void") {
+    mut n = OneTypeLength(c, ahead)
+    if n == 0 {
         return 0
     }
 
-    mut n = 1
-    while IsSign(PeekAt(c, ahead + n), "|") && (IsTypeWord(PeekAt(c, ahead + n + 1)) || IsWord(PeekAt(c, ahead + n + 1), "void")) {
-        n = n + 2
+    mut more = true
+    while more && IsSign(PeekAt(c, ahead + n), "|") {
+        further = OneTypeLength(c, ahead + n + 1)
+        if further == 0 {
+            more = false
+        } else {
+            n = n + 1 + further
+        }
     }
 
     return n
 }
 
-// A written type (T1): a primitive, `void` or a name of the file's types, or a union of them written `A | B` (D9), which the
-// checker reads from the names joined by `|`.
+// The tokens of one type: a word of a type or `void`, or `List`, `<`, a type and `>` (M9).
+int OneTypeLength(Cursor c, int ahead) {
+    t = PeekAt(c, ahead)
+    if IsWord(t, "List") && IsSign(PeekAt(c, ahead + 1), "<") {
+        inner = TypeLength(c, ahead + 2)
+        if inner == 0 || !IsSign(PeekAt(c, ahead + 2 + inner), ">") {
+            return 0
+        }
+
+        return inner + 3
+    }
+
+    if !IsTypeWord(t) && !IsWord(t, "void") {
+        return 0
+    }
+
+    return 1
+}
+
+// A written type (T1): a primitive, `void` or a name of the file's types, a list of a type (M9), or a union of them written `A | B`
+// (D9), which the checker reads from the names joined by `|`.
 Type | Fail ParseType(Cursor c) {
+    first = ParseOneType(c)
+    if !IsSign(Peek(c), "|") {
+        return first
+    }
+
+    mut key = TypeName(first)
+    while IsSign(Peek(c), "|") {
+        Take(c)
+        SkipNewlines(c)
+        part = ParseOneType(c)
+        key = "{key}|{TypeName(part)}"
+    }
+
+    return Named(key)
+}
+
+// One written type: a word of a type or `void`, or `List<T>` (M9), read as the name `List<T>` of the type it names, which the checker
+// reads (Resolve).
+Type | Fail ParseOneType(Cursor c) {
     first = Take(c)
+    if IsWord(first, "List") && IsSign(Peek(c), "<") {
+        Take(c)
+        inner = ParseType(c)
+        close = Take(c)
+        if !IsSign(close, ">") {
+            return Unexpected(close)
+        }
+
+        return Named("List<{TypeName(inner)}>")
+    }
+
     if !IsTypeWord(first) && !IsWord(first, "void") {
         return Unexpected(first)
     }
 
-    if !IsSign(Peek(c), "|") {
-        return TypeOf(first)
-    }
-
-    mut key = first.Text
-    while IsSign(Peek(c), "|") {
-        Take(c)
-        SkipNewlines(c)
-        part = Take(c)
-        if !IsTypeWord(part) && !IsWord(part, "void") {
-            return Unexpected(part)
-        }
-
-        key = "{key}|{part.Text}"
-    }
-
-    return Named(key)
+    return TypeOf(first)
 }
 
 // D22: a named union, `union`, its name and its cases in parentheses, each a type, inside which a line's end ends nothing (L4);
@@ -1268,16 +1323,17 @@ Alias | Fail ParseUnion(Cursor c) {
     mut more = true
     while more {
         SkipNewlines(c)
-        t = Take(c)
+        t = Peek(c)
         if !IsTypeWord(t) && !IsWord(t, "void") {
-            return Unexpected(t)
+            return Unexpected(Take(c))
         }
 
+        type = ParseOneType(c)
         if IsSign(Peek(c), "|") {
             return Unsupported(t.Line, "an unnamed union as a case of a named union")
         }
 
-        cases.Add(Param(t.Line, TypeOf(t), ""))
+        cases.Add(Param(t.Line, type, ""))
         SkipNewlines(c)
         separator = Take(c)
         if IsSign(separator, ")") {
@@ -1558,7 +1614,7 @@ Stmt | Fail ParseStatement(Cursor c) {
         return MatchStmt(t.Line, subject, arms)
     }
 
-    if word == "mut" || IsType(word) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|"))) {
+    if word == "mut" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|"))) || (word == "List" && IsSign(PeekAt(c, 1), "<")) {
         return ParseDeclare(c)
     }
 
@@ -1606,23 +1662,69 @@ Stmt | Fail ParseStatement(Cursor c) {
         return ParsePath(c)
     }
 
+    if IsSign(after, "[") {
+        return ParseItemWrite(c)
+    }
+
     return Unexpected(after)
 }
 
+// M9, M4: `name[i] = value`, the write of an item of a list through the variable that holds it, read as the call of `[]=` with the
+// list, the position and the value, whose value may stand on the line after the `=` (L4); an item of an item, a part and a
+// statement of an item that writes nothing are not read.
+Stmt | Fail ParseItemWrite(Cursor c) {
+    target = ParsePrimary(c)
+    equals = Take(c)
+    if !IsSign(equals, "=") {
+        return Unsupported(equals.Line, "a statement that starts with an item of a list and writes none")
+    }
+
+    mut place = Call(0, "", List<Expr>())
+    match target {
+        Call k => place = k
+        else => return Unsupported(equals.Line, "a write into another place than an item of a list")
+    }
+
+    if place.Callee != "[]" {
+        return Unsupported(equals.Line, "a write into another place than an item of a list")
+    }
+
+    SkipNewlines(c)
+    value = ParseExpr(c)
+    mut args = List<Expr>()
+    args.AddRange(place.Args)
+    args.Add(value)
+    return Run(place.Line, Call(place.Line, "[]=", args))
+}
+
 // D4, M4: `name.Field = value`, an assignment to a field of a `data` value through the variable that holds it, whose path may go
-// through fields of fields, and whose value may stand on the line after the `=` (L4); every other statement that starts with a
-// member is not read.
+// through fields of fields, and whose value may stand on the line after the `=` (L4); and a call of a member as a statement,
+// `xs.Add(1)` (M5), read as ParsePrimary reads the call; every other statement that starts with a member is not read.
 Stmt | Fail ParsePath(Cursor c) {
     root = Take(c)
     mut path = List<string>()
+    mut Expr target = Name(root.Line, root.Text)
     while IsSign(Peek(c), ".") {
-        Take(c)
+        dot = Take(c)
         field = Take(c)
         if !IsName(field) {
             return Unexpected(field)
         }
 
+        if IsSign(Peek(c), "(") {
+            mut args = List<Expr>()
+            args.Add(target)
+            args.AddRange(ParseArguments(c))
+            call = Call(field.Line, ".{field.Text}", args)
+            if !Ends(Peek(c)) && !IsSign(Peek(c), "}") && !IsSign(Peek(c), ";") {
+                return Unsupported(Peek(c).Line, "a statement of a call of a member followed by {Describe(Peek(c))}")
+            }
+
+            return Run(root.Line, call)
+        }
+
         path.Add(field.Text)
+        target = Member(dot.Line, target, field.Text)
     }
 
     equals = Take(c)
@@ -1690,7 +1792,8 @@ Stmt | Fail ParseIf(Cursor c) {
 }
 
 // `for name in` over a range, `a..b` or `a..<b` (C6, C8), whose end may stand on the line after the `..` or `..<` (L4), and its
-// block; a `for` over another value is `not supported`.
+// block; a `for` over a value, `for x in xs` (C6), is read as a `For` whose range has no line, which the checker reads as a loop
+// over the items of a list.
 Stmt | Fail ParseFor(Cursor c) {
     word = Take(c)
     name = Take(c)
@@ -1706,7 +1809,8 @@ Stmt | Fail ParseFor(Cursor c) {
     from = ParseAdditive(c)
     range = Peek(c)
     if !IsSign(range, "..") && !IsSign(range, "..<") {
-        return Unsupported(range.Line, "a `for` over another value than a range")
+        body = ParseBlockAfter(c, c.Last)
+        return For(word.Line, name.Text, from, Num(0, 0), false, 0, body)
     }
 
     Take(c)
@@ -1826,12 +1930,11 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
 
         value = Member(dot.Line, Name(t.Line, t.Text), member.Text)
     } else if IsTypeWord(t) || IsWord(t, "void") {
-        Take(c)
+        type = ParseOneType(c)
         if IsSign(Peek(c), "|") {
             return Unsupported(t.Line, "a union as the type of an arm")
         }
 
-        type = TypeOf(t)
         if IsName(Peek(c)) {
             bind = Take(c).Text
         }
@@ -2002,6 +2105,10 @@ Expr | Fail ParseComparison(Cursor c) {
     mut left = ParseAdditive(c)
     while IsSign(Peek(c), "<") || IsSign(Peek(c), "<=") || IsSign(Peek(c), ">") || IsSign(Peek(c), ">=") {
         op = Take(c)
+        if op.Text == ">" && (IsSign(Peek(c), ">") || IsSign(Peek(c), ">=")) {
+            return Unsupported(op.Line, "a shift")
+        }
+
         SkipNewlines(c)
         right = ParseAdditive(c)
         left = Binary(op.Line, op.Text, left, right)
@@ -2059,7 +2166,12 @@ Expr | Fail ParseUnary(Cursor c) {
 // reads a method's call as the call of its path with the value first (X1 to X5).
 Expr | Fail ParsePrimary(Cursor c) {
     mut x = ParseAtom(c)
-    while IsSign(Peek(c), ".") {
+    while IsSign(Peek(c), ".") || IsSign(Peek(c), "[") {
+        if IsSign(Peek(c), "[") {
+            x = ParseIndex(c, x)
+            continue
+        }
+
         dot = Take(c)
         member = Take(c)
         if !IsName(member) {
@@ -2079,12 +2191,100 @@ Expr | Fail ParsePrimary(Cursor c) {
     return x
 }
 
+// T14, M9: `x[i]`, an item, read as the call of `[]` with the list and the position; `x[a..<b]` and `x[a..b]`, a part, the call of
+// `[..<]` or `[..]` with the list and the ends; inside the brackets a line's end ends nothing (L4).
+Expr | Fail ParseIndex(Cursor c, Expr target) {
+    open = Take(c)
+    SkipNewlines(c)
+    Bounded(Peek(c))
+    at = ParseExpr(c)
+    SkipNewlines(c)
+    mut args = List<Expr>()
+    args.Add(target)
+    args.Add(at)
+    mut callee = "[]"
+    if IsSign(Peek(c), "..") || IsSign(Peek(c), "..<") {
+        callee = "[{Take(c).Text}]"
+        SkipNewlines(c)
+        Bounded(Peek(c))
+        args.Add(ParseExpr(c))
+        SkipNewlines(c)
+    }
+
+    close = Take(c)
+    if !IsSign(close, "]") {
+        return Unexpected(close)
+    }
+
+    return Call(open.Line, callee, args)
+}
+
+// M9: a position of an index or an end of a part, which the C# parser requires: `]` or `..` where one stands is `syntax`.
+void | Fail Bounded(Token t) {
+    if IsSign(t, "]") || IsSign(t, "..") || IsSign(t, "..<") {
+        return Fail(t.Line, "syntax", "an index and the ends of a part are expressions, and `{t.Text}` stands where one does (M9)")
+    }
+}
+
+// M11: `[a, b, c]`, a list of its items, read as the call of `[` with them; a comma after the last item is accepted, and inside the
+// brackets a line's end ends nothing (L4). `..` before an item, C# 12's spread, is `syntax` (E4).
+Expr | Fail ParseList(Cursor c) {
+    bracket = Take(c)
+    mut items = List<Expr>()
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        if IsSign(Peek(c), "]") {
+            Take(c)
+            open = false
+        } else {
+            if IsSign(Peek(c), "..") || IsSign(Peek(c), "..<") {
+                return Fail(Peek(c).Line, "syntax", "`..` before an item of a list is no part of the language (M11, E4)")
+            }
+
+            items.Add(ParseExpr(c))
+            SkipNewlines(c)
+            t = Take(c)
+            if IsSign(t, "]") {
+                open = false
+            } else if !IsSign(t, ",") {
+                return Unexpected(t)
+            }
+        }
+    }
+
+    return Call(bracket.Line, "[", items)
+}
+
 // A number literal (L11), a string literal (L7), `true` or `false` (L8); an expression in parentheses, which is an expression
 // like any other (C1), with the precedence of C# (T18), and inside which a line's end ends nothing (L4); a name of a variable
-// in sight (L9, V10), or of a `data` type without fields (D8); and a call of a function, which may stand before its declaration
-// (F6), or of a `data` type's constructor (D2).
+// in sight (L9, V10), or of a `data` type without fields (D8); a call of a function, which may stand before its declaration
+// (F6), or of a `data` type's constructor (D2); a list (ParseList) and a new list, `List<T>()` and `Bytes()` (M9); a conversion,
+// `int(x)`, `long(x)` or `byte(x)` (T10); and `string` before a member, `string.FromUtf8Lossy(b)` (T15).
 Expr | Fail ParseAtom(Cursor c) {
+    if IsSign(Peek(c), "[") {
+        return ParseList(c)
+    }
+
+    if IsWord(Peek(c), "List") && IsSign(PeekAt(c, 1), "<") {
+        line = Peek(c).Line
+        type = ParseOneType(c)
+        if !IsSign(Peek(c), "(") {
+            return Unexpected(Peek(c))
+        }
+
+        return Call(line, TypeName(type), ParseArguments(c))
+    }
+
     t = Take(c)
+    if (IsWord(t, "int") || IsWord(t, "long") || IsWord(t, "byte")) && IsSign(Peek(c), "(") {
+        return Call(t.Line, t.Text, ParseArguments(c))
+    }
+
+    if IsWord(t, "string") && IsSign(Peek(c), ".") {
+        return Name(t.Line, t.Text)
+    }
+
     if t.Kind == Tk.Number {
         return Num(t.Line, Digits(t.Text))
     }
@@ -2301,7 +2501,7 @@ List<int> | Fail Lonely(List<Token> tokens) {
     for i in 1..<last {
         t = tokens[i]
         before = tokens[i - 1]
-        if IsName(t) && !IsCapital(t) && count[t.Text] == 1 && IsSign(tokens[i + 1], "=") && (Ends(before) || IsWord(before, "mut") || IsTypeWord(before)) {
+        if IsName(t) && !IsCapital(t) && count[t.Text] == 1 && IsSign(tokens[i + 1], "=") && (Ends(before) || IsWord(before, "mut") || IsTypeWord(before) || IsSign(before, ">")) {
             lines.Add(t.Line)
         }
     }
@@ -2550,7 +2750,13 @@ void | Fail Unions(Emit e) {
             }
 
             mut type = p.Type
-            if e.RecordAt.ContainsKey(name) {
+            if name == "Bytes" || name.StartsWith("List<") {
+                if name.Contains("|") {
+                    return Unsupported(p.Line, "a list of a union as a case of a named union")
+                }
+
+                type = Resolve(e, p.Type, p.Line, false)
+            } else if e.RecordAt.ContainsKey(name) {
                 type = RecordType(name)
             } else if e.EnumAt.ContainsKey(name) {
                 type = EnumType(name)
@@ -2622,6 +2828,7 @@ bool Encloses(Emit e, Type type, string id, int depth) {
                 }
             }
         }
+        ListOf l => found = Encloses(e, ItemOf(e, l), id, depth + 1)
         else => found = false
     }
 
@@ -2720,6 +2927,7 @@ bool Reaches(Emit e, Type type, string id, int depth) {
                 }
             }
         }
+        ListOf l => found = Reaches(e, ItemOf(e, l), id, depth + 1)
         else => found = false
     }
 
@@ -2736,7 +2944,7 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         else => return written
     }
 
-    parts = name.Split("|")
+    parts = Cases(name)
     if parts.Count > 1 {
         mut cases = List<Type>()
         for part in parts {
@@ -2772,7 +2980,96 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         return UnionOf(name)
     }
 
-    return Unsupported(line, "a type that is none of the file's types and no `int`, `long`, `bool` or `string`")
+    if name == "Bytes" {
+        return BytesType()
+    }
+
+    if name.StartsWith("List<") {
+        inner = name.Substring(5, name.Bytes.Count - 6)
+        mut Type word = Named(inner)
+        if IsType(inner) {
+            word = Prim(inner)
+        }
+
+        if inner == "void" {
+            return Unsupported(line, "a list of `void`")
+        }
+
+        item = Resolve(e, word, line, false)
+        return ListOf(TypeName(item))
+    }
+
+    return Unsupported(line, "a type that is none of the file's types and no `int`, `long`, `bool`, `string` or `byte`, nor a list of one")
+}
+
+// D9: the cases of a written union, the parts of its name between the signs `|` that stand outside the brackets of a list's type.
+List<string> Cases(string name) {
+    mut parts = List<string>()
+    mut depth = 0
+    mut start = 0
+    bytes = name.Bytes
+    for i in 0..<bytes.Count {
+        b = bytes[i]
+        if b == 60 {
+            depth = depth + 1
+        } else if b == 62 {
+            depth = depth - 1
+        } else if b == 124 && depth == 0 {
+            parts.Add(name.Substring(start, i - start))
+            start = i + 1
+        }
+    }
+
+    parts.Add(name.Substring(start, bytes.Count - start))
+    return parts
+}
+
+// M9: the type of a list's items, found again from its name, as the type a written name names.
+Type ItemOf(Emit e, ListOf l) => KeyType(e, l.Key)
+
+Type KeyType(Emit e, string key) {
+    if key == "Bytes" {
+        return BytesType()
+    }
+
+    if key.StartsWith("List<") {
+        return ListOf(key.Substring(5, key.Bytes.Count - 6))
+    }
+
+    if e.UnionAt.ContainsKey(key) {
+        return UnionOf(key)
+    }
+
+    if e.RecordAt.ContainsKey(key) {
+        return RecordType(key)
+    }
+
+    if e.EnumAt.ContainsKey(key) {
+        return EnumType(key)
+    }
+
+    return Prim(key)
+}
+
+bool IsList(Type type) {
+    mut found = false
+    match type {
+        ListOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// The type of the items of a value of a list type, `void` for another type.
+Type ItemType(Emit e, Type type) {
+    mut item = VoidType()
+    match type {
+        ListOf l => item = ItemOf(e, l)
+        else => item = VoidType()
+    }
+
+    return item
 }
 
 Record TheRecord(Emit e, string id) => e.Records[e.RecordAt[id] ?? 0]
@@ -2803,6 +3100,7 @@ string PrimIr(string name) => match name {
     "long" => "i64"
     "bool" => "i1"
     "string" => "%kz.str"
+    "byte" => "i8"
     else => "void"
 }
 
@@ -2815,6 +3113,7 @@ string Ir(Type type) {
         DataOf d => ir = "%\"stage1.d.{d.Name}\""
         EnumOf => ir = "i32"
         UnionOf u => ir = "%\"stage1.u.{u.Key}\""
+        ListOf => ir = "ptr"
         Named => ir = "void"
     }
 
@@ -2958,7 +3257,8 @@ bool Assignable(Emit e, Type from, Type to) {
         return CasesFor(e, from, CasesOf(e, to)).Count == 1
     }
 
-    return from == IntType() && to == LongType()
+    // T23: a `byte` widens into `int` and `long`
+    return (from == IntType() && to == LongType()) || (from == ByteType() && (to == IntType() || to == LongType()))
 }
 
 // The cases of a union a value of a type goes to, as the C# compiler's `Types.CasesFor` finds them: the case of its own type where
@@ -3013,6 +3313,7 @@ Size Measure(Emit e, Type type) {
             "long" => Size(8, 8)
             "bool" => Size(1, 1)
             "string" => Size(16, 8)
+            "byte" => Size(1, 1)
             else => Size(0, 1)
         }
         EnumOf => size = Size(4, 4)
@@ -3033,6 +3334,7 @@ Size Measure(Emit e, Type type) {
             room = Room(e, type)
             size = Size(room.Align + room.Bytes, room.Align)
         }
+        ListOf => size = Size(8, 8)
         Named => size = Size(0, 1)
     }
 
@@ -3804,7 +4106,11 @@ data Shown(string Ir, bool Made)
 // The text of a value as `print` shows it (A2 to A4): an integer's digits, made by the runtime; `true` or `false`; a string as it
 // is; a value of an enum by its name (EnumText); a `data` value by the name of its type and its fields (RecordText).
 Shown ShowOf(Emit e, Value v) {
-    if IsNumber(v.Type) {
+    if IsList(v.Type) {
+        return ListText(e, v)
+    }
+
+    if IsInteger(v.Type) {
         wide = Widen(e, v, LongType())
         text = Temp(e)
         Line(e, "  {text} = call %kz.str {e.Rt.Text}(i64 {wide.Ir})")
@@ -3906,7 +4212,7 @@ Shown RecordText(Emit e, Record r, string value) {
         pieces.Add(Piece(Constant(e, "{before}{f.Id} = "), false, false))
         field = Temp(e)
         Line(e, "  {field} = extractvalue {Ir(type)} {value}, {i}")
-        if IsNumber(f.Type) {
+        if IsInteger(f.Type) {
             wide = Widen(e, Value(f.Type, field, false), LongType())
             pieces.Add(Piece(wide.Ir, true, false))
         } else {
@@ -4169,6 +4475,18 @@ Value | Fail Given(Emit e, Expr x, Type want) {
         mut type = IntType()
         if want == LongType() || (IsUnion(want) && !HasType(CasesOf(e, want), IntType()) && HasType(CasesOf(e, want), LongType())) {
             type = LongType()
+        } else if want == ByteType() || (IsUnion(want) && !HasType(CasesOf(e, want), IntType()) && HasType(CasesOf(e, want), ByteType())) {
+            type = ByteType()
+        }
+
+        if type == ByteType() {
+            // L17, M11, T8: a literal where a `byte` stands, or a union whose number case is a `byte`, takes it, `constant-overflow`
+            // where it does not fit; the operators of literals
+            // there, whose sum T28 promotes to an `int`, are not read
+            match x {
+                Num => type = ByteType()
+                else => return Unsupported(LineOf(x), "an expression of literals where a `byte` stands")
+            }
         }
 
         n = Fold(x, type, want != NoType())
@@ -4184,6 +4502,10 @@ Value | Fail Kept(Emit e, Expr x, Type want) {
     mut v = Value(NoType(), "", false)
     match x {
         Call c => {
+            if c.Callee == "[" {
+                return Evaluate(e, x, want)
+            }
+
             whole = EmitCall(e, c)
             if IsUnnamed(e, whole.Type) && KeepsCases(e, want, whole.Type) {
                 v = Loose(e, whole)
@@ -4200,6 +4522,10 @@ Value | Fail Kept(Emit e, Expr x, Type want) {
 // C8: the range's ends, start first, in their common type, the end before the start `reversed-range-at-run-time` before the
 // first round, and the loop's variable, immutable, in a scope with the block.
 void | Fail EmitFor(Emit e, For f) {
+    if f.RangeLine == 0 {
+        return EmitForIn(e, f)
+    }
+
     mut from = Value(IntType(), "0", true)
     mut to = Value(IntType(), "0", true)
     if Literal(f.From) && Literal(f.To) {
@@ -4305,6 +4631,10 @@ void | Fail EmitFor(Emit e, For f) {
 // An end of a range: `int` or `long`, else `type-mismatch` (C8).
 Value | Fail Number(Emit e, Expr x, int line) {
     v = Evaluate(e, x, NoType())
+    if v.Type == ByteType() {
+        return Unsupported(line, "a range of a `byte`")
+    }
+
     if !IsNumber(v.Type) {
         return Fail(line, "type-mismatch", "an end of a range is an integer (C8)")
     }
@@ -4338,8 +4668,8 @@ Value | Fail Coerce(Emit e, Value v, Type type, int line) {
         return Widen(e, v, type)
     }
 
-    if v.Type == LongType() && type == IntType() {
-        return Fail(line, "narrowing-conversion", "a `long` where an `int` is required (T7)")
+    if IsInteger(v.Type) && IsInteger(type) && !Assignable(e, v.Type, type) {
+        return Fail(line, "narrowing-conversion", "{Article(v.Type)} where {Article(type)} is required (T7)")
     }
 
     if v.Type == VoidType() {
@@ -4366,7 +4696,7 @@ string Article(Type type) {
 string Written(Type type) => string.Join(" | ", TypeName(type).Split("|"))
 
 Value Widen(Emit e, Value v, Type type) {
-    if v.Type == type || v.Type != IntType() {
+    if !(v.Type == IntType() && type == LongType()) && !(v.Type == ByteType() && (type == IntType() || type == LongType())) {
         return v
     }
 
@@ -4375,8 +4705,40 @@ Value Widen(Emit e, Value v, Type type) {
     }
 
     t = Temp(e)
-    Line(e, "  {t} = sext i32 {v.Ir} to i64")
+    if v.Type == ByteType() {
+        Line(e, "  {t} = zext i8 {v.Ir} to {Ir(type)}")
+    } else {
+        Line(e, "  {t} = sext i32 {v.Ir} to i64")
+    }
+
     return Value(type, t, false)
+}
+
+// T28: a `byte` in an operation, the `int` it is promoted to; any other value as it is.
+Value Promoted(Emit e, Value v) {
+    if v.Type != ByteType() {
+        return v
+    }
+
+    return Widen(e, v, IntType())
+}
+
+bool IsInteger(Type type) => type == IntType() || type == LongType() || type == ByteType()
+
+// L17, T6: a literal beside a `byte` takes its type, `constant-overflow` where it does not fit; an expression of literals there is
+// not read.
+Fail Unfit(Expr x, long value) {
+    mut single = false
+    match x {
+        Num => single = true
+        else => single = false
+    }
+
+    if !single {
+        return Unsupported(LineOf(x), "an expression of literals beside a `byte` that does not fit one")
+    }
+
+    return Fail(LineOf(x), "constant-overflow", "{value} does not fit a `byte` (L10, T6)")
 }
 
 // L17: an expression of literals alone and the operators of T18, folded in the type it takes.
@@ -4398,6 +4760,10 @@ long Bound() => 2305843009213693952
 bool Fits(long value, Type type) {
     if type == LongType() {
         return value >= 0 - Bound() && value <= Bound()
+    }
+
+    if type == ByteType() {
+        return value >= 0 && value <= 255
     }
 
     return value >= -2147483648 && value <= 2147483647
@@ -4422,8 +4788,8 @@ long | Fail Fold(Expr x, Type type, bool reached) {
         Num n => {
             value = n.Value
             if !Fits(value, type) {
-                if reached && type == IntType() {
-                    return Fail(n.Line, "constant-overflow", "{value} does not fit an `int` (L10, T6)")
+                if reached && (type == IntType() || type == ByteType()) {
+                    return Fail(n.Line, "constant-overflow", "{value} does not fit {Article(type)} (L10, T6, M11)")
                 }
 
                 return Unsupported(n.Line, "a literal that does not fit `{TypeName(type)}` where no type reaches it")
@@ -4466,6 +4832,10 @@ long | Fail Fold(Expr x, Type type, bool reached) {
         return Fail(LineOf(x), "constant-overflow", "the result leaves the range of `int` (T6)")
     }
 
+    if !Fits(value, type) && type == ByteType() {
+        return Unsupported(LineOf(x), "a constant of operators that leaves the range of `byte`")
+    }
+
     if !Fits(value, type) {
         return Unsupported(LineOf(x), "a constant past the bound this compiler folds a `long` in")
     }
@@ -4491,8 +4861,12 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
         Truth t => v = Value(BoolType(), "{t.Value}", true)
         Name n => v = Load(e, n)
         Call c => {
-            whole = EmitCall(e, c)
-            v = Loose(e, Unwrap(e, whole, c.Line))
+            if c.Callee == "[" {
+                v = Loose(e, ListLiteral(e, c, want))
+            } else {
+                whole = EmitCall(e, c)
+                v = Loose(e, Unwrap(e, whole, c.Line))
+            }
         }
         Unary u => v = EmitUnary(e, u)
         Binary b => v = EmitBinary(e, b)
@@ -4569,7 +4943,23 @@ Value | Fail EmitMember(Emit e, Member m) {
         return Fail(m.Line, "unknown-name", "`{type}` is a type and has no member `{m.Id}` (D1, V10)")
     }
 
+    if type == "string" {
+        return Unsupported(m.Line, "a member of `string` that is no call")
+    }
+
     target = Evaluate(e, m.Target, NoType())
+    if IsList(target.Type) {
+        if m.Id != "Count" {
+            return Unsupported(m.Line, "the member `{m.Id}` of a list")
+        }
+
+        return Value(IntType(), ListCount(e, target.Ir), false)
+    }
+
+    if target.Type == StringType() && m.Id == "Bytes" {
+        return Loose(e, Value(BytesType(), StringBytes(e, target.Ir), false))
+    }
+
     mut owner = ""
     match target.Type {
         DataOf d => owner = d.Name
@@ -4607,6 +4997,18 @@ Value | Fail EmitMember(Emit e, Member m) {
 Value | Fail EmitCall(Emit e, Call c) {
     if c.Callee.StartsWith(".") {
         return EmitMemberCall(e, c)
+    }
+
+    if c.Callee.StartsWith("[") {
+        return EmitListForm(e, c)
+    }
+
+    if c.Callee == "Bytes" || c.Callee.StartsWith("List<") {
+        return NewList(e, c)
+    }
+
+    if c.Callee == "int" || c.Callee == "long" || c.Callee == "byte" {
+        return Conversion(e, c)
     }
 
     if c.Callee == "print" {
@@ -4701,7 +5103,7 @@ Value | Fail EmitRecord(Emit e, Call c) {
 }
 
 Value | Fail EmitUnary(Emit e, Unary u) {
-    v = Evaluate(e, u.Operand, NoType())
+    v = Promoted(e, Evaluate(e, u.Operand, NoType()))
     if u.Op == "!" {
         if v.Type != BoolType() {
             return Fail(u.Line, "type-mismatch", "`!` takes a `bool` (T18)")
@@ -4743,6 +5145,10 @@ Value | Fail EmitBinary(Emit e, Binary b) {
         }
 
         l = Fold(b.Left, type, false)
+        if right.Type == ByteType() && !Fits(l, ByteType()) {
+            return Unfit(b.Left, l)
+        }
+
         left = Value(type, "{l}", true)
     } else {
         left = Evaluate(e, b.Left, NoType())
@@ -4753,6 +5159,10 @@ Value | Fail EmitBinary(Emit e, Binary b) {
             }
 
             r = Fold(b.Right, type, false)
+            if left.Type == ByteType() && !Fits(r, ByteType()) {
+                return Unfit(b.Right, r)
+            }
+
             right = Value(type, "{r}", true)
         } else {
             right = Evaluate(e, b.Right, NoType())
@@ -4762,6 +5172,10 @@ Value | Fail EmitBinary(Emit e, Binary b) {
     if left.Type == VoidType() || right.Type == VoidType() {
         return Unsupported(b.Line, "an operand that is a call with no value")
     }
+
+    // T28: a `byte` operand is promoted to an `int`
+    left = Promoted(e, left)
+    right = Promoted(e, right)
 
     if IsNumber(left.Type) && IsNumber(right.Type) {
         mut type = IntType()
@@ -4810,6 +5224,10 @@ Value | Fail EmitBinary(Emit e, Binary b) {
     }
 
     if op != "==" && op != "!=" {
+        if IsList(left.Type) {
+            return Unsupported(b.Line, "`{op}` on lists")
+        }
+
         return Order(e, op, left, right, b.Line)
     }
 
@@ -4845,6 +5263,10 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
 
     if v.Type == VoidType() {
         return Fail(LineOf(subject), "syntax", "a call with a `void` success as the subject of `match` (O10)")
+    }
+
+    if v.Type == ByteType() || IsList(v.Type) {
+        return Unsupported(line, "a `match` on a `byte` or a list")
     }
 
     cases = CasesOf(e, v.Type)
@@ -5419,6 +5841,10 @@ string Equal(Emit e, Type type, string left, string right) {
         return UnionEqual(e, type, left, right)
     }
 
+    if IsList(type) {
+        return ListEqual(e, type, left, right)
+    }
+
     mut record = ""
     match type {
         DataOf d => record = d.Name
@@ -5610,12 +6036,1080 @@ Value Divide(Emit e, bool quotient, Value l, Value r, Type type, int line) {
     return Value(type, result, false)
 }
 
+// T10, T20: `int(x)`, `long(x)` and `byte(x)` of an integer: a literal folded in the target, which reaches the literals inside the
+// conversion (L17), `constant-overflow` where it does not fit; a wider target widens the value (T23); a narrower one keeps it where it
+// fits, and where it does not a test build raises `overflow` and a release build wraps it, as an overflow does (T4, T5). Another
+// value, an expression of literals in a `byte` and another count of arguments are not read.
+Value | Fail Conversion(Emit e, Call c) {
+    Type target = Prim(c.Callee)
+    if c.Args.Count != 1 {
+        return Fail(c.Line, "argument-mismatch", "a conversion to {Article(target)} takes one value (T10)")
+    }
+
+    x = c.Args[0]
+    if Literal(x) {
+        mut single = false
+        match x {
+            Num => single = true
+            else => single = false
+        }
+
+        if target == ByteType() && !single {
+            return Unsupported(c.Line, "a conversion into a `byte` of an expression of literals")
+        }
+
+        n = Fold(x, target, true)
+        return Value(target, "{n}", true)
+    }
+
+    v = Evaluate(e, x, NoType())
+    if v.Type == VoidType() || IsUnion(v.Type) {
+        return Unsupported(c.Line, "a conversion of a call with no value or of a union")
+    }
+
+    if !IsInteger(v.Type) {
+        // T10, T13: a `bool`, a string, a list and a value of a `data` type or an enum are no number a conversion takes
+        return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, T13)")
+    }
+
+    if v.Type == target || Assignable(e, v.Type, target) {
+        return Widen(e, v, target)
+    }
+
+    from = Ir(v.Type)
+    if !e.Release {
+        mut low = "-2147483648"
+        mut high = "2147483647"
+        if target == ByteType() {
+            low = "0"
+            high = "255"
+        }
+
+        atLeast = Temp(e)
+        atMost = Temp(e)
+        fits = Temp(e)
+        fail = Label(e)
+        ok = Label(e)
+        Line(e, "  {atLeast} = icmp sge {from} {v.Ir}, {low}")
+        Line(e, "  {atMost} = icmp sle {from} {v.Ir}, {high}")
+        Line(e, "  {fits} = and i1 {atLeast}, {atMost}")
+        Line(e, "  br i1 {fits}, label %{ok}, label %{fail}")
+        Open(e, fail)
+        Raise(e, "overflow", c.Line)
+        Open(e, ok)
+    }
+
+    t = Temp(e)
+    Line(e, "  {t} = trunc {from} {v.Ir} to {Ir(target)}")
+    return Value(target, t, false)
+}
+
+// ---- the lists (M9, M11, C6) ----------------------------------------------------------------------------------------------
+
+// A list is the address of its block, null for a list without items, as the C# emitter lays it out (M9, the standard library's
+// `ListCount` and the functions after it): the block holds the count of the values that hold it, the count of its items, the count
+// it has room for and from its 16th byte the items. A value read from a list takes a count of its own where it holds a block, so
+// that every list form, an item among them, gives a value the statement lets go of (Loose); a change goes through the place of the
+// `mut` variable that holds the list, and a block other values hold is copied before it changes (M3), its items' blocks counted
+// once more for the copy.
+
+// The walk of a list's items (Items, NextItem): the slot of the position, the labels of its test and of its end, the item at the
+// position and the position as an `i64`.
+data Each(string Counter, string Check, string Done, string Item, string Index)
+
+string ListCount(Emit e, string list) {
+    t = Temp(e)
+    Line(e, "  {t} = call i32 {Fn(e, "std.ListCount.")}(ptr {list})")
+    return t
+}
+
+string ItemsOf(Emit e, string list) {
+    t = Temp(e)
+    Line(e, "  {t} = call ptr {Fn(e, "std.ListItems.")}(ptr {list})")
+    return t
+}
+
+// The bytes an item of the type takes in a block, as the C# emitter's `ItemSize` reads them from the layout (Measure).
+long ItemSize(Emit e, Type item) => Measure(e, item).Bytes
+
+// The opening of a walk of the items of a list, in their order: the code after it, up to NextItem, runs for each item.
+Each Items(Emit e, string list, Type item) {
+    count = ListCount(e, list)
+    items = ItemsOf(e, list)
+    e.Slots = e.Slots + 1
+    counter = "%v{e.Slots}"
+    Alloca(e, "  {counter} = alloca i32\n")
+    Line(e, "  store i32 0, ptr {counter}")
+    check = Label(e)
+    body = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    i = Temp(e)
+    more = Temp(e)
+    Line(e, "  {i} = load i32, ptr {counter}")
+    Line(e, "  {more} = icmp slt i32 {i}, {count}")
+    Line(e, "  br i1 {more}, label %{body}, label %{done}")
+    Open(e, body)
+    wide = Temp(e)
+    at = Temp(e)
+    x = Temp(e)
+    Line(e, "  {wide} = sext i32 {i} to i64")
+    Line(e, "  {at} = getelementptr {Ir(item)}, ptr {items}, i64 {wide}")
+    Line(e, "  {x} = load {Ir(item)}, ptr {at}")
+    return Each(counter, check, done, x, wide)
+}
+
+void NextItem(Emit e, Each each) {
+    i = Temp(e)
+    n = Temp(e)
+    Line(e, "  {i} = load i32, ptr {each.Counter}")
+    Line(e, "  {n} = add i32 {i}, 1")
+    Line(e, "  store i32 {n}, ptr {each.Counter}")
+    Line(e, "  br label %{each.Check}")
+    Open(e, each.Done)
+}
+
+// One more count of the block of each item of a list, for a block that holds the items another block holds too.
+void RetainItems(Emit e, string list, Type item) {
+    if !Counted(e, item) {
+        return
+    }
+
+    each = Items(e, list, item)
+    Retained(e, Value(item, each.Item, false))
+    NextItem(e, each)
+}
+
+// The slot of the bytes an allocation asked for, 0 where none asked.
+string Asked(Emit e) {
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca i64\n")
+    Line(e, "  store i64 0, ptr {slot}")
+    return slot
+}
+
+// O11, M9: the end of the program at an allocation the system refused, where `refused` holds, with the bytes `asked` holds, by the
+// runtime's `AllocationFailed`.
+void Refused(Emit e, string refused, string asked) {
+    fail = Label(e)
+    ok = Label(e)
+    n = Temp(e)
+    Line(e, "  br i1 {refused}, label %{fail}, label %{ok}")
+    Open(e, fail)
+    Line(e, "  {n} = load i64, ptr {asked}")
+    Line(e, "  call void {Fn(e, "rt.common.AllocationFailed.")}(i64 {n})")
+    Line(e, "  unreachable")
+    Open(e, ok)
+}
+
+// T14: the end of the program with the error given at the line where `outside` holds.
+void Outside(Emit e, string outside, string id, int line) {
+    fail = Label(e)
+    ok = Label(e)
+    Line(e, "  br i1 {outside}, label %{fail}, label %{ok}")
+    Open(e, fail)
+    Raise(e, id, line)
+    Open(e, ok)
+}
+
+// A position, an integer, as the `i64` a list's items are found by: a `byte` without a sign, an `int` with its sign.
+string Position(Emit e, Value at) {
+    if at.Type == LongType() || at.Fixed {
+        return at.Ir
+    }
+
+    t = Temp(e)
+    if at.Type == ByteType() {
+        Line(e, "  {t} = zext i8 {at.Ir} to i64")
+    } else {
+        Line(e, "  {t} = sext i32 {at.Ir} to i64")
+    }
+
+    return t
+}
+
+// M3: the block of the list in the slot, copied where other values hold it, so that the change after this one is seen by no other
+// value (the C# emitter's `ListCopy` before a write, a `RemoveAt` and an `Add`).
+void Copied(Emit e, string slot, Type item) {
+    block = Temp(e)
+    shared = Temp(e)
+    copy = Label(e)
+    own = Label(e)
+    Line(e, "  {block} = load ptr, ptr {slot}")
+    Line(e, "  {shared} = call i1 {Fn(e, "std.ListShared.")}(ptr {block})")
+    Line(e, "  br i1 {shared}, label %{copy}, label %{own}")
+    Open(e, copy)
+    CopyInto(e, slot, block, item)
+    Line(e, "  br label %{own}")
+    Open(e, own)
+}
+
+// A copy of the block, which the standard library's `ListCopy` holds by one value less, into the slot, its items' blocks counted once
+// more.
+void CopyInto(Emit e, string slot, string block, Type item) {
+    asked = Asked(e)
+    copied = Temp(e)
+    failed = Temp(e)
+    Line(e, "  {copied} = call ptr {Fn(e, "std.ListCopy.")}(ptr {block}, i64 {ItemSize(e, item)}, ptr {asked})")
+    Line(e, "  {failed} = icmp eq ptr {copied}, null")
+    Refused(e, failed, asked)
+    RetainItems(e, copied, item)
+    Line(e, "  store ptr {copied}, ptr {slot}")
+}
+
+// M9: room for one more item in the block of the list in the slot, a block no other value holds: the block where it has room, else a
+// copy of a block other values hold (M3), else the block grown, as the C# emitter's `add` and `reserve` helpers make it.
+void Room(Emit e, string slot, Type item) {
+    block = Temp(e)
+    room = Temp(e)
+    shared = Temp(e)
+    push = Label(e)
+    full = Label(e)
+    copy = Label(e)
+    grow = Label(e)
+    Line(e, "  {block} = load ptr, ptr {slot}")
+    Line(e, "  {room} = call i1 {Fn(e, "std.ListHasRoom.")}(ptr {block})")
+    Line(e, "  br i1 {room}, label %{push}, label %{full}")
+    Open(e, full)
+    Line(e, "  {shared} = call i1 {Fn(e, "std.ListShared.")}(ptr {block})")
+    Line(e, "  br i1 {shared}, label %{copy}, label %{grow}")
+    Open(e, copy)
+    CopyInto(e, slot, block, item)
+    Line(e, "  br label %{push}")
+    Open(e, grow)
+    asked = Asked(e)
+    grown = Temp(e)
+    failed = Temp(e)
+    Line(e, "  {grown} = call ptr {Fn(e, "std.ListGrow.")}(ptr {block}, i64 {ItemSize(e, item)}, ptr {asked})")
+    Line(e, "  {failed} = icmp eq ptr {grown}, null")
+    Refused(e, failed, asked)
+    Line(e, "  store ptr {grown}, ptr {slot}")
+    Line(e, "  br label %{push}")
+    Open(e, push)
+}
+
+// M9: the item appended to the list in the slot, which takes the count the item holds.
+void Pushed(Emit e, string slot, Type item, string value) {
+    Room(e, slot, item)
+    block = Temp(e)
+    at = Temp(e)
+    Line(e, "  {block} = load ptr, ptr {slot}")
+    Line(e, "  {at} = call ptr {Fn(e, "std.ListPush.")}(ptr {block}, i64 {ItemSize(e, item)})")
+    Line(e, "  store {Ir(item)} {value}, ptr {at}")
+}
+
+// M9: `List<T>()` and `Bytes()`, a list without items, which takes no block; another count of arguments is not read.
+Value | Fail NewList(Emit e, Call c) {
+    // E1, M9: the type first, as the C# checker reads it, so that a type nothing declares is not read whatever the arguments, where
+    // the C# compiler gives `unknown-name`
+    type = Resolve(e, Named(c.Callee), c.Line, false)
+    if c.Args.Count != 0 {
+        return Fail(c.Line, "argument-mismatch", "`List<T>()` takes no arguments (M9)")
+    }
+
+    return Value(type, "null", true)
+}
+
+// M11: `[a, b, c]`, its items run in order, each counted and held by the statement, which hands it to the list, then one block
+// with room for all of them, as the C# emitter's `EmitListLiteral` makes it. The literal takes the list type that stands there, or
+// the one list type among the cases of a union that stands there, and each item is read under its item type, an item of another
+// type `type-mismatch`; where no list type stands, the items give it, `[]` and items of no one type `cannot-infer`. Items of
+// numbers of two types and of a union beside another type are not read.
+Value | Fail ListLiteral(Emit e, Call c, Type want) {
+    mut Type type = NoType()
+    if IsList(want) {
+        type = want
+    } else if IsUnion(want) {
+        mut lists = List<Type>()
+        for k in CasesOf(e, want) {
+            if IsList(k) {
+                lists.Add(k)
+            }
+        }
+
+        if lists.Count == 1 {
+            type = lists[0]
+        }
+    }
+
+    if c.Args.Count == 0 {
+        if type == NoType() {
+            return Fail(c.Line, "cannot-infer", "`[]` gives no type of its items where no list type stands (M11, T27)")
+        }
+
+        return Value(type, "null", true)
+    }
+
+    mut item = ItemType(e, type)
+    mut values = List<Value>()
+    mut taken = List<string>()
+    for x in c.Args {
+        mut Type wanted = NoType()
+        if type != NoType() {
+            wanted = item
+        }
+
+        v = Given(e, x, wanted)
+        if v.Type == VoidType() {
+            return Unsupported(LineOf(x), "an item of a list that is a call with no value")
+        }
+
+        if Counted(e, v.Type) && !IsLiteral(v.Ir) && !IsHeld(e, v.Ir) {
+            Retained(e, v)
+            e.Held.Add(v)
+        }
+
+        taken.Add(v.Ir)
+        if type != NoType() {
+            given = Coerce(e, v, item, LineOf(x))
+            values.Add(given)
+        } else {
+            values.Add(v)
+        }
+    }
+
+    if type == NoType() {
+        item = values[0].Type
+        mut numbers = true
+        mut unions = false
+        for v in values {
+            if v.Type != item && (!IsNumber(v.Type) || !IsNumber(item)) {
+                numbers = false
+            }
+
+            if IsUnion(v.Type) {
+                unions = true
+            }
+        }
+
+        for v in values {
+            if v.Type != item {
+                if numbers || unions {
+                    return Unsupported(c.Line, "a list of items of more than one type where no list type stands")
+                }
+
+                return Fail(c.Line, "cannot-infer", "the items of the list have no one type where no list type stands (M11, T27)")
+            }
+        }
+
+        type = ListOf(TypeName(item))
+    }
+
+    asked = Asked(e)
+    room = Temp(e)
+    failed = Temp(e)
+    Line(e, "  {room} = call ptr {Fn(e, "std.ListAllocate.")}(i64 {values.Count}, i64 {ItemSize(e, item)}, ptr {asked})")
+    Line(e, "  {failed} = icmp eq ptr {room}, null")
+    Refused(e, failed, asked)
+    for i in 0..<values.Count {
+        at = Temp(e)
+        Line(e, "  {at} = getelementptr {Ir(item)}, ptr {room}, i64 {i}")
+        Line(e, "  store {Ir(item)} {values[i].Ir}, ptr {at}")
+    }
+
+    block = Temp(e)
+    Line(e, "  {block} = call ptr {Fn(e, "std.ListTakeOver.")}(ptr {room}, i64 {values.Count})")
+    for ir in taken {
+        mut i = e.Held.Count - 1
+        while i >= 0 && e.Held[i].Ir != ir {
+            i = i - 1
+        }
+
+        if i >= 0 {
+            e.Held.RemoveAt(i)
+        }
+    }
+
+    return Value(type, block, false)
+}
+
+// The forms of a list the parser reads as calls of a bracket (ParseIndex, ParseList, ParseItemWrite).
+Value | Fail EmitListForm(Emit e, Call c) {
+    if c.Callee == "[" {
+        return ListLiteral(e, c, NoType())
+    }
+
+    if c.Callee == "[]=" {
+        return ItemWrite(e, c)
+    }
+
+    list = Evaluate(e, c.Args[0], NoType())
+    if !IsList(list.Type) {
+        return Unsupported(c.Line, "an index of a value that is no list")
+    }
+
+    if c.Callee == "[]" {
+        return ListItem(e, c, list)
+    }
+
+    return ListPart(e, c, list)
+}
+
+// An index's position, an integer; another value is not read.
+Value | Fail Index(Emit e, Expr x, int line) {
+    at = Evaluate(e, x, NoType())
+    if at.Type == VoidType() {
+        return Unsupported(line, "an index that is a call with no value")
+    }
+
+    if !IsInteger(at.Type) {
+        return Fail(line, "type-mismatch", "an index is an integer, not {Article(at.Type)} (M9, T2)")
+    }
+
+    return at
+}
+
+// T14, M9: `list[i]`, the item at the position counted from 0, the list read before the position; a position less than 0, at the
+// count or past it raises `index-out-of-range` at the line.
+Value | Fail ListItem(Emit e, Call c, Value list) {
+    item = ItemType(e, list.Type)
+    at = Index(e, c.Args[1], c.Line)
+    position = Position(e, at)
+    count = Temp(e)
+    outside = Temp(e)
+    Line(e, "  {count} = zext i32 {ListCount(e, list.Ir)} to i64")
+    Line(e, "  {outside} = icmp uge i64 {position}, {count}")
+    Outside(e, outside, "index-out-of-range", c.Line)
+    items = ItemsOf(e, list.Ir)
+    place = Temp(e)
+    x = Temp(e)
+    Line(e, "  {place} = getelementptr {Ir(item)}, ptr {items}, i64 {position}")
+    Line(e, "  {x} = load {Ir(item)}, ptr {place}")
+    v = Value(item, x, false)
+    Retained(e, v)
+    return v
+}
+
+// M9: `list[a..<b]` and `list[a..b]`, a new list of the items from position `a` to `b`, the second with `b`, copied into a block of
+// its own, which counts each item's block once more, as the C# emitter's `EmitListPart` makes it: ends of literals whose end is
+// less than the start are `reversed-range` (C8); at run time such a range raises `reversed-range-at-run-time`, then a start less
+// than 0 or an end past the count `index-out-of-range`, at the line. The ends are an `int` or a `long`, in their common type (C8).
+Value | Fail ListPart(Emit e, Call c, Value list) {
+    item = ItemType(e, list.Type)
+    inclusive = c.Callee == "[..]"
+    a = c.Args[1]
+    b = c.Args[2]
+    mut from = Value(IntType(), "0", true)
+    mut to = Value(IntType(), "0", true)
+    if Literal(a) && Literal(b) {
+        start = Fold(a, IntType(), false)
+        end = Fold(b, IntType(), false)
+        if end < start {
+            return Fail(c.Line, "reversed-range", "the range ends at {end}, less than its start {start} (C8, M9)")
+        }
+
+        from = Value(IntType(), "{start}", true)
+        to = Value(IntType(), "{end}", true)
+    } else if Literal(a) {
+        to = Number(e, b, c.Line)
+        start = Fold(a, to.Type, false)
+        from = Value(to.Type, "{start}", true)
+    } else {
+        from = Number(e, a, c.Line)
+        if Literal(b) {
+            end = Fold(b, from.Type, false)
+            to = Value(from.Type, "{end}", true)
+        } else {
+            to = Number(e, b, c.Line)
+        }
+    }
+
+    first = Position(e, from)
+    last = Position(e, to)
+    reversed = Temp(e)
+    Line(e, "  {reversed} = icmp slt i64 {last}, {first}")
+    Outside(e, reversed, "reversed-range-at-run-time", c.Line)
+    count = Temp(e)
+    endInside = Temp(e)
+    startInside = Temp(e)
+    inside = Temp(e)
+    outside = Temp(e)
+    mut compare = "ule"
+    if inclusive {
+        compare = "ult"
+    }
+
+    Line(e, "  {count} = zext i32 {ListCount(e, list.Ir)} to i64")
+    Line(e, "  {endInside} = icmp {compare} i64 {last}, {count}")
+    Line(e, "  {startInside} = icmp ule i64 {first}, {count}")
+    Line(e, "  {inside} = and i1 {startInside}, {endInside}")
+    Line(e, "  {outside} = xor i1 {inside}, true")
+    Outside(e, outside, "index-out-of-range", c.Line)
+    mut stop = last
+    if inclusive {
+        stop = Temp(e)
+        Line(e, "  {stop} = add i64 {last}, 1")
+    }
+
+    items = ItemsOf(e, list.Ir)
+    at = Temp(e)
+    n = Temp(e)
+    asked = Asked(e)
+    part = Temp(e)
+    took = Temp(e)
+    failed = Temp(e)
+    Line(e, "  {at} = getelementptr {Ir(item)}, ptr {items}, i64 {first}")
+    Line(e, "  {n} = sub i64 {stop}, {first}")
+    Line(e, "  {part} = call ptr {Fn(e, "std.ListOf.")}(ptr {at}, i64 {n}, i64 {ItemSize(e, item)}, ptr {asked})")
+    Line(e, "  {took} = load i64, ptr {asked}")
+    Line(e, "  {failed} = icmp ne i64 {took}, 0")
+    Refused(e, failed, asked)
+    RetainItems(e, part, item)
+    return Value(list.Type, part, false)
+}
+
+// The slot of the list a change goes through: a `mut` local variable that holds a list; through another variable the error given
+// (`mut-required` for a member, M5, M7; `assign-immutable` for a write of an item, M4, D4), at the line. Another place is not read.
+string | Fail ListPlace(Emit e, Expr target, string id, int line) {
+    mut name = ""
+    match target {
+        Name n => name = n.Id
+        else => name = ""
+    }
+
+    if name == "" {
+        return Unsupported(line, "a change of a list that no variable holds")
+    }
+
+    at = Find(e, name)
+    if at < 0 {
+        Load(e, Name(line, name))
+        return Unsupported(line, "a change of a list that no variable in sight holds")
+    }
+
+    v = e.Vars[at]
+    v.Read = true
+    if !IsList(v.Type) {
+        return Unsupported(line, "a change of an item of a value that is no list")
+    }
+
+    if v.Kind != 0 || !v.Mut {
+        if id == "assign-immutable" {
+            return Fail(line, id, "`{name}` was declared without `mut`: nothing reachable through it changes (M4, D4)")
+        }
+
+        return Fail(line, id, "`{name}` was declared without `mut`, and the call changes its list (M5, M7)")
+    }
+
+    return v.Slot
+}
+
+// M9, M4: `list[i] = value` through a `mut` variable, the value first, then the position, as the C# emitter's `EmitListWrite` reads
+// them; a position outside the items raises `index-out-of-range` (T14), a block other values hold is copied first (M3), and the item
+// takes the value over and lets go of the one it held after it holds the new one.
+Value | Fail ItemWrite(Emit e, Call c) {
+    name = Root(c.Args[0])
+    found = Find(e, name)
+    if name != "" && found >= 0 && IsList(e.Vars[found].Type) && (e.Vars[found].Kind != 0 || !e.Vars[found].Mut) {
+        // D4, M4: the C# checker gives `assign-immutable` and reads on, so that a value or a position that is an error too gives a
+        // second error, which stage 1 does not give
+        mut second = false
+        match WrittenItem(e, c, ItemType(e, e.Vars[found].Type)) {
+            Value => second = false
+            Fail => second = true
+        }
+
+        if second {
+            return Unsupported(c.Line, "a write of an item through a variable without `mut` whose value or position is an error too")
+        }
+    }
+
+    slot = ListPlace(e, c.Args[0], "assign-immutable", c.Line)
+    item = ItemType(e, e.Vars[Find(e, Root(c.Args[0]))].Type)
+    value = Owned(e, Given(e, c.Args[2], item))
+    given = Coerce(e, value, item, c.Line)
+    at = Index(e, c.Args[1], c.Line)
+    position = Position(e, at)
+    block = Temp(e)
+    count = Temp(e)
+    outside = Temp(e)
+    Line(e, "  {block} = load ptr, ptr {slot}")
+    Line(e, "  {count} = zext i32 {ListCount(e, block)} to i64")
+    Line(e, "  {outside} = icmp uge i64 {position}, {count}")
+    Outside(e, outside, "index-out-of-range", c.Line)
+    Copied(e, slot, item)
+    mine = Temp(e)
+    place = Temp(e)
+    Line(e, "  {mine} = load ptr, ptr {slot}")
+    Line(e, "  {place} = getelementptr {Ir(item)}, ptr {ItemsOf(e, mine)}, i64 {position}")
+    StoreOver(e, given, place)
+    return Value(VoidType(), "", false)
+}
+
+// The value and the position of a write of an item, read as ItemWrite reads them, for their errors alone.
+Value | Fail WrittenItem(Emit e, Call c, Type item) {
+    given = Coerce(e, Given(e, c.Args[2], item), item, c.Line)
+    at = Index(e, c.Args[1], c.Line)
+    return Value(given.Type, at.Ir, false)
+}
+
+// The name a place starts at, the empty string for another expression.
+string Root(Expr x) {
+    mut name = ""
+    match x {
+        Name n => name = n.Id
+        else => name = ""
+    }
+
+    return name
+}
+
+// M9, M5, X9, X11: a call of a member of a list held by a variable: `Add`, `AddRange`, `Insert`, `RemoveAt` and `Clear` change the
+// list through the variable (ListPlace); the others read it (ListRead).
+Value | Fail EmitListCall(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    if !IsChange(id) {
+        list = Evaluate(e, m.Args[0], NoType())
+        return ListRead(e, m, list)
+    }
+
+    // D11, M5: the count of the arguments and their types are read before the variable's `mut`, as the C# checker reads them
+    item = ItemType(e, e.Vars[Find(e, Root(m.Args[0]))].Type)
+    count = m.Args.Count - 1
+    if (id == "Clear" && count != 0) || ((id == "Add" || id == "AddRange" || id == "RemoveAt") && count != 1) || (id == "Insert" && count != 2) {
+        return Fail(m.Line, "argument-mismatch", "`{id}` is given another count of arguments than it takes (D11)")
+    }
+
+    if id == "Add" {
+        // M9, M7: the item first, counted for the list, then the list the variable holds as the item left it
+        value = Owned(e, Given(e, m.Args[1], item))
+        given = Coerce(e, value, item, m.Line)
+        slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
+        Pushed(e, slot, item, given.Ir)
+        return Value(VoidType(), "", false)
+    }
+
+    if id == "AddRange" {
+        // X9: the items of the other list, which the statement holds while they are added, each counted for the list, so that a list
+        // added to itself is copied before it grows
+        other = Coerce(e, Given(e, m.Args[1], ItemList(item)), ItemList(item), m.Line)
+        slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
+        if !IsLiteral(other.Ir) && !IsHeld(e, other.Ir) {
+            Retained(e, other)
+            e.Held.Add(other)
+        }
+
+        each = Items(e, other.Ir, item)
+        Retained(e, Value(item, each.Item, false))
+        Pushed(e, slot, item, each.Item)
+        NextItem(e, each)
+        return Value(VoidType(), "", false)
+    }
+
+    if id == "Clear" {
+        // M9, M3: a block other values hold is let go of and the list holds none; one it alone holds lets go of its items and keeps
+        // its room, as the C# emitter's `clear` helper does
+        slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
+        block = Temp(e)
+        shared = Temp(e)
+        drop = Label(e)
+        own = Label(e)
+        done = Label(e)
+        Line(e, "  {block} = load ptr, ptr {slot}")
+        Line(e, "  {shared} = call i1 {Fn(e, "std.ListShared.")}(ptr {block})")
+        Line(e, "  br i1 {shared}, label %{drop}, label %{own}")
+        Open(e, drop)
+        Released(e, Value(ItemList(item), block, false))
+        Line(e, "  store ptr null, ptr {slot}")
+        Line(e, "  br label %{done}")
+        Open(e, own)
+        if Counted(e, item) {
+            each = Items(e, block, item)
+            Released(e, Value(item, each.Item, false))
+            NextItem(e, each)
+        }
+
+        Line(e, "  call void {Fn(e, "std.ListClear.")}(ptr {block})")
+        Line(e, "  br label %{done}")
+        Open(e, done)
+        return Value(VoidType(), "", false)
+    }
+
+    // X11: the position, an `int`, read first, then for `Insert` the item; a position outside the list raises `index-out-of-range`
+    // before the list is copied or grows
+    index = Given(e, m.Args[1], IntType())
+    position = Coerce(e, index, IntType(), m.Line)
+    mut value = Value(item, "", false)
+    if id == "Insert" {
+        held = Owned(e, Given(e, m.Args[2], item))
+        value = Coerce(e, held, item, m.Line)
+    }
+
+    slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
+
+    block = Temp(e)
+    outside = Temp(e)
+    mut compare = "uge"
+    if id == "Insert" {
+        compare = "ugt"
+    }
+
+    Line(e, "  {block} = load ptr, ptr {slot}")
+    Line(e, "  {outside} = icmp {compare} i32 {position.Ir}, {ListCount(e, block)}")
+    Outside(e, outside, "index-out-of-range", m.Line)
+    Use(e, "llvm.memmove.p0.p0.i64", "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)")
+    if id == "Insert" {
+        Room(e, slot, item)
+    } else {
+        Copied(e, slot, item)
+    }
+
+    mine = Temp(e)
+    Line(e, "  {mine} = load ptr, ptr {slot}")
+    count2 = ListCount(e, mine)
+    if id == "Insert" {
+        Line(e, "  call ptr {Fn(e, "std.ListPush.")}(ptr {mine}, i64 {ItemSize(e, item)})")
+    }
+
+    wide = Temp(e)
+    at = Temp(e)
+    after = Temp(e)
+    rest = Temp(e)
+    restWide = Temp(e)
+    tail = Temp(e)
+    Line(e, "  {wide} = zext i32 {position.Ir} to i64")
+    Line(e, "  {at} = getelementptr {Ir(item)}, ptr {ItemsOf(e, mine)}, i64 {wide}")
+    Line(e, "  {after} = getelementptr {Ir(item)}, ptr {at}, i64 1")
+    if id == "Insert" {
+        Line(e, "  {rest} = sub i32 {count2}, {position.Ir}")
+        Line(e, "  {restWide} = zext i32 {rest} to i64")
+        Line(e, "  {tail} = mul i64 {restWide}, {ItemSize(e, item)}")
+        Line(e, "  call void @llvm.memmove.p0.p0.i64(ptr {after}, ptr {at}, i64 {tail}, i1 false)")
+        Line(e, "  store {Ir(item)} {value.Ir}, ptr {at}")
+        return Value(VoidType(), "", false)
+    }
+
+    // RemoveAt: the item moved out, the count the list held of it the result's, the items after it one place back
+    x = Temp(e)
+    less = Temp(e)
+    Line(e, "  {x} = load {Ir(item)}, ptr {at}")
+    Line(e, "  {less} = sub i32 {count2}, {position.Ir}")
+    Line(e, "  {rest} = sub i32 {less}, 1")
+    Line(e, "  {restWide} = zext i32 {rest} to i64")
+    Line(e, "  {tail} = mul i64 {restWide}, {ItemSize(e, item)}")
+    Line(e, "  call void @llvm.memmove.p0.p0.i64(ptr {at}, ptr {after}, i64 {tail}, i1 false)")
+    Line(e, "  call void {Fn(e, "std.ListShorten.")}(ptr {mine})")
+    return Value(item, x, false)
+}
+
+Type ItemList(Type item) => ListOf(TypeName(item))
+
+// The members of a list that change it (M5, M9, X9, X11).
+bool IsChange(string id) => id == "Add" || id == "AddRange" || id == "Insert" || id == "RemoveAt" || id == "Clear"
+
+// X9: a member of a list that reads it: `Contains(item)`, whether an item equals the one given by `==` (D3); `IndexOf`, an `int?`,
+// and every other member are not read, nor a change of a list no variable holds.
+Value | Fail ListRead(Emit e, Call m, Value list) {
+    id = After(m.Callee, 1)
+    if id != "Contains" {
+        if id == "IndexOf" {
+            return Unsupported(m.Line, "the `int?` `IndexOf` gives (X9, N1)")
+        }
+
+        return Unsupported(m.Line, "the member `{id}` of a list here")
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`Contains` takes one argument (D11)")
+    }
+
+    item = ItemType(e, list.Type)
+    wanted = Coerce(e, Given(e, m.Args[1], item), item, m.Line)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca i1\n")
+    Line(e, "  store i1 false, ptr {slot}")
+    found = Label(e)
+    onward = Label(e)
+    done = Label(e)
+    each = Items(e, list.Ir, item)
+    same = Equal(e, item, each.Item, wanted.Ir)
+    Line(e, "  br i1 {same}, label %{found}, label %{onward}")
+    Open(e, onward)
+    NextItem(e, each)
+    Line(e, "  br label %{done}")
+    Open(e, found)
+    Line(e, "  store i1 true, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    r = Temp(e)
+    Line(e, "  {r} = load i1, ptr {slot}")
+    return Value(BoolType(), r, false)
+}
+
+// C6: `for x in xs`, its block for each item, in order, over the list as it was when the loop started: the statement holds the list's
+// block, so that a change of the variable inside the block copies it first (M3), and the loop's variable is the item, borrowed from
+// that block, as the C# emitter's `EmitForInList` makes it. A `for` over a value that is no list is not read.
+void | Fail EmitForIn(Emit e, For f) {
+    list = Evaluate(e, f.From, NoType())
+    if list.Type == VoidType() {
+        return Unsupported(f.Line, "a `for` over a call with no value")
+    }
+
+    if !IsList(list.Type) {
+        return Fail(f.Line, "type-mismatch", "a `for` loop walks a list or a range, not {Article(list.Type)} (C6, C8)")
+    }
+
+    if !IsLiteral(list.Ir) && !IsHeld(e, list.Ir) {
+        Retained(e, list)
+        e.Held.Add(list)
+    }
+
+    item = ItemType(e, list.Type)
+    Fresh(e, f.Id, f.Line)
+    count = ListCount(e, list.Ir)
+    items = ItemsOf(e, list.Ir)
+    e.Slots = e.Slots + 1
+    counter = "%v{e.Slots}"
+    Alloca(e, "  {counter} = alloca i32\n")
+    Line(e, "  store i32 0, ptr {counter}")
+    check = Label(e)
+    body = Label(e)
+    again = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    i = Temp(e)
+    more = Temp(e)
+    Line(e, "  {i} = load i32, ptr {counter}")
+    Line(e, "  {more} = icmp slt i32 {i}, {count}")
+    Line(e, "  br i1 {more}, label %{body}, label %{done}")
+    Open(e, body)
+    region = e.LoopRegion
+    depth = e.LoopDepth
+    e.LoopRegion = e.Regions.Count
+    e.LoopDepth = e.Depth
+    Push(e)
+    slot = Declared(e, f.Id, item, false, 2, f.Line)
+    wide = Temp(e)
+    at = Temp(e)
+    x = Temp(e)
+    Line(e, "  {wide} = sext i32 {i} to i64")
+    Line(e, "  {at} = getelementptr {Ir(item)}, ptr {items}, i64 {wide}")
+    Line(e, "  {x} = load {Ir(item)}, ptr {at}")
+    Line(e, "  store {Ir(item)} {x}, ptr {slot}")
+    EmitBlock(e, f.Body, done, again)
+    Pop(e)
+    e.LoopRegion = region
+    e.LoopDepth = depth
+    Line(e, "  br label %{again}")
+    Open(e, again)
+    now = Temp(e)
+    stepped = Temp(e)
+    Line(e, "  {now} = load i32, ptr {counter}")
+    Line(e, "  {stepped} = add i32 {now}, 1")
+    Line(e, "  store i32 {stepped}, ptr {counter}")
+    Line(e, "  br label %{check}")
+    Open(e, done)
+}
+
+// A4: the text of a list, its items' texts between `[` and `]` with `, ` between them, which the runtime's `ListText` joins from a
+// buffer of the items' texts, as the C# emitter's `ListText` makes it; `[]` without items.
+Shown ListText(Emit e, Value v) {
+    item = ItemType(e, v.Type)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca %kz.str\n")
+    count = ListCount(e, v.Ir)
+    none = Temp(e)
+    empty = Label(e)
+    texts = Label(e)
+    done = Label(e)
+    Line(e, "  {none} = icmp eq i32 {count}, 0")
+    Line(e, "  br i1 {none}, label %{empty}, label %{texts}")
+    Open(e, empty)
+    Line(e, "  store %kz.str {Constant(e, "[]")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, texts)
+    wide = Temp(e)
+    bytes = Temp(e)
+    buffer = Temp(e)
+    Line(e, "  {wide} = sext i32 {count} to i64")
+    Line(e, "  {bytes} = mul i64 {wide}, 16")
+    Line(e, "  {buffer} = call ptr {Fn(e, "rt.common.Allocate.")}(i64 {bytes})")
+    each = Items(e, v.Ir, item)
+    shown = ShowOf(e, Value(item, each.Item, false))
+    place = Temp(e)
+    Line(e, "  {place} = getelementptr %kz.str, ptr {buffer}, i64 {each.Index}")
+    Line(e, "  store %kz.str {shown.Ir}, ptr {place}")
+    NextItem(e, each)
+    text = Temp(e)
+    Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.ListText.")}(ptr {buffer}, i64 {wide})")
+    if shown.Made {
+        // the items' texts, which the joined text holds no count of
+        e.Slots = e.Slots + 1
+        at = "%v{e.Slots}"
+        Alloca(e, "  {at} = alloca i64\n")
+        Line(e, "  store i64 0, ptr {at}")
+        check = Label(e)
+        body = Label(e)
+        free = Label(e)
+        i = Temp(e)
+        more = Temp(e)
+        p = Temp(e)
+        t = Temp(e)
+        n = Temp(e)
+        Line(e, "  br label %{check}")
+        Open(e, check)
+        Line(e, "  {i} = load i64, ptr {at}")
+        Line(e, "  {more} = icmp slt i64 {i}, {wide}")
+        Line(e, "  br i1 {more}, label %{body}, label %{free}")
+        Open(e, body)
+        Line(e, "  {p} = getelementptr %kz.str, ptr {buffer}, i64 {i}")
+        Line(e, "  {t} = load %kz.str, ptr {p}")
+        Line(e, "  call void {e.Rt.Release}(%kz.str {t})")
+        Line(e, "  {n} = add i64 {i}, 1")
+        Line(e, "  store i64 {n}, ptr {at}")
+        Line(e, "  br label %{check}")
+        Open(e, free)
+    }
+
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr {buffer}, i64 {bytes})")
+    Line(e, "  store %kz.str {text}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    r = Temp(e)
+    Line(e, "  {r} = load %kz.str, ptr {slot}")
+    return Shown(r, true)
+}
+
+// M9: two lists of one type are equal where their counts are equal and their items are equal in order, each pair by `==` (Equal).
+string ListEqual(Emit e, Type type, string left, string right) {
+    item = ItemType(e, type)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca i1\n")
+    Line(e, "  store i1 false, ptr {slot}")
+    n = ListCount(e, left)
+    m = ListCount(e, right)
+    same = Temp(e)
+    walk = Label(e)
+    unequal = Label(e)
+    done = Label(e)
+    Line(e, "  {same} = icmp eq i32 {n}, {m}")
+    Line(e, "  br i1 {same}, label %{walk}, label %{done}")
+    Open(e, walk)
+    others = ItemsOf(e, right)
+    each = Items(e, left, item)
+    at = Temp(e)
+    b = Temp(e)
+    Line(e, "  {at} = getelementptr {Ir(item)}, ptr {others}, i64 {each.Index}")
+    Line(e, "  {b} = load {Ir(item)}, ptr {at}")
+    pair = Equal(e, item, each.Item, b)
+    onward = Label(e)
+    Line(e, "  br i1 {pair}, label %{onward}, label %{unequal}")
+    Open(e, onward)
+    NextItem(e, each)
+    Line(e, "  store i1 true, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, unequal)
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    r = Temp(e)
+    Line(e, "  {r} = load i1, ptr {slot}")
+    return r
+}
+
+// T15: `s.Bytes`, a list of the string's bytes held once more: the block of a string made while the program runs, which it shares,
+// or a new block with the bytes of a literal, as the C# emitter's `bytes.string` helper gives it.
+string StringBytes(Emit e, string text) {
+    bytes = Temp(e)
+    marked = Temp(e)
+    isBlock = Temp(e)
+    shared = Temp(e)
+    copy = Temp(e)
+    took = Temp(e)
+    failed = Temp(e)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca ptr\n")
+    made = Label(e)
+    literal = Label(e)
+    done = Label(e)
+    Line(e, "  {bytes} = extractvalue %kz.str {text}, 0")
+    Line(e, "  {marked} = extractvalue %kz.str {text}, 1")
+    Line(e, "  {isBlock} = icmp slt i64 {marked}, 0")
+    Line(e, "  br i1 {isBlock}, label %{made}, label %{literal}")
+    Open(e, made)
+    Line(e, "  {shared} = call ptr {Fn(e, "std.StringList.")}(ptr {bytes})")
+    Line(e, "  store ptr {shared}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, literal)
+    asked = Asked(e)
+    Line(e, "  {copy} = call ptr {Fn(e, "std.ListOf.")}(ptr {bytes}, i64 {marked}, i64 1, ptr {asked})")
+    Line(e, "  {took} = load i64, ptr {asked}")
+    Line(e, "  {failed} = icmp ne i64 {took}, 0")
+    Refused(e, failed, asked)
+    Line(e, "  store ptr {copy}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    r = Temp(e)
+    Line(e, "  {r} = load ptr, ptr {slot}")
+    return r
+}
+
+// T15: `string.FromUtf8Lossy(b)`, the string of the bytes of `b`, which shares their block, or where a sequence is not UTF-8 a new
+// one with U+FFFD for each maximal part of one, as the C# emitter's `EmitFromUtf8` makes it; every other member of `string` is not
+// read.
+Value | Fail StringCall(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    if id != "FromUtf8Lossy" || m.Args.Count != 2 {
+        return Unsupported(m.Line, "the member `{id}` of `string`")
+    }
+
+    list = Evaluate(e, m.Args[1], BytesType())
+    if list.Type != BytesType() {
+        return Unsupported(m.Line, "`string.FromUtf8Lossy` of another value than `Bytes`")
+    }
+
+    count = Temp(e)
+    invalid = Temp(e)
+    good = Temp(e)
+    Line(e, "  {count} = zext i32 {ListCount(e, list.Ir)} to i64")
+    items = ItemsOf(e, list.Ir)
+    Line(e, "  {invalid} = call i64 {Fn(e, "rt.common.Utf8Invalid.")}(ptr {items}, i64 {count})")
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca %kz.str\n")
+    valid = Label(e)
+    bad = Label(e)
+    done = Label(e)
+    Line(e, "  {good} = icmp slt i64 {invalid}, 0")
+    Line(e, "  br i1 {good}, label %{valid}, label %{bad}")
+    Open(e, valid)
+    bytes = Temp(e)
+    none = Temp(e)
+    marked = Temp(e)
+    pointer = Temp(e)
+    text = Temp(e)
+    chosen = Temp(e)
+    Line(e, "  {bytes} = call ptr {Fn(e, "std.ListString.")}(ptr {list.Ir})")
+    Line(e, "  {none} = icmp eq ptr {list.Ir}, null")
+    Line(e, "  {marked} = or i64 {count}, -9223372036854775808")
+    Line(e, "  {pointer} = insertvalue %kz.str undef, ptr {bytes}, 0")
+    Line(e, "  {text} = insertvalue %kz.str {pointer}, i64 {marked}, 1")
+    Line(e, "  {chosen} = select i1 {none}, %kz.str {Constant(e, "")}, %kz.str {text}")
+    Line(e, "  store %kz.str {chosen}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, bad)
+    other = Temp(e)
+    Line(e, "  {other} = call %kz.str {Fn(e, "rt.common.Utf8Lossy.")}(ptr {items}, i64 {count})")
+    Line(e, "  store %kz.str {other}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    r = Temp(e)
+    Line(e, "  {r} = load %kz.str, ptr {slot}")
+    return Value(StringType(), r, false)
+}
+
 // ---- the counts (R1) ------------------------------------------------------------------------------------------------------
 
 // R1: whether a value of the type holds a block with a count: a string, a `data` value with a field that holds one, a union with a
 // case that holds one. A literal string holds none, which the count of its bytes says at run time (T15).
 bool Counted(Emit e, Type type) {
-    if type == StringType() {
+    if type == StringType() || IsList(type) {
         return true
     }
 
@@ -5641,8 +7135,9 @@ bool Counted(Emit e, Type type) {
     return found
 }
 
-// Whether the IR of a value is a constant the module holds, a literal string's or a `data` value's of no fields, which holds no block.
-bool IsLiteral(string ir) => ir.StartsWith("\{ ptr ") || ir == "zeroinitializer"
+// Whether the IR of a value is a constant the module holds, a literal string's or a `data` value's of no fields, or a list's without
+// items, `null` (M11), which holds no block.
+bool IsLiteral(string ir) => ir.StartsWith("\{ ptr ") || ir == "zeroinitializer" || ir == "null"
 
 // The name in the IR of a function of the runtime's IR that stage 1 calls (Wanted), as the runtime names it.
 string Fn(Emit e, string key) => e.Rt.Calls[key] ?? "@\"{key}\""
@@ -5656,6 +7151,11 @@ void Retained(Emit e, Value v) {
 
     if v.Type == StringType() {
         Line(e, "  call void {Fn(e, "retain.string")}(%kz.str {v.Ir})")
+        return
+    }
+
+    if IsList(v.Type) {
+        Line(e, "  call void {Fn(e, "std.ListRetain.")}(ptr {v.Ir})")
         return
     }
 
@@ -5704,7 +7204,32 @@ void CountHelpers(Emit e) {
 
 void CountBody(Emit e, string kind, Type type) {
     v = Value(type, "%a0", false)
-    if IsUnion(type) {
+    if IsList(type) {
+        // M9, R1: a list's block held once more, or once less, the last holder letting go of its items' blocks and freeing it, as the
+        // C# emitter's `release` helper of a list does
+        if kind == "retain" {
+            Retained(e, v)
+        } else {
+            last = Temp(e)
+            free = Label(e)
+            done = Label(e)
+            Line(e, "  {last} = call i1 {Fn(e, "std.ListRelease.")}(ptr %a0)")
+            Line(e, "  br i1 {last}, label %{free}, label %{done}")
+            Open(e, free)
+            item = ItemType(e, type)
+            if Counted(e, item) {
+                each = Items(e, "%a0", item)
+                Released(e, Value(item, each.Item, false))
+                NextItem(e, each)
+            }
+
+            Line(e, "  call void {Fn(e, "std.ListFree.")}(ptr %a0, i64 {Measure(e, item).Bytes})")
+            Line(e, "  br label %{done}")
+            Open(e, done)
+        }
+
+        Line(e, "  ret void")
+    } else if IsUnion(type) {
         cases = CasesOf(e, type)
         labels = ByCase(e, v, cases)
         for i in 0..<cases.Count {
@@ -5870,7 +7395,7 @@ Value | Fail EmitInterp(Emit e, Interp s) {
 
         hole = ParseHole(p, s.Line)
         line = LineOf(hole)
-        x = Evaluate(e, hole, NoType())
+        x = Promoted(e, Evaluate(e, hole, NoType()))
         if x.Type == VoidType() {
             return Fail(line, "syntax", "a call with a `void` success used as a value (O10)")
         }
@@ -6009,7 +7534,23 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return Unsupported(m.Line, "a call of a member of a type")
     }
 
+    if named == "string" {
+        return StringCall(e, m)
+    }
+
+    if named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type) {
+        return EmitListCall(e, m)
+    }
+
     target = Evaluate(e, m.Args[0], NoType())
+    if IsList(target.Type) {
+        if IsChange(After(m.Callee, 1)) {
+            return Unsupported(m.Line, "a change of a list that no variable holds")
+        }
+
+        return ListRead(e, m, target)
+    }
+
     if target.Type != StringType() {
         return Unsupported(m.Line, "a call of a member of a value that is no string")
     }
@@ -6181,7 +7722,8 @@ Value Trimmed(Emit e, string id, Value text) {
 
 // The functions of the runtime's IR stage 1 calls beside those `Runtime` names, by their names or the start of their names: the count
 // of a string's block raised (R1), the text of an integer with its format (X13), the order of two strings (T32), a string's search
-// (X1), its part checked, refused and made (X2) and the ends of its trim (X4).
+// (X1), its part checked, refused and made (X2) and the ends of its trim (X4); a list's block, counted, copied, grown, changed and
+// freed (M3, M9, M11), its text (A4), the bytes of a string and the string of bytes (T15).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -6195,6 +7737,29 @@ List<string> Wanted() {
     keys.Add("std.SubstringCut.")
     keys.Add("std.TrimStart.")
     keys.Add("std.TrimEnd.")
+    keys.Add("rt.common.Allocate.")
+    keys.Add("rt.common.AllocationFailed.")
+    keys.Add("rt.common.ListText.")
+    keys.Add("rt.common.Utf8Invalid.")
+    keys.Add("rt.common.Utf8Lossy.")
+    keys.Add("std.Free.")
+    keys.Add("std.ListCount.")
+    keys.Add("std.ListItems.")
+    keys.Add("std.ListRetain.")
+    keys.Add("std.ListRelease.")
+    keys.Add("std.ListFree.")
+    keys.Add("std.ListHasRoom.")
+    keys.Add("std.ListShared.")
+    keys.Add("std.ListGrow.")
+    keys.Add("std.ListCopy.")
+    keys.Add("std.ListPush.")
+    keys.Add("std.ListShorten.")
+    keys.Add("std.ListClear.")
+    keys.Add("std.ListOf.")
+    keys.Add("std.ListAllocate.")
+    keys.Add("std.ListTakeOver.")
+    keys.Add("std.ListString.")
+    keys.Add("std.StringList.")
     return keys
 }
 
@@ -6278,9 +7843,12 @@ string VerdictSeeing(string names, string text) {
 }
 
 // Whether the IR stage 1 writes for a program holds the text given.
-bool Writes(string program, string part) {
+bool Writes(string program, string part) => WritesIn(program, part, false)
+
+// Whether the IR stage 1 writes for a program in a test build, or in a release build where `release` holds, holds the text given.
+bool WritesIn(string program, string part, bool release) {
     mut found = false
-    match Compile("t.kz", program.Bytes, false, Unbuilt()) {
+    match Compile("t.kz", program.Bytes, release, Unbuilt()) {
         Bytes ir => {
             wanted = part.Bytes
             for at in 0..<ir.Count {
@@ -6340,7 +7908,7 @@ test "a condition of another type than bool is type-mismatch" {
 }
 
 test "constructs outside the subset are not supported" {
-    check(Verdict("x = [1]\nprint(x)\n") == "1 not supported")
+    check(Verdict("x = [1]\nprint(x.IndexOf(1))\n") == "2 not supported")
     check(Verdict("print(\"a,b\".Split(\",\"))\n") == "1 not supported")
     check(Verdict("x = 3000000000\nprint(x)\n") == "1 not supported")
 }
@@ -6521,14 +8089,16 @@ test "values of two types compared, or a field given another type, are type-mism
     check(Verdict("data A(int X)\nint n = A(1)\nprint(n)\n") == "2 type-mismatch")
 }
 
-test "a data type that holds itself, a base, a default, a body, generic parameters and a list are not supported" {
+test "a data type that holds itself, in a list too, a base, a default, a body and generic parameters are not supported" {
     check(Verdict("data Node(int X, Node Next)\nprint(1)\n") == "1 not supported")
     check(Verdict("data A(B Inner)\ndata B(A Outer)\nprint(1)\n") == "1 not supported")
     check(Verdict("data A(int X)\ndata B(int Y) : A\nprint(1)\n") == "2 not supported")
     check(Verdict("data A(int X = 1)\nprint(1)\n") == "1 not supported")
     check(Verdict("data A(int X) \{\n}\nprint(1)\n") == "1 not supported")
     check(Verdict("data A<T>(T X)\nprint(1)\n") == "1 not supported")
-    check(Verdict("data A(List<int> X)\nprint(1)\n") == "1 not supported")
+    check(Verdict("data Node(int X, List<Node> Rest)\nprint(1)\n") == "1 not supported")
+    check(Verdict("data A(List<B> X)\ndata B(A Outer)\nprint(1)\n") == "1 not supported")
+    check(Verdict("union Tree(int, List<Tree>)\nprint(1)\n") == "1 not supported")
 }
 
 test "a field of void is syntax" {
@@ -6646,6 +8216,101 @@ test "a string a variable, a field or a case holds is let go of where its holder
     check(Writes(record, "define internal void @\"stage1.release.B\"("))
     check(Writes(record, "  call void @\"stage1.release.B\"("))
     check(!Writes("data B(int T)\nb = B(1)\nprint(b.T)\n", "stage1.release.B"))
+}
+
+test "a list is made, changed through a mut variable, read by its count, an item, a part and its members, walked and printed" {
+    check(Verdict("mut xs = [1, 2]\nxs.Add(3)\nxs[0] = 4\nxs.Insert(0, 5)\nprint(xs.RemoveAt(0))\nprint(xs[0..<1])\nprint(xs[0..1])\nprint(xs.Contains(2))\nxs.Clear()\nprint(xs.Count)\n") == "ok true")
+    check(Verdict("mut ys = List<string>()\nys.Add(\"a\")\nfor y in ys \{\n    print(y)\n}\nprint(ys == [\"a\"])\nprint(ys)\n") == "ok true")
+    check(Verdict("data P(List<int> Xs)\nunion U(int, List<long>)\nU u = [1]\nprint(P([1]))\nprint(u)\nList<List<int>> m = [[1], []]\nprint(m[0][0])\n") == "ok true")
+    check(Writes("xs = [1, 2]\nprint(xs)\n", " = call ptr @\"std.ListAllocate.\"(i64 2, i64 4, ptr "))
+    check(Writes("xs = [1, 2]\nprint(xs)\n", " = call %kz.str @\"rt.common.ListText.\"(ptr "))
+    check(Writes("xs = [\"a\"]\nprint(xs[0..<1])\n", " = call ptr @\"std.ListOf.\"(ptr "))
+    check(Writes("xs = [1]\nprint(xs == [1])\n", " = call i32 @\"std.ListCount.\"(ptr "))
+}
+
+test "a literal takes the list type that stands there, else its items give it, and where neither does it is cannot-infer" {
+    check(Verdict("x = []\nprint(x)\n") == "1 cannot-infer")
+    check(Verdict("x = [1, \"a\"]\nprint(x)\n") == "1 cannot-infer")
+    check(Verdict("List<int> xs = []\nprint(xs)\n") == "ok true")
+    check(Verdict("union U(int, List<int>)\nU u = [1]\nprint(u)\n") == "ok true")
+    check(Verdict("List<int> xs = [\"a\"]\nprint(xs)\n") == "1 type-mismatch")
+    check(Verdict("Bytes b = [1, 300]\nprint(b)\n") == "1 constant-overflow")
+    check(Verdict("a = [1]\nb = [..a]\nprint(b)\n") == "2 syntax")
+    check(!Writes("List<int> xs = []\nprint(xs)\n", "std.ListAllocate."))
+}
+
+test "a for over a value that is no list and an index that is no integer are type-mismatch, a list's member given another count argument-mismatch" {
+    check(Verdict("for x in 5 \{\n    print(x)\n}\n") == "1 type-mismatch")
+    check(Verdict("xs = [1]\nprint(xs[true])\n") == "2 type-mismatch")
+    check(Verdict("mut xs = [1]\nxs.Insert(0)\nprint(xs)\n") == "2 argument-mismatch")
+    check(Verdict("x = List<int>(5)\nprint(x)\n") == "1 argument-mismatch")
+    check(Verdict("x = List<Nope>(5)\nprint(x)\n") == "1 not supported")
+    check(Verdict("xs = [1, 2]\nprint(xs[1..])\n") == "2 syntax")
+    check(Verdict("byte | string x = 5\nprint(x)\n") == "ok true")
+    check(Verdict("xs = [1]\nxs.Add()\nprint(xs)\n") == "2 argument-mismatch")
+}
+
+test "a list's member or a conversion given a value of another type is type-mismatch, a literal past a byte beside one constant-overflow" {
+    check(Verdict("mut xs = [1]\nxs.AddRange([\"a\"])\nprint(xs)\n") == "2 type-mismatch")
+    check(Verdict("mut xs = [1]\nxs.AddRange(5)\nprint(xs)\n") == "2 type-mismatch")
+    check(Verdict("xs = [1]\nprint(xs.Contains(\"a\"))\n") == "2 type-mismatch")
+    check(Verdict("print(int(\"5\"))\n") == "1 type-mismatch")
+    check(Verdict("print(int(1, 2))\n") == "1 argument-mismatch")
+    check(Verdict("byte b = 1\nprint(b + 300)\n") == "2 constant-overflow")
+    check(Verdict("byte b = 1\nprint(255 == b)\n") == "ok true")
+}
+
+test "a change of a list through a variable without mut is mut-required, and a write of its item assign-immutable" {
+    check(Verdict("xs = [1]\nxs.Add(2)\nprint(xs)\n") == "2 mut-required")
+    check(Verdict("print(F([1]))\nint F(List<int> xs) \{\n    xs.Clear()\n    return 1\n}\n") == "3 mut-required")
+    check(Verdict("xs = [1]\nxs[0] = 2\nprint(xs)\n") == "2 assign-immutable")
+    check(Verdict("xs = [1]\nxs[0] = \"a\"\nprint(xs)\n") == "2 not supported")
+    check(Verdict("xs = [1]\nxs.Add(\"a\")\nprint(xs)\n") == "2 type-mismatch")
+    check(Verdict("mut xs = [1]\nxs[0] = 2\nprint(xs)\n") == "ok true")
+}
+
+test "an item or a part outside the list raises index-out-of-range, a part whose end lies before its start reversed-range" {
+    check(Verdict("xs = [1]\nprint(xs[3..1])\n") == "2 reversed-range")
+    check(Writes("xs = [1]\nn = 1\nprint(xs[n])\n", "c\"index-out-of-range\""))
+    check(Writes("xs = [1]\nn = 1\nprint(xs[n])\n", " = icmp uge i64 "))
+    check(Writes("xs = [1]\nn = 1\nprint(xs[0..<n])\n", "c\"reversed-range-at-run-time\""))
+    check(Writes("mut xs = [1]\nxs.Insert(1, 2)\nprint(xs)\n", " = icmp ugt i32 "))
+    check(!Writes("xs = [1]\nprint(xs.Count)\n", "index-out-of-range"))
+}
+
+test "a change of a block other values hold copies it first, and an Add grows a block it alone holds" {
+    program = "mut xs = [1]\nxs.Add(2)\nprint(xs)\n"
+    check(Writes(program, " = call i1 @\"std.ListShared.\"(ptr "))
+    check(Writes(program, " = call ptr @\"std.ListCopy.\"(ptr "))
+    check(Writes(program, " = call ptr @\"std.ListGrow.\"(ptr "))
+    check(Writes("mut xs = [1]\nxs[0] = 2\nprint(xs)\n", " = call ptr @\"std.ListCopy.\"(ptr "))
+    check(!Writes("mut xs = [1]\nprint(xs[0])\n", "std.ListCopy."))
+}
+
+test "a byte widens to an int and a long and is an int in an operation, and an int where a byte stands is narrowing-conversion" {
+    check(Verdict("byte b = 200\nint n = b\nlong l = b\nprint(n + l + b)\n") == "ok true")
+    check(Verdict("n = 5\nbyte b = n\nprint(b)\n") == "2 narrowing-conversion")
+    check(Verdict("byte b = 300\nprint(b)\n") == "1 constant-overflow")
+    check(Writes("byte b = 200\nprint(b + 1)\n", " = zext i8 "))
+    check(!Writes("byte b = 200\nprint(b + 1)\n", " = sext i8 "))
+}
+
+test "a conversion folds a literal, constant-overflow where it does not fit, and a narrower one raises overflow in a test build" {
+    check(Verdict("print(byte(300))\n") == "1 constant-overflow")
+    check(Verdict("print(int(5000000000))\n") == "1 constant-overflow")
+    check(Verdict("long l = 5\nprint(int(l) + byte(l))\n") == "ok true")
+    check(Writes("long l = 5\nprint(int(l))\n", " = trunc i64 "))
+    check(Writes("long l = 5\nprint(int(l))\n", "c\"overflow\""))
+    check(!WritesIn("long l = 5\nprint(int(l))\n", "c\"overflow\"", true))
+    check(WritesIn("long l = 5\nprint(int(l))\n", " = trunc i64 ", true))
+}
+
+test "the bytes of a string are the standard library's list of them, and a string of bytes the runtime's check of UTF-8" {
+    program = "s = \"a\{1}\"\nprint(string.FromUtf8Lossy(s.Bytes))\n"
+    check(Writes(program, " = call ptr @\"std.StringList.\"(ptr "))
+    check(Writes(program, " = call i64 @\"rt.common.Utf8Invalid.\"(ptr "))
+    check(Writes(program, " = call %kz.str @\"rt.common.Utf8Lossy.\"(ptr "))
+    check(Verdict("print(string.FromUtf8Lossy(1))\n") == "1 not supported")
 }
 
 test "the names of the runtime are read from its IR" {
