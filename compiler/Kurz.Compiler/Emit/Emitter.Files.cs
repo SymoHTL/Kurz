@@ -1076,6 +1076,8 @@ public sealed partial class Emitter
     /// <summary>
     /// S16: <c>for line in f.Lines() { } else { ... }</c>: the loop over the reader the file's handle holds, which holds the file while it
     /// runs, so that it pulls from the file it started with whatever its block assigns; the case <c>IoError</c> names the file's path.
+    /// The checker gives <c>Lines()</c> to a <c>File</c> alone (<c>CheckFileMethod</c>), so no socket reaches this loop and a build for
+    /// Windows needs no refusal here.
     /// </summary>
     private void EmitForInLines(ForInStatement f, CallExpression call)
     {

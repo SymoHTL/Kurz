@@ -4,10 +4,11 @@
 // comparisons and logic; `if`, `while` and `for` over a range; functions and their calls; `data` types, their values, fields,
 // equality and fields assigned through a `mut` variable, and enums, their values, equality, numbers and order. In that subset it
 // finds the errors `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
-// `break-outside-loop` and `enum-number` at the line the C# compiler names, and it says `not supported`, in the C# compiler's
-// form, to every other construct and to every other error. `stage1 build`
-// joins the IR it writes to the IR of the runtime that `kurz runtime-ir` writes and builds the whole with the clang and the
-// options that IR names; `stage1 check` reads files and builds nothing.
+// `break-outside-loop`, `enum-number`, `argument-mismatch` and, for an enum's number, `constant-overflow` at the line the C#
+// compiler names, and it says `not supported`, in the C# compiler's form, to every other construct and to every other error.
+// `stage1 build` joins the IR it writes to the IR of the runtime that `kurz runtime-ir` writes and builds the whole with the
+// clang and the options that IR names, or where that IR names the object `kurz runtime-ir --object` compiled it into, builds
+// its own module and links the object to it; `stage1 check` reads files and builds nothing.
 
 return Main(args)
 
@@ -182,11 +183,15 @@ int Build(string file, Runtime runtime, string output, bool release) {
     mut code = 1
     match Compile(file, source, release, runtime) {
         Bytes ir => {
-            mut whole = Bytes()
-            whole.AddRange(runtime.Ir)
-            whole.Add(byte(10))
-            whole.AddRange(ir)
-            code = Clang(runtime, whole, output)
+            if runtime.Object != "" {
+                code = Clang(runtime, ir, output)
+            } else {
+                mut whole = Bytes()
+                whole.AddRange(runtime.Ir)
+                whole.Add(byte(10))
+                whole.AddRange(ir)
+                code = Clang(runtime, whole, output)
+            }
         }
         Fail f => Report(file, f)
     }
@@ -194,13 +199,20 @@ int Build(string file, Runtime runtime, string output, bool release) {
     return code
 }
 
-// Hands the whole IR to the clang the runtime's IR names, on its standard input, with the options it names after the output, as
-// the C# compiler's build hands its IR to clang.
+// Hands the IR to the clang the runtime's IR names, on its standard input, with the options it names after the output, as the C#
+// compiler's build hands its IR to clang; where the runtime's IR names its object, the IR is the program's module alone, and clang
+// links the object to it, which `-x none` has it read as the file its name says.
 int Clang(Runtime runtime, Bytes ir, string output) {
     mut words = List<string>()
     words.Add("-x")
     words.Add("ir")
     words.Add("-")
+    if runtime.Object != "" {
+        words.Add("-x")
+        words.Add("none")
+        words.Add(runtime.Object)
+    }
+
     words.Add("-o")
     words.Add(output)
     for option in Words(runtime.Options) {
@@ -253,16 +265,19 @@ string Indented(string text) {
 
 // ---- the runtime's IR -----------------------------------------------------------------------------------------------------
 
-// What the runtime's IR names: its build, the clang and the options it is built with, the names every file sees, the runtime's
-// functions a program of the subset calls, by their names in the IR, which carry the line of their declaration (the text of a
-// `data` value calls the room of a string, the count of a number's digits, their write and the take-over of a string's block),
-// the functions it declares, the number of its compile unit, -1 where it has no line tables, the first number of metadata it
-// leaves free, and its text.
+// What the runtime's IR names: its build, the clang and the options it is built with, the names every file sees, the object it
+// was compiled into, "" where it names none, the runtime's functions a program of the subset calls, by their names in the IR,
+// which carry the line of their declaration (the text of a `data` value calls the room of a string, the count of a number's
+// digits, their write and the take-over of a string's block), the functions it declares, and where it names an object, the
+// declaration of each function a program calls, by its name, the definition of each of its types, by its name, and the nodes
+// of its module's flags; the number of its compile unit, -1 where it has no line tables, the first number of metadata it leaves
+// free, and its text.
 data Runtime(
     string Build,
     string Clang,
     string Options,
     List<string> Names,
+    string Object,
     string Print,
     string Text,
     string Raise,
@@ -273,13 +288,16 @@ data Runtime(
     string WriteDigits,
     string TakeOver,
     List<string> Declared,
+    Map<string, string> Callees,
+    Map<string, string> Types,
+    List<string> Flags,
     int Unit,
     int Free,
     Bytes Ir,
     Map<string, string> Calls)
 
 // The runtime of the tests of stage 1, whose programs are read and not built: it names no function the IR defines.
-Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), -1, 0, Bytes(), Map<string, string>())
+Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>())
 
 Runtime | Fail ReadRuntime(Bytes text) {
     n = text.Count
@@ -304,7 +322,20 @@ Runtime | Fail ReadRuntime(Bytes text) {
         return Fail(1, "", "its first lines are not `; build:`, `; clang:`, `; options:` and `; names:`")
     }
 
-    define = "define internal ".Bytes
+    // the fifth line of a text the second form of `kurz runtime-ir` writes: the object it compiled the text into
+    mut object = ""
+    objectLine = "; object: ".Bytes
+    if Starts(text, start, objectLine) {
+        mut end = start
+        while end < n && text[end] != 10 {
+            end = end + 1
+        }
+
+        object = Trimmed(text, start + objectLine.Count, end)
+        start = end + 1
+    }
+
+    define = "define ".Bytes
     declare = "declare ".Bytes
     mut printer = ""
     mut number = ""
@@ -318,9 +349,15 @@ Runtime | Fail ReadRuntime(Bytes text) {
     mut declared = List<string>()
     mut calls = Map<string, string>()
     wanted = Wanted()
+    mut callees = Map<string, string>()
+    mut types = Map<string, string>()
+    mut flagNodes = Map<int, int>()
+    mut moduleFlags = List<string>()
     mut unit = -1
     mut free = 0
     unitLine = "!llvm.dbg.cu = !\{!".Bytes
+    flagsLine = "!llvm.module.flags = ".Bytes
+    typeWord = " = type ".Bytes
     mut line = start
     while line < n {
         mut end = line
@@ -330,39 +367,72 @@ Runtime | Fail ReadRuntime(Bytes text) {
 
         if Starts(text, line, define) {
             name = NameIn(text, line, end)
+            callee = "@\"{name}\""
+            mut called = true
             if printer == "" && name.StartsWith("rt.common.Print.") {
-                printer = "@\"{name}\""
+                printer = callee
             } else if number == "" && name.StartsWith("rt.common.TextOfLong.") {
-                number = "@\"{name}\""
+                number = callee
             } else if raise == "" && name.StartsWith("rt.common.Raise.") {
-                raise = "@\"{name}\""
+                raise = callee
             } else if same == "" && name.StartsWith("rt.common.Same.") {
-                same = "@\"{name}\""
+                same = callee
             } else if release == "" && name == "release.string" {
-                release = "@\"{name}\""
+                release = callee
             } else if allocate == "" && name.StartsWith("rt.common.AllocateString.") {
-                allocate = "@\"{name}\""
+                allocate = callee
             } else if digits == "" && name.StartsWith("rt.common.DigitCount.") {
-                digits = "@\"{name}\""
+                digits = callee
             } else if write == "" && name.StartsWith("rt.common.WriteDigits.") {
-                write = "@\"{name}\""
+                write = callee
             } else if takeOver == "" && name.StartsWith("std.StringTakeOver.") {
-                takeOver = "@\"{name}\""
+                takeOver = callee
             } else {
+                called = false
                 for key in wanted {
                     if !calls.ContainsKey(key) && (name == key || (key.EndsWith(".") && name.StartsWith(key))) {
-                        calls[key] = "@\"{name}\""
+                        calls[key] = callee
+                        called = true
                     }
                 }
+            }
+
+            if called && object != "" {
+                callees[callee] = Declaration(text, line, end)
             }
         } else if Starts(text, line, declare) {
             declared.Add(NameIn(text, line, end))
         } else if Starts(text, line, unitLine) {
             unit = int(NumberAt(text, line + unitLine.Count))
+        } else if Starts(text, line, flagsLine) {
+            for k in line + flagsLine.Count..<end {
+                if text[k] == 33 && k + 1 < end && IsDigit(text[k + 1]) {
+                    flagNodes[int(NumberAt(text, k + 1))] = 1
+                }
+            }
         } else if line + 1 < n && text[line] == 33 && IsDigit(text[line + 1]) {
             id = int(NumberAt(text, line + 1))
             if id >= free {
                 free = id + 1
+            }
+
+            if object != "" && flagNodes.ContainsKey(id) {
+                mut body = line + 1
+                while body < end && text[body] != 61 {
+                    body = body + 1
+                }
+
+                moduleFlags.Add(Trimmed(text, body + 2, end))
+            }
+        } else if object != "" && text[line] == 37 {
+            // a type's definition, `%kz.str = type { ptr, i64 }`, by its name
+            mut space = line
+            while space < end && text[space] != 32 {
+                space = space + 1
+            }
+
+            if Starts(text, space, typeWord) {
+                types[Trimmed(text, line, space)] = Trimmed(text, line, end)
             }
         }
 
@@ -379,7 +449,63 @@ Runtime | Fail ReadRuntime(Bytes text) {
         }
     }
 
-    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), printer, number, raise, same, release, allocate, digits, write, takeOver, declared, unit, free, text, calls)
+    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls)
+}
+
+// The text of a line from `from` to `end`, without the carriage return a line of Windows ends in.
+string Trimmed(Bytes text, int from, int end) {
+    mut last = end
+    if last > from && text[last - 1] == 13 {
+        last = last - 1
+    }
+
+    return string.FromUtf8Lossy(text[from..<last])
+}
+
+// The declaration of the function a line of the runtime's IR defines, where the runtime is linked and not joined: `declare`, its
+// result, its name and its parameters, as the definition writes them, without its linkage and the attributes and metadata after
+// its parameters.
+string Declaration(Bytes text, int line, int end) {
+    mut from = line + 7
+    hidden = "internal ".Bytes
+    if Starts(text, from, hidden) {
+        from = from + hidden.Count
+    }
+
+    mut at = from
+    while at < end && text[at] != 64 {
+        at = at + 1
+    }
+
+    if at + 1 < end && text[at + 1] == 34 {
+        at = at + 2
+        while at < end && text[at] != 34 {
+            at = at + 1
+        }
+    }
+
+    while at < end && text[at] != 40 {
+        at = at + 1
+    }
+
+    mut depth = 0
+    mut close = at
+    while close < end && (depth != 1 || text[close] != 41) {
+        if text[close] == 40 {
+            depth = depth + 1
+        } else if text[close] == 41 {
+            depth = depth - 1
+        }
+
+        close = close + 1
+    }
+
+    mut stop = end
+    if close < end {
+        stop = close + 1
+    }
+
+    return "declare {Trimmed(text, from, stop)}"
 }
 
 // The decimal number whose first digit stands at `at`.
@@ -2404,10 +2530,11 @@ data Value(Type Type, string Ir, bool Fixed)
 data Shape(string Key, string Name, int Line, List<Type> Cases)
 
 // The names of the checker are found through maps, as Rust's compiler finds them through hash maps (the owner, 2026-12-13, issue
-// 763, comment 7682210617): the functions, the `data` types and the enums of the file by their names, each to its place in its
-// list; the variables in sight by their names, each to its place in `Vars`, which holds the depth of its scope, since a name in
-// sight is declared once (V9); the names every file sees and the functions the runtime's IR declares; and the names of the
-// outermost level of the top-level code.
+// 763, comment 7682210617, "Map", for the variables and the functions; the other maps *(assumed: the answer read for every
+// table of names stage 1 keeps)*): the functions, the `data` types and the enums of the file by their names, each to its place
+// in its list; the variables in sight by their names, each to its place in `Vars`, which holds the depth of its scope, since a
+// name in sight is declared once (V9); the names every file sees and the functions the runtime's IR declares; and the names of
+// the outermost level of the top-level code.
 class Emit(
     string File,
     bool Release,
@@ -2461,7 +2588,8 @@ class Emit(
     mut int LoopRegion,
     mut int LoopDepth,
     mut List<Type> Counts,
-    mut Map<string, int> CountAt)
+    mut Map<string, int> CountAt,
+    mut int Unit)
 
 Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
     mut utf8 = false
@@ -2555,14 +2683,28 @@ Fail Alone(Emit e, Fail f) {
     return f
 }
 
+// The first number of the module's own nodes of metadata: after the runtime's where its text is joined, 0 where its object is linked.
+int FirstNode(Runtime rt) {
+    if rt.Object != "" {
+        return 0
+    }
+
+    return rt.Free
+}
+
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", rt.Free, -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, List<Type>(), Map<string, int>())
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, List<Type>(), Map<string, int>(), rt.Unit)
     for name in rt.Names {
         e.Sees[name] = 1
     }
 
-    for name in rt.Declared {
-        e.Outside[name] = 1
+    // where the runtime's text is joined, a function it declares is not declared again; where its object is linked, the module is
+    // the program's alone and declares what it calls
+    linked = rt.Object != ""
+    if !linked {
+        for name in rt.Declared {
+            e.Outside[name] = 1
+        }
     }
 
     for g in program.Functions {
@@ -2580,10 +2722,25 @@ Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, Li
 
 // The file's declarations, its top-level code and its functions, as IR text.
 Bytes | Fail Generated(Emit e, Program program) {
+    linked = e.Rt.Object != ""
     Declarations(e)
     if e.Rt.Unit >= 0 {
         e.FileMeta = Metadata(e, "!DIFile(filename: \"{Escaped(e.File)}\", directory: \".\")")
         e.TypeMeta = Metadata(e, "!DISubroutineType(types: !\{})")
+        if linked {
+            // a compile unit of the module's own, and the flags of the runtime's module, which name the version and the form of the
+            // line tables, so that the tables of both modules reach the executable and a trace names the program's frames
+            e.Unit = Metadata(e, "distinct !DICompileUnit(language: DW_LANG_C, file: !{e.FileMeta}, producer: \"stage1\", isOptimized: false, runtimeVersion: 0, emissionKind: LineTablesOnly)")
+            mut nodes = List<string>()
+            for flag in e.Rt.Flags {
+                nodes.Add("!{Metadata(e, flag)}")
+            }
+
+            mut named = e.Metadata
+            e.Metadata = ""
+            named = "{named}!llvm.dbg.cu = !\{!{e.Unit}}\n!llvm.module.flags = !\{{string.Join(", ", nodes)}}\n"
+            e.Metadata = named
+        }
     }
 
     for r in e.Records {
@@ -2603,7 +2760,13 @@ Bytes | Fail Generated(Emit e, Program program) {
     EmitBlock(e, program.Main, "", "")
     Pop(e)
     Line(e, "  ret void")
-    Close(e, "define internal void @kz.main() uwtable \"probe-stack\"=\"inline-asm\"{main} \{")
+    mut linkage = "internal "
+    if linked {
+        linkage = ""
+    }
+
+    // `kz.main`, which the runtime's `main` calls: in the object's module where that is linked, so not internal there
+    Close(e, "define {linkage}void @kz.main() uwtable \"probe-stack\"=\"inline-asm\"{main} \{")
     for f in e.Functions {
         EmitFunction(e, f)
     }
@@ -2619,6 +2782,17 @@ Bytes | Fail Generated(Emit e, Program program) {
 
     mut out = e.Globals
     e.Globals = ""
+    if linked {
+        // the runtime's types the module names: a string's, which its code writes, and those its declarations name
+        mut texts = List<string>()
+        texts.Add("%kz.str")
+        for i in 0..<e.Used.Count {
+            texts.Add(e.Declarations[i])
+        }
+
+        out = "{out}{TypesNamed(e.Rt, texts)}"
+    }
+
     for i in 0..<e.Used.Count {
         if !e.Outside.ContainsKey(e.Used[i]) {
             out = "{out}{e.Declarations[i]}\n"
@@ -2631,8 +2805,9 @@ Bytes | Fail Generated(Emit e, Program program) {
 
 // The declarations of the file, put into their maps and checked, in this order: the `data` types, the enums, the functions,
 // then the types their fields, parameters and results name, each found among the file's (Resolve). A type or a function named as a
-// name every file sees is `redeclared` (V9, W1); a second type or function of one name, and a type named as a function, are not
-// read.
+// name every file sees is `redeclared` (V9, W1), and so is one named as a type of the file declared on a line before it (V9,
+// `NewType`); a second function of one name, and a type or a function named as a type of the file declared further down the
+// file, are not read.
 void | Fail Declarations(Emit e) {
     for i in 0..<e.Records.Count {
         r = e.Records[i]
@@ -2698,7 +2873,8 @@ void | Fail Declarations(Emit e) {
 
     e.Records = records
     for r in e.Records {
-        if Holds(e, r, r.Id, 0) {
+        mut walked = Map<string, int>()
+        if Holds(e, r, r.Id, mut walked) {
             return Unsupported(r.Line, "a `data` type that holds a value of its own type, a block with a count (D10)")
         }
     }
@@ -2836,7 +3012,10 @@ bool Encloses(Emit e, Type type, string id, int depth) {
 }
 
 // V9, W1: a type of the file named as a name every file sees, or as a type of the file declared on a line before it, is
-// `redeclared`; one named as a type declared on a later line is not read.
+// `redeclared`; one named as a type declared on a later line is not read. The `data` types are checked before the enums
+// (`Declarations`), so where an enum stands on a line before a `data` type of its name, the enum is the one not read, at its
+// own line, where the C# checker gives `redeclared` at the line of the `data` type (one of the three errors the record leaves
+// to the C# compiler).
 void | Fail NewType(Emit e, string id, int line) {
     if e.Sees.ContainsKey(id) {
         return Fail(line, "redeclared", "`{id}` is a name every file sees (V9, W1)")
@@ -2896,14 +3075,12 @@ void | Fail Values(Enumeration x) {
 }
 
 // Whether a value of the `data` type holds a value of the type named, through its fields and theirs, a block with a count where
-// it does (D10, `Layout.IsBlock`); a chain deeper than the count of the file's types holds a cycle.
-bool Holds(Emit e, Record r, string id, int depth) {
-    if depth > e.Records.Count + e.Unions.Count {
-        return true
-    }
-
+// it does (D10, `Layout.IsBlock`). `walked` keeps the types walked for the type checked, so that each type is walked once for
+// each type checked, as the C# compiler's `Layout.Reaches` keeps the types it saw, and the walk of a type is linear in the
+// fields of the file; a cycle the type named is not in ends at a type walked.
+bool Holds(Emit e, Record r, string id, mut Map<string, int> walked) {
     for f in r.Fields {
-        if Reaches(e, f.Type, id, depth) {
+        if Reaches(e, f.Type, id, mut walked) {
             return true
         }
     }
@@ -2911,23 +3088,30 @@ bool Holds(Emit e, Record r, string id, int depth) {
     return false
 }
 
-// Whether a value of the type holds a value of the `data` type named: as that type, in its fields, or in a case of a union (D9).
-bool Reaches(Emit e, Type type, string id, int depth) {
-    if depth > e.Records.Count + e.Unions.Count {
-        return true
-    }
-
+// Whether a value of the type holds a value of the `data` type named: as that type, in its fields, or in a case of a union (D9),
+// each `data` type and each union walked once for the type checked (`Holds`).
+bool Reaches(Emit e, Type type, string id, mut Map<string, int> walked) {
     mut found = false
     match type {
-        DataOf d => found = d.Name == id || Holds(e, TheRecord(e, d.Name), id, depth + 1)
-        UnionOf => {
-            for c in CasesOf(e, type) {
-                if !found && Reaches(e, c, id, depth + 1) {
-                    found = true
+        DataOf d => {
+            if d.Name == id {
+                found = true
+            } else if !walked.ContainsKey(d.Name) {
+                walked[d.Name] = 1
+                found = Holds(e, TheRecord(e, d.Name), id, mut walked)
+            }
+        }
+        UnionOf u => {
+            if !walked.ContainsKey("union {u.Key}") {
+                walked["union {u.Key}"] = 1
+                for c in CasesOf(e, type) {
+                    if !found && Reaches(e, c, id, mut walked) {
+                        found = true
+                    }
                 }
             }
         }
-        ListOf l => found = Reaches(e, ItemOf(e, l), id, depth + 1)
+        ListOf l => found = Reaches(e, ItemOf(e, l), id, mut walked)
         else => found = false
     }
 
@@ -3541,8 +3725,10 @@ Value | Fail Unwrap(Emit e, Value v, int line) {
 }
 
 // The IR text grows in place, as Rust's `String::push_str` grows its buffer (X16), by the measurement of the ways of building it
-// (the owner, 2026-12-13, issue 763, comment 7682210617): a field of `Emit` that holds a text gives its block to a local and holds
-// the empty string while the local grows, so that no other value holds the block then, and the local's text goes back into it.
+// (the owner, 2026-12-13, issue 763, comment 7682210617, "idk the most performant and bug free one"; *(assumed: the reading,
+// the fastest way whose tests and fenced runs pass and, where two are within noise, the string grown in place, which the
+// measurement of 2026-12-14 found)*): a field of `Emit` that holds a text gives its block to a local and holds the empty string
+// while the local grows, so that no other value holds the block then, and the local's text goes back into it.
 
 // A line of a function's body; an instruction of a test build carries the place of the statement it belongs to (`!dbg`), as the C#
 // compiler's do, so that the line tables name the line of a frame.
@@ -3604,7 +3790,7 @@ string Subprogram(Emit e, string name, string symbol, int line) {
         return ""
     }
 
-    e.Scope = Metadata(e, "distinct !DISubprogram(name: \"{name}\", linkageName: \"{symbol}\", scope: !{e.FileMeta}, file: !{e.FileMeta}, line: {line}, type: !{e.TypeMeta}, scopeLine: {line}, spFlags: DISPFlagDefinition, unit: !{e.Rt.Unit})")
+    e.Scope = Metadata(e, "distinct !DISubprogram(name: \"{name}\", linkageName: \"{symbol}\", scope: !{e.FileMeta}, file: !{e.FileMeta}, line: {line}, type: !{e.TypeMeta}, scopeLine: {line}, spFlags: DISPFlagDefinition, unit: !{e.Unit})")
     e.Here = line
     e.Located = -1
     return " !dbg !{e.Scope}"
@@ -3668,6 +3854,76 @@ string Constant(Emit e, string text) {
     operand = "\{ ptr @\"stage1.s.{e.Strings}\", i64 {bytes.Count} }"
     e.Literals[text] = operand
     return operand
+}
+
+// A function of the runtime the program calls, by its name in the IR: where the runtime's object is linked, the module declares it
+// as the runtime's IR defines it.
+string Callee(Emit e, string name) {
+    declaration = e.Rt.Callees[name] ?? ""
+    if declaration != "" {
+        Use(e, name, declaration)
+    }
+
+    return name
+}
+
+// The definitions of the runtime's types that the texts name, and of the types those name in turn, each once.
+string TypesNamed(Runtime rt, List<string> texts) {
+    mut out = ""
+    mut seen = Map<string, int>()
+    mut work = List<string>()
+    for text in texts {
+        work.Add(text)
+    }
+
+    mut i = 0
+    while i < work.Count {
+        for name in TypeNames(work[i]) {
+            definition = rt.Types[name] ?? ""
+            if definition != "" && !seen.ContainsKey(name) {
+                seen[name] = 1
+                out = "{out}{definition}\n"
+                work.Add(definition)
+            }
+        }
+
+        i = i + 1
+    }
+
+    return out
+}
+
+// The names of the types a text of IR names: `%kz.str`, `%"name"`.
+List<string> TypeNames(string text) {
+    bytes = text.Bytes
+    mut names = List<string>()
+    mut at = 0
+    while at < bytes.Count {
+        if bytes[at] == 37 {
+            mut close = at + 1
+            if close < bytes.Count && bytes[close] == 34 {
+                close = close + 1
+                while close < bytes.Count && bytes[close] != 34 {
+                    close = close + 1
+                }
+
+                if close < bytes.Count {
+                    close = close + 1
+                }
+            } else {
+                while close < bytes.Count && (IsLetter(bytes[close]) || IsDigit(bytes[close]) || bytes[close] == 46 || bytes[close] == 36 || bytes[close] == 45) {
+                    close = close + 1
+                }
+            }
+
+            names.Add(string.FromUtf8Lossy(bytes[at..<close]))
+            at = close
+        } else {
+            at = at + 1
+        }
+    }
+
+    return names
 }
 
 void Use(Emit e, string name, string declaration) {
@@ -4094,9 +4350,9 @@ void | Fail EmitPrint(Emit e, Print p) {
     }
 
     shown = ShowOf(e, v)
-    Line(e, "  call void {e.Rt.Print}(i32 1, %kz.str {shown.Ir}, %kz.str {e.FileText}, i32 {p.Line})")
+    Line(e, "  call void {Callee(e, e.Rt.Print)}(i32 1, %kz.str {shown.Ir}, %kz.str {e.FileText}, i32 {p.Line})")
     if shown.Made {
-        Line(e, "  call void {e.Rt.Release}(%kz.str {shown.Ir})")
+        Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {shown.Ir})")
     }
 }
 
@@ -4113,7 +4369,7 @@ Shown ShowOf(Emit e, Value v) {
     if IsInteger(v.Type) {
         wide = Widen(e, v, LongType())
         text = Temp(e)
-        Line(e, "  {text} = call %kz.str {e.Rt.Text}(i64 {wide.Ir})")
+        Line(e, "  {text} = call %kz.str {Callee(e, e.Rt.Text)}(i64 {wide.Ir})")
         return Shown(text, true)
     }
 
@@ -4248,7 +4504,7 @@ string Joined(Emit e, List<Piece> pieces) {
             Line(e, "  {negative} = icmp slt i64 {p.Ir}, 0")
             Line(e, "  {minus} = sub i64 0, {p.Ir}")
             Line(e, "  {magnitude} = select i1 {negative}, i64 {minus}, i64 {p.Ir}")
-            Line(e, "  {digitCount} = call i64 {e.Rt.DigitCount}(i64 {magnitude})")
+            Line(e, "  {digitCount} = call i64 {Callee(e, e.Rt.DigitCount)}(i64 {magnitude})")
             Line(e, "  {sign} = zext i1 {negative} to i64")
             Line(e, "  {count} = add i64 {digitCount}, {sign}")
             magnitudes.Add(magnitude)
@@ -4270,7 +4526,7 @@ string Joined(Emit e, List<Piece> pieces) {
     }
 
     bytes = Temp(e)
-    Line(e, "  {bytes} = call ptr {e.Rt.Allocate}(i64 {total})")
+    Line(e, "  {bytes} = call ptr {Callee(e, e.Rt.Allocate)}(i64 {total})")
     Use(e, "llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)")
     mut at = "0"
     for i in 0..<pieces.Count {
@@ -4282,7 +4538,7 @@ string Joined(Emit e, List<Piece> pieces) {
             Line(e, "  store i8 45, ptr {to}")
             Line(e, "  {after} = getelementptr i8, ptr {to}, i64 {signs[i]}")
             Line(e, "  {width} = trunc i64 {digits[i]} to i32")
-            Line(e, "  call void {e.Rt.WriteDigits}(ptr {after}, i64 {magnitudes[i]}, i32 {width})")
+            Line(e, "  call void {Callee(e, e.Rt.WriteDigits)}(ptr {after}, i64 {magnitudes[i]}, i32 {width})")
         } else {
             from = Temp(e)
             Line(e, "  {from} = extractvalue %kz.str {pieces[i].Ir}, 0")
@@ -4294,7 +4550,7 @@ string Joined(Emit e, List<Piece> pieces) {
         at = next
     }
 
-    Line(e, "  call void {e.Rt.TakeOver}(ptr {bytes}, i64 {total})")
+    Line(e, "  call void {Callee(e, e.Rt.TakeOver)}(ptr {bytes}, i64 {total})")
     pointer = Temp(e)
     marked = Temp(e)
     text = Temp(e)
@@ -4303,7 +4559,7 @@ string Joined(Emit e, List<Piece> pieces) {
     Line(e, "  {text} = insertvalue %kz.str {pointer}, i64 {marked}, 1")
     for p in pieces {
         if p.Held {
-            Line(e, "  call void {e.Rt.Release}(%kz.str {p.Ir})")
+            Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {p.Ir})")
         }
     }
 
@@ -4343,10 +4599,17 @@ void | Fail EmitAssign(Emit e, Assign a) {
 // its path through the fields of fields; through an immutable variable, a parameter or a loop's variable `assign-immutable` (D4).
 // Through a `mut` variable, a member that is no field is `unknown-name` (V10), and the `Number` of a value of an enum that numbers
 // none `enum-number` (D20); through another variable the C# compiler names both errors, which this compiler does not name. A path
-// through a value of another type is not read.
+// through a value of another type is not read. In a function, a root named as a top-level variable is `unknown-name` (F16,
+// V10), as `Load` gives a read of it. The value stored is counted as R1 counts a string a field holds: taken over from its
+// region, or counted once more where something else holds it (`Owned`), and the value it overwrites let go of after the store
+// (`StoreOver`); a `data` value is a structure in its variable's own place, no block (D10).
 void | Fail EmitSetField(Emit e, SetField s) {
     at = Find(e, s.Root)
     if at < 0 {
+        if e.InFunction && e.TopNames.ContainsKey(s.Root) {
+            return Fail(s.Line, "unknown-name", "`{s.Root}` is a top-level variable, which a top-level function does not read (F16, V10)")
+        }
+
         return Unsupported(s.Line, "an assignment to a member of a name that is no variable in sight")
     }
 
@@ -4653,7 +4916,7 @@ Value | Fail Condition(Emit e, Expr x) {
 }
 
 void Raise(Emit e, string id, int line) {
-    Line(e, "  call void {e.Rt.Raise}(%kz.str {Constant(e, id)}, %kz.str {e.FileText}, i32 {line})")
+    Line(e, "  call void {Callee(e, e.Rt.Raise)}(%kz.str {Constant(e, id)}, %kz.str {e.FileText}, i32 {line})")
     Line(e, "  unreachable")
 }
 
@@ -4916,7 +5179,9 @@ Value | Fail Load(Emit e, Name n) {
 // enum whose declaration numbers its values, `Number`, an `int`, which an enum that numbers none does not have (`enum-number`,
 // D20). Another member of a `data` value, of a value of an enum or of the name of a type of the file is `unknown-name` (D1, D12,
 // V10), but `From` of an enum's name, a function, which stands here with no call (`syntax`, D18, F11); a member of a value of
-// another type is not read.
+// another type is not read. No count is taken of the field read, which borrows its value as a parameter and a loop's variable
+// do (R1): a `data` value is a structure in its variable's own place, no block (D10), and an assignment to a field lets go of
+// what the field held only after it stored the new value (`StoreOver`) (`knowledge/a-borrow-outlives-its-source.md`).
 Value | Fail EmitMember(Emit e, Member m) {
     mut type = ""
     match m.Target {
@@ -5059,7 +5324,9 @@ Value | Fail EmitCall(Emit e, Call c) {
 
 // D2: a `data` value, made by its type's name and an argument for each field in order, each given as its field's type takes it
 // (Coerce); a call with other than an argument for each field is `argument-mismatch` (D11), a call of a type without fields,
-// whose value is its bare name, `syntax` (D8).
+// whose value is its bare name, `syntax` (D8). An argument put into the value is counted as R1 counts a string a field holds:
+// taken over from its region, or counted once more where something else holds it; a `data` value is a structure in its
+// variable's own place, no block (D10).
 Value | Fail EmitRecord(Emit e, Call c) {
     r = TheRecord(e, c.Callee)
     if r.Fields.Count == 0 {
@@ -5833,7 +6100,7 @@ string Predicate(string op) => match op {
 string Equal(Emit e, Type type, string left, string right) {
     if type == StringType() {
         same = Temp(e)
-        Line(e, "  {same} = call i1 {e.Rt.Same}(%kz.str {left}, %kz.str {right})")
+        Line(e, "  {same} = call i1 {Callee(e, e.Rt.Same)}(%kz.str {left}, %kz.str {right})")
         return same
     }
 
@@ -6959,7 +7226,7 @@ Shown ListText(Emit e, Value v) {
         Open(e, body)
         Line(e, "  {p} = getelementptr %kz.str, ptr {buffer}, i64 {i}")
         Line(e, "  {t} = load %kz.str, ptr {p}")
-        Line(e, "  call void {e.Rt.Release}(%kz.str {t})")
+        Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {t})")
         Line(e, "  {n} = add i64 {i}, 1")
         Line(e, "  store i64 {n}, ptr {at}")
         Line(e, "  br label %{check}")
@@ -7139,8 +7406,9 @@ bool Counted(Emit e, Type type) {
 // items, `null` (M11), which holds no block.
 bool IsLiteral(string ir) => ir.StartsWith("\{ ptr ") || ir == "zeroinitializer" || ir == "null"
 
-// The name in the IR of a function of the runtime's IR that stage 1 calls (Wanted), as the runtime names it.
-string Fn(Emit e, string key) => e.Rt.Calls[key] ?? "@\"{key}\""
+// The name in the IR of a function of the runtime's IR that stage 1 calls (Wanted), as the runtime names it, and declared in the
+// module where the runtime's object is linked (Callee).
+string Fn(Emit e, string key) => Callee(e, e.Rt.Calls[key] ?? "@\"{key}\"")
 
 // R1: one more holder of every block the value holds, as the C# emitter's `Retain` makes it: a string's by the runtime's
 // `retain.string`, a `data` value's and a union's by a function of the module for its type (CountHelper).
@@ -7170,7 +7438,7 @@ void Released(Emit e, Value v) {
     }
 
     if v.Type == StringType() {
-        Line(e, "  call void {e.Rt.Release}(%kz.str {v.Ir})")
+        Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {v.Ir})")
         return
     }
 
@@ -7801,6 +8069,7 @@ test "a declaration of a name in sight is redeclared" {
 test "a function reads no top-level variable and declares none of their names" {
     check(Verdict("n = 1\nprint(n)\nint F() => n\n") == "3 unknown-name")
     check(Verdict("n = 1\nprint(n)\nint F(int n) => 1\n") == "3 redeclared")
+    check(Verdict("data P(int X)\nmut p = P(1)\nvoid F() \{\n    p.X = 2\n}\nF()\nprint(p)\n") == "4 unknown-name")
 }
 
 test "a name nothing declared is unknown-name" {
@@ -7831,6 +8100,19 @@ string TestCalls(string missing) {
     return text
 }
 
+// The lines of `TestRuntime("List")`, its head and each `define` line that defines no function whose name starts with the name
+// given.
+string Lacking(string name) {
+    mut text = ""
+    for line in TestRuntime("List").Split("\n") {
+        if line != "" && !line.Contains("@\"{name}") {
+            text = "{text}{line}\n"
+        }
+    }
+
+    return text
+}
+
 // What `stage1 check` says of a program on a runtime whose names every file sees are those given.
 string VerdictSeeing(string names, string text) {
     mut verdict = ""
@@ -7843,12 +8125,19 @@ string VerdictSeeing(string names, string text) {
 }
 
 // Whether the IR stage 1 writes for a program holds the text given.
-bool Writes(string program, string part) => WritesIn(program, part, false)
+bool Writes(string program, string part) => WritesOn(program, Unbuilt(), part)
 
 // Whether the IR stage 1 writes for a program in a test build, or in a release build where `release` holds, holds the text given.
-bool WritesIn(string program, string part, bool release) {
+bool WritesIn(string program, string part, bool release) => WritesBuilt(program, Unbuilt(), part, release)
+
+// Whether the IR stage 1 writes for a program on the runtime given holds the text given.
+bool WritesOn(string program, Runtime rt, string part) => WritesBuilt(program, rt, part, false)
+
+// Whether the IR stage 1 writes for a program on the runtime given, in a test build or in a release build where `release` holds,
+// holds the text given.
+bool WritesBuilt(string program, Runtime rt, string part, bool release) {
     mut found = false
-    match Compile("t.kz", program.Bytes, release, Unbuilt()) {
+    match Compile("t.kz", program.Bytes, release, rt) {
         Bytes ir => {
             wanted = part.Bytes
             for at in 0..<ir.Count {
@@ -7877,7 +8166,7 @@ test "a data type and an enum named as a name every file sees are redeclared at 
 test "a variable, a parameter and a loop's variable named as a name every file sees are not supported" {
     mut names = List<string>()
     names.Add("gauge")
-    rt = Runtime("check", "", "", names, "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), -1, 0, Bytes(), Map<string, string>())
+    rt = Runtime("check", "", "", names, "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>())
     check(VerdictOn("gauge = 1\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("mut gauge = 1\ngauge = 2\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("print(F(1))\nint F(int gauge) => gauge\n", rt) == "2 not supported")
@@ -8099,6 +8388,22 @@ test "a data type that holds itself, in a list too, a base, a default, a body an
     check(Verdict("data Node(int X, List<Node> Rest)\nprint(1)\n") == "1 not supported")
     check(Verdict("data A(List<B> X)\ndata B(A Outer)\nprint(1)\n") == "1 not supported")
     check(Verdict("union Tree(int, List<Tree>)\nprint(1)\n") == "1 not supported")
+    // a type that holds a value of a type that holds itself is not the one refused: that type is, at its line
+    check(Verdict("data A(B Inner)\ndata B(B Next)\nprint(1)\n") == "2 not supported")
+    // 40 types, each with two fields of the type after it, checked within 10 s: the walk that keeps the types walked took under
+    // 1 ms in `kurz test` on Linux (2026-12-14), and 22 ms for 400 such types, so that 10 s holds a loaded runner; a walk that
+    // keeps none walks 2^39 paths from the first, and took 717 ms at 22 types, about twice as long for each type more, so about
+    // two days at 40, which `SelfHostTests` ends at the two minutes it gives `kurz test`
+    mut nested = ""
+    for i in 0..<39 {
+        nested = "{nested}data T{i}(T{i + 1} Left, T{i + 1} Right)\n"
+    }
+
+    nested = "{nested}data T39(int X)\nprint(1)\n"
+    instant start = instant.Now
+    verdict = Verdict(nested)
+    check(start.Elapsed < 10s)
+    check(verdict == "ok true")
 }
 
 test "a field of void is syntax" {
@@ -8324,6 +8629,7 @@ test "the names of the runtime are read from its IR" {
             check(r.Names.Count == 2 && Has(r.Names, "HttpError") && r.Unit == 0 && r.Free == 13)
             check((r.Calls["std.Find."] ?? "") == "@\"std.Find.12\"" && (r.Calls["retain.string"] ?? "") == "@\"retain.string\"")
             check(r.Calls.Count == Wanted().Count)
+            check(r.Object == "" && r.Callees.Count == 0 && r.Types.Count == 0 && r.Flags.Count == 0)
         }
         Fail f => check(f.Text == "")
     }
@@ -8333,8 +8639,72 @@ test "the names of the runtime are read from its IR" {
         Fail f => check(f.Text == "it defines no std.TrimEnd.")
     }
 
-    match ReadRuntime("; build: test\n; clang: clang\n; options: -O0\n; names: List\ndefine internal void @\"rt.common.Print.7\"() \{\n".Bytes) {
-        Runtime => check(false)
-        Fail f => check(f.Line == 1)
+    // a runtime that defines no one of the nine functions stage 1 calls is refused, each taken out in turn; and the control,
+    // the same lines with none taken out, are read
+    match ReadRuntime(Lacking("rt.none.").Bytes) {
+        Runtime => check(true)
+        Fail => check(false)
+    }
+
+    for name in ["rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "release.string",
+                 "rt.common.AllocateString.", "rt.common.DigitCount.", "rt.common.WriteDigits.", "std.StringTakeOver."] {
+        match ReadRuntime(Lacking(name).Bytes) {
+            Runtime => check(name == "")
+            Fail f => check(f.Line == 1)
+        }
+    }
+}
+
+// A runtime's IR as `kurz runtime-ir --object` writes it for these tests, its lines in both line ends: its head with the object,
+// two types, a definition of each function stage 1 calls, which the object makes linkable, the declaration of `kz.main`, and the
+// line tables' unit and flags.
+string LinkedRuntime() {
+    head = "; build: test\n; clang: clang\n; options: -O0 -g\n; names: List\n; object: /o/rt.o\r\n%kz.str = type \{ ptr, i64 }\r\n%kz.unused = type \{ i8 }\n"
+    defined = "define void @\"rt.common.Print.7\"(i32 %p0, %kz.str %p1) uwtable !dbg !5 \{\ndefine internal void @\"release.string\"(%kz.str %a0) \{\ndefine %kz.str @\"rt.common.TextOfLong.9\"(i64 %p0) \{\ndefine void @\"rt.common.Raise.3\"() \{\n"
+    more = "define i1 @\"rt.common.Same.4\"(%kz.str %p0, %kz.str %p1) \{\ndefine ptr @\"rt.common.AllocateString.205\"(i64 %p0) \{\ndefine i64 @\"rt.common.DigitCount.3651\"(i64 %p0) \{\ndefine void @\"rt.common.WriteDigits.1276\"(ptr %p0, i64 %p1, i32 %p2) \{\ndefine void @\"std.StringTakeOver.1797\"(ptr %p0, i64 %p1) \{\ndeclare void @kz.main()\n"
+    tables = "!llvm.dbg.cu = !\{!0}\n!llvm.module.flags = !\{!3, !4}\n!0 = distinct !DICompileUnit()\n!3 = !\{i32 2, !\"Debug Info Version\", i32 3}\r\n!4 = !\{i32 7, !\"Dwarf Version\", i32 5}\n!12 = !\{}\n"
+    return "{head}{defined}{more}{TestCalls("")}{tables}"
+}
+
+test "where the runtime's IR names its object, stage 1 writes a module of its own that declares what it calls and links to it" {
+    program = "print(1)\n"
+    // a string counted once more in a hole of its own and searched, and a string a variable holds let go of where its scope ends
+    strings = "s = \"x\"\nprint(\"\{s}\")\nprint(s.Contains(\"x\"))\n"
+    held = "s = \"a\{1}\"\nprint(s)\n"
+    // a list made, printed and let go of where its scope ends, by the module's own function of its type
+    lists = "mut xs = [1]\nxs.Add(2)\nprint(xs)\n"
+    match ReadRuntime(LinkedRuntime().Bytes) {
+        Runtime r => {
+            check(r.Object == "/o/rt.o" && r.Unit == 0 && r.Free == 13 && r.Flags.Count == 2)
+            check((r.Callees[r.Print] ?? "") == "declare void @\"rt.common.Print.7\"(i32 %p0, %kz.str %p1)")
+            check((r.Callees[r.Release] ?? "") == "declare void @\"release.string\"(%kz.str %a0)")
+            check((r.Types["%kz.str"] ?? "") == "%kz.str = type \{ ptr, i64 }")
+            check(WritesOn(program, r, "declare void @\"rt.common.Print.7\"(i32 %p0, %kz.str %p1)\n"))
+            check(WritesOn(program, r, "declare %kz.str @\"rt.common.TextOfLong.9\"(i64 %p0)\n"))
+            check(!WritesOn(program, r, "@\"rt.common.Same.4\""))
+            check(WritesOn(program, r, "%kz.str = type \{ ptr, i64 }\n") && !WritesOn(program, r, "%kz.unused"))
+            check(WritesOn(program, r, "define void @kz.main() "))
+            check(WritesOn(program, r, "!llvm.dbg.cu = !\{!2}\n!llvm.module.flags = !\{!3, !4}\n"))
+            check(WritesOn(program, r, "!4 = !\{i32 7, !\"Dwarf Version\", i32 5}\n") && WritesOn(program, r, "unit: !2)"))
+            // the functions of Wanted a program calls, a string's count raised and lowered and its search among them
+            check((r.Callees[r.Calls["std.Find."] ?? ""] ?? "") == "declare void @\"std.Find.12\"()")
+            check(WritesOn(strings, r, "declare void @\"retain.string\"()\n") && WritesOn(strings, r, "declare void @\"std.Find.12\"()\n"))
+            check(WritesOn(held, r, "declare void @\"release.string\"(%kz.str %a0)\n"))
+            // the functions of Wanted a list calls, its block made, its text and its count lowered among them
+            check(WritesOn(lists, r, "declare void @\"std.ListAllocate.12\"()\n") && WritesOn(lists, r, "declare void @\"rt.common.ListText.12\"()\n"))
+            check(WritesOn(lists, r, "declare void @\"std.ListRelease.12\"()\n"))
+        }
+        Fail f => check(f.Text == "")
+    }
+
+    // the positive control: on a runtime's IR that is joined, the same program declares none of them and keeps `kz.main` internal
+    match ReadRuntime(TestRuntime("List").Bytes) {
+        Runtime r => {
+            check(r.Object == "" && WritesOn(program, r, "define internal void @kz.main() "))
+            check(!WritesOn(program, r, "declare void @\"rt.common.Print.7\"") && !WritesOn(program, r, "%kz.str = type"))
+            check(!WritesOn(strings, r, "declare void @\"retain.string\"") && !WritesOn(held, r, "declare void @\"release.string\""))
+            check(!WritesOn(lists, r, "declare void @\"std.ListAllocate.12\"") && !WritesOn(lists, r, "declare void @\"std.ListRelease.12\""))
+        }
+        Fail f => check(f.Text == "")
     }
 }

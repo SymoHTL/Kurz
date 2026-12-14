@@ -1,6 +1,6 @@
 ---
 name: a-borrow-outlives-its-source
-description: The counting of lists (pull request 63) read a list from a place without a count of its own and kept it while code that could change the place ran; three shapes reached main, one inside an expression (2026-10-24), which the checker refuses since the owner's answers (M7), the name an arm binds, which holds a count of its own since, and an assignment in an else arm's block inside an expression (2026-10-25), which the checker's walk of M7 missed and refuses since; the counting of strings (pull request 78) reached main with a string's hole the walk held nothing of, refused since, and an interpolation of one hole that was the string itself, a new value since; the key of a list's SortBy (2026-11-01) changed the list it sorted through an instance, past the promise of F11 that rested on a lambda changing nothing it captures, and the sort holds the list it read with a count of its own since; the lowering of inline assembly (pull request 520) found the place of an output into a path of fields of a block where its operand stood and held it across the place of another output and across a later operand whose call gave the variable another block (2026-11-13), and finds it after the call since; a field passed to a `mut` parameter and read before a call that assigns it through the instance, a call of the chain that a call that waits lets in or a direct call (2026-11-15), takes a count since; a borrow names what keeps its source unchanged while it is used, and a walk that checks it names every statement that changes a place
+description: The counting of lists (pull request 63) read a list from a place without a count of its own and kept it while code that could change the place ran; three shapes reached main, one inside an expression (2026-10-24), which the checker refuses since the owner's answers (M7), the name an arm binds, which holds a count of its own since, and an assignment in an else arm's block inside an expression (2026-10-25), which the checker's walk of M7 missed and refuses since; the counting of strings (pull request 78) reached main with a string's hole the walk held nothing of, refused since, and an interpolation of one hole that was the string itself, a new value since; the key of a list's SortBy (2026-11-01) changed the list it sorted through an instance, past the promise of F11 that rested on a lambda changing nothing it captures, and the sort holds the list it read with a count of its own since; the lowering of inline assembly (pull request 520) found the place of an output into a path of fields of a block where its operand stood and held it across the place of another output and across a later operand whose call gave the variable another block (2026-11-13), and finds it after the call since; a field passed to a `mut` parameter and read before a call that assigns it through the instance, a call of the chain that a call that waits lets in or a direct call (2026-11-15), takes a count since, and so does one read before a hole whose text a `Text()` of the program makes, in an append in place and in an interpolation (2026-12-13, issue 811); a borrow names what keeps its source unchanged while it is used, and a walk that checks it names every statement that changes a place
 metadata:
   type: feedback
 ---
@@ -100,6 +100,19 @@ callee, which frees its heap whole, its first page with it, since the table of s
 section 6 (2026-11-16, comment 6919351399): the copy then goes into the caller's heap, as the runtime's
 `ActorHeap` gives it for a reference that finds no actor, and the queueing raises `actor-gone`.
 
+One more was found on 2026-12-13, in the reading of the round of pull request 806: **a hole whose
+text a `Text()` method of the program makes.** In the append in place `text = "{text}{d}"` of that
+change, and in `t = "{text}{d}"`, which `main` had, the hole `{text}` read the bytes of a field
+through a `mut` parameter, and the hole `{d}` ran `Doc.Text()`, which assigned that field, so the
+block the first hole read lost its last holder before the append read its count or the interpolation
+copied it: both runs ended with the exit code 139 under the fenced allocator (issue 811). `Calls`
+counted the call `{d.Text()}`, which kept the same program clean, and not the method a hole runs to
+make its text. Since then a hole whose value runs a `Text()` of the program as it is made text counts
+as a call: an instance of a class, a value of a data type, an interface or a type parameter whose type
+declares one, and a list, a map, a nullable or a `data` value whose text holds such a value
+(`MadeByText` and `TextRuns` in `Semantics/Checker.Reads.cs`). The fenced programs
+`text-hole-append-fenced`, `text-hole-fenced` and `text-hole-kinds-fenced` of `ListTests` hold them.
+
 **Why:** a borrow is a claim about every path from the read to the last use, and the claim was
 checked only for the paths the author thought of. A program that frees nothing never shows the
 defect; one whose freed blocks are given out again shows it as wrong output, not as a crash.
@@ -118,7 +131,8 @@ arguments give the field another (pull request 243), and the
 count the emitter takes of a read of a copied type that the checker marks as met by a change, a
 function value beside `Swap(mut f)` (`SemanticModel.IsHeldCopy`, the owner's "Copied", 2026-10-25), and the count
 `SortBy` takes of the list it read while its keys run, and the count a read of a `mut` parameter
-takes where a call after it in the expression can reach the field it names (`Calls` in
+takes where a call after it in the expression, a hole whose text a `Text()` method makes among them,
+can reach the field it names (`Calls` in
 `Semantics/Checker.Reads.cs`), and the heap of its own a message is built in where any of its arguments
 can wait, which no crash or end of the callee frees. A construct
 that has none takes a count of what it read. A promise of another rule that no code can reach the

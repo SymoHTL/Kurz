@@ -12,8 +12,8 @@ namespace Kurz.Compiler.Tests;
 
 /// <summary>
 /// Stage 1, the compiler written in Kurz (<c>compiler/kz/compiler.kz</c>; compiler/README.md, "The compiler written in Kurz"), built
-/// once with this compiler as a test build, and the IR of the runtime and of <c>std/</c> that <c>kurz runtime-ir</c> writes for a test
-/// build and for a release build, which stage 1 joins its own IR to. A machine without the clang of the pinned major fails every test
+/// once with this compiler as a test build, and the IR of the runtime and of <c>std/</c> that <c>kurz runtime-ir --object</c> writes for a
+/// test build and for a release build, each with its object, compiled once, which stage 1 links its own module to. A machine without the clang of the pinned major fails every test
 /// that needs it with the command's lines on the search (<see cref="Toolchain"/>, the owner, 2026-12-11, issue 763, Q9).
 /// </summary>
 public sealed class Stage1 : IDisposable
@@ -44,17 +44,31 @@ public sealed class Stage1 : IDisposable
     /// <summary>The executable of stage 1.</summary>
     public string Executable { get; } = "";
 
-    /// <summary>The file <c>kurz runtime-ir</c> wrote for a test build.</summary>
+    /// <summary>The file <c>kurz runtime-ir --object</c> wrote for a test build, which names <see cref="TestObject"/>.</summary>
     public string TestIr { get; } = "";
 
-    /// <summary>The file <c>kurz runtime-ir --release</c> wrote.</summary>
+    /// <summary>The file <c>kurz runtime-ir --release --object</c> wrote, which names <see cref="ReleaseObject"/>.</summary>
     public string ReleaseIr { get; } = "";
 
+    /// <summary>The object of the runtime of a test build, which the toolchain's place holds and which goes with it.</summary>
+    public string TestObject => Object(release: false);
+
+    /// <summary>The object of the runtime of a release build.</summary>
+    public string ReleaseObject => Object(release: true);
+
+    private string Object(bool release) =>
+        Path.Combine(Toolchain.Directory, (release ? "runtime-release" : "runtime-test") + (OperatingSystem.IsWindows() ? ".obj" : ".o"));
+
+    /// <summary>
+    /// The text of the runtime of a build and its object, which the second form of <c>kurz runtime-ir</c> writes once for each build kind, so
+    /// that stage 1 builds every case by linking its own module to that object.
+    /// </summary>
     private string RuntimeIr(bool release)
     {
         var file = Path.Combine(Toolchain.Directory, release ? "runtime-release.ll" : "runtime-test.ll");
         using var error = new StringWriter();
-        string[] arguments = release ? ["runtime-ir", "--release", "-o", file] : ["runtime-ir", "-o", file];
+        string[] build = release ? ["--release"] : [];
+        string[] arguments = ["runtime-ir", .. build, "-o", file, "--object", Object(release)];
         return Command.Run(arguments, TextWriter.Null, error) == 0 ? file : throw new InvalidOperationException(error.ToString());
     }
 
@@ -75,11 +89,11 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 {
     /// <summary>
     /// Q1: the floor of the cases stage 1 reads, per system, as <c>RunFloor</c> is <see cref="RunTests"/>'. Linux's is the count measured in
-    /// the image the <c>gates</c> job runs in, and 64-bit Arm's is that count too, which the job <c>compiler-arm</c> holds, since stage 1's check
-    /// of a case reads no machine (assumed); Windows's is 0, a bound that a run of the Windows job with the floor at 9999 counts, as
-    /// <c>RunFloor</c>'s number for Windows is (assumed: the floor on Windows, where Q1's "Floor per system" meets a count no run measured).
+    /// the image the <c>gates</c> job runs in, and 64-bit Arm's and Windows's are that count too, which the jobs <c>compiler-arm</c> and
+    /// <c>compiler-windows</c> hold, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
+    /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = OperatingSystem.IsWindows() ? 0 : 249;
+    private static readonly int Floor = 252;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -396,6 +410,53 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             }
 
             return Ran(Toolchain.Run(executable));
+        }
+        finally
+        {
+            Toolchain.Remove([directory]);
+        }
+    }
+
+    /// <summary>
+    /// Stage 1 joins its module to a runtime's text that names no object, the first form of <c>kurz runtime-ir</c>, and links it to the object
+    /// a text names, the second form's (section 2, the owner, 2026-12-13, issue 763, comment 7682210617, "Compile once, link"): both
+    /// programs of one file run as this compiler's program of it, the trace below the error line included, which on Linux names the frames
+    /// of the program's function and of <c>main</c> at their lines, read from the line tables of stage 1's module (section 6).
+    /// </summary>
+    [Fact]
+    public void Stage_1_joins_a_runtime_text_without_an_object_and_links_the_object_a_text_names_and_both_run_as_this_compiler_s_program()
+    {
+        const string source = "data P(int X, string Y)\nprint(P(-1, \"b\"))\nprint(\"a\" == \"a\")\n\nint Down(int n) {\n    if n == 0 {\n        return 1 / n\n    }\n\n"
+            + "    return Down(n - 1) + 1\n}\n\nprint(Down(3))\n";
+        var directory = Path.Combine(stage1.Toolchain.Directory, "stage1-joined-linked");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "program.kz"), source);
+            var joined = Path.Combine(directory, "runtime-joined.ll");
+            using (var error = new StringWriter())
+            {
+                Assert.True(Command.Run(["runtime-ir", "-o", joined], TextWriter.Null, error) == 0, error.ToString());
+            }
+
+            Assert.DoesNotContain(Toolchain.Lines(File.ReadAllText(joined)).Take(5), l => l.StartsWith("; object: ", StringComparison.Ordinal));
+            Assert.Equal($"; object: {stage1.TestObject}", File.ReadAllLines(stage1.TestIr)[4]); // a line without its CR: the IR ends its lines in CRLF on Windows
+            var compilation = Builder.Compile(SourceText.FromString("program.kz", source), [], stage1.Toolchain.Runtime, testBuild: true);
+            Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+            var executable = stage1.Toolchain.Build(compilation.Program, "kurz-joined-linked");
+            var theirs = Ran(Toolchain.Run(executable, null));
+            Toolchain.Remove([Path.GetDirectoryName(executable)!]);
+            List<string> Stage1Run(string runtime, string name)
+            {
+                var program = Path.Combine(directory, OperatingSystem.IsWindows() ? name + ".exe" : name);
+                var (built, _, refused) = Processes.Capture(stage1.Executable, ["build", "program.kz", "--runtime", runtime, "-o", program], directory, BuildLimit);
+                return built != 0 ? [$"stage 1 did not build it: exit {built}", .. Toolchain.Lines(refused)] : Ran(Toolchain.Run(program, null));
+            }
+
+            Assert.Equal(theirs, Stage1Run(joined, "joined"));
+            Assert.Equal(theirs, Stage1Run(stage1.TestIr, "linked"));
+            Assert.Equal("err: error: divide-by-zero at program.kz:7", theirs.Single(l => l.StartsWith("err: error: ", StringComparison.Ordinal)));
+            Assert.Equal(OperatingSystem.IsLinux(), theirs.Contains("err:   at Down in program.kz:7") && theirs.Contains("err:   at main in program.kz:13"));
         }
         finally
         {
