@@ -75,11 +75,11 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 {
     /// <summary>
     /// Q1: the floor of the cases stage 1 reads, per system, as <c>RunFloor</c> is <see cref="RunTests"/>'. Linux's is the count measured in
-    /// the image the <c>gates</c> job runs in, and 64-bit Arm's is that count too, which the job <c>compiler-arm</c> holds, since stage 1's check
-    /// of a case reads no machine (assumed); Windows's is 0, a bound that a run of the Windows job with the floor at 9999 counts, as
-    /// <c>RunFloor</c>'s number for Windows is (assumed: the floor on Windows, where Q1's "Floor per system" meets a count no run measured).
+    /// the image the <c>gates</c> job runs in, and 64-bit Arm's and Windows's are that count too, which the jobs <c>compiler-arm</c> and
+    /// <c>compiler-windows</c> hold, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
+    /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = OperatingSystem.IsWindows() ? 0 : 57;
+    private static readonly int Floor = 57;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every

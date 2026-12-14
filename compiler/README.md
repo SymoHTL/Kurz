@@ -492,9 +492,9 @@ both compilers' programs of it can run to the limit of a run *(assumed)*. A diff
 each has (Q5). The count of the cases stage 1 reads has a floor per system that only rises, Linux's measured in the image the
 `gates` job runs in, and 64-bit Arm's that count too, since stage 1's check of a case reads no machine *(assumed)*, which the job
 `compiler-arm` holds, running the gate among the tests its filter names (`ARM_FILTER` in `tools/compiler_gate.py`) (Q1). On Windows,
-whose runtime runs a program as Linux's does (S17 to S21), the gate holds stage 1 as on Linux, its floor 0, a bound that a run of
-the Windows job with the floor at 9999 counts, as `RunFloor`'s number for Windows is *(assumed: the floor on Windows, where Q1's
-"Floor per system" meets a count no run measured)*. The constructs stage 1 does not
+whose runtime runs a program as Linux's does (S17 to S21), the gate holds stage 1 as on Linux, its floor Linux's count, as Arm's,
+which the job `compiler-windows` holds *(assumed: the floor on Windows, read as Arm's, since stage 1's check of a case reads no
+machine and the corpus is checked out with LF line ends on every system)*. The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
 construct they do not read in one form (Q2 (a)). The gate holds stage 1 alone (Q4, "Stage 1 gate only").
