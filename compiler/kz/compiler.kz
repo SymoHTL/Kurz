@@ -9414,6 +9414,7 @@ test "args is the arguments of a top-level code that names it, made before its f
     check(Writes(program, "  call void @\"rt.common.InvalidArgument.\"()\n"))
     check(!Writes("print(1)\n", "rt.sys.Arguments."))
     check(Writes("x = 1\nif x > 1 \{\n    print(args)\n}\n", "rt.sys.Arguments."))
+    check(Writes("print(\"\{args.Count} given\")\n", "rt.sys.Arguments."))
     check(Verdict("int F() => args.Count\nprint(F())\n") == "1 unknown-name")
     check(Verdict("test \"t\" \{\n    print(args.Count)\n}\nprint(1)\n") == "2 unknown-name")
     check(Verdict("int F(int args) => args\nprint(F(1))\n") == "ok true")
