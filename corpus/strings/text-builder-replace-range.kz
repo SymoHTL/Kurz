@@ -1,0 +1,26 @@
+// expect: output
+// | a_b_cXd
+// | a_b_cXd
+// | a_b_!d
+// | a-b_!d
+// | äyäX
+// rules: X15
+
+mut tb = TextBuilder()
+tb.Append("aXbXcXd")
+// within the 4 bytes from byte 0 alone, as C#'s `Replace` with a start and a count
+tb.Replace("X", "_", 0, 4)
+print(tb)
+// an occurrence that starts in the part and ends past it stays
+tb.Replace("cX", "!", 3, 2)
+print(tb)
+tb.Replace("cX", "!", 4, 2)
+print(tb)
+// a `char` by a `char`
+tb.Replace('_', '-', 0, 2)
+print(tb)
+// `ä` is two bytes: the part from byte 2 is `X` alone
+mut text = TextBuilder()
+text.Append("äXäX")
+text.Replace('X', 'y', 2, 1)
+print(text)

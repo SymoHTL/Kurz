@@ -1545,12 +1545,12 @@ public sealed class ThrowSets
                     }
 
                     break;
-                case CallKind.StringJoin:
+                case CallKind.StringJoin or CallKind.TextBuilderAppendJoin:
                     foreach (var argument in c.Arguments)
                     {
                         if (Typed(argument.Value) is ListType list)
                         {
-                            Text(list.Element); // X6: the text of each item
+                            Text(list.Element); // X6: the text of each item; X15: a builder's `AppendJoin` as it
                         }
                     }
 

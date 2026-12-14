@@ -457,6 +457,71 @@ public sealed class CommandTests : IDisposable
     }
 
     [Fact]
+    public void Runtime_ir_with_an_object_fails_as_build_does_where_its_object_has_no_place_or_clang_does_not_build_it()
+    {
+        // the second form (section 2, issue 763, "Compile once, link"): an object that is a directory, or in a directory that is not
+        // there, refused before anything is written, as build refuses its output; a clang that does not start, the object's own failure
+        var path = Path.Combine(root, "rt.ll");
+        var empty = Path.Combine(root, "empty");
+        Directory.CreateDirectory(empty);
+        Assert.Equal(
+            (1, "", $"error: the output is a directory\n  note: {empty} is a directory\n  help: name a file with --object\n"),
+            Kurz("runtime-ir", "-o", path, "--object", empty));
+        var missing = Path.Combine(root, "missing");
+        Assert.Equal(
+            (1, "", $"error: the output's directory does not exist\n  note: {missing} is not there\n  help: name a file in a directory that exists with --object\n"),
+            Kurz("runtime-ir", "-o", path, "--object", Path.Combine(missing, "rt.o")));
+        var (find, clang) = Found(); // an empty file named clang-23, which does not start
+        var (code, output, error) = Run(find, "runtime-ir", "-o", path, "--object", Path.Combine(root, "rt.o"));
+        Assert.Equal((1, ""), (code, output));
+        Assert.StartsWith($"error: clang did not build the program\n  note: {clang} exited with -1 and wrote:\n", error, StringComparison.Ordinal);
+        Assert.False(File.Exists(path), "a refused command wrote its file");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Runtime_ir_with_an_object_compiles_it_once_and_makes_linkable_there_alone_the_functions_a_program_calls(bool release)
+    {
+        // section 2 (issue 763, comment 7682210617, "Compile once, link"): the text the object is compiled from, after a fifth line that names
+        // it, with the functions the harness's top-level code calls defined without `internal` and `kz.main` declared; and the first form's
+        // text and a build's IR keep those functions internal, so that only the second form changes what a module links
+        var path = Path.Combine(root, "rt.ll");
+        var objectPath = Path.Combine(root, OperatingSystem.IsWindows() ? "rt.obj" : "rt.o");
+        string[] build = release ? ["--release"] : [];
+        Assert.Equal((0, "", ""), Kurz(["runtime-ir", .. build, "-o", path, "--object", objectPath]));
+        Assert.True(new FileInfo(objectPath).Length > 0, "the object is empty");
+        var lines = File.ReadAllLines(path);
+        Assert.Equal(release ? "; build: release" : "; build: test", lines[0]);
+        Assert.StartsWith("; names: ", lines[3], StringComparison.Ordinal);
+        Assert.Equal($"; object: {objectPath}", lines[4]);
+        var first = Path.Combine(root, "first.ll");
+        Assert.Equal((0, "", ""), Kurz(["runtime-ir", .. build, "-o", first]));
+        var joined = File.ReadAllLines(first);
+        var runtime = Builder.CheckRuntime(Builder.HostTarget ?? throw new InvalidOperationException("the runtime has no directory for this system"));
+        var emitted = Toolchain.Lines(Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: !release).Program!.Ir);
+        foreach (var name in new[]
+        {
+            "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "rt.common.AllocateString.", "rt.common.DigitCount.", "rt.common.WriteDigits.",
+            "std.StringTakeOver.", "release.string\"", "retain.string\"", "rt.common.FormatHex.", "rt.common.FormatLong.", "rt.common.Order.", "std.Find.",
+            "std.BytesAt.", "std.SubstringCut.", "rt.common.NotCharBoundary.", "piece.string\"", "std.TrimStart.", "std.TrimEnd.",
+        })
+        {
+            bool Defines(string l) => l.StartsWith("define ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal);
+            Assert.DoesNotContain("define internal ", Assert.Single(lines, Defines), StringComparison.Ordinal);
+            Assert.StartsWith("define internal ", Assert.Single(joined, Defines), StringComparison.Ordinal);
+            Assert.StartsWith("define internal ", Assert.Single(emitted, Defines), StringComparison.Ordinal);
+        }
+
+        // nothing else differs: the second form's text is the first's with the object's line, those definitions and kz.main's declaration
+        Assert.Equal(1, lines.Count(l => l == "declare void @kz.main()"));
+        var linkable = lines.Where((l, i) => i != 4 && l != "declare void @kz.main()").Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal));
+        Assert.Equal(joined.Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal)), linkable);
+        Assert.Equal(joined.Length, lines.Length - 2);
+        Assert.True(lines.Count(l => l.StartsWith("define internal ", StringComparison.Ordinal)) > 100, "the object made more than the functions a program calls linkable");
+    }
+
+    [Fact]
     public void Build_on_a_machine_the_runtime_has_no_directory_for_is_the_commands_own_failure()
     {
         var source = Path.Combine(root, "hello.kz");
@@ -761,13 +826,16 @@ public sealed class CommandTests : IDisposable
     [InlineData("runtime-ir", "-o", "a.ll", "-o", "b.ll")]
     [InlineData("runtime-ir", "a.kz", "-o", "rt.ll")]
     [InlineData("runtime-ir", "--lines", "-o", "rt.ll")]
+    [InlineData("runtime-ir", "-o", "rt.ll", "--object")] // the object by --object, once, beside -o
+    [InlineData("runtime-ir", "--object", "rt.o")]
+    [InlineData("runtime-ir", "-o", "rt.ll", "--object", "a.o", "--object", "b.o")]
     public void A_command_line_the_command_cannot_read_gets_the_usage_and_exit_1(params string[] arguments) =>
         Assert.Equal(
             (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]\n"
                 + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
                 + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
                 + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"
-                + "       kurz runtime-ir [--release] -o <file.ll>\n"
+                + "       kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]\n"
                 + "       run and exec pass the words after -- to the program\n"),
             Kurz(arguments));
 

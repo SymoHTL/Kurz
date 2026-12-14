@@ -1,9 +1,11 @@
 // expect: output
 // | ran
 // | after
+// threads: 1
 // rules: S28
 
-// the top-level code's sleep runs the messages its wait on a call runs, since every actor runs on its thread
+// on one thread the top-level code's sleep runs the messages its wait on a call runs, since every actor runs on its thread (U35),
+// the message sent before it first, before the time ends
 actor Worker {
     pub void Work() {
         print("ran")

@@ -365,6 +365,20 @@ where it finds no clang of the pinned major and where the runtime has no directo
 a directory` where the output is a directory, and with `error: the IR cannot be written` where the file cannot be written; each
 failure exits with 1. `CommandTests` holds each of these.
 
+`kurz runtime-ir [--release] -o <file.ll> --object <file.o>`, the second form, also compiles that runtime once into the object, `.obj`
+on Windows, with the clang and the options a build of the command compiles its IR with, which stage 1 links its own module to
+instead of joining its IR to the runtime's text for every program, as Rust links a `std` it compiled once (design record, section
+2: the owner, 2026-12-13, issue 763, comment 7682210617, "Compile once, link"; the spelling of the flag and of the line that names
+the object, and no global made linkable *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:` and the
+object's full path; each function the module's `kz.main` calls, the eight this section names among them, defined without
+`internal` under its name, so that another module links to it; and `kz.main` declared where its definition stood, which that
+other module defines. Every other function and global of the runtime keeps its linkage, so that a release build's optimiser
+inlines and drops them inside the object as it does in a build. The form without `--object` writes the text it wrote before,
+byte for byte, and a build emits the IR it emitted, every function of the runtime `internal`. The second form refuses an object
+that is a directory, with `error: the output is a directory`, and one in a directory that is not there, with `error: the
+output's directory does not exist`, before it writes anything, and fails as `build` does where clang does not build the object;
+each failure exits with 1, and `CommandTests` holds each of these, with the linkage of both forms and of a build's IR.
+
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
@@ -372,7 +386,7 @@ Any other command line gets the usage on standard error and the exit code 1:
            kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
            kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
            kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>
-           kurz runtime-ir [--release] -o <file.ll>
+           kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]
            run and exec pass the words after -- to the program
 
 ### Readings the record leaves open to the command
@@ -442,7 +456,7 @@ ask about it.
 file, which this compiler builds (design record, section 2: the owner, 2026-12-03 and 2026-12-11, issue 763):
 
     kurz build compiler/kz/compiler.kz -o stage1
-    kurz runtime-ir -o runtime.ll
+    kurz runtime-ir -o runtime.ll --object runtime.o
     stage1 build hello.kz --runtime runtime.ll -o hello
 
 Any other command line gets the usage on standard error and the exit code 1:
@@ -450,9 +464,12 @@ Any other command line gets the usage on standard error and the exit code 1:
     usage: stage1 build [--release] <file.kz> --runtime <runtime.ll> -o <output>
            stage1 check --runtime <runtime.ll> <file.kz>...
 
-`build` reads the file, checks it and writes its IR, joins that IR to the IR of `--runtime`, which `kurz runtime-ir` wrote for
-the same build, `--release` for a release build, and hands the whole to the clang that file's `; clang:` line names, on its
-standard input, with the options of its `; options:` line, as `kurz build` hands its IR to clang. It exits with 0 where it built
+`build` reads the file, checks it and writes its IR. Where the IR of `--runtime`, which `kurz runtime-ir` wrote for the same
+build, `--release` for a release build, names an object in its `; object:` line, `build` writes a module of its own, its
+functions, a declaration of each function of the runtime it calls, read from the line that defines that function in the IR, and
+the definitions of the runtime's types those name, and hands that module, on its standard input, and the object to the clang that
+file's `; clang:` line names, with the options of its `; options:` line; where the IR names no object, `build` joins its IR to
+that IR and hands the whole to that clang so. Both are as `kurz build` hands its IR to clang. It exits with 0 where it built
 the program; with 1 and one line on standard error, the first problem it met, where it refuses the program; and with 1 and the
 lines `error:`, `note:` and `help:` where the source or the runtime's IR cannot be read, where that IR is not in the form
 `kurz runtime-ir` writes or is of the other build, where the output is the source, where clang cannot be started and where clang
@@ -477,16 +494,19 @@ variable that holds the value, through fields of fields too (D4), and `==` and `
 (D3); and enums written on one line, their values numbered all or none by literals of an `int` (D12, D20), read as `Level.Low`,
 compared with `==` and `!=`, and, where numbered, ordered by their numbers and read as an `int` by `Number` (D18). It prints a
 `data` value as `Name { Field = text, ... }`, written in one block as the C# emitter writes it, and a value of an enum by its
-name (A3, A4). It reads unions, written
+name (A3, A4); the text it makes of a number or of a `data` value to print it is a block of its own, counted (R1) and let
+go of once printed. It reads unions, written
 `A | B` and named, `union Pet(Cat, Dog)`, of those types and of other unions, a `void` case in a function's result alone (D9,
-D22, D23, O10): a value of a case where its union stands, `==` and `!=` on two values of one union and on two unions one of which
-holds every case of the other (D3), and the print of a union, the text of its case; `match` as a statement and as a value (C4,
+D22, D23, O10): a value of a case where its union stands, `==` and `!=` on two values of one union (D3) and, as the C# checker
+reads them, on two unions one of which holds every case of the other (D3; design record, section 4: the owner, 2026-12-14, issue 817), and
+the print of a union, the text of its case; `match` as a statement and as a value (C4,
 C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with arms of a type, with a name or none, of a literal,
 of an enum's value, `else` and `else` with a name, each arm a statement or a block, and an expression where the `match` gives a
 value; and a call whose result lists cases beside its success, whose success it takes where no type that holds those cases
 stands, and whose other cases leave the function where its result lists them (O1 to O3), or that a postfix `else` takes, each
-arm a case's type, with a name or none, or `else`, with a name or none, recovering with a value of the success's type or
-returning, or, after a `void` success, a statement or a block after which the code goes on (O5, O10). It reads interpolation
+arm a case's type, with a name or none, or `else`, with a name or none, recovering with a value of the success's type,
+returning, or a `break` or a `continue` of the loop around the call, or, after a `void` success, a statement or a block after
+which the code goes on (O5, O10). It reads interpolation
 (L6): a string's holes, of every type it reads, each written as `print` shows it (A2 to A4) and all of them in one block, as the
 C# emitter writes them, a `}` outside a hole a character of the text (L7), and a number's format after the first `:` outside the
 brackets of its hole, written by the runtime's `FormatHex` and `FormatLong` (X13); the members `Contains`, `StartsWith` and
@@ -505,6 +525,8 @@ for a function or a type named as a name every file sees among them, which the `
 W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default, a list in a field and
 a `data` type that holds itself among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member,
+a member of a value that is no `data` value and no value of an enum, read or assigned, which the C# compiler reads or refuses
+with `unknown-name` (V10),
 a union with generic parameters or one that holds itself, a union as the type of an arm, an arm over a value's fields, an arm of a
 value after a postfix `else`, a `char`, a `byte` and the conversions, the list of strings `Split` gives and the lists `string.Join`
 joins, which stage 1 reads with no list, the `int?` of `IndexOf`, which it reads with no `null`, a change of case, a member of a
@@ -517,13 +539,16 @@ past them, to a literal past an `int`'s range that no type reaches, and to a con
 
 Its programs run on the runtime the C# compiler emits. The functions of the runtime it calls it finds in that IR by the start of
 their names, `rt.common.Print.` and the like, whose end is the line of their declaration, and never writes them in; it declares
-the overflow intrinsics and `llvm.memcpy` it calls where the IR declares none. Its own functions take the C# compiler's symbols,
+the overflow intrinsics and `llvm.memcpy` it calls where the IR declares none, and every one it calls where it links the object.
+Where it links the object, its module has a compile unit of its own and the flags of the runtime's module, which name the version
+and the form of the line tables, so that the line tables of both modules reach the program. Its own functions take the C# compiler's symbols,
 `f.`, the name and the line of the declaration, and a test build gives each instruction the line of its statement in the line
 tables, so that a stack overflow names the line the C# compiler's program names. A `data` type is a named structure of its fields'
 types, `%"stage1.d.Name"`, in its variable's own place, and a value of an enum the `i32` of its number, or of its place among the
 values of an enum that numbers none. A union is a named structure, `%"stage1.u.int|string"`, of a tag of one byte, the number
 of its case's type, and room for its largest case in words of its cases' largest alignment, as the C# emitter lays out a union
-whose cases' numbers stay under 256 (`Layout.cs`); stage 1 numbers the types in the order it meets them.
+whose cases' numbers stay under 256 (`Layout.cs`); stage 1 numbers the types in the order it meets them *(assumed: the width of
+the tag, the name of the structure and the order of the numbers)*.
 
 Its programs count their strings as R1 decides and as the C# emitter emits them, so that both compilers give one program (design
 record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Counts, as R1"): a string an interpolation, a member or a
@@ -553,8 +578,8 @@ strings grown in place (X16), as Rust's `String::push_str` grows its buffer: a m
 place *(assumed: the reading of that comment's "the most performant and bug free one")*. A field of `Emit` that holds a text
 gives its block to a local while the local grows, and takes the text back, since a field's append makes a block of its own.
 
-`SelfHostTests`, in `compiler-tests`, builds stage 1 once, writes the runtime's IR of both builds with `kurz runtime-ir`, runs
-stage 1's own `test` blocks under `kurz test`, and reads every corpus case but those run as tests with stage 1's `check` and
+`SelfHostTests`, in `compiler-tests`, builds stage 1 once, writes the runtime's IR of both builds and their objects once with
+`kurz runtime-ir --object`, which stage 1 links every case it builds to, runs stage 1's own `test` blocks under `kurz test`, and reads every corpus case but those run as tests with stage 1's `check` and
 with this compiler's front end and checker. Where stage 1 reads a case, its verdict, an error's id and line or a program that
 builds, equals the C# compiler's and the header's: every case that expects an error so, and then, in the order of their paths,
 as many cases of a run as `SelfHostTests.Budget`, 60 seconds *(assumed: the value)*, lets stage 1 build and run (Q3), each in the
@@ -569,12 +594,14 @@ both compilers' programs of it can run to the limit of a run *(assumed)*. A diff
 each has (Q5). The count of the cases stage 1 reads has a floor per system that only rises, Linux's measured in the image the
 `gates` job runs in, and 64-bit Arm's that count too, since stage 1's check of a case reads no machine *(assumed)*, which the job
 `compiler-arm` holds, running the gate among the tests its filter names (`ARM_FILTER` in `tools/compiler_gate.py`) (Q1). On Windows,
-whose runtime runs a program as Linux's does (S17 to S21), the gate holds stage 1 as on Linux, its floor 0, a bound that a run of
-the Windows job with the floor at 9999 counts, as `RunFloor`'s number for Windows is *(assumed: the floor on Windows, where Q1's
-"Floor per system" meets a count no run measured)*. The constructs stage 1 does not
+whose runtime runs a program as Linux's does (S17 to S21), the gate holds stage 1 as on Linux, its floor Linux's count, as Arm's,
+which the job `compiler-windows` holds *(assumed: the floor on Windows, read as Arm's, since stage 1's check of a case reads no
+machine and the corpus is checked out with LF line ends on every system)*. The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
-construct they do not read in one form (Q2 (a)). The gate holds stage 1 alone (Q4, "Stage 1 gate only").
+construct they do not read in one form (Q2 (a)). The gate holds stage 1 alone (Q4, "Stage 1 gate only"). A test of its own builds one
+program with stage 1 both ways, joined to the text of the first form and linked to the object of the second, and holds both to this
+compiler's program of it, the trace of its calls included, which on Linux names the frames of the program's function and of `main`.
 
 ## The runtime
 
@@ -1625,14 +1652,20 @@ library a block of C functions names (R16), the Linux runtime's own block among 
 - the builder of text (X15): a `TextBuilder` laid out as a `Bytes`, the address of a list's block of bytes,
   which holds UTF-8 alone, as Rust's `String` holds a `Vec<u8>`, so that its count, its copy in meaning (M3), its
   `mut` parameter, its field and its message are those of a `Bytes`; `TextBuilder()` takes no block, and
-  `TextBuilder(capacity)` one with that room where it is more than 0, and of a negative one the runtime's `NegativeCapacity`
-  writes `index-out-of-range` with the capacity on the line under its error line (X15); `Append`, `AppendLine` and `Insert` measure
+  `TextBuilder(capacity)` one with that room where it is more than 0, `TextBuilder(value)` the block of the text, as `s.Bytes`
+  takes it (T15), and of a negative capacity or count the runtime's `NegativeCount` writes `index-out-of-range` with the
+  parameter's name and the value on the line under its error line (X15); `Append(value, repeatCount)` and `Insert(index, value,
+  count)` write the bytes of the character or the text that many times with the standard library's `CopyRepeated`, and
+  `AppendJoin` the text the helper of `string.Join` makes first; `Capacity` is the room of the block, read by the standard
+  library's `ListRoom` and set by its `BytesRoom`, a block with exactly that room and a copy of the bytes, after a room under
+  the count is refused, and `EnsureCapacity` sets it so where the room is less; `Append`, `AppendLine` and `Insert` measure
   and write the value's text with the one measure and writer of an interpolation's block, an integer's digits
   written in the builder's bytes by the runtime's `WriteDigits` with no text made of them, after a room the
   standard library's `ListHasRoomFor` finds in line or `ListReserve` makes out of line, a copy of a block other
   values hold or a block grown as a list's `AddRange` grows it; `Insert` and `Remove` move the bytes after their
   position with one `memmove`, after the cut is checked as `Substring`'s is (X2), and `Remove` of 0 bytes
-  copies nothing; `Replace` the standard library's `Replace` of a string, whose new block the builder takes;
+  copies nothing; `Replace` the standard library's `Replace` of a string, and with a start and a count its
+  `ReplaceWithin`, after the part is checked as `Substring`'s is, whose new block the builder takes;
   `Clear` a list's `Clear`; `ToString()` a string that takes a count of the builder's block, as
   `string.FromUtf8` takes one, with no check, and `ToString(startIndex, length)` that string's `Substring`; and
   `tb.Bytes` the builder's block as a `Bytes`, `tb.Chars` as a list `not supported`, as `s.Chars` is (T15), and a
@@ -2091,7 +2124,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   read or write stands in the pool's list of cut calls (`CutListed`), and a call on its descriptor after it waits in its thread
   of the pool for its end (`Behind`, `JobEnded`), a read taking the bytes the cut read took, so that a write lands after the
   cut one (issue 39, the owner, 2026-12-12, comment 7638651835, "Wait for the cut call (Recommended)"); a close takes the
-  descriptor's cut calls out of the list (`CutDropped`), and a job leaves the list or the scheduler's drop, whichever comes
+  descriptor's cut calls that ended out of the list and leaves the descriptor open to the end of the last of the others, which
+  closes it, its failure dropped (`CutDropped`, `JobEnded`, `Closing`; issue 39, the owner, 2026-12-13, comment 7671176767,
+  "Close returns", and comment 7674428053, "Dropped, as Rust (Recommended)"), and a job leaves the list or the scheduler's drop, whichever comes
   second, gives it back (`Unlisted`, `JobDropped`). A wait for a child on the pool, where the system refuses `pidfd_open`,
   marks its wait under the pool's mutex before its `waitid` with `WNOWAIT` and reaps the child under that mutex
   (`ChildReaped`); a cut takes the claim under the mutex: where the wait is not marked, it kills the child and reaps it on the
@@ -2118,7 +2153,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   stores, so that a program that looks up no name links no `ws2_32` (`LookupCall`); its runtime's pool takes Linux's shape, its
   threads started by `CreateThread` with 2 MiB of
   stack reserved, its queue, its list of cut calls and their waits under a slim reader/writer lock and condition variables of
-  the system, a handle in place of a descriptor, and every other kind of job given -87, `ERROR_INVALID_PARAMETER` (`JobRun`);
+  the system, a handle in place of a descriptor, and every other kind of job given -87, `ERROR_INVALID_PARAMETER` (`JobMade`,
+  whose result `JobRun` puts at 16 of the job), and a close of a handle on which a cut call has not ended leaving it open to
+  the end of the last such call, which closes it, as on Linux (`CutDropped`, `JobEnded`, `Closing`; issue 772; issue 39, the
+  owner, 2026-12-13, comment 7675992810, "Close waits, as Rust (Recommended)");
   `EmitterTests` and `FileTests` hold its calls of the system;
 - logging (P1 to P7 and P9), in a build for Linux and one for Windows: a program with a log call in one of its files reads
   `KURZ_LOG` alone, since the compiler builds no settings type whose `Logging` part P4 has win, through
@@ -2379,7 +2417,7 @@ together are the empty string with no block; an assignment `s = "{s}{piece}"` to
 first, and where the variable's block is the one that hole read, no other value holds it and no piece after the first holds its bytes,
 writes the pieces after the first after its bytes, in its room or in the room the helper of a builder's write makes by doubling, the variable keeping
 its one count, and else joins the pieces into a block of their own, as any interpolation (section 12, the owner, 2026-12-11, "Grow in
-place" and then "Both", issue 764, comment 7631531410); a hole with a format (X13) is the string the runtime's `FormatLong`, `FormatULong`, `FormatHex`, `FormatDouble`, `FormatFloat` or `FormatDecimal` makes from the value's exact digits, rounded at the cut as .NET rounds them, a temporary of its statement, after a test of null for a nullable number; the text of a `data` value, of a map's entry and of
+place", issue 763, comment 7630313591, and then "Both", issue 764, comment 7631531410); a hole with a format (X13) is the string the runtime's `FormatLong`, `FormatULong`, `FormatHex`, `FormatDouble`, `FormatFloat` or `FormatDecimal` makes from the value's exact digits, rounded at the cut as .NET rounds them, a temporary of its statement, after a test of null for a nullable number; the text of a `data` value, of a map's entry and of
 an `IoError`, an `EnvError` and a `HexError` is written into one block the same way, as Rust's
 `Debug` writes a value's parts into one `String`, and the helper that makes the text of a
 list or of a `data` value lets go of each text it joined after its block is written. The runtime
@@ -3137,10 +3175,12 @@ block, closing each handle still open by the target's `CloseFile` (`std.HandlesC
 handle held by the code a crash ends, or in a field of an actor that crashes or ends, closes there; a
 heap that takes over another takes over its list (`std.HandlesTaken`), and a read or a write that
 the pool of threads for blocking calls still makes on such a handle when its actor falls stands among
-the cut calls first, so that the close waits for the end of that call where the target's `CloseFile`
-waits for a cut call, as Linux's does (`sys.JobFell`; section 12, the owner, 2026-12-13, issue 799,
-comment 7671177412, "List per heap"); Windows's takes the cut calls off and closes at once
-(`CutDropped`), the gap of a close while a cut call runs that issue 39 holds (comment 7675952574). `RunTests` holds it with
+the cut calls first, so that the close waits for the end of that call, as the target's `CloseFile`
+waits for a cut call on Linux and on Windows (`sys.JobFell`, `CutDropped`, `JobEnded`; section 12,
+the owner, 2026-12-13, issue 799, comment 7671177412, "List per heap", and issue 39, comment
+7675992810, "Close waits, as Rust"); the fall and the end of an actor close the handles of the heaps
+they free before their first answer (`std.HandlesShut`; issue 39, comment 7678817479, "Close first,
+as Rust"). `RunTests` holds it with
 `system/crash-closes-file.kz`, `system/crash-closes-socket.kz`, `system/field-file-crash-end.kz`,
 `system/parallel-file-crash.kz` and `system/park-file-fell.kz`, on Linux alone, since they count the
 descriptors in `/proc/self/fd`, and the line `handle-walk-fenced` of `ListTests` the walk under the
@@ -4069,7 +4109,7 @@ an actor's `pub` method among them, two instantiations of one type in one text, 
 keep a lambda and the corpus case of a throw in the text of an instantiation, every kind of node of the tree to the table
 `ThrowSets.Kinds`, the walk of every corpus case and of `std/`, a runtime that
 throws nothing, and a kind of `RuntimeKind` for each run-time row of the error table and one for `invalid-argument`
-after them.
+and one for `unknown-name`, the stop at run time of J17, after them.
 
 The checker reads chapter 22's `parallel` block (`Semantics/Checker.Parallel.cs`): its statements in
 the scope around it (Z2), a name a statement written after another declares standing, while that other

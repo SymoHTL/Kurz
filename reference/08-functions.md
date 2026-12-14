@@ -1421,17 +1421,23 @@ function, since a function's signature is checked from its text in every case (T
 function, as C# and Rust let it; the cost is that a generic function cannot reuse a top-level name). The parameter
 stands for the rest of the function, so a read of its name in the body reports nothing more, and `redeclared` at the
 parameter is the one error (E1). A name a use at the top level of a file declares (J17) is no top-level variable, by its
-kind: an immutable value every function reads, which nothing assigns, so no read of it in a function or an actor is `unknown-name` at that read, and a
+kind: an immutable value every function reads, which nothing assigns, so no read of it in a function or an actor is the compile error `unknown-name` at that read, and a
 declaration of its name in a function is `redeclared`, as a top-level variable reserves its name (§9, the owner,
 2026-12-04, issue 713, comment 7406714338, Q40 and Q42); a use whose code calls a function that reads, itself or
 through the functions it calls, a name the use's code has not made when the call runs, the use's own before its code
 ended or one of a use after it, is `unknown-name` at the use (J17; §9, the owner, 2026-12-09, pull request 747, comment
 7543424866, Q-b, "Build-time refusal"), but for a call through a lambda's value or an interface's method, which the build
 does not follow, the cost the option named, "no answer for a call through a lambda or an interface", where a read of
-a name not made so far ends the code that reads it with `unknown-name` at the read's line, at run time (§9, the owner,
-2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's round, "unknown-name crash"). Such a name holds, in this build, a number, a `bool`, a `char`, a time or a value of an enum,
-or a `string` from a constant alone, which a function reads wherever the use stands; a name of a class's instance is
-`static-state` at the use and one of another type `not supported` there (J17, K18).
+a name not made so far raises `unknown-name` at the read's line, at run time, as an exception of the run-time table is
+raised: the crash of the actor whose message reads it (U19), a `RuntimeError` of the kind `UnknownName` to an `attempt`
+around the read and to a block of `on crash` (U30, U46), and in the top-level code, which the code of a use that makes its
+names runs in, the end of the process with `error: unknown-name at <file>:<n>` on standard error, the trace and the exit
+code 1 (§6) (§9, the owner, 2026-12-13, issue 39, comment 7671176767, Q1 of the reading of pull request 792's round,
+"unknown-name crash"). Such a name holds, in this build, a number, a `bool`, a `char`, a time, `duration`, `longduration`,
+`timestamp`, `longtimestamp` or `instant`, a value of an enum, or a `string` from a constant alone, which a function reads
+wherever the use stands; a name of a type that is or holds a class is `static-state` at the use (§9, Q40), and a `string`
+whose value needs code at run time and a name of another type are `not supported` at the use, limits of this build
+*(assumed, §9: the build's reading)* (J17, K18).
 
 Case: [functions/top-level-function-reads-no-variable.kz](../corpus/functions/top-level-function-reads-no-variable.kz)
 ```kurz
