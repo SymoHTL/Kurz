@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Kurz.Compiler.Emit;
 using Kurz.Compiler.Semantics;
 using Kurz.Compiler.Text;
@@ -46,17 +47,18 @@ namespace Kurz.Compiler.Build;
 /// top-level code and runs them as <c>run</c> runs a program, with no words for it, under the seed <c>N</c> or a new one (Y11), and ends
 /// with the exit code of the run (chapter 20, Y2 to Y5, Y11). <c>kurz runtime-ir [--release] -o file.ll</c> writes the IR of the runtime of
 /// the machine's target and of <c>std/</c>, as a test build or a release build emits them, for the compiler written in Kurz, which joins its
-/// own IR to them (<see cref="RuntimeIr"/>). A
+/// own IR to them, and with <c>--object file.o</c> also an object of it, compiled once, which that compiler links its own module to
+/// (<see cref="RuntimeIr"/>). A
 /// command line it cannot read gets the usage on standard error and the exit code 1.
 /// </summary>
-public static class Command
+public static partial class Command
 {
     /// <summary>What the command prints for a command line it cannot read.</summary>
     public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]\n"
         + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
         + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
         + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"
-        + "       kurz runtime-ir [--release] -o <file.ll>\n"
+        + "       kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]\n"
         + "       run and exec pass the words after -- to the program\n";
 
     private const string OnThePath = " on the path";
@@ -641,14 +643,27 @@ public static class Command
     /// the options this command's build gives that clang beside the input and the output (<see cref="Clang.Options"/>), so that the joined
     /// IR is built by the clang and with the options a build of this command takes; and <c>; names:</c> with the names every file sees,
     /// which a file's own function cannot take (<see cref="Checker.NamesEveryFileSees"/>). The names of the runtime's
-    /// functions carry the line of their declaration, and the other compiler reads them from the text. Exit code 0; 1 with the failure
-    /// written where no clang of the pinned major is found, where the output is a directory or cannot be written, or where the runtime has
-    /// no directory for the machine.
+    /// functions carry the line of their declaration, and the other compiler reads them from the text.
+    /// <para>
+    /// The second form, <c>kurz runtime-ir [--release] -o file.ll --object file.o</c> (<c>.obj</c> on Windows), writes the runtime compiled
+    /// once into that object, as Rust links a <c>std</c> it compiled once (section 2, the owner, 2026-12-13, issue 763, comment 7682210617,
+    /// "Compile once, link"; assumed there: the spelling of the flag and of the line that names the object): the text is the module the
+    /// object is compiled from, in which the functions the top-level code of <see cref="RuntimeHarness"/> calls, those a program of the
+    /// compiler written in Kurz calls, are defined without <c>internal</c>, so that a module of its own links to them under the same names
+    /// (<see cref="Linkable"/>), and <c>kz.main</c> is declared where its definition stood, after a fifth line, <c>; object:</c> and the
+    /// object's full path; the object is the text compiled by the clang and with the options a build of this command compiles with
+    /// (<see cref="Clang.Compile"/>). The first form writes the text it wrote before the second form was added, byte for byte, and a build
+    /// emits the IR it emitted, its functions all <c>internal</c>.
+    /// </para>
+    /// Exit code 0; 1 with the failure written where no clang of the pinned major is found, where an output is a directory or the object's
+    /// directory does not exist, where the text cannot be written, where clang does not build the object, or where the runtime has no
+    /// directory for the machine.
     /// </summary>
     private static int RuntimeIr(List<string> arguments, TextWriter error, Func<ClangSearch> find, Target? host)
     {
         var release = false;
         string? outputPath = null;
+        string? objectPath = null;
         for (var i = 0; i < arguments.Count; i++)
         {
             switch (arguments[i])
@@ -658,6 +673,9 @@ public static class Command
                     break;
                 case "-o" when outputPath is null && i + 1 < arguments.Count:
                     outputPath = arguments[++i];
+                    break;
+                case "--object" when objectPath is null && i + 1 < arguments.Count:
+                    objectPath = arguments[++i];
                     break;
                 default:
                     return Usage1(error);
@@ -672,6 +690,19 @@ public static class Command
         if (Directory.Exists(outputPath))
         {
             error.Write($"error: the output is a directory\n  note: {outputPath} is a directory\n  help: name a file with -o\n");
+            return 1;
+        }
+
+        if (objectPath is not null && Directory.Exists(objectPath))
+        {
+            error.Write($"error: the output is a directory\n  note: {objectPath} is a directory\n  help: name a file with --object\n");
+            return 1;
+        }
+
+        var objectDirectory = objectPath is null ? null : Path.GetDirectoryName(Path.GetFullPath(objectPath));
+        if (objectDirectory is not null && !Directory.Exists(objectDirectory))
+        {
+            error.Write($"error: the output's directory does not exist\n  note: {objectDirectory} is not there\n  help: name a file in a directory that exists with --object\n");
             return 1;
         }
 
@@ -702,9 +733,25 @@ public static class Command
 
         var head = $"; build: {(release ? "release" : "test")}{newline}; clang: {clang.Path}{newline}; options: {string.Join(' ', clang.Options(program.Libraries, release, program.Lines))}{newline}"
             + $"; names: {string.Join(' ', Checker.NamesEveryFileSees.Distinct().Order(StringComparer.Ordinal))}{newline}";
+        var text = head + ir[..start] + ir[(end + close.Length)..];
+        if (objectPath is not null)
+        {
+            var module = Linkable(ir, start, end + close.Length, newline);
+            text = head + $"; object: {Path.GetFullPath(objectPath)}{newline}" + module;
+            try
+            {
+                clang.Compile(module, objectPath, release, program.Lines, null);
+            }
+            catch (ToolchainException e)
+            {
+                error.Write(ClangFailed(e));
+                return 1;
+            }
+        }
+
         try
         {
-            File.WriteAllText(outputPath, head + ir[..start] + ir[(end + close.Length)..]);
+            File.WriteAllText(outputPath, text);
             return 0;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -719,6 +766,30 @@ public static class Command
         error.Write(Usage);
         return 1;
     }
+
+    /// <summary>
+    /// The module of <c>kurz runtime-ir --object</c> (section 2, the owner, 2026-12-13, "Compile once, link"): <paramref name="ir"/>, the module
+    /// a build emits for <see cref="RuntimeHarness"/>, with the definition of <c>kz.main</c>, from <paramref name="start"/> to
+    /// <paramref name="stop"/>, made a declaration, which the module linked to the object defines, and each function that definition calls
+    /// defined without <c>internal</c>, so that the other module links to it by its name, which carries the line of its declaration. Every
+    /// other function and global keeps its linkage, so that the optimiser of a release build drops and inlines them inside the object as a
+    /// build does; the code of a program of the compiler written in Kurz names no global of the runtime.
+    /// </summary>
+    internal static string Linkable(string ir, int start, int stop, string newline)
+    {
+        ArgumentNullException.ThrowIfNull(ir);
+        var called = Callee().Matches(ir[start..stop]).Select(m => m.Groups["name"].Value).ToHashSet(StringComparer.Ordinal);
+        var rest = ir[..start] + "declare void @kz.main()" + newline + ir[stop..];
+        return InternalDefinition().Replace(rest, m => called.Contains(m.Groups["name"].Value) ? "define " + m.Groups["rest"].Value : m.Value);
+    }
+
+    /// <summary>The function a <c>call</c> of the IR calls by its name: <c>call void @"rt.common.Print.292"(</c>.</summary>
+    [GeneratedRegex(@"\bcall [^@\n]*@(?<name>""[^""\n]+""|[\w.$]+)\(")]
+    private static partial Regex Callee();
+
+    /// <summary>The definition of a function with internal linkage, at the start of its line, and its name.</summary>
+    [GeneratedRegex(@"^define internal (?<rest>[^@\n]*@(?<name>""[^""\n]+""|[\w.$]+)\()", RegexOptions.Multiline)]
+    private static partial Regex InternalDefinition();
 
     /// <summary>Writes the lines of <c>--timings</c>; a write that fails is ignored, and the build keeps its exit code (section 2, assumed there).</summary>
     private static void WriteTimes(Timings timings, TextWriter output)
