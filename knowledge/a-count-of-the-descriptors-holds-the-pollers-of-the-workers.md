@@ -1,6 +1,6 @@
 ---
 name: a-count-of-the-descriptors-holds-the-pollers-of-the-workers
-description: The case system/parallel-file-crash.kz counted every entry of /proc/self/fd before and after a run whose crash closes two files, and the gates job read one more or two fewer on pull requests 814, 819 and 816 (2026-12-14) and in a local run (2026-12-13), none of which touches the runtime, and a load of four programs at once read from two fewer to five more in 31 of 50 rounds. Each worker thread of the scheduler opens its poller, an epoll, at its own start, which can come after any count, and on `main` of that day a crash answered the attempt before its heap's files closed; a count of a process's descriptors in a case leaves out each epoll that waits on something (a `tfd:` line in its fdinfo) and is read where nothing it counts can still close
+description: The case system/parallel-file-crash.kz counted every entry of /proc/self/fd before and after a run whose crash closes two files, and the gates job read two fewer on pull requests 814, 819 and 816 and a local run of the gates one more (2026-12-14), none of which touches the runtime, and a load of four programs at once read from two fewer to five more in 31 of 50 rounds. Each worker thread of the scheduler opens its poller, an epoll, at its own start, which can come after any count, and on `main` of that day a crash answered the attempt before its heap's files closed; a count of a process's descriptors in a case leaves out each epoll that waits on something (a `tfd:` line in its fdinfo) and is read where nothing it counts can still close
 metadata:
   type: feedback
 ---
@@ -15,8 +15,8 @@ It read another count on heads that touch no runtime (issue 813):
 
 | run | pull request | date | the difference |
 |---|---|---|---|
-| local gates of a branch on `main` at 2b12d3f | none | 2026-12-13 | 1 |
-| 49200651128 | 814 | 2026-12-14 | not read: the failure alone was recorded |
+| local gates of a branch on `main` at 2b12d3f | none | 2026-12-14 | 1 |
+| 49200651128 | 814 | 2026-12-14 | -2 |
 | 49220080843, twice | 819 | 2026-12-14 | -2 |
 | 49225666141 | 816 | 2026-12-14 | -2 |
 | 49225677064, twice | 816 | 2026-12-14 | -2 |
