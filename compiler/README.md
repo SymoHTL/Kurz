@@ -345,10 +345,12 @@ the call and its place, `CommandTests` the flag and the link of `winmm`, which o
 `kurz runtime-ir [--release] -o <file.ll>` writes to the file the IR of the runtime of the machine's target and of `std/` that a
 test build, or with `--release` a release build, emits, for the compiler written in Kurz (the section "The compiler written in
 Kurz"), which joins its own IR to it and hands the whole to clang (design record, section 2: the owner, 2026-12-11, issue 763,
-"New kurz flag"; the command's spelling is *(assumed)*). The text is the module the emitter writes for a program of four lines,
-which reaches four functions of the runtime, `rt.common.Print.`, the print of a text that every print ends in,
-`rt.common.TextOfLong.`, the text of a number, `rt.common.Raise.`, the raise of an exception, and `rt.common.Same.`, the
-comparison of two strings, as `CommandTests` holds them, without the definition of `kz.main`, the function the module's `main` calls, which stage 1 writes. Its first four lines name the build,
+"New kurz flag"; the command's spelling is *(assumed)*). The text is the module the emitter writes for a program of five lines,
+which reaches eight functions of the runtime, `rt.common.Print.`, the print of a text that every print ends in,
+`rt.common.TextOfLong.`, the text of a number, `rt.common.Raise.`, the raise of an exception, `rt.common.Same.`, the
+comparison of two strings, and the four that write the text of a `data` value in one block, as an interpolation writes its
+pieces, `rt.common.AllocateString.`, the room of a string, `rt.common.DigitCount.` and `rt.common.WriteDigits.`, the digits of a
+number counted and written, and `std.StringTakeOver.`, the block taken over as a string's, as `CommandTests` holds them, without the definition of `kz.main`, the function the module's `main` calls, which stage 1 writes. Its first four lines name the build,
 `; build: test` or `; build: release`, the path of the clang of the pinned major the command found, `; clang: <path>`, the
 options the command's own build gives that clang beside its input and its output, `; options: -O0 -g -lgcc_s -lm` for a test
 build on Linux, and the names every file sees, which a file's own function cannot take (V9, W1), `; names: Arm AtomicBool ...`,
@@ -462,19 +464,38 @@ a release build wraps, and whose division by zero raises `divide-by-zero`, as th
 `>`, `>=`, `&&`, `||` and `!`, `==` and `!=` on a `bool` and a `string` too; `if` and `else`, `while`, `break`, `continue` and
 `for` over a range, `a..b` or `a..<b`, whose end before its start raises `reversed-range-at-run-time`; functions of `void`,
 `int`, `long`, `bool` and `string`, with parameters of those types and a block or `=>`, and their calls; the literals of those
-types, a string's escapes `\n`, `\t`, `\"` and `\\`, and comments. In that subset it finds `syntax`, `semicolon`,
-`braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch` and `break-outside-loop`, `redeclared` for a
-function named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9, W1). To every
-other construct and every other error, `unused-variable`, `constant-overflow`, `constant-divide-by-zero`, `missing-return` and
-`narrowing-conversion` among them, it says `not supported`, at the line where it stops, and never an error id the C# compiler
+types, a string's escapes `\n`, `\t`, `\"` and `\\`, and comments. It reads `data` types written on one line, of fields of
+those types, of other `data` types and of enums, and a type without fields, whose one value is its bare name (D1, D2, D8): their
+values, made by the type's name and an argument for each field, their fields, read with a dot (D14) and assigned through a `mut`
+variable that holds the value, through fields of fields too (D4), and `==` and `!=` on two values of one type, field by field
+(D3); and enums written on one line, their values numbered all or none by literals of an `int` (D12, D20), read as `Plan.Free`,
+compared with `==` and `!=`, and, where numbered, ordered by their numbers and read as an `int` by `Number` (D18). It prints a
+`data` value as `Name { Field = text, ... }`, written in one block as the C# emitter writes it, and a value of an enum by its
+name (A3, A4); a string a field holds is a literal's, the only string it makes, which no count frees. In that subset it finds
+`syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
+`break-outside-loop`, `enum-number`, `argument-mismatch` and `constant-overflow`, as the rules it reads raise them, `redeclared`
+for a function or a type named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9,
+W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default, a list in a field and
+a `data` type that holds itself among them, and `unused-variable`, `constant-overflow` but for an enum's number,
+`constant-divide-by-zero`, `missing-return` and `narrowing-conversion`, it says `not supported`, at the line where it stops, and never an error id the C# compiler
 does not give there (Q10); it folds an expression of literals within limits narrower than a `long`'s and says `not supported`
 past them.
 
 Its programs run on the runtime the C# compiler emits. The functions of the runtime it calls it finds in that IR by the start of
 their names, `rt.common.Print.` and the like, whose end is the line of their declaration, and never writes them in; it declares
-the overflow intrinsics it calls where the IR declares none. Its own functions take the C# compiler's symbols, `f.`, the name and
-the line of the declaration, and a test build gives each instruction the line of its statement in the line tables, so that a
-stack overflow names the line the C# compiler's program names.
+the overflow intrinsics and `llvm.memcpy` it calls where the IR declares none. Its own functions take the C# compiler's symbols,
+`f.`, the name and the line of the declaration, and a test build gives each instruction the line of its statement in the line
+tables, so that a stack overflow names the line the C# compiler's program names. A `data` type is a named structure of its fields'
+types, `%"stage1.d.Name"`, in its variable's own place, and a value of an enum the `i32` of its number, or of its place among the
+values of an enum that numbers none.
+
+It finds its variables, its functions, its types and the names every file sees through `Map` (M9), as Rust's compiler finds its
+names through hash maps (design record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Map"): one map of the
+variables in sight, each of which keeps the depth of its scope, whose end takes its variables out of the map. Its IR text is
+strings grown in place (X16), as Rust's `String::push_str` grows its buffer: a measurement of one IR text found `Bytes`,
+`TextBuilder` (X15) and such a string within 5% of each other, and where two are so the reading takes the string that grows in
+place *(assumed: the reading of that comment's "the most performant and bug free one")*. A field of `Emit` that holds a text
+gives its block to a local while the local grows, and takes the text back, since a field's append makes a block of its own.
 
 `SelfHostTests`, in `compiler-tests`, builds stage 1 once, writes the runtime's IR of both builds with `kurz runtime-ir`, runs
 stage 1's own `test` blocks under `kurz test`, and reads every corpus case but those run as tests with stage 1's `check` and
