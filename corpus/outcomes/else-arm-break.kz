@@ -1,0 +1,38 @@
+// expect: output
+// | 0
+// | 1
+// | 0
+// | 1
+// | 3
+// | 4
+// | after
+// rules: O5
+
+data Bad(int N)
+
+int | Bad F(int i) {
+    if i == 2 {
+        return Bad(i)
+    }
+
+    return i
+}
+
+// an arm of a postfix `else` may `break` or `continue` the loop around the call (O5)
+for i in 0..<5 {
+    n = F(i) else {
+        Bad => break
+    }
+
+    print(n)
+}
+
+for i in 0..<5 {
+    n = F(i) else {
+        Bad => continue
+    }
+
+    print(n)
+}
+
+print("after")

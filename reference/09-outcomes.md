@@ -919,7 +919,10 @@ print(got)
 
 `call else { Case => ... }` handles the listed cases at the call. A case that is not listed
 still propagates (O2, O3). An arm either recovers with a value, which takes the place of the
-success value; or returns another case from the calling function; or throws. When the success
+success value; or returns another case from the calling function; or throws; or does a `break` or a
+`continue` of the loop around the call, as a `break` in an arm of Rust's `match` has the type `!` and
+C#'s `catch` can `break` (§5, the owner, 2026-12-14, issue 818, comment 7690979037, "Yes, as Rust's !
+arms"); with no loop around the call, either is `break-outside-loop` (C7). When the success
 case is `void` (O10) there is no value to recover with, and an arm is a statement, or a block of
 statements between braces, after which the program goes on after the call; `print("none")` in
 O10's case is such an arm. A block of statements is allowed in every arm; its last statement is
@@ -1026,6 +1029,38 @@ match Need(2) {
     int n => print(n)
     Missing m => print("missing {m.Id}")
 }
+```
+
+Case: [outcomes/else-arm-break.kz](../corpus/outcomes/else-arm-break.kz)
+```kurz
+data Bad(int N)
+
+int | Bad F(int i) {
+    if i == 2 {
+        return Bad(i)
+    }
+
+    return i
+}
+
+// an arm of a postfix `else` may `break` or `continue` the loop around the call (O5)
+for i in 0..<5 {
+    n = F(i) else {
+        Bad => break
+    }
+
+    print(n)
+}
+
+for i in 0..<5 {
+    n = F(i) else {
+        Bad => continue
+    }
+
+    print(n)
+}
+
+print("after")
 ```
 
 Case: [outcomes/else-arm-match.kz](../corpus/outcomes/else-arm-match.kz)

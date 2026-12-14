@@ -474,7 +474,7 @@ compared with `==` and `!=`, and, where numbered, ordered by their numbers and r
 name (A3, A4); a string a field holds is a literal's, the only string it makes, which no count frees. It reads unions, written
 `A | B` and named, `union Pet(Cat, Dog)`, of those types and of other unions, a `void` case in a function's result alone (D9,
 D22, D23, O10): a value of a case where its union stands, `==` and `!=` on two values of one union (D3) and, as the C# checker
-reads them, on two unions one of which holds every case of the other *(assumed: that reading of D3, which issue 817 asks)*, and
+reads them, on two unions one of which holds every case of the other (D3; design record, section 4: the owner, 2026-12-14, issue 817), and
 the print of a union, the text of its case; `match` as a statement and as a value (C4,
 C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with arms of a type, with a name or none, of a literal,
 of an enum's value, `else` and `else` with a name, each arm a statement or a block, and an expression where the `match` gives a
