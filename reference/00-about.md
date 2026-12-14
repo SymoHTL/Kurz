@@ -194,6 +194,20 @@ print(u)
 print("got {u}")
 ```
 
+A case with fields of other types, a negative number, another `data` value, a value of an enum, a
+`bool` and a string, shows the text of each field as the text of its value (A2, A4).
+
+Case: [data/print-fields.kz](../corpus/data/print-fields.kz)
+```kurz
+enum Level { Low = 1, High = 5 }
+data Point(int X, long Y)
+data Line(Point From, Point To, Level Kind, bool Shown, string Name)
+
+print(Point(-1, 2))
+print(Line(Point(0, 0), Point(3, -4), Level.Low, true, "edge"))
+print(Level.Low)
+```
+
 A value of a generic `data` type (T19) shows the name its declaration gives, without the type
 arguments: `Pair<int, string>(1, "one")` shows `Pair { First = 1, Second = one }`, as a C# record
 does (§8, the owner, 2026-10-23).
