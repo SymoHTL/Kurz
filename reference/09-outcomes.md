@@ -1063,6 +1063,22 @@ for i in 0..<5 {
 print("after")
 ```
 
+Case: [outcomes/else-arm-break-outside-loop.kz](../corpus/outcomes/else-arm-break-outside-loop.kz)
+```kurz
+data Bad(int N)
+
+int | Bad F(int i) {
+    return Bad(i)
+}
+
+// with no loop around the call, a `break` in an arm of a postfix `else` is `break-outside-loop` (O5, C7)
+n = F(1) else {
+    Bad => break
+}
+
+print(n)
+```
+
 Case: [outcomes/else-arm-match.kz](../corpus/outcomes/else-arm-match.kz)
 ```kurz
 data NotFound
