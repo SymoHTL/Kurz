@@ -3189,8 +3189,8 @@ List<string> PathBack(Emit e, string from, string target) {
 }
 
 // Whether a value of the type holds the named union through the cases of unions and the items of lists alone, each union read once
-// (`Seen`): a union that holds itself so, with no `data` type on the way, is not read, since the C# checker's walk of what crosses into
-// an actor (`CrossingOf`) reads a `data` type once and a union or a list each time it meets one, and does not end there.
+// (`Seen`): a union that holds itself so, with no `data` type on the way, is not read, a type the C# compiler reads since issue 823 and
+// stage 1 says `not supported` to.
 bool Encloses(Emit e, Type type, string id) {
     mut found = false
     match type {

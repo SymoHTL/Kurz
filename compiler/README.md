@@ -571,8 +571,8 @@ is no literal, a name that clashes with a type declared further down the file an
 write of an item through a variable without `mut` whose value or position is an error too, where the C# compiler gives two errors,
 a member of a value that is no `data` value and no value of an enum, read or assigned, which the C# compiler reads or refuses
 with `unknown-name` (V10), but a list's `Count` and a string's `Bytes`, which this section names,
-a union with generic parameters, one that holds itself through lists alone, with no `data` type between, whose variable the C#
-checker's walk of what crosses into an actor (`CrossingOf`) does not end on, a file whose unions have more than one error among
+a union with generic parameters, one that holds itself through lists alone, with no `data` type between, which the C# compiler
+reads since issue 823, a file whose unions have more than one error among
 them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
 among its cases, a `char`, `Map`, `Split` and `string.Join`, the `int?` of the `IndexOf` of a
