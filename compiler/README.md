@@ -559,17 +559,28 @@ program's arguments, a `List<string>` without `mut`, made before the first state
 argument that is no UTF-8 ends the process with `invalid-argument` (S13); `eprint`, which writes to standard error, a name every
 file sees (A17); a top-level `return` with a value, held to `int`, which ends the program with that exit code at once (F17); and
 `test` blocks, each checked as a function of no parameters whose code sees no top-level variable and no `args` (Y1, Y5) and
-emitted by no build (Y7), and `check` with a `bool` condition inside a test (Y6). In that subset it finds
+emitted by no build (Y7), and `check` with a `bool` condition inside a test (Y6). It reads `Map<K, V>` (M9) of keys of an
+integer type, a `bool`, a value of an enum or a `string` and of values of every type it reads but an unnamed union: its
+construction, the read of a key, a value of the nullable type `V?`, its write through a `mut` variable and a `mut` field of
+an instance, `ContainsKey`, `Count`, `Remove`, which gives the entry's value or `null`, and `Clear`, a `for` of two names over
+it in the order of its entries (C6, M10) and its text, as a variable's value, a field of a `data` value and of a class, a
+parameter, a result and an item of a list; a nullable type `T?` of a type it reads, as the result of a function and of a map's
+read, `null` where such a type stands (N6), `==` and `!=` with `null` and between nullable values, lifted (N3, N10), and `??`
+after a nullable value (N4); and a `mut` parameter of a list or a map, passed by a `mut` variable marked `mut` at a call that
+is its statement or the value that declares a variable whole (M7). In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
 `break-outside-loop`, `enum-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
 `narrowing-conversion`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
-`cannot-infer`, `mut-required`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible` and `equals-method`, as the
+`cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`
+and `equals-method`, as the
 rules it reads raise them, `syntax` for a hole that holds no expression or more than one, or a bracket that closes none,
 `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a change
 of case given an argument that none of their forms takes, and for `List<T>()`, `Bytes()` and a conversion given another count,
 `type-mismatch` for a `for` over a value that is no list, an index that is no integer, a list's member given a value of another
-type and a conversion of a value that is no number, `constant-overflow` for a literal beside a `byte` that does not fit one, and
+type and a conversion of a value that is no number, and for a map's key that is a map, `==` and `!=` of values that hold a map,
+`null` where a type that holds no `null` stands and `??` after a value that is not nullable, `constant-overflow` for a literal
+beside a `byte` that does not fit one, and
 `syntax` for an index or an end of a part that is missing, the count and the types of a member's arguments read before the `mut`
 of its variable, as the C# checker reads them, among them, `redeclared`
 for a function or a type named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9,
@@ -585,9 +596,13 @@ with `unknown-name` (V10), but a list's `Count` and a string's `Bytes`, which th
 a union with generic parameters, one that holds itself through lists alone, with no `data` type between, whose variable the C#
 checker's walk of what crosses into an actor (`CrossingOf`) does not end on, a file whose unions have more than one error among
 them, a union as the type of an arm, an arm over a value's
-fields, an arm of a value after a postfix `else`, a `char`, `Map`, `Split` and `string.Join`, the `int?` of the `IndexOf` of a
-string and of a list, which it reads with no `null`, a change of case, a list's other members, a change of a list that no variable
-holds, a field's list among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list of items of more than one type where no
+fields, an arm of a value after a postfix `else`, a `char`, `Split` and `string.Join`, the `int?` of the `IndexOf` of a
+string and of a list, a read of a variable or a field of a nullable type, whose type the C# checker narrows by the flow before
+it (N3, N7), the text of a value that may be `null`, `null` where no nullable type stands, a map of keys of another type or of
+values of an unnamed union, a map or a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
+whose value is an `Entry<K, V>`, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
+of a declaration whole or whose variable another argument of the call names, a change of case, a list's other members, a change
+of a list or a map that no variable holds, a field's list or map among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list of items of more than one type where no
 list type stands, numbers of two types among them, a range of `byte`s and a `match` on one, a sum of literals where a `byte`
 stands or beside a `byte` that it does not fit, a conversion of a union, a member of a value that is no string and no list and every other member, two
 variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
@@ -600,6 +615,16 @@ past them, to a literal past an `int`'s range that no type reaches, and to a con
 Its programs run on the runtime the C# compiler emits. The functions of the runtime it calls it finds in that IR by the start of
 their names, `rt.common.Print.` and the like, whose end is the line of their declaration, and never writes them in; it declares
 the overflow intrinsics, `llvm.memcpy` and `llvm.memmove` it calls where the IR declares none, and every one it calls where it links the object.
+Of a map it calls the functions of the standard library the C# emitter calls, `MapNew`, `MapKeys`, `MapHash`, `MapFastHash`,
+`MapRoom`, `MapControl`, `MapSlots`, `MapLongLookup`, `MapRehashMark`, `MapRehashPlace`, `MapEmpty`, `MapAdded`, `MapTripped`,
+`MapSwitched`, `MapGrow`, `MapGrown`, `MapCount`, `MapRetain`, `MapRelease`, `MapFree`, `MapShared`, `MapCopy`, `MapErase`,
+`MapClear` and `MapWalk`, the runtime's `RandomFailed` and `ListText`, and `llvm.cttz.i64`, and writes the functions the C#
+emitter writes for each type of map as functions of the module, `stage1.map.find.` and the like with the name of the type: the
+probe of a key by groups of eight slots, its far form past 65 groups, the rehash, the read, the write, the move onto SipHash-1-3,
+the growth of a block of keys that are no string, `Remove`, `ContainsKey`, `Clear` and the text, as `Emitter.Maps.cs` writes
+them, so that both compilers give one layout and one order of the entries. A map is the address of its block, `null` for a map
+without one, and an entry the key's hash, the key and the value where the key is a string, else the key and the value, as the
+C# emitter lays them out.
 Where it links the object, its module has a compile unit of its own and the flags of the runtime's module, which name the version
 and the form of the line tables, so that the line tables of both modules reach the program. Its own functions take the C# compiler's symbols,
 `f.`, the name and the line of the declaration, and a test build gives each instruction the line of its statement in the line
@@ -619,7 +644,7 @@ since no type it reads derives from another. One that holds itself through a lis
 values in a block of its own. The equality and the text of such a type are functions of the module, `stage1.equal.` and
 `stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
-Its programs count their strings and lists as R1 decides and as the C# emitter emits them, so that both compilers give one program (design
+Its programs count their strings, lists and maps as R1 decides and as the C# emitter emits them, so that both compilers give one program (design
 record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Counts, as R1"): a string or a list an interpolation, a
 literal, a member or a call makes holds a block with a count, which a variable, a field of a `data` value, a case of a union, an
 item of a list and a function's result take
@@ -641,7 +666,11 @@ go of their parts so too, with the lists held to their end, as the C# emitter's 
 of fields copies each block on the path first, by `stage1.copy.` of its type, the counted values of its fields counted once more
 for the copy, and the place lets go of the block it held (M3, M4, R6). A change of a list's block that other values hold copies it first, its items counted once
 more for the copy (M3), and a `for` over a list holds its block while it walks it, so that a change of the list inside the loop
-copies it. `SelfHostTests` builds a program with stage 1 that makes strings and drops them in loops, assigns over them, holds them
+copies it. A map's block is counted by `MapRetain` and `MapRelease`, its last holder letting go of its entries' counted keys and
+values and freeing it by `MapFree`; a write, `Remove` and `Clear` of a block other values hold copy it first (`MapCopy`), its
+entries counted once more for the copy, a write takes the key and the value over, and lets go of the value the entry held, and a
+`for` over a map holds its block while it walks it (`MapWalk`), so that a change of the map inside the loop copies it, and lets
+go of it at the loop's end, a `break` and a `return` (M9, M10). `SelfHostTests` builds a program with stage 1 that makes strings and drops them in loops, assigns over them, holds them
 in a field and in a case, returns them, binds them in an arm and leaves a loop that holds one by `break`, and one that makes lists
 and drops them, holds them in a field and in a case, copies them and changes the copy by each change a list has, holds strings in
 them and walks one its loop changes, and one that makes a chain and drops it in a loop, holds a tree in a field and in a case,
@@ -649,10 +678,13 @@ changes a copy through a path of fields after the copy, holds blocks in a list a
 through a list and through another type, and makes twelve chains of 100,000 links one after another, and one that makes
 instances of classes and changes them through a method, a function and a loop's variable over a list of them, replaces the
 string and the instance of their `mut` fields, adds to the list of a `mut` field, compares them and prints them through their
-classes' `Text()`, and makes twelve chains of 100,000 instances one after another, and runs each under the
+classes' `Text()`, and makes twelve chains of 100,000 instances one after another, and one that writes over a map's entry, copies
+maps and changes the copy by a write, `Remove`, `Clear` and a `mut` parameter, holds a map in a field and in a list, returns one,
+clears one that holds lists, walks one and leaves the walk by `break` and `return`, and changes one inside its walk, and runs each
+under the
 fenced allocator, which ends a run at a block read or freed after its
 free, and behind the count that refuses the blocks a run did not give back past 64 mebibytes, which ends a run that leaks, in
-each round, one of the strings or one of the larger lists it makes, or the blocks of its chains.
+each round, one of the strings or one of the larger lists or maps it makes, or the blocks of its chains.
 
 A hole is kept as the source of its expression, which the emitter reads where it makes the hole, and a call of a member is the
 call of `.` and the member's name with the value as its first argument, as Rust reads a method's call, so that the tree's types

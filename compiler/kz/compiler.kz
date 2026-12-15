@@ -605,6 +605,7 @@ bool IsKeyword(string word) => match word {
     "enum" => true
     "match" => true
     "union" => true
+    "null" => true
     else => false
 }
 
@@ -628,7 +629,6 @@ bool IsRefused(string word) => match word {
     "raw" => true
     "use" => true
     "throw" => true
-    "null" => true
     "sbyte" => true
     "short" => true
     "ushort" => true
@@ -1057,6 +1057,19 @@ string | Fail LexSign(Bytes source, int at, int line) {
         return "."
     }
 
+    // N1, N4: `?` after a type, and `??`; `??=` is not read
+    if c == 63 {
+        if d == 63 {
+            if at + 2 < n && source[at + 2] == 61 {
+                return Unsupported(line, "the operator `??=`")
+            }
+
+            return "??"
+        }
+
+        return "?"
+    }
+
     if c < 32 || c > 126 {
         return Unsupported(line, "a byte outside the printable ASCII outside a string and a comment")
     }
@@ -1077,7 +1090,8 @@ data DataOf(string Name)
 data EnumOf(string Name)
 data UnionOf(string Key)
 data ListOf(string Key)
-union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf)
+data MapOf(string Key, string Value)
+union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf)
 
 Type NoType() => Prim("")
 
@@ -1100,7 +1114,7 @@ Type RecordType(string id) => DataOf(id)
 
 Type EnumType(string id) => EnumOf(id)
 
-// The name of a type, as a message writes it; a list of bytes `Bytes`, as the C# compiler names it (M9).
+// The name of a type, as a message writes it; a list of bytes `Bytes`, as the C# compiler names it, and a map `Map<K, V>` (M9).
 string TypeName(Type type) {
     mut name = ""
     match type {
@@ -1110,10 +1124,14 @@ string TypeName(Type type) {
         EnumOf x => name = x.Name
         UnionOf u => name = u.Key
         ListOf l => name = ListName(l.Key)
+        MapOf m => name = "Map<{m.Key}, {m.Value}>"
     }
 
     return name
 }
+
+// N1: the type of `null`, a case of no value.
+Type NullType() => Prim("null")
 
 string ListName(string item) {
     if item == "byte" {
@@ -1156,7 +1174,7 @@ data SetField(int Line, string Root, List<string> Path, Expr Value)
 data Declare(int Line, bool Mut, Type Type, string Id, Expr Value)
 data If(int Line, Expr Condition, Block Then, Block Else)
 data While(int Line, Expr Condition, Block Body)
-data For(int Line, string Id, Expr From, Expr To, bool Inclusive, int RangeLine, Block Body)
+data For(int Line, string Id, string Second, Expr From, Expr To, bool Inclusive, int RangeLine, Block Body)
 data Break(int Line)
 data Continue(int Line)
 data Return(int Line, bool Valued, Expr Value)
@@ -1165,7 +1183,7 @@ data MatchStmt(int Line, Expr Subject, List<MatchArm> Arms)
 data Handle(int Line, Rescue Value)
 union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle)
 
-data Param(int Line, Type Type, string Id)
+data Param(int Line, Type Type, string Id, bool Mut)
 // A function, or a method of a class (K7), named by its class and its name, which takes the instance first as `this`, and called
 // outside its class where it is `pub` (F9).
 data Function(int Line, Type Type, string Id, List<Param> Params, Block Body, bool Pub)
@@ -1437,8 +1455,18 @@ int TypeLength(Cursor c, int ahead) {
     return n
 }
 
-// The tokens of one type: a word of a type or `void`, or `List`, `<`, a type and `>` (M9).
+// The tokens of one type: a word of a type or `void`, `List`, `<`, a type and `>`, or `Map`, `<`, a type, `,`, a type and `>` (M9),
+// each with a `?` after it (N1).
 int OneTypeLength(Cursor c, int ahead) {
+    n = BareTypeLength(c, ahead)
+    if n > 0 && IsSign(PeekAt(c, ahead + n), "?") {
+        return n + 1
+    }
+
+    return n
+}
+
+int BareTypeLength(Cursor c, int ahead) {
     t = PeekAt(c, ahead)
     if IsWord(t, "List") && IsSign(PeekAt(c, ahead + 1), "<") {
         inner = TypeLength(c, ahead + 2)
@@ -1447,6 +1475,20 @@ int OneTypeLength(Cursor c, int ahead) {
         }
 
         return inner + 3
+    }
+
+    if IsWord(t, "Map") && IsSign(PeekAt(c, ahead + 1), "<") {
+        key = TypeLength(c, ahead + 2)
+        if key == 0 || !IsSign(PeekAt(c, ahead + 2 + key), ",") {
+            return 0
+        }
+
+        value = TypeLength(c, ahead + 3 + key)
+        if value == 0 || !IsSign(PeekAt(c, ahead + 3 + key + value), ">") {
+            return 0
+        }
+
+        return key + value + 4
     }
 
     if !IsTypeWord(t) && !IsWord(t, "void") {
@@ -1475,9 +1517,19 @@ Type | Fail ParseType(Cursor c) {
     return Named(key)
 }
 
-// One written type: a word of a type or `void`, or `List<T>` (M9), read as the name `List<T>` of the type it names, which the checker
-// reads (Resolve).
+// One written type: a word of a type or `void`, `List<T>` or `Map<K, V>` (M9), read as the name `List<T>` or `Map<K, V>` of the type
+// it names, and with `?` after it the name with `?` after it (N1), which the checker reads (Resolve).
 Type | Fail ParseOneType(Cursor c) {
+    bare = ParseBareType(c)
+    if IsSign(Peek(c), "?") {
+        Take(c)
+        return Named("{TypeName(bare)}?")
+    }
+
+    return bare
+}
+
+Type | Fail ParseBareType(Cursor c) {
     first = Take(c)
     if IsWord(first, "List") && IsSign(Peek(c), "<") {
         Take(c)
@@ -1488,6 +1540,23 @@ Type | Fail ParseOneType(Cursor c) {
         }
 
         return Named("List<{TypeName(inner)}>")
+    }
+
+    if IsWord(first, "Map") && IsSign(Peek(c), "<") {
+        Take(c)
+        key = ParseType(c)
+        comma = Take(c)
+        if !IsSign(comma, ",") {
+            return Unexpected(comma)
+        }
+
+        value = ParseType(c)
+        close = Take(c)
+        if !IsSign(close, ">") {
+            return Unexpected(close)
+        }
+
+        return Named("Map<{TypeName(key)}, {TypeName(value)}>")
     }
 
     if !IsTypeWord(first) && !IsWord(first, "void") {
@@ -1526,7 +1595,7 @@ Alias | Fail ParseUnion(Cursor c) {
             return Unsupported(t.Line, "an unnamed union as a case of a named union")
         }
 
-        cases.Add(Param(t.Line, type, ""))
+        cases.Add(Param(t.Line, type, "", false))
         SkipNewlines(c)
         separator = Take(c)
         if IsSign(separator, ")") {
@@ -1678,7 +1747,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods) {
 
                 f = ParseFunction(c)
                 mut parameters = List<Param>()
-                parameters.Add(Param(f.Line, Named(name.Text), "this"))
+                parameters.Add(Param(f.Line, Named(name.Text), "this", false))
                 parameters.AddRange(f.Params)
                 methods.Add(Function(f.Line, f.Type, "{name.Text}.{f.Id}", parameters, f.Body, isPub))
             }
@@ -1774,6 +1843,13 @@ Function | Fail ParseFunction(Cursor c) {
         mut open = true
         while open {
             SkipNewlines(c)
+            mut isMut = false
+            if IsWord(Peek(c), "mut") {
+                // M7: a `mut` parameter
+                Take(c)
+                isMut = true
+            }
+
             kind = Peek(c)
             if !IsTypeWord(kind) {
                 return Unexpected(Take(c))
@@ -1785,7 +1861,7 @@ Function | Fail ParseFunction(Cursor c) {
                 return Unexpected(id)
             }
 
-            parameters.Add(Param(id.Line, type, id.Text))
+            parameters.Add(Param(id.Line, type, id.Text, isMut))
             SkipNewlines(c)
             separator = Take(c)
             if IsSign(separator, ")") {
@@ -1897,7 +1973,7 @@ Stmt | Fail ParseStatement(Cursor c) {
         return MatchStmt(t.Line, subject, arms)
     }
 
-    if word == "mut" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|"))) || (word == "List" && IsSign(PeekAt(c, 1), "<")) {
+    if word == "mut" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) {
         return ParseDeclare(c)
     }
 
@@ -2119,6 +2195,18 @@ Stmt | Fail ParseFor(Cursor c) {
         return Unexpected(name)
     }
 
+    mut second = ""
+    if IsSign(Peek(c), ",") {
+        // C6: `for key, value in map`
+        Take(c)
+        other = Take(c)
+        if !IsName(other) {
+            return Unexpected(other)
+        }
+
+        second = other.Text
+    }
+
     within = Take(c)
     if !IsWord(within, "in") {
         return Unexpected(within)
@@ -2128,14 +2216,14 @@ Stmt | Fail ParseFor(Cursor c) {
     range = Peek(c)
     if !IsSign(range, "..") && !IsSign(range, "..<") {
         body = ParseBlockAfter(c, c.Last)
-        return For(word.Line, name.Text, from, Num(0, 0), false, 0, body)
+        return For(word.Line, name.Text, second, from, Num(0, 0), false, 0, body)
     }
 
     Take(c)
     SkipNewlines(c)
     to = ParseAdditive(c)
     body = ParseBlockAfter(c, c.Last)
-    return For(word.Line, name.Text, from, to, range.Text == "..", range.Line, body)
+    return For(word.Line, name.Text, second, from, to, range.Text == "..", range.Line, body)
 }
 
 // C1, C4, C9: the arms of a `match`, between braces that open on the line of `match`, `braces-required` at that line where they do
@@ -2365,8 +2453,16 @@ List<Expr> | Fail ParseArguments(Cursor c) {
     mut open = true
     while open {
         SkipNewlines(c)
-        value = ParseExpr(c)
-        arguments.Add(value)
+        if IsWord(Peek(c), "mut") {
+            // M7: `mut` before an argument, read as the operator `mut` on it, which a `mut` parameter alone takes (Called)
+            word = Take(c)
+            operand = ParseExpr(c)
+            arguments.Add(Unary(word.Line, "mut", operand))
+        } else {
+            value = ParseExpr(c)
+            arguments.Add(value)
+        }
+
         SkipNewlines(c)
         t = Take(c)
         if IsSign(t, ")") {
@@ -2379,10 +2475,22 @@ List<Expr> | Fail ParseArguments(Cursor c) {
     return arguments
 }
 
-Expr | Fail ParseExpr(Cursor c) => ParseOr(c)
+Expr | Fail ParseExpr(Cursor c) => ParseCoalesce(c)
 
-// The levels of T18 as C# binds them, lowest first: `||`, `&&`, `==` and `!=`, the comparisons, `+` and `-`, then `*`, `/` and
-// `%`; a line that ends in an operator goes on (L4).
+// The levels of T18 as C# binds them, lowest first: `??` (N4), which groups to the right, `||`, `&&`, `==` and `!=`, the
+// comparisons, `+` and `-`, then `*`, `/` and `%`; a line that ends in an operator goes on (L4).
+Expr | Fail ParseCoalesce(Cursor c) {
+    left = ParseOr(c)
+    if !IsSign(Peek(c), "??") {
+        return left
+    }
+
+    op = Take(c)
+    SkipNewlines(c)
+    right = ParseCoalesce(c)
+    return Binary(op.Line, op.Text, left, right)
+}
+
 Expr | Fail ParseOr(Cursor c) {
     mut left = ParseAnd(c)
     while IsSign(Peek(c), "||") {
@@ -2584,7 +2692,7 @@ Expr | Fail ParseAtom(Cursor c) {
         return ParseList(c)
     }
 
-    if IsWord(Peek(c), "List") && IsSign(PeekAt(c, 1), "<") {
+    if (IsWord(Peek(c), "List") || IsWord(Peek(c), "Map")) && IsSign(PeekAt(c, 1), "<") {
         line = Peek(c).Line
         type = ParseOneType(c)
         if !IsSign(Peek(c), "(") {
@@ -2617,6 +2725,11 @@ Expr | Fail ParseAtom(Cursor c) {
 
     if IsWord(t, "true") || IsWord(t, "false") {
         return Truth(t.Line, t.Text == "true")
+    }
+
+    if IsWord(t, "null") {
+        // N1, N6: `null`, read as a name no variable can take, which a type that stands there gives its type (NullValue)
+        return Name(t.Line, "null")
     }
 
     if IsWord(t, "match") {
@@ -2728,8 +2841,8 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // in its list; the variables in sight by their names, each to its place in `Vars`, which holds the depth of its scope, since a
 // name in sight is declared once (V9); the names every file sees and the functions the runtime's IR declares; and the names of
 // the outermost level of the top-level code. `Blocks` holds the `data` types that hold a value of their own type (HoldsItself),
-// `Others` the functions of the module written after the program's beside the counts' (OtherHelper), and `Seen` the types a walk
-// of the types read already.
+// `Others` the functions of the module written after the program's beside the counts' (OtherHelper), `Seen` the types a walk of the
+// types read already, and `Whole` whether the call a statement runs is the statement whole (WholeCall).
 class Emit(
     string File,
     bool Release,
@@ -2789,7 +2902,8 @@ class Emit(
     mut Map<string, int> Seen,
     mut int Unit,
     mut bool InTest,
-    mut string Class)
+    mut string Class,
+    mut bool Whole)
 
 Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
     mut utf8 = false
@@ -2893,7 +3007,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "")
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false)
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -3159,7 +3273,11 @@ void | Fail Declarations(Emit e) {
         mut parameters = List<Param>()
         for p in f.Params {
             type = Resolve(e, p.Type, p.Line, false)
-            parameters.Add(Param(p.Line, type, p.Id))
+            if p.Mut && !IsList(type) && !IsMap(type) {
+                return Unsupported(p.Line, "a `mut` parameter of another type than a list or a map")
+            }
+
+            parameters.Add(Param(p.Line, type, p.Id, p.Mut))
         }
 
         result = Resolve(e, f.Type, f.Line, true)
@@ -3192,6 +3310,10 @@ void | Fail Unions(Emit e) {
 
             if name == "void" {
                 return Unsupported(p.Line, "`void` as a case of a named union")
+            }
+
+            if name.EndsWith("?") || name.StartsWith("Map<") {
+                return Unsupported(p.Line, "a nullable type or a map as a case of a named union")
             }
 
             mut type = p.Type
@@ -3343,6 +3465,7 @@ bool Encloses(Emit e, Type type, string id) {
             }
         }
         ListOf l => found = Encloses(e, ItemOf(e, l), id)
+        MapOf m => found = Encloses(e, KeyType(e, m.Key), id) || Encloses(e, KeyType(e, m.Value), id)
         else => found = false
     }
 
@@ -3544,6 +3667,7 @@ bool Reaches(Emit e, Type type, string id, bool changed) {
             }
         }
         ListOf l => found = Reaches(e, ItemOf(e, l), id, changed)
+        MapOf m => found = Reaches(e, KeyType(e, m.Key), id, changed) || Reaches(e, KeyType(e, m.Value), id, changed)
         else => found = false
     }
 
@@ -3667,6 +3791,10 @@ void | Fail Showable(Emit e, Type type, int line) {
     if HoldsClass(e, type) {
         return Unsupported(line, "the text of a value that holds an instance of a class")
     }
+
+    if Holds(e, type, NullType()) {
+        return Unsupported(line, "the text of a value that may be `null`")
+    }
 }
 
 bool HoldsClass(Emit e, Type type) {
@@ -3697,6 +3825,7 @@ bool HoldsClass(Emit e, Type type) {
             }
         }
         ListOf l => found = HoldsClass(e, ItemOf(e, l))
+        MapOf m => found = HoldsClass(e, KeyType(e, m.Key)) || HoldsClass(e, KeyType(e, m.Value))
         else => found = false
     }
 
@@ -3733,6 +3862,10 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
                 return Unsupported(line, "`void` as a case of a union that is no function's result")
             }
 
+            if part.EndsWith("?") {
+                return Unsupported(line, "a nullable type as a case of a union")
+            }
+
             mut Type word = Named(part)
             if IsType(part) || part == "void" {
                 word = Prim(part)
@@ -3747,6 +3880,46 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         }
 
         return UnionType(e, cases)
+    }
+
+    if name.EndsWith("?") {
+        // N1: `T?`, the union of `T`, or of the cases of an unnamed union `T`, and `null`
+        inner = Resolve(e, WordType(name.Substring(0, name.Bytes.Count - 1)), line, false)
+        if inner == VoidType() {
+            return Unsupported(line, "`void?`")
+        }
+
+        if IsUnnamed(e, inner) {
+            return Unsupported(line, "`?` after an unnamed union")
+        }
+
+        return Nullable(e, inner)
+    }
+
+    if name.StartsWith("Map<") {
+        // M9: a map of keys of one word or strings, whose values are of any type but `void`
+        halves = MapParts(name)
+        key = Resolve(e, WordType(halves[0]), line, false)
+        value = Resolve(e, WordType(halves[1]), line, false)
+        if value == VoidType() {
+            return Unsupported(line, "a map of `void` values")
+        }
+
+        if IsMap(key) {
+            // T18: a key is compared with `==`, which a map does not take
+            return Fail(line, "type-mismatch", "a map's key is compared with `==`, which a map does not take (M9, T18)")
+        }
+
+        if !IsKey(key) {
+            return Unsupported(line, "a map whose keys are of another type than an `int`, a `long`, a `byte`, a `bool`, a value of an enum or a `string`")
+        }
+
+        if IsUnnamed(e, value) && !IsNullable(e, value) {
+            // N1: a read gives the union's nullable form, which this compiler does not read
+            return Unsupported(line, "a map whose values are of an unnamed union")
+        }
+
+        return MapOf(TypeName(key), TypeName(value))
     }
 
     if e.RecordAt.ContainsKey(name) {
@@ -3817,6 +3990,11 @@ Type KeyType(Emit e, string key) {
         return ListOf(key.Substring(5, key.Bytes.Count - 6))
     }
 
+    if key.StartsWith("Map<") {
+        parts = MapParts(key)
+        return MapOf(parts[0], parts[1])
+    }
+
     if e.UnionAt.ContainsKey(key) {
         return UnionOf(key)
     }
@@ -3851,6 +4029,150 @@ Type ItemType(Emit e, Type type) {
     }
 
     return item
+}
+
+// M9: whether a value of the type is a map.
+bool IsMap(Type type) {
+    mut found = false
+    match type {
+        MapOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// M9: the type of a map's keys (`at` 0) or of its values (`at` 1), found again from its name as the type a written name names; `void`
+// for a type that is no map.
+Type PartOf(Emit e, Type type, int at) {
+    mut part = VoidType()
+    match type {
+        MapOf m => {
+            if at == 0 {
+                part = KeyType(e, m.Key)
+            } else {
+                part = KeyType(e, m.Value)
+            }
+        }
+        else => part = VoidType()
+    }
+
+    return part
+}
+
+Type KeyOfMap(Emit e, Type type) => PartOf(e, type, 0)
+
+Type ValueOfMap(Emit e, Type type) => PartOf(e, type, 1)
+
+// M9: the names of a map's key and value, the parts of its name `Map<K, V>` on each side of the `, ` that stands outside the
+// brackets of the types in it.
+List<string> MapParts(string name) {
+    inner = name.Substring(4, name.Bytes.Count - 5)
+    bytes = inner.Bytes
+    mut parts = List<string>()
+    mut depth = 0
+    for i in 0..<bytes.Count {
+        b = bytes[i]
+        if b == 60 {
+            depth = depth + 1
+        } else if b == 62 {
+            depth = depth - 1
+        } else if b == 44 && depth == 0 && parts.Count == 0 {
+            parts.Add(inner.Substring(0, i))
+            parts.Add(inner.Substring(i + 2, bytes.Count - i - 2))
+        }
+    }
+
+    if parts.Count == 0 {
+        parts.Add(inner)
+        parts.Add("void")
+    }
+
+    return parts
+}
+
+// The type a part of a written type's name names: a primitive, `void` among them, or a name Resolve reads.
+Type WordType(string name) {
+    if IsType(name) || name == "void" {
+        return Prim(name)
+    }
+
+    return Named(name)
+}
+
+// M9: whether a map of this compiler takes keys of the type, whose hash is the hash of the key's one word or of a string's bytes
+// (KeyHash): an integer, a `bool`, a value of an enum and a `string`.
+bool IsKey(Type type) {
+    if type == IntType() || type == LongType() || type == ByteType() || type == BoolType() || type == StringType() {
+        return true
+    }
+
+    mut found = false
+    match type {
+        EnumOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// N1: `T?`, the union of the type and `null`, as the C# compiler's `Types.Nullable` makes it (UnionType).
+Type Nullable(Emit e, Type inner) {
+    mut cases = List<Type>()
+    cases.Add(inner)
+    cases.Add(NullType())
+    return UnionType(e, cases)
+}
+
+// N1: whether a value of the type may be `null`: a union of one case and `null` (Nullable), the one form of `T?` this compiler reads.
+bool IsNullable(Emit e, Type type) => IsUnnamed(e, type) && CasesOf(e, type).Count == 2 && CasesOf(e, type)[1] == NullType()
+
+// N1: the type a nullable type makes nullable, its case that is not `null`.
+Type NonNull(Emit e, Type type) => CasesOf(e, type)[0]
+
+// D9, N1: whether a case of a union holds no value, `void` and `null`, which a value of the union holds in its tag alone.
+bool IsEmpty(Type c) => c == VoidType() || c == NullType()
+
+// Whether a value of the type is or holds a value of the type `target`, through the fields of `data` values and classes, the cases of
+// unions, the items of lists and the keys and values of maps, each type read once (`Seen`); a map as `target` stands for every map.
+bool Holds(Emit e, Type type, Type target) {
+    e.Seen = Map<string, int>()
+    return HoldsIn(e, type, target)
+}
+
+bool HoldsIn(Emit e, Type type, Type target) {
+    if type == target || (IsMap(type) && IsMap(target)) {
+        return true
+    }
+
+    mut found = false
+    match type {
+        DataOf d => {
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    if !found && HoldsIn(e, f.Type, target) {
+                        found = true
+                    }
+                }
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    if !found && HoldsIn(e, c, target) {
+                        found = true
+                    }
+                }
+            }
+        }
+        ListOf l => found = HoldsIn(e, ItemOf(e, l), target)
+        MapOf m => found = HoldsIn(e, KeyType(e, m.Key), target) || HoldsIn(e, KeyType(e, m.Value), target)
+        else => found = false
+    }
+
+    return found
 }
 
 Record TheRecord(Emit e, string id) => e.Records[e.RecordAt[id] ?? 0]
@@ -3895,6 +4217,7 @@ string Ir(Type type) {
         EnumOf => ir = "i32"
         UnionOf u => ir = "%\"stage1.u.{u.Key}\""
         ListOf => ir = "ptr"
+        MapOf => ir = "ptr"
         Named => ir = "void"
     }
 
@@ -4147,6 +4470,7 @@ Size Measure(Emit e, Type type) {
             size = Size(room.Align + room.Bytes, room.Align)
         }
         ListOf => size = Size(8, 8)
+        MapOf => size = Size(8, 8)
         Named => size = Size(0, 1)
     }
 
@@ -4198,7 +4522,7 @@ string MakeUnion(Emit e, Type whole, Type c, string payload) {
     tag = Temp(e)
     Line(e, "  {tag} = getelementptr {u}, ptr {slot}, i32 0, i32 0")
     Line(e, "  store i8 {TagOf(e, c)}, ptr {tag}")
-    if c != VoidType() {
+    if !IsEmpty(c) {
         room = Temp(e)
         Line(e, "  {room} = getelementptr {u}, ptr {slot}, i32 0, i32 1")
         Line(e, "  store {Ir(c)} {payload}, ptr {room}")
@@ -4211,8 +4535,8 @@ string MakeUnion(Emit e, Type whole, Type c, string payload) {
 
 // The value of a union's case, read from its room (`Payload`).
 Value Payload(Emit e, Value v, Type c) {
-    if c == VoidType() {
-        return Value(VoidType(), "", false)
+    if IsEmpty(c) {
+        return Value(c, "", false)
     }
 
     u = Ir(v.Type)
@@ -4314,7 +4638,8 @@ Value Recase(Emit e, Value v, List<Type> cases, Type target, bool first) {
 // function, as the case of its result after the first that it goes to (CasesFor), which has to be one, else `unlisted-case` at the
 // call; top-level code has no caller, and passes no case on (O9). A named union is one value and is no such result (D23).
 Value | Fail Unwrap(Emit e, Value v, int line) {
-    if !IsUnnamed(e, v.Type) {
+    if !IsUnnamed(e, v.Type) || IsNullable(e, v.Type) {
+        // N8: a `T?` is no list of outcomes, and a call that gives one gives it whole
         return v
     }
 
@@ -4682,9 +5007,16 @@ void | Fail EmitFunction(Emit e, Function f) {
         }
 
         Fresh(e, p.Id, p.Line)
-        slot = Declared(e, p.Id, p.Type, false, 1, p.Line)
-        Line(e, "  store {Ir(p.Type)} %p{k}, ptr {slot}")
-        parameters.Add("{Ir(p.Type)} %p{k}")
+        if p.Mut {
+            // M7: the place of the caller's variable, which the function changes in place
+            e.VarAt[p.Id] = e.Vars.Count
+            e.Vars.Add(Var(p.Id, p.Type, true, 1, p.Line, e.Depth, "%p{k}", false, true))
+            parameters.Add("ptr %p{k}")
+        } else {
+            slot = Declared(e, p.Id, p.Type, false, 1, p.Line)
+            Line(e, "  store {Ir(p.Type)} %p{k}, ptr {slot}")
+            parameters.Add("{Ir(p.Type)} %p{k}")
+        }
     }
 
     EmitBlock(e, f.Body, "", "")
@@ -4904,7 +5236,9 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
                 return EmitCheck(e, r)
             }
 
+            e.Whole = WholeCall(e, r.Target)
             whole = EmitCall(e, r.Target)
+            e.Whole = false
             v = Unwrap(e, whole, r.Target.Line)
             if v.Type == NoType() {
                 return Unsupported(r.Line, "a call with no type")
@@ -4914,7 +5248,11 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
         }
         Assign a => EmitAssign(e, a)
         SetField f => EmitSetField(e, f)
-        Declare d => EmitDeclare(e, d)
+        Declare d => {
+            e.Whole = WholeCall(e, d.Value)
+            EmitDeclare(e, d)
+            e.Whole = false
+        }
         If x => {
             Enter(e)
             condition = Condition(e, x.Condition)
@@ -5018,6 +5356,13 @@ data Shown(string Ir, bool Made)
 Shown ShowOf(Emit e, Value v) {
     if IsList(v.Type) {
         return ListText(e, v)
+    }
+
+    if IsMap(v.Type) {
+        // A6: the text of a map, by a function of the module for its type (MapText)
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {OtherHelper(e, "map.text", v.Type)}(ptr {v.Ir})")
+        return Shown(text, true)
     }
 
     if IsInteger(v.Type) {
@@ -5252,7 +5597,10 @@ void | Fail EmitAssign(Emit e, Assign a) {
         }
 
         NameAllowed(e, a.Id, a.Line)
-        value = Owned(e, Evaluate(e, a.Value, NoType()))
+        e.Whole = WholeCall(e, a.Value)
+        evaluated = Evaluate(e, a.Value, NoType())
+        e.Whole = false
+        value = Owned(e, evaluated)
         if value.Type == VoidType() {
             return Unsupported(a.Line, "a variable of a call with no value")
         }
@@ -5268,7 +5616,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
         return Fail(a.Line, "redeclared", "`args` is the program's arguments, which the top-level code sees (S13, V9)")
     }
 
-    if v.Kind != 0 || !v.Mut {
+    if !v.Mut {
         return Fail(a.Line, "assign-immutable", "`{a.Id}` is not `mut` (V7)")
     }
 
@@ -5533,6 +5881,10 @@ void | Fail EmitFor(Emit e, For f) {
         return EmitForIn(e, f)
     }
 
+    if f.Second != "" {
+        return Unsupported(f.Line, "a `for` of two names over a range")
+    }
+
     mut from = Value(IntType(), "0", true)
     mut to = Value(IntType(), "0", true)
     if Literal(f.From) && Literal(f.To) {
@@ -5638,8 +5990,8 @@ void | Fail EmitFor(Emit e, For f) {
 // An end of a range: `int` or `long`, else `type-mismatch` (C8).
 Value | Fail Number(Emit e, Expr x, int line) {
     v = Evaluate(e, x, NoType())
-    if v.Type == ByteType() {
-        return Unsupported(line, "a range of a `byte`")
+    if v.Type == ByteType() || IsNullable(e, v.Type) {
+        return Unsupported(line, "a range of a `byte` or of a value that may be `null`")
     }
 
     if !IsNumber(v.Type) {
@@ -5652,6 +6004,10 @@ Value | Fail Number(Emit e, Expr x, int line) {
 // C3: a condition is a `bool`.
 Value | Fail Condition(Emit e, Expr x) {
     v = Evaluate(e, x, NoType())
+    if IsNullable(e, v.Type) {
+        return Unsupported(LineOf(x), "a condition that may be `null`")
+    }
+
     if v.Type != BoolType() {
         return Fail(LineOf(x), "type-mismatch", "a condition is a `bool` (C3)")
     }
@@ -5685,6 +6041,11 @@ Value | Fail Coerce(Emit e, Value v, Type type, int line) {
 
     if Assignable(e, v.Type, type) {
         return Convert(e, v, type)
+    }
+
+    if IsNullable(e, v.Type) {
+        // N2: a value that may be `null` where its type does not stand, which the C# checker reads by what it knows of it
+        return Unsupported(line, "a value that may be `null` where a type without `null` stands")
     }
 
     return Fail(line, "type-mismatch", "{Article(v.Type)} where {Article(type)} stands (T1)")
@@ -5866,7 +6227,13 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
         Num n => v = Value(IntType(), "{n.Value}", true)
         Str s => v = Value(StringType(), Constant(e, s.Value), true)
         Truth t => v = Value(BoolType(), "{t.Value}", true)
-        Name n => v = Load(e, n)
+        Name n => {
+            if n.Id == "null" {
+                v = NullValue(e, n, want)
+            } else {
+                v = Load(e, n)
+            }
+        }
         Call c => {
             if c.Callee == "[" {
                 v = Loose(e, ListLiteral(e, c, want))
@@ -5891,12 +6258,20 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
 // as is a lowercase name nothing declared (V10); a function's name, and another name that starts with a capital, are not read as
 // a value.
 Value | Fail Load(Emit e, Name n) {
+    if n.Id == "null" {
+        return Unsupported(n.Line, "`null` here")
+    }
+
     at = Find(e, n.Id)
     if at < 0 && e.Class != "" && FieldIndex(TheRecord(e, e.Class), n.Id) >= 0 {
         // K7: a field of the instance by its name alone (`knowledge/a-name-without-a-variable-may-be-a-field.md`)
         if e.Sees.ContainsKey(n.Id) {
             // W1: the C# checker reads such a name as what every file sees, not as the field
             return Unsupported(n.Line, "a field named alone as a name every file sees")
+        }
+
+        if IsNullable(e, TheRecord(e, e.Class).Fields[FieldIndex(TheRecord(e, e.Class), n.Id)].Type) {
+            return Unsupported(n.Line, "a read of a field that may be `null`, which the C# checker reads by what the flow before it shows (N3, N7)")
         }
 
         self = This(e)
@@ -5924,6 +6299,11 @@ Value | Fail Load(Emit e, Name n) {
     }
 
     v = e.Vars[at]
+    if IsNullable(e, v.Type) {
+        // N3, N7: the C# checker reads the variable as its type without `null` where the flow before it shows it is not null
+        return Unsupported(n.Line, "a read of a variable that may be `null`, which the C# checker reads by what the flow before it shows (N3, N7)")
+    }
+
     v.Read = true
     t = Temp(e)
     Line(e, "  {t} = load {Ir(v.Type)}, ptr {v.Slot}")
@@ -5977,6 +6357,14 @@ Value | Fail EmitMember(Emit e, Member m) {
         return Value(IntType(), ListCount(e, target.Ir), false)
     }
 
+    if IsMap(target.Type) {
+        if m.Id != "Count" {
+            return Unsupported(m.Line, "the member `{m.Id}` of a map")
+        }
+
+        return Value(IntType(), MapCount(e, target.Ir), false)
+    }
+
     if target.Type == StringType() && m.Id == "Bytes" {
         return Loose(e, Value(BytesType(), StringBytes(e, target.Ir), false))
     }
@@ -5996,6 +6384,10 @@ Value | Fail EmitMember(Emit e, Member m) {
         r = TheRecord(e, owner)
         for i in 0..<r.Fields.Count {
             if r.Fields[i].Id == m.Id {
+                if IsNullable(e, r.Fields[i].Type) {
+                    return Unsupported(m.Line, "a read of a field that may be `null`, which the C# checker reads by what the flow before it shows (N3, N7)")
+                }
+
                 if IsClass(e, target.Type) {
                     return InstanceField(e, target.Type, target.Ir, i)
                 }
@@ -6034,6 +6426,10 @@ Value | Fail EmitCall(Emit e, Call c) {
         return NewList(e, c)
     }
 
+    if c.Callee.StartsWith("Map<") {
+        return NewMap(e, c)
+    }
+
     if c.Callee == "int" || c.Callee == "long" || c.Callee == "byte" {
         return Conversion(e, c)
     }
@@ -6069,8 +6465,12 @@ Value | Fail EmitCall(Emit e, Call c) {
 
 // F1, K7: the call of a function of the file, each argument given as its parameter takes it, after `first`, the instance a method
 // takes as `this`, read before them, where the function is a method; a call with other than an argument for each parameter is not
-// read.
+// read. M7: a `mut` parameter takes the place of the variable after `mut` (MutArgument), and `mut` stands before its argument and
+// before no other, else `mut-at-call` at the argument's line, after the argument's type, as the C# checker reads them.
 Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
+    whole = e.Whole
+    e.Whole = false
+    mut passed = List<string>()
     mut skip = 0
     mut parts = List<string>()
     if first != "" {
@@ -6084,13 +6484,39 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
 
     for k in 0..<args.Count {
         p = f.Params[k + skip]
-        value = Given(e, args[k], p.Type)
+        mut operand = args[k]
+        mut marked = false
+        match args[k] {
+            Unary u => {
+                if u.Op == "mut" {
+                    operand = u.Operand
+                    marked = true
+                }
+            }
+            else => marked = false
+        }
+
+        value = Given(e, operand, p.Type)
         if !Assignable(e, value.Type, p.Type) {
             return Unsupported(c.Line, "an argument of another type than its parameter's")
         }
 
-        given = Convert(e, value, p.Type)
-        parts.Add("{Ir(p.Type)} {given.Ir}")
+        if p.Mut && !marked {
+            return Fail(LineOf(args[k]), "mut-at-call", "the parameter `{p.Id}` is `mut`: the call writes `mut` before the argument (M7)")
+        }
+
+        if marked && !p.Mut {
+            return Fail(LineOf(args[k]), "mut-at-call", "the parameter `{p.Id}` is not `mut`: no `mut` before the argument (M7)")
+        }
+
+        if marked {
+            place = MutArgument(e, operand, LineOf(args[k]), p, passed, args, k, whole)
+            passed.Add(Root(operand))
+            parts.Add("ptr {place}")
+        } else {
+            given = Convert(e, value, p.Type)
+            parts.Add("{Ir(p.Type)} {given.Ir}")
+        }
     }
 
     arguments = string.Join(", ", parts)
@@ -6185,7 +6611,15 @@ string MakeBlock(Emit e, Type type, List<string> values) {
 }
 
 Value | Fail EmitUnary(Emit e, Unary u) {
+    if u.Op == "mut" {
+        return Unsupported(u.Line, "`mut` before an argument of a parameter that is not `mut`")
+    }
+
     v = Promoted(e, Evaluate(e, u.Operand, NoType()))
+    if IsNullable(e, v.Type) {
+        return Unsupported(u.Line, "`{u.Op}` on a value that may be `null`")
+    }
+
     if u.Op == "!" {
         if v.Type != BoolType() {
             return Fail(u.Line, "type-mismatch", "`!` takes a `bool` (T18)")
@@ -6209,6 +6643,19 @@ Value | Fail EmitBinary(Emit e, Binary b) {
     op = b.Op
     if op == "&&" || op == "||" {
         return EmitLogic(e, b)
+    }
+
+    if op == "??" {
+        return EmitCoalesce(e, b)
+    }
+
+    if (op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=") && IsNullName(b.Left) != IsNullName(b.Right) {
+        // N3, R10: one side the literal `null`
+        if IsNullName(b.Left) {
+            return NullTest(e, b, b.Right)
+        }
+
+        return NullTest(e, b, b.Left)
     }
 
     // L17: a literal operand takes the other operand's type, and two literal operands of a comparison take `int`
@@ -6253,6 +6700,10 @@ Value | Fail EmitBinary(Emit e, Binary b) {
 
     if left.Type == VoidType() || right.Type == VoidType() {
         return Unsupported(b.Line, "an operand that is a call with no value")
+    }
+
+    if IsNullable(e, left.Type) || IsNullable(e, right.Type) {
+        return NullableEqual(e, b, left, right)
     }
 
     // T28: a `byte` operand is promoted to an `int`
@@ -6317,6 +6768,15 @@ Value | Fail EmitBinary(Emit e, Binary b) {
         return Compare(e, op, left, right, BoolType())
     }
 
+    if Holds(e, left.Type, MapOf("", "")) {
+        e.Seen = Map<string, int>()
+        if HoldsClass(e, left.Type) {
+            return Unsupported(b.Line, "`{op}` on values that hold a map and an instance of a class")
+        }
+
+        return Fail(b.Line, "type-mismatch", "`{op}` compares no values that hold a map, which takes no `==` (M9, T18)")
+    }
+
     same = Equal(e, left.Type, left.Ir, right.Ir)
     if op == "==" {
         return Value(BoolType(), same, same == "true")
@@ -6347,8 +6807,8 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
         return Fail(LineOf(subject), "syntax", "a call with a `void` success as the subject of `match` (O10)")
     }
 
-    if v.Type == ByteType() || IsList(v.Type) {
-        return Unsupported(line, "a `match` on a `byte` or a list")
+    if v.Type == ByteType() || IsList(v.Type) || IsMap(v.Type) || IsNullable(e, v.Type) {
+        return Unsupported(line, "a `match` on a `byte`, a list, a map or a value that may be `null`")
     }
 
     cases = CasesOf(e, v.Type)
@@ -6993,7 +7453,7 @@ string UnionEqual(Emit e, Type type, string left, string right) {
     labels = ByCase(e, l, cases)
     for i in 0..<cases.Count {
         Open(e, labels[i])
-        if cases[i] == VoidType() {
+        if IsEmpty(cases[i]) {
             Line(e, "  store i1 true, ptr {slot}")
         } else {
             a = Payload(e, l, cases[i])
@@ -7527,10 +7987,18 @@ Value | Fail EmitListForm(Emit e, Call c) {
     }
 
     if c.Callee == "[]=" {
+        if IsMapPlace(e, c.Args[0]) {
+            return MapWrite(e, c)
+        }
+
         return ItemWrite(e, c)
     }
 
     list = Evaluate(e, c.Args[0], NoType())
+    if IsMap(list.Type) && c.Callee == "[]" {
+        return MapRead(e, c, list)
+    }
+
     if !IsList(list.Type) {
         return Unsupported(c.Line, "an index of a value that is no list")
     }
@@ -7545,6 +8013,10 @@ Value | Fail EmitListForm(Emit e, Call c) {
 // An index's position, an integer; another value is not read.
 Value | Fail Index(Emit e, Expr x, int line) {
     at = Evaluate(e, x, NoType())
+    if IsNullable(e, at.Type) {
+        return Unsupported(line, "an index that may be `null`")
+    }
+
     if at.Type == VoidType() {
         return Unsupported(line, "an index that is a call with no value")
     }
@@ -7658,7 +8130,11 @@ Value | Fail ListPart(Emit e, Call c, Value list) {
 // The slot of the list a change goes through: a `mut` local variable that holds a list; through another variable the error given
 // (`mut-required` for a member, M5, M7; `assign-immutable` for a write of an item, M4, D4), at the line. Another place is not read.
 string | Fail ListPlace(Emit e, Expr target, string id, int line) {
-    owner = ListOwner(e, target)
+    mut owner = ListOwner(e, target)
+    if owner == "" {
+        owner = MapOwner(e, target)
+    }
+
     if owner != "" {
         return FieldListPlace(e, owner, target, line)
     }
@@ -7681,11 +8157,11 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
 
     v = e.Vars[at]
     v.Read = true
-    if !IsList(v.Type) {
-        return Unsupported(line, "a change of an item of a value that is no list")
+    if !IsList(v.Type) && !IsMap(v.Type) {
+        return Unsupported(line, "a change of an item of a value that is no list or map")
     }
 
-    if v.Kind != 0 || !v.Mut {
+    if !v.Mut {
         if id == "assign-immutable" {
             return Fail(line, id, "`{name}` was declared without `mut`: nothing reachable through it changes (M4, D4)")
         }
@@ -7702,7 +8178,7 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
 Value | Fail ItemWrite(Emit e, Call c) {
     name = Root(c.Args[0])
     found = Find(e, name)
-    if name != "" && found >= 0 && IsList(e.Vars[found].Type) && (e.Vars[found].Kind != 0 || !e.Vars[found].Mut) {
+    if name != "" && found >= 0 && IsList(e.Vars[found].Type) && !e.Vars[found].Mut {
         // D4, M4: the C# checker gives `assign-immutable` and reads on, so that a value or a position that is an error too gives a
         // second error, which stage 1 does not give
         mut second = false
@@ -7747,7 +8223,12 @@ Value | Fail WrittenItem(Emit e, Call c, Type item) {
 
 // K1, K7, M5: the class whose instance holds the list a change goes through, where the list is a field of an instance a variable
 // holds, `x.Field`, or a field named alone inside a method, `Field`; the empty string for another expression.
-string ListOwner(Emit e, Expr x) {
+string ListOwner(Emit e, Expr x) => FieldOwner(e, x, false)
+
+// M9, K1, K7: the class whose instance holds the map a change goes through, as ListOwner finds a list's.
+string MapOwner(Emit e, Expr x) => FieldOwner(e, x, true)
+
+string FieldOwner(Emit e, Expr x, bool map) {
     mut owner = ""
     match x {
         Member m => {
@@ -7769,7 +8250,12 @@ string ListOwner(Emit e, Expr x) {
     }
 
     at = FieldIndex(TheRecord(e, owner), ListField(x))
-    if at < 0 || !IsList(TheRecord(e, owner).Fields[at].Type) {
+    if at < 0 {
+        return ""
+    }
+
+    type = TheRecord(e, owner).Fields[at].Type
+    if (map && !IsMap(type)) || (!map && !IsList(type)) {
         return ""
     }
 
@@ -7790,7 +8276,11 @@ string ListField(Expr x) {
 
 // The type of the list a change goes through, a variable's or a field's of an instance (ListOwner).
 Type ListTypeOf(Emit e, Expr target) {
-    owner = ListOwner(e, target)
+    mut owner = ListOwner(e, target)
+    if owner == "" {
+        owner = MapOwner(e, target)
+    }
+
     if owner != "" {
         r = TheRecord(e, owner)
         return r.Fields[FieldIndex(r, ListField(target))].Type
@@ -7993,6 +8483,10 @@ Value | Fail ListRead(Emit e, Call m, Value list) {
         return Fail(m.Line, "argument-mismatch", "`Contains` takes one argument (D11)")
     }
 
+    if Holds(e, list.Type, MapOf("", "")) {
+        return Unsupported(m.Line, "`Contains` on a list whose items hold a map")
+    }
+
     item = ItemType(e, list.Type)
     wanted = Coerce(e, Given(e, m.Args[1], item), item, m.Line)
     e.Slots = e.Slots + 1
@@ -8024,6 +8518,18 @@ void | Fail EmitForIn(Emit e, For f) {
     list = Evaluate(e, f.From, NoType())
     if list.Type == VoidType() {
         return Unsupported(f.Line, "a `for` over a call with no value")
+    }
+
+    if IsMap(list.Type) {
+        return EmitForInMap(e, f, list)
+    }
+
+    if f.Second != "" {
+        return Unsupported(f.Line, "a `for` of two names over another value than a map")
+    }
+
+    if IsNullable(e, list.Type) {
+        return Unsupported(f.Line, "a `for` over a value that may be `null`")
     }
 
     if !IsList(list.Type) {
@@ -8288,7 +8794,7 @@ Value | Fail StringCall(Emit e, Call m) {
 // with a field that holds one, a union with a case that holds one. A literal string holds none, which the count of its bytes says at
 // run time (T15).
 bool Counted(Emit e, Type type) {
-    if type == StringType() || IsList(type) || IsBlock(e, type) {
+    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) {
         return true
     }
 
@@ -8339,12 +8845,23 @@ void Retained(Emit e, Value v) {
         return
     }
 
+    if IsMap(v.Type) {
+        Line(e, "  call void {Fn(e, "std.MapRetain.")}(ptr {v.Ir})")
+        return
+    }
+
     Line(e, "  call void {CountHelper(e, "retain", v.Type)}({Ir(v.Type)} {v.Ir})")
 }
 
 // R1: one holder less of every block the value holds, a block that loses its last holder freed, as the C# emitter's `Release` makes
 // it: a string's by the runtime's `release.string`, a `data` value's and a union's by a function of the module for its type.
 void Released(Emit e, Value v) {
+    if v.Type == WalkType() {
+        // M10: a loop over a map ends, at its end, a `break` or a `return` (EmitForInMap)
+        Line(e, "  call void {Fn(e, "std.MapWalk.")}(ptr {After(v.Ir, 5)}, i32 -1)")
+        return
+    }
+
     if !Counted(e, v.Type) || IsLiteral(v.Ir) {
         return
     }
@@ -8396,6 +8913,13 @@ void CountBody(Emit e, string kind, Type type) {
     v = Value(type, "%a0", false)
     if IsBlock(e, type) {
         BlockCount(e, kind, type)
+    } else if IsMap(type) {
+        if kind == "retain" {
+            Retained(e, v)
+            Line(e, "  ret void")
+        } else {
+            MapReleaseBody(e, type)
+        }
     } else if IsList(type) {
         // M9, R1: a list's block held once more, or once less, the last holder letting go of its items' blocks and freeing it, as the
         // C# emitter's `release` helper of a list does
@@ -8580,6 +9104,7 @@ bool ListedIn(Emit e, Type type) {
             }
         }
         ListOf l => found = ListedIn(e, ItemOf(e, l))
+        MapOf m => found = ListedIn(e, KeyType(e, m.Key)) || ListedIn(e, KeyType(e, m.Value))
         else => found = false
     }
 
@@ -8654,7 +9179,7 @@ string OtherHelper(Emit e, string kind, Type type) {
 
 // The body of a function of OtherHelper, by the kind its key starts with.
 void OtherBody(Emit e, string key) {
-    for kind in ["release.ends", "release.listed", "equal", "text", "copy", "drop"] {
+    for kind in ["release.ends", "release.listed", "equal", "text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -8664,6 +9189,11 @@ void OtherBody(Emit e, string key) {
 }
 
 void KindBody(Emit e, string kind, Type type) {
+    if kind.StartsWith("map.") {
+        MapBody(e, kind, type)
+        return
+    }
+
     v = Value(type, "%a0", false)
     name = "@\"stage1.{kind}.{TypeName(type)}\""
     if kind == "equal" {
@@ -9149,6 +9679,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return EmitListCall(e, m)
     }
 
+    if IsMapPlace(e, m.Args[0]) {
+        return EmitMapCall(e, m)
+    }
+
     target = Evaluate(e, m.Args[0], NoType())
     if IsClass(e, target.Type) {
         mut rest = List<Expr>()
@@ -9165,6 +9699,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         }
 
         return ListRead(e, m, target)
+    }
+
+    if IsMap(target.Type) {
+        return MapCall(e, m, target)
     }
 
     if target.Type != StringType() {
@@ -9336,11 +9874,1310 @@ Value Trimmed(Emit e, string id, Value text) {
     return Value(StringType(), t, false)
 }
 
+// ---- maps (M9, M10) --------------------------------------------------------------------------------------------------------
+
+// A value of an instruction, in a temporary of its own.
+string Got(Emit e, string instruction) {
+    t = Temp(e)
+    Line(e, "  {t} = {instruction}")
+    return t
+}
+
+// A slot of the function's allocas, of the IR type given.
+string NewSlot(Emit e, string ir) {
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca {ir}\n")
+    return slot
+}
+
+// M9: a map is the address of its block, null for a map that never took one, and the block's functions are the standard library's;
+// a slot of the block holds an entry as `{ i64, K, V }`, the hash of its key, the key and the value, where the map keeps the hash,
+// a string's (KeepsHash), and as `{ K, V }` for a key of one word, as the C# emitter's `EntryType` lays it out; the type is defined
+// once in the module.
+string EntryIr(Emit e, Type type) {
+    name = "%\"stage1.e.{TypeName(type)}\""
+    key = "entry.{TypeName(type)}"
+    if !e.CountAt.ContainsKey(key) {
+        e.CountAt[key] = 0
+        k = KeyOfMap(e, type)
+        v = ValueOfMap(e, type)
+        if KeepsHash(k) {
+            Global(e, "{name} = type \{ i64, {Ir(k)}, {Ir(v)} }\n")
+        } else {
+            Global(e, "{name} = type \{ {Ir(k)}, {Ir(v)} }\n")
+        }
+    }
+
+    return name
+}
+
+// M9: whether a map keeps each entry's hash in its slot, as the C# emitter's `KeepsHash` reads it for the keys of this compiler: a
+// string's, whose hash reads more than one word; a key of one word keeps none, and a growth hashes it again.
+bool KeepsHash(Type key) => key == StringType()
+
+// M9: the address of the key (`at` 0) or of the value (`at` 1) of the entry in a slot, after the hash where the map keeps it.
+string EntryAt(Emit e, Type type, string slot, int at) {
+    mut i = at
+    if KeepsHash(KeyOfMap(e, type)) {
+        i = at + 1
+    }
+
+    return Got(e, "getelementptr {EntryIr(e, type)}, ptr {slot}, i32 0, i32 {i}")
+}
+
+string EntryKey(Emit e, Type type, string slot) => Got(e, "load {Ir(KeyOfMap(e, type))}, ptr {EntryAt(e, type, slot, 0)}")
+
+string EntryValue(Emit e, Type type, string slot) => Got(e, "load {Ir(ValueOfMap(e, type))}, ptr {EntryAt(e, type, slot, 1)}")
+
+// M9: the bytes a slot of the map's block takes, as LLVM lays out its entry.
+string EntrySize(Emit e, Type type) {
+    end = Got(e, "getelementptr {EntryIr(e, type)}, ptr null, i32 1")
+    return Got(e, "ptrtoint ptr {end} to i64")
+}
+
+// M9: the hash of a key under the map's block, by the standard library's `MapHash`, the fast hash or SipHash-1-3 under the block's
+// keys, as the C# emitter's `KeyHash` takes it: of a string's bytes, its count without the mark of a block (T15), and of any other key
+// its one word (KeyWord), stored in a slot of 8 bytes.
+string KeyHash(Emit e, string block, string key, Type type) {
+    if type == StringType() {
+        bytes = Got(e, "extractvalue %kz.str {key}, 0")
+        whole = Got(e, "extractvalue %kz.str {key}, 1")
+        count = Got(e, "and i64 {whole}, 9223372036854775807")
+        return Got(e, "call i64 {Fn(e, "std.MapHash.")}(ptr {block}, ptr {bytes}, i64 {count})")
+    }
+
+    slot = NewSlot(e, "i64")
+    Line(e, "  store i64 {KeyWord(e, key, type)}, ptr {slot}")
+    return Got(e, "call i64 {Fn(e, "std.MapHash.")}(ptr {block}, ptr {slot}, i64 8)")
+}
+
+// M9: a key of one word as an `i64`, as the C# emitter's `Word` widens it: an `int` by its sign, a `byte`, a `bool` and a value of an
+// enum by zeros.
+string KeyWord(Emit e, string value, Type type) {
+    if type == LongType() {
+        return value
+    }
+
+    if type == IntType() {
+        return Got(e, "sext i32 {value} to i64")
+    }
+
+    return Got(e, "zext {Ir(type)} {value} to i64")
+}
+
+// M10: the mark a loop over a map leaves among the values its statement holds, which ends the loop's count on the block (Released).
+Type WalkType() => Named("walk")
+
+// M9, M10: the walk of the slots with an entry of a map's block (OpenSlots), and the labels it goes on at and ends at.
+data SlotWalk(string Check, string Onward, string Done, string Slot)
+
+// M9, M10: the walk of the slots with an entry of a map's block, in the order of its slots, or `backward`, as the C# emitter's
+// `EachSlot` walks them: a group's 8 control bytes read as one word, its slots with an entry, whose bytes have the high bit clear,
+// marked, and taken lowest first by counting trailing zeros, or, backward, from the last group, highest first by counting leading
+// zeros, each mark cleared before the body runs with the slot's address, `Slot`. The body goes on at `Onward`, which CloseSlots
+// starts, and the walk ends at `done`, which CloseSlots opens.
+SlotWalk OpenSlots(Emit e, string block, Type type, bool backward, string done) {
+    entry = EntryIr(e, type)
+    if backward {
+        Use(e, "llvm.ctlz.i64", "declare i64 @llvm.ctlz.i64(i64, i1)")
+    } else {
+        Use(e, "llvm.cttz.i64", "declare i64 @llvm.cttz.i64(i64, i1)")
+    }
+
+    room = Got(e, "sext i32 {Got(e, "call i32 {Fn(e, "std.MapRoom.")}(ptr {block})")} to i64")
+    control = Got(e, "call ptr {Fn(e, "std.MapControl.")}(ptr {block})")
+    slots = Got(e, "call ptr {Fn(e, "std.MapSlots.")}(ptr {block})")
+    group = NewSlot(e, "i64")
+    marks = NewSlot(e, "i64")
+    if backward {
+        last = Got(e, "and i64 {Got(e, "add i64 {room}, 7")}, -8")
+        Line(e, "  store i64 {last}, ptr {group}")
+    } else {
+        // past the last group the forward walk reads
+        Line(e, "  store i64 -8, ptr {group}")
+    }
+
+    Line(e, "  store i64 0, ptr {marks}")
+    check = Label(e)
+    load = Label(e)
+    read = Label(e)
+    take = Label(e)
+    onward = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    left = Got(e, "load i64, ptr {marks}")
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {left}, 0")}, label %{load}, label %{take}")
+    Open(e, load)
+    mut step = "add"
+    mut more = "icmp slt i64"
+    mut end = room
+    if backward {
+        step = "sub"
+        more = "icmp sge i64"
+        end = "0"
+    }
+
+    at = Got(e, "{step} i64 {Got(e, "load i64, ptr {group}")}, 8")
+    Line(e, "  store i64 {at}, ptr {group}")
+    Line(e, "  br i1 {Got(e, "{more} {at}, {end}")}, label %{read}, label %{done}")
+    Open(e, read)
+    word = Got(e, "load i64, ptr {Got(e, "getelementptr i8, ptr {control}, i64 {at}")}")
+    // 255 and 128 hold no entry
+    Line(e, "  store i64 {Got(e, "and i64 {Got(e, "xor i64 {word}, -1")}, -9187201950435737472")}, ptr {marks}")
+    Line(e, "  br label %{check}")
+    Open(e, take)
+    mut i = ""
+    if backward {
+        high = Got(e, "sub i64 63, {Got(e, "call i64 @llvm.ctlz.i64(i64 {left}, i1 true)")}")
+        i = Got(e, "add i64 {Got(e, "load i64, ptr {group}")}, {Got(e, "lshr i64 {high}, 3")}")
+        Line(e, "  store i64 {Got(e, "xor i64 {left}, {Got(e, "shl i64 1, {high}")}")}, ptr {marks}")
+    } else {
+        low = Got(e, "call i64 @llvm.cttz.i64(i64 {left}, i1 true)")
+        i = Got(e, "add i64 {Got(e, "load i64, ptr {group}")}, {Got(e, "lshr i64 {low}, 3")}")
+        Line(e, "  store i64 {Got(e, "and i64 {left}, {Got(e, "sub i64 {left}, 1")}")}, ptr {marks}")
+    }
+
+    slot = Got(e, "getelementptr {entry}, ptr {slots}, i64 {i}")
+    return SlotWalk(check, onward, done, slot)
+}
+
+// M9, M10: the end of a walk of OpenSlots: the body goes on to the slot after it, and the walk's end follows.
+void CloseSlots(Emit e, SlotWalk w) {
+    Line(e, "  br label %{w.Onward}")
+    Open(e, w.Onward)
+    Line(e, "  br label %{w.Check}")
+    Open(e, w.Done)
+}
+
+// M9: a map without entries, `Map<K, V>()`, which holds no block before its first entry is written, the address 0; the type first,
+// as the C# checker reads it, so that a type nothing declares is not read whatever the arguments, as NewList reads a list's.
+Value | Fail NewMap(Emit e, Call c) {
+    type = Resolve(e, Named(c.Callee), c.Line, false)
+    if c.Args.Count != 0 {
+        return Fail(c.Line, "argument-mismatch", "`Map<K, V>()` takes no arguments (M9)")
+    }
+
+    return Value(type, "null", true)
+}
+
+// M9: the count of a map's entries, by the standard library's `MapCount`, 0 for a map without a block.
+string MapCount(Emit e, string map) => Got(e, "call i32 {Fn(e, "std.MapCount.")}(ptr {map})")
+
+// M9: whether a change of a map goes through the place: a variable that holds a map, or a field of an instance that holds one (MapOwner).
+bool IsMapPlace(Emit e, Expr target) {
+    if MapOwner(e, target) != "" {
+        return true
+    }
+
+    at = Find(e, Root(target))
+    return at >= 0 && IsMap(e.Vars[at].Type)
+}
+
+// M9: `map[key]`, the value of the key's entry or `null`, of the type `V?` (N1; a nullable `V` as it is), a value of its own the
+// caller makes a loose value of the region, counted once more than the map counts it (`map.get`), as the C# emitter's `EmitMapRead` reads it: the map before
+// its key.
+Value | Fail MapRead(Emit e, Call c, Value map) {
+    key = KeyOfMap(e, map.Type)
+    result = Nullable(e, ValueOfMap(e, map.Type))
+    k = Coerce(e, Given(e, c.Args[1], key), key, c.Line)
+    t = Got(e, "call {Ir(result)} {OtherHelper(e, "map.get", map.Type)}(ptr {map.Ir}, {Ir(key)} {k.Ir})")
+    return Value(result, t, false)
+}
+
+// M9, M4: `map[key] = value` through a `mut` variable or parameter, or a `mut` field of an instance (K1), the value first, then the
+// key, then the place, which the map takes both over at (`map.set`), as the C# emitter's `EmitMapWrite` reads them; through a variable
+// without `mut` `assign-immutable`, before the value and the key, as ItemWrite reads a list's.
+Value | Fail MapWrite(Emit e, Call c) {
+    type = ListTypeOf(e, c.Args[0])
+    key = KeyOfMap(e, type)
+    item = ValueOfMap(e, type)
+    name = Root(c.Args[0])
+    found = Find(e, name)
+    if name != "" && found >= 0 && !e.Vars[found].Mut {
+        // D4, M4: the C# checker gives `assign-immutable` and reads on, so that a value or a key that is an error too gives a second
+        // error, which stage 1 does not give
+        mut second = false
+        match WrittenEntry(e, c, key, item) {
+            Value => second = false
+            Fail => second = true
+        }
+
+        if second {
+            return Unsupported(c.Line, "a write of an entry through a variable without `mut` whose value or key is an error too")
+        }
+    }
+
+    slot = ListPlace(e, c.Args[0], "assign-immutable", c.Line)
+    Enter(e)
+    value = Coerce(e, Owned(e, Given(e, c.Args[2], item)), item, c.Line)
+    k = Coerce(e, Owned(e, Given(e, c.Args[1], key)), key, c.Line)
+    Leave(e)
+    Line(e, "  call void {OtherHelper(e, "map.set", type)}(ptr {slot}, {Ir(key)} {k.Ir}, {Ir(item)} {value.Ir})")
+    return Value(VoidType(), "", false)
+}
+
+// The value and the key of a write of an entry, read as MapWrite reads them, for their errors alone.
+Value | Fail WrittenEntry(Emit e, Call c, Type key, Type item) {
+    given = Coerce(e, Given(e, c.Args[2], item), item, c.Line)
+    k = Coerce(e, Given(e, c.Args[1], key), key, c.Line)
+    return Value(given.Type, k.Ir, false)
+}
+
+// M9, M5: a call of a member of a map a variable or a field of an instance holds: `Remove` and `Clear` change the map through its
+// place (ListPlace), `mut-required` where it is no `mut` one, after their arguments are read, as the C# checker's `CheckMapMethod`
+// reads them; `ContainsKey` reads it (MapCall).
+Value | Fail EmitMapCall(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    if id != "Remove" && id != "Clear" {
+        map = Evaluate(e, m.Args[0], NoType())
+        return MapCall(e, m, map)
+    }
+
+    type = ListTypeOf(e, m.Args[0])
+    if id == "Clear" {
+        if m.Args.Count != 1 {
+            return Fail(m.Line, "argument-mismatch", "`Clear` takes no argument (M9)")
+        }
+
+        place = ListPlace(e, m.Args[0], "mut-required", m.Line)
+        Line(e, "  call void {OtherHelper(e, "map.clear", type)}(ptr {place})")
+        return Value(VoidType(), "", false)
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`Remove` takes the key alone (M9)")
+    }
+
+    key = KeyOfMap(e, type)
+    k = Coerce(e, Given(e, m.Args[1], key), key, m.Line)
+    slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
+    result = Nullable(e, ValueOfMap(e, type))
+    t = Got(e, "call {Ir(result)} {OtherHelper(e, "map.remove", type)}(ptr {slot}, {Ir(key)} {k.Ir})")
+    return Value(result, t, false)
+}
+
+// M9: `ContainsKey` of a map, whether it has an entry of the key (`map.contains`), the map read before its key, as the C# emitter's
+// `EmitMapContainsKey` reads them; a change of a map no place holds, and another member, are not read.
+Value | Fail MapCall(Emit e, Call m, Value map) {
+    id = After(m.Callee, 1)
+    if id == "Remove" || id == "Clear" {
+        return Unsupported(m.Line, "a change of a map that no variable holds")
+    }
+
+    if id != "ContainsKey" {
+        return Unsupported(m.Line, "the member `{id}` of a map")
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`ContainsKey` takes the key alone (M9)")
+    }
+
+    key = KeyOfMap(e, map.Type)
+    k = Coerce(e, Given(e, m.Args[1], key), key, m.Line)
+    t = Got(e, "call i1 {OtherHelper(e, "map.contains", map.Type)}(ptr {map.Ir}, {Ir(key)} {k.Ir})")
+    return Value(BoolType(), t, false)
+}
+
+// C6, M10: `for key, value in map`, the block run for each entry in the order of the map's slots, over the map as it was when the
+// loop started, as the C# emitter's `EmitForInMap` runs it: the loop holds the map's block, so that a write to the map's variable in
+// the block copies it first (M3), and counts itself on it (`MapWalk`), which the end of the statement's region ends, at its end, a
+// `break` or a `return` (Released); the names are the entry's key and value, borrowed from that block, as a loop's variable over a
+// list is. `for e in map`, whose value is an `Entry<K, V>`, is not read.
+void | Fail EmitForInMap(Emit e, For f, Value map) {
+    if f.Second == "" {
+        return Unsupported(f.Line, "a `for` of one name over a map, whose value is an `Entry<K, V>` (C6)")
+    }
+
+    if !IsLiteral(map.Ir) && !IsHeld(e, map.Ir) {
+        Retained(e, map)
+        e.Held.Add(map)
+    }
+
+    key = KeyOfMap(e, map.Type)
+    value = ValueOfMap(e, map.Type)
+    Fresh(e, f.Id, f.Line)
+    Fresh(e, f.Second, f.Line)
+    if f.Second == f.Id {
+        return Unsupported(f.Line, "a `for` of two names that are one")
+    }
+
+    walk = Label(e)
+    exit = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {map.Ir}, null")}, label %{exit}, label %{walk}")
+    Open(e, walk)
+    // a lookup inside the loop rehashes no block it holds
+    Line(e, "  call void {Fn(e, "std.MapWalk.")}(ptr {map.Ir}, i32 1)")
+    e.Held.Add(Value(WalkType(), "walk {map.Ir}", false))
+    each = OpenSlots(e, map.Ir, map.Type, false, exit)
+    k = EntryKey(e, map.Type, each.Slot)
+    v = EntryValue(e, map.Type, each.Slot)
+    region = e.LoopRegion
+    depth = e.LoopDepth
+    e.LoopRegion = e.Regions.Count
+    e.LoopDepth = e.Depth
+    Push(e)
+    keySlot = Declared(e, f.Id, key, false, 2, f.Line)
+    valueSlot = Declared(e, f.Second, value, false, 2, f.Line)
+    Line(e, "  store {Ir(key)} {k}, ptr {keySlot}")
+    Line(e, "  store {Ir(value)} {v}, ptr {valueSlot}")
+    EmitBlock(e, f.Body, exit, each.Onward)
+    Pop(e)
+    e.LoopRegion = region
+    e.LoopDepth = depth
+    CloseSlots(e, each)
+}
+
+// M9: the body of a function of the module for a map's type (OtherHelper), as the C# emitter's helper of its kind writes it: `map.find`
+// and `map.far`, the probe (ProbeBody); `map.rehash`, the rehash in place; `map.get`, `map.set`, `map.remove`, `map.contains` and
+// `map.clear`, a read, a write, a removal, a test and a clear of entries; `map.switch` and `map.grow`, a block moved onto SipHash-1-3
+// and grown; and `map.text`, its text (A6).
+void MapBody(Emit e, string kind, Type type) {
+    name = "@\"stage1.{kind}.{TypeName(type)}\""
+    key = Ir(KeyOfMap(e, type))
+    if kind == "map.find" || kind == "map.far" {
+        far = kind == "map.far"
+        ProbeBody(e, type, far)
+        mut cold = ""
+        if far {
+            cold = " noinline cold"
+        }
+
+        Close(e, "define internal ptr {name}(ptr %a0, {key} %a1, i64 %a2){cold} \{")
+    } else if kind == "map.rehash" {
+        RehashBody(e, type)
+        Close(e, "define internal void {name}(ptr %a0) \{")
+    } else if kind == "map.get" {
+        GetBody(e, type)
+        Close(e, "define internal {Ir(Nullable(e, ValueOfMap(e, type)))} {name}(ptr %a0, {key} %a1) \{")
+    } else if kind == "map.set" {
+        SetBody(e, type)
+        Close(e, "define internal void {name}(ptr %a0, {key} %a1, {Ir(ValueOfMap(e, type))} %a2) \{")
+    } else if kind == "map.switch" {
+        SwitchBody(e, type)
+        Close(e, "define internal void {name}(ptr %a0) \{")
+    } else if kind == "map.grow" {
+        GrowBody(e, type)
+        Close(e, "define internal ptr {name}(ptr %a0, ptr %a1) \{")
+    } else if kind == "map.remove" {
+        RemoveBody(e, type)
+        Close(e, "define internal {Ir(Nullable(e, ValueOfMap(e, type)))} {name}(ptr %a0, {key} %a1) \{")
+    } else if kind == "map.contains" {
+        ContainsBody(e, type)
+        Close(e, "define internal i1 {name}(ptr %a0, {key} %a1) \{")
+    } else if kind == "map.clear" {
+        ClearBody(e, type)
+        Close(e, "define internal void {name}(ptr %a0) \{")
+    } else {
+        TextBody(e, type)
+        Close(e, "define internal %kz.str {name}(ptr %a0) \{")
+    }
+}
+
+// M9: the probe of the block `%a0` for the key `%a1` under its hash `%a2`, as the C# emitter's `ProbeBody` writes it: from the hash's
+// group, by groups of 8, each slot whose control byte holds the hash's top 7 bits compared, by its hash where the map keeps it and
+// then by its key (Equal), a group with a slot of 255 ending the probe with null; past 65 groups, 520 steps, the lookup hands its probe
+// to `map.far`, which runs it without that bound (`far`), out of line and cold, after it rehashes the block where `MapLongLookup` says so
+// and finds the key again under its new hash.
+void ProbeBody(Emit e, Type type, bool far) {
+    k = KeyOfMap(e, type)
+    if far {
+        rehash = Label(e)
+        kept = Label(e)
+        Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapLongLookup.")}(ptr %a0)")}, label %{rehash}, label %{kept}")
+        Open(e, rehash)
+        Line(e, "  call void {OtherHelper(e, "map.rehash", type)}(ptr %a0)")
+        again = KeyHash(e, "%a0", "%a1", k)
+        Line(e, "  ret ptr {Got(e, "call ptr {OtherHelper(e, "map.find", type)}(ptr %a0, {Ir(k)} %a1, i64 {again})")}")
+        Open(e, kept)
+    }
+
+    ones = "72340172838076673"
+    highs = "-9187201950435737472"
+    Use(e, "llvm.cttz.i64", "declare i64 @llvm.cttz.i64(i64, i1)")
+    entry = EntryIr(e, type)
+    mask = Got(e, "sub i64 {Got(e, "sext i32 {Got(e, "call i32 {Fn(e, "std.MapRoom.")}(ptr %a0)")} to i64")}, 1")
+    control = Got(e, "call ptr {Fn(e, "std.MapControl.")}(ptr %a0)")
+    slots = Got(e, "call ptr {Fn(e, "std.MapSlots.")}(ptr %a0)")
+    pattern = Got(e, "mul i64 {Got(e, "and i64 {Got(e, "lshr i64 %a2, 56")}, 127")}, {ones}")
+    at = NewSlot(e, "i64")
+    step = NewSlot(e, "i64")
+    marks = NewSlot(e, "i64")
+    Line(e, "  store i64 {Got(e, "and i64 {Got(e, "and i64 %a2, {mask}")}, -8")}, ptr {at}")
+    Line(e, "  store i64 0, ptr {step}")
+    group = Label(e)
+    check = Label(e)
+    mark = Label(e)
+    same = Label(e)
+    after = Label(e)
+    next = Label(e)
+    none = Label(e)
+    hit = Label(e)
+    Line(e, "  br label %{group}")
+    Open(e, group)
+    position = Got(e, "load i64, ptr {at}")
+    word = Got(e, "load i64, ptr {Got(e, "getelementptr i8, ptr {control}, i64 {position}")}")
+    differ = Got(e, "xor i64 {word}, {pattern}")
+    zeros = Got(e, "and i64 {Got(e, "and i64 {Got(e, "sub i64 {differ}, {ones}")}, {Got(e, "xor i64 {differ}, -1")}")}, {highs}")
+    Line(e, "  store i64 {zeros}, ptr {marks}")
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    left = Got(e, "load i64, ptr {marks}")
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {left}, 0")}, label %{after}, label %{mark}")
+    Open(e, mark)
+    i = Got(e, "add i64 {position}, {Got(e, "lshr i64 {Got(e, "call i64 @llvm.cttz.i64(i64 {left}, i1 true)")}, 3")}")
+    Line(e, "  store i64 {Got(e, "and i64 {left}, {Got(e, "sub i64 {left}, 1")}")}, ptr {marks}")
+    slot = Got(e, "getelementptr {entry}, ptr {slots}, i64 {i}")
+    if KeepsHash(k) {
+        Line(e, "  br i1 {Got(e, "icmp eq i64 {Got(e, "load i64, ptr {slot}")}, %a2")}, label %{same}, label %{check}")
+    } else {
+        // the key compared where its byte matches, as hashbrown compares it
+        Line(e, "  br label %{same}")
+    }
+
+    Open(e, same)
+    found = EntryKey(e, type, slot)
+    Line(e, "  br i1 {Equal(e, k, found, "%a1")}, label %{hit}, label %{check}")
+    Open(e, hit)
+    Line(e, "  ret ptr {slot}")
+    Open(e, after)
+    // the bytes of 255, as hashbrown's `match_empty`: 128 has bit 6 clear
+    empty = Got(e, "and i64 {Got(e, "and i64 {word}, {Got(e, "shl i64 {word}, 1")}")}, {highs}")
+    Line(e, "  br i1 {Got(e, "icmp ne i64 {empty}, 0")}, label %{none}, label %{next}")
+    Open(e, next)
+    stepped = Got(e, "add i64 {Got(e, "load i64, ptr {step}")}, 8")
+    Line(e, "  store i64 {stepped}, ptr {step}")
+    // the last group followed by the first
+    onward = Got(e, "and i64 {Got(e, "add i64 {position}, {stepped}")}, {mask}")
+    if !far {
+        bound = Label(e)
+        on = Label(e)
+        // 65 groups without a slot of 255: past 512 slots
+        Line(e, "  br i1 {Got(e, "icmp eq i64 {stepped}, 520")}, label %{bound}, label %{on}")
+        Open(e, bound)
+        Line(e, "  ret ptr {Got(e, "call ptr {OtherHelper(e, "map.far", type)}(ptr %a0, {Ir(k)} %a1, i64 %a2)")}")
+        Open(e, on)
+    }
+
+    Line(e, "  store i64 {onward}, ptr {at}")
+    Line(e, "  br label %{group}")
+    Open(e, none)
+    Line(e, "  ret ptr null")
+}
+
+// M9: every entry of the block `%a0` placed again under its key's hash, in place, as the C# emitter's `RehashBody` places them: every
+// entry marked as one not placed again (`MapRehashMark`), then, for each slot that holds such an entry, its key's hash under the block's
+// keys, written into the entry where the map keeps the hash, and the entry put in place (`MapRehashPlace`), as long as the slot holds an
+// entry marked so.
+void RehashBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    entry = EntryIr(e, type)
+    size = EntrySize(e, type)
+    Line(e, "  call void {Fn(e, "std.MapRehashMark.")}(ptr %a0)")
+    room = Got(e, "sext i32 {Got(e, "call i32 {Fn(e, "std.MapRoom.")}(ptr %a0)")} to i64")
+    control = Got(e, "call ptr {Fn(e, "std.MapControl.")}(ptr %a0)")
+    slots = Got(e, "call ptr {Fn(e, "std.MapSlots.")}(ptr %a0)")
+    counter = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {counter}")
+    check = Label(e)
+    body = Label(e)
+    held = Label(e)
+    next = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    i = Got(e, "load i64, ptr {counter}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {i}, {room}")}, label %{body}, label %{done}")
+    Open(e, body)
+    mark = Got(e, "load i8, ptr {Got(e, "getelementptr i8, ptr {control}, i64 {i}")}")
+    // 128: an entry not placed again under its new hash
+    Line(e, "  br i1 {Got(e, "icmp eq i8 {mark}, -128")}, label %{held}, label %{next}")
+    Open(e, held)
+    slot = Got(e, "getelementptr {entry}, ptr {slots}, i64 {i}")
+    hash = KeyHash(e, "%a0", EntryKey(e, type, slot), k)
+    if KeepsHash(k) {
+        Line(e, "  store i64 {hash}, ptr {slot}")
+    }
+
+    Line(e, "  call void {Fn(e, "std.MapRehashPlace.")}(ptr %a0, i64 {size}, i64 {i}, i64 {hash})")
+    // the slot holds the entry placed, none, or the one it changed places with, marked 128
+    Line(e, "  br label %{body}")
+    Open(e, next)
+    Line(e, "  store i64 {Got(e, "add i64 {i}, 1")}, ptr {counter}")
+    Line(e, "  br label %{check}")
+    Open(e, done)
+    Line(e, "  ret void")
+}
+
+// M9: an entry's value as the result of a read or a `Remove`, a value of `V?`, or as it is where `V` is nullable (AsResult).
+string AsResult(Emit e, Type type, string value) {
+    v = ValueOfMap(e, type)
+    return Convert(e, Value(v, value, false), Nullable(e, v)).Ir
+}
+
+// M9: the read of the key `%a1` in the map `%a0`, its entry's value counted once more, or `null`, as the C# emitter's `map[key]` reads it.
+void GetBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    result = Ir(Nullable(e, ValueOfMap(e, type)))
+    look = Label(e)
+    absent = Label(e)
+    present = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr %a0, null")}, label %{absent}, label %{look}")
+    Open(e, look)
+    hash = KeyHash(e, "%a0", "%a1", k)
+    slot = Got(e, "call ptr {OtherHelper(e, "map.find", type)}(ptr %a0, {Ir(k)} %a1, i64 {hash})")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {slot}, null")}, label %{absent}, label %{present}")
+    Open(e, present)
+    value = EntryValue(e, type, slot)
+    Retained(e, Value(ValueOfMap(e, type), value, false))
+    Line(e, "  ret {result} {AsResult(e, type, value)}")
+    Open(e, absent)
+    Line(e, "  ret {result} {MakeUnion(e, Nullable(e, ValueOfMap(e, type)), NullType(), "")}")
+}
+
+// M9, M3: one more count of each entry's own blocks, for a copy of a block that holds the entries the block holds too.
+void RetainEntries(Emit e, string block, Type type) {
+    k = KeyOfMap(e, type)
+    v = ValueOfMap(e, type)
+    if !Counted(e, k) && !Counted(e, v) {
+        return
+    }
+
+    each = OpenSlots(e, block, type, false, Label(e))
+    if Counted(e, k) {
+        Retained(e, Value(k, EntryKey(e, type, each.Slot), false))
+    }
+
+    if Counted(e, v) {
+        Retained(e, Value(v, EntryValue(e, type, each.Slot), false))
+    }
+
+    CloseSlots(e, each)
+}
+
+// O11, M9: the end of the program at an allocation the system refused, with the bytes `asked` holds, after the label `failed`.
+void AllocationRefused(Emit e, string failed, string asked) {
+    Open(e, failed)
+    Line(e, "  call void {Fn(e, "rt.common.AllocationFailed.")}(i64 {Got(e, "load i64, ptr {asked}")})")
+    Line(e, "  unreachable")
+}
+
+// M9, M3: the write of the value `%a2` under the key `%a1` into the map at the place `%a0`, which takes both over, as the C# emitter's
+// `SetBody` writes it: the map's first block made where it holds none, under keys the system's randomness gives (`MapKeys`, else
+// `RandomFailed`), a block other values hold copied first, the entry of the key taking the value and letting go of its old one and of
+// the key given, and a new entry put in the first slot of its probe without an entry, in a block grown where that slot is of 255 and the
+// block has no room left, under the key's hash taken again where the lookup rehashed the block; an insert whose probe passed the bound
+// moves the map onto SipHash-1-3 (`map.switch`).
+void SetBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    v = ValueOfMap(e, type)
+    size = EntrySize(e, type)
+    asked = Asked(e)
+    block = Got(e, "load ptr, ptr %a0")
+    first = Label(e)
+    held = Label(e)
+    copying = Label(e)
+    ready = Label(e)
+    failed = Label(e)
+    keyed = Label(e)
+    random = Label(e)
+    made = Label(e)
+    copied = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {block}, null")}, label %{first}, label %{held}")
+    Open(e, first)
+    // false where the system gave no randomness
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapKeys.")}()")}, label %{keyed}, label %{random}")
+    Open(e, random)
+    Line(e, "  call void {Fn(e, "rt.common.RandomFailed.")}()")
+    Line(e, "  unreachable")
+    Open(e, keyed)
+    fresh = Got(e, "call ptr {Fn(e, "std.MapNew.")}(i64 {size}, ptr {asked})")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {fresh}, null")}, label %{failed}, label %{made}")
+    Open(e, made)
+    Line(e, "  store ptr {fresh}, ptr %a0")
+    Line(e, "  br label %{ready}")
+    Open(e, held)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapShared.")}(ptr {block})")}, label %{copying}, label %{ready}")
+    Open(e, copying)
+    // which lowers the old block's count
+    other = Got(e, "call ptr {Fn(e, "std.MapCopy.")}(ptr {block}, i64 {size}, ptr {asked})")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {other}, null")}, label %{failed}, label %{copied}")
+    Open(e, copied)
+    RetainEntries(e, other, type)
+    Line(e, "  store ptr {other}, ptr %a0")
+    Line(e, "  br label %{ready}")
+    Open(e, ready)
+    current = Got(e, "load ptr, ptr %a0")
+    hash = KeyHash(e, current, "%a1", k)
+    fast = Got(e, "call i1 {Fn(e, "std.MapFastHash.")}(ptr {current})")
+    slot = Got(e, "call ptr {OtherHelper(e, "map.find", type)}(ptr {current}, {Ir(k)} %a1, i64 {hash})")
+    found = Label(e)
+    absent = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {slot}, null")}, label %{absent}, label %{found}")
+    Open(e, found)
+    StoreOver(e, Value(v, "%a2", false), EntryAt(e, type, slot, 1))
+    // the entry keeps its own key
+    Released(e, Value(k, "%a1", false))
+    Line(e, "  ret void")
+    Open(e, absent)
+    hashed = NewSlot(e, "i64")
+    Line(e, "  store i64 {hash}, ptr {hashed}")
+    rehashed = Label(e)
+    kept = Label(e)
+    moved = Got(e, "and i1 {fast}, {Got(e, "xor i1 {Got(e, "call i1 {Fn(e, "std.MapFastHash.")}(ptr {current})")}, true")}")
+    // the lookup rehashed the block onto SipHash-1-3: the key's hash under it
+    Line(e, "  br i1 {moved}, label %{rehashed}, label %{kept}")
+    Open(e, rehashed)
+    Line(e, "  store i64 {KeyHash(e, current, "%a1", k)}, ptr {hashed}")
+    Line(e, "  br label %{kept}")
+    Open(e, kept)
+    h = Got(e, "load i64, ptr {hashed}")
+    grow = Label(e)
+    add = Label(e)
+    grown = Label(e)
+    at = NewSlot(e, "ptr")
+    // null where the block has no room left
+    taken = Got(e, "call ptr {Fn(e, "std.MapEmpty.")}(ptr {current}, i64 {h}, i64 {size})")
+    Line(e, "  store ptr {taken}, ptr {at}")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {taken}, null")}, label %{grow}, label %{add}")
+    Open(e, grow)
+    mut bigger = ""
+    if KeepsHash(k) {
+        bigger = Got(e, "call ptr {Fn(e, "std.MapGrow.")}(ptr {current}, i64 {size}, ptr {asked})")
+    } else {
+        bigger = Got(e, "call ptr {OtherHelper(e, "map.grow", type)}(ptr {current}, ptr {asked})")
+    }
+
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {bigger}, null")}, label %{failed}, label %{grown}")
+    Open(e, grown)
+    Line(e, "  store ptr {bigger}, ptr %a0")
+    Line(e, "  store ptr {Got(e, "call ptr {Fn(e, "std.MapEmpty.")}(ptr {bigger}, i64 {h}, i64 {size})")}, ptr {at}")
+    Line(e, "  br label %{add}")
+    Open(e, add)
+    target = Got(e, "load ptr, ptr %a0")
+    PutEntry(e, type, Got(e, "load ptr, ptr {at}"), h, "%a1", "%a2")
+    Line(e, "  call void {Fn(e, "std.MapAdded.")}(ptr {target})")
+    tripped = Label(e)
+    done = Label(e)
+    // the probe passed the bound
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapTripped.")}(ptr {target})")}, label %{tripped}, label %{done}")
+    Open(e, tripped)
+    Line(e, "  call void {OtherHelper(e, "map.switch", type)}(ptr %a0)")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    Line(e, "  ret void")
+    AllocationRefused(e, failed, asked)
+}
+
+// M9: the map at the place `%a0`, whose insert's probe passed the bound on the fast hash, moved onto SipHash-1-3 under its block's
+// keys, once, as the C# emitter's `SwitchBody` moves it: a block of its slots under SipHash-1-3 (`MapSwitched`), every entry moved
+// into it under its key's new hash (MoveEntries).
+void SwitchBody(Emit e, Type type) {
+    size = EntrySize(e, type)
+    asked = Asked(e)
+    block = Got(e, "load ptr, ptr %a0")
+    made = Got(e, "call ptr {Fn(e, "std.MapSwitched.")}(ptr {block}, i64 {size}, ptr {asked})")
+    moving = Label(e)
+    failed = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {made}, null")}, label %{failed}, label %{moving}")
+    Open(e, moving)
+    MoveEntries(e, type, block, made)
+    Line(e, "  store ptr {made}, ptr %a0")
+    Line(e, "  ret void")
+    AllocationRefused(e, failed, asked)
+}
+
+// M9: the growth of a map that keeps no hash, the block in `%a0` and the place of the bytes asked for in `%a1`, as the C# emitter's
+// `GrowBody` grows it: the block `MapGrown` makes, every entry moved into it under its key's hash taken again; null where the system
+// refuses.
+void GrowBody(Emit e, Type type) {
+    made = Got(e, "call ptr {Fn(e, "std.MapGrown.")}(ptr %a0, i64 {EntrySize(e, type)}, ptr %a1)")
+    moving = Label(e)
+    failed = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {made}, null")}, label %{failed}, label %{moving}")
+    Open(e, moving)
+    MoveEntries(e, type, "%a0", made)
+    Line(e, "  ret ptr {made}")
+    Open(e, failed)
+    Line(e, "  ret ptr null")
+}
+
+// M9: every entry of the block `from` moved into the block `made`, which has room for them all, under its key's hash in that block,
+// and `from` freed without letting go of what the entries hold, which `made` holds now, as the C# emitter's `MoveEntries` moves them.
+void MoveEntries(Emit e, Type type, string from, string made) {
+    size = EntrySize(e, type)
+    each = OpenSlots(e, from, type, false, Label(e))
+    key = EntryKey(e, type, each.Slot)
+    value = EntryValue(e, type, each.Slot)
+    hash = KeyHash(e, made, key, KeyOfMap(e, type))
+    // never null: the block has the slots the entries need
+    slot = Got(e, "call ptr {Fn(e, "std.MapEmpty.")}(ptr {made}, i64 {hash}, i64 {size})")
+    PutEntry(e, type, slot, hash, key, value)
+    CloseSlots(e, each)
+    Line(e, "  call void {Fn(e, "std.MapFree.")}(ptr {from}, i64 {size})")
+}
+
+// M9: the entry of the key and the value written into the slot, with its hash where the map keeps it.
+void PutEntry(Emit e, Type type, string slot, string hash, string key, string value) {
+    if KeepsHash(KeyOfMap(e, type)) {
+        Line(e, "  store i64 {hash}, ptr {slot}")
+    }
+
+    Line(e, "  store {Ir(KeyOfMap(e, type))} {key}, ptr {EntryAt(e, type, slot, 0)}")
+    Line(e, "  store {Ir(ValueOfMap(e, type))} {value}, ptr {EntryAt(e, type, slot, 1)}")
+}
+
+// M9, M3: the block at the place `%a0` made one no other value holds, before a write that takes an entry out, as the C# emitter's
+// `OwnBlock` makes it: a block other values hold is copied, with a count more of each entry's own blocks.
+void OwnBlock(Emit e, Type type, string asked) {
+    block = Got(e, "load ptr, ptr %a0")
+    copying = Label(e)
+    own = Label(e)
+    failed = Label(e)
+    keep = Label(e)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapShared.")}(ptr {block})")}, label %{copying}, label %{own}")
+    Open(e, copying)
+    // which lowers the old block's count
+    copied = Got(e, "call ptr {Fn(e, "std.MapCopy.")}(ptr {block}, i64 {EntrySize(e, type)}, ptr {asked})")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {copied}, null")}, label %{failed}, label %{keep}")
+    AllocationRefused(e, failed, asked)
+    Open(e, keep)
+    RetainEntries(e, copied, type)
+    Line(e, "  store ptr {copied}, ptr %a0")
+    Line(e, "  br label %{own}")
+    Open(e, own)
+}
+
+// M9, M5: `map.Remove(key)` on the map at the place `%a0`, the value of the key's entry moved out of the map with the count the map
+// held of it, or `null`, as the C# emitter's `EmitMapRemove` takes it: only a map with the key's entry is written, a block other
+// values hold copied first (OwnBlock), the entry taken from the copy's slot at the offset the lookup found it at in the block, the
+// entry letting go of its own key, and its slot's control byte made 255 or 128 (`MapErase`).
+void RemoveBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    result = Ir(Nullable(e, ValueOfMap(e, type)))
+    asked = Asked(e)
+    block = Got(e, "load ptr, ptr %a0")
+    look = Label(e)
+    found = Label(e)
+    absent = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {block}, null")}, label %{absent}, label %{look}")
+    Open(e, look)
+    hash = KeyHash(e, block, "%a1", k)
+    slot = Got(e, "call ptr {OtherHelper(e, "map.find", type)}(ptr {block}, {Ir(k)} %a1, i64 {hash})")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {slot}, null")}, label %{absent}, label %{found}")
+    Open(e, found)
+    OwnBlock(e, type, asked)
+    current = Got(e, "load ptr, ptr %a0")
+    copied = Label(e)
+    take = Label(e)
+    at = NewSlot(e, "ptr")
+    Line(e, "  store ptr {slot}, ptr {at}")
+    // the block found in, where no other value held it
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {current}, {block}")}, label %{take}, label %{copied}")
+    Open(e, copied)
+    offset = Got(e, "sub i64 {Got(e, "ptrtoint ptr {slot} to i64")}, {Got(e, "ptrtoint ptr {block} to i64")}")
+    // the same slot of the copy, at its offset in the block
+    Line(e, "  store ptr {Got(e, "getelementptr i8, ptr {current}, i64 {offset}")}, ptr {at}")
+    Line(e, "  br label %{take}")
+    Open(e, take)
+    own = Got(e, "load ptr, ptr {at}")
+    value = EntryValue(e, type, own)
+    if Counted(e, k) {
+        Released(e, Value(k, EntryKey(e, type, own), false))
+    }
+
+    Line(e, "  call void {Fn(e, "std.MapErase.")}(ptr {current}, ptr {own}, i64 {EntrySize(e, type)})")
+    Line(e, "  ret {result} {AsResult(e, type, value)}")
+    Open(e, absent)
+    Line(e, "  ret {result} {MakeUnion(e, Nullable(e, ValueOfMap(e, type)), NullType(), "")}")
+}
+
+// M9: `map.ContainsKey(key)`, whether the map `%a0` has an entry of the key `%a1`, as C#'s `Dictionary.ContainsKey`.
+void ContainsBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    look = Label(e)
+    absent = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr %a0, null")}, label %{absent}, label %{look}")
+    Open(e, look)
+    hash = KeyHash(e, "%a0", "%a1", k)
+    slot = Got(e, "call ptr {OtherHelper(e, "map.find", type)}(ptr %a0, {Ir(k)} %a1, i64 {hash})")
+    Line(e, "  ret i1 {Got(e, "icmp ne ptr {slot}, null")}")
+    Open(e, absent)
+    Line(e, "  ret i1 false")
+}
+
+// M9, M5: `map.Clear()` through the place `%a0`, as the C# emitter's `EmitMapClear` clears it: a block other values hold is let go
+// of, and the map holds none (M3); one it alone holds lets go of its entries' own blocks and keeps its slots (`MapClear`).
+void ClearBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    v = ValueOfMap(e, type)
+    block = Got(e, "load ptr, ptr %a0")
+    held = Label(e)
+    shared = Label(e)
+    own = Label(e)
+    none = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {block}, null")}, label %{none}, label %{held}")
+    Open(e, held)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapShared.")}(ptr {block})")}, label %{shared}, label %{own}")
+    Open(e, shared)
+    Released(e, Value(type, block, false))
+    Line(e, "  store ptr null, ptr %a0")
+    Line(e, "  ret void")
+    Open(e, own)
+    if Counted(e, k) || Counted(e, v) {
+        each = OpenSlots(e, block, type, false, Label(e))
+        EntryReleased(e, type, each.Slot)
+        CloseSlots(e, each)
+    }
+
+    Line(e, "  call void {Fn(e, "std.MapClear.")}(ptr {block})")
+    Line(e, "  ret void")
+    Open(e, none)
+    Line(e, "  ret void")
+}
+
+// R1: one holder less of a map's block `%a0`, the last letting go of its entries' own blocks and freeing it (`MapFree`), as the C#
+// emitter's `MapReleaseBody` writes it: where an entry holds a part that puts a block on a work list, the parts that end at once in the
+// order of the slots, then, back to front, those that put a block on a work list, with the lists held (HoldLists).
+void MapReleaseBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    v = ValueOfMap(e, type)
+    free = Label(e)
+    kept = Label(e)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapRelease.")}(ptr %a0)")}, label %{free}, label %{kept}")
+    Open(e, free)
+    if HoldsPart(e, k, 1) || HoldsPart(e, v, 1) {
+        under = HoldLists(e)
+        if HoldsPart(e, k, 0) || HoldsPart(e, v, 0) {
+            ends = OpenSlots(e, "%a0", type, false, Label(e))
+            EntryParts(e, type, ends.Slot, 0)
+            CloseSlots(e, ends)
+        }
+
+        back = OpenSlots(e, "%a0", type, true, Label(e))
+        EntryParts(e, type, back.Slot, 1)
+        CloseSlots(e, back)
+        DrainHeld(e, under)
+    } else if Counted(e, k) || Counted(e, v) {
+        each = OpenSlots(e, "%a0", type, false, Label(e))
+        EntryReleased(e, type, each.Slot)
+        CloseSlots(e, each)
+    }
+
+    Line(e, "  call void {Fn(e, "std.MapFree.")}(ptr %a0, i64 {EntrySize(e, type)})")
+    Line(e, "  ret void")
+    Open(e, kept)
+    Line(e, "  ret void")
+}
+
+// R1: the counted key and value of the entry in a slot let go of, the key first.
+void EntryReleased(Emit e, Type type, string slot) {
+    if Counted(e, KeyOfMap(e, type)) {
+        Released(e, Value(KeyOfMap(e, type), EntryKey(e, type, slot), false))
+    }
+
+    if Counted(e, ValueOfMap(e, type)) {
+        Released(e, Value(ValueOfMap(e, type), EntryValue(e, type, slot), false))
+    }
+}
+
+// R1: the parts of the entry in a slot that the walk lets go of (ReleasePart), the key's before the value's, and in the walk back to
+// front the value's first, as the C# emitter's `EntryParts` lets go of them.
+void EntryParts(Emit e, Type type, string slot, int walk) {
+    k = Value(KeyOfMap(e, type), EntryKey(e, type, slot), false)
+    v = Value(ValueOfMap(e, type), EntryValue(e, type, slot), false)
+    mut parts = List<Value>()
+    if walk == 1 {
+        parts.Add(v)
+        parts.Add(k)
+    } else {
+        parts.Add(k)
+        parts.Add(v)
+    }
+
+    for part in parts {
+        if HoldsPart(e, part.Type, walk) {
+            ReleasePart(e, part, walk)
+        }
+    }
+}
+
+// A3, A4: a piece of a text for a value (Joined): an integer's digits written in place, or the text of any other value (ShowOf).
+Piece ValuePiece(Emit e, Value v) {
+    if IsInteger(v.Type) {
+        wide = Widen(e, v, LongType())
+        return Piece(wide.Ir, true, false)
+    }
+
+    shown = ShowOf(e, v)
+    return Piece(shown.Ir, false, shown.Made)
+}
+
+// A6: the text of the map `%a0`, each entry as `key: value` between `[` and `]` with `, ` between them, in the order of its slots
+// (M10), joined by the runtime's `ListText` from a buffer of the entries' texts, `[]` without entries, as the C# emitter's `MapText`
+// writes it; the walk counts itself on the block (`MapWalk`), as a loop over a map does.
+void TextBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    v = ValueOfMap(e, type)
+    count = Got(e, "call i32 {Fn(e, "std.MapCount.")}(ptr %a0)")
+    empty = Label(e)
+    texts = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i32 {count}, 0")}, label %{empty}, label %{texts}")
+    Open(e, empty)
+    Line(e, "  ret %kz.str {Constant(e, "[]")}")
+    Open(e, texts)
+    wide = Got(e, "sext i32 {count} to i64")
+    bytes = Got(e, "mul i64 {wide}, 16")
+    buffer = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {bytes})")
+    at = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {at}")
+    Line(e, "  call void {Fn(e, "std.MapWalk.")}(ptr %a0, i32 1)")
+    each = OpenSlots(e, "%a0", type, false, Label(e))
+    mut pieces = List<Piece>()
+    pieces.Add(ValuePiece(e, Value(k, EntryKey(e, type, each.Slot), false)))
+    pieces.Add(Piece(Constant(e, ": "), false, false))
+    pieces.Add(ValuePiece(e, Value(v, EntryValue(e, type, each.Slot), false)))
+    text = Joined(e, pieces)
+    i = Got(e, "load i64, ptr {at}")
+    Line(e, "  store %kz.str {text}, ptr {Got(e, "getelementptr %kz.str, ptr {buffer}, i64 {i}")}")
+    Line(e, "  store i64 {Got(e, "add i64 {i}, 1")}, ptr {at}")
+    CloseSlots(e, each)
+    Line(e, "  call void {Fn(e, "std.MapWalk.")}(ptr %a0, i32 -1)")
+    joined = Got(e, "call %kz.str {Fn(e, "rt.common.ListText.")}(ptr {buffer}, i64 {wide})")
+    // the entries' texts, which the joined text holds no count of
+    Line(e, "  store i64 0, ptr {at}")
+    check = Label(e)
+    body = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    j = Got(e, "load i64, ptr {at}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {j}, {wide}")}, label %{body}, label %{done}")
+    Open(e, body)
+    made = Got(e, "load %kz.str, ptr {Got(e, "getelementptr %kz.str, ptr {buffer}, i64 {j}")}")
+    Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {made})")
+    Line(e, "  store i64 {Got(e, "add i64 {j}, 1")}, ptr {at}")
+    Line(e, "  br label %{check}")
+    Open(e, done)
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr {buffer}, i64 {bytes})")
+    Line(e, "  ret %kz.str {joined}")
+}
+
+// ---- `null`, `??` and `mut` arguments (N1, N3, N4, N10, M7) -------------------------------------------------------------------
+
+// N6, N1: the literal `null`, a value of the nullable type that stands where it is given; where no type stands, or a type that holds
+// `null` in another form, it is not read, and where a type without `null` stands it is `type-mismatch`, as the C# checker reads it.
+Value | Fail NullValue(Emit e, Name n, Type want) {
+    if IsNullable(e, want) {
+        return Value(want, MakeUnion(e, want, NullType(), ""), false)
+    }
+
+    if want == NoType() || want == VoidType() || Holds(e, want, NullType()) {
+        return Unsupported(n.Line, "`null` where no nullable type stands")
+    }
+
+    return Fail(n.Line, "type-mismatch", "`null` where {Article(want)} is required: `null` is a value of nullable types and pointers alone (N6, N1)")
+}
+
+// Whether an expression is the literal `null`.
+bool IsNullName(Expr x) {
+    mut found = false
+    match x {
+        Name n => found = n.Id == "null"
+        else => found = false
+    }
+
+    return found
+}
+
+// N3: `x == null` and `x != null`, whether the value is of the case `null`, as the C# emitter's `EmitNullTest` reads it; an order with
+// `null` is `type-mismatch`, as a comparison of `null` with a value that is not nullable is, both at the comparison's line, as the C#
+// checker's `CompareNullable` reads them.
+Value | Fail NullTest(Emit e, Binary b, Expr other) {
+    v = Evaluate(e, other, NoType())
+    if !IsNullable(e, v.Type) {
+        if v.Type == VoidType() || v.Type == NoType() || IsUnion(v.Type) {
+            return Unsupported(b.Line, "a comparison with `null` of a value of a union or of a call with no value")
+        }
+
+        return Fail(b.Line, "type-mismatch", "`null` compares with a nullable value or a pointer, not with {Article(v.Type)} (N6, N1)")
+    }
+
+    if b.Op != "==" && b.Op != "!=" {
+        return Fail(b.Line, "type-mismatch", "`{b.Op}` orders no `null`: a nullable value is tested with `==` and `!=` (N3, T18)")
+    }
+
+    mut test = "eq"
+    if b.Op == "!=" {
+        test = "ne"
+    }
+
+    t = Got(e, "icmp {test} i8 {Tag(e, v)}, {TagOf(e, NullType())}")
+    return Value(BoolType(), t, false)
+}
+
+// N10, N2: an operator with a nullable operand: `==` and `!=` lifted, `null` equal to `null` alone and two values compared as their
+// types compare them, as the C# checker's `Comparison` reads them after it takes the types the operands make nullable; under any other
+// operator the operand is `nullable-unchecked` at the operator's line, which a value read from a variable or a field is never, since
+// this compiler does not read such a value (Load), whose type the C# checker narrows where the flow before it shows it is not null.
+Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right) {
+    mut nullable = left.Type
+    if !IsNullable(e, nullable) {
+        nullable = right.Type
+    }
+
+    if b.Op != "==" && b.Op != "!=" {
+        return Fail(b.Line, "nullable-unchecked", "{Article(nullable)} under `{b.Op}` without a check (N2)")
+    }
+
+    mut a = left.Type
+    if IsNullable(e, a) {
+        a = NonNull(e, a)
+    }
+
+    mut c = right.Type
+    if IsNullable(e, c) {
+        c = NonNull(e, c)
+    }
+
+    if Holds(e, a, MapOf("", "")) || Holds(e, c, MapOf("", "")) {
+        return Unsupported(b.Line, "`{b.Op}` on nullable values that hold a map")
+    }
+
+    mut common = a
+    if a != c {
+        if (a == IntType() && c == LongType()) || (a == LongType() && c == IntType()) {
+            common = LongType()
+        } else {
+            return Unsupported(b.Line, "`{b.Op}` on a nullable value and a value of another type")
+        }
+    }
+
+    slot = NewSlot(e, "i1")
+    none = TagOf(e, NullType())
+    mut leftNull = "false"
+    if IsNullable(e, left.Type) {
+        leftNull = Got(e, "icmp eq i8 {Tag(e, left)}, {none}")
+    }
+
+    mut rightNull = "false"
+    if IsNullable(e, right.Type) {
+        rightNull = Got(e, "icmp eq i8 {Tag(e, right)}, {none}")
+    }
+
+    values = Label(e)
+    done = Label(e)
+    // `null` is equal to `null` alone
+    Line(e, "  store i1 {Got(e, "and i1 {leftNull}, {rightNull}")}, ptr {slot}")
+    Line(e, "  br i1 {Got(e, "or i1 {leftNull}, {rightNull}")}, label %{done}, label %{values}")
+    Open(e, values)
+    mut l = left
+    if IsNullable(e, left.Type) {
+        l = Payload(e, left, a)
+    }
+
+    mut r = right
+    if IsNullable(e, right.Type) {
+        r = Payload(e, right, c)
+    }
+
+    same = Equal(e, common, Widen(e, l, common).Ir, Widen(e, r, common).Ir)
+    Line(e, "  store i1 {same}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    mut result = Got(e, "load i1, ptr {slot}")
+    if b.Op == "!=" {
+        result = Got(e, "xor i1 {result}, true")
+    }
+
+    return Value(BoolType(), result, false)
+}
+
+// N4: `a ?? b`, the value of `a`'s case where it is not null, counted once more, and `b` otherwise, which runs only there and lets go of
+// what it makes there, as the C# emitter's `EmitCoalesce` makes it; the result is of `a`'s type without `null` where `b` goes there, else
+// of `a`'s type, as the C# checker's `CheckCoalesce` reads it: `b` is read with `a`'s type standing there; an `a` that is not nullable is
+// `type-mismatch` at the operator's line, a `b` that is a call with a `void` success `syntax` at its line and one of another type
+// `type-mismatch` there. A value of its own, a loose value of the region.
+Value | Fail EmitCoalesce(Emit e, Binary b) {
+    mut left = Value(NoType(), "", false)
+    match b.Left {
+        Call c => {
+            if c.Callee == "[" {
+                left = Evaluate(e, b.Left, NoType())
+            } else {
+                // O2, N8: a call whose result is a union of outcomes stands for its success, which the C# checker reads here whole
+                whole = EmitCall(e, c)
+                if IsUnnamed(e, whole.Type) && !IsNullable(e, whole.Type) {
+                    return Unsupported(b.Line, "`??` after a call whose result is a union of outcomes")
+                }
+
+                left = Loose(e, whole)
+            }
+        }
+        else => left = Evaluate(e, b.Left, NoType())
+    }
+
+    if !IsNullable(e, left.Type) {
+        if left.Type == VoidType() || left.Type == NoType() || IsUnion(left.Type) {
+            return Unsupported(b.Line, "`??` after a value of a union or a call with no value")
+        }
+
+        return Fail(b.Line, "type-mismatch", "`??` needs a nullable left side; {Article(left.Type)} is not one (N4)")
+    }
+
+    inner = NonNull(e, left.Type)
+    other = Label(e)
+    some = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i8 {Tag(e, left)}, {TagOf(e, NullType())}")}, label %{other}, label %{some}")
+    Open(e, other)
+    Enter(e)
+    right = Given(e, b.Right, left.Type)
+    mut result = left.Type
+    if Assignable(e, right.Type, inner) {
+        result = inner
+    } else if !Assignable(e, right.Type, left.Type) {
+        if right.Type == VoidType() {
+            return Fail(LineOf(b.Right), "syntax", "a call with a `void` success used as a value (O10)")
+        }
+
+        if right.Type == NoType() || IsUnion(right.Type) {
+            return Unsupported(LineOf(b.Right), "a value of a union on the right of `??` where its left side's type does not stand")
+        }
+
+        if IsInteger(right.Type) && IsInteger(inner) {
+            return Fail(LineOf(b.Right), "narrowing-conversion", "{Article(right.Type)} on the right of `??` where {Article(inner)} is required (N4, T7)")
+        }
+
+        return Fail(LineOf(b.Right), "type-mismatch", "{Article(right.Type)} on the right of `??` where {Article(inner)} is required (N4, T1)")
+    }
+
+    slot = NewSlot(e, Ir(result))
+    given = Convert(e, Owned(e, right), result)
+    Line(e, "  store {Ir(result)} {given.Ir}, ptr {slot}")
+    Leave(e)
+    Line(e, "  br label %{done}")
+    Open(e, some)
+    if result == left.Type {
+        Retained(e, left)
+        Line(e, "  store {Ir(result)} {left.Ir}, ptr {slot}")
+    } else {
+        payload = Payload(e, left, inner)
+        Retained(e, payload)
+        Line(e, "  store {Ir(result)} {Convert(e, payload, result).Ir}, ptr {slot}")
+    }
+
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Loose(e, Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false))
+}
+
+// M7: whether a statement's call is the whole statement, or the whole value a declaration gives its variable: a call of a function of
+// the file, which a `mut` argument is passed to with no value of the statement held while it changes its variable (Called).
+bool WholeCall(Emit e, Expr x) {
+    mut whole = false
+    match x {
+        Call c => whole = !c.Callee.StartsWith(".") && !c.Callee.StartsWith("[") && FindFunction(e, c.Callee) >= 0
+        else => whole = false
+    }
+
+    return whole
+}
+
+// M7: whether an expression names the variable, or may: a part of it that this compiler does not walk counts as one that does.
+bool Mentions(Expr x, string id) {
+    mut found = false
+    match x {
+        Name n => found = n.Id == id
+        Call c => {
+            for a in c.Args {
+                if !found && Mentions(a, id) {
+                    found = true
+                }
+            }
+        }
+        Unary u => found = Mentions(u.Operand, id)
+        Binary b => found = Mentions(b.Left, id) || Mentions(b.Right, id)
+        Member m => found = Mentions(m.Target, id)
+        Num => found = false
+        Str => found = false
+        Truth => found = false
+        else => found = true
+    }
+
+    return found
+}
+
+// M7: whether an argument is `mut` before the variable's name alone, which its own turn refuses as passed twice (MutArgument).
+bool MutOf(Expr x, string id) {
+    mut marked = false
+    match x {
+        Unary u => {
+            match u.Operand {
+                Name n => marked = u.Op == "mut" && n.Id == id
+                else => marked = false
+            }
+        }
+        else => marked = false
+    }
+
+    return marked
+}
+
+// M7: `mut x` at a call whose parameter is `mut`, the place of the variable passed, which the function changes in place: after `mut`
+// stands a variable (`mut-at-call` for another expression, a path of fields not read), declared with `mut` (`mut-required`), passed
+// as `mut` once, the names `passed` holds (`mut-at-call`), as the C# checker's `MutArgument` reads it, all at the argument's line. A call that is not its
+// statement whole (WholeCall), and one whose other arguments name the variable, are not read: the C# checker's `changed-while-held`
+// reads what a statement holds of the variable while the call changes it.
+string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> passed, List<Expr> args, int k, bool whole) {
+    mut name = ""
+    match operand {
+        Name n => name = n.Id
+        Member => return Unsupported(line, "a path of fields after `mut`")
+        else => return Fail(line, "mut-at-call", "after `mut` stands a `mut` variable or a path from one, not a call result or a literal (M7)")
+    }
+
+    at = Find(e, name)
+    if at < 0 {
+        return Unsupported(line, "a name after `mut` that names no variable in sight")
+    }
+
+    v = e.Vars[at]
+    if !v.Mut {
+        return Fail(line, "mut-required", "`{name}` was declared without `mut` and cannot be passed as `mut` (M7)")
+    }
+
+    for other in passed {
+        if other == name {
+            return Fail(line, "mut-at-call", "`{name}` is passed as `mut` twice (M7)")
+        }
+    }
+
+    if v.Type != p.Type {
+        return Unsupported(line, "a `mut` argument of another type than its parameter's")
+    }
+
+    if !whole {
+        return Unsupported(line, "a `mut` argument of a call that is not its statement whole")
+    }
+
+    for j in 0..<args.Count {
+        if j != k && !MutOf(args[j], name) && Mentions(args[j], name) {
+            return Unsupported(line, "a `mut` argument whose variable another argument of the call names")
+        }
+    }
+
+    v.Read = true
+    return v.Slot
+}
+
 // The functions of the runtime's IR stage 1 calls beside those `Runtime` names, by their names or the start of their names: the count
 // of a string's block raised (R1), the text of an integer with its format (X13), the order of two strings (T32), a string's search
 // (X1), its part checked, refused and made (X2) and the ends of its trim (X4); a list's block, counted, copied, grown, changed and
 // freed (M3, M9, M11), its text (A4), the bytes of a string and the string of bytes (T15); the program's arguments and their refusal
-// (S13), and the end of a top-level `return` with a value (F17).
+// (S13), the end of a top-level `return` with a value (F17); a map's block, made under the system's randomness, counted, copied,
+// probed, grown, rehashed, switched onto SipHash-1-3, changed, walked and freed, the hash of a key, and the end of a program whose
+// system gave no randomness (M9, M10).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -9380,6 +11217,11 @@ List<string> Wanted() {
     keys.Add("rt.sys.Arguments.")
     keys.Add("rt.common.InvalidArgument.")
     keys.Add("rt.sys.Exit.")
+    for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk"] {
+        keys.Add("std.{name}.")
+    }
+
+    keys.Add("rt.common.RandomFailed.")
     return keys
 }
 
@@ -10158,6 +12000,137 @@ test "a change of a block other values hold copies it first, and an Add grows a 
     check(Writes(program, " = call ptr @\"std.ListGrow.\"(ptr "))
     check(Writes("mut xs = [1]\nxs[0] = 2\nprint(xs)\n", " = call ptr @\"std.ListCopy.\"(ptr "))
     check(!Writes("mut xs = [1]\nprint(xs[0])\n", "std.ListCopy."))
+}
+
+test "a map is made, written through a mut variable, read by its key, its count and its members, walked and printed" {
+    check(Verdict("mut m = Map<string, int>()\nm[\"a\"] = 1\nprint(m[\"a\"] ?? 0)\nprint(m.Count)\nprint(m.ContainsKey(\"a\"))\nprint(m.Remove(\"a\") ?? 0)\nm.Clear()\nfor k, v in m \{\n    print(\"\{k} \{v}\")\n}\nprint(m)\n") == "ok true")
+    check(Verdict("data P(Map<int, string> M)\nmut q = Map<int, string>()\nq[1] = \"a\"\np = P(q)\nprint(p.M[1] ?? \"\")\nprint(p)\n") == "ok true")
+    check(Verdict("class C(mut Map<long, bool> M)\nc = C(Map<long, bool>())\nc.M[1] = true\nprint(c.M.Count)\n") == "ok true")
+    check(Writes("mut m = Map<string, int>()\nm[\"a\"] = 1\nprint(m.Count)\n", " = call ptr @\"std.MapNew.\"(i64 "))
+    check(Writes("mut m = Map<string, int>()\nm[\"a\"] = 1\nprint(m.Count)\n", "call void @\"stage1.map.set.Map<string, int>\"(ptr %v"))
+    check(Writes("mut m = Map<string, int>()\nm[\"a\"] = 1\nprint(m.Count)\n", " = call i32 @\"std.MapCount.\"(ptr "))
+    check(Writes("m = Map<int, int>()\nprint(m[1] ?? 0)\n", " = call i64 @\"std.MapHash.\"(ptr %a0, ptr %v"))
+    check(Writes("m = Map<string, int>()\nprint(m[\"a\"] ?? 0)\n", " = and i64 %t"))
+}
+
+test "a map's entry is a key and a value, after the key's hash where the key is a string" {
+    check(Writes("m = Map<string, int>()\nprint(m.Count)\nprint(m[\"a\"] ?? 0)\n", "%\"stage1.e.Map<string, int>\" = type \{ i64, %kz.str, i32 }"))
+    check(Writes("m = Map<int, bool>()\nprint(m[1] ?? false)\n", "%\"stage1.e.Map<int, bool>\" = type \{ i32, i1 }"))
+}
+
+test "a map's probe hands a lookup past 65 groups to its far form, which rehashes the block where MapLongLookup says so" {
+    program = "m = Map<int, int>()\nprint(m[1] ?? 0)\n"
+    check(Writes(program, " = icmp eq i64 %t"))
+    check(Writes(program, ", 520\n"))
+    check(Writes(program, "noinline cold"))
+    check(Writes(program, " = call i1 @\"std.MapLongLookup.\"(ptr %a0)"))
+    check(Writes(program, "call void @\"stage1.map.rehash.Map<int, int>\"(ptr %a0)"))
+}
+
+test "a write into a map takes the key and the value over, copies a block other values hold and moves a block onto SipHash-1-3 past the bound" {
+    program = "mut m = Map<string, string>()\nm[\"a\"] = \"b\"\nprint(m.Count)\n"
+    check(Writes(program, " = call i1 @\"std.MapKeys.\"()"))
+    check(Writes(program, "call void @\"rt.common.RandomFailed.\"()"))
+    check(Writes(program, " = call ptr @\"std.MapCopy.\"(ptr "))
+    check(Writes(program, " = call ptr @\"std.MapGrow.\"(ptr "))
+    check(Writes(program, " = call i1 @\"std.MapTripped.\"(ptr "))
+    check(Writes(program, " = call ptr @\"std.MapSwitched.\"(ptr "))
+    check(Writes("mut m = Map<int, int>()\nm[1] = 2\nprint(m.Count)\n", "call ptr @\"stage1.map.grow.Map<int, int>\"(ptr "))
+    check(!Writes("mut m = Map<int, int>()\nm[1] = 2\nprint(m.Count)\n", "std.MapGrow."))
+}
+
+test "a map's key of a map is type-mismatch, a key of another type than an integer, a bool, an enum or a string not supported, as a map or a nullable type as a case of a named union" {
+    check(Verdict("m = Map<Map<string, int>, bool>()\nprint(m.Count)\n") == "1 type-mismatch")
+    check(Verdict("union U(int, Map<string, int>)\nU u = 1\nprint(u)\n") == "1 not supported")
+    check(Verdict("union U(int, string?)\nU u = 1\nprint(u)\n") == "1 not supported")
+    check(Verdict("m = Map<List<int>, bool>()\nprint(m.Count)\n") == "1 not supported")
+    check(Verdict("m = Map<string, int | string>()\nprint(m.Count)\n") == "1 not supported")
+    check(Verdict("m = Map<string, int>(1)\nprint(m.Count)\n") == "1 argument-mismatch")
+}
+
+test "a change of a map through a variable without mut is mut-required, and a write of its entry assign-immutable" {
+    check(Verdict("m = Map<string, int>()\nm[\"a\"] = 1\nprint(m.Count)\n") == "2 assign-immutable")
+    check(Verdict("m = Map<string, int>()\nprint(m.Remove(\"a\") ?? 0)\n") == "2 mut-required")
+    check(Verdict("m = Map<string, int>()\nm.Clear()\nprint(m.Count)\n") == "2 mut-required")
+    check(Verdict("m = Map<string, int>()\nm[\"a\"] = \"b\"\nprint(m.Count)\n") == "2 not supported")
+    check(Verdict("mut m = Map<string, int>()\nm[\"a\"] = \"b\"\nprint(m.Count)\n") == "2 type-mismatch")
+}
+
+test "a map's text is its entries' between brackets, joined by the runtime, and the walk counts itself on the block" {
+    program = "mut m = Map<string, int>()\nm[\"a\"] = 1\nprint(m)\n"
+    check(Writes(program, " = call %kz.str @\"stage1.map.text.Map<string, int>\"(ptr "))
+    check(Writes(program, "call void @\"std.MapWalk.\"(ptr %a0, i32 1)"))
+    check(Writes(program, "call void @\"std.MapWalk.\"(ptr %a0, i32 -1)"))
+    check(Writes(program, " = call %kz.str @\"rt.common.ListText.\"(ptr "))
+}
+
+test "a loop over a map holds its block and ends its walk at its end, a break and a return" {
+    program = "mut m = Map<int, int>()\nm[1] = 2\nfor k, v in m \{\n    if k == 1 \{\n        break\n    }\n    print(v)\n}\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call i64 @llvm.cttz.i64(i64 "))
+    check(Writes(program, ", i32 1)\n"))
+    check(Writes(program, ", i32 -1)\n"))
+    check(Verdict("mut m = Map<int, int>()\nfor e in m \{\n    print(1)\n}\n") == "2 not supported")
+    check(Verdict("mut m = Map<int, int>()\nfor k, k in m \{\n    print(k)\n}\n") == "2 not supported")
+    check(Verdict("for a, b in 0..<2 \{\n    print(a)\n}\n") == "1 not supported")
+}
+
+test "the last holder of a map's block lets go of its entries' blocks and frees it" {
+    program = "mut m = Map<string, string>()\nm[\"a\"] = \"b\"\nprint(m.Count)\n"
+    check(Writes(program, " = call i1 @\"std.MapRelease.\"(ptr %a0)"))
+    check(Writes(program, "call void @\"std.MapFree.\"(ptr %a0, i64 "))
+    check(Writes(program, "call void @release(%kz.str "))
+}
+
+test "the equality of values that hold a map is type-mismatch" {
+    check(Verdict("data Box(Map<string, int> M)\nb = Box(Map<string, int>())\nprint(b == b)\n") == "3 type-mismatch")
+    check(Verdict("m = Map<string, int>()\nprint(m == m)\n") == "2 type-mismatch")
+}
+
+test "?? gives its left side's value where it is not null, else its right side, of the left side's type without null where the right side goes there" {
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] ?? 1)\nprint(m[\"a\"] ?? m[\"b\"] ?? 2)\n") == "ok true")
+    check(Verdict("string? F() => null\nprint(F() ?? \"x\")\n") == "ok true")
+    check(Verdict("n = 5\nprint(n ?? 0)\n") == "2 type-mismatch")
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] ?? \"x\")\n") == "2 type-mismatch")
+    check(Verdict("m = Map<string, long>()\nint n = 1\nprint(m[\"a\"] ?? n)\n") == "ok true")
+    check(Verdict("m = Map<string, int>()\nlong n = 1\nprint(m[\"a\"] ?? n)\n") == "3 narrowing-conversion")
+}
+
+test "null is a value of a nullable type alone, tested with == and !=, and a nullable value under another operator is nullable-unchecked" {
+    check(Verdict("string s = null\nprint(s)\n") == "1 type-mismatch")
+    check(Verdict("x = null\nprint(1)\n") == "1 not supported")
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] == null)\nprint(null != m[\"a\"])\n") == "ok true")
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] < null)\n") == "2 type-mismatch")
+    check(Verdict("x = 5\nprint(x == null)\n") == "2 type-mismatch")
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] + 1)\n") == "2 nullable-unchecked")
+    check(Verdict("m = Map<string, int>()\nprint(1 < m[\"a\"])\n") == "2 nullable-unchecked")
+}
+
+test "== and != of a nullable value are lifted: null equals null alone, and two values compare as their type does" {
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] == 1)\nprint(m[\"a\"] != m[\"b\"])\n") == "ok true")
+    check(Writes("long? F() => 1\nint n = 2\nprint(F() == n)\n", " = sext i32 %"))
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] == \"x\")\n") == "2 not supported")
+}
+
+test "a variable or a field that may be null is not read, whose type the C# checker narrows by the flow before it" {
+    check(Verdict("m = Map<string, int>()\nx = m[\"a\"]\nprint(x == null)\n") == "3 not supported")
+    check(Verdict("data P(int? N)\np = P(null)\nprint(p.N == null)\n") == "3 not supported")
+    check(Verdict("m = Map<string, int>()\nx = m[\"a\"]\nprint(1)\n") == "2 unused-variable")
+}
+
+test "a mut parameter takes the place of the caller's variable, and mut stands before its argument alone" {
+    check(Verdict("void Fill(mut Map<string, int> m) \{\n    m[\"a\"] = 1\n}\nmut n = Map<string, int>()\nFill(mut n)\nprint(n.Count)\n") == "ok true")
+    check(Verdict("int Fill(mut List<int> xs) \{\n    xs.Add(1)\n    return xs.Count\n}\nmut n = List<int>()\nc = Fill(mut n)\nprint(c + n.Count)\n") == "ok true")
+    check(Verdict("int Fill(mut List<int> xs) \{\n    xs.Add(1)\n    return xs.Count\n}\nmut n = List<int>()\nint c = Fill(mut n)\nprint(c)\n") == "ok true")
+    check(Writes("void Fill(mut List<int> xs) \{\n    xs.Add(1)\n}\nmut n = List<int>()\nFill(mut n)\nprint(n.Count)\n", "(ptr %p0) uwtable"))
+    check(Verdict("void Fill(mut List<int> xs) \{\n    xs.Add(1)\n}\nmut n = List<int>()\nFill(n)\nprint(n.Count)\n") == "5 mut-at-call")
+    check(Verdict("void Fill(List<int> xs) \{\n    print(xs.Count)\n}\nmut n = List<int>()\nFill(mut n)\n") == "5 mut-at-call")
+    check(Verdict("void Fill(mut List<int> xs) \{\n    xs.Add(1)\n}\nn = List<int>()\nFill(mut n)\nprint(n.Count)\n") == "5 mut-required")
+    check(Verdict("void Fill(mut List<int> xs, mut List<int> ys) \{\n    xs.Add(1)\n}\nmut n = List<int>()\nFill(mut n, mut n)\nprint(n.Count)\n") == "5 mut-at-call")
+    check(Verdict("void Fill(mut List<int> xs) \{\n    xs.Add(1)\n}\nFill(mut [1])\n") == "4 mut-at-call")
+    check(Verdict("int Fill(mut List<int> xs) \{\n    xs.Add(1)\n    return 1\n}\nmut n = List<int>()\nprint(Fill(mut n))\n") == "6 not supported")
+    check(Verdict("void Fill(mut List<int> xs, int k) \{\n    xs.Add(k)\n}\nmut n = List<int>()\nFill(mut n, n.Count)\nprint(n.Count)\n") == "5 not supported")
+    check(Verdict("void Fill(mut int n) \{\n    print(n)\n}\n") == "1 not supported")
 }
 
 test "a byte widens to an int and a long and is an int in an operation, and an int where a byte stands is narrowing-conversion" {
