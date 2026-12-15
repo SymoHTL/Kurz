@@ -444,7 +444,10 @@ Gate: review rule "rules for sessions".
   that frees the first page too), and a hole whose text a class's `Text()` makes, which assigned the field
   that a `mut` parameter read before it names, in an append in place and in an interpolation that is no
   append, found on 2026-12-13 in the reading of the round of pull request 806 (issue 811; the lines
-  `text-hole-append-fenced`, `text-hole-fenced` and `text-hole-kinds-fenced` hold it)
+  `text-hole-append-fenced`, `text-hole-fenced` and `text-hole-kinds-fenced` hold it), and the same hole
+  through the second use of a data type with other type arguments and through a weak reference, which
+  issue 811's walk did not read, found on 2026-12-14 in the reading of the round of pull request 812 (the
+  line `text-hole-kinds-fenced` holds them)
   ([knowledge/a-borrow-outlives-its-source.md](knowledge/a-borrow-outlives-its-source.md)). Each
   such construct has a line in a fenced program of `ListTests`, and a refusal counts every form that
   changes a place. Gate: `compiler-tests`

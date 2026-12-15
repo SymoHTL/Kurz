@@ -8,7 +8,8 @@
 
 // The shape of `system/crash-closes-file.kz` with a listener and the two streams of one connection, three handles of one heap: the
 // crash of the code of an `attempt` that holds them closes each where the heap of that code is freed, as their last values close
-// them, so that the count of the descriptors of the process in `/proc/self/fd` right after each run is the count before it
+// them, so that the count of the descriptors of the process in `/proc/self/fd` right after each run is the count before it. An
+// `attempt` alone starts no worker thread (U35), so no poller comes between the counts, which count every descriptor.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
