@@ -7,8 +7,9 @@ marked as it stands), and `advance`, which moves the runtime's clock in a test (
 §13 and `mock` are read and answered `not supported` (Y8, Y9). The testing framework the owner chose on
 2026-12-15 (§13, issue 833), a process for each test, case files, checked allocators, a value for the run, a test's
 bound of time, rows, filters, tags and skips, samples of documentation, snapshots, mutants, swept seeds and walked
-interleavings, and runs of the tests a change reaches, stands in Y12 to Y27 as the record holds it, with no case,
-since this build does none of it.
+interleavings, and runs of the tests a change reaches, stands in Y12 to Y27 as the record holds it; of it this build
+runs each test in a process of its own (Y12) within its bound of time (Y16), with their cases, and the rest stands
+with no case, since this build does none of it.
 
 ### Y1 (decided, §11, §13) `test "name" { ... }`, and its words
 
@@ -154,8 +155,7 @@ of comment 7735492945, "Process per test, parallel", under which each test runs 
 N at a time (Y12); and "no filter by name, no parallel tests and no format of its output but text", by that
 answer and by TF9 of the same comment, "Also tags and skip" (Y18); and "runs no top-level code of the program"
 is narrowed by TF6 of that comment, "Immutable per-run value": the code of a value marked for the run runs once,
-before the first test (Y15). This build runs a program's tests in one process, one at a time, and its usage
-holds none of the options of Y12 to Y27, as the case of this rule shows: a limit of this build.
+before the first test (Y15).
 
 Case: [tests/two-tests-in-order.kz](../corpus/tests/two-tests-in-order.kz)
 ```kurz
@@ -189,7 +189,7 @@ which stands) *(assumed: F1 and F21 of comment 6993110710, readings of the build
 test "rename fails for unknown user" ... ok
 test "survives 60 days" ... FAILED (seed 1234)
     check-failed "names.Count == 2 (3 == 2)" at users.kz:12
-2 tests: 1 passed, 1 failed
+2 tests: 1 passed, 1 failed, 0 not run
 ```
 
 A test's own `print` goes to standard output as it runs, so that its lines stand before the line of its
@@ -197,14 +197,14 @@ result *(assumed: D5 of comment 6992687784, said back there, and F4 of comment 6
 the build said back there)*. Retired on 2026-12-15 by the owner's answer of issue 833, TF2 of comment 7735492945, "Process per test, parallel"
 (§13, Y12), of "in the order the tests run", of "unless an error ends the process (Y5)" and of D5: a test's
 standard output and standard error are captured and written under its result line, the lines standing in the
-order of the file (Y2), and an error that ends a test's process fails that test alone; this build writes a test's
-lines as it runs, before its result line, and ends the run at such an error, as the cases of this chapter show: a
-limit of this build. A run that leaves tests out, by a filter, a tag or a `skip`, counts them as not run in its
+order of the file (Y2), and an error that ends a test's process fails that test alone. Those lines stand after the
+words of a failed test, the lines of its standard output first and those of its standard error after them, each
+indented by four spaces as the words are, an empty line left empty, as cargo-nextest indents a test's captured
+output by four spaces *(assumed: the order and the indent, the reading of the build)*. A run that leaves tests out, by a filter, a tag or a `skip`, counts them as not run in its
 summary, `3 tests: 1 passed, 0 failed, 2 not run` (Y18; §13, the owner, 2026-12-15, issue 833, TF9 of comment 7735492945, "Also
 tags and skip"). Narrowed on 2026-12-15, of the summary `<n> tests: <p> passed, <f> failed`: a summary writes that
 count where it is 0 too, `<n> tests: <p> passed, <f> failed, <s> not run`
-(Y18; §13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its default); the samples and the cases
-that show a summary, in this chapter and in chapter 0, show the one this build writes, with no such count: a limit of this build. The command exits with 0 where every test passed and with 1 where one failed,
+(Y18; §13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its default). The command exits with 0 where every test passed and with 1 where one failed,
 the code of a refused program (§2, the owner, 2026-11-20, comment 7051499099, Q4 of comment 6992687784
 at its lean).
 
@@ -279,9 +279,10 @@ test too: its error line stands on standard error, and neither that test's line,
 nor the counts are written, and the exit code is 1 (§11, the owner, 2026-11-20, comment 7051499099:
 reading l of comment 6997332522, a reading of the build said back there, stands). Retired on 2026-12-15 by the owner's
 answer of issue 833, TF2 of comment 7735492945, "Process per test, parallel" (§13, Y12), of reading l: such an end
-fails that test alone, with its seed; this build ends the run so: a limit of this build. The crash of a test's
+fails that test alone, with its seed, and the tests after it run (Y12). The crash of a test's
 own actor writes no line on standard error, its words standing under the test's `FAILED` line (Y3), and
-the crash of an actor the test spawned keeps its line (U24). At a test's end every actor it made is
+the crash of an actor the test spawned keeps its line (U24), which stands under the test's result line with the rest
+of what its process wrote on standard error (Y3). At a test's end every actor it made is
 dropped at once, parked ones too, as U13 drops what is queued at a program's end; the numbers of actors
 (U2) go on counting, each test's own actor taking one as a spawned actor does, so that the actors of a
 test are numbered after those of the tests before it, so that where each of two tests spawns one child,
@@ -289,7 +290,8 @@ the first test's child is `#2` and the second's `#4`, and a socket or a file its
 *(assumed: F3, F6 and F22 of comment 6993110710, readings of the build said back there)*. Retired on 2026-12-15 by
 TF2 (§13, Y12), of F22: what a test's actors hold closes with its process; F3's count across tests stood on one
 process for the tests of a file, and a test's process numbers its actors afresh, since each has its own runtime
-(§13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its default); this build numbers them after those of the tests before it: a limit of this build. No log line names a
+(§13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its default), so that where each of two tests
+spawns one child, each child is `#2`. No log line names a
 test's own actor, since its crash writes none, and the line of its wait in a loop under a `FAILED` line
 names it by the name `test` that F2 of comment 6993110710 gives it in the log line of a crash, `test#1` in
 `tests/test-deadlock.kz` *(assumed: F2, a reading of the build said back there)*. A test has no bound of time: a test that waits on a
@@ -297,7 +299,7 @@ wait the runtime does not own, a call on a file, whose wait runs on the pool of 
 calls, or a `raw` call of a C function that blocks (§11), holds the run *(assumed: D6 of comment
 6992687784, said back there)*. Retired on 2026-12-15 by the owner's answer of issue 833, TF7 of comment
 7735492945, "60 s default + own bound" (§13, Y16): a test runs within 60 s of real time or the bound it writes, and
-the runner ends its process at that bound; this build sets a test no bound: a limit of this build.
+the runner ends its process at that bound.
 
 A test is checked as a function of its file with no parameter and a `void` result is: its body reads no
 variable of the top-level code, `unknown-name` at the read, and a declaration in the test of a name the
@@ -995,7 +997,7 @@ Q3 a; the parentheses assumed there):
 test "adds" ... ok
 test "counts" ... FAILED (seed 1234)
     check-failed "names.Count == 2 (3 == 2)" at users.kz:7
-2 tests: 1 passed, 1 failed
+2 tests: 1 passed, 1 failed, 0 not run
 ```
 
 The seed is written in decimal digits alone, from 0 to 18446744073709551615, the greatest `ulong`; any
@@ -1014,8 +1016,12 @@ words from left to right and ends at the first that breaks a rule, with that rul
 (§2, assumed there). The draws and the order come from two generators apart, so that a draw a test
 adds moves no order (§2, the owner, 2026-11-27, comment 7215317771, Q8). Each test's process (Y12) starts
 both from the run's seed and the test's name, so that `kurz test --seed S --filter name` replays one test alone
-(§13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its default); this build starts them once for a run, whose tests
-draw one after another: a limit of this build. Both are xoshiro256++, started
+(§13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its default): a test's seed is the
+run's seed made exclusive-or with the 64-bit FNV-1a hash of the UTF-8 bytes of the test's name, its value (Y1), so
+that a test draws the same under a seed whatever tests stand beside it and a failed test's line names the run's seed,
+as proptest starts a test's generator from the 64 bits of one seed, which takes in no name *(assumed: taken at its
+default by the owner's instruction of issue 39, comment 7543506745)*; a program run with no test named (Y12) starts
+them once from the run's seed. Both are xoshiro256++, started
 by SplitMix64 from the seed, the draws by its first four words and the order by the four after them;
 the actors ready at a turn are those queued when the scheduler takes
 the first of them, the actors they wake queued behind them, and each take is one of those left, at the
@@ -1049,9 +1055,10 @@ the run that printed the seed, a seed printed on one core replaying only on one 
 
 Case: [tests/seed-orders-ready-actors.kz](../corpus/tests/seed-orders-ready-actors.kz)
 ```kurz
-// the four speakers are ready at one turn, and run in the order that the seed 0, which the runner gives, draws for them by Y11's take,
-// each take a word of the order modulo the count of those left, which keep their order in the queue, and not in the order of their
-// sends, first in, first out
+// the four speakers are ready at one turn, and run in the order that the test's seed draws for them by Y11's take, the seed 0, which the
+// runner gives, made exclusive-or with the hash of the test's name (Y12), each take a word of the order modulo the count of those left,
+// which keep their order in the queue, and not in the order of their sends, first in, first out; what they print stands under the
+// test's line (Y3)
 actor Speaker(string Name) {
     pub void Say() {
         print(Name)
@@ -1086,9 +1093,42 @@ TF2 of comment 7735492945, "Process per test, parallel"). A test's process numbe
 process has its own runtime, and starts its generators from the run's seed and the test's name (Y11; §13,
 assumed there: points of round 3 of issue 833, comment 7738928179, taken at their defaults).
 
-No case: a case's header names no option of its command (chapter 0), and this build runs a program's tests in
-one process, one at a time, with no `--jobs` in its usage, as the cases of Y2 to Y11 show; a case of this rule
-would expect what no build does.
+The runner names the test a process runs by the variable `KURZ_TEST` of its environment, the index of the test in
+the order of the file, where Rust's libtest and cargo-nextest name a test by its name on the command line, so that
+a test's process reads no argument, as a test reads no `args` (Y5); a value that names no test ends the process
+before any test with `error: test-variable (<the value>)` on standard error and the exit code 1, and the program
+run without the variable runs every test in one process, one after another *(assumed: the variable, its index, its
+error and the run without it, the reading of the build)*. `--jobs` stands before the file, once, and its value is
+the word after it, a whole number of 1 or more in decimal digits alone; any other value ends the command before its
+build with `error: jobs (<the value>)` on standard error and the exit code 1, as Y11 reads `--seed` *(assumed: the
+reading of the build)*. A test whose process ends with no line of its result, at an error that ends the process
+(U19), `allocation-failed` among them, or at a stack overflow on Windows, fails with `callee-crashed` at the line of
+its `test`, the runner's call of the test having found its process ended, and the words `the test's process ended
+with exit code <code>`, the code as the system reports it, `callee-crashed "the test's process ended with exit code
+1" at users.kz:5`, what the process wrote standing under them (Y3) *(assumed: the error and its words, the reading
+of the build)*.
+
+Case: [tests/test-process-ends.kz](../corpus/tests/test-process-ends.kz)
+```kurz
+// an error that ends the process wherever it is raised, `allocation-failed` (O11), ends the process of the test it is raised in, which
+// fails that test alone with `callee-crashed` at its line, what the process wrote under it, and the test after it runs in a process of
+// its own
+test "grows past the limit" {
+    mut s = "a"
+    mut i = 0
+    while i < 16 {
+        s = "{s}{s}"
+        i = i + 1
+    }
+
+    t = s.Replace("a", s)
+    print(t.Bytes.Count)
+}
+
+test "after" {
+    print("after")
+}
+```
 
 ### Y13 (decided, §13) Case files under `kurz test`
 
@@ -1149,8 +1189,36 @@ under the result line of a test past its bound (Y3) are that error's log line,
 `call-timeout "timed out after 1min" at users.kz:5`, as a crash's words stand there (§13, assumed there: one line
 that holds the error's id and the answer's words).
 
-No case: this build reads no bound after a test's name, `braces-required` at the line of the `test` (C1), and
-ends no test at a bound (Y5), so that the row of `call-timeout` names no Y16.
+The bound a test writes is a number literal of a duration, its sign included, as a declaration's clause takes its
+bound (U41), so that the runner reads it from the build: another expression there is `syntax`, a number of another
+type `type-mismatch`, and a duration of 0 ns or less `bound-not-positive`, each at the line of the bound
+*(assumed: a literal alone, the reading of the build)*. At the bound the runner ends the test's process with every
+process it started, on Linux and on Windows, and what the process wrote before its end stands under the test's
+result line (Y3) *(assumed: the reading of the build)*.
+
+Case: [tests/test-past-bound.kz](../corpus/tests/test-past-bound.kz)
+```kurz
+// a test past its own bound, written after its name, fails with `call-timeout` at its line and the words of its bound, the runner
+// having ended its process, and the test after it runs
+test "spins" within 2s {
+    mut n = 0
+    while true {
+        n = n % 7 + 1
+    }
+}
+
+test "adds" {
+    check 1 + 1 == 2
+}
+```
+
+Case: [tests/test-bound-not-positive.kz](../corpus/tests/test-bound-not-positive.kz)
+```kurz
+// a test's own bound of time is a duration above 0, as the bound of `within` is (U40)
+test "never" within 0s {
+    check true
+}
+```
 
 ### Y17 (decided, §13) Rows of a test with parameters
 
@@ -1285,5 +1353,5 @@ a variable may be named `tags` (§13, the owner, 2026-12-15, issue 833, TF20 of 
 and `snapshot` (Y20) (§13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its
 default). Whether the words after a test's name stand in that order alone stands open (§14).
 
-No case: this build reads none of these words: a test's `tags` and `skip` after its name are `braces-required`
+No case: of these words this build reads `within` alone, whose cases stand in Y16: a test's `tags` and `skip` after its name are `braces-required`
 at the line of the `test` (C1), and `per run` ends its statement after `per`, `syntax` at its line (E4).
