@@ -367,7 +367,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
     /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the cases of Linux's C library (<see cref="LinuxCCases"/>); of the cases whose <c>system:</c> line names Linux, those of running a program start programs of Linux, such as <c>sh</c>, <c>printf</c> and <c>mkfifo</c>. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1108 : 1157;
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1110 : 1159;
 
     /// <summary>The cases that call a function of Linux's C library through <c>extern "C"</c> (R16), which no library of Windows holds: built and run on Linux alone, the link of a build for Windows refusing the name. Each entry names the functions the link refuses.</summary>
     internal static readonly string[] LinuxCCases =
@@ -639,30 +639,18 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         // 7207859311), whatever count the run sets of its own (`CrashPathCases`), the header winning; every other case runs on the count
         // the run sets, or with `KURZ_THREADS` taken away, the runner's own among them, on the count the build gives
         threads = header.OneThread ? "1" : threads;
-        var (code, output, written) = threads is null ? Toolchain.Run(executable, null) : Toolchain.Run(executable, null, threads);
-        var all = LeftOut(written, header.Rules, CutCallees.Contains(relativePath));
-        // U63, U64: in a case that names its loop, a chain's ID, which a thread draws at random (U17), stands in the header as `<chain>`,
-        // where the words under a test's `FAILED` line list the loop's waits (Y5; chapter 0)
-        var printed = NamesALoop(header) ? output.Select(l => Chains(l)).ToList() : output;
-        Assert.True(!OnTheSystem.TryGetValue(relativePath, out var given) || header.OutputLines.SequenceEqual(printed), $"{relativePath} stands on {given}, and printed: {string.Join(" | ", printed)}");
-        Assert.Equal(header.OutputLines, printed);
         if (header.Tests)
         {
-            // Y3, E3: what `kurz test` writes is its standard output, which the header's lines hold, and nothing on standard error but the
-            // log lines of crashes it leaves out; a case that throws names the id and the place of the words under the first `FAILED` line
-            Assert.Equal("", all);
-            if (header.Expectation == Expectation.Throws)
-            {
-                var failed = output.ToList().FindIndex(l => l.EndsWith(" ... FAILED (seed 0)", StringComparison.Ordinal)); // Y11, chapter 0: the seed 0
-                Assert.True(failed >= 0 && failed + 1 < output.Count, $"{relativePath}: no `FAILED` line with its words under it");
-                Assert.StartsWith($"    {header.ErrorId} ", output[failed + 1], StringComparison.Ordinal);
-                Assert.EndsWith($" at {relativePath}:{header.ErrorLine}", output[failed + 1], StringComparison.Ordinal);
-            }
-
-            Assert.Equal(header.Expectation == Expectation.Throws ? 1 : 0, code);
+            TestCase(relativePath, header, program, executable, threads);
             return;
         }
 
+        var (code, output, written) = threads is null ? Toolchain.Run(executable, null) : Toolchain.Run(executable, null, threads);
+        var all = LeftOut(written, header.Rules, CutCallees.Contains(relativePath));
+        // U63, U64: in a case that names its loop, a chain's ID, which a thread draws at random (U17), stands in the header as `<chain>`
+        var printed = NamesALoop(header) ? output.Select(l => Chains(l)).ToList() : output;
+        Assert.True(!OnTheSystem.TryGetValue(relativePath, out var given) || header.OutputLines.SequenceEqual(printed), $"{relativePath} stands on {given}, and printed: {string.Join(" | ", printed)}");
+        Assert.Equal(header.OutputLines, printed);
         if (header.Expectation == Expectation.Output)
         {
             Assert.Equal((0, ""), (code, all));
@@ -710,6 +698,40 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         var (first, last) = OwnTraces.TryGetValue(relativePath, out var own) ? own : (header.ErrorLine, "main");
         TraceTests.AssertTrace(trace, $"{relativePath}:{first}", header.Build != BuildKind.Release, last);
         Assert.Equal(1, code);
+    }
+
+    /// <summary>
+    /// Y2, Y3, Y12, E3: a case under <c>kurz test</c>, its program's tests run as the command runs them, each in a process of its own
+    /// (<see cref="TestRunner"/>), with the seed 0 and the trace on, the case's count of threads given each process, in the directory of
+    /// its build: the header's lines hold the blocks and the counts, with the log line of each crash that a case of a crash leaves out
+    /// (<see cref="LeftOut"/>) taken out of the standard error each test's block shows, and the run's exit code is 1 where a test failed,
+    /// else 0; a case that throws names the id and the place of the words under the first <c>FAILED</c> line.
+    /// </summary>
+    private static void TestCase(string relativePath, CaseHeader header, EmittedProgram program, string executable, string? threads)
+    {
+        var environment = new Dictionary<string, string?> { ["KURZ_TRACE"] = null, ["KURZ_LOG"] = null, ["KURZ_THREADS"] = threads };
+        var text = new System.Text.StringBuilder();
+        var passed = 0;
+        TestRunner.Run(executable, program.Tests, relativePath, 0, Environment.ProcessorCount, Path.GetDirectoryName(executable), environment, (i, result) =>
+        {
+            text.Append(TestRunner.Block(program.Tests[i], result with { Error = LeftOut(result.Error, header.Rules, CutCallees.Contains(relativePath)) }, 0));
+            passed += result.Passed ? 1 : 0;
+        });
+        text.Append(TestRunner.Summary(program.Tests.Count, passed));
+        var output = Toolchain.Lines(text.ToString());
+        // U63, U64: in a case that names its loop, a chain's ID, which a thread draws at random (U17), stands in the header as `<chain>`,
+        // where the words under a test's `FAILED` line list the loop's waits (Y5; chapter 0)
+        var printed = NamesALoop(header) ? output.Select(l => Chains(l)).ToList() : output;
+        Assert.Equal(header.OutputLines, printed);
+        if (header.Expectation == Expectation.Throws)
+        {
+            var failed = output.ToList().FindIndex(l => l.EndsWith(" ... FAILED (seed 0)", StringComparison.Ordinal)); // Y11, chapter 0: the seed 0
+            Assert.True(failed >= 0 && failed + 1 < output.Count, $"{relativePath}: no `FAILED` line with its words under it");
+            Assert.StartsWith($"    {header.ErrorId} ", output[failed + 1], StringComparison.Ordinal);
+            Assert.EndsWith($" at {relativePath}:{header.ErrorLine}", output[failed + 1], StringComparison.Ordinal);
+        }
+
+        Assert.Equal(header.Expectation == Expectation.Throws, passed < program.Tests.Count);
     }
 
     [Fact]

@@ -1,7 +1,7 @@
 // expect: throws thrown at 10
 // | test "child escalates" ... FAILED (seed 0)
 // |     thrown "down" at tests/test-child-escalates.kz:10
-// | 1 test: 0 passed, 1 failed
+// | 1 test: 0 passed, 1 failed, 0 not run
 // command: test
 // rules: Y5, U25
 

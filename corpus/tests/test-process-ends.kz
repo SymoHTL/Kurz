@@ -1,0 +1,28 @@
+// expect: throws callee-crashed at 14
+// | test "grows past the limit" ... FAILED (seed 0)
+// |     callee-crashed "the test's process ended with exit code 1" at tests/test-process-ends.kz:14
+// |     error: allocation-failed (4294967296 bytes)
+// | test "after" ... ok
+// |     after
+// | 2 tests: 1 passed, 1 failed, 0 not run
+// command: test
+// rules: Y12
+
+// an error that ends the process wherever it is raised, `allocation-failed` (O11), ends the process of the test it is raised in, which
+// fails that test alone with `callee-crashed` at its line, what the process wrote under it, and the test after it runs in a process of
+// its own
+test "grows past the limit" {
+    mut s = "a"
+    mut i = 0
+    while i < 16 {
+        s = "{s}{s}"
+        i = i + 1
+    }
+
+    t = s.Replace("a", s)
+    print(t.Bytes.Count)
+}
+
+test "after" {
+    print("after")
+}
