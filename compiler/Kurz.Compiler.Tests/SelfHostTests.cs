@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <c>compiler-windows</c> hold, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 161;
+    private static readonly int Floor = 193;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -145,7 +145,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         bool Release(string c) => headers[c].Build == BuildKind.Release;
         var clock = Stopwatch.StartNew();
         var (ran, other) = BothBuilds(runs, others, Budget, () => clock.Elapsed,
-            c => failures.Add(Mismatch(c, "the header", Run(c, Release(c)), RunVerdict(c, headers[c]))),
+            c => failures.Add(Mismatch(c, "the header", Cuts(Run(c, Release(c))), RunVerdict(c, headers[c]))),
             c => failures.Add(Mismatch($"{c}, a {(Release(c) ? "test" : "release")} build", "this compiler", Run(c, !Release(c)),
                 ThisCompilersRun(c, headers[c], !Release(c)))));
         clock.Stop();
@@ -192,6 +192,114 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             var match = Regex.Match(line, NotSupportedForm);
             Assert.True(match.Success, $"`{line}` is not in the form `file:line: not supported: text`");
             Assert.Equal(relativePath, match.Groups["file"].Value);
+        }
+    }
+
+    /// <summary>
+    /// R1: a program stage 1 builds lets go of every block it made, once, as this compiler's program does: under the fenced allocator
+    /// (<see cref="ListTests.Fenced"/>), which makes a freed block inaccessible, a block let go of while a value still holds it ends the
+    /// run at the first read or free that reaches it; behind the count of <see cref="ListTests.Bytes"/>, whose system refuses what was taken
+    /// and not given back past 64 mebibytes, a block nobody lets go of ends it with allocation-failed within its rounds. The program
+    /// makes strings and drops them in loops, assigns over them, holds them in a field of a data value and in a case of a union, returns
+    /// them, binds them in an arm, and leaves a loop that holds one by `break`; this compiler's program of it prints the same lines.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_string_it_made_once()
+    {
+        List<string> printed = ["exit 0", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: 600"];
+        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(printed, BuiltByStage1(Strings, name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("strings.kz", Strings), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-strings"))));
+    }
+
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/>.</summary>
+    private const string Strings = """
+        data Box(string Text, int N)
+
+        data Cat(string Name)
+
+        data Dog(string Name)
+
+        union Pet(Cat, Dog)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        string Named(Pet pet) => match pet {
+            Cat c => c.Name
+            Dog d => "{d.Name}!"
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < 600 {
+            s = Grown("x", 17)
+            mut b = Box(s, round)
+            b.Text = "{b.Text}y"
+            mut Pet pet = Cat(b.Text)
+            if Named(pet) == b.Text {
+                kept = kept + 1
+            }
+
+            pet = Dog(Grown("z", 16))
+            if round % 100 == 0 {
+                print(Named(pet).Substring(0, 3))
+            }
+
+            t = Grown("w", 17)
+            while true {
+                u = "{t}u"
+                if u != t {
+                    break
+                }
+            }
+
+            round = round + 1
+        }
+
+        print(kept)
+
+        """;
+
+    /// <summary>
+    /// Stage 1's build of a program, with the runtime given, a test build, and its run as <see cref="Run"/> runs a case: its exit code
+    /// and the lines of both its streams, or stage 1's failure to build it. The runtime's IR is the module of
+    /// <see cref="Command.RuntimeHarness"/> built with that runtime, as <c>kurz runtime-ir</c> writes it, under the head of its file.
+    /// </summary>
+    private List<string> BuiltByStage1(string text, string name, CheckedRuntime runtime)
+    {
+        var directory = Path.Combine(stage1.Toolchain.Directory, "stage1-" + name);
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var harness = Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: true).Program!;
+            var newline = harness.Ir.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            var head = string.Concat(File.ReadAllLines(stage1.TestIr).Take(4).Select(l => l + newline));
+            var runtimeIr = Path.Combine(directory, "runtime.ll");
+            File.WriteAllText(runtimeIr, head + Command.WithoutMain(harness.Ir));
+            File.WriteAllText(Path.Combine(directory, "program.kz"), text);
+            var executable = Path.Combine(directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
+            var (built, _, refused) = Processes.Capture(stage1.Executable, ["build", "program.kz", "--runtime", runtimeIr, "-o", executable], directory, BuildLimit);
+            if (built != 0)
+            {
+                return [$"stage 1 did not build it: exit {built}", .. Toolchain.Lines(refused)];
+            }
+
+            return Ran(Toolchain.Run(executable));
+        }
+        finally
+        {
+            Toolchain.Remove([directory]);
         }
     }
 
@@ -495,13 +603,26 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     private static List<string> HeaderVerdict(CaseHeader header) =>
         header.Expectation == Expectation.Error && !CorpusTests.BuildIds.Contains(header.ErrorId!) ? [$"error {header.ErrorId} at {header.ErrorLine}"] : ["builds"];
 
-    /// <summary>What the header says a case's run gives: its exit code, its lines of output and, for an exception, its error line.</summary>
+    /// <summary>
+    /// What the header says a case's run gives: its exit code, its lines of output and, for an exception, its error line, for
+    /// <c>not-char-boundary</c> that line ending in a colon with the line of the cut's position after it, whose number the header does not name
+    /// (X10, as <see cref="RunTests"/> holds it).
+    /// </summary>
     private static List<string> RunVerdict(string relativePath, CaseHeader header) =>
     [
         $"exit {(header.Expectation == Expectation.Throws ? 1 : 0)}",
         .. header.OutputLines.Select(l => "out: " + l),
-        .. header.Expectation == Expectation.Throws ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}"] : Array.Empty<string>(),
+        .. header.Expectation != Expectation.Throws ? Array.Empty<string>()
+            : header.ErrorId == ErrorIds.NotCharBoundary ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}:", Cut]
+            : [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}"],
     ];
+
+    /// <summary>The line of a cut's position (X10) as <see cref="RunVerdict"/> and <see cref="Cuts"/> write it, its number left out.</summary>
+    private const string Cut = "err: byte <n> is inside a code point";
+
+    /// <summary>A run's lines with the number of a cut's position left out, as the header's verdict has it (<see cref="RunVerdict"/>).</summary>
+    private static List<string> Cuts(List<string> run) =>
+        run.Select(l => Regex.IsMatch(l, "^err: byte [0-9]+ is inside a code point$") ? Cut : l).ToList();
 
     /// <summary>
     /// Stage 1's build of a case, a release where <paramref name="release"/> says so, and the run of the program with the trace of the calls

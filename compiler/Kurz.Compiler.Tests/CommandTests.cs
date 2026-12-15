@@ -418,7 +418,13 @@ public sealed class CommandTests : IDisposable
             : "define i32 @main(i32 %argc, ptr %argv) uwtable \"probe-stack\"=\"inline-asm\" {", lines);
         Assert.Contains("  call void @kz.main()", lines);
         Assert.DoesNotContain(lines, l => l.StartsWith("define internal void @kz.main(", StringComparison.Ordinal));
-        foreach (var name in new[] { "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "release.string", "rt.common.AllocateString.", "rt.common.DigitCount.", "rt.common.WriteDigits.", "std.StringTakeOver." })
+        foreach (var name in new[]
+        {
+            "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "rt.common.AllocateString.", "rt.common.DigitCount.",
+            "rt.common.WriteDigits.", "std.StringTakeOver.", "retain.string\"", "release.string\"", "rt.common.FormatHex.", "rt.common.FormatLong.",
+            "rt.common.Order.", "std.Find.", "std.BytesAt.", "std.SubstringCut.", "rt.common.NotCharBoundary.", "piece.string\"", "std.TrimStart.",
+            "std.TrimEnd.",
+        })
         {
             Assert.Single(lines, l => l.StartsWith("define internal ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal));
         }
@@ -510,7 +516,12 @@ public sealed class CommandTests : IDisposable
         var joined = File.ReadAllLines(first);
         var runtime = Builder.CheckRuntime(Builder.HostTarget ?? throw new InvalidOperationException("the runtime has no directory for this system"));
         var emitted = Toolchain.Lines(Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: !release).Program!.Ir);
-        foreach (var name in new[] { "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "rt.common.AllocateString.", "rt.common.DigitCount.", "rt.common.WriteDigits.", "std.StringTakeOver.", "release.string\"" })
+        foreach (var name in new[]
+        {
+            "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "rt.common.AllocateString.", "rt.common.DigitCount.", "rt.common.WriteDigits.",
+            "std.StringTakeOver.", "release.string\"", "retain.string\"", "rt.common.FormatHex.", "rt.common.FormatLong.", "rt.common.Order.", "std.Find.",
+            "std.BytesAt.", "std.SubstringCut.", "rt.common.NotCharBoundary.", "piece.string\"", "std.TrimStart.", "std.TrimEnd.",
+        })
         {
             bool Defines(string l) => l.StartsWith("define ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal);
             Assert.DoesNotContain("define internal ", Assert.Single(lines, Defines), StringComparison.Ordinal);
