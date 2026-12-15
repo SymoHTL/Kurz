@@ -7693,7 +7693,7 @@ s = spawn Store()
 print(s.Get() within 2)
 ```
 
-### U40 (assumed, §6) The word `within` and the bound's value
+### U40 (assumed, §6, §13) The word `within` and the bound's value
 
 `within` is a word only where it stands, as `on crash`, `attempt` and `vouch` are, so that a variable may be named `within`
 (§6, the owner, 2026-11-13, #519, comment 6847932993, Q10, "Any order + contextual (Recommended)") *(assumed in §6: `within`
@@ -7701,7 +7701,10 @@ among those words)*. At the start of a statement `within` is the word where an e
 and a `{` follows that expression, on the line where the expression ends or, with nothing but line breaks between, on a following
 line, the latter `braces-required`, a comment after the bound, a line of a comment and an empty line counting as line breaks;
 otherwise it is a name, so that `within(3)` is a call, `within + 1` a sum and
-`within = 3` an assignment *(assumed in §6: the build's reading, proposed there and not put to the owner)*. The bound is a
+`within = 3` an assignment *(assumed in §6: the build's reading, proposed there and not put to the owner)*. Between a
+test's name and its block, after its tags and its skip (Y27), `within` is the word too, before the test's own bound of time, `test "x" within 10min { ... }` (Y16;
+§13, the owner, 2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own bound"); this build refuses it there,
+`braces-required` at the line of the `test`: a limit of this build. The bound is a
 `duration`, read as a condition is (C3): a value of another type there is
 `type-mismatch`, a `duration?` is `nullable-unchecked` (N2), and a call with a `void` success is `syntax` (O10); and a `{`
 of the block on a line after the bound's is `braces-required` at the line where the bound ends, as C1 has it of an `if`
@@ -9237,7 +9240,7 @@ within 100ms {
 }
 ```
 
-### U50 (assumed, §6) The crash an `attempt` holds
+### U50 (assumed, §6, §13) The crash an `attempt` holds
 
 A crash of the block writes the one `Error` log line of a crash a supervisor handles (U24) as the case reaches the parent
 *(assumed: T23 of comment 6980152255, built at the default while it waits for the owner)*, `attempt#<n> crashed: ...`,
@@ -9246,7 +9249,9 @@ to the owner)*. The child has a heap of its own and a pooled stack, both freed a
 value copied into the parent's heap before its own is freed, as a block of `on crash` gets it (U30); an `attempt` inside
 the block of an `attempt` belongs to the inner child, whose crash the inner one holds, and a crash the inner one does not
 hold, a throw of its arms among it, is the outer child's, as under `escalate` (U25) *(assumed: the small defaults of
-comment 6980152255, not asked)*.
+comment 6980152255, not asked)*. Under `kurz test` a crash that an `attempt` of a test holds writes no such
+line (Y25; §13, assumed there: TF10 of issue 833, comment 7735492945, taken at its default); this build writes it
+there too: a limit of this build.
 
 Case: [actors/attempt-nested.kz](../corpus/actors/attempt-nested.kz)
 ```kurz
