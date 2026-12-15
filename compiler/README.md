@@ -497,19 +497,35 @@ compared with `==` and `!=`, and, where numbered, ordered by their numbers and r
 `data` value as `Name { Field = text, ... }`, written in one block as the C# emitter writes it, and a value of an enum by its
 name (A3, A4); a string a field or a variable holds is a literal's, a constant of the module that no count frees, since the
 subset makes no other string a value holds; the text it makes of a number or of a `data` value to print it is a block of its
-own, counted (R1) and let go of once printed. In that subset it finds
+own, counted (R1) and let go of once printed. It reads unions, written
+`A | B` and named, `union Pet(Cat, Dog)`, of those types and of other unions, a `void` case in a function's result alone (D9,
+D22, D23, O10): a value of a case where its union stands, `==` and `!=` on two values of one union (D3) and, as the C# checker
+reads them, on two unions one of which holds every case of the other (D3; design record, section 4: the owner, 2026-12-14, issue 817), and
+the print of a union, the text of its case; `match` as a statement and as a value (C4,
+C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with arms of a type, with a name or none, of a literal,
+of an enum's value, `else` and `else` with a name, each arm a statement or a block, and an expression where the `match` gives a
+value; and a call whose result lists cases beside its success, whose success it takes where no type that holds those cases
+stands, and whose other cases leave the function where its result lists them (O1 to O3), or that a postfix `else` takes, each
+arm a case's type, with a name or none, or `else`, with a name or none, recovering with a value of the success's type,
+returning, or a `break` or a `continue` of the loop around the call, or, after a `void` success, a statement or a block after
+which the code goes on (O5, O10). In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
-`break-outside-loop`, `enum-number`, `argument-mismatch` and `constant-overflow`, as the rules it reads raise them, `redeclared`
+`break-outside-loop`, `enum-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
+`narrowing-conversion`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
+`unreachable-arm`, `match-not-exhaustive` and `unlisted-case`, as the rules it reads raise them, `redeclared`
 for a function or a type named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9,
 W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default, a list in a field and
 a `data` type that holds itself among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member,
 a member of a value that is no `data` value and no value of an enum, read or assigned, which the C# compiler reads or refuses
 with `unknown-name` (V10),
-and `unused-variable`, `constant-overflow` but for an enum's number,
-`constant-divide-by-zero`, `missing-return` and `narrowing-conversion`, it says `not supported`, at the line where it stops, and never an error id the C# compiler
+a union with generic parameters or one that holds itself, a union as the type of an arm, an arm over a value's fields, an arm of a
+value after a postfix `else`, two variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
+second one, a variable the file declares and names nowhere else or a function of a value whose end can be reached, since the C#
+compiler gives every error of a file and stage 1 the first it meets *(assumed)*, it says `not supported`, at the line where it stops, and never an error id the C# compiler
 does not give there (Q10); it folds an expression of literals within limits narrower than a `long`'s and says `not supported`
-past them.
+past them, to a literal past an `int`'s range that no type reaches, and to a condition of literals other than `true` and
+`false` on which the reach of a function's end depends.
 
 Its programs run on the runtime the C# compiler emits. The functions of the runtime it calls it finds in that IR by the start of
 their names, `rt.common.Print.` and the like, whose end is the line of their declaration, and never writes them in; it declares
@@ -519,7 +535,10 @@ and the form of the line tables, so that the line tables of both modules reach t
 `f.`, the name and the line of the declaration, and a test build gives each instruction the line of its statement in the line
 tables, so that a stack overflow names the line the C# compiler's program names. A `data` type is a named structure of its fields'
 types, `%"stage1.d.Name"`, in its variable's own place, and a value of an enum the `i32` of its number, or of its place among the
-values of an enum that numbers none.
+values of an enum that numbers none. A union is a named structure, `%"stage1.u.int|string"`, of a tag of one byte, the number
+of its case's type, and room for its largest case in words of its cases' largest alignment, as the C# emitter lays out a union
+whose cases' numbers stay under 256 (`Layout.cs`); stage 1 numbers the types in the order it meets them *(assumed: the width of
+the tag, the name of the structure and the order of the numbers)*.
 
 It finds its variables and its functions through `Map` (M9), as Rust's compiler finds its names through hash maps (design
 record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Map"), and its types and the names every file sees
