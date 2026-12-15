@@ -506,8 +506,11 @@ compared with `==` and `!=`, and, where numbered, ordered by their numbers and r
 name (A3, A4); the text it makes of a number or of a `data` value to print it is a block of its own, counted (R1) and let
 go of once printed. It reads unions, written
 `A | B` and named, `union Pet(Cat, Dog)`, of those types and of other unions, a `void` case in a function's result alone (D9,
-D22, D23, O10): a value of a case where its union stands, `==` and `!=` on two values of one union (D3) and, as the C# checker
-reads them, on two unions one of which holds every case of the other (D3; design record, section 4: the owner, 2026-12-14, issue 817), and
+D22, D23, O10): a value of a case where its union stands, `==` and `!=` on two values of one union (D3) and on two unions
+whose first cases are the same and one of which holds every case of the other, in either order, a pair whose first cases differ
+being `type-mismatch` (D3; design record, section 4: the owner, 2026-12-14, issue 817, comment 7690978582, "Keep the widening"),
+a case read as the other's case where it widens into it, `int | string` beside `long | string` compared as `long | string`, as
+the C# checker reads it *(assumed: the record's reading of a case that widens, which the answer's words do not name)*, and
 the print of a union, the text of its case; `match` as a statement and as a value (C4,
 C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with arms of a type, with a name or none, of a literal,
 of an enum's value, `else` and `else` with a name, each arm a statement or a block, and an expression where the `match` gives a
@@ -527,22 +530,22 @@ part past the string raises
 `break-outside-loop`, `enum-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
 `narrowing-conversion`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format` and `format-mismatch`, as the
-rules it reads raise them, `syntax` for a hole that holds no expression or more than one, or a bracket that closes none,
-`argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a change
-of case given an argument that none of their forms takes, among them, `redeclared`
-for a function or a type named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9,
-W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default, a list in a field and
+rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
+none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
+change of case given an argument that none of their forms takes, which it reads before it says `not supported` to the list
+`Split` gives and to a change of case; and `redeclared` for a function or a type named as a name every file sees, which the
+`; names:` line of the runtime's IR lists (V9, W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default, a list in a field and
 a `data` type that holds itself among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member,
 a member of a value that is no `data` value and no value of an enum, read or assigned, which the C# compiler reads or refuses
 with `unknown-name` (V10),
 a union with generic parameters or one that holds itself, a union as the type of an arm, an arm over a value's fields, an arm of a
-value after a postfix `else`, a `char`, a `byte` and the conversions, the list of strings `Split` gives and the lists `string.Join`
-joins, which stage 1 reads with no list, the `int?` of `IndexOf`, which it reads with no `null`, a change of case, a member of a
-value that is no string and every other member, a raw literal, `?` in a hole, a member's call as a statement and a member's
+value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error among its cases, a `char`, a `byte` and the conversions, the list of strings `Split` gives and the lists `string.Join`
+joins, which stage 1 reads with no list, the `int?` of `IndexOf`, which it reads with no `null`, a change of case, `Substring` given a value that is no number, a call of a member of a
+value that is no string and of every other member of a string, a raw literal, `?` in a hole, a member's call as a statement and a member's
 call on a type's name, two variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
-second one, a variable the file declares and names nowhere else or a function of a value whose end can be reached, since the C#
-compiler gives every error of a file and stage 1 the first it meets *(assumed)*, it says `not supported`, at the line where it stops, and never an error id the C# compiler
+second one, a variable a function or the top-level code declares and names nowhere else in it or a function of a value whose end can
+be reached, since the C# compiler gives every error of a file and stage 1 the first it meets *(assumed)*, it says `not supported`, at the line where it stops, and never an error id the C# compiler
 does not give there (Q10); it folds an expression of literals within limits narrower than a `long`'s and says `not supported`
 past them, to a literal past an `int`'s range that no type reaches, and to a condition of literals other than `true` and
 `false` on which the reach of a function's end depends.
@@ -566,18 +569,23 @@ call makes holds a block with a count, which a variable, a field of a `data` val
 over, or count once more where they take a value something else holds; each statement and each condition of an `if` and a `while`
 lets go of the values made in it that nothing took, the last made first, the end of a block, a `break`, a `continue` and a `return`
 of those its variables hold, and an assignment of the value its place held, after it stores the new one. A parameter, a field read and
-a loop's variable borrow their value, and a literal holds no block. The runtime's `retain.string` and `release.string` count a
+a loop's variable borrow their value, as nothing changes their place while it is in use: a function reaches no variable of the code
+that calls it (F16) and takes no `mut` parameter, and an arm of a postfix `else` inside an expression assigns no place of a counted
+type declared before the arm, both of which stage 1 says `not supported` to; and a literal holds no block. The runtime's `retain.string` and `release.string` count a
 string's block, and functions of the module, `stage1.retain.` and `stage1.release.` with the name of the type, the strings a `data`
 value's fields and a union's case hold, field by field and by the case's tag. `SelfHostTests` builds a program with stage 1 that
 makes strings and drops them in loops, assigns over them, holds them in a field and in a case, returns them, binds them in an arm
 and leaves a loop that holds one by `break`, and runs it under the fenced allocator, which ends a run at a block read or freed
 after its free, and behind the count that refuses the blocks a run did not give back past 64 mebibytes, which ends a run that
-leaks one string of a round within its rounds.
+leaks a string of 64 KiB or more of each round within its rounds.
 
-A hole is kept as the source of its expression, which the emitter reads where it makes the hole, and a call of a member is the
+A hole is kept as the source of its expression, which the parser reads once where it reads the literal, so that a hole that does
+not parse is `syntax` before any check, as the C# parser finds it, and the emitter reads again where it makes the hole, and a call
+of a member is the
 call of `.` and the member's name with the value as its first argument, as Rust reads a method's call, so that the tree's types
 reach `Expr` in no more ways than the constructs stage 1 read without them: the C# compiler's check of `compiler.kz` grows with the ways its types reach `Expr`, from 7 to 86 seconds for a list
-of them in `Member` and parts that hold one in `Str`.
+of them in `Member` and parts that hold one in `Str` (issue 821,
+`knowledge/a-tree-whose-types-reach-a-union-by-many-paths-slows-the-checker.md`).
 
 It finds its variables and its functions through `Map` (M9), as Rust's compiler finds its names through hash maps (design
 record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Map"), and its types and the names every file sees
@@ -2188,7 +2196,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   takes `KURZ_LOG` away from every case it runs. `LogTests` pins what no case can: the layout of a line
   and its time against the test's, a string's quotes and the escapes, the category of a method, of a
   function, of a lambda, of a field's default, of a property and of the top level, a method named
-  `Log`, a member named `Log` beside a log call in a method, in a property and in a field's default, the levels and
+  `Log`, a field named `Log` that `Log.Information` calls in a method, in a property and in a field's default (issue 827), the levels and
   the default, a site that is off and one that is on, reached twice, a generic function emitted for two
   types, the entries of `KURZ_LOG`, its refusals and a program with no log call, which reads none, and
   the lines dropped while standard error refused its writes, a line it took in part, the crash line

@@ -147,6 +147,60 @@ function at that point and becomes its result.
 
 Case: [outcomes/unwrap.kz](../corpus/outcomes/unwrap.kz)
 
+Case: [outcomes/void-case-passed-on.kz](../corpus/outcomes/void-case-passed-on.kz)
+```kurz
+data Bad
+
+int | void F(int i) {
+    if i == 1 {
+        return
+    }
+
+    return i
+}
+
+// the `void` case of F leaves G as G's `void` case, with no `else`, and carries no value
+int | void G(int i) {
+    x = F(i)
+    return x + 1
+}
+
+int | Bad | void H(int i) {
+    if i == 1 {
+        return
+    }
+
+    if i == 2 {
+        return Bad
+    }
+
+    return i
+}
+
+// the `void` case no arm takes leaves K as K's `void` case
+int | void K(int i) {
+    x = H(i) else {
+        Bad => 0
+    }
+
+    return x + 1
+}
+
+for i in 1..2 {
+    match G(i) {
+        int n => print(n)
+        void => print("none")
+    }
+}
+
+for i in 1..3 {
+    match K(i) {
+        int n => print(n)
+        void => print("none")
+    }
+}
+```
+
 ### O3 (decided, §5) Honest signatures
 
 A case that can leave a function this way has to be listed in that function's own return type.

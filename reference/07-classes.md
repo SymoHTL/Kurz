@@ -842,6 +842,35 @@ its success are open (§14): C# takes a `static`, `virtual`, `override` or `prot
 an interface and one in a struct or a record, refuses one of `void` (CS0547) and has no type that lists
 cases; Kurz can take each form as C# does, or refuse it, as it refuses a setter. The build says
 `not supported` to each.
+Inside a method of its class, a field whose name is also a name every file sees (W1), `Log`, `Environment`
+or `X86` among them, is the field wherever its name stands alone, before a member as alone, so that
+`Log.Add(note)` adds to a field `Log`, as C#'s lookup of a simple name finds a member of the enclosing
+type before a type of a namespace, and `this.Log` names the field as C#'s `this.` does; a method of
+such a class reaches the name every file sees through no other name (§4, the owner, 2026-12-15, issue
+827, comment 7731847147, "The field, always (Recommended)", against the name every file sees where a
+member follows it and against such a field refused at its declaration; assumed, §4: the reading of
+"c# style this", `this.Log` the field).
+
+Case: [classes/field-named-as-a-prelude-name.kz](../corpus/classes/field-named-as-a-prelude-name.kz)
+```kurz
+// Inside its class's method a field named as a name every file sees, `Log`, is the field before a member as alone, as C#'s
+// lookup of a simple name finds a member of the enclosing type first, and `this.Log` names it as C#'s `this.` does.
+class Account(mut List<string> Log) {
+    pub void Note(string note) {
+        Log.Add(note)
+    }
+
+    pub int Count() => Log.Count
+
+    pub int Named() => this.Log.Count
+}
+
+a = Account(List<string>())
+a.Note("x")
+print(a.Count())
+print(a.Named())
+print(a.Log.Count)
+```
 
 Case: [classes/override-private.kz](../corpus/classes/override-private.kz)
 ```kurz

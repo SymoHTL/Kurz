@@ -447,12 +447,15 @@ Gate: review rule "rules for sessions".
   `text-hole-append-fenced`, `text-hole-fenced` and `text-hole-kinds-fenced` hold it), and the same hole
   through the second use of a data type with other type arguments and through a weak reference, which
   issue 811's walk did not read, found on 2026-12-14 in the reading of the round of pull request 812 (the
-  line `text-hole-kinds-fenced` holds them)
+  line `text-hole-kinds-fenced` holds them), and, in the compiler written in Kurz, a string borrowed as a
+  member's target, a call's argument or an operand across an assignment in an arm of a postfix `else`
+  inside the expression, which the C# checker refuses (M7) and stage 1 built, found on 2026-12-15 in the
+  reading of the round of pull request 831 (stage 1's test block of its refusal, `ArmAssigns`, holds it)
   ([knowledge/a-borrow-outlives-its-source.md](knowledge/a-borrow-outlives-its-source.md)). Each
   such construct has a line in a fenced program of `ListTests`, and a refusal counts every form that
   changes a place. Gate: `compiler-tests`
   (`ListTests.No_block_is_read_or_written_after_it_is_freed`, and `CheckerTests` for the changes
-  the walk counts) for the shapes those tests hold; a borrowing construct no program reaches, and a
+  the walk counts, `SelfHostTests.Stage_1_s_own_tests_pass_under_kurz_test` for stage 1's refusal) for the shapes those tests hold; a borrowing construct no program reaches, and a
   change the walk does not count: review rule "compiler".
 
 - **A module global the emitter declares is declared where its existence is decided once.** A

@@ -1426,7 +1426,7 @@ declaration of its name in a function is `redeclared`, as a top-level variable r
 2026-12-04, issue 713, comment 7406714338, Q40 and Q42); a use whose code calls a function that reads, itself or
 through the functions it calls, a name the use's code has not made when the call runs, the use's own before its code
 ended or one of a use after it, is `unknown-name` at the use (J17; §9, the owner, 2026-12-09, pull request 747, comment
-7543424866, Q-b, "Build-time refusal"), but for a call through a lambda's value or an interface's method, which the build
+7543424866, Q-b, "Build-time refusal"; the id and the line *(assumed, §9: the build's reading of Q-b)*), but for a call through a lambda's value or an interface's method, which the build
 does not follow, the cost the option named, "no answer for a call through a lambda or an interface", where a read of
 a name not made so far raises `unknown-name` at the read's line, at run time, the id the owner's answer gives this stop
 in its words, "ends the code with `unknown-name` at the read's line" (comment 7671176767, Q1), the refusal
