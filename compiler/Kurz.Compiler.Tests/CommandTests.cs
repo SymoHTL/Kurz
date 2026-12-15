@@ -1147,6 +1147,19 @@ public sealed class CommandTests : IDisposable
     }
 
     [Fact]
+    public void Test_writes_what_a_tests_process_wrote_as_it_wrote_it_whatever_the_locale()
+    {
+        // Y3: the lines of a test's process stand under its line as the UTF-8 it wrote, which the command writes on its standard output
+        // as UTF-8 whatever the locale on Linux or the console's code page on Windows names, as the program's own write was before the
+        // runner captured it; a locale of Latin-1 would turn the check mark into a question mark
+        var source = Path.Combine(root, "utf8.kz");
+        File.WriteAllText(source, "test \"grüßt\" {\n    print(\"größer ✓\")\n}\n");
+        var run = Processes.Capture(Host, [Dll, "test", source], null, TimeSpan.FromMinutes(2),
+            new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["LANG"] = "en_US.ISO-8859-1", ["LC_ALL"] = "en_US.ISO-8859-1" });
+        Assert.Equal((0, "test \"grüßt\" ... ok\n    größer ✓\n1 test: 1 passed, 0 failed, 0 not run\n", ""), run);
+    }
+
+    [Fact]
     public void A_test_that_crashes_fails_alone_and_the_run_goes_on_with_the_test_after_it()
     {
         // Y5, Q2, F3: the crash of a test's own actor fails that test, its words under its line and no line on standard error, and the

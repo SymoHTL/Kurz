@@ -300,7 +300,8 @@ its result line last and ended with 0 passed, one that wrote its `FAILED` line a
 words, and any other end, an error that ends the process among them, fails with `callee-crashed "the test's process ended with
 exit code <code>"` at the test's line (Y12). For each test, in the order of the file whatever order the processes end in, it
 writes `test "name" ... ok` or `test "name" ... FAILED (seed 1234)`, the seed of the run, then the words of a failed test, then
-what its process wrote on standard output and then on standard error, each line indented by four spaces, and then the counts,
+what its process wrote on standard output and then on standard error, each line indented by four spaces, on the command's
+standard output as UTF-8 whatever the locale or the console's code page names (`Program.cs`), and then the counts,
 `2 tests: 1 passed, 1 failed, 0 not run`, `1 test:` for one (Y3), and ends with 0 where every test passed and 1 where one failed
 (Q4). The corpus runner runs a case of `// command: test` through the same runner, with the seed 0. A program the checker accepts with no test gets
 `error: no test in <file>` and a `help:` line naming the form, and the exit code 1 (Y4, Q6).
