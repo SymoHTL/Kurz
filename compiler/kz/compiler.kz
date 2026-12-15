@@ -6883,6 +6883,22 @@ test "an escape is read as the C# lexer reads it, a brace after a backslash and 
     check(Verdict("print(r#\"\\d\"#)\n") == "1 not supported")
 }
 
+test "an escape of one character, four digits after u and eight after U writes the code point C# 12 gives it, and a surrogate is unknown-escape" {
+    check(Writes("print(\"\\0\\a\\b\\f\\r\\v\\'\")\n", "c\"\\00\\07\\08\\0C\\0D\\0B'\""))
+    check(Writes("print(\"\\u00E9\\U0001F600\")\n", "c\"\\C3\\A9\\F0\\9F\\98\\80\""))
+    check(Verdict("print(\"\\u00E9\\U0001F600\")\n") == "ok true")
+    check(Verdict("print(\"\\uD800\")\n") == "1 unknown-escape")
+    check(Verdict("print(\"\\U00110000\")\n") == "1 unknown-escape")
+    check(Verdict("print(\"\\u00E\")\n") == "1 unknown-escape")
+}
+
+test "a char, a byte, a conversion and string.Join are not supported" {
+    check(Verdict("c = 'a'\nprint(c)\n") == "1 not supported")
+    check(Verdict("byte b = 1\nprint(b)\n") == "1 not supported")
+    check(Verdict("n = 1\nprint(long(n))\n") == "2 not supported")
+    check(Verdict("print(string.Join(\",\", \"a\"))\n") == "1 not supported")
+}
+
 test "a hole that holds no expression, more than one or a bracket that closes none is syntax" {
     check(Verdict("print(\"a\{}b\")\n") == "1 syntax")
     check(Verdict("print(\"a\{ }b\")\n") == "1 syntax")
