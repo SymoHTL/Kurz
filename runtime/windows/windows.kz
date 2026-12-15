@@ -737,6 +737,11 @@ pub void FineTimers() {
 // back where it ends (`PoolThread`); a thread of the scheduler holds it to the end of the process, as Linux's thread holds its page.
 thread static mut byte* held = null
 
+// The count of this thread's poll states whose poll stands in the driver, pending or cancelled (states 1 and 2), whose packet comes to
+// this thread's port alone: raised where a poll is made (`PollSubmit`), lowered where its packet is read (`Completed`), and read by a
+// worker that runs actors, which looks at its port while it is more than 0 (`PollsOut`).
+thread static mut long pollsOut = 0
+
 // The page of this thread's poller (`held`), made where it is not, readable, writable and zeroed: its address, or null where the
 // system refuses it.
 byte* Held() {
@@ -845,6 +850,16 @@ pub void PollRemove(int fd) {
             *Ptr<int>(state + 96) = 0
             Cancel(state, page)
         }
+    }
+}
+
+// The count of this thread's polls that stand in the driver (`pollsOut`), whose packets come to its port alone: a worker whose actor
+// moved to another thread after a wait's bound cancelled its poll holds no registration of that socket, and reads its port while this
+// is more than 0 (`runtime/common/`'s `WorkerTurn`), so that the cancelled poll's packet hands the socket on (`PollGiven`) to the
+// state that waits for it on the actor's new thread.
+pub long PollsOut() {
+    raw {
+        return pollsOut
     }
 }
 
@@ -2782,12 +2797,23 @@ long MakeDirectory(byte* path) {
 // The directory at the first `count` bytes of `path` created, with every directory above it that is missing, as Rust's
 // `fs::create_dir_all` creates them, as on Linux, `\` and `/` each a separator: where `CreateDirectoryW` finds no directory above, the
 // one above is created first and the directory made again. An empty path is created already. The byte after the `count` is written
-// NUL while the call runs and given back after it, so that a path ends where the directory above ends: at its last separator with
-// bytes in front of it, without the separators at its end. `modeAt` is Linux's (`StatModeAt`), which this call does not read. The
-// parent of a directory in the root of a drive is that root, its ASCII letter, its colon and its separator, as Rust 1.82's
-// `Path::parent` gives it, and the root has none: a `NotFound` of the root's creation, on a drive that is not there, ends the walk with
-// -4099, `Other` with the number 0, where Rust's `create_dir_all` gives `Uncategorized`, "failed to create whole tree".
+// NUL while the call runs and given back after it, so that a path ends where the directory above ends: at its last separator after
+// its root, without the separators at its end. `modeAt` is Linux's (`StatModeAt`), which this call does not read. The walk ends at
+// the root of the path (`RootBytes`), which Rust 1.82's `Path::parent` gives no parent (issue 825): a drive's letter and colon, a
+// share's `\\server\share`, a verbatim prefix such as `\\?\C:`, `\\?\UNC\server\share` or `\\?\name`, or a device's `\\.\name`, each
+// with the separator after it or without one, or a separator alone, so that a directory under a share is walked up to the share's
+// root and no further, never to `\\server` or `\`; a `NotFound` of the root's creation, on a drive or a share that is not there, ends
+// the walk with -4099, `Other` with the number 0, where Rust's `create_dir_all` gives `Uncategorized`, "failed to create whole tree".
 pub long CreateDirectories(byte* path, long count, long modeAt) {
+    return Created(path, count, -1)
+}
+
+// The walk of `CreateDirectories` over the first `count` bytes of `path`, whose root takes `root` bytes (`RootBytes`), -1 where it
+// is not read: it is read at the first `NotFound`, once for a call, since every directory the walk reaches has the same root, and
+// a failure to read it ends the walk. After a verbatim prefix, a path that starts with `\\?\`, the walk cuts at a `\` alone, a `/`
+// being a unit of a name there, as Windows reads it and as Rust 1.82's `is_verbatim_sep` does, so that the walk of a verbatim drive's
+// path, `\\?\C:` then `\a/b`, ends at the drive's root (issue 830).
+long Created(byte* path, long count, long root) {
     if count == 0 {
         return 0
     }
@@ -2797,30 +2823,33 @@ pub long CreateDirectories(byte* path, long count, long modeAt) {
         byte kept = path[count]
         path[count] = 0
         result = MakeDirectory(path)
+        mut long floor = root
+        if NotFound(result) && floor < 0 {
+            floor = RootBytes(path, count)
+            if floor < 0 {
+                result = floor
+            }
+        }
+
         if NotFound(result) {
-            int letter = int(path[0]) | 32
-            bool drive = count >= 3 && path[1] == 58 && letter >= 97 && letter <= 122 && Separator(int(path[2]))
+            bool verbatim = count >= 4 && path[0] == 92 && path[1] == 92 && path[2] == 63 && path[3] == 92
             mut long end = count
-            while end > 1 && (path[end - 1] == 47 || path[end - 1] == 92) {
+            while end > floor && (path[end - 1] == 92 || (!verbatim && path[end - 1] == 47)) {
                 end = end - 1
             }
 
-            if drive && end == 2 {
+            if end <= floor {
                 result = -4099
             } else {
-                while end > 0 && path[end - 1] != 47 && path[end - 1] != 92 {
+                while end > floor && path[end - 1] != 92 && (verbatim || path[end - 1] != 47) {
                     end = end - 1
                 }
 
-                while end > 1 && (path[end - 1] == 47 || path[end - 1] == 92) {
+                while end > floor && (path[end - 1] == 92 || (!verbatim && path[end - 1] == 47)) {
                     end = end - 1
                 }
 
-                if drive && end == 2 {
-                    end = 3
-                }
-
-                result = CreateDirectories(path, end, modeAt)
+                result = Created(path, end, floor)
                 if result == 0 {
                     result = MakeDirectory(path)
                 }
@@ -2831,6 +2860,37 @@ pub long CreateDirectories(byte* path, long count, long modeAt) {
     }
 
     return result
+}
+
+// The count of the bytes of the root of the path of `count` bytes of UTF-8 at `path`, which Rust 1.82's `Path::parent` gives no
+// parent (issue 825): the prefix `Prefix` reads, a drive's letter and colon, a share's `\\server\share`, a verbatim one such as
+// `\\?\C:`, `\\?\UNC\server\share` or `\\?\name`, or a device's `\\.\name`, then a `\` or a `/` after it, as Rust's
+// `has_physical_root` reads one after a prefix and at the start of a path that has none, as in `\x`; 0 where the path has neither,
+// as in `x\y`, or -8 (`ERROR_NOT_ENOUGH_MEMORY`) where the system refuses the memory. The path is widened into memory of its own
+// (`Memory`) for `Prefix`, the one reader of a prefix (issue 820), and the units of the prefix are counted back in the bytes of
+// their UTF-8 (`WideCharToMultiByte`), so that a server's or a share's name that is no ASCII ends where its bytes end.
+long RootBytes(byte* path, long count) {
+    long size = count * 2
+    byte* wide = Memory(size)
+    if wide == null {
+        return -8
+    }
+
+    long units = WideAt(path, count, wide)
+    long prefix = Prefix(wide, units)
+    mut long bytes = 0
+    raw {
+        if prefix > 0 {
+            bytes = long(WideCharToMultiByte(65001, 0, wide, int(prefix), null, 0, null, null))
+        }
+
+        if bytes < count && (path[bytes] == 47 || path[bytes] == 92) {
+            bytes = bytes + 1
+        }
+    }
+
+    Release(wide, size)
+    return bytes
 }
 
 // The names of the entries of the directory at `path` added to `names` in the order `FindFirstFileW` and `FindNextFileW` give them,
@@ -3836,15 +3896,20 @@ void EnvironmentBlock(byte* at, byte* scratch, byte* index, ushort* block, List<
 
 // The program whose name stands at `name`, `units` units of UTF-16 and a NUL unit, looked up as Rust 1.82's `resolve_exe` looks it
 // up on Windows, its path written at `path`, ended by a NUL unit (section 12, the owner, 2026-12-12, issue 775, comment 7649853468,
-// Q4, "As Rust, hardened"): a name that ends in `/` or `\` is refused; a name that holds a separator is the path, joined after the
+// Q4, "As Rust, hardened"): a name that ends in `/` or `\` is refused, and so is a name that holds a drive, an ASCII letter and its
+// `:`, and no separator, `C:x`, which Rust 1.82 looks for in the current directory of its drive, a directory the search of a name
+// never reaches (section 12, the owner, 2026-12-15, issue 39, comment 7731846267, "Refuse it (Recommended)"); a name that holds a
+// separator is the path, joined after the
 // directory `Dir` names, `directoryUnits` units at `directory`, where that is not empty, as on Linux (S21; section 12, the owner,
 // 2026-12-13, issue 775, comment 7671177079, C1, "From Dir on both"), as Rust 1.82's `PathBuf::push` joins them *(assumed in
-// section 12)*: a path with a prefix as `Prefix` reads it, a drive, an ASCII letter and its `:`, or two separators and two names,
-// neither empty (issue 820), stands as it is; a path from the root with no prefix, `\x`, `/x` or `\\x`, takes the prefix of `Dir`
+// section 12)*: a path with a prefix as `Prefix` reads it, a drive, an ASCII letter and its `:`, two separators and two names,
+// neither empty, or `\\.\` or `\\?\` and the name after it, empty or not (issue 820), stands as it is; a path from the root with no prefix, `\x`, `/x` or `\\x`, takes the prefix of `Dir`
 // (`Prefix`), or stands as it is where `Dir` has none; any other path follows `Dir` and
 // the separator of `Joined`; and 1 where the two do not fit in `path`, as in `Candidate`. Under a `Dir` that starts with `\\?\`, a
 // path with no prefix is joined by the branch of `PathBuf::push` for a verbatim prefix, its `/`, `.` and `..` read there, and 1 where
-// the joined path does not fit (`JoinedVerbatim`, issue 815). The path is given `.exe` where
+// the joined path does not fit (`JoinedVerbatim`, issue 815), the name given `.exe` after its own text before that join, as Rust
+// 1.82's `append_suffix` writes it on the program's path *(assumed: `.exe` written after the program's text before the verbatim
+// join, the reading of pull request 826's round, entry 92)*. The path is given `.exe` where
 // it does not end in it and the file with it is there (`GetFileAttributesW`), else as it is, for `CreateProcessW` to find or refuse;
 // a name that holds none is looked for, given `.exe` where it holds no `.`, in the directories of the `PATH` of the environment's
 // block `environment` where a member changed it, then in the directory of the program's own file, the system's directory, the
@@ -3866,6 +3931,10 @@ long Resolved(byte* name, long units, byte* path, byte* list, byte* environment,
         separated = separated || unit == 47 || unit == 92
         dotted = dotted || unit == 46
         i = i + 1
+    }
+
+    if !separated && Prefix(name, units) == 2 {
+        return 2
     }
 
     raw {
@@ -3897,23 +3966,45 @@ long Resolved(byte* name, long units, byte* path, byte* list, byte* environment,
                 }
             }
 
-            mut long end = at + units
+            bool exe = units >= 4 && LowerUnit(name, units - 4) == 46 && LowerUnit(name, units - 3) == 101 && LowerUnit(name, units - 2) == 120 && LowerUnit(name, units - 1) == 101
             if verbatim {
-                end = JoinedVerbatim(path, directory, directoryUnits, name, units)
-                if end < 0 {
+                // `.exe` written after the name's text before the join, at `list`, which this branch does not read otherwise, as Rust
+                // 1.82's `append_suffix` writes it on the program's path, so that a last `.` or `..` is read with it as the name `..exe`
+                // or `...exe`, as the plain join gives it
+                if !exe && units + 5 <= 32768 {
+                    mut long c = 0
+                    while c < units {
+                        *Ptr<ushort>(list + c * 2) = *Ptr<ushort>(name + c * 2)
+                        c = c + 1
+                    }
+
+                    Ascii(list, units, ".exe")
+                    *Ptr<ushort>(list + (units + 4) * 2) = ushort(0)
+                    long suffixed = JoinedVerbatim(path, directory, directoryUnits, list, units + 4)
+                    if suffixed >= 0 {
+                        *Ptr<ushort>(path + suffixed * 2) = ushort(0)
+                        if GetFileAttributesW(path) != 4294967295 {
+                            return 0
+                        }
+                    }
+                }
+
+                long joined = JoinedVerbatim(path, directory, directoryUnits, name, units)
+                if joined < 0 {
                     return 1
                 }
 
-                *Ptr<ushort>(path + end * 2) = ushort(0)
-            } else {
-                mut long k = 0
-                while k <= units {
-                    *Ptr<ushort>(path + (at + k) * 2) = *Ptr<ushort>(name + k * 2)
-                    k = k + 1
-                }
+                *Ptr<ushort>(path + joined * 2) = ushort(0)
+                return 0
             }
 
-            bool exe = units >= 4 && LowerUnit(name, units - 4) == 46 && LowerUnit(name, units - 3) == 101 && LowerUnit(name, units - 2) == 120 && LowerUnit(name, units - 1) == 101
+            long end = at + units
+            mut long k = 0
+            while k <= units {
+                *Ptr<ushort>(path + (at + k) * 2) = *Ptr<ushort>(name + k * 2)
+                k = k + 1
+            }
+
             if !exe {
                 Ascii(path, end, ".exe")
                 *Ptr<ushort>(path + (end + 4) * 2) = ushort(0)
@@ -4015,7 +4106,8 @@ bool SearchedIn(byte* list, long count, byte* name, long units, bool dotted, byt
 // The path of the program at `name`, `units` units, in the directory of `size` units at `path`, written there after it (`Joined`),
 // or, where the directory starts with `\\?\`, joined to it as Rust 1.82's `search_paths` joins it, by `PathBuf::push`'s branch for a
 // verbatim prefix (`JoinedVerbatim`, issue 815), and `.exe` after the name where `dotted` is false: whether a file is there
-// (`GetFileAttributesW`, as Rust's `program_exists` reads it).
+// (`GetFileAttributesW`, as Rust's `program_exists` reads it). A name with a drive and no separator, `C:x`, never comes here:
+// `Resolved` refuses it before the search.
 bool Candidate(byte* path, long size, byte* name, long units, bool dotted) {
     bool verbatim = Verbatim(path, size)
     if !verbatim && size + units + 6 > 32768 {
@@ -5572,15 +5664,18 @@ long MarkSocket(int fd) {
     return result
 }
 
-// The mark of the socket `fd` taken off (`MarkSocket`), under the lock of the table, since its handle is the next socket's or file's.
+// The mark of the socket `fd` taken off (`MarkSocket`), under the lock of the table, since its handle is the next socket's or file's;
+// the slot looked up once the lock is held, as `MarkSocket` reads the table under it, so that a growth of the table on another thread
+// does not leave the number in the new table while the 0 goes into the old one (issue 828).
 void UnmarkSocket(int fd) {
     raw {
+        AcquireSRWLockExclusive(Ptr<void>(sysWords + 64))
         byte* slot = SocketSlot(fd)
         if slot != null {
-            AcquireSRWLockExclusive(Ptr<void>(sysWords + 64))
             AtomicLong.FromPtr(Ptr<long>(slot)).Store(0, MemoryOrder.Release)
-            ReleaseSRWLockExclusive(Ptr<void>(sysWords + 64))
         }
+
+        ReleaseSRWLockExclusive(Ptr<void>(sysWords + 64))
     }
 }
 
@@ -5907,6 +6002,7 @@ long PollSubmit(byte* state, byte* page) {
 
         *Ptr<int>(state + 88) = 1
         *Ptr<int>(state + 92) = *Ptr<int>(state + 96)
+        pollsOut = pollsOut + 1
     }
 
     return 0
@@ -5915,7 +6011,10 @@ long PollSubmit(byte* state, byte* page) {
 // Whether the poll of `state` may be made now (`PollSubmit`), under the lock of the table of the sockets: the socket's slot
 // (`SocketSlot`) held by `state` at 16 where no other poll state holds it, and else `state` set to wait at 24, its thread's port at
 // 120 and its state at 3, so that the packet of the poll that holds the socket wakes it (`PollGiven`), and a state that waited there
-// before it woken at once, so that no wait is left with no packet to come. True where the poll may be made.
+// before it woken at once, so that no wait is left with no packet to come. True where the poll may be made. One thread at a time
+// waits on a socket, a socket crossing into no actor and no statement of a `parallel` block (U12, Z5) and an actor whose activation
+// parked on a thread running its calls there (`ShutdownSocket`): a state of another thread that waited before wants no event
+// (`PollRemove`), so that its wake polls nothing (`Completed`) and no two states trade wakes.
 bool PollTaken(byte* state, byte* page) {
     mut bool mayPoll = true
     raw {
@@ -5946,7 +6045,10 @@ bool PollTaken(byte* state, byte* page) {
 
 // The socket of `state` given up where its poll's packet came or its poll failed, under the lock of the table of the sockets: where
 // `state` holds the socket's slot (`PollTaken`), the slot let go of and the poll state that waits on it woken by a packet on its
-// thread's port, which names that state, so that its thread polls the socket (`Completed`).
+// thread's port, which names that state, so that its thread polls the socket (`Completed`), the slot found again by the descriptor,
+// which a close leaves in the table (`UnmarkSocket` takes its number off alone) and a socket that takes the descriptor again shares,
+// its holder and its waiter kept (`MarkSocket` writes its number and its base handle alone), so that a packet that comes after a
+// close wakes the state that waits.
 void PollGiven(byte* state) {
     raw {
         AcquireSRWLockExclusive(Ptr<void>(sysWords + 64))
@@ -6025,7 +6127,8 @@ long SocketPoll(int fd, int events) {
 // waits wanting nothing more; and a poll that reports events gives their events of `epoll` (`EpollEvents`), its waits then wanting
 // nothing until `runtime/common/` arms it again, as `EPOLLONESHOT` disarms a registration of `epoll`. A packet that gives no event while
 // the waits want events polls again for them (`PollSubmit`), and gives `EPOLLERR` where that fails, so that the waits end and their calls
-// are made again. A packet of a poll hands its socket on first (`PollGiven`); the packet that wakes a state that waited for another
+// are made again. A packet of a poll hands its socket on first (`PollGiven`), and its own poll again takes the slot only where its
+// waits want events, which a state of another thread then does not (`PollTaken`); the packet that wakes a state that waited for another
 // poll's packet (`PollTaken`) polls for what its waits want, a state no table holds freed, and gives `EPOLLHUP` where a shutdown
 // marked it (`Hangup`). The events, 0 for none.
 int Completed(byte* state, byte* page) {
@@ -6052,6 +6155,7 @@ int Completed(byte* state, byte* page) {
         }
 
         PollGiven(state)
+        pollsOut = pollsOut - 1
         int ended = *Ptr<int>(state)
         bool hangup = *Ptr<int>(state + 104) != 0
         *Ptr<int>(state + 88) = 0

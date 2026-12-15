@@ -502,9 +502,11 @@ public sealed class CommandTests : IDisposable
     [InlineData(true)]
     public void Runtime_ir_with_an_object_compiles_it_once_and_makes_linkable_there_alone_the_functions_a_program_calls(bool release)
     {
-        // section 2 (issue 763, comment 7682210617, "Compile once, link"): the text the object is compiled from, after a fifth line that names
-        // it by the SHA-256 of its bytes and its path (assumed: the digest, issue 39, comment 7690979429), with the functions the harness's top-level code calls defined without `internal` and `kz.main` declared; and the first form's
-        // text and a build's IR keep those functions internal, so that only the second form changes what a module links
+        // section 2 (issue 763, comment 7682210617, "Compile once, link"): the text the object is compiled from, after a fifth line that
+        // names it by the SHA-256 of its bytes and its path (assumed: the digest and its check, Q2 of the reading of pull request 816's
+        // round at its default, issue 39, comment 7689935930, which the owner's answer to its Q1, comment 7690979429, did not decide), with
+        // the functions the harness's top-level code calls defined without `internal` and `kz.main` declared; and the first form's text
+        // and a build's IR keep those functions internal, so that only the second form changes what a module links
         var path = Path.Combine(root, "rt.ll");
         var objectPath = Path.Combine(root, OperatingSystem.IsWindows() ? "rt.obj" : "rt.o");
         string[] build = release ? ["--release"] : [];

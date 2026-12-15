@@ -3,6 +3,9 @@
 // | false
 // | false
 // | true
+// | false
+// | true
+// | false
 // rules: D3
 
 // `==` and `!=` take two unions whose first cases are the same and one of which holds every case of
@@ -14,3 +17,11 @@ print(a == b)
 print(c == a)
 print(a != b)
 print(c != a)
+
+// the case and then the value: the same case with another value, and the same case after the first
+int | string | bool d = 2
+int | string e = "x"
+int | string | bool f = "x"
+print(a == d)
+print(e == f)
+print(f != e)

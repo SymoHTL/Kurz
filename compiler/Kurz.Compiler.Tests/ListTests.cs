@@ -4672,7 +4672,10 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     private static string TargetFile => $"runtime/{Runtime.Directory(Builder.HostTarget!.Value)}/{Runtime.Directory(Builder.HostTarget!.Value)}.kz";
 
     /// <summary>The runtime of this machine's target whose system gives 16 pieces of memory and refuses every request after them.</summary>
-    internal static CheckedRuntime Budget() => Edited((TargetFile, "pub byte* Memory(long bytes) {", """
+    internal static CheckedRuntime Budget() => Edited(BudgetIn(TargetFile));
+
+    /// <summary>The edit of <see cref="Budget"/>, of the runtime's file <paramref name="file"/>.</summary>
+    private static (string Path, string Old, string New) BudgetIn(string file) => (file, "pub byte* Memory(long bytes) {", """
         thread static mut long pieces = 0
 
         pub byte* Memory(long bytes) {
@@ -4690,7 +4693,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
         }
 
         byte* Granted(long bytes) {
-        """));
+        """);
 
     /// <summary>
     /// The runtime of this machine's target whose system gives the mappings of 2 mebibytes the allocator takes its aligned pieces of a
@@ -4717,9 +4720,12 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     internal static CheckedRuntime Bytes(params (string Path, string Old, string New)[] more) => Edited([.. Counting, .. more]);
 
     /// <summary>The edits of <see cref="Bytes"/>: the target's `Memory`, `Release` and `Resize` behind the count.</summary>
-    private static (string Path, string Old, string New)[] Counting =>
+    private static (string Path, string Old, string New)[] Counting => CountingIn(TargetFile);
+
+    /// <summary>The edits of <see cref="Counting"/>, of the runtime's file <paramref name="file"/>.</summary>
+    private static (string Path, string Old, string New)[] CountingIn(string file) =>
     [
-        (TargetFile, "pub byte* Memory(long bytes) {", """
+        (file, "pub byte* Memory(long bytes) {", """
             thread static mut long live = 0
 
             pub byte* Memory(long bytes) {
@@ -4738,7 +4744,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             byte* Granted(long bytes) {
             """),
-        (TargetFile, "pub void Release(byte* p, long bytes) {", """
+        (file, "pub void Release(byte* p, long bytes) {", """
             pub void Release(byte* p, long bytes) {
                 raw {
                     live = live - bytes
@@ -4749,7 +4755,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             void Released(byte* p, long bytes) {
             """),
-        (TargetFile, "pub byte* Resize(byte* p, long bytes, long grown) {", """
+        (file, "pub byte* Resize(byte* p, long bytes, long grown) {", """
             pub byte* Resize(byte* p, long bytes, long grown) {
                 mut long total = 0
                 raw {
@@ -4816,8 +4822,12 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// growth of a `Resize`, none of them counted back by `Release`, and whose `Memory` refuses a request that takes them past
     /// <paramref name="limit"/>; a `Resize` is counted and not refused, since `Reallocate` takes a kept block after a refused one.
     /// </summary>
-    private static CheckedRuntime Taking(long limit) => Edited(
-        (TargetFile, "pub byte* Memory(long bytes) {", $$"""
+    private static CheckedRuntime Taking(long limit) => Edited(TakingIn(TargetFile, limit));
+
+    /// <summary>The edits of <see cref="Taking"/>, of the runtime's file <paramref name="file"/>.</summary>
+    private static (string Path, string Old, string New)[] TakingIn(string file, long limit) =>
+    [
+        (file, "pub byte* Memory(long bytes) {", $$"""
             thread static mut long taken = 0
 
             pub byte* Memory(long bytes) {
@@ -4842,7 +4852,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             byte* Granted(long bytes) {
             """),
-        (TargetFile, "pub byte* Resize(byte* p, long bytes, long grown) {", """
+        (file, "pub byte* Resize(byte* p, long bytes, long grown) {", """
             pub byte* Resize(byte* p, long bytes, long grown) {
                 byte* q = Resized(p, bytes, grown)
                 if q != null {
@@ -4855,7 +4865,21 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
 
             byte* Resized(byte* p, long bytes, long grown) {
-            """));
+            """),
+    ];
+
+    [Fact]
+    public void A_test_s_edit_of_the_runtime_builds_against_the_runtime_of_windows_on_every_system()
+    {
+        // Each edit of the target's runtime that adds a name of its own, a `thread static mut` count, is checked against the runtime of
+        // Windows on every system, so that a local of `windows.kz` that takes such a name is red on Linux too and not first in the job
+        // `compiler-windows` (knowledge/a-local-of-the-runtime-takes-no-name-a-test-s-edit-adds.md); the positive control is the check
+        // of each edit against this machine's own runtime, which the tests that use them run
+        const string windows = "runtime/windows/windows.kz";
+        EditedFor(Target.Windows, [BudgetIn(windows)]);
+        EditedFor(Target.Windows, CountingIn(windows));
+        EditedFor(Target.Windows, TakingIn(windows, 1));
+    }
 
     /// <summary>
     /// The fenced allocator gives the memory of a freed block's pages back to the system (<see cref="Fence"/>, Linux): a program that

@@ -4850,6 +4850,11 @@ pub void PollRemove(int fd) {
     }
 }
 
+// The count of this thread's polls that stand in the system with no registration of the thread's own to read them: 0, the `epoll` of
+// a thread holding none, so that an event of a socket comes to the poller of the thread whose wait registered it (`runtime/common/`'s
+// `WorkerTurn`, as the runtime of Windows counts its polls of the driver).
+pub long PollsOut() => 0
+
 // The wait of the scheduler that has nothing to run (section 6): `epoll_wait` for at most `nanoseconds`, in whole milliseconds,
 // rounded up so that a deadline is not passed before it comes, as Tokio's driver rounds its timeout, and at most the largest
 // `int`, with no wait where `nanoseconds` is 0, the look of a busy scheduler (`RunTurn`); each event written to `ready` as two

@@ -1142,7 +1142,18 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
         var file = Path.Combine(Path.GetDirectoryName(executable)!, "port");
         while (true)
         {
-            var text = File.Exists(file) ? File.ReadAllText(file) : string.Empty;
+            string text;
+            try
+            {
+                text = File.Exists(file) ? File.ReadAllText(file) : string.Empty;
+            }
+            catch (IOException)
+            {
+                // on Windows a read can meet the program's write of the file, whose open refuses it: a file not written whole, as an
+                // empty one is, read again at the loop's turn after this one (issue 835, `compiler-windows` run 49544143950)
+                text = string.Empty;
+            }
+
             if (text.EndsWith('\n') && int.TryParse(text.AsSpan(0, text.Length - 1), out var port))
             {
                 var client = new TcpClient();

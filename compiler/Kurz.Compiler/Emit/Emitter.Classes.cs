@@ -1469,8 +1469,9 @@ public sealed partial class Emitter
     });
 
     /// <summary>
-    /// The function that works the lists off: each instance on a class's list, and each block on its family's, is taken off, its
-    /// count set back to 0, and ended (<see cref="DropInstance"/>, <see cref="DropBlock"/>), which may put more on the lists, until
+    /// The function that works the lists off: each instance on a class's list, each block on its family's, and each block of a list or a
+    /// map of a chain on its type's, is taken off, its count set back to 0, and ended (<see cref="DropInstance"/>, <see cref="DropBlock"/>,
+    /// <see cref="DropChained"/>), which may put more on the lists, until
     /// every list is empty. Emitted after the last function, when every class whose instances are released and every family whose
     /// blocks are is known, or a helper holds the lists (<see cref="Hold"/>); it calls only the helpers made with them.
     /// </summary>

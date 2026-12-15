@@ -1,0 +1,16 @@
+// expect: output
+// | [1, a, [2]]
+// | 2
+// rules: D22
+
+union Json(int, string, List<Json>)
+
+int Ints(Json value) => match value {
+    int => 1
+    string => 0
+    List<Json> items => items.Sum(item => Ints(item))
+}
+
+Json j = [1, "a", [2]]
+print(j)
+print(Ints(j))

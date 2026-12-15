@@ -1599,7 +1599,7 @@ with `allocation-failed`, as a list's growth does (M9) *(assumed, §12)*; no cas
 `allocation-failed` in the table of errors).
 
 The set of members is the one the owner's answer lists as C#'s that mean something for a builder of
-UTF-8, `Append(value, repeatCount)` of a `char`, `AppendJoin`, `Insert(index, value, count)`, the two
+UTF-8, `Append(value, repeatCount)` of a `char`, `AppendJoin`, `Insert(index, value, count)`, the
 forms of `Replace` with a start and a count, `TextBuilder(value)`, `Capacity` and `EnsureCapacity`, beside
 the members of the answers before it (§12, the owner, 2026-12-13, issue
 39, comment 7674963409, "Add the useful C# members", against the eight members alone and against the same
@@ -1623,12 +1623,14 @@ it. A negative `repeatCount` of `Append`, `count` of `Insert` or `capacity` of `
 copied or grows, and the line under the error line names it with C#'s name of the parameter,
 `repeatCount -1 is negative`, and `capacity` for the setter, as a negative capacity of
 `TextBuilder(capacity)` does; a negative `count` of the two forms with a start and a count is a part that
-reaches outside the text, as `Substring` reads a negative length, with no line under the error line (X2);
+reaches outside the text, `index-out-of-range` with no line under the error line, as `Substring` reads a
+negative length (X2);
 `Insert(index, value, count)` reads its count before its position, as C#'s
 does *(assumed, §12: C#'s names and parameters, of `Replace` with a start and a count C#'s two forms
-alone, the occurrence that crosses the end of the part and the order of `Insert`'s reads as C#'s, checked
-2026-12-13 on .NET 10, an empty old value as in X5 where C#'s throws, a negative count read as a negative
-capacity is, `capacity` where C#'s setter names `value`, an exact room, the line of a room under the count, none, and
+of a `string` and of a `char` alone, where .NET 10 has a third of a `ReadOnlySpan<char>`, the occurrence that crosses the end of the part and the order of `Insert`'s reads as C#'s, checked
+2026-12-13 on .NET 10, an empty old value as in X5 where C#'s throws, a negative count of `Append`, `Insert`, `Capacity`
+and `EnsureCapacity` read as a negative capacity is, and of the two forms of `Replace` with a start and
+a count as a negative length of `Substring` is, where C#'s exception names `count`, `capacity` where C#'s setter names `value`, an exact room, the line of a room under the count, none, and
 a negative room read first, the room of a text's block where
 C#'s takes at least 16, and `Capacity` set through a path from a `mut` variable or parameter, as a field
 of a data value is set (M4), and through a field of an instance `not supported`, as an assignment into a

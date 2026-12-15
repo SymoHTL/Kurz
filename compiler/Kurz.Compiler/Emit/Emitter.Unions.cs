@@ -385,7 +385,7 @@ public sealed partial class Emitter
         ByCase(Tag(value, union), union, cases, c =>
         {
             var target = Types.CasesFor(c, rest).Single();
-            ReturnRaw(MakeUnion(result, target, Convert(Payload(value, union, c), c, target, line)));
+            ReturnRaw(MakeUnion(result, target, c is VoidType ? null : Convert(Payload(value, union, c), c, target, line)));
         });
     }
 
