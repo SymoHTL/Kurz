@@ -39,7 +39,7 @@ flowchart TD
     No run at all on a head: a merge conflict, a skip literal in the head commit,
     or a push the pull request did not take up (the-pull-request-shows-the-old-head-after-a-push),
     HAZARD issue 432"]
-    E --> F["mark Ready with the description final; after a review round node I marks it Ready again.
+    E --> F["mark Ready with the description final.
     The review is the default branch's workflow, reviewer and rules, with the diff as data.
     Whether the forge starts it is the event policy: HAZARD issue 10.
     An edit of the title or the description after the review is text the review never read:

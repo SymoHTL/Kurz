@@ -738,7 +738,8 @@ Gate: review rule "rules for sessions".
   collection ticket, a reply from someone who may write here that links the open issue labelled
   `review-leftovers`, as `#N` or by its address; below the cap such a reply is a written reply like
   any other, which answers a finding on tool, workflow and hook code and nothing on the other files.
-  After the fix push, `py -3 tools/pr_gates.py resolve --pr N --head <sha> --go`, with the pushed commit,
+  After a fix push before the round (to the threads of a run that ended on `budget`),
+  `py -3 tools/pr_gates.py resolve --pr N --head <sha> --go`, with the pushed commit,
   resolves the reviewer's threads whose files all changed since the finding's commit and leaves
   the rest open with the reason (a thread in which a person wrote among them); right after the
   push the forge still names the old head for a moment, and the tool refuses until it shows the
