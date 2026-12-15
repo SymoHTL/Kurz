@@ -561,7 +561,8 @@ fields, an arm of a value after a postfix `else`, a `char`, `Map`, `Split` and `
 string and of a list, which it reads with no `null`, a change of case, a list's other members, a change of a list that no variable
 holds, a field's list among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list of items of more than one type where no
 list type stands, numbers of two types among them, a range of `byte`s and a `match` on one, a sum of literals where a `byte`
-stands or beside a `byte` that it does not fit, a conversion of a union, a member of a value that is no string and no list and every other member, two
+stands or beside a `byte` that it does not fit, a conversion of a union, a member of a value that is no string and no list and every other member, a raw literal, `?` in a hole and a member's
+call on a type's name, two
 variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
 second one, a variable the file declares and names nowhere else or a function of a value whose end can be reached, since the C#
 compiler gives every error of a file and stage 1 the first it meets *(assumed)*, it says `not supported`, at the line where it stops, and never an error id the C# compiler
