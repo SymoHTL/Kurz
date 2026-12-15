@@ -1093,8 +1093,10 @@ def review(argv):
             why = "no pass was paid" if kind == "usage-limit" else "it ran out of time"
             again = "after the reset the message names" if kind == "usage-limit" else \
                 "now: what converged is replayed, and the run continues with the rest"
+            # a run the usage limit ended that posted something keeps the tail it had before a run out of time was no round
             tail = (f"{'What it posted stands, but' if told_any else 'This pull request is not reviewed:'} {why}, so this run "
-                    f"is no review round, and its label `{uncounted}` was taken off again. Run it again {again}.") if uncounted else \
+                    f"is no review round, and its label `{uncounted}` was taken off again. Run it again {again}.") \
+                if uncounted and (kind == "budget" or not told_any) else \
                 "What it posted before stands; the rest is in the log of the run." if told_any else \
                 "Its review rounds before stand; no further round runs." if kind == "cap" else \
                 "This pull request is not reviewed; what the run found, if anything, is in its log."

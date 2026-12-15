@@ -59,7 +59,8 @@ What the rows show:
   is its one FAIL); any other red is the owner's to approve for that head.
 - The reviewer counts the rounds: a run that has files to review labels the pull request
   `review-round-<n>` before its first pass, and is a round whatever follows (since 2026-11-02 but
-  for a run that the usage limit ends before any paid pass: [[a-limit-before-any-paid-pass-is-no-round]]); the count is the
+  for a run that the usage limit ends before any paid pass, and since 2026-12-15 a run that ends on
+  `budget`: [[a-limit-before-any-paid-pass-is-no-round]]); the count is the
   highest `n`, and at three every run ends before its first pass as
   `REVIEW DID NOT COMPLETE (cap)`, in CI with the status `review` at `error`. The end is inside the
   job, since a job its `if` skips reports success ([[a-skipped-job-reports-success]]).

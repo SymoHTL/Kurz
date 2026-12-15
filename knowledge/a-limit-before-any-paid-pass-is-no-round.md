@@ -1,6 +1,6 @@
 ---
 name: a-limit-before-any-paid-pass-is-no-round
-description: Postmortem of 2026-11-02 - the reviewer's spend limit was reached while eleven review runs were in flight or queued, and five of them stopped at their first call with no pass paid, yet each put review-round-1 on before its first pass and so took its pull request's one round; the owner's answer (issue 156) - a run that the usage limit ends before any paid pass, no pass done and no call billed, takes its own label off again and is no round, while a run that paid a pass, a cancel and any other failure stay rounds
+description: Postmortem of 2026-11-02 - the reviewer's spend limit was reached while eleven review runs were in flight or queued, and five of them stopped at their first call with no pass paid, yet each put review-round-1 on before its first pass and so took its pull request's one round; the owner's answer (issue 156) - a run that the usage limit ends before any paid pass, no pass done and no call billed, takes its own label off again and is no round, while a run that paid a pass, a cancel and any other failure stay rounds; and the owner's answer of 2026-12-15 - a run that ends on budget, out of time, does the same, paid passes or not
 metadata:
   type: feedback
 ---
