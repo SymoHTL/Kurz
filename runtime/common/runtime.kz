@@ -13624,8 +13624,8 @@ thread static mut long testWordsCount = 0
 thread static mut long testWordsRoom = 0
 
 // The run of the tests of a program under `kurz test`, which the emitted top-level code calls in place of the program's statements,
-// which do not run (Y2, D1): the `count` tests of the table `table` in its order, the order of the file, each entry 32 bytes, the
-// test's function, its name as written, a `string`'s two words, and its line in the file `file`. Each test runs in an actor of its
+// which do not run (Y2, D1): the `count` tests of the table `table` in its order, the order of the file, each entry 40 bytes, the
+// test's function, its name as written, a `string`'s two words, its line in the file `file` and its seed. Each test runs in an actor of its
 // own, a child of the top-level code with the policy `stop`, named `test` (Q2, F2), as Rust's harness runs each test on a thread of
 // its own and catches its panic (`TestRan`). It passes where its actor answered, and fails where that actor crashed, the words of the
 // crash under its `FAILED` line (`TestCrashKept`), or where the wait found nothing left that could answer it, `deadlock at
@@ -13647,11 +13647,29 @@ thread static mut long testWordsRoom = 0
 // (chapter 0), and the count of threads the start read is not 1 (`shuffled`, `oneAsked`), and a failed test's line names the seed
 // after `FAILED`, `test "name" ... FAILED (seed 1234)` (Y11; section 2, the owner, 2026-11-26, issue 657, comment 7189038775, Q1 b,
 // Q2 a and Q3 a; the parentheses assumed there).
-pub void RunTests(byte* table, long count, string file, ulong seed, bool ordered) {
+// Y12: `kurz test` starts the program once for each test, and names the test by `KURZ_TEST`, the index of its entry in the table,
+// `found` and `named` as the target's `Variable` gave them (`TestNamed`): the process then runs that test alone, its generators
+// started from the seed its entry holds at 32, which the compiler derived from the run's seed and the test's name (Y11), writes its
+// line and its words as a run of every test writes them and no counts, and ends with 0 where it passed, else 1, which the runner
+// reads (`TestRunner` of the compiler); a program run with no `KURZ_TEST` runs every test under the run's seed *(assumed: the
+// variable, its index and the run of every test without it, the reading of the build)*. Each entry is 40 bytes: the test's function,
+// its name's two words and its line, as this comment's first sentence names them, and the test's seed.
+pub void RunTests(byte* table, long count, string file, ulong seed, bool ordered, int found, string named) {
     mut byte* name = null
     mut byte* run = null
     mut byte* reply = null
-    std.Seed(seed)
+    mut long index = 0
+    mut long end = count
+    mut ulong start = seed
+    if found != 1 {
+        index = TestNamed(found, named, count)
+        end = index + 1
+        raw {
+            start = *Ptr<ulong>(table + index * 40 + 32)
+        }
+    }
+
+    std.Seed(start)
     raw {
         // U35: the tests of `kurz test` run every actor on the main thread, as a case marked `// threads: 1` runs (section 6, the owner, 2026-11-27, issue 657, comment 7215317771, Q5)
         workersAsked = 0
@@ -13667,13 +13685,12 @@ pub void RunTests(byte* table, long count, string file, ulong seed, bool ordered
     }
 
     mut long passed = 0
-    mut long index = 0
     mut int line = 0
-    while index < count {
+    while index < end {
         mut string written = ""
         mut byte* test = null
         raw {
-            byte* entry = table + index * 32
+            byte* entry = table + index * 40
             test = *Ptr<byte*>(entry)
             written = TextAt(*Ptr<byte*>(entry + 8), *Ptr<long>(entry + 16))
             line = int(*Ptr<long>(entry + 24))
@@ -13716,6 +13733,16 @@ pub void RunTests(byte* table, long count, string file, ulong seed, bool ordered
         index = index + 1
     }
 
+    if found != 1 {
+        // Y12: the one test's process writes no counts, which the runner writes
+        EndActors()
+        if passed == 0 {
+            sys.Exit(1)
+        }
+
+        sys.Exit(0)
+    }
+
     mut string tests = "tests"
     if count == 1 {
         tests = "test"
@@ -13728,6 +13755,45 @@ pub void RunTests(byte* table, long count, string file, ulong seed, bool ordered
     }
 
     sys.Exit(0)
+}
+
+// Y12: the index of the test `KURZ_TEST` names among the `count` of the table (`RunTests`), `found` and `text` as the target's
+// `Variable` gave them, set: its value in digits alone, from 0 to one less than the count. The runner of `kurz test` gives no other,
+// so any other value, an empty one among them, ends the process before the test with `error: test-variable (<the value>)` on standard
+// error and the exit code 1, and a value that is not UTF-8 with `error: test-variable (not unicode)`, as `ThreadsRead` refuses
+// `KURZ_THREADS` *(assumed: the reading of the build)*.
+long TestNamed(int found, string text, long count) {
+    if found == 2 {
+        raw {
+            StartRefused("error: test-variable (", "not unicode".Pointer, 11)
+        }
+    }
+
+    long length = long(text.Bytes.Count)
+    mut long value = 0
+    raw {
+        byte* digits = text.Pointer
+        mut long i = 0
+        while i < length && value >= 0 {
+            long digit = long(digits[i]) - 48
+            if digit < 0 || digit > 9 {
+                value = -1
+            } else {
+                value = value * 10 + digit
+                if value >= count {
+                    value = -1
+                }
+            }
+
+            i = i + 1
+        }
+
+        if length == 0 || value < 0 {
+            StartRefused("error: test-variable (", digits, length)
+        }
+    }
+
+    return value
 }
 
 // The test whose function is `test` run in an actor of its own, a child of the top-level code, of no state, with a stack of 2 MiB (U1),
