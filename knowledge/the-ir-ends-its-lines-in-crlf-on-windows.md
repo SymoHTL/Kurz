@@ -1,6 +1,6 @@
 ---
 name: the-ir-ends-its-lines-in-crlf-on-windows
-description: The emitter writes the IR with `StringBuilder.AppendLine`, which ends a line with `Environment.NewLine`, `\r\n` on Windows; a test that looks for a `\n` after a token in the IR, `\n}\n` for a function's end, passes on Linux and finds nothing on Windows (run 41006528116 of `compiler-windows`, 2026-10-30)
+description: The emitter writes the IR with `StringBuilder.AppendLine`, which ends a line with `Environment.NewLine`, `\r\n` on Windows; a test that looks for a `\n` after a token in the IR, `\n}\n` for a function's end, passes on Linux and finds nothing on Windows (run 41006528116 of `compiler-windows`, 2026-10-30); a line read by a split at `\n` keeps its CR (run 49212187242, 2026-12-14)
 metadata:
   type: reference
 ---
@@ -19,8 +19,15 @@ Windows in that run hold `RunTests`' floor, at least 207 corpus cases that clang
 and that ran as their headers say. What differs is a test's text
 search.
 
+On 2026-12-14 run 49212187242 of `compiler-windows`, on 32b7243 of pull request 816, failed in the
+test of `SelfHostTests` that builds one program with stage 1 joined and linked: it split the
+runtime's text at `\n` alone, and its fifth line read `; object: ...runtime-test.obj\r`. d4c4805
+reads the line with `File.ReadAllLines`, which takes either line end off; stage 1's own read of it
+drops the CR (`Trimmed`).
+
 **How to apply:** a test that searches the IR for a line end looks for the token with the line end
 before it, `\n}`, which both forms hold, or reads the IR after `ReplaceLineEndings("\n")`; never for
-a `\n` after a token. The two tests look for `\n}` since pull request 89 (33f0c39, 2026-10-30). `judgment step`: nothing reads a test's
+a `\n` after a token. A test that reads a line of the IR, or of the text of `kurz runtime-ir`, reads
+it with `File.ReadAllLines` or `Toolchain.Lines`, never by a split at `\n`. The two tests look for `\n}` since pull request 89 (33f0c39, 2026-10-30). `judgment step`: nothing reads a test's
 search for this shape, and only the Windows job, which no merge waits for (HAZARD #30), runs it
 where it fails.

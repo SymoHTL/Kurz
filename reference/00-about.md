@@ -133,9 +133,9 @@ system fails with error 9, a descriptor 1 open for reading alone, counts as writ
 as Rust"; assumed there: Linux alone, and the end by `abort`)*. In a build for Windows no standard handle is
 opened again: a file the program opens takes a handle of its own, never a standard handle the caller
 gave open; a standard handle value the caller gave that is not open in the process can be the one a
-file opened afterwards takes, and a `print` then writes into that file, as in a Rust program; a write to
-a standard handle the caller did not give, which the system refuses with `ERROR_INVALID_HANDLE` (6),
-counts as written whole, as Rust's `Stdout` reads that code, and any other write the system refuses
+file opened afterwards takes, and a `print` then writes into that file, as in a Rust program; a write the
+system refuses with `ERROR_INVALID_HANDLE` (6), to a standard handle the caller did not give or to one it
+gave that is not open, counts as written whole, as Rust's `Stdout` reads that code, and any other write the system refuses
 raises `print-failed` *(assumed, §12: R1 of the reading of the answers of pull request 777's round,
 issue 39, comment 7661447154, which reads the owner's "Success, as Rust" with the owner's answer of
 2026-12-12 that every part builds for Windows, issue 775, comment 7649781445)*.

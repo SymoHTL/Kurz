@@ -152,21 +152,22 @@ public sealed partial class Checker
     /// <summary>
     /// Whether a hole holding the value of <paramref name="e"/> runs a <c>Text()</c> method of the program as it is made text: an
     /// instance of a class, or a value of a data type, an interface or a type parameter whose type declares one (A5, A9, A10, D16), and
-    /// a value whose text holds the text of such a value, a list, a map, a nullable or a <c>data</c> value whose fields hold one
-    /// (A3, A4).
+    /// a value whose text holds the text of such a value, a list, a map, a nullable, a weak reference (A4 with R3) or a <c>data</c>
+    /// value whose fields hold one (A3, A4), its type arguments read at each use and its fields once for each data type.
     /// </summary>
     private bool MadeByText(Expression e) => model.HasType(e) && TextRuns(model.TypeOf(e).Type, []);
 
     private static bool TextRuns(KurzType type, HashSet<DataSymbol> seen) => type switch
     {
         ClassType c => c.Symbol.TextMethod is not null,
-        DataType d => d.Symbol.TextMethod is not null
-            || (seen.Add(d.Symbol) && (d.TypeArguments.Any(a => TextRuns(a, seen)) || d.Symbol.Fields.Any(f => TextRuns(f.Type, seen)))),
+        DataType d => d.Symbol.TextMethod is not null || d.TypeArguments.Any(a => TextRuns(a, seen))
+            || (seen.Add(d.Symbol) && d.Symbol.Fields.Any(f => TextRuns(f.Type, seen))),
         InterfaceType face => face.Symbol.TextMethod is not null,
         TypeParameterType p => p.Symbol.ClassLimit?.TextMethod is not null || p.Symbol.Limits.Any(face => face.TextMethod is not null),
         ListType l => TextRuns(l.Element, seen),
         MapType m => TextRuns(m.Key, seen) || TextRuns(m.Value, seen),
         UnionType u => u.Cases.Any(c => TextRuns(c, seen)),
+        WeakRefType w => TextRuns(w.Target, seen),
         _ => false,
     };
 
@@ -380,21 +381,20 @@ public sealed partial class Checker
     /// a union that holds one, a <c>data</c> type when one of its type arguments holds one, or a field of it or of a type derived
     /// from it does, and a class when a field of it or of a class derived from it does, a class of the file, of a folder it uses or of
     /// <c>std/</c> (M7, K6). A type the checker could
-    /// not tell holds none (E1).
+    /// not tell holds none (E1). <paramref name="met"/> holds the data types and the classes the question met: one met again adds
+    /// nothing, its fields read at its first meeting, so each is read once per question, as rustc's query cache answers
+    /// <c>needs_drop</c> once per type, where a walk of every path took factorial time over a union (issue 821).
     /// </summary>
-    private bool HoldsFunction(KurzType type, HashSet<DataSymbol> path) => type switch
+    private bool HoldsFunction(KurzType type, HashSet<object> met) => type switch
     {
         FunctionType or TypeParameterType => true,
-        ListType l => HoldsFunction(l.Element, path),
-        MapType m => HoldsFunction(m.Value, path),
-        UnionType u => u.Cases.Any(c => HoldsFunction(c, path)),
-        DataType d => DataHoldsFunction(d, path),
-        ClassType c => ClassHoldsFunction(c.Symbol, path),
+        ListType l => HoldsFunction(l.Element, met),
+        MapType m => HoldsFunction(m.Value, met),
+        UnionType u => u.Cases.Any(c => HoldsFunction(c, met)),
+        DataType d => DataHoldsFunction(d, met),
+        ClassType c => ClassHoldsFunction(c.Symbol, met),
         _ => false, // a number, a string, a pointer, a C function
     };
-
-    /// <summary>The classes on the way to this one, as <c>path</c> holds the data types: a class met again has its fields read at the first meeting.</summary>
-    private readonly HashSet<ClassSymbol> classesOnTheWay = [];
 
     /// <summary>The classes of the folders the file uses and of <c>std/</c>, whose checkers ended before the file's began: read once.</summary>
     private List<ClassSymbol>? classesOfTheFolders;
@@ -402,9 +402,9 @@ public sealed partial class Checker
     // M7, R9: an instance holds what its fields hold, a field of a function type among them (section 4 assumes a class can hold
     // one where a field of it can), and a value of its type what an instance of a class derived from it holds too, as K6 lets one
     // stand where its base does; a class that reaches itself through its fields ends the walk
-    private bool ClassHoldsFunction(ClassSymbol c, HashSet<DataSymbol> path)
+    private bool ClassHoldsFunction(ClassSymbol c, HashSet<object> met)
     {
-        if (!classesOnTheWay.Add(c))
+        if (!met.Add(c))
         {
             return false;
         }
@@ -413,32 +413,29 @@ public sealed partial class Checker
         // table and from the models of the folders it uses and of std/, every class that has it as its base (the owner, 2026-11-05)
         classesOfTheFolders ??= [.. used.Values.SelectMany(u => u.model.Classes), .. std?.model.Classes ?? []];
         var holds = classDeclared.Concat(classesOfTheFolders).Where(x => x.HasBaseOrIs(c)).Append(c).Distinct()
-            .Any(x => x.Fields.Any(f => HoldsFunction(f.Type, path)));
-        classesOnTheWay.Remove(c);
+            .Any(x => x.Fields.Any(f => HoldsFunction(f.Type, met)));
         return holds;
     }
 
-    // the data types on the way to this one: a type holds what its type arguments hold, whether a field stores them or not, as
-    // Rust's `PhantomData<T>` keeps the borrow of its argument (the owner, 2026-10-28, "Counts, as Rust"), so `Q<() => int>`
-    // holds one for any `data Q<T>`; a type met again on the way has its fields read at the first meeting, so it answers by its
-    // type arguments alone, `Q<() => int>` through the field `N` of a `data Q<T>(int X, List<Q<() => int>> N)` read at `Q<int>`;
-    // each argument is smaller than the type, so a type that holds itself with other arguments, `P<List<T>>` in a `P<T>`, ends
-    // the walk
-    private bool DataHoldsFunction(DataType d, HashSet<DataSymbol> path)
+    // a type holds what its type arguments hold, whether a field stores them or not, as Rust's `PhantomData<T>` keeps the borrow of
+    // its argument (the owner, 2026-10-28, "Counts, as Rust"), so `Q<() => int>` holds one for any `data Q<T>`; a type met again in
+    // the question has its fields read at the first meeting, so it answers by its type arguments alone, read before `met`,
+    // `Q<() => int>` through the field `N` of a `data Q<T>(int X, List<Q<() => int>> N)` read at `Q<int>`; each argument is smaller
+    // than the type, so a type that holds itself with other arguments, `P<List<T>>` in a `P<T>`, ends the walk
+    private bool DataHoldsFunction(DataType d, HashSet<object> met)
     {
-        if (d.TypeArguments.Any(a => HoldsFunction(a, path)))
+        if (d.TypeArguments.Any(a => HoldsFunction(a, met)))
         {
             return true;
         }
 
-        if (!path.Add(d.Symbol))
+        if (!met.Add(d.Symbol))
         {
             return false;
         }
 
-        var holds = d.Symbol.Fields.Any(f => HoldsFunction(SubstituteData(d, f.Type), path))
-            || dataTypes.Values.Where(x => x.Base == d.Symbol).Any(x => HoldsFunction(new DataType(x, x.TypeParameters.Select(t => (KurzType)new TypeParameterType(t)).ToList()), path));
-        path.Remove(d.Symbol);
+        var holds = d.Symbol.Fields.Any(f => HoldsFunction(SubstituteData(d, f.Type), met))
+            || dataTypes.Values.Where(x => x.Base == d.Symbol).Any(x => HoldsFunction(new DataType(x, x.TypeParameters.Select(t => (KurzType)new TypeParameterType(t)).ToList()), met));
         return holds;
     }
 

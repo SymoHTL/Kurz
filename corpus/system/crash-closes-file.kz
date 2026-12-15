@@ -10,7 +10,8 @@
 // heap of that code is freed, as a file whose last value lets go of it closes, so that the count of the descriptors of the process
 // in `/proc/self/fd` right after each run is the count before it. The first two measured runs are the controls, a file whose
 // code ends with no crash and a crash with no file, and the warm-up runs each shape once first, so that what the runtime opens at
-// its first use stands on both sides of each count.
+// its first use stands on both sides of each count. An `attempt` alone starts no worker thread (U35), so no poller comes between
+// the counts, which count every descriptor.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {

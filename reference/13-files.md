@@ -26,7 +26,7 @@ that code, and the text is the same, `other (os error 6): probe.txt` (§12, the 
 7649853468, Q5, "Same kinds, Windows code", against the numbers of Linux on Windows). A path that holds a NUL byte is `InvalidInput` and a write
 of which the system takes no byte `WriteZero`, each with the number 0, which every error that is not the system's has, but for a socket's own read, write
 or `Accept` whose bound (S9) the poller's timer ends, which gives 11 outside the HTTP client's call (§12, the owner, 2026-11-13, #519, comment 6851105334, "Keep 11
-(Recommended)", and comment 6855469829, "11, as a read (Recommended)"), while the end of the HTTP client's call time gives 0, and a
+(Recommended)", and comment 6855469829, "11, as a read (Recommended)"), and for the seek of a stream in a build for Windows, which gives `ERROR_SEEK_ON_DEVICE`, 132, with no call of the system, as the system of Linux gives `ESPIPE` there (S27; assumed there), while the end of the HTTP client's call time gives 0, and a
 read, a write or a connect inside the call gives that 0 whichever bound ends it,
 its own (S9) or the call's, as the client maps a socket's run-out to the end of its call time (W16; §12, the
 owner, 2026-11-05, #110, comment 6657251329, T2, "always 0", "a socket's run-out is mapped to it"). A call that
@@ -86,10 +86,11 @@ the error the system gives, `Other` with the number 9. *(assumed, §12: the path
 working directory, close-on-exec and the error of the wrong direction)* In a build for Windows a path
 takes `/` and `\` alike as a separator and reaches the system as Rust 1.82's `maybe_verbatim` gives
 it: as it is where it is a drive alone, starts with a drive and a separator or with two separators,
-and is shorter than 248 units with its NUL, or is empty or verbatim already; else made absolute by
+and is shorter than 248 units with its NUL, or is empty or starts with `\\?\` or `\??\`; else made absolute by
 `GetFullPathNameW`, against the current directory of its drive where it starts with a drive and no
 separator and against the root of the current directory's drive where it starts with one separator,
-and given the prefix `\\?\` of a verbatim path, so that a path past the 260
+and given the prefix of a verbatim path as Rust 1.82's `get_long_path` gives it, `\\?\` before a drive, `\\?\` in
+place of the `\\.\` of a device and `\\?\UNC\` in place of the two separators of a share, so that a path past the 260
 units of `MAX_PATH` is taken whole; a file takes the security its directory gives it, a handle is
 one no child takes, each file is opened so that a read, a write and a delete beside it are let
 through, as Rust opens it, and the error of the wrong direction is the one Windows gives. *(assumed,
@@ -1051,8 +1052,8 @@ string Text(Bytes bytes) {
     return text
 }
 
-// a stream cannot seek: the system's `ERROR_SEEK_ON_DEVICE` is `NotSeekable`, and the failed seek keeps the bytes the buffer holds for the read
-// after it
+// a stream cannot seek: Windows's `ERROR_SEEK_ON_DEVICE`, which the runtime gives with no call of the system, is `NotSeekable`, and
+// the failed seek keeps the bytes the buffer holds for the read after it
 void | IoError Run() {
     listener = TcpListener.Bind("127.0.0.1:0")
     client = TcpStream.Connect("127.0.0.1:{listener.Port}")
@@ -1239,7 +1240,8 @@ Case: [system/crash-closes-file.kz](../corpus/system/crash-closes-file.kz)
 // heap of that code is freed, as a file whose last value lets go of it closes, so that the count of the descriptors of the process
 // in `/proc/self/fd` right after each run is the count before it. The first two measured runs are the controls, a file whose
 // code ends with no crash and a crash with no file, and the warm-up runs each shape once first, so that what the runtime opens at
-// its first use stands on both sides of each count.
+// its first use stands on both sides of each count. An `attempt` alone starts no worker thread (U35), so no poller comes between
+// the counts, which count every descriptor.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -1296,7 +1298,8 @@ Case: [system/crash-closes-socket.kz](../corpus/system/crash-closes-socket.kz)
 ```kurz
 // The shape of `system/crash-closes-file.kz` with a listener and the two streams of one connection, three handles of one heap: the
 // crash of the code of an `attempt` that holds them closes each where the heap of that code is freed, as their last values close
-// them, so that the count of the descriptors of the process in `/proc/self/fd` right after each run is the count before it
+// them, so that the count of the descriptors of the process in `/proc/self/fd` right after each run is the count before it. An
+// `attempt` alone starts no worker thread (U35), so no poller comes between the counts, which count every descriptor.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -1466,8 +1469,10 @@ Case: [system/parallel-file-crash.kz](../corpus/system/parallel-file-crash.kz)
 // is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use. Each
 // worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each count leaves
 // out every `epoll` that waits on something, whose fdinfo lists it in `tfd:` lines, whoever opened it, and counts one that
-// waits on nothing; the files of a run are counted. A count under the three standard streams, which an fdinfo that cannot be
-// read gives, prints a second line.
+// waits on nothing; the files of a run are counted. A worker's poller between its creation and the add of its `eventfd` lists no
+// `tfd:` line and counts: a window of two system calls the case keeps, seen in none of the 100 runs of issue 813's trace. A count
+// before the run under the three standard streams, which an fdinfo that cannot be read gives, prints a line before the case's own
+// line.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -1501,7 +1506,8 @@ int Run(bool fail) {
 }
 
 // whether the descriptor `name` counts: an fdinfo that can be read and lists no `tfd:` line; the listing's own number, closed by
-// then, is the lowest free one, which the read of its fdinfo opens, so that it counts in every count alike
+// then, is the lowest free one, which the read of its fdinfo takes while the system looks its path up, so that the read finds no
+// such file and the number is left out of every count alike
 bool Counted(string name) {
     info = File.ReadAll("/proc/self/fdinfo/{name}") else {
         IoError => return false
@@ -2400,7 +2406,7 @@ Case: [system/write-timeout-windows.kz](../corpus/system/write-timeout-windows.k
 // `write-timeout.kz` on Windows: the write whose time runs out is `TimedOut` with `WSAETIMEDOUT`, 10060 (section 12, issue 775, comment 7659105967, Q2 at its default)
 // a peer that never reads: the writes fill what the system holds for it, and the one that waits longer than its time is `TimedOut`.
 // All of it takes less than 4 s, a margin no rule fixes, for the buffers the kernel sizes and the one wait of 50 ms, set under the 5 s
-// of the default, so that a setter that set nothing, whose last write would wait the default, prints `false`
+// of S9's default, so that a setter that set nothing, whose last write would wait the default, prints `false`
 void | IoError Stall() {
     listener = TcpListener.Bind("127.0.0.1:0")
     client = TcpStream.Connect("127.0.0.1:{listener.Port}")
@@ -2412,7 +2418,7 @@ void | IoError Stall() {
         chunk.AddRange(piece)
     }
 
-    start = timestamp.Now
+    start = instant.Now
     mut writing = true
     while writing {
         client.Write(chunk) else {
@@ -2423,7 +2429,7 @@ void | IoError Stall() {
         }
     }
 
-    print(timestamp.Now - start < 4s)
+    print(instant.Now - start < 4s)
     server.Close()
 }
 
@@ -2448,7 +2454,7 @@ void | IoError Stall() {
         chunk.AddRange(piece)
     }
 
-    start = timestamp.Now
+    start = instant.Now
     mut writing = true
     while writing {
         client.Write(chunk) else {
@@ -2459,7 +2465,7 @@ void | IoError Stall() {
         }
     }
 
-    print(timestamp.Now - start < 4s)
+    print(instant.Now - start < 4s)
     server.Close()
 }
 
@@ -4625,8 +4631,6 @@ Windows gets the whole language: every feature that runs on Linux runs on Window
 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language, everything needs to
 work on windows too", against the parts of §12 that a build for Windows refuses, the calls on files
 and sockets of 2026-10-29, the monotonic clock of 2026-11-04, Q6 (a), and the log of 2026-11-05, L2).
-The part this build of the runtime of Windows does not give, a `Command`'s calls, is a gap against that
-answer and no part of the language.
 This build of the runtime of Windows gives the calls on a file and a directory (§12, the owner, 2026-12-12, issue 775, comment
 7649781445), `Environment.Exit` (S23; §12, the owner, 2026-11-11, "Build
 it for Windows"), the command line, the environment and both clocks, `args`, `Environment.Args()`,
@@ -4650,17 +4654,17 @@ refuses the name (R16); and a case of the closed handle runs on Windows alone wi
 A `Command`'s calls build for Windows, and the runtime of Windows starts, waits for and kills a child as
 Rust 1.82 does there, but where S21 sets it apart: the names of the variables compared with case (Q2), a
 relative path with a separator found from `Dir` (§12, the owner, 2026-12-13, issue 775, comment
-7671177079, C1, "From Dir on both"), an empty program `NotFound` with the empty path and a NUL byte
-`InvalidInput` before the search (S17 to S21; §12, the owner, 2026-12-12, issue 775, comment 7649853468,
-Q1, Q2, Q4 and Q5); a case that starts a program of Linux, `sh`, `printf` or `mkfifo`, runs on Linux alone, its
+7671177079, C1, "From Dir on both"), and a NUL byte `InvalidInput` before the search *(assumed, §12,
+as S21 marks it)* (S17 to S21; §12, the owner, 2026-12-12, issue 775, comment 7649853468, Q1, Q2, Q4
+and Q5, for the rest); a case that starts a program of Linux, `sh`, `printf` or `mkfifo`, runs on Linux alone, its
 `// system:` line naming Linux, and a case that starts a program of Windows, `cmd` or `ping`, runs on
 Windows alone.
 Standard input, `Stdin`, builds for Windows too, and the runtime of Windows reads it, its cases
 running there as on Linux (S22; §12, the owner, 2026-12-12, issue 775, comment 7649781445).
 
-No case: what this rule refuses, a `Command`'s calls, is a `not supported`, which carries no id a case
-could expect, and what a build for Windows lays out the cases of the rules it names show where they
-run there (record, section 14).
+No case: S11 states what the rules it names give a build for Windows, and their cases show it, each
+run there unless its `// system:` line names Linux (chapter 0); a case names no target (record,
+section 14).
 
 ### S12 (decided, §13) Grants
 
@@ -5930,8 +5934,8 @@ separator is `InvalidInput` with the number 0; and a script of `cmd`, a path tha
 `.cmd`, runs through the system's `cmd.exe`, each argument quoted as Rust quotes one for `cmd`, an
 argument that holds a carriage return or a line feed, which `cmd` would read as the line's end, being
 `InvalidInput` with the number 0 before the start, once the program is looked up: a NUL byte and an
-`Input` beside a `Stdin` or `Spawn()` are refused first, then an empty program is `NotFound`, a name that
-ends in a separator `InvalidInput`, a name with no separator is looked for and `NotFound` where no file
+`Input` beside a `Stdin` or `Spawn()` are refused first, then an empty program is `InvalidInput` with the
+number 0, as Rust 1.82's `resolve_exe` gives it, a name that ends in a separator `InvalidInput`, a name with no separator is looked for and `NotFound` where no file
 is found, and then a script's arguments are read, so that the argument of a script named by a path is
 refused whether its file is there or not *(assumed, §12: the order, Rust 1.82's `spawn` but for the NUL
 byte)*. The names of the environment's variables compare with
@@ -5941,14 +5945,23 @@ Rust's is, a variable a member set coming before one of the program's whose name
 so that the child, which reads its variables without case, reads what the command set, and the `PATH`
 of the search is read the same way *(assumed, §12: the order of two names that differ in case alone, the
 `PATH` the search reads, the `.exe` a path with a separator is given where that file is there and the
-`InvalidInput` of a name that ends in a separator, each as Rust 1.82's `resolve_exe` does, and the path found
+`InvalidInput` of a name that ends in a separator and of an empty program, where a build for Linux gives
+`NotFound` as `execvp` does, each as Rust 1.82's `resolve_exe` does, and the path found
 from `Dir` as Rust 1.82's `PathBuf::push` joins them: a path
-with a prefix, a drive, `C:x\y` among them, or two separators, as it stands, one from the root with no prefix,
-`\x`, on the prefix of `Dir` as Rust 1.82's `parse_prefix` reads it, a drive, two separators and two names,
-or `\\?\UNC\` and the two names after it, or as it stands where `Dir` has none, and any other after `Dir`,
-with a `\` between them where `Dir` ends in no separator and is no drive alone, a letter and its colon, and
-a path the join takes past the 32768 units the runtime holds for it `NotFound`, as a candidate of the
-search that does not fit is not found, where Rust 1.82's `PathBuf::push` has no bound)*. Each stream the
+with a prefix, a drive, an ASCII letter and its colon, `C:x\y` among them, or two separators and two names,
+neither empty (issue 820), as it stands, one from the root with no prefix, `\x` or `\\x`, on the prefix of
+`Dir` as Rust 1.82's `parse_prefix` reads it, a letter and its colon, two separators and two names that
+are not empty, `\\.\` and the name after it, `\\?\UNC\` and the two names after it, `\\?\`, a letter and
+its colon, or `\\?\` and the name after it, or as it stands where `Dir` has none, and any other after `Dir`,
+with a `\` between them where `Dir` ends in no separator and is no drive alone, a letter and its colon,
+but under a `Dir` that starts with `\\?\`, where Windows reads each unit as it stands, a path with no
+prefix as the branch of `PathBuf::push` for a verbatim prefix joins them, and so a directory of the search
+that starts with `\\?\` (issue 815): the components of `Dir`, split at a `\` alone, its `.` and `..` kept,
+then the path's, split at a `/` or a `\`, a root taking the join back to the prefix of `Dir`, a `.`
+dropped and a `..` taking off the last component where that is a name, else dropped, with a `\` between
+two of them, and a path whose join, after the `.` and `..` it drops, passes the 32768 units the runtime
+holds for it `NotFound`, as a candidate of the search that does not fit is not found, where Rust 1.82's
+`PathBuf::push` has no bound)*. Each stream the
 child gets is a pipe the program reads or writes, the
 device `\\.\NUL` or the program's own stream, made inheritable for the start, which takes every
 inheritable handle, under a lock of the process, so that two starts at one time hand each child its own
@@ -5957,6 +5970,16 @@ Rust")*. Every kind of these calls' failures is the kind of S1 for the code of W
 "Same kinds, Windows code").
 
 Case: [system/command-not-found.kz](../corpus/system/command-not-found.kz)
+
+Case: [system/command-empty-windows.kz](../corpus/system/command-empty-windows.kz)
+```kurz
+// an empty program on Windows: `InvalidInput` with the number 0 and the empty path, before any call of the system, as Rust 1.82's
+// `resolve_exe` refuses one there, "program path has no file name", where a build for Linux gives `NotFound`
+Command.New("").Status() else {
+    IoError e => print("{e.Kind} {e.Code} [{e.Path}]")
+    ExitError e => print(e)
+}
+```
 
 Case: [system/command-env-windows.kz](../corpus/system/command-env-windows.kz)
 ```kurz
@@ -6096,13 +6119,15 @@ are the next read's *(decided, §12: the owner, 2026-11-11, "Keep for next read"
 A build for Windows reads standard input through the runtime of Windows, as it reads a file (S10,
 S11; §12, the owner, 2026-12-12, issue 775, comment 7649781445). A pipe or a file is read as bytes
 there, as on Linux, and a console by `ReadConsoleW`, its UTF-16 put in UTF-8, so that typed text
-reaches `Stdin` as UTF-8 whatever the console's code page; a Ctrl-Z ends what a read gives, so that
-one typed alone ends the input, as Rust reads a console *(decided, §12: the owner, 2026-12-12,
+reaches `Stdin` as UTF-8 whatever the console's code page; a Ctrl-Z ends what a read gives where the
+console wakes its read at it, and is dropped there, so that one typed alone ends the input, as Rust
+reads a console *(decided, §12: the owner, 2026-12-12,
 comment 7650080158, "UTF-8, as Rust", whose option says "Ctrl-Z ends the input")*. The console wakes
 its read at a Ctrl-Z where command extensions are enabled, the standard output handle is a console
 output handle and the input is Unicode, the conditions Microsoft's page of `ReadConsole` gives that
-wake, and where they do not hold a read in the console's line mode returns at the line's end alone
-*(assumed, §12: Microsoft's page, not run)*. Typed text that holds a surrogate that is not one of a pair
+wake, and where they do not hold a read in the console's line mode returns at the line's end alone,
+and a Ctrl-Z typed in that line stays in the text the read gives, as in Rust's read, so that the input
+does not end *(assumed, §12: Microsoft's page, not run)*. Typed text that holds a surrogate that is not one of a pair
 is an `IoError` `InvalidData` with the number 0, a high surrogate that ends a read short of its bound,
 before a Ctrl-Z, among them, where Rust keeps it for the read after it, and a read the console ends
 at Ctrl-C with no text
@@ -6111,7 +6136,8 @@ is made again, as Rust's, and a read of a console whose `count` is 1 to 3 bytes,
 a code point for the read after it *(assumed, §12)*. The end of a pipe whose writer closed it,
 `ERROR_BROKEN_PIPE` (109) and `ERROR_NO_DATA` (232), and a handle that is not open,
 `ERROR_INVALID_HANDLE` (6), which Rust's `handle_ebadf` reads as the end there, are the end of the
-input, as error 9 is on Linux, and a console's line mode is not specified *(assumed, §12: the default
+input, as error 9 is on Linux, and a console's line mode is not specified beyond its wake at a Ctrl-Z
+*(assumed, §12: the default
 of Q6 of the product pass, comment 7649798124, DEFAULT-OK and not put to the owner, taken at its
 default in comment 7649853468 under the owner's standing answer of the recommended option;
 `ERROR_NO_DATA` beside it as the runtime of Windows reads the end of a pipe)*. A program started with
