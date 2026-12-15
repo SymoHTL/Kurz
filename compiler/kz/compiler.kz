@@ -3097,6 +3097,11 @@ void | Fail Declarations(Emit e) {
                 return Fail(f.Line, "redeclared", "`{f.Id.Split(".")[1]}` is a field of `{owner.Id}` already (V9)")
             }
 
+            if e.Sees.ContainsKey(f.Id.Split(".")[1]) {
+                // W1: a method named as what every file sees, whose call by its name alone the C# checker may read as that name
+                return Unsupported(f.Line, "a method named as a name every file sees")
+            }
+
             if f.Id.Split(".")[1] == "Equals" || f.Id.Split(".")[1] == "GetHashCode" {
                 // K5: a class's equality is its fields', or those `equal by` names (K8), never a method's
                 return Fail(f.Line, "equals-method", "a class names the fields its equality reads with `equal by`, not by a method (K5, K8)")
@@ -5231,6 +5236,11 @@ void | Fail EmitAssign(Emit e, Assign a) {
     at = Find(e, a.Id)
     if at < 0 && e.Class != "" && FieldIndex(TheRecord(e, e.Class), a.Id) >= 0 {
         // K7: a field of the instance assigned by its name alone
+        if e.Sees.ContainsKey(a.Id) {
+            // W1: the C# checker reads such a name as what every file sees, not as the field
+            return Unsupported(a.Line, "a field named alone as a name every file sees")
+        }
+
         self = e.Vars[Find(e, "this")]
         return FieldWrite(e, a.Line, self.Type, self.Slot, [a.Id], a.Value)
     }
@@ -5884,6 +5894,11 @@ Value | Fail Load(Emit e, Name n) {
     at = Find(e, n.Id)
     if at < 0 && e.Class != "" && FieldIndex(TheRecord(e, e.Class), n.Id) >= 0 {
         // K7: a field of the instance by its name alone (`knowledge/a-name-without-a-variable-may-be-a-field.md`)
+        if e.Sees.ContainsKey(n.Id) {
+            // W1: the C# checker reads such a name as what every file sees, not as the field
+            return Unsupported(n.Line, "a field named alone as a name every file sees")
+        }
+
         self = This(e)
         return InstanceField(e, self.Type, self.Ir, FieldIndex(TheRecord(e, e.Class), n.Id))
     }
@@ -7790,6 +7805,11 @@ Type ListTypeOf(Emit e, Expr target) {
 string | Fail FieldListPlace(Emit e, string owner, Expr target, int line) {
     r = TheRecord(e, owner)
     at = FieldIndex(r, ListField(target))
+    if Root(target) != "" && e.Sees.ContainsKey(Root(target)) {
+        // W1: a field named alone, which the C# checker reads as what every file sees, not as the field
+        return Unsupported(line, "a field named alone as a name every file sees")
+    }
+
     if !r.Fields[at].Mut {
         return Fail(line, "mut-required", "`{r.Fields[at].Id}` is a field without `mut`, and its list is changed here (M4, M5, K1)")
     }
@@ -9606,6 +9626,15 @@ bool WritesBuilt(string program, Runtime rt, string part, bool release) {
 test "a function named as a name every file sees is redeclared" {
     check(VerdictSeeing("List HttpError", "print(1)\nint HttpError(int n) => n\n") == "2 redeclared")
     check(VerdictSeeing("List HttpError", "print(1)\nint Http(int n) => n\n") == "ok true")
+}
+
+test "a field of a class named as a name every file sees and named alone in a method, or a method so named, is not supported" {
+    check(VerdictSeeing("List Log", "class A(mut List<int> Log) \{\n    pub int N() => Log.Count\n}\nprint(A(List<int>()).N())\n") == "2 not supported")
+    check(VerdictSeeing("List Log", "class A(mut List<int> Log) \{\n    pub void Put() \{\n        Log = List<int>()\n    }\n}\na = A(List<int>())\na.Put()\n") == "3 not supported")
+    check(VerdictSeeing("List Log", "class A(mut List<int> Log) \{\n    pub void Put() \{\n        Log.Add(1)\n    }\n}\na = A(List<int>())\na.Put()\n") == "3 not supported")
+    check(VerdictSeeing("List Log", "class A(int N) \{\n    pub int Log() => N\n}\nprint(A(1).Log())\n") == "2 not supported")
+    check(VerdictSeeing("List Log", "class A(mut List<int> Log)\na = A(List<int>())\nprint(a.Log.Count)\n") == "ok true")
+    check(VerdictSeeing("List Log", "class A(mut List<int> Logs) \{\n    pub int N() => Logs.Count\n}\nprint(A(List<int>()).N())\n") == "ok true")
 }
 
 test "a data type and an enum named as a name every file sees are redeclared at their lines" {
