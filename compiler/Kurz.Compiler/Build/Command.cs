@@ -624,7 +624,8 @@ public static partial class Command
 
     /// <summary>
     /// The program whose module, without its function <c>kz.main</c>, is the IR <c>kurz runtime-ir</c> writes: it reaches every function of
-    /// the runtime a program of the compiler written in Kurz calls, each called by <c>kz.main</c> itself, as <c>CommandTests</c> holds them,
+    /// the runtime a program of the compiler written in Kurz calls, each called by <c>kz.main</c> itself or by a helper of the emitter's that
+    /// <c>kz.main</c> reaches, the release of a list, its text and the room of an item added among them, as <c>CommandTests</c> holds them,
     /// so that the emitter writes them into the module: <c>rt.common.Print.</c>, the print of a text that every print ends in,
     /// <c>rt.common.TextOfLong.</c>, the text of a number, <c>rt.common.Raise.</c>, the raise of an exception, <c>rt.common.Same.</c>, the
     /// comparison of two strings, and the four that write an interpolation's pieces in one block, <c>rt.common.AllocateString.</c>, the
@@ -633,10 +634,20 @@ public static partial class Command
     /// string's block raised and lowered (R1); <c>rt.common.FormatHex.</c> and <c>rt.common.FormatLong.</c>, the text of an integer with
     /// its format (X13); <c>rt.common.Order.</c>, the order of two strings (T32); <c>std.Find.</c> and <c>std.BytesAt.</c>, a string's
     /// search (X1); <c>std.SubstringCut.</c>, <c>rt.common.NotCharBoundary.</c> and <c>piece.string</c>, a part of a string checked, its
-    /// refusal written and the part made (X2); and <c>std.TrimStart.</c> and <c>std.TrimEnd.</c>, the ends of a trim (X4).
+    /// refusal written and the part made (X2); <c>std.TrimStart.</c> and <c>std.TrimEnd.</c>, the ends of a trim (X4); the block of a
+    /// list (M9, M11): <c>std.ListAllocate.</c>, <c>std.ListTakeOver.</c> and <c>std.ListOf.</c>, a block made, <c>std.ListCount.</c> and
+    /// <c>std.ListItems.</c>, its count and its items read, <c>std.ListRetain.</c>, <c>std.ListRelease.</c> and <c>std.ListFree.</c>, its
+    /// count raised and lowered and the block freed (R1), <c>std.ListShared.</c> and <c>std.ListCopy.</c>, a block other values hold
+    /// copied before it changes (M3), <c>std.ListHasRoom.</c>, <c>std.ListGrow.</c>, <c>std.ListPush.</c>, <c>std.ListShorten.</c> and
+    /// <c>std.ListClear.</c>, its items added, taken and cleared, and <c>rt.common.AllocationFailed.</c>, an allocation refused; the text
+    /// of a list (A4), <c>rt.common.Allocate.</c>, <c>rt.common.ListText.</c> and <c>std.Free.</c>; and the bytes of a string and the
+    /// string of bytes (T15), <c>std.StringList.</c>, <c>std.ListString.</c>, <c>rt.common.Utf8Invalid.</c> and
+    /// <c>rt.common.Utf8Lossy.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
-        + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n";
+        + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n"
+        + "mut xs = [n]\nxs.Add(n)\nxs[0] = n\nxs.Insert(0, n)\nprint(xs.RemoveAt(0))\nprint(xs[0..<1])\nprint(xs.Contains(n))\nzs = xs\n"
+        + "xs.Clear()\nprint(zs)\nys = [s]\nprint(ys)\nb = s.Bytes\nprint(string.FromUtf8Lossy(b))\n";
 
     /// <summary>
     /// <c>kurz runtime-ir [--release] -o file.ll</c>: writes to the file the IR of the runtime of the machine's target and of <c>std/</c>, as
@@ -654,9 +665,9 @@ public static partial class Command
     /// once into that object, as Rust links a <c>std</c> it compiled once (section 2, the owner, 2026-12-13, issue 763, comment 7682210617,
     /// "Compile once, link", and for a release build as for a test build, 2026-12-14, issue 39, comment 7690979429, "Link in both, as Rust";
     /// assumed there: the spelling of the flag and of the line that names the object, and no global of the runtime made linkable): the text
-    /// is the module the object is compiled from, in which the functions the top-level code of <see cref="RuntimeHarness"/> calls, those a program of the
-    /// compiler written in Kurz calls, are defined without <c>internal</c>, so that a module of its own links to them under the same names
-    /// (<see cref="Linkable"/>), and <c>kz.main</c> is declared where its definition stood, after a fifth line, <c>; object:</c>, the SHA-256
+    /// is the module the object is compiled from, in which the functions the top-level code of <see cref="RuntimeHarness"/> calls, itself or through the
+    /// emitter's helpers, those a program of the compiler written in Kurz calls, are defined without <c>internal</c>, so that a module of
+    /// its own links to them under the same names (<see cref="Linkable"/>), and <c>kz.main</c> is declared where its definition stood, after a fifth line, <c>; object:</c>, the SHA-256
     /// of the object's bytes in 64 lowercase hexadecimal digits and the object's full path, the digest stage 1 compares with the object's
     /// bytes before each link, as rustc refuses a crate another release of it built (E0514; assumed there: the digest and its check, Q2
     /// of the reading of pull request 816's round at its default, issue 39, comment 7689935930, which the owner's answer to its Q1,
@@ -808,8 +819,9 @@ public static partial class Command
     /// <summary>
     /// The module of <c>kurz runtime-ir --object</c> (section 2, the owner, 2026-12-13, "Compile once, link"): <paramref name="ir"/>, the module
     /// a build emits for <see cref="RuntimeHarness"/>, with the definition of <c>kz.main</c>, from <paramref name="start"/> to
-    /// <paramref name="stop"/>, made a declaration, which the module linked to the object defines, and each function that definition calls
-    /// defined without <c>internal</c>, so that the other module links to it by its name, which carries the line of its declaration. Every
+    /// <paramref name="stop"/>, made a declaration, which the module linked to the object defines, and each function that definition calls,
+    /// and each function a helper of the emitter's that it reaches through such helpers calls (<see cref="IsHelper"/>), defined without
+    /// <c>internal</c>, so that the other module links to it by its name, which carries the line of its declaration. Every
     /// other function and global keeps its linkage, so that the optimiser of a release build drops and inlines them inside the object as a
     /// build does; the code of a program of the compiler written in Kurz names no global of the runtime (that no global is made linkable is
     /// assumed there).
@@ -818,9 +830,35 @@ public static partial class Command
     {
         ArgumentNullException.ThrowIfNull(ir);
         var called = Callee().Matches(ir[start..stop]).Select(m => m.Groups["name"].Value).ToHashSet(StringComparer.Ordinal);
+        // a function that kz.main reaches through a helper of the emitter's, the release of a list, its text or the room of an item
+        // added, is one a program of the compiler written in Kurz calls itself: each helper reached is walked for what it calls
+        var definitions = InternalDefinition().Matches(ir).ToDictionary(m => m.Groups["name"].Value, m => m.Index, StringComparer.Ordinal);
+        var helpers = new Queue<string>(called.Where(IsHelper));
+        while (helpers.TryDequeue(out var helper))
+        {
+            if (definitions.TryGetValue(helper, out var at))
+            {
+                foreach (var name in Callee().Matches(ir[at..ir.IndexOf(newline + "}", at, StringComparison.Ordinal)]).Select(m => m.Groups["name"].Value))
+                {
+                    if (called.Add(name) && IsHelper(name))
+                    {
+                        helpers.Enqueue(name);
+                    }
+                }
+            }
+        }
+
         var rest = ir[..start] + "declare void @kz.main()" + newline + ir[stop..];
         return InternalDefinition().Replace(rest, m => called.Contains(m.Groups["name"].Value) ? "define " + m.Groups["rest"].Value : m.Value);
     }
+
+    /// <summary>
+    /// Whether a function of the IR, by its name as <see cref="Callee"/> reads it, is a helper the emitter writes: a quoted name of none of
+    /// the units a build compiles, the program's <c>f.</c>, the runtime's <c>rt.</c> and <c>std/</c>'s <c>std.</c>.
+    /// </summary>
+    private static bool IsHelper(string name) =>
+        name.StartsWith('"') && !name.StartsWith("\"f.", StringComparison.Ordinal) && !name.StartsWith("\"rt.", StringComparison.Ordinal)
+        && !name.StartsWith("\"std.", StringComparison.Ordinal);
 
     /// <summary>The function a <c>call</c> of the IR calls by its name: <c>call void @"rt.common.Print.292"(</c>.</summary>
     [GeneratedRegex(@"\bcall [^@\n]*@(?<name>""[^""\n]+""|[\w.$]+)\(")]

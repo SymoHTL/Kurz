@@ -1104,6 +1104,34 @@ def suite(case):
          and f"the label {kit.ROUND_LABEL}1 could not be taken off again" in out and "whether it was taken off is not known" in out
          and "may count as a round of the" in out and "the usage limit ended the run before any paid pass (resets at 1pm" in out
          and forge.statuses == error, (code, forge.labels, forge.statuses, out[-400:]))
+    # A run that ran out of time, `budget`, is no round either, paid passes or not (the owner, 2026-12-15): what converged
+    # is replayed, so the run after it continues.
+    out_of_time = rv.ReviewError("budget", "a pass was cut off after the 60 s the time budget had left")
+    forge = MemoryForge()
+    code, out = run_review(forge, limited(1, out_of_time), ["--pr", "1"], ci=True, credential="x")
+    case("run: a run that ran out of time takes its own round label off again, though it paid a pass",
+         code == 1 and rounds_of(forge) == [] and "REVIEW DID NOT COMPLETE (budget)" in out and "1 passes" in out
+         and f"took the label {kit.ROUND_LABEL}1 off again: the run ran out of time" in out, (code, forge.labels, out[-300:]))
+    failure = [n["body"] for n in forge.notes if "did not complete" in n["body"]]
+    case("run: a run that ran out of time says in its note that it is no round, and to run it again now",
+         len(failure) == 1 and f"it ran out of time, so this run is no review round, and its label `{kit.ROUND_LABEL}1` was taken off again" in failure[0]
+         and "Run it again now: what converged is replayed" in failure[0], [n["body"][:300] for n in forge.notes])
+    case("run: a run that ran out of time says in its status that no round counted",
+         forge.statuses == error and forge.said == ["review did not complete: budget: no round counted"], forge.said)
+    forge = MemoryForge()
+    code, out = run_review(forge, scripted_model({**found, "new.kz": out_of_time}), ["--pr", "1"], ci=True, credential="x")
+    failure = [n["body"] for n in forge.notes if "did not complete" in n["body"]]
+    case("run: a run that ran out of time after a post says that what it posted stands and that the run is no round",
+         code == 1 and rounds_of(forge) == [] and len(forge.threads) == 1 and len(failure) == 1
+         and "What it posted stands, but it ran out of time, so this run is no review round" in failure[0],
+         (code, forge.labels, len(forge.threads), [n["body"][:300] for n in forge.notes]))
+    forge = MemoryForge()
+    forge.refuse_unlabel = True
+    code, out = run_review(forge, limited(1, out_of_time), ["--pr", "1"], ci=True, credential="x")
+    case("run: a round label the forge refuses to take off after a run out of time ends the run as failed, saying it ran out of time",
+         code == 1 and rounds_of(forge) == [f"{kit.ROUND_LABEL}1"] and "REVIEW DID NOT COMPLETE (failed)" in out
+         and "the run ran out of time (a pass was cut off" in out and "whether it was taken off is not known" in out
+         and forge.statuses == error, (code, forge.labels, forge.statuses, out[-400:]))
     forge = MemoryForge()
     run_review(forge, scripted_model({"new.kz": rv.ReviewError("usage-limit", "resets at 1pm", 429)}), ["--pr", "1", "--local"])
     forge.labels = [n for n in forge.labels if not n.startswith(kit.ROUND_LABEL)]  # edited: that run's label taken off by hand

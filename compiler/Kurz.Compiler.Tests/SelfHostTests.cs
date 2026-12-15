@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <c>compiler-windows</c> hold, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 196;
+    private static readonly int Floor = 257;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -302,6 +302,121 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         }
 
         print(Ordered(1))
+        print(kept)
+
+        """;
+
+    /// <summary>
+    /// M3, M9, R1: a program stage 1 builds lets go of every list it made, and of every string its lists held, once, under the fenced
+    /// allocator and behind the count, as <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/> holds it for strings.
+    /// The program makes lists and drops them in a loop, grows one in a function and returns it, holds one in a field of a data value and
+    /// in a case of a union, copies one and changes the copy by an item's write, by <c>Add</c>, by <c>Insert</c>, by <c>RemoveAt</c> and by
+    /// <c>Clear</c>, holds strings in a list, walks a list a loop changes and one whose variable takes another list in the loop, and
+    /// makes the bytes of a string and a string of them; this
+    /// compiler's program of it prints the same lines.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_list_it_made_once()
+    {
+        List<string> printed = ["exit 0", "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]",
+            "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: 9002100", "out: 3000"];
+        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(printed, BuiltByStage1(Lists, name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("lists.kz", Lists), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-lists"))));
+    }
+
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_list_it_made_once"/>.</summary>
+    private const string Lists = """
+        data Box(List<int> Items, int N)
+
+        union Held(int, List<string>)
+
+        List<int> Filled(int n) {
+            mut xs = List<int>()
+            for i in 0..<n {
+                xs.Add(i)
+            }
+
+            return xs
+        }
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(Held h) => match h {
+            int n => n
+            List<string> l => l.Count
+        }
+
+        mut round = 0
+        mut sum = 0
+        mut kept = 0
+        while round < 300 {
+            xs = Filled(60000)
+            mut b = Box(xs, round)
+            mut ys = b.Items
+            ys[0] = 7
+            ys.Add(round)
+            b.Items = ys[1..<30000]
+            sum = sum + xs[0] + ys[0] + b.Items.Count + b.Items[0]
+            mut ss = [Grown("a", 18), Grown("b", 18)]
+            ss.Insert(1, Grown("c", 18))
+            first = ss.RemoveAt(0)
+            Held h = ss
+            ts = ss
+            mut us = ts
+            us[1] = first
+            tail = ts[1..<2]
+            ss.Clear()
+            ss.Add("{first.Substring(0, 2)}")
+            for t in ts {
+                if t.StartsWith("c") {
+                    kept = kept + 1
+                }
+            }
+
+            if ts[0].StartsWith("c") {
+                kept = kept + 1
+            }
+
+            mut vs = [Grown("e", 18), first]
+            vs.Clear()
+            vs.Add("v")
+            kept = kept + Size(h) + ss.Count + us.Count + tail.Count + vs.Count
+            mut zs = [1, 2]
+            for z in zs {
+                zs.Add(z)
+            }
+
+            mut ws = [Grown("w", 18), Grown("x", 18)]
+            for w in ws {
+                ws = [w]
+            }
+
+            kept = kept + ws.Count
+
+            bytes = Grown("d", 18).Bytes
+            text = string.FromUtf8Lossy(bytes[0..<4])
+            if round % 100 == 0 {
+                print(zs)
+                print(text)
+                print(ss)
+            }
+
+            round = round + 1
+        }
+
+        print(sum)
         print(kept)
 
         """;
