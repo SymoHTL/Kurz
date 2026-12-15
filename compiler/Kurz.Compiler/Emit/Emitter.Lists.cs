@@ -62,6 +62,7 @@ public sealed partial class Emitter
         ListType l => Chained(l) || Listed(l.Element, seen),
         MapType m => Chained(m) || Listed(m.Key, seen) || Listed(m.Value, seen),
         DataType d => seen.Add(Lower.Mangle(d)) && Layout.Fields(d).Any(f => Listed(f, seen)),
+        UnionType { Named: not null } u when !seen.Add(Lower.Mangle(u)) => false, // D22: one that holds itself through a list or a map ends
         UnionType u => u.Cases.Any(c => Listed(c, seen)),
         _ => false,
     };
@@ -103,6 +104,7 @@ public sealed partial class Emitter
         ListType l => !Chained(l) && Closes(l.Element, seen),
         MapType m => !Chained(m) && (Closes(m.Key, seen) || Closes(m.Value, seen)),
         DataType d when !layout.IsBlock(d) => seen.Add(Lower.Mangle(d)) && Layout.Fields(d).Any(f => Closes(f, seen)),
+        UnionType { Named: not null } u when !seen.Add(Lower.Mangle(u)) => false, // D22: one that holds itself through a list or a map ends
         UnionType u => u.Cases.Any(c => Closes(c, seen)),
         _ => false,
     };

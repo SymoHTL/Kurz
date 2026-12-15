@@ -873,7 +873,11 @@ one case; a union whose cases name one type twice and nothing else, `union Pet(C
 comment 7396994317, "The build's places, stated", against one error per declaration, at the cost of a
 change of the checker and of a person who fixes one listing at a time; the cost is a probe and a test
 for each). A union reached again through a field of a `data` type is no such cycle *(assumed, §4: Q1
-of the product pass of issue 720, comment 7373853594)*, and
+of the product pass of issue 720, comment 7373853594)*, nor is one reached again through the items
+of a list, `union Json(int, string, List<Json>)`, as a list holds its items in a block and not in
+place, as Rust's `enum Json { Int(i64), Str(String), List(Vec<Json>) }` holds its `Vec` *(assumed,
+§4: D22's reason, a list holds its items in a block, not in place; the product pass of issue 823,
+comment 7710271648)*, and
 at `union Pet(Pet)` `union-one-case` comes before `union-cycle` *(assumed, §4: the build's order, which
 the answer did not name)*.
 
@@ -929,6 +933,21 @@ data Cat(string Name)
 
 union Pet(Cat, Herd)
 union Herd(Pet, Cat)
+```
+
+Case: [data/named-union-through-a-list.kz](../corpus/data/named-union-through-a-list.kz)
+```kurz
+union Json(int, string, List<Json>)
+
+int Ints(Json value) => match value {
+    int => 1
+    string => 0
+    List<Json> items => items.Sum(item => Ints(item))
+}
+
+Json j = [1, "a", [2]]
+print(j)
+print(Ints(j))
 ```
 
 ### D23 (decided, §4, §5) A named union is one type

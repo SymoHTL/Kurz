@@ -58,6 +58,7 @@ public sealed partial class Emitter
         ClassType or InterfaceType or WeakRefType => true,
         ListType l => ReachesInstance(l.Element, seen),
         MapType m => ReachesInstance(m.Key, seen) || ReachesInstance(m.Value, seen),
+        UnionType { Named: not null } u when !seen.Add(Lower.Mangle(u)) => false, // D22: one that holds itself through a list or a map ends
         UnionType u => u.Cases.Any(c => ReachesInstance(c, seen)),
         // a block family holds no generic type, which is `not supported` where it is laid out (Layout.Refusal), so its types take no arguments
         DataType d when layout.IsBlock(d) => layout.Derived(d.Symbol).Any(x => seen.Add(x.Name) && Layout.Fields(new DataType(x, [])).Any(f => ReachesInstance(f, seen))),

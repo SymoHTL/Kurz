@@ -234,12 +234,16 @@ public sealed partial class Checker
     private const string VectorText = "the text of a vector, which C# writes as its lanes and no rule gives (A4, R18)";
 
     /// <summary>Whether a value of the type is a vector or holds one where a text would show it: an item, a value, a case or a field of its own.</summary>
-    private static bool HoldsVector(KurzType type) => type switch
+    private static bool HoldsVector(KurzType type) => HoldsVector(type, []);
+
+    /// <summary>The walk of <see cref="HoldsVector(KurzType)"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
+    private static bool HoldsVector(KurzType type, HashSet<UnionSymbol> entered) => type switch
     {
         VectorType => true,
-        ListType l => HoldsVector(l.Element),
-        MapType m => HoldsVector(m.Value),
-        UnionType u => u.Cases.Any(HoldsVector),
+        ListType l => HoldsVector(l.Element, entered),
+        MapType m => HoldsVector(m.Value, entered),
+        UnionType { Named: { } n } when !entered.Add(n) => false,
+        UnionType u => u.Cases.Any(c => HoldsVector(c, entered)),
         DataType d => d.Symbol.Fields.Any(f => f.Type is VectorType),
         _ => false,
     };

@@ -1096,13 +1096,17 @@ public sealed partial class Checker
     };
 
     /// <summary>J5: whether <paramref name="type"/> is the error type or holds it, as a type slot that <c>[[]]</c> gives <c>List&lt;K&gt;</c> may.</summary>
-    private static bool HoldsError(KurzType type) => type switch
+    private static bool HoldsError(KurzType type) => HoldsError(type, []);
+
+    /// <summary>The walk of <see cref="HoldsError(KurzType)"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
+    private static bool HoldsError(KurzType type, HashSet<UnionSymbol> entered) => type switch
     {
         ErrorType => true,
-        ListType l => HoldsError(l.Element),
-        MapType m => HoldsError(m.Key) || HoldsError(m.Value),
-        DataType d => d.TypeArguments.Any(HoldsError),
-        UnionType u => u.Cases.Any(HoldsError),
+        ListType l => HoldsError(l.Element, entered),
+        MapType m => HoldsError(m.Key, entered) || HoldsError(m.Value, entered),
+        DataType d => d.TypeArguments.Any(t => HoldsError(t, entered)),
+        UnionType { Named: { } n } when !entered.Add(n) => false,
+        UnionType u => u.Cases.Any(c => HoldsError(c, entered)),
         _ => false,
     };
 
