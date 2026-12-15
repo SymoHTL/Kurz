@@ -530,7 +530,8 @@ with `unknown-name` (V10),
 a union with generic parameters or one that holds itself, a union as the type of an arm, an arm over a value's fields, an arm of a
 value after a postfix `else`, a `char`, a `byte` and the conversions, the list of strings `Split` gives and the lists `string.Join`
 joins, which stage 1 reads with no list, the `int?` of `IndexOf`, which it reads with no `null`, a change of case, a member of a
-value that is no string and every other member, two variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
+value that is no string and every other member, a raw literal, `?` in a hole, a member's call as a statement and a member's
+call on a type's name, two variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
 second one, a variable the file declares and names nowhere else or a function of a value whose end can be reached, since the C#
 compiler gives every error of a file and stage 1 the first it meets *(assumed)*, it says `not supported`, at the line where it stops, and never an error id the C# compiler
 does not give there (Q10); it folds an expression of literals within limits narrower than a `long`'s and says `not supported`
