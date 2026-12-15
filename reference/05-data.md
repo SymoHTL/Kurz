@@ -53,8 +53,10 @@ of which holds every case of the other, in either order, as the one that holds e
 compares an `int` with a `long` after it widens the `int`, and a pair whose first cases differ,
 `int | string` beside `string | int | bool`, is `type-mismatch` (§4, the owner, 2026-12-14, issue 817,
 comment 7690978582, "Keep the widening") *(assumed, §4: a case that goes to the other's case by widening
-into it or deriving from it, as a union goes where another is required (D9), read as that case, so that
-`int | string` beside `long | string` compares as `long | string`)*. A
+into it or deriving from it, as a union goes where another is required (D9), read as that case before the
+first cases and the cases each holds are compared, so that `int | string` beside `long | string` compares as
+`long | string`, and `int | string` beside `string | long | bool`, whose first cases differ so read, is
+`type-mismatch`)*. A
 union with no `null` case beside a value of one of its cases takes no `==` and no `!=`, on either side:
 `type-mismatch`, as Rust refuses an enum beside the payload of one of its variants, `Ok(5) == 5` on a
 `Result<i32, String>` (§4, the owner, 2026-10-30, "Refuse, as Rust"); a side whose type is nullable is
@@ -173,6 +175,18 @@ int | string a = 1
 print(a == 1)
 ```
 
+Case: [data/union-equality-named-beside-unnamed.kz](../corpus/data/union-equality-named-beside-unnamed.kz)
+```kurz
+// D3's widening of `==` takes two unions written with `|` alone: a named union beside a union that holds it is two
+// types, as a value of a named union is no value of another union written with its cases (D23)
+data Cat(string Name)
+data Dog(int Age)
+union Pet(Cat, Dog)
+Pet p = Dog(3)
+string | Pet q = Dog(3)
+print(p == q)
+```
+
 Case: [data/union-equality-widening.kz](../corpus/data/union-equality-widening.kz)
 ```kurz
 // `==` and `!=` take two unions whose first cases are the same and one of which holds every case of
@@ -184,6 +198,14 @@ print(a == b)
 print(c == a)
 print(a != b)
 print(c != a)
+
+// the case and then the value: the same case with another value, and the same case after the first
+int | string | bool d = 2
+int | string e = "x"
+int | string | bool f = "x"
+print(a == d)
+print(e == f)
+print(f != e)
 ```
 
 Case: [data/union-equality-first-case-differs.kz](../corpus/data/union-equality-first-case-differs.kz)
@@ -884,7 +906,11 @@ one case; a union whose cases name one type twice and nothing else, `union Pet(C
 comment 7396994317, "The build's places, stated", against one error per declaration, at the cost of a
 change of the checker and of a person who fixes one listing at a time; the cost is a probe and a test
 for each). A union reached again through a field of a `data` type is no such cycle *(assumed, §4: Q1
-of the product pass of issue 720, comment 7373853594)*, and
+of the product pass of issue 720, comment 7373853594)*, nor is one reached again through the items
+of a list, `union Json(int, string, List<Json>)`, as a list holds its items in a block and not in
+place, as Rust's `enum Json { Int(i64), Str(String), List(Vec<Json>) }` holds its `Vec` *(assumed,
+§4: D22's reason, a list holds its items in a block, not in place; the product pass of issue 823,
+comment 7710271648)*, and
 at `union Pet(Pet)` `union-one-case` comes before `union-cycle` *(assumed, §4: the build's order, which
 the answer did not name)*.
 
@@ -958,6 +984,21 @@ t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
 print(Sum(t))
 print(t)
 print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))
+```
+
+Case: [data/named-union-through-a-list.kz](../corpus/data/named-union-through-a-list.kz)
+```kurz
+union Json(int, string, List<Json>)
+
+int Ints(Json value) => match value {
+    int => 1
+    string => 0
+    List<Json> items => items.Sum(item => Ints(item))
+}
+
+Json j = [1, "a", [2]]
+print(j)
+print(Ints(j))
 ```
 
 ### D23 (decided, §4, §5) A named union is one type

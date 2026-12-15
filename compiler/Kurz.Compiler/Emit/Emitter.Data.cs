@@ -595,11 +595,15 @@ public sealed partial class Emitter
     private static bool FloatingItems(ListType list) => IeeeItem(list.Element);
 
     /// <summary>Whether an item of the type compares by IEEE's <c>==</c> in a list under <c>==</c>: a <c>double</c>, a <c>float</c>, a list of them and a union one of whose cases is one of them, a nullable type of each among them.</summary>
-    private static bool IeeeItem(KurzType item) => item switch
+    private static bool IeeeItem(KurzType item) => IeeeItem(item, []);
+
+    /// <summary>The walk of <see cref="IeeeItem(KurzType)"/>: a named union entered already adds nothing, so one that holds itself through a list ends (D22).</summary>
+    private static bool IeeeItem(KurzType item, HashSet<UnionSymbol> entered) => item switch
     {
         PrimitiveType p => Types.IsFloating(p),
-        ListType inner => FloatingItems(inner),
-        UnionType u => u.Cases.Any(IeeeItem),
+        ListType inner => IeeeItem(inner.Element, entered),
+        UnionType { Named: { } n } when !entered.Add(n) => false,
+        UnionType u => u.Cases.Any(c => IeeeItem(c, entered)),
         _ => false,
     };
 

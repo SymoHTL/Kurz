@@ -1314,9 +1314,12 @@ public sealed partial class Checker
     /// is <c>type-mismatch</c> (section 4, the owner, 2026-10-30, "type-mismatch"), and so is one of a file or a socket (section 4, the
     /// owner, 2026-10-30, "type-mismatch"). <paramref name="seen"/> holds the data types on the way, each with its type
     /// arguments, whose fields are read at the first meeting (<see cref="Met"/>), <paramref name="path"/> the data types the walk is
-    /// inside of, and <paramref name="cut"/> the ones it stops at (<see cref="Inside"/>).
+    /// inside of, and <paramref name="cut"/> the ones it stops at (<see cref="Inside"/>); a named union entered already adds nothing, so
+    /// one that holds itself through a list ends (D22).
     /// </summary>
-    private (bool Mismatch, string Why)? KeyOf(KurzType type, List<DataType> seen, List<DataSymbol> path, HashSet<DataSymbol> cut)
+    private (bool Mismatch, string Why)? KeyOf(KurzType type, List<DataType> seen, List<DataSymbol> path, HashSet<DataSymbol> cut) => KeyOf(type, seen, path, cut, []);
+
+    private (bool Mismatch, string Why)? KeyOf(KurzType type, List<DataType> seen, List<DataSymbol> path, HashSet<DataSymbol> cut, HashSet<UnionSymbol> entered)
     {
         switch (type)
         {
@@ -1339,13 +1342,15 @@ public sealed partial class Checker
             case ClassType c when c.Symbol.EqualBy.Any(f => f.Mut):
                 return (false, $"`{c}` names a `mut` field in its `equal by`, and whether `mutable-key` reaches a key type that holds it is open (K12, section 14)");
             case ClassType c:
-                return ByFieldsThatCount(c, held => KeyOf(held, seen, path, cut));
+                return ByFieldsThatCount(c, held => KeyOf(held, seen, path, cut, entered));
             case InterfaceType face:
-                return ByImplementers(face, held => KeyOf(held, seen, path, cut));
+                return ByImplementers(face, held => KeyOf(held, seen, path, cut, entered));
+            case UnionType { Named: { } n } when !entered.Add(n):
+                return null;
             case UnionType u:
-                return u.Cases.Where(c => c is not NullType).Select(c => KeyOf(c, seen, path, cut)).FirstOrDefault(w => w is not null); // N10: `null` equals `null` alone
+                return u.Cases.Where(c => c is not NullType).Select(c => KeyOf(c, seen, path, cut, entered)).FirstOrDefault(w => w is not null); // N10: `null` equals `null` alone
             case ListType l:
-                return KeyOf(l.Element, seen, path, cut) is { } item ? item with { Why = $"its items: {item.Why}" } : null;
+                return KeyOf(l.Element, seen, path, cut, entered) is { } item ? item with { Why = $"its items: {item.Why}" } : null;
             case DataType d:
                 {
                     if (Met(seen, d) || cut.Contains(d.Symbol))
@@ -1358,7 +1363,7 @@ public sealed partial class Checker
                     {
                         foreach (var field in d.Symbol.Fields)
                         {
-                            if (KeyOf(SubstituteData(d, field.Type), seen, path, Inside(cut, path, field.Type)) is { } why)
+                            if (KeyOf(SubstituteData(d, field.Type), seen, path, Inside(cut, path, field.Type), entered) is { } why)
                             {
                                 return why with { Why = $"its field `{field.Name}`: {why.Why}" };
                             }
@@ -1366,7 +1371,7 @@ public sealed partial class Checker
 
                         foreach (var derived in dataTypes.Values.Where(x => x.Base == d.Symbol))
                         {
-                            if (KeyOf(new DataType(derived, derived.TypeParameters.Select(t => (KurzType)new TypeParameterType(t)).ToList()), seen, path, cut) is { } inherited)
+                            if (KeyOf(new DataType(derived, derived.TypeParameters.Select(t => (KurzType)new TypeParameterType(t)).ToList()), seen, path, cut, entered) is { } inherited)
                             {
                                 return inherited with { Why = $"its derived type `{derived.Name}`: {inherited.Why}" };
                             }
@@ -1415,13 +1420,17 @@ public sealed partial class Checker
     }
 
     /// <summary>Whether a type names the data type, itself or inside its parts.</summary>
-    private static bool Names(KurzType type, DataSymbol data) => type switch
+    private static bool Names(KurzType type, DataSymbol data) => Names(type, data, []);
+
+    /// <summary>The walk of <see cref="Names(KurzType, DataSymbol)"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
+    private static bool Names(KurzType type, DataSymbol data, HashSet<UnionSymbol> entered) => type switch
     {
-        DataType d => ReferenceEquals(d.Symbol, data) || d.TypeArguments.Any(a => Names(a, data)),
-        ListType l => Names(l.Element, data),
-        MapType m => Names(m.Key, data) || Names(m.Value, data),
-        UnionType u => u.Cases.Any(c => Names(c, data)),
-        FunctionType f => f.Parameters.Any(p => Names(p, data)) || Names(f.Result, data),
+        DataType d => ReferenceEquals(d.Symbol, data) || d.TypeArguments.Any(a => Names(a, data, entered)),
+        ListType l => Names(l.Element, data, entered),
+        MapType m => Names(m.Key, data, entered) || Names(m.Value, data, entered),
+        UnionType { Named: { } n } when !entered.Add(n) => false,
+        UnionType u => u.Cases.Any(c => Names(c, data, entered)),
+        FunctionType f => f.Parameters.Any(p => Names(p, data, entered)) || Names(f.Result, data, entered),
         _ => false,
     };
 
@@ -1504,7 +1513,10 @@ public sealed partial class Checker
     /// cases takes <c>==</c> (section 4, the owner, 2026-10-30, "Case and value, as Rust"). It is also why <c>==</c> does not take two
     /// values of a union.
     /// </summary>
-    private (bool Mismatch, string Why)? ItemEquality(KurzType item)
+    private (bool Mismatch, string Why)? ItemEquality(KurzType item) => ItemEquality(item, []);
+
+    /// <summary>The walk of <see cref="ItemEquality(KurzType)"/>: a named union entered already adds nothing, so one that holds itself through a list ends (D22).</summary>
+    private (bool Mismatch, string Why)? ItemEquality(KurzType item, HashSet<UnionSymbol> entered)
     {
         switch (item)
         {
@@ -1513,11 +1525,13 @@ public sealed partial class Checker
             case PrimitiveType:
                 return null;
             case ListType l:
-                return ItemEquality(l.Element) is { } inner ? inner with { Why = $"its items: {inner.Why}" } : null;
+                return ItemEquality(l.Element, entered) is { } inner ? inner with { Why = $"its items: {inner.Why}" } : null;
             case DataType:
                 return HeldEquality(item, [], [], []);
+            case UnionType { Named: { } n } when !entered.Add(n):
+                return null;
             case UnionType u:
-                return u.Cases.Where(c => c is not NullType).Select(ItemEquality).FirstOrDefault(w => w is not null); // N10: `null` equals `null` alone
+                return u.Cases.Where(c => c is not NullType).Select(c => ItemEquality(c, entered)).FirstOrDefault(w => w is not null); // N10: `null` equals `null` alone
             case MapType m:
                 return (true, $"`==` between two `{m}` is `type-mismatch`");
             case FunctionType or CFunctionType or HandleType or HasherType or CommandType or ChildProcessType or VoidType:
@@ -1679,7 +1693,11 @@ public sealed partial class Checker
             return view; // R19: `AtomicLong.FromPtr(p)`
         }
 
-        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _))
+        // K7: a field of the class named alone in its method is the field before a name every file sees, `Log.Add(note)` on a field
+        // `Log` among them, as C#'s lookup of a simple name finds a member of the enclosing type first (§4, the owner, 2026-12-15,
+        // issue 827, comment 7731847147, "The field, always")
+        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _)
+            && ImplicitField(n.Name) is null)
         {
             if (IsUnreadName(n.Name) || ProcessNameAsValue(n.Name, n.Line) || UnreadTypeMember(n.Name, m.Member, m.Line) || TypeParameterMember(n.Name, m.Member, m.Line))
             {

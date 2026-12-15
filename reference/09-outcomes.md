@@ -147,6 +147,60 @@ function at that point and becomes its result.
 
 Case: [outcomes/unwrap.kz](../corpus/outcomes/unwrap.kz)
 
+Case: [outcomes/void-case-passed-on.kz](../corpus/outcomes/void-case-passed-on.kz)
+```kurz
+data Bad
+
+int | void F(int i) {
+    if i == 1 {
+        return
+    }
+
+    return i
+}
+
+// the `void` case of F leaves G as G's `void` case, with no `else`, and carries no value
+int | void G(int i) {
+    x = F(i)
+    return x + 1
+}
+
+int | Bad | void H(int i) {
+    if i == 1 {
+        return
+    }
+
+    if i == 2 {
+        return Bad
+    }
+
+    return i
+}
+
+// the `void` case no arm takes leaves K as K's `void` case
+int | void K(int i) {
+    x = H(i) else {
+        Bad => 0
+    }
+
+    return x + 1
+}
+
+for i in 1..2 {
+    match G(i) {
+        int n => print(n)
+        void => print("none")
+    }
+}
+
+for i in 1..3 {
+    match K(i) {
+        int n => print(n)
+        void => print("none")
+    }
+}
+```
+
 ### O3 (decided, §5) Honest signatures
 
 A case that can leave a function this way has to be listed in that function's own return type.
@@ -922,7 +976,13 @@ still propagates (O2, O3). An arm either recovers with a value, which takes the 
 success value; or returns another case from the calling function; or throws; or does a `break` or a
 `continue` of the loop around the call, as a `break` in an arm of Rust's `match` has the type `!` and
 C#'s `catch` can `break` (§5, the owner, 2026-12-14, issue 818, comment 7690979037, "Yes, as Rust's !
-arms"); with no loop around the call, either is `break-outside-loop` (C7). When the success
+arms"); with no loop around the call, either is `break-outside-loop`, as a jump with no loop around it
+in its function or its lambda is (C7, C12; §8, the owner, 2026-12-04, issue 39, comment 7406616704,
+Q10, "The build's order, stated"). A call in a `for`'s collection stands outside that loop, which
+reads it once before its first round, as Rust lowers a `for`'s head, and in a `while`'s condition,
+which each round reads, a `break` or a `continue` with no label in an arm is `break-outside-loop` at
+the jump, as Rust refuses one (E0590), and one with a label leaves the loop it names *(assumed, §5:
+the reading of a loop's header, which the answer did not name)*. When the success
 case is `void` (O10) there is no value to recover with, and an arm is a statement, or a block of
 statements between braces, after which the program goes on after the call; `print("none")` in
 O10's case is such an arm. A block of statements is allowed in every arm; its last statement is
@@ -1077,6 +1137,98 @@ n = F(1) else {
 }
 
 print(n)
+```
+
+Case: [outcomes/else-arm-break-for-collection.kz](../corpus/outcomes/else-arm-break-for-collection.kz)
+```kurz
+data Bad(int N)
+
+List<int> | Bad Items(int i) {
+    if i == 1 {
+        return Bad(i)
+    }
+
+    return [i, i]
+}
+
+// a call in a `for`'s collection stands outside that loop, which reads it once before its first round, so that a `break` in an arm
+// of its postfix `else` leaves the loop around the `for` (O5)
+for i in 0..<3 {
+    for x in Items(i) else {
+        Bad => break
+    } {
+        print(x)
+    }
+
+    print("round {i}")
+}
+
+print("after")
+```
+
+Case: [outcomes/else-arm-break-while-condition.kz](../corpus/outcomes/else-arm-break-while-condition.kz)
+```kurz
+data Bad(int N)
+
+int | Bad F(int i) {
+    if i == 2 {
+        return Bad(i)
+    }
+
+    return i
+}
+
+// a `while`'s condition is read at each round, so a `break` with no label in an arm of a postfix `else` there is
+// `break-outside-loop` at the jump, as Rust refuses one (O5, C7)
+for i in 0..<3 {
+    mut k = 0
+    while F(k) else {
+        Bad => break
+    } < 5 {
+        print(k)
+        k = k + 1
+    }
+
+    print(i)
+}
+
+print("after")
+```
+
+Case: [outcomes/else-arm-break-after-loop.kz](../corpus/outcomes/else-arm-break-after-loop.kz)
+```kurz
+data Bad(int N)
+
+int | Bad F(int i) {
+    if i == 2 {
+        return Bad(i)
+    }
+
+    return i
+}
+
+int Two(int a, int b) => a * 10 + b
+
+// a loop in the block of an arm of a postfix `else` leaves no label of its own to an `else` after it in the same statement, whose
+// `break` leaves the loop around the call (O5)
+int G() {
+    for i in 0..<4 {
+        n = Two(F(i + 5) else {
+            Bad => {
+                while true {
+                    return 100
+                }
+            }
+        }, F(i) else {
+            Bad => break
+        })
+        print(n)
+    }
+
+    return -1
+}
+
+print(G())
 ```
 
 Case: [outcomes/else-arm-match.kz](../corpus/outcomes/else-arm-match.kz)

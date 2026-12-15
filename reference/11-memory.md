@@ -33,7 +33,13 @@ below 0, counts the times a walk meets it (§3, §4, the owner, 2026-11-05, pull
 6664352637). *(assumed, §3, §4: a derived block's base's fields first, a reading from D7 of the
 owner's answer of 2026-11-05, issue 110, comment 6657251329, which recorded it as a reading; a
 derived class's base's fields first, a reading of the same answer, as K6 lays the base's fields out
-first)* No case shows the order: a release runs no code of the
+first)* A list or a map whose items hold a list or a map of its own type through plain data values,
+unions, lists and maps, as the items of `List<L>` do with `data L(int Value, List<L> Rest)`, is a
+chain too: its block whose last count ends waits on a work list as a block does, and what its items
+hold is let go of from there, after the value that held it, so that such a chain of any length is
+freed without exhausting the stack, and such a list or map is not let go of in parts *(assumed, §3:
+the build's reading of "Iterative, never crashes" for a chain through a list or a map)*. No case
+shows the order: a release runs no code of the
 program between two fields, and a handle that closes at its last count (S5) shows it only outside
 the program, where the compiler's tests read it from a runtime that writes the descriptor of each
 file it closes.
@@ -96,6 +102,54 @@ match head {
 }
 
 head = End
+print("freed")
+```
+
+Case: [memory/data-chain-list-freed.kz](../corpus/memory/data-chain-list-freed.kz)
+```kurz
+data L(int Value, List<L> Rest)
+
+mut L head = L(0, [])
+for i in 1..<1000000 {
+    head = L(i, [head])
+}
+
+print(head.Value)
+head = L(-1, [])
+print("freed")
+```
+
+Case: [memory/data-chain-union-list-freed.kz](../corpus/memory/data-chain-union-list-freed.kz)
+```kurz
+data End
+data U(int Value, List<U | End> Rest)
+
+mut U head = U(0, [])
+for i in 1..<1000000 {
+    List<U | End> rest = [head]
+    head = U(i, rest)
+}
+
+print(head.Value)
+head = U(-1, [])
+print("freed")
+```
+
+Case: [memory/data-chain-map-freed.kz](../corpus/memory/data-chain-map-freed.kz)
+```kurz
+// 100000 links, which a release that calls itself for each link ends with `stack-overflow` on a stack of 8 MiB; a million links
+// through maps take more than 512 MiB
+data M(int Value, Map<int, M> Rest)
+
+mut M head = M(0, Map<int, M>())
+for i in 1..<100000 {
+    mut rest = Map<int, M>()
+    rest[i] = head
+    head = M(i, rest)
+}
+
+print(head.Value)
+head = M(-1, Map<int, M>())
 print("freed")
 ```
 

@@ -1,0 +1,15 @@
+// expect: output
+// | 999999
+// | freed
+// rules: R1
+
+data L(int Value, List<L> Rest)
+
+mut L head = L(0, [])
+for i in 1..<1000000 {
+    head = L(i, [head])
+}
+
+print(head.Value)
+head = L(-1, [])
+print("freed")

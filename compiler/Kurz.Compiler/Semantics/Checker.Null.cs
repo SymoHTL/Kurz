@@ -369,7 +369,10 @@ public sealed partial class Checker
             if (condition is not null)
             {
                 var calls = callsRun;
+                var outer = frame.ConditionLoops;
+                frame.ConditionLoops = frame.LoopDepth; // O5: a jump with no label in the condition leaves no loop (Checker.cs, `BreakStatement`)
                 CheckCondition(condition);
+                frame.ConditionLoops = outer;
                 constant = ConstantCondition(condition);
                 tested = frame.Known; // what the condition's `mut` arguments changed, while the head stays what a round comes back to
                 testedMoves = frame.Moves;

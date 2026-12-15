@@ -616,8 +616,9 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // thread sleeps a second before each call it makes (`JobRun` on Linux, `JobMade` on Windows): the file made in the block of an
         // `attempt` is written under `within 100ms`, the cut ends the block's child, and the top-level code makes another file and
         // holds it open past the write's end, both files read after it. The crash a cut raises closes the files of the code it ends
-        // before the answer (`std.HandlesShut`; S5, issue 799), so that the write's file is let go of while the write runs, and the
-        // case holds the close that waits. Built on every system against each runtime, and run on the host's
+        // before the answer (`std.HandlesShut`; S5, issue 799), a file a cut call still uses among them, whose descriptor closes at that
+        // call's end, which the answer does not wait for, so that the write's file is let go of while the write runs, and the case holds
+        // the close that waits. Built on every system against each runtime, and run on the host's
         const string text = """
             string Text(string path) {
                 bytes = File.ReadAll(path) else {
@@ -796,6 +797,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         class Lists(List<Pair> One, List<Pair> Two)
         class Tables(Map<string, Pair> One, Map<string, Pair> Two)
         data Fns(() => bool F, () => bool G, Fns? Next)
+        data Branch(File H, List<Branch> Kids)
+        data Grove(Map<int, Grove> Kids, File H)
 
         () => bool Make(A x, A y) => () => x.Inner == null && y.Inner == null
 
@@ -822,6 +825,14 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         void EndLists(Lists l) {}
         void EndTables(Tables t) {}
         void EndFns(Fns f) {}
+        void EndBranch(Branch b) {}
+        void EndGrove(Grove g) {}
+
+        Map<int, Grove> | IoError Plot() {
+            mut m = Map<int, Grove>()
+            m[1] = Grove(Map<int, Grove>(), File.Create("1.txt"))
+            return m
+        }
 
         void | IoError Fields() {
             EndP(P(A(File.Create("1.txt"), A(File.Create("2.txt"), null)), A(File.Create("3.txt"), A(File.Create("4.txt"), null))))
@@ -870,6 +881,14 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             EndLists(Both())
         }
 
+        void | IoError Branches() {
+            EndBranch(Branch(File.Create("1.txt"), [Branch(File.Create("2.txt"), [Branch(File.Create("3.txt"), [])]), Branch(File.Create("4.txt"), [Branch(File.Create("5.txt"), [])])]))
+        }
+
+        void | IoError Groves() {
+            EndGrove(Grove(Plot(), File.Create("2.txt")))
+        }
+
         void | IoError All() {
             Fields()
             Blocks()
@@ -882,6 +901,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Maps()
             Closures()
             Twice()
+            Branches()
+            Groves()
         }
 
         All() else {
@@ -933,11 +954,16 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // two fields do (R1, section 3, the owner, 2026-11-05, pull request 332, comment 6664352637), where the second's handles closed
         // first before; and one list in two fields of one instance ends once. The same runs on the fenced allocator, which ends the
         // process on a read of a freed block: a release that freed that list the first time its walk back to front met it would read
-        // it again at the other field. The text the edit searches for is the start of `CloseFile` as `runtime/linux/linux.kz` writes it,
-        // its lines `Mark(fd, false)` and `CutDropped(fd)` among it, and the write of the descriptor goes at the start of its `raw` block
+        // it again at the other field. A list of a chain, whose items hold a list of their own type, waits on a work list as a block
+        // does (issue 824): its items' handles close when the list ends, in their order, and then the items' nested lists end in the
+        // items' order, depth-first, `3, 4, 6, 5, 7`, where the release that called itself for each item closed them depth-first,
+        // `3, 4, 5, 6, 7`; and a map of a chain in a field before a handle ends after that handle, `4, 3`, as a block in that field
+        // does, where its entries' handles closed first, `3, 4`. The text the edit searches for is the start of `CloseFile` as
+        // `runtime/linux/linux.kz` writes it, its lines `Mark(fd, false)` and `CutDropped(fd)` among it, and the write of the
+        // descriptor goes at the start of its `raw` block
         (string, string, string) close = ("runtime/linux/linux.kz", "pub long CloseFile(int fd) {\n    Mark(fd, false)\n    if CutDropped(fd) {\n        return 0\n    }\n\n    mut long result = 0\n    raw {\n", "pub long CloseFile(int fd) {\n    Mark(fd, false)\n    if CutDropped(fd) {\n        return 0\n    }\n\n    mut long result = 0\n    raw {\n        mut byte mark = byte(fd + 48)\n        Write(1, &mark, 1)\n        mark = byte(10)\n        Write(1, &mark, 1)\n");
         var closes = ListTests.Edited(close);
-        Ran(Ends, "ends-in-order", ["3", "4", "5", "6", "3", "4", "5", "6", "3", "4", "5", "3", "4", "5", "3", "5", "4", "6", "4", "3", "3", "4", "5", "3", "5", "7", "4", "6", "8", "3", "5", "4", "6", "3", "5", "4", "6", "3", "4"], runtimes: [closes, ListTests.Edited([.. ListTests.Fence, close])]);
+        Ran(Ends, "ends-in-order", ["3", "4", "5", "6", "3", "4", "5", "6", "3", "4", "5", "3", "4", "5", "3", "5", "4", "6", "4", "3", "3", "4", "5", "3", "5", "7", "4", "6", "8", "3", "5", "4", "6", "3", "5", "4", "6", "3", "4", "3", "4", "6", "5", "7", "4", "3"], runtimes: [closes, ListTests.Edited([.. ListTests.Fence, close])]);
 
         // a map's entries end in the map's order, the order a `for` over it gives, which no test may expect (M10): the keys a `for`
         // prints, each the descriptor of its value's file, are the descriptors closed after them, in the same order, where the
@@ -2651,6 +2677,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             client.SetWriteTimeout(1ns)
             print(Bound(5, 20))
             print(Bound(5, 21) != "0 0")
+            client.SetWriteTimeout(2s)
+            print(Bound(5, 21))
             client.SetReadTimeout(null)
             print(Bound(5, 20))
             client.Close()
@@ -2671,7 +2699,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // default, which Linux would otherwise copy from the listener; a time cut down to whole microseconds, as Rust's `set_timeout` cuts it, which Linux keeps in its own ticks,
         // rounding a part of one up, so that 1.5 s and 1 ns read back as 1.5 s and a 1 ns that rounded up would not; a positive time that
         // comes to no microsecond raised to 1, a bound and not none; and `null` no bound
-        string[] lines(string seconds) => ["0 0 0 0", $"{seconds} 0 {seconds} 0", $"{seconds} 0 {seconds} 0", "2 500000 0 0", $"{seconds} 0 {seconds} 0", "0 0", "1 500000", "true", "0 0"];
+        string[] lines(string seconds) => ["0 0 0 0", $"{seconds} 0 {seconds} 0", $"{seconds} 0 {seconds} 0", "2 500000 0 0", $"{seconds} 0 {seconds} 0", "0 0", "1 500000", "true", "2 0", "0 0"];
         Ran(Bounds, "socket-bounds", lines("5"), grants: ["raw", "native"]);
 
         // the positive control: the default the runtime sets, 7 seconds, read back as 7
@@ -3051,16 +3079,21 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         """;
 
     [Fact]
-    public void A_build_for_windows_ends_the_creation_of_a_directory_at_the_root_of_a_drive_with_other_as_rust_ends_it()
+    public void A_build_for_windows_ends_the_creation_of_a_directory_at_the_root_of_a_prefix_with_other_as_rust_ends_it()
     {
-        // S6 with section 12 (`Directory.Create` "as Rust's `fs::create_dir_all`"): in a build for Windows the parent of a directory in
-        // the root of a drive is that root, its ASCII letter, its colon and its separator, as Rust 1.82's `Path::parent` gives it, and
-        // the root has none, so that a `NotFound` of the root's creation, on a drive that is not there, ends the walk with -4099, `Other`
-        // with the number 0, where Rust's `create_dir_all` gives `Uncategorized`; nothing here runs on Windows
+        // S8 with section 12 (`Directory.Create` "as Rust's `fs::create_dir_all`"; issue 825): in a build for Windows the walk of the
+        // creation of a directory ends at the root of the path, a prefix `Prefix` reads, a drive's, a share's, a verbatim one or a
+        // device's, and the separator after it, which Rust 1.82's `Path::parent` gives no parent, read once for a call (`RootBytes`),
+        // so that a `NotFound` of the root's creation, on a drive or a share that is not there, ends the walk with -4099, `Other` with
+        // the number 0, where Rust's `create_dir_all` gives `Uncategorized`; nothing here runs on Windows, and
+        // `ChildTests.On_windows_the_creation_of_a_directory_ends_its_walk_at_the_root_of_a_prefix_as_rust_s_path_parent_ends_it` runs
+        // the walk on this machine
         var windows = Compile(EveryFileCall, Builder.CheckRuntime(Target.Windows));
         Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
-        var made = SysBody(windows.Program.Ir.ReplaceLineEndings("\n"), "CreateDirectories");
-        Assert.Matches(@"\bi8 58\b", made);
+        var ir = windows.Program.Ir.ReplaceLineEndings("\n");
+        Assert.Matches(@"call i64 @""?rt\.sys\.Created\b", SysBody(ir, "CreateDirectories"));
+        var made = SysBody(ir, "Created");
+        Assert.Matches(@"call i64 @""?rt\.sys\.RootBytes\b", made);
         Assert.Contains("i64 -4099", made, StringComparison.Ordinal);
     }
 
@@ -3287,7 +3320,10 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // poll while one it cancelled has not come back, so that an actor that left a thread with a poll cancelled there does not poll
         // the socket beside it on its new thread, the case wepoll's issue 35 reports can lose a wake: a poll is made only once the
         // socket's slot is taken, under the lock of the table of the sockets (`PollTaken` before `NtDeviceIoControlFile`), and a poll's
-        // packet gives the slot up and wakes the poll state that waits on it by a packet on its thread's port (`PollGiven`)
+        // packet gives the slot up and wakes the poll state that waits on it by a packet on its thread's port (`PollGiven`); and a
+        // worker that runs actors looks at its port while a poll of its own stands in the driver (`PollsOut` before `Polled` in
+        // `WorkerTurn`), so that the packet of a poll cancelled after its actor left the thread hands the socket on (the reading of
+        // pull request 826's round, entry 94)
         const string text = "void | IoError Bound() {\n    s = TcpStream.Connect(\"127.0.0.1:1\")\n    s.SetReadTimeout(1s)\n    mut into = Bytes()\n    s.Read(mut into, 1)\n}\n\nBound() else {\n    IoError e => print(e)\n}\n";
         var built = Compile(text, Builder.CheckRuntime(Target.Windows));
         Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
@@ -3303,6 +3339,32 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var locked = given.IndexOf("@AcquireSRWLockExclusive(", StringComparison.Ordinal);
         var woken = given.IndexOf("@PostQueuedCompletionStatus(", StringComparison.Ordinal);
         Assert.True(locked >= 0 && woken > locked && given.IndexOf("@ReleaseSRWLockExclusive(", StringComparison.Ordinal) > woken, given);
+        const string actors = "actor Counter {\n    mut long count = 0\n\n    pub void Add(long n) {\n        count = count + n\n    }\n\n    pub long Get() => count\n}\n\n"
+            + "c = spawn Counter()\nsend c.Add(2)\nprint(c.Get())\n";
+        var workers = Compile(actors, Builder.CheckRuntime(Target.Windows));
+        Assert.True(workers.Program is not null, string.Join("; ", workers.Diagnostics.Sorted));
+        var turn = System.Text.RegularExpressions.Regex.Match(workers.Program.Ir.ReplaceLineEndings("\n"), @"^define [^\n]*@""?rt\.common\.WorkerTurn\b[^\n]*\n(.*?)\n\}",
+            System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.True(turn.Success, "no `WorkerTurn` of the runtime in the IR");
+        var outs = System.Text.RegularExpressions.Regex.Match(turn.Groups[1].Value, @"call [^\n]*@""?rt\.sys\.PollsOut\b");
+        var looked = System.Text.RegularExpressions.Regex.Match(turn.Groups[1].Value, @"call [^\n]*@""?rt\.common\.Polled\b");
+        Assert.True(outs.Success && looked.Success && outs.Index < looked.Index, turn.Groups[1].Value);
+    }
+
+    [Fact]
+    public void A_build_for_windows_takes_a_socket_s_mark_off_with_its_slot_looked_up_under_the_lock_of_the_table()
+    {
+        // Issue 828: `UnmarkSocket` looks the socket's slot up once it holds the lock of the table of the sockets, as `MarkSocket`
+        // reads the table under it, so that a growth of the table on another thread between the lookup and the lock does not leave the
+        // closed socket's number in the new table while the 0 goes into the old one; read in the IR, which no run of two threads holds
+        const string text = "void | IoError Main() {\n    s = TcpStream.Connect(\"127.0.0.1:1\")\n    s.Close()\n}\n\nMain() else {\n    IoError e => print(e)\n}\n";
+        var built = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        var unmark = SysBody(built.Program.Ir.ReplaceLineEndings("\n"), "UnmarkSocket");
+        var locked = unmark.IndexOf("@AcquireSRWLockExclusive(", StringComparison.Ordinal);
+        var slot = System.Text.RegularExpressions.Regex.Match(unmark, @"call [^\n]*@""?rt\.sys\.SocketSlot\b");
+        var released = unmark.IndexOf("@ReleaseSRWLockExclusive(", StringComparison.Ordinal);
+        Assert.True(locked >= 0 && slot.Success && slot.Index > locked && released > slot.Index, unmark);
     }
 
     [Fact]

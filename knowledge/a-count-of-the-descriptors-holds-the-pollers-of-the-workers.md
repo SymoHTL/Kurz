@@ -1,6 +1,6 @@
 ---
 name: a-count-of-the-descriptors-holds-the-pollers-of-the-workers
-description: The case system/parallel-file-crash.kz counted every entry of /proc/self/fd before and after a run whose crash closes two files, and the gates job read two fewer on pull requests 814, 819 and 816 and a local run of the gates one more (2026-12-14), none of which touches the runtime, and a load of four programs at once read from two fewer to five more in 31 of 50 rounds. Each worker thread of the scheduler opens its poller, an epoll, at its own start, which can come after any count, and on `main` of that day a crash answered the attempt before its heap's files closed; a count of a process's descriptors in a case leaves out each epoll that waits on something (a `tfd:` line in its fdinfo) and is read where nothing it counts can still close
+description: The case system/parallel-file-crash.kz counted every entry of /proc/self/fd before and after a run whose crash closes two files, and the gates job read two fewer on pull requests 814, 819 and 816 and a local run of the gates one more (2026-12-14), none of which touches the runtime, and a load of four programs at once read from two fewer to five more in 31 of 50 rounds. Each worker thread of the scheduler opens its poller, an epoll, at its own start, which can come after any count, and on `main` of that day a crash answered the attempt before its heap's files closed; a count of a process's descriptors in a case leaves out each `epoll` (the flags `02000002` in its fdinfo) and is read where nothing it counts can still close
 metadata:
   type: feedback
 ---
@@ -37,11 +37,10 @@ Under that load, on 2026-12-14, the case as it was failed 31 of 50 rounds, from 
 
 ## What to do
 
-- A count of a process's descriptors in a case leaves out the pollers of the worker threads: each descriptor whose fdinfo has a
-  `tfd:` line, an `epoll` that waits on something, whoever opened it. An `epoll` that waits on nothing has no such line and is
-  counted, and a leaked `epoll` that waits on something is not; the files a case is about are counted. A worker's poller between its
-  creation and the add of its `eventfd` lists no `tfd:` line and counts: a window of two system calls the case keeps, seen in none
-  of the 100 runs of issue 813's trace.
+- A count of a process's descriptors in a case leaves out the pollers of the worker threads: each descriptor whose fdinfo gives the
+  flags `02000002`, an `epoll`'s, whoever opened it and whether or not it waits on something, so that a poller counts in no count
+  whenever its worker starts; the files a case is about have `O_LARGEFILE` among their flags, `02100001` for a file made to write
+  on Linux x86-64, and are counted (a probe, 2026-12-15).
 - The read of the fdinfo of the listing's own number, closed by then, fails with `NotFound` (a probe on Linux x86-64, 2026-12-14):
   the read takes that number, the lowest free one, for a descriptor of its own while the system looks its path up. So the listing's
   own entry counts in no count.

@@ -20,10 +20,12 @@ public sealed partial class Checker
 
     /// <summary>R19: a name of an atomic type where no variable refused so gives it, whose reads report nothing more (E1).</summary>
     private bool IsAtomicName(string name) =>
-        name is "AtomicBool" or "AtomicInt" or "AtomicLong" or "AtomicPtr" && Lookup(name).Variable is null && !(frame.Reserved?.Contains(name) ?? false);
+        name is "AtomicBool" or "AtomicInt" or "AtomicLong" or "AtomicPtr" && Lookup(name).Variable is null && !(frame.Reserved?.Contains(name) ?? false)
+        && ImplicitField(name) is null; // K7: a field of the class named alone in its method is the field (issue 827)
 
     /// <summary>R19: <c>Fence</c>, where no variable refused so gives the name.</summary>
-    private bool IsFenceName(string name) => name == "Fence" && Lookup(name).Variable is null && !(frame.Reserved?.Contains(name) ?? false);
+    private bool IsFenceName(string name) => name == "Fence" && Lookup(name).Variable is null && !(frame.Reserved?.Contains(name) ?? false)
+        && ImplicitField(name) is null; // K7 (issue 827)
 
     private static Atomic AtomicOf(string name) => name switch
     {
