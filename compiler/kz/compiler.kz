@@ -587,6 +587,8 @@ bool IsKeyword(string word) => match word {
     "print" => true
     "data" => true
     "enum" => true
+    "match" => true
+    "union" => true
     else => false
 }
 
@@ -610,7 +612,6 @@ bool IsRefused(string word) => match word {
     "weak" => true
     "raw" => true
     "use" => true
-    "match" => true
     "throw" => true
     "null" => true
     "sbyte" => true
@@ -640,7 +641,6 @@ bool IsRefused(string word) => match word {
     "SizeOf" => true
     "thread" => true
     "closed" => true
-    "union" => true
     "const" => true
     "assert" => true
     "test" => true
@@ -792,7 +792,8 @@ int Escaped(Bytes source, int at) {
 
 // The sign at `at`: `;`, which ends no statement (L5); the parentheses and the comma of a call and of parameters (F1); the braces
 // of a block (C1); the operators `+ - * / %`, `== != < <= > >=` and `&& || !` (T18); the `=` of a declaration or an assignment
-// (V1, V8); the `=>` of a function's body (F2); the ranges `..` and `..<` (C8); and the `.` of a member (D1, D12). The wrapping
+// (V1, V8); the `=>` of a function's body (F2) and of an arm (C4); the `|` between the cases of a union (D9); the ranges `..` and
+// `..<` (C8); and the `.` of a member (D1, D12). The wrapping
 // operators (T12), the shifts (T22), a compound assignment, a `.` before a digit and every other sign are `not supported`.
 string | Fail LexSign(Bytes source, int at, int line) {
     n = source.Count
@@ -838,6 +839,10 @@ string | Fail LexSign(Bytes source, int at, int line) {
         return Cut(source, at, at + 2)
     }
 
+    if c == 124 && d != 61 {
+        return "|"
+    }
+
     if c == 46 && d == 46 {
         if at + 2 < n && source[at + 2] == 60 {
             return "..<"
@@ -869,12 +874,14 @@ string | Fail LexSign(Bytes source, int at, int line) {
 
 // A type of the subset (T1): a primitive, `int`, `long`, `bool`, `string` or `void`, the empty name where no type is written or
 // none is known; a name the parser read where a type stands, before the checker finds the type it names; and a `data` type or an
-// `enum` of the file (D1, D12), by its name.
+// `enum` of the file (D1, D12), by its name; and a union (D9, D22), by its key (Shape), the cases of a written union joined by
+// `|` where the parser reads them.
 data Prim(string Name)
 data Named(string Name)
 data DataOf(string Name)
 data EnumOf(string Name)
-union Type(Prim, Named, DataOf, EnumOf)
+data UnionOf(string Key)
+union Type(Prim, Named, DataOf, EnumOf, UnionOf)
 
 Type NoType() => Prim("")
 
@@ -900,6 +907,7 @@ string TypeName(Type type) {
         Named n => name = n.Name
         DataOf d => name = d.Name
         EnumOf x => name = x.Name
+        UnionOf u => name = u.Key
     }
 
     return name
@@ -913,7 +921,16 @@ data Call(int Line, string Callee, List<Expr> Args)
 data Unary(int Line, string Op, Expr Operand)
 data Binary(int Line, string Op, Expr Left, Expr Right)
 data Member(int Line, Expr Target, string Id)
-union Expr(Num, Str, Truth, Name, Call, Unary, Binary, Member)
+
+// An arm of a `match` or of a postfix `else` (C4, C9, O5): a type, with a name for the value as that type or none (Kind 0); a
+// literal or a value of an enum (Kind 1); or `else`, with a name for what no arm before it matched or none (Kind 2); its body, a
+// block, `Braced` where it is written in braces, or the value it gives, a statement's or an expression's.
+data MatchArm(int Line, int Kind, Type Type, Expr Value, string Bind, Block Body, Expr Result, bool Braced)
+data MatchExpr(int Line, Expr Subject, List<MatchArm> Arms)
+
+// O5: a call with a postfix `else`: the line of the `else` and its arms, read as arms of `match`.
+data Rescue(int Line, Call Target, List<MatchArm> Arms)
+union Expr(Num, Str, Truth, Name, Call, Unary, Binary, Member, MatchExpr, Rescue)
 
 data Print(int Line, Expr Value)
 data Run(int Line, Call Target)
@@ -927,7 +944,9 @@ data Break(int Line)
 data Continue(int Line)
 data Return(int Line, bool Valued, Expr Value)
 data Block(List<Stmt> Items)
-union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return)
+data MatchStmt(int Line, Expr Subject, List<MatchArm> Arms)
+data Handle(int Line, Rescue Value)
+union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle)
 
 data Param(int Line, Type Type, string Id)
 data Function(int Line, Type Type, string Id, List<Param> Params, Block Body)
@@ -943,7 +962,10 @@ data Choice(int Line, string Id, bool Numbered, long Number)
 
 data Enumeration(int Line, string Id, List<Choice> Values)
 
-data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, Block Main)
+// A named union (D22): its name and its cases, each a type with its line.
+data Alias(int Line, string Id, List<Param> Cases)
+
+data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main)
 
 int LineOf(Expr x) {
     mut line = 0
@@ -956,6 +978,8 @@ int LineOf(Expr x) {
         Unary a => line = a.Line
         Binary a => line = a.Line
         Member a => line = a.Line
+        MatchExpr a => line = a.Line
+        Rescue a => line = a.Line
     }
 
     return line
@@ -975,6 +999,8 @@ int StatementLine(Stmt s) {
         Break a => line = a.Line
         Continue a => line = a.Line
         Return a => line = a.Line
+        MatchStmt a => line = a.Line
+        Handle a => line = a.Line
     }
 
     return line
@@ -1072,17 +1098,22 @@ Program | Fail ParseProgram(Cursor c) {
     mut functions = List<Function>()
     mut records = List<Record>()
     mut enums = List<Enumeration>()
+    mut unions = List<Alias>()
     mut items = List<Stmt>()
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
         t = Peek(c)
+        n = TypeLength(c, 0)
         if IsWord(t, "data") {
             r = ParseRecord(c)
             records.Add(r)
         } else if IsWord(t, "enum") {
             x = ParseEnum(c)
             enums.Add(x)
-        } else if (IsTypeWord(t) || IsWord(t, "void")) && PeekAt(c, 1).Kind == Tk.Word && IsSign(PeekAt(c, 2), "(") {
+        } else if IsWord(t, "union") && IsCapital(PeekAt(c, 1)) {
+            u = ParseUnion(c)
+            unions.Add(u)
+        } else if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsSign(PeekAt(c, n + 1), "(") {
             f = ParseFunction(c)
             functions.Add(f)
         } else {
@@ -1094,7 +1125,91 @@ Program | Fail ParseProgram(Cursor c) {
         SkipNewlines(c)
     }
 
-    return Program(functions, records, enums, Block(items))
+    return Program(functions, records, enums, unions, Block(items))
+}
+
+// D9: how many tokens the type that starts `ahead` tokens on stands on, a word of a type or `void`, then `|` and a word for each
+// further case of a union; none where no type starts there.
+int TypeLength(Cursor c, int ahead) {
+    t = PeekAt(c, ahead)
+    if !IsTypeWord(t) && !IsWord(t, "void") {
+        return 0
+    }
+
+    mut n = 1
+    while IsSign(PeekAt(c, ahead + n), "|") && (IsTypeWord(PeekAt(c, ahead + n + 1)) || IsWord(PeekAt(c, ahead + n + 1), "void")) {
+        n = n + 2
+    }
+
+    return n
+}
+
+// A written type (T1): a primitive, `void` or a name of the file's types, or a union of them written `A | B` (D9), which the
+// checker reads from the names joined by `|`.
+Type | Fail ParseType(Cursor c) {
+    first = Take(c)
+    if !IsTypeWord(first) && !IsWord(first, "void") {
+        return Unexpected(first)
+    }
+
+    if !IsSign(Peek(c), "|") {
+        return TypeOf(first)
+    }
+
+    mut key = first.Text
+    while IsSign(Peek(c), "|") {
+        Take(c)
+        SkipNewlines(c)
+        part = Take(c)
+        if !IsTypeWord(part) && !IsWord(part, "void") {
+            return Unexpected(part)
+        }
+
+        key = "{key}|{part.Text}"
+    }
+
+    return Named(key)
+}
+
+// D22: a named union, `union`, its name and its cases in parentheses, each a type, inside which a line's end ends nothing (L4);
+// type parameters (D22, T19) and a union of no case are not read.
+Alias | Fail ParseUnion(Cursor c) {
+    word = Take(c)
+    name = Take(c)
+    open = Take(c)
+    if !IsSign(open, "(") {
+        return Unsupported(open.Line, "{Describe(open)} after the name of a union")
+    }
+
+    mut cases = List<Param>()
+    SkipNewlines(c)
+    if IsSign(Peek(c), ")") {
+        return Unsupported(Peek(c).Line, "a union with empty parentheses")
+    }
+
+    mut more = true
+    while more {
+        SkipNewlines(c)
+        t = Take(c)
+        if !IsTypeWord(t) && !IsWord(t, "void") {
+            return Unexpected(t)
+        }
+
+        if IsSign(Peek(c), "|") {
+            return Unsupported(t.Line, "an unnamed union as a case of a named union")
+        }
+
+        cases.Add(Param(t.Line, TypeOf(t), ""))
+        SkipNewlines(c)
+        separator = Take(c)
+        if IsSign(separator, ")") {
+            more = false
+        } else if !IsSign(separator, ",") {
+            return Unexpected(separator)
+        }
+    }
+
+    return Alias(word.Line, name.Text, cases)
 }
 
 // L2, L5: a statement ends its line; a `;` after it is `semicolon`.
@@ -1136,21 +1251,18 @@ Record | Fail ParseRecord(Cursor c) {
     mut open = true
     while open {
         SkipNewlines(c)
-        kind = Take(c)
-        if IsWord(kind, "void") {
+        kind = Peek(c)
+        if IsWord(kind, "void") && !IsSign(PeekAt(c, 1), "|") {
             return Fail(kind.Line, "syntax", "`void` is no type of a field (F4)")
         }
 
-        if !IsTypeWord(kind) {
-            return Unexpected(kind)
-        }
-
+        type = ParseType(c)
         id = Take(c)
         if !IsCapital(id) {
             return Unexpected(id)
         }
 
-        fields.Add(Field(id.Line, TypeOf(kind), id.Text))
+        fields.Add(Field(id.Line, type, id.Text))
         SkipNewlines(c)
         separator = Take(c)
         if IsSign(separator, ")") {
@@ -1233,7 +1345,8 @@ Enumeration | Fail ParseEnum(Cursor c) {
 // compilers give line 1), unlike the line where the header ends, which ParseBlockAfter gives the other constructs; the case
 // `control/brace-next-line-function.kz` holds it.
 Function | Fail ParseFunction(Cursor c) {
-    typeToken = Take(c)
+    typeToken = Peek(c)
+    result = ParseType(c)
     name = Take(c)
     if !IsName(name) {
         return Unsupported(name.Line, "the word `{name.Text}` as the name of a function")
@@ -1248,17 +1361,18 @@ Function | Fail ParseFunction(Cursor c) {
         mut open = true
         while open {
             SkipNewlines(c)
-            kind = Take(c)
+            kind = Peek(c)
             if !IsTypeWord(kind) {
-                return Unexpected(kind)
+                return Unexpected(Take(c))
             }
 
+            type = ParseType(c)
             id = Take(c)
             if !IsName(id) {
                 return Unexpected(id)
             }
 
-            parameters.Add(Param(id.Line, TypeOf(kind), id.Text))
+            parameters.Add(Param(id.Line, type, id.Text))
             SkipNewlines(c)
             separator = Take(c)
             if IsSign(separator, ")") {
@@ -1269,7 +1383,6 @@ Function | Fail ParseFunction(Cursor c) {
         }
     }
 
-    result = TypeOf(typeToken)
     t = Peek(c)
     mut items = List<Stmt>()
     if IsSign(t, "\{") {
@@ -1282,7 +1395,7 @@ Function | Fail ParseFunction(Cursor c) {
         Take(c)
         SkipNewlines(c)
         value = ParseExpr(c)
-        if typeToken.Text != "void" {
+        if result != VoidType() {
             items.Add(Return(t.Line, true, value))
         } else {
             match value {
@@ -1360,7 +1473,14 @@ Stmt | Fail ParseStatement(Cursor c) {
         return Return(t.Line, true, value)
     }
 
-    if word == "mut" || IsType(word) || (IsCapital(t) && PeekAt(c, 1).Kind == Tk.Word) {
+    if word == "match" {
+        Take(c)
+        subject = ParseExpr(c)
+        arms = ParseArms(c, t.Line, 0)
+        return MatchStmt(t.Line, subject, arms)
+    }
+
+    if word == "mut" || IsType(word) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|"))) {
         return ParseDeclare(c)
     }
 
@@ -1396,7 +1516,12 @@ Stmt | Fail ParseStatement(Cursor c) {
     if IsSign(after, "(") {
         Take(c)
         arguments = ParseArguments(c)
-        return Run(t.Line, Call(t.Line, word, arguments))
+        call = Call(t.Line, word, arguments)
+        if IsWord(Peek(c), "else") {
+            return Handle(t.Line, ParseRescue(c, call))
+        }
+
+        return Run(t.Line, call)
     }
 
     if IsSign(after, ".") {
@@ -1436,18 +1561,18 @@ Stmt | Fail ParsePath(Cursor c) {
 // value (V11), which may stand on the line after the `=` (L4); a written type is a primitive or a name that starts with a capital
 // before the name of the variable.
 Stmt | Fail ParseDeclare(Cursor c) {
-    first = Take(c)
+    first = Peek(c)
     mut isMut = false
     mut kind = NoType()
     if first.Text == "mut" {
+        Take(c)
         isMut = true
-        if Peek(c).Kind == Tk.Word && IsType(Peek(c).Text) {
-            kind = TypeOf(Take(c))
-        } else if IsCapital(Peek(c)) && PeekAt(c, 1).Kind == Tk.Word {
-            kind = TypeOf(Take(c))
+        n = TypeLength(c, 0)
+        if n > 0 && PeekAt(c, n).Kind == Tk.Word {
+            kind = ParseType(c)
         }
     } else {
-        kind = TypeOf(first)
+        kind = ParseType(c)
     }
 
     name = Take(c)
@@ -1511,6 +1636,177 @@ Stmt | Fail ParseFor(Cursor c) {
     to = ParseAdditive(c)
     body = ParseBlockAfter(c, c.Last)
     return For(word.Line, name.Text, from, to, range.Text == "..", range.Line, body)
+}
+
+// C1, C4, C9: the arms of a `match`, between braces that open on the line of `match`, `braces-required` at that line where they do
+// not, one arm on each line (ParseArm); an arm after `else` is `syntax` (C9).
+List<MatchArm> | Fail ParseArms(Cursor c, int line, int mode) {
+    open = Peek(c)
+    if !IsSign(open, "\{") {
+        if Ends(open) && mode < 2 {
+            return Fail(line, "braces-required", "the arms of `match` open on its line (C1)")
+        }
+
+        return Unexpected(open)
+    }
+
+    Take(c)
+    mut arms = List<MatchArm>()
+    mut sawElse = false
+    mut more = true
+    while more {
+        SkipNewlines(c)
+        t = Peek(c)
+        if IsSign(t, "}") {
+            Take(c)
+            more = false
+        } else if t.Kind == Tk.End {
+            return Unsupported(t.Line, "a `match` whose arms do not end")
+        } else {
+            arm = ParseArm(c, mode)
+            if sawElse && mode == 2 {
+                return Unsupported(arm.Line, "an arm after `else` among the arms of a postfix `else`")
+            }
+
+            if sawElse {
+                return Fail(arm.Line, "syntax", "no arm follows `else`, which matches what the arms before it did not (C9)")
+            }
+
+            sawElse = arm.Kind == 2
+            arms.Add(arm)
+            u = Peek(c)
+            if !Ends(u) && !IsSign(u, "}") {
+                return Unsupported(u.Line, "{Describe(u)} after an arm on its line")
+            }
+        }
+    }
+
+    // C9: an arm of a `match` used as a value that is a block is `syntax` at the arm, each such arm an error of its own
+    mut blocks = 0
+    mut first = 0
+    for arm in arms {
+        if mode == 1 && arm.Braced {
+            blocks = blocks + 1
+            if blocks == 1 {
+                first = arm.Line
+            }
+        }
+    }
+
+    if blocks == 1 {
+        return Fail(first, "syntax", "an arm of a `match` used as a value is an expression (C9)")
+    }
+
+    if blocks > 1 {
+        return Unsupported(first, "arms of a `match` used as a value that are blocks, a `syntax` error for each")
+    }
+
+    return arms
+}
+
+// An arm (C4, C9): a type of the subset, with a name for the value or none; a literal, an integer with a `-` or not, a string,
+// `true` or `false`; a value of an enum, `Plan.Free` (D12); or `else`, with a name or none; then `=>`, which the body may follow on
+// the line after it, and a block, or for a `match` used as a value an expression (C9), for a postfix `else` an expression where a
+// value opens it (O5), else a statement. A union as an arm's type and a deeper path are not read.
+MatchArm | Fail ParseArm(Cursor c, int mode) {
+    t = Peek(c)
+    mut kind = 0
+    mut type = NoType()
+    mut Expr value = Num(0, 0)
+    mut bind = ""
+    if IsWord(t, "else") {
+        Take(c)
+        kind = 2
+        if IsName(Peek(c)) {
+            bind = Take(c).Text
+        }
+    } else if t.Kind == Tk.Number || t.Kind == Tk.Text || IsWord(t, "true") || IsWord(t, "false") || (IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Number) {
+        kind = 1
+        first = Take(c)
+        if IsSign(first, "-") {
+            digits = Take(c)
+            value = Num(digits.Line, 0 - Digits(digits.Text))
+        } else if first.Kind == Tk.Number {
+            value = Num(first.Line, Digits(first.Text))
+        } else if first.Kind == Tk.Text {
+            value = Str(first.Line, first.Text)
+        } else {
+            value = Truth(first.Line, first.Text == "true")
+        }
+    } else if IsCapital(t) && IsSign(PeekAt(c, 1), ".") {
+        kind = 1
+        Take(c)
+        dot = Take(c)
+        member = Take(c)
+        if !IsName(member) {
+            return Unexpected(member)
+        }
+
+        if IsSign(Peek(c), ".") {
+            return Unsupported(t.Line, "a path of more than one member as an arm")
+        }
+
+        value = Member(dot.Line, Name(t.Line, t.Text), member.Text)
+    } else if IsTypeWord(t) || IsWord(t, "void") {
+        Take(c)
+        if IsSign(Peek(c), "|") {
+            return Unsupported(t.Line, "a union as the type of an arm")
+        }
+
+        type = TypeOf(t)
+        if IsName(Peek(c)) {
+            bind = Take(c).Text
+        }
+    } else {
+        return Unexpected(Take(c))
+    }
+
+    arrow = Take(c)
+    if !IsSign(arrow, "=>") {
+        return Unexpected(arrow)
+    }
+
+    SkipNewlines(c)
+    mut body = Block(List<Stmt>())
+    mut Expr result = Num(0, 0)
+    mut braced = false
+    if IsSign(Peek(c), "\{") {
+        Take(c)
+        body = ParseBlockBody(c)
+        braced = true
+    } else if mode == 1 || (mode == 2 && StartsValue(c)) {
+        result = ParseExpr(c)
+    } else {
+        s = ParseStatement(c)
+        mut items = List<Stmt>()
+        items.Add(s)
+        body = Block(items)
+    }
+
+    return MatchArm(t.Line, kind, type, value, bind, body, result, braced)
+}
+
+// O5: a call's postfix `else`, on the line where the call ends, and its arms.
+Rescue | Fail ParseRescue(Cursor c, Call call) {
+    word = Take(c)
+    arms = ParseArms(c, word.Line, 2)
+    return Rescue(word.Line, call, arms)
+}
+
+// O5: whether an arm of `else` opens with a value rather than a statement: a literal, a `-`, a parenthesis, or a name that no `=`,
+// `(` or name follows, and that a `.` follows only where it starts with a capital, a value of an enum.
+bool StartsValue(Cursor c) {
+    t = Peek(c)
+    after = PeekAt(c, 1)
+    if t.Kind == Tk.Number || t.Kind == Tk.Text || IsSign(t, "-") || IsSign(t, "(") || IsWord(t, "true") || IsWord(t, "false") {
+        return true
+    }
+
+    if !IsName(t) || IsType(t.Text) || IsSign(after, "=") || IsSign(after, "(") || after.Kind == Tk.Word {
+        return false
+    }
+
+    return !IsSign(after, ".") || IsCapital(t)
 }
 
 // C1: the block a construct takes opens with `{` on the line where its header ends; a block on the line after it, and a
@@ -1664,6 +1960,13 @@ Expr | Fail ParseMultiplicative(Cursor c) {
 // (T28).
 Expr | Fail ParseUnary(Cursor c) {
     t = Peek(c)
+    if IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Number && !IsSign(PeekAt(c, 2), ".") {
+        // L17: a `-` written directly before a literal belongs to the literal, which takes the line of its digits
+        Take(c)
+        digits = Take(c)
+        return Num(digits.Line, 0 - Digits(digits.Text))
+    }
+
     if IsSign(t, "-") || IsSign(t, "!") {
         Take(c)
         operand = ParseUnary(c)
@@ -1712,6 +2015,12 @@ Expr | Fail ParseAtom(Cursor c) {
         return Truth(t.Line, t.Text == "true")
     }
 
+    if IsWord(t, "match") {
+        subject = ParseExpr(c)
+        arms = ParseArms(c, t.Line, 1)
+        return MatchExpr(t.Line, subject, arms)
+    }
+
     if IsSign(t, "(") {
         SkipNewlines(c)
         inner = ParseExpr(c)
@@ -1731,7 +2040,12 @@ Expr | Fail ParseAtom(Cursor c) {
                 return Unsupported(t.Line, "a call of what a call gives")
             }
 
-            return Call(t.Line, t.Text, arguments)
+            call = Call(t.Line, t.Text, arguments)
+            if IsWord(Peek(c), "else") {
+                return ParseRescue(c, call)
+            }
+
+            return call
         }
 
         return Name(t.Line, t.Text)
@@ -1761,6 +2075,11 @@ class Var(string Id, Type Type, bool Mut, int Kind, int Line, int Depth, string 
 // A value of the subset: its type and its IR, a constant where Fixed holds.
 data Value(Type Type, string Ir, bool Fixed)
 
+// A union (D9, D22): its key, the name of a named union or the empty string, the line of its declaration and its cases. A named
+// union's key is its name; an unnamed union's, its first case and the others in the order of their names, joined by `|`, so that
+// two unions of one first case and one set of others are one type, as the C# compiler's `Types.Same` reads them (D9).
+data Shape(string Key, string Name, int Line, List<Type> Cases)
+
 // The names of the checker are found through maps, as Rust's compiler finds them through hash maps (the owner, 2026-12-13, issue
 // 763, comment 7682210617, "Map", for the variables and the functions; the other maps *(assumed: the answer read for every
 // table of names stage 1 keeps)*): the functions, the `data` types and the enums of the file by their names, each to its place
@@ -1774,6 +2093,14 @@ class Emit(
     mut List<Function> Functions,
     mut List<Record> Records,
     List<Enumeration> Enums,
+    List<Alias> Aliases,
+    mut List<Shape> Unions,
+    mut Map<string, int> UnionAt,
+    mut Map<string, int> Tags,
+    List<int> Once,
+    mut List<int> Reached,
+    mut string Exit,
+    mut string Again,
     mut string Globals,
     mut string Code,
     mut string Allocas,
@@ -1822,7 +2149,78 @@ Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
 
     tokens = Lex(source)
     program = ParseProgram(Cursor(tokens, 0, 1))
-    return Generate(file, release, rt, program)
+    return Generate(file, release, rt, program, Lonely(tokens))
+}
+
+// V5: the lines of the variables the file declares and names nowhere else, a name of a lower-case letter before `=` at the
+// start of a line, after `mut` or after a type, which the C# checker finds unread.
+List<int> Lonely(List<Token> tokens) {
+    mut count = Map<string, int>()
+    for t in tokens {
+        if t.Kind == Tk.Word && count.ContainsKey(t.Text) {
+            count[t.Text] = (count[t.Text] ?? 0) + 1
+        } else if t.Kind == Tk.Word {
+            count[t.Text] = 1
+        }
+    }
+
+    mut lines = List<int>()
+    last = tokens.Count - 1
+    for i in 1..<last {
+        t = tokens[i]
+        before = tokens[i - 1]
+        if IsName(t) && !IsCapital(t) && count[t.Text] == 1 && IsSign(tokens[i + 1], "=") && (Ends(before) || IsWord(before, "mut") || IsTypeWord(before)) {
+            lines.Add(t.Line)
+        }
+    }
+
+    if tokens.Count > 1 && IsName(tokens[0]) && !IsCapital(tokens[0]) && count[tokens[0].Text] == 1 && IsSign(tokens[1], "=") {
+        lines.Add(tokens[0].Line)
+    }
+
+    return lines
+}
+
+// F3: whether a function's written result has a value, so that the C# checker finds its end reached where a `return` may not
+// stand before it: a result other than `void` and a union whose first case is not `void` (O10).
+bool Valued(Type written) {
+    mut valued = true
+    match written {
+        Prim p => valued = p.Name != "void"
+        Named n => valued = !n.Name.StartsWith("void|")
+        else => valued = true
+    }
+
+    return valued
+}
+
+// E1, Q10: the C# checker gives every error of a file and this compiler the first it meets, so an error it meets is its verdict
+// only where a scan of the file before the walk finds no second one: a variable the file declares and names nowhere else, which
+// the checker finds unread (V5), and a function of a value whose end can be reached or whose end this compiler does not decide
+// (F3). Where it finds one, the error is said `not supported`.
+Fail Alone(Emit e, Fail f) {
+    if f.Id == "" {
+        return f
+    }
+
+    mut others = 0
+    for line in e.Once {
+        if f.Id != "unused-variable" || line != f.Line {
+            others = others + 1
+        }
+    }
+
+    for line in e.Reached {
+        if f.Id != "missing-return" || line != f.Line {
+            others = others + 1
+        }
+    }
+
+    if others > 0 {
+        return Unsupported(f.Line, "`{f.Id}` in a file that holds a second error, a variable named once or a function whose end can be reached")
+    }
+
+    return f
 }
 
 // The first number of the module's own nodes of metadata: after the runtime's where its text is joined, 0 where its object is linked.
@@ -1834,8 +2232,8 @@ int FirstNode(Runtime rt) {
     return rt.Free
 }
 
-Bytes | Fail Generate(string file, bool release, Runtime rt, Program program) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, rt.Unit)
+Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, rt.Unit)
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -1849,16 +2247,32 @@ Bytes | Fail Generate(string file, bool release, Runtime rt, Program program) {
         }
     }
 
+    for g in program.Functions {
+        if Valued(g.Type) && Flow(g.Body) != 1 {
+            e.Reached.Add(g.Line)
+        }
+    }
+
+    made = Generated(e, program) else {
+        Fail f => return Alone(e, f)
+    }
+
+    return made
+}
+
+// The file's declarations, its top-level code and its functions, as IR text.
+Bytes | Fail Generated(Emit e, Program program) {
+    linked = e.Rt.Object != ""
     Declarations(e)
-    if rt.Unit >= 0 {
-        e.FileMeta = Metadata(e, "!DIFile(filename: \"{Escaped(file)}\", directory: \".\")")
+    if e.Rt.Unit >= 0 {
+        e.FileMeta = Metadata(e, "!DIFile(filename: \"{Escaped(e.File)}\", directory: \".\")")
         e.TypeMeta = Metadata(e, "!DISubroutineType(types: !\{})")
         if linked {
             // a compile unit of the module's own, and the flags of the runtime's module, which name the version and the form of the
             // line tables, so that the tables of both modules reach the executable and a trace names the program's frames
             e.Unit = Metadata(e, "distinct !DICompileUnit(language: DW_LANG_C, file: !{e.FileMeta}, producer: \"stage1\", isOptimized: false, runtimeVersion: 0, emissionKind: LineTablesOnly)")
             mut nodes = List<string>()
-            for flag in rt.Flags {
+            for flag in e.Rt.Flags {
                 nodes.Add("!{Metadata(e, flag)}")
             }
 
@@ -1878,7 +2292,7 @@ Bytes | Fail Generate(string file, bool release, Runtime rt, Program program) {
         Global(e, "{Ir(RecordType(r.Id))} = type \{ {string.Join(", ", fields)} }\n")
     }
 
-    e.FileText = Constant(e, file)
+    e.FileText = Constant(e, e.File)
     e.TrueText = Constant(e, "true")
     e.FalseText = Constant(e, "false")
     main = Subprogram(e, "main", "kz.main", 1)
@@ -1897,6 +2311,14 @@ Bytes | Fail Generate(string file, bool release, Runtime rt, Program program) {
         EmitFunction(e, f)
     }
 
+    if e.Tags.Count > 256 {
+        return Unsupported(1, "more than 256 types among the cases of the program's unions")
+    }
+
+    for s in e.Unions {
+        Global(e, "{Ir(UnionOf(s.Key))} = type {UnionIr(e, s)}\n")
+    }
+
     mut out = e.Globals
     e.Globals = ""
     if linked {
@@ -1907,7 +2329,7 @@ Bytes | Fail Generate(string file, bool release, Runtime rt, Program program) {
             texts.Add(e.Declarations[i])
         }
 
-        out = "{out}{TypesNamed(rt, texts)}"
+        out = "{out}{TypesNamed(e.Rt, texts)}"
     }
 
     for i in 0..<e.Used.Count {
@@ -1939,6 +2361,12 @@ void | Fail Declarations(Emit e) {
         Values(x)
     }
 
+    for a in e.Aliases {
+        NewType(e, a.Id, a.Line)
+        e.UnionAt[a.Id] = e.Unions.Count
+        e.Unions.Add(Shape(a.Id, a.Id, a.Line, List<Type>()))
+    }
+
     for i in 0..<e.Functions.Count {
         f = e.Functions[i]
         if e.FunctionAt.ContainsKey(f.Id) {
@@ -1953,7 +2381,7 @@ void | Fail Declarations(Emit e) {
             return Fail(f.Line, "redeclared", "`{f.Id}` is a name every file sees (V9, W1)")
         }
 
-        if e.RecordAt.ContainsKey(f.Id) || e.EnumAt.ContainsKey(f.Id) {
+        if e.RecordAt.ContainsKey(f.Id) || e.EnumAt.ContainsKey(f.Id) || e.UnionAt.ContainsKey(f.Id) {
             if TypeLine(e, f.Id) < f.Line {
                 return Fail(f.Line, "redeclared", "the name `{f.Id}` is declared already (V9)")
             }
@@ -1964,6 +2392,7 @@ void | Fail Declarations(Emit e) {
         e.FunctionAt[f.Id] = i
     }
 
+    Unions(e)
     mut records = List<Record>()
     for r in e.Records {
         mut fields = List<Field>()
@@ -1974,7 +2403,7 @@ void | Fail Declarations(Emit e) {
             }
 
             seen[f.Id] = 1
-            type = Resolve(e, f.Type, f.Line)
+            type = Resolve(e, f.Type, f.Line, false)
             fields.Add(Field(f.Line, type, f.Id))
         }
 
@@ -1989,19 +2418,129 @@ void | Fail Declarations(Emit e) {
         }
     }
 
+    for a in e.Aliases {
+        for c in ShapeOf(e, UnionOf(a.Id)).Cases {
+            if Encloses(e, c, a.Id, 0) {
+                return Unsupported(a.Line, "a union that holds itself through its cases")
+            }
+        }
+    }
+
     mut functions = List<Function>()
     for f in e.Functions {
         mut parameters = List<Param>()
         for p in f.Params {
-            type = Resolve(e, p.Type, p.Line)
+            type = Resolve(e, p.Type, p.Line, false)
             parameters.Add(Param(p.Line, type, p.Id))
         }
 
-        result = Resolve(e, f.Type, f.Line)
+        result = Resolve(e, f.Type, f.Line, true)
         functions.Add(Function(f.Line, result, f.Id, parameters, f.Body))
     }
 
     e.Functions = functions
+}
+
+// D22: the cases of each named union, each a type of the subset or of the file: one that names no type is `unknown-name` at its
+// line, one listed a second time `union-case-twice` there, a union of one case `union-one-case` at its declaration; `void` and a
+// name every file sees as a case are not read, nor a union with more than one of those errors.
+void | Fail Unions(Emit e) {
+    mut shapes = List<Shape>()
+    for a in e.Aliases {
+        mut cases = List<Type>()
+        mut twice = 0
+        mut twiceLine = 0
+        mut unknown = 0
+        mut unknownLine = 0
+        for p in a.Cases {
+            mut name = ""
+            match p.Type {
+                Named n => name = n.Name
+                Prim x => name = x.Name
+                else => name = ""
+            }
+
+            if name == "void" {
+                return Unsupported(p.Line, "`void` as a case of a named union")
+            }
+
+            mut type = p.Type
+            if e.RecordAt.ContainsKey(name) {
+                type = RecordType(name)
+            } else if e.EnumAt.ContainsKey(name) {
+                type = EnumType(name)
+            } else if e.UnionAt.ContainsKey(name) {
+                type = UnionOf(name)
+            } else if !IsType(name) {
+                if e.Sees.ContainsKey(name) {
+                    return Unsupported(p.Line, "a name every file sees as a case of a named union")
+                }
+
+                unknown = unknown + 1
+                if unknown == 1 {
+                    unknownLine = p.Line
+                }
+            }
+
+            if HasType(cases, type) {
+                twice = twice + 1
+                if twice == 1 {
+                    twiceLine = p.Line
+                }
+            } else {
+                cases.Add(type)
+            }
+        }
+
+        if unknown == 1 && twice == 0 && a.Cases.Count > 1 {
+            return Fail(unknownLine, "unknown-name", "a case of `{a.Id}` names no type (D22, V10)")
+        }
+
+        if twice == 1 && unknown == 0 && cases.Count > 1 {
+            return Fail(twiceLine, "union-case-twice", "`{a.Id}` lists a case twice (D22)")
+        }
+
+        if a.Cases.Count == 1 && unknown == 0 {
+            return Fail(a.Line, "union-one-case", "`{a.Id}` has one case: a union has two or more (D22)")
+        }
+
+        if unknown > 0 || twice > 0 {
+            return Unsupported(a.Line, "a union with more than one error among its cases")
+        }
+
+        shapes.Add(Shape(a.Id, a.Id, a.Line, cases))
+    }
+
+    e.Unions = shapes
+}
+
+// Whether a value of the type holds the named union, as a case of a union or in a field of a `data` value, at any depth.
+bool Encloses(Emit e, Type type, string id, int depth) {
+    if depth > e.Records.Count + e.Unions.Count {
+        return true
+    }
+
+    mut found = false
+    match type {
+        UnionOf u => {
+            found = u.Key == id
+            for c in CasesOf(e, type) {
+                if !found && Encloses(e, c, id, depth + 1) {
+                    found = true
+                }
+            }
+        }
+        DataOf d => {
+            for f in TheRecord(e, d.Name).Fields {
+                if !found && Encloses(e, f.Type, id, depth + 1) {
+                    found = true
+                }
+            }
+        }
+        else => found = false
+    }
+
+    return found
 }
 
 // V9, W1: a type of the file named as a name every file sees, or as a type of the file declared on a line before it, is
@@ -2014,7 +2553,7 @@ void | Fail NewType(Emit e, string id, int line) {
         return Fail(line, "redeclared", "`{id}` is a name every file sees (V9, W1)")
     }
 
-    if e.RecordAt.ContainsKey(id) || e.EnumAt.ContainsKey(id) {
+    if e.RecordAt.ContainsKey(id) || e.EnumAt.ContainsKey(id) || e.UnionAt.ContainsKey(id) {
         if TypeLine(e, id) < line {
             return Fail(line, "redeclared", "the name `{id}` is declared already (V9)")
         }
@@ -2027,6 +2566,10 @@ void | Fail NewType(Emit e, string id, int line) {
 int TypeLine(Emit e, string id) {
     if e.RecordAt.ContainsKey(id) {
         return TheRecord(e, id).Line
+    }
+
+    if e.UnionAt.ContainsKey(id) {
+        return ShapeOf(e, UnionOf(id)).Line
     }
 
     return TheEnum(e, id).Line
@@ -2069,35 +2612,75 @@ void | Fail Values(Enumeration x) {
 // fields of the file; a cycle the type named is not in ends at a type walked.
 bool Holds(Emit e, Record r, string id, mut Map<string, int> walked) {
     for f in r.Fields {
-        mut inner = ""
-        match f.Type {
-            DataOf d => inner = d.Name
-            else => inner = ""
-        }
-
-        if inner != "" {
-            if inner == id {
-                return true
-            }
-
-            if !walked.ContainsKey(inner) {
-                walked[inner] = 1
-                if Holds(e, TheRecord(e, inner), id, mut walked) {
-                    return true
-                }
-            }
+        if Reaches(e, f.Type, id, mut walked) {
+            return true
         }
     }
 
     return false
 }
 
-// The type a written type names: a primitive as it is; a name, a `data` type or an enum of the file. Another name is not read.
-Type | Fail Resolve(Emit e, Type written, int line) {
+// Whether a value of the type holds a value of the `data` type named: as that type, in its fields, or in a case of a union (D9),
+// each `data` type and each union walked once for the type checked (`Holds`).
+bool Reaches(Emit e, Type type, string id, mut Map<string, int> walked) {
+    mut found = false
+    match type {
+        DataOf d => {
+            if d.Name == id {
+                found = true
+            } else if !walked.ContainsKey(d.Name) {
+                walked[d.Name] = 1
+                found = Holds(e, TheRecord(e, d.Name), id, mut walked)
+            }
+        }
+        UnionOf u => {
+            if !walked.ContainsKey("union {u.Key}") {
+                walked["union {u.Key}"] = 1
+                for c in CasesOf(e, type) {
+                    if !found && Reaches(e, c, id, mut walked) {
+                        found = true
+                    }
+                }
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+// The type a written type names: a primitive as it is; a name, a `data` type, an enum or a named union of the file; cases joined by
+// `|`, the unnamed union of them (D9), whose `void` case a function's result alone is read with (O1, O10). Another name, and a
+// case written twice, are not read.
+Type | Fail Resolve(Emit e, Type written, int line, bool result) {
     mut name = ""
     match written {
         Named n => name = n.Name
         else => return written
+    }
+
+    parts = name.Split("|")
+    if parts.Count > 1 {
+        mut cases = List<Type>()
+        for part in parts {
+            if part == "void" && !result {
+                return Unsupported(line, "`void` as a case of a union that is no function's result")
+            }
+
+            mut Type word = Named(part)
+            if IsType(part) || part == "void" {
+                word = Prim(part)
+            }
+
+            c = Resolve(e, word, line, result)
+            if HasType(cases, c) {
+                return Unsupported(line, "a union that names a case twice")
+            }
+
+            cases.Add(c)
+        }
+
+        return UnionType(e, cases)
     }
 
     if e.RecordAt.ContainsKey(name) {
@@ -2106,6 +2689,10 @@ Type | Fail Resolve(Emit e, Type written, int line) {
 
     if e.EnumAt.ContainsKey(name) {
         return EnumType(name)
+    }
+
+    if e.UnionAt.ContainsKey(name) {
+        return UnionOf(name)
     }
 
     return Unsupported(line, "a type that is none of the file's types and no `int`, `long`, `bool` or `string`")
@@ -2150,10 +2737,427 @@ string Ir(Type type) {
         Prim p => ir = PrimIr(p.Name)
         DataOf d => ir = "%\"stage1.d.{d.Name}\""
         EnumOf => ir = "i32"
+        UnionOf u => ir = "%\"stage1.u.{u.Key}\""
         Named => ir = "void"
     }
 
     return ir
+}
+
+// ---- the unions ----------------------------------------------------------------------------------------------------------
+
+bool IsUnion(Type type) {
+    mut found = false
+    match type {
+        UnionOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+List<Type> One(Type type) {
+    mut one = List<Type>()
+    one.Add(type)
+    return one
+}
+
+Shape ShapeOf(Emit e, Type type) => e.Unions[e.UnionAt[TypeName(type)] ?? 0]
+
+// The cases of a type: a union's, or the type alone.
+List<Type> CasesOf(Emit e, Type type) {
+    if IsUnion(type) {
+        return ShapeOf(e, type).Cases
+    }
+
+    mut one = List<Type>()
+    one.Add(type)
+    return one
+}
+
+bool IsUnnamed(Emit e, Type type) => IsUnion(type) && ShapeOf(e, type).Name == ""
+
+bool IsNamedUnion(Emit e, Type type) => IsUnion(type) && ShapeOf(e, type).Name != ""
+
+bool HasType(List<Type> types, Type type) {
+    for t in types {
+        if t == type {
+            return true
+        }
+    }
+
+    return false
+}
+
+// D9, D23: the unnamed union of the cases given, as the C# compiler's `Types.Union` makes it: the cases of an unnamed union among them
+// in its place, a case listed twice once, in their order; one case left is that case alone. A named union stays one case.
+Type UnionType(Emit e, List<Type> cases) {
+    mut flat = List<Type>()
+    for c in cases {
+        for d in Flat(e, c) {
+            if !HasType(flat, d) {
+                flat.Add(d)
+            }
+        }
+    }
+
+    if flat.Count == 1 {
+        return flat[0]
+    }
+
+    mut names = List<string>()
+    for i in 1..<flat.Count {
+        name = TypeName(flat[i])
+        mut placed = false
+        mut sorted = List<string>()
+        for other in names {
+            if !placed && name < other {
+                sorted.Add(name)
+                placed = true
+            }
+
+            sorted.Add(other)
+        }
+
+        if !placed {
+            sorted.Add(name)
+        }
+
+        names = sorted
+    }
+
+    key = "{TypeName(flat[0])}|{string.Join("|", names)}"
+    if !e.UnionAt.ContainsKey(key) {
+        e.UnionAt[key] = e.Unions.Count
+        e.Unions.Add(Shape(key, "", 0, flat))
+    }
+
+    return UnionOf(key)
+}
+
+List<Type> Flat(Emit e, Type type) {
+    if IsUnnamed(e, type) {
+        return CasesOf(e, type)
+    }
+
+    return One(type)
+}
+
+// T1, D9: whether a value of one type goes where the other stands, as the C# compiler's `Types.Assignable` reads it: the same
+// type; an unnamed union into an unnamed union whose first case takes its first, and whose other cases take each of its others,
+// each into one of them; a value into a union where it goes to one case (CasesFor); an `int` into a `long` (T8). A named union
+// takes no unnamed one, and goes into no unnamed one but as one of its cases (D23).
+bool Assignable(Emit e, Type from, Type to) {
+    if from == to {
+        return true
+    }
+
+    if IsUnnamed(e, from) {
+        if !IsUnnamed(e, to) {
+            return false
+        }
+
+        mine = CasesOf(e, from)
+        theirs = CasesOf(e, to)
+        if !Assignable(e, mine[0], theirs[0]) {
+            return false
+        }
+
+        mut rest = List<Type>()
+        for i in 1..<theirs.Count {
+            rest.Add(theirs[i])
+        }
+
+        for i in 1..<mine.Count {
+            if CasesFor(e, mine[i], rest).Count != 1 {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    if IsUnion(to) {
+        return CasesFor(e, from, CasesOf(e, to)).Count == 1
+    }
+
+    return from == IntType() && to == LongType()
+}
+
+// The cases of a union a value of a type goes to, as the C# compiler's `Types.CasesFor` finds them: the case of its own type where
+// there is one, else every case it is assignable to.
+List<Type> CasesFor(Emit e, Type from, List<Type> cases) {
+    mut found = List<Type>()
+    if HasType(cases, from) {
+        found.Add(from)
+        return found
+    }
+
+    for c in cases {
+        if Assignable(e, from, c) {
+            found.Add(c)
+        }
+    }
+
+    return found
+}
+
+// O4: whether a written type keeps the cases of a call's whole result, as the C# compiler's `Types.KeepsCases` reads it: a written
+// unnamed union that names a case of the result after its first.
+bool KeepsCases(Emit e, Type written, Type whole) {
+    if !IsUnnamed(e, written) || IsNamedUnion(e, whole) {
+        return false
+    }
+
+    if !IsUnion(whole) {
+        return true
+    }
+
+    cases = CasesOf(e, whole)
+    mine = CasesOf(e, written)
+    for i in 1..<cases.Count {
+        if HasType(mine, cases[i]) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The size and the alignment of a type in bytes, as the C# emitter's `Layout` measures it: a `data` value as a structure of its
+// fields, a union as its tag and its room (Room), `void` as nothing.
+data Size(long Bytes, long Align)
+
+Size Measure(Emit e, Type type) {
+    mut size = Size(0, 1)
+    match type {
+        Prim p => size = match p.Name {
+            "int" => Size(4, 4)
+            "long" => Size(8, 8)
+            "bool" => Size(1, 1)
+            "string" => Size(16, 8)
+            else => Size(0, 1)
+        }
+        EnumOf => size = Size(4, 4)
+        DataOf d => {
+            mut long at = 0
+            mut long align = 1
+            for f in TheRecord(e, d.Name).Fields {
+                s = Measure(e, f.Type)
+                at = Round(at, s.Align) + s.Bytes
+                if s.Align > align {
+                    align = s.Align
+                }
+            }
+
+            size = Size(Round(at, align), align)
+        }
+        UnionOf => {
+            room = Room(e, type)
+            size = Size(room.Align + room.Bytes, room.Align)
+        }
+        Named => size = Size(0, 1)
+    }
+
+    return size
+}
+
+long Round(long n, long to) => (n + to - 1) / to * to
+
+// The room of a union: its largest case rounded up to its largest alignment, in words of that alignment (`Layout.UnionRoom`).
+Size Room(Emit e, Type type) {
+    mut long most = 0
+    mut long align = 1
+    for c in CasesOf(e, type) {
+        s = Measure(e, c)
+        if s.Bytes > most {
+            most = s.Bytes
+        }
+
+        if s.Align > align {
+            align = s.Align
+        }
+    }
+
+    return Size(Round(most, align), align)
+}
+
+// A union's structure in the IR: its tag, an `i8`, and its room.
+string UnionIr(Emit e, Shape s) {
+    room = Room(e, UnionOf(s.Key))
+    return "\{ i8, [{room.Bytes / room.Align} x i{room.Align * 8}] }"
+}
+
+// The tag of a case: its type's number, given in the order in which the program first needs one, as the C# emitter numbers types.
+int TagOf(Emit e, Type type) {
+    key = TypeName(type)
+    if !e.Tags.ContainsKey(key) {
+        e.Tags[key] = e.Tags.Count
+    }
+
+    return e.Tags[key] ?? 0
+}
+
+// D9: a value of a union, made of its case's tag and the value in its room (`MakeUnion`); a `void` case puts nothing there.
+string MakeUnion(Emit e, Type whole, Type c, string payload) {
+    u = Ir(whole)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca {u}\n")
+    tag = Temp(e)
+    Line(e, "  {tag} = getelementptr {u}, ptr {slot}, i32 0, i32 0")
+    Line(e, "  store i8 {TagOf(e, c)}, ptr {tag}")
+    if c != VoidType() {
+        room = Temp(e)
+        Line(e, "  {room} = getelementptr {u}, ptr {slot}, i32 0, i32 1")
+        Line(e, "  store {Ir(c)} {payload}, ptr {room}")
+    }
+
+    made = Temp(e)
+    Line(e, "  {made} = load {u}, ptr {slot}")
+    return made
+}
+
+// The value of a union's case, read from its room (`Payload`).
+Value Payload(Emit e, Value v, Type c) {
+    if c == VoidType() {
+        return Value(VoidType(), "", false)
+    }
+
+    u = Ir(v.Type)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca {u}\n")
+    Line(e, "  store {u} {v.Ir}, ptr {slot}")
+    room = Temp(e)
+    value = Temp(e)
+    Line(e, "  {room} = getelementptr {u}, ptr {slot}, i32 0, i32 1")
+    Line(e, "  {value} = load {Ir(c)}, ptr {room}")
+    return Value(c, value, false)
+}
+
+string Tag(Emit e, Value v) {
+    tag = Temp(e)
+    Line(e, "  {tag} = extractvalue {Ir(v.Type)} {v.Ir}, 0")
+    return tag
+}
+
+// A switch on a union's tag (`ByCase`): a label for each case given, in their order; a tag of no case given goes to a block that
+// nothing reaches.
+List<string> ByCase(Emit e, Value v, List<Type> cases) {
+    tag = Tag(e, v)
+    other = Label(e)
+    mut labels = List<string>()
+    mut arms = ""
+    for c in cases {
+        label = Label(e)
+        labels.Add(label)
+        arms = "{arms} i8 {TagOf(e, c)}, label %{label}"
+    }
+
+    Line(e, "  switch i8 {tag}, label %{other} [{arms} ]")
+    Open(e, other)
+    Line(e, "  unreachable")
+    return labels
+}
+
+// A value given where a type it is assignable to stands (Assignable): an `int` widened (T8); a value into a union as the one case it
+// goes to (CasesFor), made a value of that case first; an unnamed union into another case by case (Recase).
+Value Convert(Emit e, Value v, Type target) {
+    if v.Type == target {
+        return v
+    }
+
+    if !IsUnion(target) {
+        return Widen(e, v, target)
+    }
+
+    if IsUnnamed(e, v.Type) && IsUnnamed(e, target) {
+        return Recase(e, v, CasesOf(e, v.Type), target, true)
+    }
+
+    c = CasesFor(e, v.Type, CasesOf(e, target))[0]
+    inner = Convert(e, v, c)
+    return Value(target, MakeUnion(e, target, c, inner.Ir), false)
+}
+
+// A value of a union as a value of another union, case by case (`ConvertUnion`): each of the cases given, by a switch on the tag,
+// into the case of the target it goes to, the first into the target's first where `first` holds (Assignable); a tag of no case
+// given is a path nothing takes.
+Value Recase(Emit e, Value v, List<Type> cases, Type target, bool first) {
+    targets = CasesOf(e, target)
+    mut rest = List<Type>()
+    for i in 1..<targets.Count {
+        rest.Add(targets[i])
+    }
+
+    t = Ir(target)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca {t}\n")
+    done = Label(e)
+    labels = ByCase(e, v, cases)
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        payload = Payload(e, v, cases[i])
+        mut to = targets[0]
+        if first && i > 0 {
+            to = CasesFor(e, cases[i], rest)[0]
+        } else if !first {
+            to = CasesFor(e, cases[i], targets)[0]
+        }
+
+        inner = Convert(e, payload, to)
+        made = MakeUnion(e, target, to, inner.Ir)
+        Line(e, "  store {t} {made}, ptr {slot}")
+        Line(e, "  br label %{done}")
+    }
+
+    Open(e, done)
+    r = Temp(e)
+    Line(e, "  {r} = load {t}, ptr {slot}")
+    return Value(target, r, false)
+}
+
+// O2, O3, O9: a call whose result is an unnamed union stands for its first case, its success; every other case leaves the calling
+// function, as the case of its result after the first that it goes to (CasesFor), which has to be one, else `unlisted-case` at the
+// call; top-level code has no caller, and passes no case on (O9). A named union is one value and is no such result (D23).
+Value | Fail Unwrap(Emit e, Value v, int line) {
+    if !IsUnnamed(e, v.Type) {
+        return v
+    }
+
+    cases = CasesOf(e, v.Type)
+    if !e.InFunction {
+        return Fail(line, "unlisted-case", "top-level code has no caller to pass `{TypeName(cases[1])}` to: handle every case at the call (O9)")
+    }
+
+    mut listed = List<Type>()
+    if IsUnnamed(e, e.Returns) {
+        returned = CasesOf(e, e.Returns)
+        for i in 1..<returned.Count {
+            listed.Add(returned[i])
+        }
+    }
+
+    for i in 1..<cases.Count {
+        if CasesFor(e, cases[i], listed).Count != 1 {
+            return Fail(line, "unlisted-case", "the case `{TypeName(cases[i])}` can leave this function, whose return type lists it as no case after the success (O3)")
+        }
+    }
+
+    labels = ByCase(e, v, cases)
+    for i in 1..<cases.Count {
+        Open(e, labels[i])
+        payload = Payload(e, v, cases[i])
+        to = CasesFor(e, cases[i], listed)[0]
+        inner = Convert(e, payload, to)
+        made = MakeUnion(e, e.Returns, to, inner.Ir)
+        Line(e, "  ret {Ir(e.Returns)} {made}")
+    }
+
+    Open(e, labels[0])
+    return Payload(e, v, cases[0])
 }
 
 // The IR text grows in place, as Rust's `String::push_str` grows its buffer (X16), by the measurement of the ways of building it
@@ -2370,15 +3374,33 @@ void Push(Emit e) {
     e.Depth = e.Depth + 1
 }
 
-// V5, V13: a local that nothing read is `unused-variable`, which this compiler does not name. The variables of the scope leave
-// the map of the names in sight.
+// V5, V13: a local that nothing read is `unused-variable` at its declaration, a parameter, a loop's variable and an arm's name
+// exempt; two of one scope are two errors, which this compiler does not name. The variables of the scope leave the map of the
+// names in sight.
 void | Fail Pop(Emit e) {
+    mut unused = 0
+    mut line = 0
+    mut name = ""
+    for v in e.Vars {
+        if v.Live && v.Depth == e.Depth && v.Kind == 0 && !v.Read {
+            unused = unused + 1
+            if unused == 1 {
+                line = v.Line
+                name = v.Id
+            }
+        }
+    }
+
+    if unused == 1 {
+        return Fail(line, "unused-variable", "`{name}` is never read (V5)")
+    }
+
+    if unused > 1 {
+        return Unsupported(line, "variables of one scope that nothing reads, an error of unused-variable for each")
+    }
+
     for v in e.Vars {
         if v.Live && v.Depth == e.Depth {
-            if v.Kind == 0 && !v.Read {
-                return Unsupported(v.Line, "a variable that nothing reads, which is unused-variable")
-            }
-
             v.Live = false
             e.VarAt.Remove(v.Id)
         }
@@ -2464,34 +3486,184 @@ void | Fail EmitFunction(Emit e, Function f) {
     }
 
     EmitBlock(e, f.Body, "", "")
-    Pop(e)
     if f.Type == VoidType() {
+        Pop(e)
         Line(e, "  ret void")
+    } else if SuccessIsVoid(e, f.Type) {
+        Pop(e)
+        made = MakeUnion(e, f.Type, VoidType(), "")
+        Line(e, "  ret {Ir(f.Type)} {made}")
     } else {
-        if !Returns(f.Body) {
-            return Unsupported(f.Line, "a function whose end a `return` may not stand before, which missing-return may refuse")
+        flow = Flow(f.Body)
+        if flow == 0 {
+            return Fail(f.Line, "missing-return", "the end of `{f.Id}` can be reached without a `return` (F3)")
         }
 
+        if flow == 2 {
+            return Unsupported(f.Line, "a function whose end this compiler does not know to be reached or not, which missing-return may refuse")
+        }
+
+        Pop(e)
         Line(e, "  unreachable")
     }
 
     Close(e, "define internal {Ir(f.Type)} {Symbol(f)}({string.Join(", ", parameters)}) uwtable \"probe-stack\"=\"inline-asm\"{debug} \{")
 }
 
-// F3: a block whose last statement is a `return`, or an `if` whose branches both end so.
-bool Returns(Block b) {
-    if b.Items.Count == 0 {
-        return false
+// O1, O10: whether a function's success is `void`: its result, or the first case of its union.
+bool SuccessIsVoid(Emit e, Type type) => type == VoidType() || (IsUnion(type) && CasesOf(e, type)[0] == VoidType())
+
+// F3, as the C# checker's flow reads a block: whether its end can be reached (0), cannot (1), or this compiler does not decide it
+// (2). A statement that ends ends the block: `return`, `break` and `continue`; an `if` whose branches both end, or, where its
+// condition is `true` or `false`, the branch it takes; a `while true` with no `break` of its own; a `match` whose arms all end. A
+// condition of literals alone that is no `true` or `false` is a constant the C# checker folds, which this compiler does not.
+int Flow(Block b) {
+    mut flow = 0
+    for s in b.Items {
+        f = StatementFlow(s)
+        if f == 1 {
+            return 1
+        }
+
+        if f == 2 {
+            flow = 2
+        }
     }
 
-    mut ends = false
-    match b.Items[b.Items.Count - 1] {
-        Return r => ends = r.Line > 0
-        If x => ends = Returns(x.Then) && Returns(x.Else)
-        else => ends = false
+    return flow
+}
+
+int StatementFlow(Stmt s) {
+    mut flow = 0
+    match s {
+        Return => flow = 1
+        Break => flow = 1
+        Continue => flow = 1
+        If x => flow = Branches(x.Condition, Flow(x.Then), Flow(x.Else))
+        While w => {
+            if Dynamic(w.Condition) {
+                flow = 0
+            } else {
+                match w.Condition {
+                    Truth t => {
+                        if !t.Value {
+                            flow = 0
+                        } else {
+                            breaks = Breaks(w.Body)
+                            if breaks == 0 {
+                                flow = 1
+                            } else if breaks == 1 {
+                                flow = 0
+                            } else {
+                                flow = 2
+                            }
+                        }
+                    }
+                    else => flow = 2
+                }
+            }
+        }
+        MatchStmt m => {
+            mut all = 1
+            for arm in m.Arms {
+                f = Flow(arm.Body)
+                if f == 0 {
+                    all = 0
+                } else if f == 2 && all == 1 {
+                    all = 2
+                }
+            }
+
+            flow = all
+        }
+        else => flow = 0
     }
 
-    return ends
+    return flow
+}
+
+// The flow after an `if` of these branches: where the condition is `true` or `false`, the branch it takes; else the end is reached
+// where a branch reaches it.
+int Branches(Expr condition, int then, int other) {
+    mut flow = 0
+    if Dynamic(condition) {
+        if then == 0 || other == 0 {
+            flow = 0
+        } else if then == 1 && other == 1 {
+            flow = 1
+        } else {
+            flow = 2
+        }
+    } else {
+        match condition {
+            Truth t => {
+                if t.Value {
+                    flow = then
+                } else {
+                    flow = other
+                }
+            }
+            else => flow = 2
+        }
+    }
+
+    return flow
+}
+
+// Whether a `while true` has a `break` of its own: none (0), one that is reached (1), or one in an `if` whose condition this compiler
+// does not judge (2); a `break` of a loop inside it is that loop's.
+int Breaks(Block b) {
+    mut found = 0
+    for s in b.Items {
+        mut f = 0
+        match s {
+            Break => f = 1
+            If x => {
+                inner = Max(Breaks(x.Then), Breaks(x.Else))
+                if inner > 0 && !Dynamic(x.Condition) {
+                    f = 2
+                } else {
+                    f = inner
+                }
+            }
+            MatchStmt m => {
+                for arm in m.Arms {
+                    f = Max(f, Breaks(arm.Body))
+                }
+            }
+            else => f = 0
+        }
+
+        found = Max(found, f)
+    }
+
+    return found
+}
+
+int Max(int a, int b) {
+    if a > b {
+        return a
+    }
+
+    return b
+}
+
+// Whether an expression's value depends on a variable or a call, and so is no constant the C# checker folds: a name that starts
+// with a lowercase letter, a call, a `match`.
+bool Dynamic(Expr x) {
+    mut dynamic = false
+    match x {
+        Name n => dynamic = IsLower(n.Id.Bytes[0])
+        Call => dynamic = true
+        MatchExpr => dynamic = true
+        Rescue => dynamic = true
+        Unary u => dynamic = Dynamic(u.Operand)
+        Binary b => dynamic = Dynamic(b.Left) || Dynamic(b.Right)
+        Member m => dynamic = Dynamic(m.Target)
+        else => dynamic = false
+    }
+
+    return dynamic
 }
 
 void | Fail EmitBlock(Emit e, Block b, string exit, string again) {
@@ -2519,10 +3691,13 @@ void | Fail Scoped(Emit e, Block b, string exit, string again) {
 
 void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
     At(e, StatementLine(s))
+    e.Exit = exit
+    e.Again = again
     match s {
         Print p => EmitPrint(e, p)
         Run r => {
-            v = EmitCall(e, r.Target)
+            whole = EmitCall(e, r.Target)
+            v = Unwrap(e, whole, r.Target.Line)
             if v.Type == NoType() {
                 return Unsupported(r.Line, "a call with no type")
             }
@@ -2575,6 +3750,12 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
             Ended(e)
         }
         Return r => EmitReturn(e, r)
+        MatchStmt m => {
+            EmitMatch(e, m.Line, m.Subject, m.Arms, false, NoType(), exit, again)
+        }
+        Handle h => {
+            EmitRescue(e, h.Value, true)
+        }
     }
 }
 
@@ -2615,10 +3796,39 @@ Shown ShowOf(Emit e, Value v) {
     match v.Type {
         EnumOf x => shown = Shown(EnumText(e, TheEnum(e, x.Name), v.Ir), false)
         DataOf d => shown = RecordText(e, TheRecord(e, d.Name), v.Ir)
+        UnionOf => shown = UnionText(e, v)
         else => shown = Shown(v.Ir, false)
     }
 
     return shown
+}
+
+// A4: the text of a value of a union, its case's text, by a switch on its case, as the C# emitter's `DerivedText` writes it: a
+// text the caller lets go of, which a constant's is too, since letting go of a text that holds no block does nothing (T15). A
+// union with a `void` case reaches no text here: no variable or field holds one.
+Shown UnionText(Emit e, Value v) {
+    cases = CasesOf(e, v.Type)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca %kz.str\n")
+    done = Label(e)
+    labels = ByCase(e, v, cases)
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        if cases[i] == VoidType() {
+            Line(e, "  unreachable")
+        } else {
+            payload = Payload(e, v, cases[i])
+            shown = ShowOf(e, payload)
+            Line(e, "  store %kz.str {shown.Ir}, ptr {slot}")
+            Line(e, "  br label %{done}")
+        }
+    }
+
+    Open(e, done)
+    text = Temp(e)
+    Line(e, "  {text} = load %kz.str, ptr {slot}")
+    return Shown(text, true)
 }
 
 // A4: the name of a value of an enum without the name of its type, a constant of the module chosen by the value's number.
@@ -2789,7 +3999,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
         return Fail(a.Line, "assign-immutable", "`{a.Id}` is not `mut` (V7)")
     }
 
-    value = Evaluate(e, a.Value, v.Type)
+    value = Given(e, a.Value, v.Type)
     given = Coerce(e, value, v.Type, a.Line)
     Line(e, "  store {Ir(v.Type)} {given.Ir}, ptr {v.Slot}")
 }
@@ -2814,6 +4024,7 @@ void | Fail EmitSetField(Emit e, SetField s) {
     }
 
     v = e.Vars[at]
+    v.Read = true
     fixed = v.Kind != 0 || !v.Mut
     mut type = v.Type
     mut indexes = List<string>()
@@ -2866,7 +4077,7 @@ void | Fail EmitSetField(Emit e, SetField s) {
         return Fail(s.Line, "assign-immutable", "`{s.Root}` was declared without `mut`: nothing reachable through it changes (D4, M4)")
     }
 
-    value = Evaluate(e, s.Value, type)
+    value = Given(e, s.Value, type)
     given = Coerce(e, value, type, s.Line)
     place = Temp(e)
     Line(e, "  {place} = getelementptr {Ir(v.Type)}, ptr {v.Slot}, i32 0, {string.Join(", ", indexes)}")
@@ -2875,8 +4086,8 @@ void | Fail EmitSetField(Emit e, SetField s) {
 
 void | Fail EmitDeclare(Emit e, Declare d) {
     Fresh(e, d.Id, d.Line)
-    written = Resolve(e, d.Type, d.Line)
-    value = Evaluate(e, d.Value, written)
+    written = Resolve(e, d.Type, d.Line, false)
+    value = Given(e, d.Value, written)
     mut given = value
     if written != NoType() {
         given = Coerce(e, value, written, d.Line)
@@ -2895,21 +4106,71 @@ void | Fail EmitReturn(Emit e, Return r) {
 
     if e.Returns == VoidType() {
         if r.Valued {
-            return Unsupported(r.Line, "a `return` with a value in a `void` function")
+            match r.Value {
+                Call => return Unsupported(r.Line, "a `return` of a call's value in a `void` function")
+                else => {
+                    Evaluate(e, r.Value, NoType())
+                    return Fail(r.Line, "type-mismatch", "a `void` function returns no value (F3, F4)")
+                }
+            }
         }
 
         Line(e, "  ret void")
-    } else {
-        if !r.Valued {
-            return Unsupported(r.Line, "a `return` without a value in a function with a type")
+    } else if !r.Valued {
+        // F3: a bare `return` gives the result's `void` case; a result with none is `missing-return`
+        if !HasType(CasesOf(e, e.Returns), VoidType()) {
+            return Fail(r.Line, "missing-return", "a bare `return` in a function whose result holds no `void` case (F3)")
         }
 
-        value = Evaluate(e, r.Value, e.Returns)
+        made = MakeUnion(e, e.Returns, VoidType(), "")
+        Line(e, "  ret {Ir(e.Returns)} {made}")
+    } else {
+        value = Given(e, r.Value, e.Returns)
+        if value.Type == VoidType() {
+            return Fail(r.Line, "syntax", "a call with a `void` success used as a value (O10)")
+        }
+
         given = Coerce(e, value, e.Returns, r.Line)
         Line(e, "  ret {Ir(e.Returns)} {given.Ir}")
     }
 
     Ended(e)
+}
+
+// The value of an expression where a written or expected type stands (a declaration's, an assignment's, a field's, a result's, a
+// parameter's): an expression of literals folded in the type that reaches it (L17, Fold), and a call whose cases the type keeps
+// (Kept).
+Value | Fail Given(Emit e, Expr x, Type want) {
+    if Literal(x) {
+        mut type = IntType()
+        if want == LongType() || (IsUnion(want) && !HasType(CasesOf(e, want), IntType()) && HasType(CasesOf(e, want), LongType())) {
+            type = LongType()
+        }
+
+        n = Fold(x, type, want != NoType())
+        return Value(type, "{n}", true)
+    }
+
+    return Kept(e, x, want)
+}
+
+// O2, O4: a call whose result is an unnamed union, kept whole where the type that stands there keeps its cases (KeepsCases), and
+// unwrapped elsewhere (Unwrap), as the value of any other expression is.
+Value | Fail Kept(Emit e, Expr x, Type want) {
+    mut v = Value(NoType(), "", false)
+    match x {
+        Call c => {
+            whole = EmitCall(e, c)
+            if IsUnnamed(e, whole.Type) && KeepsCases(e, want, whole.Type) {
+                v = whole
+            } else {
+                v = Unwrap(e, whole, c.Line)
+            }
+        }
+        else => v = Evaluate(e, x, want)
+    }
+
+    return v
 }
 
 // C8: the range's ends, start first, in their common type, the end before the start `reversed-range-at-run-time` before the
@@ -2918,22 +4179,22 @@ void | Fail EmitFor(Emit e, For f) {
     mut from = Value(IntType(), "0", true)
     mut to = Value(IntType(), "0", true)
     if Literal(f.From) && Literal(f.To) {
-        start = Fold(f.From, IntType())
-        end = Fold(f.To, IntType())
+        start = Fold(f.From, IntType(), false)
+        end = Fold(f.To, IntType(), false)
         if end < start {
-            return Unsupported(f.RangeLine, "a range of literals whose end lies before its start, which is reversed-range")
+            return Fail(f.RangeLine, "reversed-range", "the range ends at {end}, less than its start {start} (C8)")
         }
 
         from = Value(IntType(), "{start}", true)
         to = Value(IntType(), "{end}", true)
     } else if Literal(f.From) {
         to = Number(e, f.To, f.RangeLine)
-        start = Fold(f.From, to.Type)
+        start = Fold(f.From, to.Type, false)
         from = Value(to.Type, "{start}", true)
     } else {
         from = Number(e, f.From, f.RangeLine)
         if Literal(f.To) {
-            end = Fold(f.To, from.Type)
+            end = Fold(f.To, from.Type, false)
             to = Value(from.Type, "{end}", true)
         } else {
             to = Number(e, f.To, f.RangeLine)
@@ -3036,7 +4297,8 @@ void Raise(Emit e, string id, int line) {
     Line(e, "  unreachable")
 }
 
-// An `int` given where a `long` is: its value widened (T8); a `long` where an `int` is, narrowing-conversion (T7), is not named.
+// A value given where a type stands: an `int` where a `long` is, widened (T8); a value of a type assignable to it (Assignable),
+// given as a value of it (Convert); a `long` where an `int` is, `narrowing-conversion` (T7); any other `type-mismatch` (T1).
 Value | Fail Coerce(Emit e, Value v, Type type, int line) {
     if v.Type == type {
         return v
@@ -3047,20 +4309,27 @@ Value | Fail Coerce(Emit e, Value v, Type type, int line) {
     }
 
     if v.Type == LongType() && type == IntType() {
-        return Unsupported(line, "a `long` where an `int` stands, which is narrowing-conversion")
+        return Fail(line, "narrowing-conversion", "a `long` where an `int` is required (T7)")
     }
 
     if v.Type == VoidType() {
         return Unsupported(line, "a call with no value where a value stands")
     }
 
+    if Assignable(e, v.Type, type) {
+        return Convert(e, v, type)
+    }
+
     return Fail(line, "type-mismatch", "{Article(v.Type)} where {Article(type)} stands (T1)")
 }
 
-string Article(Type type) => match TypeName(type) {
+string Article(Type type) => match Written(type) {
     "int" => "an `int`"
-    else => "a `{TypeName(type)}`"
+    else => "a `{Written(type)}`"
 }
+
+// The name of a type as the C# compiler writes it in a message: an unnamed union's cases joined by ` | `.
+string Written(Type type) => string.Join(" | ", TypeName(type).Split("|"))
 
 Value Widen(Emit e, Value v, Type type) {
     if v.Type == type || v.Type != IntType() {
@@ -3108,19 +4377,36 @@ long Magnitude(long value) {
     return value
 }
 
-long | Fail Fold(Expr x, Type type) {
+// L10, L17, T6, T25: the value of an expression of literals in the type it takes, which a written or expected type reaches where
+// `reached` holds: a literal that does not fit an `int` reached is `constant-overflow` at its line, and one not reached is a `long`
+// in the C# checker, which this compiler does not fold; a division by a constant zero is `constant-divide-by-zero`, and a result
+// that leaves the range of an `int` `constant-overflow`, each at its operator's line. A `long` this compiler folds within a bound
+// of its own (Bound), past which it reads no constant.
+long | Fail Fold(Expr x, Type type, bool reached) {
     mut long value = 0
     match x {
-        Num n => value = n.Value
+        Num n => {
+            value = n.Value
+            if !Fits(value, type) {
+                if reached && type == IntType() {
+                    return Fail(n.Line, "constant-overflow", "{value} does not fit an `int` (L10, T6)")
+                }
+
+                return Unsupported(n.Line, "a literal that does not fit `{TypeName(type)}` where no type reaches it")
+            }
+        }
         Unary u => {
-            operand = Fold(u.Operand, type)
+            operand = Fold(u.Operand, type, reached)
             value = 0 - operand
+            if !Fits(value, type) {
+                return Unsupported(u.Line, "a negated constant that does not fit `{TypeName(type)}`")
+            }
         }
         Binary b => {
-            left = Fold(b.Left, type)
-            right = Fold(b.Right, type)
+            left = Fold(b.Left, type, reached)
+            right = Fold(b.Right, type, reached)
             if (b.Op == "/" || b.Op == "%") && right == 0 {
-                return Unsupported(b.Line, "a division of constants by zero, which is constant-divide-by-zero")
+                return Fail(b.Line, "constant-divide-by-zero", "`{b.Op}` by a constant zero can never succeed (T25)")
             }
 
             if b.Op == "+" {
@@ -3142,8 +4428,12 @@ long | Fail Fold(Expr x, Type type) {
         else => return Unsupported(LineOf(x), "a constant of another form")
     }
 
+    if !Fits(value, type) && type == IntType() {
+        return Fail(LineOf(x), "constant-overflow", "the result leaves the range of `int` (T6)")
+    }
+
     if !Fits(value, type) {
-        return Unsupported(LineOf(x), "a constant that does not fit `{TypeName(type)}`, which is constant-overflow")
+        return Unsupported(LineOf(x), "a constant past the bound this compiler folds a `long` in")
     }
 
     return value
@@ -3156,7 +4446,7 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
             type = LongType()
         }
 
-        n = Fold(x, type)
+        n = Fold(x, type, false)
         return Value(type, "{n}", true)
     }
 
@@ -3166,10 +4456,15 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
         Str s => v = Value(StringType(), Constant(e, s.Value), true)
         Truth t => v = Value(BoolType(), "{t.Value}", true)
         Name n => v = Load(e, n)
-        Call c => v = EmitCall(e, c)
+        Call c => {
+            whole = EmitCall(e, c)
+            v = Unwrap(e, whole, c.Line)
+        }
         Unary u => v = EmitUnary(e, u)
         Binary b => v = EmitBinary(e, b)
         Member m => v = EmitMember(e, m)
+        MatchExpr m => v = EmitMatch(e, m.Line, m.Subject, m.Arms, true, want, "", "")
+        Rescue r => v = EmitRescue(e, r, false)
     }
 
     return v
@@ -3302,12 +4597,12 @@ Value | Fail EmitCall(Emit e, Call c) {
     mut parts = List<string>()
     for k in 0..<c.Args.Count {
         p = f.Params[k]
-        value = Evaluate(e, c.Args[k], p.Type)
-        if value.Type != p.Type && !(value.Type == IntType() && p.Type == LongType()) {
+        value = Given(e, c.Args[k], p.Type)
+        if !Assignable(e, value.Type, p.Type) {
             return Unsupported(c.Line, "an argument of another type than its parameter's")
         }
 
-        given = Widen(e, value, p.Type)
+        given = Convert(e, value, p.Type)
         parts.Add("{Ir(p.Type)} {given.Ir}")
     }
 
@@ -3343,7 +4638,7 @@ Value | Fail EmitRecord(Emit e, Call c) {
     mut made = "undef"
     for k in 0..<c.Args.Count {
         f = r.Fields[k]
-        value = Evaluate(e, c.Args[k], f.Type)
+        value = Given(e, c.Args[k], f.Type)
         given = Coerce(e, value, f.Type, c.Line)
         t = Temp(e)
         Line(e, "  {t} = insertvalue {Ir(type)} {made}, {Ir(f.Type)} {given.Ir}, {k}")
@@ -3384,8 +4679,8 @@ Value | Fail EmitBinary(Emit e, Binary b) {
     mut left = Value(IntType(), "0", true)
     mut right = Value(IntType(), "0", true)
     if Literal(b.Left) && Literal(b.Right) {
-        l = Fold(b.Left, IntType())
-        r = Fold(b.Right, IntType())
+        l = Fold(b.Left, IntType(), false)
+        r = Fold(b.Right, IntType(), false)
         left = Value(IntType(), "{l}", true)
         right = Value(IntType(), "{r}", true)
     } else if Literal(b.Left) {
@@ -3395,7 +4690,7 @@ Value | Fail EmitBinary(Emit e, Binary b) {
             type = LongType()
         }
 
-        l = Fold(b.Left, type)
+        l = Fold(b.Left, type, false)
         left = Value(type, "{l}", true)
     } else {
         left = Evaluate(e, b.Left, NoType())
@@ -3405,7 +4700,7 @@ Value | Fail EmitBinary(Emit e, Binary b) {
                 type = LongType()
             }
 
-            r = Fold(b.Right, type)
+            r = Fold(b.Right, type, false)
             right = Value(type, "{r}", true)
         } else {
             right = Evaluate(e, b.Right, NoType())
@@ -3436,8 +4731,8 @@ Value | Fail EmitBinary(Emit e, Binary b) {
             return Arithmetic(e, "mul", l, r, type, b.Line)
         }
 
-        if (op == "/" || op == "%") && r.Fixed && r.Ir == "0" {
-            return Unsupported(b.Line, "a division by a constant zero, which is constant-divide-by-zero")
+        if (op == "/" || op == "%") && Literal(b.Right) && r.Ir == "0" {
+            return Fail(b.Line, "constant-divide-by-zero", "`{op}` by a constant zero can never succeed (T25)")
         }
 
         if op == "/" || op == "%" {
@@ -3449,6 +4744,13 @@ Value | Fail EmitBinary(Emit e, Binary b) {
 
     if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
         return Fail(b.Line, "type-mismatch", "`{op}` takes no {TypeName(left.Type)} and {TypeName(right.Type)} (T18, T13)")
+    }
+
+    // D3: two values of unions, the one assignable to the other's union given as a value of it
+    if left.Type != right.Type && IsUnion(left.Type) && IsUnion(right.Type) && Assignable(e, left.Type, right.Type) {
+        left = Convert(e, left, right.Type)
+    } else if left.Type != right.Type && IsUnion(left.Type) && IsUnion(right.Type) && Assignable(e, right.Type, left.Type) {
+        right = Convert(e, right, left.Type)
     }
 
     if left.Type != right.Type {
@@ -3471,6 +4773,539 @@ Value | Fail EmitBinary(Emit e, Binary b) {
     t = Temp(e)
     Line(e, "  {t} = xor i1 {same}, true")
     return Value(BoolType(), t, false)
+}
+
+// C4, C9, O8: a `match`, as a statement or as a value. Its subject, a call's whole result among them (O4), has cases, a union's or
+// its type alone; a `void` one is `syntax` (O10). Each arm in its order, tested by the subject's tag and, for a literal, its value:
+// a type arm names a case, else `type-mismatch` (C4, D23), and binds the value as that case, a `void` case to no name (`syntax`,
+// O10); a literal or a value of an enum is of a case, else `type-mismatch`; an arm whose case the arms before it cover, a literal
+// named twice, and `else` after arms that cover every case are `unreachable-arm` (O8); `else` binds what is left, one case as that
+// case, more as their union (C9), a `void` among them to no name. A case is covered by a type arm, `bool` by both its literals and
+// an enum by all its values; a `match` whose arms leave a case and that has no `else` is `match-not-exhaustive` at its line (O8).
+// As a value, each arm gives a value of the type that stands there, or, with none, of the first arm's type, else `type-mismatch`
+// at the arm (C9); a `void` call there is `syntax` (O10).
+Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool valued, Type want, string exit, string again) {
+    mut v = Value(NoType(), "", false)
+    match subject {
+        Call c => v = EmitCall(e, c)
+        else => v = Evaluate(e, subject, NoType())
+    }
+
+    if v.Type == VoidType() {
+        return Fail(LineOf(subject), "syntax", "a call with a `void` success as the subject of `match` (O10)")
+    }
+
+    cases = CasesOf(e, v.Type)
+    whole = IsUnion(v.Type)
+    mut tag = ""
+    if whole {
+        tag = Tag(e, v)
+    }
+
+    mut covered = List<Type>()
+    mut literals = List<string>()
+    mut named = Map<string, int>()
+    mut hasElse = false
+    mut result = want
+    mut slot = ""
+    if valued && want != NoType() {
+        e.Slots = e.Slots + 1
+        slot = "%v{e.Slots}"
+        Alloca(e, "  {slot} = alloca {Ir(want)}\n")
+    }
+
+    done = Label(e)
+    for arm in arms {
+        At(e, arm.Line)
+        body = Label(e)
+        skip = Label(e)
+        mut Type bound = NoType()
+        mut left = List<Type>()
+        if arm.Kind == 2 {
+            for c in cases {
+                if !Full(e, c, covered, named) {
+                    left.Add(c)
+                }
+            }
+
+            if left.Count == 0 {
+                return Fail(arm.Line, "unreachable-arm", "the arms before it cover every case (O8)")
+            }
+
+            if arm.Bind != "" && HasType(left, VoidType()) {
+                return Fail(arm.Line, "syntax", "`else` binds no `void` case to a name (O10, C9)")
+            }
+
+            hasElse = true
+            Line(e, "  br label %{body}")
+        } else if arm.Kind == 0 {
+            type = Resolve(e, arm.Type, arm.Line, false)
+            if !HasType(cases, type) {
+                return Fail(arm.Line, "type-mismatch", "{Article(type)} is no case of the subject (C4)")
+            }
+
+            if Full(e, type, covered, named) {
+                return Fail(arm.Line, "unreachable-arm", "the arms before it cover {Article(type)} (O8)")
+            }
+
+            if type == VoidType() && arm.Bind != "" {
+                return Fail(arm.Line, "syntax", "the `void` case holds no value: write `void =>` (O10, C4)")
+            }
+
+            covered.Add(type)
+            bound = type
+            if whole {
+                hit = Temp(e)
+                Line(e, "  {hit} = icmp eq i8 {tag}, {TagOf(e, type)}")
+                Line(e, "  br i1 {hit}, label %{body}, label %{skip}")
+            } else {
+                Line(e, "  br label %{body}")
+            }
+        } else {
+            mut Type type = NoType()
+            mut ir = ""
+            mut key = ""
+            match arm.Value {
+                Num n => {
+                    if HasType(cases, IntType()) {
+                        type = IntType()
+                    } else if HasType(cases, LongType()) {
+                        type = LongType()
+                    } else {
+                        return Fail(arm.Line, "type-mismatch", "an integer is no case of the subject (C9)")
+                    }
+
+                    if !Fits(n.Value, type) {
+                        return Unsupported(arm.Line, "a literal arm that does not fit its case")
+                    }
+
+                    ir = "{n.Value}"
+                    key = "n{n.Value}"
+                }
+                Str s => {
+                    type = StringType()
+                    ir = Constant(e, s.Value)
+                    key = "s{s.Value}"
+                }
+                Truth t => {
+                    type = BoolType()
+                    ir = "{t.Value}"
+                    key = "b{t.Value}"
+                }
+                Member m => {
+                    mut owner = ""
+                    match m.Target {
+                        Name n => owner = n.Id
+                        else => owner = ""
+                    }
+
+                    if !e.EnumAt.ContainsKey(owner) {
+                        return Unsupported(arm.Line, "a path that is no value of an enum of the file as an arm")
+                    }
+
+                    x = TheEnum(e, owner)
+                    for i in 0..<x.Values.Count {
+                        if x.Values[i].Id == m.Id {
+                            ir = "{Stored(x, i)}"
+                        }
+                    }
+
+                    if ir == "" {
+                        return Unsupported(arm.Line, "a value an enum does not have as an arm")
+                    }
+
+                    type = EnumType(owner)
+                    key = "{owner}.{m.Id}"
+                }
+                else => return Unsupported(arm.Line, "this pattern of an arm")
+            }
+
+            if !HasType(cases, type) {
+                return Fail(arm.Line, "type-mismatch", "{Article(type)} is no case of the subject (C9)")
+            }
+
+            if Full(e, type, covered, named) || Has(literals, key) {
+                return Fail(arm.Line, "unreachable-arm", "the arms before it match this value (O8)")
+            }
+
+            literals.Add(key)
+            named[key] = 1
+            mut value = v
+            if whole {
+                hit = Temp(e)
+                compare = Label(e)
+                Line(e, "  {hit} = icmp eq i8 {tag}, {TagOf(e, type)}")
+                Line(e, "  br i1 {hit}, label %{compare}, label %{skip}")
+                Open(e, compare)
+                value = Payload(e, v, type)
+            }
+
+            same = Equal(e, type, value.Ir, ir)
+            Line(e, "  br i1 {same}, label %{body}, label %{skip}")
+        }
+
+        Open(e, body)
+        Push(e)
+        if arm.Bind != "" {
+            mut given = v
+            if arm.Kind == 0 && whole {
+                given = Payload(e, v, bound)
+            } else if arm.Kind == 2 && whole && left.Count == 1 {
+                given = Payload(e, v, left[0])
+            } else if arm.Kind == 2 && whole {
+                given = Recase(e, v, left, UnionType(e, left), false)
+            }
+
+            Fresh(e, arm.Bind, arm.Line)
+            place = Declared(e, arm.Bind, given.Type, false, 3, arm.Line)
+            Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {place}")
+        }
+
+        if valued {
+            if IsUnion(want) && CallsCases(e, arm.Result) {
+                return Unsupported(arm.Line, "a call with cases as an arm where a union stands")
+            }
+
+            mut value = Value(NoType(), "", false)
+            if want != NoType() {
+                value = Given(e, arm.Result, want)
+            } else {
+                value = Evaluate(e, arm.Result, NoType())
+            }
+
+            if value.Type == VoidType() {
+                return Fail(arm.Line, "syntax", "a call with a `void` success used as a value (O10)")
+            }
+
+            mut given = value
+            if want != NoType() {
+                given = Coerce(e, value, want, arm.Line)
+            } else if slot == "" {
+                result = value.Type
+                e.Slots = e.Slots + 1
+                slot = "%v{e.Slots}"
+                Alloca(e, "  {slot} = alloca {Ir(result)}\n")
+            } else if value.Type != result {
+                return Fail(arm.Line, "type-mismatch", "the arm is {Article(value.Type)} where the arms before it are {Article(result)} (C9)")
+            }
+
+            Line(e, "  store {Ir(result)} {given.Ir}, ptr {slot}")
+        } else {
+            EmitBlock(e, arm.Body, exit, again)
+        }
+
+        Pop(e)
+        Line(e, "  br label %{done}")
+        Open(e, skip)
+    }
+
+    if !hasElse {
+        for c in cases {
+            if !Full(e, c, covered, named) {
+                return Fail(line, "match-not-exhaustive", "no arm matches {Article(c)} (O8)")
+            }
+        }
+    }
+
+    Line(e, "  unreachable")
+    Open(e, done)
+    if valued {
+        r = Temp(e)
+        Line(e, "  {r} = load {Ir(result)}, ptr {slot}")
+        return Value(result, r, false)
+    }
+
+    return Value(VoidType(), "", false)
+}
+
+// O5: a call's postfix `else`. Its arms take the cases of the call's result after its success, read as arms of `match` (C4): an arm
+// of a type names one of them, else `type-mismatch`; an arm whose case an arm before it takes, `else` after arms that take every
+// case, and an `else` of no arms after a call with no case beside its success are `unreachable-arm`; `else` with a name binds what
+// is left, a `void` among it to no name (C9); an arm of a value is not read. Where the success is `void` an arm is a statement or a
+// block, after which the code goes on after the call (O10); else it recovers with a value of the success's type, returns, or is a
+// block whose last statement does one of these, and an arm that completes with no value is `syntax`, as is a call with a `void`
+// success used as a value there. The cases no arm takes leave the function as `Unwrap` passes them on (O2, O3, O9).
+Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
+    exit = e.Exit
+    again = e.Again
+    v = EmitCall(e, r.Target)
+    if !IsUnnamed(e, v.Type) {
+        if r.Arms.Count == 0 {
+            return Fail(r.Line, "unreachable-arm", "an `else` with no arms after a call with no case beside its success (O5, C4)")
+        }
+
+        return Unsupported(r.Line, "an `else` with arms after a call with no case beside its success")
+    }
+
+    if r.Arms.Count == 0 {
+        return Unwrap(e, v, r.Line)
+    }
+
+    cases = CasesOf(e, v.Type)
+    success = cases[0]
+    mut rest = List<Type>()
+    for i in 1..<cases.Count {
+        rest.Add(cases[i])
+    }
+
+    if !statement && success == VoidType() {
+        return Unsupported(r.Line, "a call with a `void` success and an `else`, used as a value")
+    }
+
+    mut slot = ""
+    if success != VoidType() {
+        e.Slots = e.Slots + 1
+        slot = "%v{e.Slots}"
+        Alloca(e, "  {slot} = alloca {Ir(success)}\n")
+    }
+
+    tag = Tag(e, v)
+    done = Label(e)
+    ok = Label(e)
+    mut skip = Label(e)
+    hit = Temp(e)
+    Line(e, "  {hit} = icmp eq i8 {tag}, {TagOf(e, success)}")
+    Line(e, "  br i1 {hit}, label %{ok}, label %{skip}")
+    Open(e, ok)
+    if success != VoidType() {
+        Line(e, "  store {Ir(success)} {Payload(e, v, success).Ir}, ptr {slot}")
+    }
+
+    Line(e, "  br label %{done}")
+    mut handled = List<Type>()
+    mut hasElse = false
+    for arm in r.Arms {
+        Open(e, skip)
+        At(e, arm.Line)
+        body = Label(e)
+        skip = Label(e)
+        mut left = List<Type>()
+        mut Type bound = NoType()
+        if arm.Kind == 1 {
+            return Unsupported(arm.Line, "an arm of a value among the arms of a postfix `else`, which name case types (O5)")
+        }
+
+        if arm.Kind == 2 {
+            for c in rest {
+                if !HasType(handled, c) {
+                    left.Add(c)
+                }
+            }
+
+            if left.Count == 0 {
+                return Fail(arm.Line, "unreachable-arm", "`else` after arms that take every case (O5, C4)")
+            }
+
+            if arm.Bind != "" && HasType(left, VoidType()) {
+                return Fail(arm.Line, "syntax", "`else` binds no `void` case to a name (O10, C9)")
+            }
+
+            hasElse = true
+            Line(e, "  br label %{body}")
+        } else {
+            type = Resolve(e, arm.Type, arm.Line, false)
+            if !HasType(rest, type) {
+                return Fail(arm.Line, "type-mismatch", "{Article(type)} is no case the call can return beside its success (O5, T1)")
+            }
+
+            if HasType(handled, type) {
+                return Fail(arm.Line, "unreachable-arm", "an arm before it takes {Article(type)} (O5, C4)")
+            }
+
+            if type == VoidType() && arm.Bind != "" {
+                return Fail(arm.Line, "syntax", "the `void` case holds no value: write `void =>` (O10, C4)")
+            }
+
+            handled.Add(type)
+            bound = type
+            arrived = Temp(e)
+            Line(e, "  {arrived} = icmp eq i8 {tag}, {TagOf(e, type)}")
+            Line(e, "  br i1 {arrived}, label %{body}, label %{skip}")
+        }
+
+        Open(e, body)
+        Push(e)
+        if arm.Bind != "" {
+            mut given = v
+            if arm.Kind == 0 {
+                given = Payload(e, v, bound)
+            } else if left.Count == 1 {
+                given = Payload(e, v, left[0])
+            } else {
+                given = Recase(e, v, left, UnionType(e, left), false)
+            }
+
+            Fresh(e, arm.Bind, arm.Line)
+            place = Declared(e, arm.Bind, given.Type, false, 3, arm.Line)
+            Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {place}")
+        }
+
+        Recover(e, arm, success, slot, exit, again)
+        Pop(e)
+        Line(e, "  br label %{done}")
+    }
+
+    Open(e, skip)
+    mut untaken = List<Type>()
+    if !hasElse {
+        for c in rest {
+            if !HasType(handled, c) {
+                untaken.Add(c)
+            }
+        }
+    }
+
+    Pass(e, v, untaken, r.Line)
+    Open(e, done)
+    if success == VoidType() {
+        return Value(VoidType(), "", false)
+    }
+
+    loaded = Temp(e)
+    Line(e, "  {loaded} = load {Ir(success)}, ptr {slot}")
+    return Value(success, loaded, false)
+}
+
+// O5: what an arm of `else` does. After a `void` success, its statements; after another, the value it recovers with, stored in
+// `slot`, or a block whose statements before the last are statements and whose last recovers, returns or ends otherwise.
+void | Fail Recover(Emit e, MatchArm arm, Type success, string slot, string exit, string again) {
+    value = !arm.Braced && arm.Body.Items.Count == 0
+    if success == VoidType() {
+        if value {
+            return Unsupported(arm.Line, "a value as an arm of `else` after a call with a `void` success")
+        }
+
+        EmitBlock(e, arm.Body, exit, again)
+        return
+    }
+
+    if value {
+        return Rescued(e, arm.Result, success, slot, arm.Line)
+    }
+
+    items = arm.Body.Items
+    if items.Count == 0 {
+        return Fail(arm.Line, "syntax", "an arm of `else` recovers with a value, returns or throws; an empty block does none (O5)")
+    }
+
+    before = items.Count - 1
+    for i in 0..<before {
+        EmitStatement(e, items[i], exit, again)
+        if StatementFlow(items[i]) != 0 {
+            return Unsupported(StatementLine(items[i + 1]), "a statement after one that ends, in an arm of `else`")
+        }
+    }
+
+    last = items[items.Count - 1]
+    match last {
+        Run x => Rescued(e, x.Target, success, slot, x.Line)
+        Print p => return Fail(p.Line, "syntax", "a call with a `void` success used as a value (O10)")
+        MatchStmt m => return Unsupported(m.Line, "a `match` as what an arm of `else` does")
+        Handle h => return Unsupported(h.Line, "a postfix `else` as what an arm of `else` does")
+        else => {
+            EmitStatement(e, last, exit, again)
+            flow = StatementFlow(last)
+            if flow == 0 {
+                return Fail(StatementLine(last), "syntax", "an arm of `else` recovers with a value, returns or throws; a statement that completes does none (O5)")
+            }
+
+            if flow == 2 {
+                return Unsupported(StatementLine(last), "an arm of `else` whose end this compiler does not know to be reached or not")
+            }
+        }
+    }
+}
+
+// O5: the value an arm of `else` recovers with, of the success's type (T1); a call with a `void` success is `syntax` (O10).
+void | Fail Rescued(Emit e, Expr x, Type success, string slot, int line) {
+    value = Given(e, x, success)
+    if value.Type == VoidType() {
+        return Fail(line, "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    given = Coerce(e, value, success, line)
+    Line(e, "  store {Ir(success)} {given.Ir}, ptr {slot}")
+}
+
+// O2, O3, O9: the cases of a call's result that no arm of its `else` takes leave the function, as `Unwrap` passes them on; with none
+// left, the path is one nothing takes.
+void | Fail Pass(Emit e, Value v, List<Type> cases, int line) {
+    if cases.Count == 0 {
+        Line(e, "  unreachable")
+        return
+    }
+
+    if !e.InFunction {
+        return Fail(line, "unlisted-case", "top-level code has no caller to pass `{TypeName(cases[0])}` to: handle every case at the call (O9)")
+    }
+
+    mut listed = List<Type>()
+    if IsUnnamed(e, e.Returns) {
+        returned = CasesOf(e, e.Returns)
+        for i in 1..<returned.Count {
+            listed.Add(returned[i])
+        }
+    }
+
+    for c in cases {
+        if CasesFor(e, c, listed).Count != 1 {
+            return Fail(line, "unlisted-case", "the case `{TypeName(c)}` can leave this function, whose return type lists it as no case after the success (O3)")
+        }
+    }
+
+    labels = ByCase(e, v, cases)
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        payload = Payload(e, v, cases[i])
+        to = CasesFor(e, cases[i], listed)[0]
+        inner = Convert(e, payload, to)
+        made = MakeUnion(e, e.Returns, to, inner.Ir)
+        Line(e, "  ret {Ir(e.Returns)} {made}")
+    }
+}
+
+// O8: whether the arms before an arm cover a case: by a type arm, `bool` by both its literals, an enum by all its values, which an
+// enum of no values has before any arm (D12).
+bool Full(Emit e, Type type, List<Type> covered, Map<string, int> named) {
+    if HasType(covered, type) {
+        return true
+    }
+
+    if type == BoolType() {
+        return named.ContainsKey("btrue") && named.ContainsKey("bfalse")
+    }
+
+    mut owner = ""
+    match type {
+        EnumOf x => owner = x.Name
+        else => owner = ""
+    }
+
+    if owner == "" {
+        return false
+    }
+
+    for value in TheEnum(e, owner).Values {
+        if !named.ContainsKey("{owner}.{value.Id}") {
+            return false
+        }
+    }
+
+    return true
+}
+
+// Whether an expression is a call of a function of the file whose result is an unnamed union (O1).
+bool CallsCases(Emit e, Expr x) {
+    mut found = false
+    match x {
+        Call c => {
+            at = FindFunction(e, c.Callee)
+            found = at >= 0 && IsUnnamed(e, e.Functions[at].Type)
+        }
+        else => found = false
+    }
+
+    return found
 }
 
 // D18: two values of an enum that numbers its values compare by their numbers, as C# compares them; an enum that numbers none
@@ -3500,6 +5335,10 @@ string Equal(Emit e, Type type, string left, string right) {
         same = Temp(e)
         Line(e, "  {same} = call i1 {Callee(e, e.Rt.Same)}(%kz.str {left}, %kz.str {right})")
         return same
+    }
+
+    if IsUnion(type) {
+        return UnionEqual(e, type, left, right)
     }
 
     mut record = ""
@@ -3532,6 +5371,45 @@ string Equal(Emit e, Type type, string left, string right) {
     }
 
     return all
+}
+
+// D3: two values of one union are equal when they hold one case and that case's values are equal, as Rust compares an enum's
+// values (`UnionEqual`).
+string UnionEqual(Emit e, Type type, string left, string right) {
+    l = Value(type, left, false)
+    r = Value(type, right, false)
+    lt = Tag(e, l)
+    rt = Tag(e, r)
+    sameTag = Temp(e)
+    Line(e, "  {sameTag} = icmp eq i8 {lt}, {rt}")
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca i1\n")
+    Line(e, "  store i1 false, ptr {slot}")
+    check = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {sameTag}, label %{check}, label %{done}")
+    Open(e, check)
+    cases = CasesOf(e, type)
+    labels = ByCase(e, l, cases)
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        if cases[i] == VoidType() {
+            Line(e, "  store i1 true, ptr {slot}")
+        } else {
+            a = Payload(e, l, cases[i])
+            b = Payload(e, r, cases[i])
+            same = Equal(e, cases[i], a.Ir, b.Ir)
+            Line(e, "  store i1 {same}, ptr {slot}")
+        }
+
+        Line(e, "  br label %{done}")
+    }
+
+    Open(e, done)
+    result = Temp(e)
+    Line(e, "  {result} = load i1, ptr {slot}")
+    return result
 }
 
 Value Compare(Emit e, string op, Value l, Value r, Type type) {
@@ -3792,10 +5670,132 @@ test "a condition of another type than bool is type-mismatch" {
 
 test "constructs outside the subset are not supported" {
     check(Verdict("x = [1]\nprint(x)\n") == "1 not supported")
-    check(Verdict("x = 1\n") == "1 not supported")
-    check(Verdict("print(2147483647 + 1)\n") == "1 not supported")
-    check(Verdict("x = 5\nprint(x / 0)\n") == "2 not supported")
     check(Verdict("print(\"a\{1}\")\n") == "1 not supported")
+    check(Verdict("x = 3000000000\nprint(x)\n") == "1 not supported")
+}
+
+test "a variable nothing reads is unused-variable, two of one scope not supported" {
+    check(Verdict("x = 1\n") == "1 unused-variable")
+    check(Verdict("print(1)\nif true \{\n    y = 2\n}\n") == "3 unused-variable")
+    check(Verdict("a = 1\nb = 2\n") == "1 not supported")
+    check(Verdict("data P(int X)\nmut p = P(1)\np.X = 2\n") == "ok true")
+    check(Verdict("print(F(1))\nint F(int n) => 1\n") == "ok true")
+}
+
+test "a function whose end can be reached, and a bare return in one, are missing-return" {
+    check(Verdict("print(F(1))\nint F(int n) \{\n    if n > 0 \{\n        return 1\n    }\n}\n") == "2 missing-return")
+    check(Verdict("print(F())\nint F() \{\n    return\n}\n") == "3 missing-return")
+    check(Verdict("print(F())\nint F() \{\n    if true \{\n        return 1\n    }\n}\n") == "ok true")
+    check(Verdict("print(1)\nint F() \{\n    while true \{\n    }\n}\n") == "ok true")
+    check(Verdict("print(F(1))\nint F(int n) \{\n    while true \{\n        if n > 0 \{\n            break\n        }\n    }\n}\n") == "2 missing-return")
+    check(Verdict("print(F(1))\nint F(int n) \{\n    if 1 == 1 \{\n        return 1\n    }\n}\n") == "2 not supported")
+}
+
+test "a long where an int stands is narrowing-conversion" {
+    check(Verdict("long a = 5\nint b = a\nprint(b)\n") == "2 narrowing-conversion")
+    check(Verdict("long a = 5\nint b = 1\nprint(a + b)\n") == "ok true")
+}
+
+test "a constant past an int is constant-overflow, a division by a constant zero constant-divide-by-zero" {
+    check(Verdict("int n = 3000000000\nprint(n)\n") == "1 constant-overflow")
+    check(Verdict("print(2147483647 + 1)\n") == "1 constant-overflow")
+    check(Verdict("print(F(3000000000))\nint F(int n) => n\n") == "1 constant-overflow")
+    check(Verdict("print(-2147483648)\n") == "ok true")
+    check(Verdict("x = 5\nprint(x / 0)\n") == "2 constant-divide-by-zero")
+    check(Verdict("print(1 % (2 - 2))\n") == "1 constant-divide-by-zero")
+    check(Verdict("enum Plan \{ Free = 0 }\nx = 5\nprint(x / Plan.Free.Number)\n") == "ok true")
+}
+
+test "a range of literals whose end lies before its start is reversed-range" {
+    check(Verdict("for i in 5..1 \{\n    print(i)\n}\n") == "1 reversed-range")
+    check(Verdict("for i in 1..5 \{\n    print(i)\n}\n") == "ok true")
+}
+
+test "a union is written, given a value of a case, compared and printed" {
+    check(Verdict("int | string a = 1\nint | string b = \"x\"\nprint(a == b)\nprint(a)\nprint(b)\n") == "ok true")
+    check(Verdict("long | string a = 1\nprint(a)\n") == "ok true")
+    check(Verdict("int | string a = true\nprint(a)\n") == "1 type-mismatch")
+    check(Verdict("int | string a = 1\nprint(a == 1)\n") == "2 type-mismatch")
+    check(Verdict("int | string a = 1\nstring | int b = \"x\"\nprint(a == b)\n") == "3 type-mismatch")
+    check(Verdict("int | bool | string a = 1\nint | string b = \"x\"\nprint(a == b)\n") == "ok true")
+    check(Verdict("int | string a = 3000000000\nprint(a)\n") == "1 constant-overflow")
+}
+
+test "a union's room is its largest case in words of its largest alignment, after a tag of one byte" {
+    check(Writes("int | string a = 1\nprint(a)\n", " = type \{ i8, [2 x i64] }"))
+    check(Writes("int | bool a = 1\nprint(a)\n", " = type \{ i8, [1 x i32] }"))
+    check(Writes("data P(int X, long Y)\nint | P a = 1\nprint(a)\n", " = type \{ i8, [2 x i64] }"))
+}
+
+test "a named union holds its cases, and a case of a union of unions widens to it" {
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nunion Pet(Cat, Dog)\nPet p = Cat(\"Tom\")\nprint(p)\nint | Pet q = Dog(3)\nprint(q)\n") == "ok true")
+    check(Verdict("data Cat(string Name)\nunion Pet(Cat, Dog)\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nunion Pet(Cat, Dog, Cat)\nprint(1)\n") == "3 union-case-twice")
+    check(Verdict("data Cat(string Name)\nunion Pet(Cat)\nprint(1)\n") == "2 union-one-case")
+    check(Verdict("union Pet(Cat, Dog)\nprint(1)\n") == "1 not supported")
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nunion Pet(Cat, Dog)\nCat | Dog p = Cat(\"Tom\")\nPet q = p\nprint(q)\n") == "5 type-mismatch")
+}
+
+test "a match takes type arms with a name or none, literal arms, else and else with a name, and block arms" {
+    check(Verdict("int | string v = 1\nmatch v \{\n    int n => print(n)\n    string => \{\n        print(2)\n    }\n}\n") == "ok true")
+    check(Verdict("n = 2\nmatch n \{\n    1 => print(1)\n    else m => print(m)\n}\n") == "ok true")
+    check(Verdict("int | bool | string v = 1\nmatch v \{\n    true => print(1)\n    else w => print(w)\n}\n") == "ok true")
+    check(Verdict("enum Plan \{ Free, Pro }\np = Plan.Pro\nmatch p \{\n    Plan.Free => print(1)\n    Plan.Pro => print(2)\n}\n") == "ok true")
+}
+
+test "a match whose arms leave a case is match-not-exhaustive, an arm the arms before it cover unreachable-arm" {
+    check(Verdict("int | string v = 1\nmatch v \{\n    int n => print(n)\n}\n") == "2 match-not-exhaustive")
+    check(Verdict("b = true\nmatch b \{\n    true => print(1)\n}\n") == "2 match-not-exhaustive")
+    check(Verdict("b = true\nmatch b \{\n    true => print(1)\n    false => print(2)\n}\n") == "ok true")
+    check(Verdict("int | string v = 1\nmatch v \{\n    int => print(1)\n    string => print(2)\n    else => print(3)\n}\n") == "5 unreachable-arm")
+    check(Verdict("int | string v = 1\nmatch v \{\n    int => print(1)\n    1 => print(2)\n    else => print(3)\n}\n") == "4 unreachable-arm")
+    check(Verdict("n = 1\nmatch n \{\n    1 => print(1)\n    1 => print(2)\n    else => print(3)\n}\n") == "4 unreachable-arm")
+    check(Verdict("int | string v = 1\nmatch v \{\n    bool => print(1)\n    else => print(3)\n}\n") == "3 type-mismatch")
+    check(Verdict("int | string v = 1\nmatch v \{\n    else => print(3)\n    int => print(1)\n}\n") == "4 syntax")
+    check(Verdict("enum Never \{}\nvoid Show(Never n) \{\n    match n \{\n    }\n}\nprint(1)\n") == "ok true")
+    check(Verdict("enum Never \{}\nvoid Show(Never n) \{\n    match n \{\n        else => print(1)\n    }\n}\nprint(1)\n") == "4 unreachable-arm")
+}
+
+test "a match gives a value, of the type that stands there or of its first arm" {
+    check(Verdict("n = 1\nx = match n \{\n    1 => \"one\"\n    else => \"more\"\n}\nprint(x)\n") == "ok true")
+    check(Verdict("n = 1\nlong x = match n \{\n    1 => 1\n    else => n\n}\nprint(x)\n") == "ok true")
+    check(Verdict("n = 1\nx = match n \{\n    1 => 1\n    else => \"a\"\n}\nprint(x)\n") == "4 type-mismatch")
+    check(Verdict("n = 1\nx = match n \{\n    1 => \{\n        print(1)\n    }\n    else => 2\n}\nprint(x)\n") == "3 syntax")
+    check(Verdict("n = 1\nx = match n \{\n    1 => \{\n        print(1)\n    }\n    else => \{\n        print(2)\n    }\n}\nprint(x)\n") == "3 not supported")
+}
+
+test "a call's postfix else takes its cases, recovers, returns or goes on, and passes the others on" {
+    find = "data NotFound\nint | NotFound Find(int id) \{\n    if id == 1 \{\n        return 10\n    }\n\n    return NotFound\n}\n"
+    check(Verdict("{find}int OrZero(int id) \{\n    value = Find(id) else \{\n        NotFound => 0\n    }\n\n    return value\n}\n\nprint(OrZero(2))\n") == "ok true")
+    check(Verdict("{find}int F() \{\n    x = Find(1) else \{\n        else => return 0\n    }\n\n    return x\n}\n\nprint(F())\n") == "ok true")
+    check(Verdict("{find}x = Find(1) else \{\n}\nprint(x)\n") == "9 unlisted-case")
+    check(Verdict("{find}x = Find(1) else \{\n    int => 0\n}\nprint(x)\n") == "10 type-mismatch")
+    check(Verdict("{find}x = Find(1) else \{\n    NotFound => 0\n    else => 1\n}\nprint(x)\n") == "11 unreachable-arm")
+    check(Verdict("{find}x = Find(1) else \{\n    NotFound => print(1)\n}\nprint(x)\n") == "10 syntax")
+    check(Verdict("{find}x = Find(1) else \{\n    NotFound => \"a\"\n}\nprint(x)\n") == "10 type-mismatch")
+    check(Verdict("data NotFound\nvoid | NotFound Remove(int id) \{\n    if id != 1 \{\n        return NotFound\n    }\n}\n\nRemove(2) else \{\n    NotFound => print(\"none\")\n}\n") == "ok true")
+    check(Verdict("data A\ndata B\nint | A | B G() => 1\nint F() \{\n    x = G() else \{\n        A => 0\n    }\n\n    return x\n}\n\nprint(F())\n") == "5 unlisted-case")
+    check(Verdict("print(F())\nint F() => 1\nx = F() else \{\n}\nprint(x)\n") == "3 unreachable-arm")
+}
+
+test "an error is not supported where a scan of the file finds a second, a variable named once or a function whose end is reached" {
+    check(Verdict("x = 1\nprint(y)\n") == "2 not supported")
+    check(Verdict("x = 5\nprint(x / 0)\nz = 1\n") == "2 not supported")
+    check(Verdict("int a = \"x\"\n") == "1 not supported")
+    check(Verdict("int a = \"x\"\nprint(a)\n") == "1 type-mismatch")
+    check(Verdict("print(F(1))\nint F(int n) \{\n    print(y)\n}\n") == "3 not supported")
+    check(Verdict("print(F(1))\nint F(int n) \{\n    k = 2\n}\n") == "2 not supported")
+    check(Verdict("print(F(1))\nint F(int n) \{\n    return n\n}\nprint(y)\n") == "5 unknown-name")
+}
+
+test "a call's cases beside its success leave the function, listed in its result, else unlisted-case" {
+    bad = "data Bad(string Why)\nint | Bad Parse(string s) \{\n    if s == \"1\" \{\n        return 1\n    }\n\n    return Bad(\"no\")\n}\n"
+    check(Verdict("{bad}x = Parse(\"1\")\nprint(x)\n") == "9 unlisted-case")
+    check(Verdict("{bad}print(Parse(\"1\"))\n") == "9 unlisted-case")
+    check(Verdict("{bad}int | Bad x = Parse(\"1\")\nprint(x)\n") == "ok true")
+    check(Verdict("{bad}int Twice() => Parse(\"1\") * 2\nprint(1)\n") == "9 unlisted-case")
+    check(Verdict("{bad}int | Bad Twice() => Parse(\"1\") * 2\nmatch Twice() \{\n    int n => print(n)\n    Bad b => print(b.Why)\n}\n") == "ok true")
+    check(Verdict("{bad}void | Bad Show() \{\n    print(Parse(\"x\"))\n}\nmatch Show() \{\n    void => print(1)\n    Bad b => print(b)\n}\n") == "ok true")
 }
 
 test "a data value is made, its fields are read, and it is compared and printed" {
