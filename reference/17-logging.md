@@ -15,18 +15,20 @@ its level: `Log.Trace`, `Log.Debug`, `Log.Information`, `Log.Warning`, `Log.Erro
 2026-11-04, Q1 (a)). *(assumed, §12: C#'s six levels with a function named after each)* A file's own
 function, variable or parameter `Log` at any level is `redeclared` too, as of `Environment` (S14),
 while a member named `Log` of a type, a method or a field, a parameter of a primary constructor
-among them, is not, and in that type's methods, its properties and its fields' defaults (a
-constructor declared in a class's body is `not supported`, K14), `Log.Information("a")` stays a log
-call, though the member's type has a method `Information`. In the type's methods and its
+among them, is not. In that type's methods, its properties and its fields' defaults (a
+constructor declared in a class's body is `not supported`, K14), wherever `Log` alone reaches a
+field named `Log`, `Log` before a member reaches it too, so that `Log.Information("a")` calls the
+field's method `Information`, as C#'s lookup of a simple name finds a member of the enclosing type
+first (§4, the owner, 2026-12-15, issue 827, comment 7731847147, "The field, always"), while beside
+a method named `Log` it stays a log call. In the type's methods and its
 properties, `Log` alone, `Log()` and `this.Log` reach the member, as K7 reads a member's name; in a
 field's default, where K7 reads no `this` and no method or property of the instance, `Log` alone
 reaches a parameter of the primary constructor named `Log` and a field named `Log` declared above
 the default, and is `unknown-name` where the member named `Log` is a field declared below it, a
 method or a property, while `this.Log`, and `Log()` for a
 method named `Log`, are `unknown-name` (K7). A member of `Log` that names no level is `unknown-name`
-(V10), `Log.Foo("a")` in such a type too, though the member's type has a method `Foo`. So is `Log`
-alone where no member takes its name; and so is a log function used as a value,
-`f = Log.Information`, in such a type too. A log call gives
+(V10). So is `Log` alone where no member takes its name; and so is a log function used as a value,
+`f = Log.Information`. A log call gives
 nothing: it is a statement, as a call of `print` is, and `x = Log.Information("a")` is `syntax`, a
 call with a `void` success used as a value (O10). *(proposed)*
 

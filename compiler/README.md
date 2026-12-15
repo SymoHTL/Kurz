@@ -381,7 +381,9 @@ instead of joining its IR to the runtime's text for every program, in a test bui
 line that names the object, and no global made linkable *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:`, the
 SHA-256 of the object's bytes in 64 lowercase hexadecimal digits and the object's full path, which stage 1 compares with the
 object's bytes before each link, as rustc refuses a crate another release of it built (E0514; the digest and its check
-*(assumed)*, a mechanism the owner's answer of 2026-12-14 takes at its default, issue 39, comment 7690979429); each function the module's `kz.main` calls, the eight this section names among them, and each function
+*(assumed)*: Q2 of the reading of pull request 816's round at its default, issue 39, comment 7689935930, which the owner's
+answer to its Q1, comment 7690979429, did not decide); each function the module's `kz.main` calls, the eight this section
+names among them, and each function
 that a helper of the emitter's, a function of none of the units a build compiles (`f.`, `rt.` and `std.`), calls where `kz.main`
 reaches it through such helpers, defined without
 `internal` under its name, so that another module links to it; and `kz.main` declared where its definition stood, which that
@@ -514,8 +516,11 @@ compared with `==` and `!=`, and, where numbered, ordered by their numbers and r
 name (A3, A4); the text it makes of a number or of a `data` value to print it is a block of its own, counted (R1) and let
 go of once printed. It reads unions, written
 `A | B` and named, `union Pet(Cat, Dog)`, of those types and of other unions, a `void` case in a function's result alone (D9,
-D22, D23, O10): a value of a case where its union stands, `==` and `!=` on two values of one union (D3) and, as the C# checker
-reads them, on two unions one of which holds every case of the other (D3; design record, section 4: the owner, 2026-12-14, issue 817), and
+D22, D23, O10): a value of a case where its union stands, `==` and `!=` on two values of one union (D3) and on two unions
+whose first cases are the same and one of which holds every case of the other, in either order, a pair whose first cases differ
+being `type-mismatch` (D3; design record, section 4: the owner, 2026-12-14, issue 817, comment 7690978582, "Keep the widening"),
+a case read as the other's case where it widens into it, `int | string` beside `long | string` compared as `long | string`, as
+the C# checker reads it *(assumed: the record's reading of a case that widens, which the answer's words do not name)*, and
 the print of a union, the text of its case; `match` as a statement and as a value (C4,
 C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with arms of a type, with a name or none, of a literal,
 of an enum's value, `else` and `else` with a name, each arm a statement or a block, and an expression where the `match` gives a
@@ -549,29 +554,33 @@ an overflow is (T4, T5). In that subset it finds
 `narrowing-conversion`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
 `cannot-infer` and `mut-required`, as the
-rules it reads raise them, `syntax` for a hole that holds no expression or more than one, or a bracket that closes none,
-`argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a change
-of case given an argument that none of their forms takes, and for `List<T>()`, `Bytes()` and a conversion given another count,
+rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
+none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
+change of case given an argument that none of their forms takes, which it reads before it says `not supported` to the list
+`Split` gives and to a change of case, and for `List<T>()`, `Bytes()` and a conversion given another count;
 `type-mismatch` for a `for` over a value that is no list, an index that is no integer, a list's member given a value of another
-type and a conversion of a value that is no number, `constant-overflow` for a literal beside a `byte` that does not fit one, and
+type and a conversion of a value that is no number; `constant-overflow` for a literal beside a `byte` that does not fit one;
 `syntax` for an index or an end of a part that is missing, the count and the types of a member's arguments read before the `mut`
-of its variable, as the C# checker reads them, among them, `redeclared`
-for a function or a type named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9,
-W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default and a `data` type
+of its variable, as the C# checker reads them; and `redeclared` for a function or a type named as a name every file sees, which the
+`; names:` line of the runtime's IR lists (V9, W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default and a `data` type
 that holds itself, through a list too, among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member, a
 write of an item through a variable without `mut` whose value or position is an error too, where the C# compiler gives two errors,
 a member of a value that is no `data` value and no value of an enum, read or assigned, which the C# compiler reads or refuses
 with `unknown-name` (V10), but a list's `Count` and a string's `Bytes`, which this section names,
 a union with generic parameters or one that holds itself, through a list too, a union as the type of an arm, an arm over a value's
-fields, an arm of a value after a postfix `else`, a `char`, `Map`, `Split` and `string.Join`, the `int?` of the `IndexOf` of a
-string and of a list, which it reads with no `null`, a change of case, a list's other members, a change of a list that no variable
+fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
+among its cases, a `char`, `Map`, `Split` and `string.Join`, the `int?` of the `IndexOf` of a
+string and of a list, which it reads with no `null`, a change of case, `Substring` given a value that is no number, a list's other
+members, a change of a list that no variable
 holds, a field's list among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list of items of more than one type where no
 list type stands, numbers of two types among them, a range of `byte`s and a `match` on one, a sum of literals where a `byte`
-stands or beside a `byte` that it does not fit, a conversion of a union, a member of a value that is no string and no list and every other member, a raw literal, `?` in a hole and a member's
+stands or beside a `byte` that it does not fit, a conversion of a union, a call of a member of a value that is no string and no
+list and of every other member of a string, a raw literal, `?` in a hole and a member's
 call on a type's name, two
 variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
-second one, a variable the file declares and names nowhere else or a function of a value whose end can be reached, since the C#
+second one, a variable a function or the top-level code declares and names nowhere else in it or a function of a value whose end
+can be reached, since the C#
 compiler gives every error of a file and stage 1 the first it meets *(assumed)*, it says `not supported`, at the line where it stops, and never an error id the C# compiler
 does not give there (Q10); it folds an expression of literals within limits narrower than a `long`'s and says `not supported`
 past them, to a literal past an `int`'s range that no type reaches, and to a condition of literals other than `true` and
@@ -599,7 +608,10 @@ item of a list and a function's result take
 over, or count once more where they take a value something else holds; each statement and each condition of an `if` and a `while`
 lets go of the values made in it that nothing took, the last made first, the end of a block, a `break`, a `continue` and a `return`
 of those its variables hold, and an assignment of the value its place held, after it stores the new one. A parameter, a field read and
-a loop's variable borrow their value, an item read takes a count of its own, and a literal holds no block. The runtime's
+a loop's variable borrow their value, as nothing changes their place while it is in use: a function reaches no variable of the code
+that calls it (F16) and takes no `mut` parameter, and an arm of a postfix `else` inside an expression assigns no place of a counted
+type declared before the arm, both of which stage 1 says `not supported` to; an item read takes a count of its own; and a literal
+holds no block. The runtime's
 `retain.string` and `release.string` count a string's block, the standard library's `ListRetain` and `ListRelease` a list's, and
 functions of the module, `stage1.retain.` and `stage1.release.` with the name of the type, the strings and lists a `data`
 value's fields, a union's case and a list's items hold, field by field, by the case's tag and item by item, the last holder of a
@@ -610,12 +622,15 @@ in a field and in a case, returns them, binds them in an arm and leaves a loop t
 and drops them, holds them in a field and in a case, copies them and changes the copy by each change a list has, holds strings in
 them and walks one its loop changes, and runs each under the fenced allocator, which ends a run at a block read or freed after its
 free, and behind the count that refuses the blocks a run did not give back past 64 mebibytes, which ends a run that leaks, in
-each round, one of the strings or one of the larger lists it makes.
+each round, a string of 64 KiB or more or one of the larger lists it makes.
 
-A hole is kept as the source of its expression, which the emitter reads where it makes the hole, and a call of a member is the
+A hole is kept as the source of its expression, which the parser reads once where it reads the literal, so that a hole that does
+not parse is `syntax` before any check, as the C# parser finds it, and the emitter reads again where it makes the hole, and a call
+of a member is the
 call of `.` and the member's name with the value as its first argument, as Rust reads a method's call, so that the tree's types
-reach `Expr` in no more ways than the constructs stage 1 read without them: the C# compiler's check of `compiler.kz` grows with the ways its types reach `Expr`, from 7 to 86 seconds for a list
-of them in `Member` and parts that hold one in `Str`.
+reach `Expr` in no more ways than the constructs stage 1 read without them: the C# compiler's check of `compiler.kz` grew with the ways its types reach `Expr`, from 7 to 86 seconds for a list
+of them in `Member` and parts that hold one in `Str`, before pull request 826 (issue 821,
+`knowledge/a-tree-whose-types-reach-a-union-by-many-paths-slows-the-checker.md`).
 
 It finds its variables and its functions through `Map` (M9), as Rust's compiler finds its names through hash maps (design
 record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Map"), and its types and the names every file sees
@@ -2226,7 +2241,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   takes `KURZ_LOG` away from every case it runs. `LogTests` pins what no case can: the layout of a line
   and its time against the test's, a string's quotes and the escapes, the category of a method, of a
   function, of a lambda, of a field's default, of a property and of the top level, a method named
-  `Log`, a member named `Log` beside a log call in a method, in a property and in a field's default, the levels and
+  `Log`, a field named `Log` that `Log.Information` calls in a method, in a property and in a field's default (issue 827), the levels and
   the default, a site that is off and one that is on, reached twice, a generic function emitted for two
   types, the entries of `KURZ_LOG`, its refusals and a program with no log call, which reads none, and
   the lines dropped while standard error refused its writes, a line it took in part, the crash line
@@ -2534,7 +2549,15 @@ fields too, after its base's *(assumed, section 4: a reading of the owner's answ
 release lets go of waits on the work list of its family, the type at the top of its relation of
 inheritance, as an instance waits on its class's, and the same release works it off, so that a chain
 of any length is freed with no stack deeper than the nesting of the types in it (a reading of the
-owner's answer on classes of 2026-11-01, "Iterative, never crashes"). An instance of a class a block
+owner's answer on classes of 2026-11-01, "Iterative, never crashes"). A list or a map of a chain, whose
+items hold a list or a map of its own type through plain data values, unions, lists and maps, as the
+items of `List<L>` do with `data L(int V, List<L> Rest)`, waits on the work list of its type at its last
+count in the same way, linked through its block's count, and the drain lets go of its items in the
+three walks and frees it, so that such a chain is freed with no stack deeper than the nesting of its
+types and such a list or map is not split across the walks of the value that holds it *(assumed,
+section 3: the build's reading of the same answer, issue 824)*; pinned by the cases
+`memory/data-chain-list-freed.kz`, `memory/data-chain-union-list-freed.kz` and
+`memory/data-chain-map-freed.kz`, and by `FileTests`' order of such a list's and such a map's handles. An instance of a class a block
 holds is let go of with the block, and so is the weak count of a `weak` reference it holds (R3). The one value of a type without fields is a constant of the module,
 which nothing writes, whose count carries the highest bit, held for ever, as a literal's count of bytes
 carries its mark, and the change of a count in a family with such a type tests that bit first, which a

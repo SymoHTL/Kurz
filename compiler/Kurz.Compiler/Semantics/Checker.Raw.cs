@@ -254,15 +254,19 @@ public sealed partial class Checker
         }
     }
 
-    private static bool HoldsPointer(KurzType type, HashSet<PointerType> pointers) => type switch
+    private static bool HoldsPointer(KurzType type, HashSet<PointerType> pointers) => HoldsPointer(type, pointers, []);
+
+    /// <summary>The walk of <see cref="HoldsPointer(KurzType, HashSet{PointerType})"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
+    private static bool HoldsPointer(KurzType type, HashSet<PointerType> pointers, HashSet<UnionSymbol> entered) => type switch
     {
-        PointerType p => pointers.Contains(p) || HoldsPointer(p.Pointee, pointers),
-        ListType l => HoldsPointer(l.Element, pointers),
-        MapType m => HoldsPointer(m.Value, pointers),
-        UnionType u => u.Cases.Any(c => HoldsPointer(c, pointers)),
-        FunctionType f => f.Parameters.Append(f.Result).Any(t => HoldsPointer(t, pointers)),
-        CFunctionType f => f.Parameters.Append(f.Result).Any(t => HoldsPointer(t, pointers)),
-        DataType d => d.TypeArguments.Any(t => HoldsPointer(t, pointers)),
+        PointerType p => pointers.Contains(p) || HoldsPointer(p.Pointee, pointers, entered),
+        ListType l => HoldsPointer(l.Element, pointers, entered),
+        MapType m => HoldsPointer(m.Value, pointers, entered),
+        UnionType { Named: { } n } when !entered.Add(n) => false,
+        UnionType u => u.Cases.Any(c => HoldsPointer(c, pointers, entered)),
+        FunctionType f => f.Parameters.Append(f.Result).Any(t => HoldsPointer(t, pointers, entered)),
+        CFunctionType f => f.Parameters.Append(f.Result).Any(t => HoldsPointer(t, pointers, entered)),
+        DataType d => d.TypeArguments.Any(t => HoldsPointer(t, pointers, entered)),
         _ => false,
     };
 
@@ -273,7 +277,10 @@ public sealed partial class Checker
     /// Whether a value of the type is or holds one of a type <paramref name="leaf"/> picks, as the text of a value shows it: an item, a
     /// map's key or value, a case of a union or a field of a data type.
     /// </summary>
-    private static bool Holds(KurzType type, Func<KurzType, bool> leaf, List<DataSymbol> seen)
+    private static bool Holds(KurzType type, Func<KurzType, bool> leaf, List<DataSymbol> seen) => Holds(type, leaf, seen, []);
+
+    /// <summary>The walk of <see cref="Holds(KurzType, Func{KurzType, bool}, List{DataSymbol})"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
+    private static bool Holds(KurzType type, Func<KurzType, bool> leaf, List<DataSymbol> seen, HashSet<UnionSymbol> entered)
     {
         if (leaf(type))
         {
@@ -283,15 +290,17 @@ public sealed partial class Checker
         switch (type)
         {
             case ListType l:
-                return Holds(l.Element, leaf, seen);
+                return Holds(l.Element, leaf, seen, entered);
             case MapType m:
-                return Holds(m.Key, leaf, seen) || Holds(m.Value, leaf, seen);
+                return Holds(m.Key, leaf, seen, entered) || Holds(m.Value, leaf, seen, entered);
+            case UnionType { Named: { } n } when !entered.Add(n):
+                return false;
             case UnionType u:
-                return u.Cases.Any(c => Holds(c, leaf, seen));
+                return u.Cases.Any(c => Holds(c, leaf, seen, entered));
             case DataType d when !seen.Contains(d.Symbol):
                 {
                     seen.Add(d.Symbol);
-                    var result = d.Symbol.Fields.Any(f => Holds(SubstituteData(d, f.Type), leaf, seen));
+                    var result = d.Symbol.Fields.Any(f => Holds(SubstituteData(d, f.Type), leaf, seen, entered));
                     seen.RemoveAt(seen.Count - 1);
                     return result;
                 }

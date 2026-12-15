@@ -944,6 +944,7 @@ public sealed class ThrowSets
         ListType l => Open(l.Element),
         MapType m => Open(m.Key) || Open(m.Value),
         DataType d => d.TypeArguments.Any(Open),
+        UnionType { Named: not null } => false, // D22: one the build reads holds no type parameter (Types.Substitute), and one that holds itself through a list ends here
         UnionType u => u.Cases.Any(Open),
         FunctionType f => f.Parameters.Any(Open) || Open(f.Result),
         PointerType p => Open(p.Pointee),
@@ -1762,14 +1763,14 @@ public sealed class ThrowSets
 
         // A3, A4, A5, A9, A10: the Text() that the text of a value of the type calls, of the type, of every type derived from it, and of
         // every type its text reads
-        private void Text(KurzType type) => Text(type, []);
+        private void Text(KurzType type) => Text(type, [], []);
 
         /// <summary>The Text() that the text of a value of an instantiation the program builds calls (section 5).</summary>
         public void TextOf(DataType made) => Text(made);
 
         // `seen` holds each data type the text read, an instantiation with its type arguments, so that a second instantiation of one
         // generic type in one text, `Box<int>` and `Box<Quiet>`, is read too (section 5)
-        private void Text(KurzType type, List<DataType> seen)
+        private void Text(KurzType type, List<DataType> seen, HashSet<UnionSymbol> entered)
         {
             switch (type)
             {
@@ -1780,7 +1781,7 @@ public sealed class ThrowSets
                     TextMethods(sets.AllClasses().Where(x => x.Implements(face.Symbol)).Select(x => x.TextMethod));
                     break;
                 case WeakRefType w:
-                    Text(w.Target, seen);
+                    Text(w.Target, seen, entered);
                     break;
                 case DataType d:
                     foreach (var x in sets.AllData().Where(x => x.Chain.Contains(d.Symbol)))
@@ -1807,25 +1808,27 @@ public sealed class ThrowSets
                         {
                             foreach (var field in x.Fields)
                             {
-                                Text(map is null ? field.Type : Types.Substitute(field.Type, map), seen);
+                                Text(map is null ? field.Type : Types.Substitute(field.Type, map), seen, entered);
                             }
                         }
                     }
 
                     break;
+                case UnionType { Named: { } n } when !entered.Add(n):
+                    break; // D22: a named union entered already adds nothing, so one that holds itself through a list or a map ends here
                 case UnionType u:
                     foreach (var one in u.Cases)
                     {
-                        Text(one, seen);
+                        Text(one, seen, entered);
                     }
 
                     break;
                 case ListType l:
-                    Text(l.Element, seen);
+                    Text(l.Element, seen, entered);
                     break;
                 case MapType m:
-                    Text(m.Key, seen);
-                    Text(m.Value, seen);
+                    Text(m.Key, seen, entered);
+                    Text(m.Value, seen, entered);
                     break;
                 case TypeParameterType p when p.Symbol.Limits.Any(face => face.TextOnly):
                     // T19 with A10: a limit that every type with a text meets, whose argument the walk does not see: the Text() of every
@@ -1839,18 +1842,18 @@ public sealed class ThrowSets
                         }
                         else
                         {
-                            Text(new DataType(x, []), seen);
+                            Text(new DataType(x, []), seen, entered);
                         }
                     }
 
                     break;
                 case TypeParameterType { Symbol.ClassLimit: { } limit }:
-                    Text(new ClassType(limit), seen); // T19, A9: the Text() of the class limit and of every class derived from it (K6)
+                    Text(new ClassType(limit), seen, entered); // T19, A9: the Text() of the class limit and of every class derived from it (K6)
                     break;
                 case TypeParameterType p when p.Symbol.Limits.Any(face => face.TextMethod is not null):
                     foreach (var face in p.Symbol.Limits.Where(face => face.TextMethod is not null))
                     {
-                        Text(new InterfaceType(face), seen); // T19, A10: the Text() of every class that implements a limit that declares it (K6)
+                        Text(new InterfaceType(face), seen, entered); // T19, A10: the Text() of every class that implements a limit that declares it (K6)
                     }
 
                     break;

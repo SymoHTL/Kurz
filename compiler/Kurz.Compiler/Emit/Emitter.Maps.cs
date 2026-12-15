@@ -1028,15 +1028,7 @@ public sealed partial class Emitter
         fn.Block(free);
         if (Holds(type.Key, Walk.Listed) || Holds(type.Value, Walk.Listed))
         {
-            // R1: the entries' parts that end at once in the order of the slots, then, back to front, the parts that put a value on a
-            // work list, then the split containers, freed
-            Hold(() =>
-            {
-                foreach (var walk in Walks.Where(w => Holds(type.Key, w) || Holds(type.Value, w)))
-                {
-                    EachEntry("%a0", type, (k, v) => EntryParts(k, v, type, walk), backward: walk == Walk.Listed);
-                }
-            });
+            Hold(() => EntryWalks(type));
         }
         else if (Counted(type.Key) || Counted(type.Value))
         {
@@ -1058,6 +1050,19 @@ public sealed partial class Emitter
         fn.Return(null);
         fn.Block(kept);
         fn.Return(null);
+    }
+
+    /// <summary>
+    /// In a helper over a map's block <c>%a0</c> whose entries hold a part that puts a value on a work list: R1: the entries' parts that
+    /// end at once in the order of the slots, then, back to front, the parts that put a value on a work list, then the split containers,
+    /// freed.
+    /// </summary>
+    private void EntryWalks(MapType type)
+    {
+        foreach (var walk in Walks.Where(w => Holds(type.Key, w) || Holds(type.Value, w)))
+        {
+            EachEntry("%a0", type, (k, v) => EntryParts(k, v, type, walk), backward: walk == Walk.Listed);
+        }
     }
 
     /// <summary>The parts of a map's entry that the walk lets go of (<see cref="ReleaseWalk"/>): the key's before the value's, and in the walk back to front the value's first.</summary>

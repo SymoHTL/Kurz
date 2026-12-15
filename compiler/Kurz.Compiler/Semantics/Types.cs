@@ -1028,6 +1028,7 @@ public static class Types
             ClassType c => ClassArguments(c.Symbol).Any(a => Mentions(a, parameter)), // T19
             ActorType c => ClassArguments(c.Symbol).Any(a => Mentions(a, parameter)),
             WeakRefType w => ClassArguments(w.Target.Symbol).Any(a => Mentions(a, parameter)),
+            UnionType { Named: not null } => false, // D22: one the build reads holds no type parameter (Substitute), and one that holds itself through a list ends here
             UnionType u => u.Cases.Any(c => Mentions(c, parameter)),
             FunctionType f => f.Parameters.Any(p => Mentions(p, parameter)) || Mentions(f.Result, parameter),
             PointerType p => Mentions(p.Pointee, parameter),

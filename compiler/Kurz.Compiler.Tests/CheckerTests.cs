@@ -5217,20 +5217,22 @@ public sealed class CheckerTests
         Clean("class A {\n    pub void Log() {\n        print(1)\n    }\n}\n\ndata P(int Log)\n\nA().Log()\nprint(P(2).Log)");
 
     [Theory]
-    [InlineData("    pub void Run() {\n        Log.Foo(\"a\")\n    }", 13)] // in a method: a name that is no level, though the member's type has `Foo`
-    [InlineData("    pub void Run() {\n        f = Log.Information\n        print(f)\n    }", 13)] // in a method: a log function used as a value
-    [InlineData("    pub () => void Notice => () => Log.Foo(\"a\")", 12)] // in a property's lambda
-    [InlineData("    () => void report = () => Log.Foo(\"a\")", 12)] // in a field's default's lambda
-    [InlineData("    pub (string) => void Notice => Log.Information", 12)] // a property that gives a log function as a value
-    [InlineData("    (string) => void report = Log.Information", 12)] // a field's default that is a log function as a value
-    public void Inside_a_type_with_a_member_named_log_a_member_of_log_that_is_no_level_or_a_log_function_as_a_value_is_unknown_name(string member, int line)
+    [InlineData("    pub void Run() {\n        Log.Foo(\"a\")\n    }")] // in a method: a function of the field's type that names no level
+    [InlineData("    pub void Run() {\n        Log.Information(\"a\")\n    }")] // in a method: a function named as a level
+    [InlineData("    pub () => void Notice => () => Log.Foo(\"a\")")] // in a property's lambda
+    [InlineData("    () => void report = () => Log.Foo(\"a\")")] // in a field's default's lambda
+    [InlineData("    pub () => void Notice => () => Log.Information(\"a\")")] // a level's name in a property's lambda
+    [InlineData("    () => void report = () => Log.Information(\"a\")")] // a level's name in a field's default's lambda
+    public void Inside_a_type_with_a_field_named_log_log_before_a_member_reaches_the_field(string member)
     {
-        // P1: `Log.<name>` stays the log functions' in the methods, the properties and the fields' defaults of a type with a member `Log`
-        // whose type has a function of that name
+        // P1, K7: in the methods, the properties and the fields' defaults of a type with a field `Log`, `Log.<name>` calls the field's
+        // function, as C#'s lookup of a simple name finds a member of the enclosing type first (the owner, 2026-12-15, issue 827,
+        // comment 7731847147, "The field, always"); a `Sink` without `Foo` and `Information` holds the reading to the field's type
         const string sink = "class Sink {\n    pub void Information(string s) {\n        print(s)\n    }\n\n    pub void Foo(string s) {\n        print(s)\n    }\n}\n\nclass Orders(Sink Log) {\n";
         const string end = "\n\n    pub void Pay() {\n        print(1)\n    }\n}\n\no = Orders(Sink())\no.Pay()";
-        Assert.Equal([(ErrorIds.UnknownName, line)], Errors(sink + member + end));
-        Clean(sink + "    pub void Run() {\n        s = Log\n        s.Foo(\"a\")\n    }" + end); // the positive control: the member by its name alone
+        Clean(sink + member + end);
+        var bare = sink.Replace("    pub void Information(string s) {\n        print(s)\n    }\n\n    pub void Foo(string s) {\n        print(s)\n    }\n", "    pub void Other() {\n        print(1)\n    }\n", StringComparison.Ordinal);
+        Assert.Contains(Errors(bare + member + end), e => e.Item1 == ErrorIds.UnknownName);
     }
 
     [Theory]
@@ -7878,6 +7880,69 @@ public sealed class CheckerTests
         NotSupportedAt(4, "N1, D9", "data Cat\ndata Dog\n\nunion Pet(Cat, Dog?)\n\nprint(1)");
         NotSupportedAt(3, "D22, D9", "data Cat\n\nunion Pet(Cat, int | string)\n\nprint(1)");
         NotSupportedAt(3, "D22, O10", "data Cat\n\nunion Pet(Cat, void)\n\nprint(1)");
+    }
+
+    [Fact]
+    public void A_named_union_that_holds_itself_through_a_list_checks_builds_and_runs()
+    {
+        // D22 (assumed: D22's reason, a list holds its items in a block, not in place; the product pass of issue 823, comment 7710271648):
+        // a union reached again through the items of a list is no cycle, and each walk over the cases of a type stops at a named union it
+        // entered, as a declaration of it, a `print`, a `match`, a hole, `==`, a key of a map, a field, an instance of a generic class, a
+        // case of a class, a lambda that captures it, a generic function, a generic data type, a key of a data type that holds it, an
+        // `attempt`, a message to an actor, a pointer beside it and a keyword's type slot read it; each program runs in a process of its
+        // own, `kurz exec` started as the command's tests start it, so that a walk that does not end overflows the stack of that process
+        // and not the suite's
+        const string Json = "union Json(int, string, List<Json>)\n\nint Ints(Json value) => match value {\n    int => 1\n    string => 0\n"
+            + "    List<Json> items => items.Sum(item => Ints(item))\n}\n\nJson j = [1, \"a\", [2]]\nprint(j)\nprint(Ints(j))";
+        const string Uses = "union Json(int, string, List<Json>)\n\ndata Doc(Json Root)\n\nclass Holder(Json Value)\n\nclass Box<T>(T Item)\n\n"
+            + "Json j = [1, \"a\", [2]]\nJson k = [1, \"a\", [3]]\nprint(j == k)\nprint(\"{j} and {k}\")\nprint(Doc(j))\nprint(Holder(k).Value)\n"
+            + "print(Box(j).Item)\nmut counts = Map<Json, int>()\ncounts[j] = 1\nprint(counts)";
+        const string ClassCase = "class Leaf(int Value)\n\nunion Tree(Leaf, List<Tree>)\n\nint Sum(Tree tree) => match tree {\n"
+            + "    Leaf leaf => leaf.Value\n    List<Tree> items => items.Sum(item => Sum(item))\n}\n\nTree t = [Leaf(1), [Leaf(2)]]\nprint(Sum(t))";
+        const string Generic = "union Json(int, string, List<Json>)\n\ndata Pair<T>(T A, Json B)\n\nT Same<T>(T value) => value\n\n"
+            + "Json Make(int n) => [n, \"x\"]\n\nJson j = Make(1)\nshow = () => print(j)\nshow()\nprint(Same(j))\nmut m = Make(2)\nm = [m, m]\nprint(m)\n"
+            + "List<Json?> maybe = [j, null]\nprint(maybe)\nprint(Pair(1, j))";
+        const string DataKey = "union Json(int, string, List<Json>)\n\ndata Doc(Json Root)\n\nmut m = Map<Doc, int>()\nm[Doc([1])] = 1\nprint(m)";
+        const string Attempt = "union Json(int, string, List<Json>)\n\nJson j = [1, \"a\"]\nv = attempt {\n    f = (Json value) => 1\n    return f(j)\n"
+            + "} else {\n    Crashed c => -1\n}\nprint(v)";
+        const string Actor = "union Json(int, string, List<Json>)\n\nactor Store {\n    mut Json last = 0\n\n    pub int Count(Json value) {\n"
+            + "        last = value\n        return match value {\n            int => 1\n            string => 0\n            List<Json> items => items.Count\n"
+            + "        }\n    }\n\n    pub Json Last() => last\n}\n\ns = spawn Store()\nJson j = [1, \"a\", [2]]\nprint(s.Count(j))\nprint(s.Last())";
+        const string Pointer = "union Json(int, string, List<Json>)\n\ndata Bad(string* P)\n\ndata Doc(Json Root)\n\nprint(1)";
+        const string Keyword = "union Json(int, string, List<Json>)\n\nkeyword count <type K> <List<K> keys> {\n    List<K> all = keys\n"
+            + "    print(all.Count)\n}\n\nJson j = [1, \"a\", [2]]\ncount [j]";
+        foreach (var (program, printed) in new[]
+        {
+            (Json, "[1, a, [2]]\n2\n"),
+            (Uses, "false\n[1, a, [2]] and [1, a, [3]]\nDoc { Root = [1, a, [2]] }\n[1, a, [3]]\n[1, a, [2]]\n[[1, a, [2]]: 1]\n"),
+            (ClassCase, "3\n"),
+            (Generic, "[1, x]\n[1, x]\n[[2, x], [2, x]]\n[[1, x], null]\nPair { A = 1, B = [1, x] }\n"),
+            (DataKey, "[Doc { Root = [1] }: 1]\n"),
+            (Attempt, "1\n"),
+            (Actor, "3\n[1, a, [2]]\n"),
+        })
+        {
+            // the error stream's first line alone: an overflow writes every frame of the walk there, megabytes of them
+            var (code, output, error) = CommandTests.Kurz("exec", program);
+            Assert.True((code, output, error) == (0, printed, ""), $"`kurz exec` gave the code {code}, the output \"{output}\" and the error's first line \"{error.Split('\n')[0]}\"");
+        }
+
+        // a walk the checker takes on a program it refuses: the pointers of the fields of the data types, and the type slot of a
+        // keyword's use, read beside the refusal of the keyword with no grant (J10)
+        foreach (var (program, refusal) in new[]
+        {
+            (Pointer, ":3: counted-pointee: "),
+            (Keyword, ":3: keyword-grant: "),
+        })
+        {
+            var (code, output, error) = CommandTests.Kurz("exec", program);
+            var first = error.Split('\n')[0];
+            Assert.True(code == 1 && output.Length == 0 && first.Contains(refusal, StringComparison.Ordinal), $"`kurz exec` gave the code {code}, the output \"{output}\" and the error's first line \"{first}\"");
+        }
+
+        // the positive control: a union that lists itself, directly or through another named union, is still `union-cycle`
+        Assert.Equal([(ErrorIds.UnionOneCase, 1), (ErrorIds.UnionCycle, 1)], Errors("union Pet(Pet)\n\nprint(1)"));
+        Assert.Equal([(ErrorIds.UnionCycle, 5)], Errors("data Cat\ndata Dog\n\nunion A(Cat, B)\nunion B(Dog, A)\n\nprint(1)"));
     }
 
     [Fact]
