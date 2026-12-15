@@ -2,8 +2,7 @@
 
 Kurz is a programming language. This repository is **public**. It holds the design record, the
 language reference with its conformance corpus, a knowledge store, the quality tools that gate
-them, and `compiler/`, the one directory the tree gate admits for the compiler's files since the
-change that retired the design-phase rule (pull request 29), after the owner said build on 2026-10-09.
+them, and `compiler/`, the one directory the tree gate admits for the compiler's files.
 The quality tools compile nothing; `compiler/` is where a compiler of Kurz is admitted, and its suite
 builds and runs every corpus case the compiler emits, while the expectation of every other case is
 read against its rules (HAZARD #1).
@@ -191,21 +190,17 @@ Each line names a trap; its evidence is in the entry it links.
    PARTLY, never PASS. Gate: `self-tests` (each tool has its floor and refusal cases).
 4. **No retry of a failure.** A red gate is fixed, not re-run; a retry is for infrastructure,
    after you know why it failed. One case is no retry: a review that stopped on `budget` is
-   continued by running it again, because what converged is replayed. `judgment step`
+   continued by running it again, because what converged is replayed and the run that stopped took
+   its round's label off again (the rule "A pull request gets at most one review round").
+   `judgment step`
 5. **A paid result is in the log before it is posted.** A tool whose result cost money or time
    prints it in full, in an encoding that cannot fail on a character, before the first write that
-   can be refused; it paces its posts to the forge and waits on a rate-limit refusal. On 2026-10-02
-   a review lost 88 findings that existed only in memory when the forge refused the posts; on
-   2026-10-03 a run of 30 paid passes ended while printing, on an arrow the log's code page did
-   not hold ([knowledge/a-paid-result-is-printed-before-it-is-posted.md](knowledge/a-paid-result-is-printed-before-it-is-posted.md));
-   on 2026-10-30 the compiler gate on Windows ended so while it printed the output of a red test
-   run, before it named the failing test ([knowledge/a-windows-log-takes-the-ansi-code-page.md](knowledge/a-windows-log-takes-the-ansi-code-page.md)).
+   can be refused; it paces its posts to the forge and waits on a rate-limit refusal
+   ([knowledge/a-paid-result-is-printed-before-it-is-posted.md](knowledge/a-paid-result-is-printed-before-it-is-posted.md),
+   [knowledge/a-windows-log-takes-the-ansi-code-page.md](knowledge/a-windows-log-takes-the-ansi-code-page.md)).
    A text the reviewer posts is made public whole before any cut of it and again after its joins
    and cuts, and its encoding, the marker, is written so that it holds no shape its payload does
-   not, so that its own guard refuses no paid result whose payload holds none: on 2026-12-12 review
-   run 49030419155 ended `failed` after 29 paid passes (9.25 USD), refusing its own note of lows,
-   whose marker's JSON had put a backslash
-   after a drive's colon in a title that `public` had passed (issue 797,
+   not, so that its own guard refuses no paid result whose payload holds none (issue 797,
    [knowledge/a-post-s-own-encoding-can-make-a-shape-its-text-does-not-hold.md](knowledge/a-post-s-own-encoding-can-make-a-shape-its-text-does-not-hold.md)).
    Gate: `self-tests` (the reviewer's cases for the order, the encoding, the pace and the wait, and
    of issue 797 for a post made public after its joins and cuts, and of the round of pull request
@@ -290,23 +285,24 @@ Each line names a trap; its evidence is in the entry it links.
   pins the clause; asking the approval is a `judgment step`.
 - A review run that failed (the status says `error`): read the run's last line,
   `REVIEW DID NOT COMPLETE (kind)`. `usage-limit`: wait for the reset, do not run it again now.
-  `credential`: the owner fixes the secret. `budget`: run it again; what the run found is posted
-  and what converged is replayed, so the next run continues. `base`: the pull request does not
+  `credential`: the owner fixes the secret. `budget`: run it again; what the run found is posted,
+  what converged is replayed, and the run took its round's label off again, so the next run continues. `base`: the pull request does not
   target `main`, so a status on its head would vouch for a diff nobody reviewed; retarget it, or
   review it off the pipeline. `cap`: the pull request had its one review round, and this head has a
   file the cache does not answer; no run follows, and the rule "A pull request gets at most one
   review round" says what does. `rules`,
   `oversized`, `empty`, `bad-diff`: the line says what to do. A run that labelled the pull
   request is a round whatever kind it ends with (that rule), so running it again after any of
-  them, `budget`, `usage-limit`, `head-moved` and the reviewer's own defects among them, takes the
-  one round, and after it no run follows; but a run that `usage-limit` ended before any paid pass
-  took its label off again, says so in its note and its status, and is no round, so its run after
-  the reset is the round.
+  them, `usage-limit`, `head-moved` and the reviewer's own defects among them, takes the
+  one round, and after it no run follows; but a run that `usage-limit` ended before any paid pass,
+  and a run that ended on `budget`, took its label off again, says so in its note and its status,
+  and is no round, so the run after it is the round, after the reset for the limit.
   `judgment step`
 - A branch behind `main` fails what `main` already fixed: update the branch before debugging. At
-  the review cap the update is a new head outside the cap's approval: ask the owner first, unless
-  the cache answers the new head whole (the rule "A pull request gets at most one review round"
-  says when). The dry run of the merge tool at the head the round reviewed says, in its refusal of
+  the review cap the update is a new head outside the first case of the over-red rule: it merges
+  green where the cache answers it whole (the rule "A pull request gets at most one review round"
+  says when), over red with no question where the second case of the over-red rule holds, and
+  otherwise with the owner's approval for that head. The dry run of the merge tool at the head the round reviewed says, in its refusal of
   the branch behind `main`, whether the round converged on every file (that rule). Gate:
   `self-tests` for what the refusal says (`merge_pr.taking_main`); the rest is a `judgment step`.
 
@@ -317,15 +313,14 @@ rule, each rule with an id and a status, and `corpus/` holds its cases: one smal
 file, with what it prints or the error it raises. `knowledge/` and `guides/` hold what a later
 session must know; `INDEX.md` is their index. `tools/` holds the gates (one runner, `gates.py`),
 the reviewer and the merge tool; `.review/` holds what the reviewer enforces;
-`.github/workflows/` runs both, the compiler's Windows job and the build of the image `ci/Dockerfile`
+`.github/workflows/` runs both, the compiler's Windows and Arm jobs and the build of the image `ci/Dockerfile`
 defines, which the `gates` job runs in. `compiler/` is the compiler's
 directory, the one directory the tree gate's allowlist was widened by for it: there it admits
 `.cs`, `.csproj`, `.sln`, `.props`, `.targets`, `.json`, `.md` and `.editorconfig` files outside
 `bin/`, `obj/` and dot-directories, plus `compiler/NuGet.config` by name and the `.kz` files of the
 compiler written in Kurz under `compiler/` (the owner, 2026-12-03, issue 763, "Under compiler/"), in
 `compiler/kz/` *(assumed: the directory)*, and C# sources and
-project files nowhere else (since pull
-request 29 retired the design-phase rule, after the owner said build on 2026-10-09). It holds the
+project files nowhere else. It holds the
 library `Kurz.Compiler` (`Text/` reads a source file, `Syntax/` lexes and parses it, `Semantics/`
 checks the tree against the rules of chapters 1 to 3, 5, 6, 8 to 10, 11's raw forms and 13's calls on files that
 `compiler/README.md` lists, and says `not supported` to the rest, `Emit/` turns a program the checker read
@@ -366,20 +361,18 @@ Gate: review rule "rules for sessions".
   read against the rules of its section before it goes in
   ([knowledge/samples-obey-the-rules-beside-them.md](knowledge/samples-obey-the-rules-beside-them.md)).
   HAZARD (#1); the review rule "design record" flags the shapes it can see in one batch.
-- **Retired by pull request 29, after the owner said build on 2026-10-09: "Design phase means
-  brainstorming, not building."** The owner said build on 2026-10-09, after design round 13; the rule
-  held until that change merged, and its gate stays with a widened allowlist. The rule had held since 2026-10-01, when a v0
-  compiler was built after asking only for a name and a toolchain, and every pick in it was void
-  ([knowledge/design-before-build.md](knowledge/design-before-build.md)). What stays: the tree
-  gate admits C# sources and project files only under `compiler/`, with `.json`, `.md` and
+- **Compiler code is admitted under `compiler/` alone.** The tree gate admits C# sources and
+  project files only under `compiler/`, with `.json`, `.md` and
   `.editorconfig` files there, outside `bin/`, `obj/` and dot-directories; compiler code written as an allowed file elsewhere, a `.py` under `tools/`, is left to the
   review rule "tools"; and a pick the record does not
   hold is a question for a design round before it is a line of code (the next rule). Gate: `tree`
   (CI), the pre-push hook and the write-time hook for the paths; a pick made in code is review
   rule "compiler". A write through a shell command, and a hook cut off at its timeout, pass the
   write-time hook: HAZARD (#4).
-- **The big design choices are asked before anything is derived from them.** The same incident;
-  the procedure is the skill `design-round`. `judgment step`
+- **The big design choices are asked before anything is derived from them**: a v0 compiler built
+  before they were asked made every pick in it void
+  ([knowledge/design-before-build.md](knowledge/design-before-build.md)); the procedure is the
+  skill `design-round`. `judgment step`
 - **A change to the record names the research finding it meets, or says it meets none.** The research
   entries (`knowledge/what-developers-dislike-in-*.md`, `knowledge/what-goose-does-for-speed.md`) hold
   what developers dislike in C#, Rust, Go and Elixir, and the mechanisms of Goose's speed, each
@@ -393,8 +386,6 @@ Gate: review rule "rules for sessions".
 - **A design round is numbered questions**, each with its options, what every option costs and a
   stated lean; the owner answers by number. A wish that cannot hold is contradicted in the reply,
   not recorded as decided. `judgment step`
-- Retired on 2026-10-01: "after every design round, commit the record and push it to `main`".
-  Nothing is pushed to `main` any more; a round's record takes the same walk as every change.
 
 ### The reference and the corpus
 
@@ -678,21 +669,20 @@ Gate: review rule "rules for sessions".
   be off: say so at once, read it back and restore it as the skill `change-walk` says; `merge-checks` is red on every run until it is back.
   HAZARD (#3): the session holds the owner's token, so the permission classifier and this rule
   are the only guards on the approval.
-- **One push per review round.** Read every thread, fix everything, mark the pull request Draft,
-  push once, resolve the threads the push answered, then mark it Ready (the skill `change-walk`,
-  step 7), so the one review and the gates run on a head with its threads resolved. Never push
-  to cancel a running review; a push to a Ready pull request does cancel it. No fix push follows
-  the round at the cap: the cap below. `judgment step`
-- **A pull request gets at most one review round** (the owner, 2026-10-22). Retired by it: the cap of
-  three rounds the owner set on 2026-10-21, after pull request 33 took thirteen rounds without
-  converging ([knowledge/rounds-do-not-converge.md](knowledge/rounds-do-not-converge.md)). A round is a
+- **Never push to cancel a running review**: a push to a Ready pull request does cancel it, and a
+  run that started is a bill. A run that ended on `budget` is continued on the same head (the cap
+  below): a push before the run after it makes that run review every file the push changed again.
+  No fix push follows the round at the cap: the cap below. `judgment step`
+- **A pull request gets at most one review round** (the owner, 2026-10-22;
+  [knowledge/rounds-do-not-converge.md](knowledge/rounds-do-not-converge.md)). A round is a
   review run that labelled the pull request: a run with files to review, in CI or off the
   pipeline, puts the label `review-round-<n>` on before its first pass, and it is a round whatever
-  follows (a pass, a cut-off, a failure, a limit after a paid pass), but for a run that the usage
-  limit ends before any paid pass, no pass done and no call billed: that run takes its own label off
-  again and is no round, and a refused removal ends it as `failed` (the owner, 2026-11-02, issue 156,
-  [knowledge/a-limit-before-any-paid-pass-is-no-round.md](knowledge/a-limit-before-any-paid-pass-is-no-round.md),
-  which retired "a limit" among what follows for a limit before any paid pass);
+  follows (a pass, a failure, a limit after a paid pass), but for a run that the usage limit ends
+  before any paid pass, no pass done and no call billed (the owner, 2026-11-02, issue 156), and a run
+  that ends on `budget`, out of time, paid passes or not (the owner, 2026-12-15: "a run that used up
+  the budget doesnt count"), since the run after it replays what converged and continues: such a run
+  takes its own label off again and is no round, and a refused removal ends it as `failed`
+  ([knowledge/a-limit-before-any-paid-pass-is-no-round.md](knowledge/a-limit-before-any-paid-pass-is-no-round.md));
   a dry run, `--plan` and a run that ends before
   the label (closed, the secret missing, nothing to review, the cap) put none on. The count is the
   highest `n`, the rounds before the cap count, and the rounds a pull request had before the labels
@@ -721,7 +711,8 @@ Gate: review rule "rules for sessions".
   the round converged on every file, and the title and the description are as the round read them
   (an edit of either turns the replay off); the walk at the cap is taken first, at the head the
   round reviewed. A run with one file the cache does not answer still ends as `cap` before any pass,
-  and its head needs the owner's approval as any other
+  and its head merges over red where the second case of the over-red rule holds, and otherwise with
+  the owner's approval for that head
   ([knowledge/a-review-the-cache-answers-is-no-round.md](knowledge/a-review-the-cache-answers-is-no-round.md)).
   A pull request at its cap whose round did not converge on a file cannot take `main` for free:
   taking `main` moves it outside the cap's approval, since the cache stores no file of a batch that
@@ -731,7 +722,7 @@ Gate: review rule "rules for sessions".
   every file of the head, from the head's `review` status. Where it did not, or where the status does
   not show it, the refusal says that taking `main` makes the review of the new head end as `cap`
   before any pass and that the merge needs the owner's choice. Gate: `self-tests` (the count, the label before
-  the first pass, the label taken off again at a limit before any paid pass and kept after a paid pass, after another failure
+  the first pass, the label taken off again at a limit before any paid pass and at a run out of time, and kept after a paid pass before a limit, after another failure
   and on a cancel, a refused removal, the end at the cap and its status, the run at the cap that only replays; the move to the collection ticket in
   `pr-findings`, in the resolve command, in the cap command and in the merge tool, whose wiring of it is
   `merge_pr.held_by`; a section posted with no reading, which the cap command refuses; the merge tool's refusal of a
@@ -747,9 +738,7 @@ Gate: review rule "rules for sessions".
   collection ticket, a reply from someone who may write here that links the open issue labelled
   `review-leftovers`, as `#N` or by its address; below the cap such a reply is a written reply like
   any other, which answers a finding on tool, workflow and hook code and nothing on the other files.
-  Retired on 2026-10-21 by that cap: "the file must change" with no case, on the design record,
-  the reference, the corpus, the knowledge store and rule files. After
-  the fix push, `py -3 tools/pr_gates.py resolve --pr N --head <sha> --go`, with the pushed commit,
+  After the fix push, `py -3 tools/pr_gates.py resolve --pr N --head <sha> --go`, with the pushed commit,
   resolves the reviewer's threads whose files all changed since the finding's commit and leaves
   the rest open with the reason (a thread in which a person wrote among them); right after the
   push the forge still names the old head for a moment, and the tool refuses until it shows the
@@ -769,11 +758,10 @@ Gate: review rule "rules for sessions".
   `judgment step`.
 - **Low findings open no thread and hold no merge** (the owner's decision, 2026-10-02). The
   reviewer collects them on the open issue labelled `review-lows`, where they are fixed together.
-  A push that is needed anyway fixes the lows of its pull request too. A pull request needs no
-  further round once a round reports nothing above low; a head that then takes `main` is a new
-  head without a `review` status, and the run that posts one is a paid round like any other
-  (Tests, item 6), unless the cache answers every file of it (the rule "A pull request gets at most
-  one review round"). Gate: `self-tests` for where the reviewer posts them; that they get fixed is a
+  A push that is needed anyway fixes the lows of its pull request too. A round that reports
+  nothing above low is the one round all the same: a head that then takes `main` is a new head
+  without a `review` status, which merges as the rule "A pull request gets at most one review
+  round" says of a head that took `main` at the cap. Gate: `self-tests` for where the reviewer posts them; that they get fixed is a
   `judgment step`.
 - **No workflow-skip literal** in a title, a description or a commit message. Gate: `pr-title`,
   and the pre-push hook for commit messages. `pr-title` cannot report a literal in the head
@@ -805,6 +793,31 @@ Gate: review rule "rules for sessions".
 - **The third time you hand-write the same check, it becomes a tool** with a self-test and a
   knowledge entry, in the same session. `judgment step`
 
+## Retired rules
+
+None of these holds; the rule that replaced each stands above. They are kept here so that a
+retired rule says that it is retired and why (review rule "rules for sessions"); none is in
+force, so none names a gate.
+
+- "Design phase means brainstorming, not building", held from 2026-10-01, when a v0 compiler was
+  built after asking only for a name and a toolchain and every pick in it was void: retired by pull
+  request 29, after the owner said build on 2026-10-09, after design round 13. Its gate stays, with
+  the allowlist widened by `compiler/` (the rule "Compiler code is admitted under `compiler/` alone").
+- "After every design round, commit the record and push it to `main`": retired on 2026-10-01; a
+  round's record takes the walk of every change.
+- The cap of three review rounds the owner set on 2026-10-21, after pull request 33 took thirteen
+  rounds without converging: retired by the cap of one (the owner, 2026-10-22).
+- "A limit" among what keeps a review run a round, for a limit before any paid pass: retired by the
+  owner on 2026-11-02 (issue 156).
+- "The file must change", with no case, on the design record, the reference, the corpus, the
+  knowledge store and rule files: retired on 2026-10-21 by the review cap, at which a move to the
+  collection ticket answers a thread too.
+- "One push per review round": read every thread, fix everything, mark the pull request Draft, push
+  once, resolve, mark it Ready. Retired on 2026-12-15 by the owner's answer to an audit of these
+  rules: at the cap of one no round follows a round, so the walk had no round to push for.
+- `budget` and "a cut-off" among the ends after which a review run is a round: retired by the owner
+  on 2026-12-15 ("a run that used up the budget doesnt count").
+
 ## Reference Docs
 
 - [guides/quality-bar.md](guides/quality-bar.md): how each part of the quality bar is implemented
@@ -812,7 +825,7 @@ Gate: review rule "rules for sessions".
 - Never in repository markdown: task lists, handoff notes, backlogs, status, plans.
   Gate: review rule "rules for sessions" for operational state; plans: HAZARD (#2).
 
-## What is enforced here (checked 2026-10-03)
+## What is enforced here
 
 | Enforced by a mechanism | Only by instruction (HAZARD) |
 |---|---|
@@ -821,7 +834,7 @@ Gate: review rule "rules for sessions".
 | every recorded tool decision still turns red (`self-tests`) | the local hooks being switched on, a write through a shell command, a hook cut off at its timeout, a push with `--no-verify` (#4) |
 | workflow facts, the image the `gates` job runs in, named by its digest, with the facts of its Dockerfile, and the LLVM major of that image and of the Windows job's install, held to the compiler's (`ci-config`) | wrap-up (#6) |
 | store shape, expiring numbers, generated numbers that match their digest, and the sections of the design record the research findings cite (`knowledge`) | the bypass list and the auto-merge switch, in CI (#7) |
-| the compiler builds and its unit tests pass, with the SDK `compiler/global.json` pins and a restore inside the lock files, every corpus case the compiler emits builds and runs as its header says, and `kurz --version` names the clang of the pinned LLVM major it found, printed by the gate (`compiler-tests`, in `gates`; on Windows in `compiler-windows`) | the Windows job is not a required check (#30) |
+| the compiler builds and its unit tests pass, with the SDK `compiler/global.json` pins and a restore inside the lock files, every corpus case the compiler emits builds and runs as its header says, and `kurz --version` names the clang of the pinned LLVM major it found, printed by the gate (`compiler-tests`, in `gates`; on Windows in `compiler-windows`) | the Windows and Arm jobs are not required checks (#30) |
 | the case tables of X3 are what the pinned version of the Unicode Character Database gives (`unicode-tables`) | that the pinned version is still the one Rust's stable release pins (#143) |
 | the reference and the corpus agree in shape, and no clause of the record or the reference names another as "the clause before this one" or "the reading after this one" does, with at most "assumed" or "decided" before the noun (`reference`) | a reference rule saying no more than the record section it cites (review rule "reference": `judgment step`); a pointer by place in other words, "above" and "below" among them (`judgment step`) |
 | title, description and commit messages of a pull request; breadth; answered findings (`pr-*`) | record samples, and the expectations of the corpus cases the compiler does not emit, being right: nothing runs them (#1) |
@@ -836,3 +849,4 @@ Gate: review rule "rules for sessions".
 | | a review that stopped at the pass cap posting `success` (#17) |
 | | the evidence digest, which a recomputed hash passes (#18) |
 | | GitHub push protection staying on (#25) |
+| | a push the pull request did not take up, whose pull request shows the old head's checks (#432) |

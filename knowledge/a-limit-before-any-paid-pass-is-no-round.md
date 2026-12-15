@@ -52,8 +52,20 @@ off by hand and are reviewed after the reset; the change to the reviewer touches
 - A removal the forge refuses ends the run as `failed`, in the words of a refused add (whether the
   write landed is not known, so the run may count as a round or as none: read the labels),
   followed by the limit's own line, which names the reset.
-- Unchanged: a run that paid a pass, a run that another failure ends (`api`, `budget`, a crash), and
-  a cancel, which ends the process where it is, keep their label and are rounds.
+- Unchanged: a run that paid a pass before the limit, a run that another failure ends (`api`, a
+  crash), and a cancel, which ends the process where it is, keep their label and are rounds.
+
+## What the owner decided next (2026-12-15)
+
+"A run that used up the budget doesnt count": a run that ends on `budget`, out of the time its job
+has, takes its own label off again and is no round, whether it paid passes or not. What it found is
+posted, and what converged is stored, so the run after it, on the same head, replays that and
+reviews the rest. Its note says that what it posted stands, that it ran out of time, that it is no
+round and that the label was taken off, and to run it again now; its status reads "review did not
+complete: budget: no round counted". A refused removal ends it as `failed`, as above, with the words
+"the run ran out of time". The decision came with an audit of the session rules, which found
+"`budget`: run it again" in three places beside the cap of one, at which the run again had ended as
+`cap` before any pass.
 
 ## How to apply
 
@@ -64,5 +76,6 @@ off by hand and are reviewed after the reset; the change to the reviewer touches
 
 Gate: `self-tests` (the label taken off at a limit before any paid pass, the note and the status
 that say so, the label kept after a paid pass, after a billed call, after another failure and on a
-cancel, a refused removal ending as `failed`, and a replayed file being no pass, each with its red
-proof).
+cancel, a refused removal ending as `failed`, and a replayed file being no pass; and the label taken
+off at a run out of time after a paid pass, its note, after a post too, its status and its refused
+removal; each with its red proof).

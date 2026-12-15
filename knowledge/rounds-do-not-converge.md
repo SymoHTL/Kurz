@@ -79,7 +79,8 @@ above holds with the one round as the round at the cap.
 - A round is a bill whatever it finds or costs: a run cancelled after its label, one that stopped
   on a limit after a paid pass, and a run of it again are rounds. A run that the usage limit stops
   before any paid pass, as the third round above did, takes its label off again and is no round
-  since the owner's answer of 2026-11-02 ([[a-limit-before-any-paid-pass-is-no-round]]).
+  since the owner's answer of 2026-11-02, and so does a run that runs out of time (`budget`) since
+  the owner's answer of 2026-12-15 ([[a-limit-before-any-paid-pass-is-no-round]]).
 - Keep the change small, so that the one round is enough: the bill of a round, and what a round
   finds, grow with the diff ([[what-a-review-pass-costs]]).
 - What the labels do not hold: a label taken off or put on by hand, a second issue with the
