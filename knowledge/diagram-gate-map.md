@@ -209,8 +209,10 @@ flowchart TD
         BrokenPipe, on a write a deadline cut that lands in a file other than its own, and on a build for Windows that does not lay
         out each call on a file and on a socket through the calls of Windows and of Winsock, that links `ws2_32` or reaches a call
         of Winsock in a program that makes no socket, that waits on a socket otherwise than by a poll of the driver of Winsock,
-        or polls a socket there beside another poll of it, that ends the creation of a directory in the root of a drive that is
-        not there otherwise than with `Other`,
+        that submits a poll of a socket to the driver with no call of `PollTaken` before it or gives the socket's slot up other
+        than at the poll's packet (the IR of `PollSubmit` and `Completed`, which no run of two threads polling one socket holds),
+        that leaves either the colon of a drive or -4099, `Other`, out of its creation of directories (the IR of
+        `CreateDirectories`, which no run on Windows holds),
         that sets `IPV6_V6ONLY` on a listener, or that refuses a corpus case a build for Linux builds (`RunCase`, `NotEmitted`,
         one list on every system).
         IntrinsicTests and HashTests, which run SSE4.1, AES and SHA, the build for native AVX and the build for

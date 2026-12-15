@@ -8400,10 +8400,9 @@ Case: [system/parallel-file-crash.kz](../corpus/system/parallel-file-crash.kz)
 // their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` right after the run
 // is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use. Each
 // worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each count leaves
-// out every `epoll` that waits on something, whose fdinfo lists it in `tfd:` lines, whoever opened it, and counts one that
-// waits on nothing; the files of a run are counted. A worker's poller between its creation and the add of its `eventfd` lists no
-// `tfd:` line and counts: a window of two system calls the case keeps, seen in none of the 100 runs of issue 813's trace. A count
-// before the run under the three standard streams, which an fdinfo that cannot be read gives, prints a line before the case's own
+// out every descriptor whose fdinfo gives the flags `02000002`, read and write and close-on-exec, as `epoll_create1` with
+// `EPOLL_CLOEXEC` makes every poller of the runtime, whoever opened it and whether it waits on something or not, so that a
+// poller counts in no count from its creation on; the files of a run, `02100001`, are counted. A count before the run under the three standard streams, which an fdinfo that cannot be read gives, prints a line before the case's own
 // line.
 void Fail(bool fail) {
     xs = List<int>()
@@ -8437,7 +8436,7 @@ int Run(bool fail) {
     return v
 }
 
-// whether the descriptor `name` counts: an fdinfo that can be read and lists no `tfd:` line; the listing's own number, closed by
+// whether the descriptor `name` counts: an fdinfo that can be read and gives no flags `02000002`, an `epoll`'s; the listing's own number, closed by
 // then, is the lowest free one, which the read of its fdinfo takes while the system looks its path up, so that the read finds no
 // such file and the number is left out of every count alike
 bool Counted(string name) {
@@ -8449,10 +8448,10 @@ bool Counted(string name) {
         InvalidUtf8 => ""
     }
 
-    return !text.Contains("tfd:")
+    return !text.Contains("flags:\t02000002\n")
 }
 
-// the descriptors of the process but each `epoll` that waits on something
+// the descriptors of the process but each `epoll`
 int | IoError Count() {
     mut count = 0
     for name in Directory.List("/proc/self/fd") {

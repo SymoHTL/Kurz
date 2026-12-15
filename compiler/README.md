@@ -373,7 +373,9 @@ instead of joining its IR to the runtime's text for every program, in a test bui
 line that names the object, and no global made linkable *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:`, the
 SHA-256 of the object's bytes in 64 lowercase hexadecimal digits and the object's full path, which stage 1 compares with the
 object's bytes before each link, as rustc refuses a crate another release of it built (E0514; the digest and its check
-*(assumed)*, a mechanism the owner's answer of 2026-12-14 takes at its default, issue 39, comment 7690979429); each function the module's `kz.main` calls, the eight this section names among them, defined without
+*(assumed)*: Q2 of the reading of pull request 816's round at its default, issue 39, comment 7689935930, which the owner's
+answer to its Q1, comment 7690979429, did not decide); each function the module's `kz.main` calls, the eight this section
+names among them, defined without
 `internal` under its name, so that another module links to it; and `kz.main` declared where its definition stood, which that
 other module defines. Every other function and global of the runtime keeps its linkage, so that a release build's optimiser
 inlines and drops them inside the object as it does in a build. The form without `--object` writes the text it wrote before,

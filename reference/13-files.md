@@ -85,9 +85,10 @@ close-on-exec. A read of a file opened by `File.Create`, or a write of one opene
 the error the system gives, `Other` with the number 9. *(assumed, §12: the path a `string`, the
 working directory, close-on-exec and the error of the wrong direction)* In a build for Windows a path
 takes `/` and `\` alike as a separator and reaches the system as Rust 1.82's `maybe_verbatim` gives
-it: as it is where it is a drive alone, starts with a drive and a separator or with two separators,
+it: as it is where it is a drive alone, here any unit that is not a separator and a colon, as
+`maybe_verbatim` matches it, starts with such a drive and a separator or with two separators,
 and is shorter than 248 units with its NUL, or is empty or starts with `\\?\` or `\??\`; else made absolute by
-`GetFullPathNameW`, against the current directory of its drive where it starts with a drive and no
+`GetFullPathNameW`, against the current directory of its drive where it starts with such a drive and no
 separator and against the root of the current directory's drive where it starts with one separator,
 and given the prefix of a verbatim path as Rust 1.82's `get_long_path` gives it, `\\?\` before a drive, `\\?\` in
 place of the `\\.\` of a device and `\\?\UNC\` in place of the two separators of a share, so that a path past the 260
@@ -1468,10 +1469,9 @@ Case: [system/parallel-file-crash.kz](../corpus/system/parallel-file-crash.kz)
 // their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` right after the run
 // is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use. Each
 // worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each count leaves
-// out every `epoll` that waits on something, whose fdinfo lists it in `tfd:` lines, whoever opened it, and counts one that
-// waits on nothing; the files of a run are counted. A worker's poller between its creation and the add of its `eventfd` lists no
-// `tfd:` line and counts: a window of two system calls the case keeps, seen in none of the 100 runs of issue 813's trace. A count
-// before the run under the three standard streams, which an fdinfo that cannot be read gives, prints a line before the case's own
+// out every descriptor whose fdinfo gives the flags `02000002`, read and write and close-on-exec, as `epoll_create1` with
+// `EPOLL_CLOEXEC` makes every poller of the runtime, whoever opened it and whether it waits on something or not, so that a
+// poller counts in no count from its creation on; the files of a run, `02100001`, are counted. A count before the run under the three standard streams, which an fdinfo that cannot be read gives, prints a line before the case's own
 // line.
 void Fail(bool fail) {
     xs = List<int>()
@@ -1505,7 +1505,7 @@ int Run(bool fail) {
     return v
 }
 
-// whether the descriptor `name` counts: an fdinfo that can be read and lists no `tfd:` line; the listing's own number, closed by
+// whether the descriptor `name` counts: an fdinfo that can be read and gives no flags `02000002`, an `epoll`'s; the listing's own number, closed by
 // then, is the lowest free one, which the read of its fdinfo takes while the system looks its path up, so that the read finds no
 // such file and the number is left out of every count alike
 bool Counted(string name) {
@@ -1517,10 +1517,10 @@ bool Counted(string name) {
         InvalidUtf8 => ""
     }
 
-    return !text.Contains("tfd:")
+    return !text.Contains("flags:\t02000002\n")
 }
 
-// the descriptors of the process but each `epoll` that waits on something
+// the descriptors of the process but each `epoll`
 int | IoError Count() {
     mut count = 0
     for name in Directory.List("/proc/self/fd") {
@@ -5934,12 +5934,15 @@ of the program's `PATH`, and never in the working directory; a program named wit
 path, found from the directory `Dir` names, as on Linux (§12, the owner, 2026-12-13,
 issue 775, comment 7671177079, C1, "From Dir on both", against the program's working directory, where Rust 1.82
 reads it), and given `.exe` where that file is there; a name that ends in a
-separator is `InvalidInput` with the number 0; and a script of `cmd`, a path that ends in `.bat` or
+separator is `InvalidInput` with the number 0, and so is a name that holds a drive, an ASCII letter and
+its colon, and no separator, `C:x`, which Rust 1.82 looks for in the current directory of its drive, a
+directory the search of a name never reaches *(decided, §12: the owner, 2026-12-15, issue 39, comment
+7731846267, "Refuse it (Recommended)", at the cost that a program Rust starts is refused)*; and a script of `cmd`, a path that ends in `.bat` or
 `.cmd`, runs through the system's `cmd.exe`, each argument quoted as Rust quotes one for `cmd`, an
 argument that holds a carriage return or a line feed, which `cmd` would read as the line's end, being
 `InvalidInput` with the number 0 before the start, once the program is looked up: a NUL byte and an
 `Input` beside a `Stdin` or `Spawn()` are refused first, then an empty program is `InvalidInput` with the
-number 0, as Rust 1.82's `resolve_exe` gives it, a name that ends in a separator `InvalidInput`, a name with no separator is looked for and `NotFound` where no file
+number 0, as Rust 1.82's `resolve_exe` gives it, a name that ends in a separator or holds a drive and no separator `InvalidInput`, a name with no separator is looked for and `NotFound` where no file
 is found, and then a script's arguments are read, so that the argument of a script named by a path is
 refused whether its file is there or not *(assumed, §12: the order, Rust 1.82's `spawn` but for the NUL
 byte)*. The names of the environment's variables compare with
@@ -5949,21 +5952,27 @@ Rust's is, a variable a member set coming before one of the program's whose name
 so that the child, which reads its variables without case, reads what the command set, and the `PATH`
 of the search is read the same way *(assumed, §12: the order of two names that differ in case alone, the
 `PATH` the search reads, the `.exe` a path with a separator is given where that file is there and the
-`InvalidInput` of a name that ends in a separator and of an empty program, where a build for Linux gives
-`NotFound` as `execvp` does, each as Rust 1.82's `resolve_exe` does, and the path found
+`InvalidInput` of a name that ends in a separator and of an empty program, errors of the runtime with
+the number 0 that no code of Windows gives, which Q5's map of the codes of Windows does not reach, where
+a build for Linux gives `NotFound` as `execvp` does, each as Rust 1.82's `resolve_exe` does, and the path found
 from `Dir` as Rust 1.82's `PathBuf::push` joins them: a path
-with a prefix, a drive, an ASCII letter and its colon, `C:x\y` among them, or two separators and two names,
-neither empty (issue 820), as it stands, one from the root with no prefix, `\x` or `\\x`, on the prefix of
+with a prefix as Rust 1.82's `parse_prefix` reads it, a drive, an ASCII letter and its colon, `C:x\y`
+among them, two separators and two names, neither empty, or `\\.\` or `\\?\` and the name after it,
+empty or not (issue 820), as it stands, one from the root with no prefix, `\x` or `\\x`, on the prefix of
 `Dir` as Rust 1.82's `parse_prefix` reads it, a letter and its colon, two separators and two names that
 are not empty, `\\.\` and the name after it, `\\?\UNC\` and the two names after it, `\\?\`, a letter and
 its colon, or `\\?\` and the name after it, or as it stands where `Dir` has none, and any other after `Dir`,
 with a `\` between them where `Dir` ends in no separator and is no drive alone, a letter and its colon,
 but under a `Dir` that starts with `\\?\`, where Windows reads each unit as it stands, a path with no
 prefix as the branch of `PathBuf::push` for a verbatim prefix joins them, and so a directory of the search
-that starts with `\\?\` (issue 815): the components of `Dir`, split at a `\` alone, its `.` and `..` kept,
-then the path's, split at a `/` or a `\`, a root taking the join back to the prefix of `Dir`, a `.`
-dropped and a `..` taking off the last component where that is a name, else dropped, with a `\` between
-two of them, and a path whose join, after the `.` and `..` it drops, passes the 32768 units the runtime
+that starts with `\\?\` (issue 815): the prefix of `Dir`, then its components, split at a `\` alone, its
+`.` and `..` kept and an empty one dropped, then the path's, split at a `/` or a `\`, an empty one and a
+`.` dropped, a root taking the join back to the prefix of `Dir` and a root after it, and a `..` taking
+off the last component where that is a name, else dropped, a `\` written before each component, and
+after the prefix where a root stands with no component after it, the path given `.exe` after its own
+text before that join where it does not end in `.exe` and the file with it is there, as Rust 1.82's
+`append_suffix` writes it on the program's path, so that a last `.` or `..` is read with it as the name
+`..exe` or `...exe` (the reading of pull request 826's round, entry 92), and a path whose join, after the `.` and `..` it drops, passes the 32768 units the runtime
 holds for it `NotFound`, as a candidate of the search that does not fit is not found, where Rust 1.82's
 `PathBuf::push` has no bound)*. Each stream the
 child gets is a pipe the program reads or writes, the
@@ -6123,15 +6132,17 @@ are the next read's *(decided, §12: the owner, 2026-11-11, "Keep for next read"
 A build for Windows reads standard input through the runtime of Windows, as it reads a file (S10,
 S11; §12, the owner, 2026-12-12, issue 775, comment 7649781445). A pipe or a file is read as bytes
 there, as on Linux, and a console by `ReadConsoleW`, its UTF-16 put in UTF-8, so that typed text
-reaches `Stdin` as UTF-8 whatever the console's code page; a Ctrl-Z ends what a read gives where the
-console wakes its read at it, and is dropped there, so that one typed alone ends the input, as Rust
-reads a console *(decided, §12: the owner, 2026-12-12,
-comment 7650080158, "UTF-8, as Rust", whose option says "Ctrl-Z ends the input")*. The console wakes
+reaches `Stdin` as UTF-8 whatever the console's code page; a Ctrl-Z ends the input, as Rust reads a
+console *(decided, §12: the owner, 2026-12-12, comment 7650080158, "UTF-8, as Rust", whose option says
+"Ctrl-Z ends the input")*: a Ctrl-Z ends what a read gives where the console wakes its read at it, and
+is dropped there, as Rust 1.82's `read_u16s` drops one that ends the units of a read, so that one typed
+alone ends the input *(assumed, §12: Rust 1.82's read, checked at source)*. The console wakes
 its read at a Ctrl-Z where command extensions are enabled, the standard output handle is a console
 output handle and the input is Unicode, the conditions Microsoft's page of `ReadConsole` gives that
 wake, and where they do not hold a read in the console's line mode returns at the line's end alone,
 and a Ctrl-Z typed in that line stays in the text the read gives, as in Rust's read, so that the input
-does not end *(assumed, §12: Microsoft's page, not run)*. Typed text that holds a surrogate that is not one of a pair
+does not end, where the build, as Rust's read, departs from the words of that answer *(assumed, §12:
+Microsoft's page, not run)*. Typed text that holds a surrogate that is not one of a pair
 is an `IoError` `InvalidData` with the number 0, a high surrogate that ends a read short of its bound,
 before a Ctrl-Z, among them, where Rust keeps it for the read after it, and a read the console ends
 at Ctrl-C with no text
