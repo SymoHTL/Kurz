@@ -2073,7 +2073,9 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // program's `PATH`, a part between quotes holding a `;`, an empty part passed over and a drive alone joined with no separator, as
         // Rust 1.82's `resolve_exe` and `split_paths` look, never in the working directory; the first file found is the program, none
         // is 1, `NotFound`; a name with a separator is the path, given `.exe` where the file with it is there and it does not end in
-        // `.exe` in any case; a name that ends in a separator is 2, `InvalidInput`; and a directory of the search that starts with `\\?\`
+        // `.exe` in any case; a name that ends in a separator, and a name with a drive and no separator, `D:found`, are 2, `InvalidInput`
+        // (the owner, 2026-12-15, issue 39, comment 7731846267, "Refuse it (Recommended)"), where a unit that is no ASCII letter before
+        // the colon, `1:found`, makes no drive and is looked for; and a directory of the search that starts with `\\?\`
         // is joined as Rust 1.82's `search_paths` joins it, by `PathBuf::push`'s branch for a verbatim prefix (`_push`, issue 815), a
         // `/` there no separator and an empty component dropped
         const string childPath = $"A=1\0Path={Drive}\\c1;{Drive}\\c2\0\0";
@@ -2116,6 +2118,8 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Find("x\\", false, none)
             Find("x/", false, none)
             Find("tool", true, {{Units(verbatimPath)}})
+            Find("D:found", false, none)
+            Find("1:found", false, none)
 
             """;
         var (code, output, error) = RanRaw(text, "windows-program-search");
@@ -2135,6 +2139,8 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 $@"{Drive}\tools\Run.EXE: found {Drive}\tools\Run.EXE",
                 @"x\: 2", "x/: 2",
                 $@"look \\?\{Drive}\c1/\tool.exe", $@"look \\?\{Drive}\c2\tool.exe", .. Looks("tool.exe", 7), $@"tool: found {Drive}\p3\tool.exe",
+                "D:found: 2",
+                .. Looks("1:found.exe", 8), "1:found: 1",
             ],
             output);
     }
@@ -2157,8 +2163,11 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // 1.82's `PathBuf::push` joins it in its branch for a verbatim prefix (`_push`, issue 815): the directory's components split at a
         // `\` alone, its `.` and `..` kept and an empty one dropped, the path's split at a `/` or a `\`, a root back to the prefix, a `.`
         // dropped, a `..` taking off the last name and dropped where the last is the root, a `.` or a `..`, a `\` between two of them and
-        // after the prefix where the root stands alone; a directory that starts with `\\.\` keeps the join of one with no `\\?\`; and the
-        // bound is read on the joined path, so that a `..` takes off a name past it and a path whose join is past it is 1
+        // after the prefix where the root stands alone; a directory that starts with `\\.\` keeps the join of one with no `\\?\`; the
+        // bound is read on the joined path, so that a `..` takes off a name past it and a path whose join is past it is 1; the name is
+        // given `.exe` after its own text before that join, as Rust 1.82's `append_suffix` writes it, so that `x\..` and `..\..` look
+        // for `...exe` *(assumed: the reading of pull request 826's round, entry 92)*; and a name with a drive and no separator, `D:x`,
+        // is 2 where `Dir` is set too (the owner, 2026-12-15, issue 39, comment 7731846267, "Refuse it (Recommended)")
         var output = FoundFrom($$"""
             Find("dir\\x", "work")
             Find("dir/y", "work\\")
@@ -2199,6 +2208,9 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Find("\\tool", "\\\\.\\")
             Find("\\tool", "\\\\.")
             Find("\\\\x", "\\\\?\\{{Drive}}\\work")
+            Find("D:x", "work")
+            Find("\\\\.\\\\x", "work")
+            Find("\\\\?\\\\x", "work")
             mut deep = "d"
             while deep.Bytes.Count < 32768 {
                 deep = "{deep}{deep}"
@@ -2234,9 +2246,9 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 @"look \\?\UNC\host\share\work\x.exe", @".\x: found \\?\UNC\host\share\work\x",
                 @"look \\?\UNC\host\share\x.exe", @"..\x: found \\?\UNC\host\share\x",
                 @"look \\?\UNC\host\share\x.exe", @"..\..\x: found \\?\UNC\host\share\x",
-                @"look \\?\UNC\host\share.exe", @"x\..: found \\?\UNC\host\share",
+                @"look \\?\UNC\host\share\x\...exe", @"x\..: found \\?\UNC\host\share",
                 $@"look \\?\{Drive}\x\y.exe", $@"../x/y: found \\?\{Drive}\x\y",
-                $@"look \\?\{Drive}\.exe", $@"..\..: found \\?\{Drive}\",
+                $@"look \\?\{Drive}\...exe", $@"..\..: found \\?\{Drive}\",
                 $@"look \\?\{Drive}\a\b\x\y.exe", $@"x/y: found \\?\{Drive}\a\b\x\y",
                 $@"look \\?\{Drive}\a\.\..\x.exe", $@"..\x: found \\?\{Drive}\a\.\..\x",
                 @"look \\.\pipe\work\x/y.exe", @"x/y: found \\.\pipe\work\x/y",
@@ -2254,6 +2266,9 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 @"look \\.\\tool.exe", @"\tool: found \\.\\tool",
                 @"look \tool.exe", @"\tool: found \tool",
                 $@"look \\?\{Drive}\x.exe", $@"\\x: found \\?\{Drive}\x",
+                "D:x: 2",
+                @"look \\.\\x.exe", @"\\.\\x: found \\.\\x",
+                @"look \\?\\x.exe", @"\\?\\x: found \\?\\x",
                 @"dir\x: 1",
                 $@"look \\?\{Drive}\x.exe", $@"..\x: found \\?\{Drive}\x",
                 $@"look \\?\{Drive}\x.exe", $@"\x: found \\?\{Drive}\x",
@@ -2330,7 +2345,8 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // of the path, which Rust 1.82's `Path::parent` gives no parent: the prefix `Prefix` reads (issue 820), a share's, a verbatim
         // one, a device's or a drive's, with the separator after it or without one, or a separator alone; a `NotFound` of the root's
         // creation is -4099, `Other` with the number 0, a root that is there ends the walk up, and a name under a share never reaches
-        // `\\server` or `\`. The root is read once for a call, on the path widened into the memory `Memory` gives, and its units counted
+        // `\\server` or `\`; after a verbatim prefix the walk cuts at a `\` alone, a `/` being a unit of a name there, as Rust 1.82's
+        // `is_verbatim_sep` reads it, so that `\\?\C:` then `\a/b` ends at the drive's root (issue 830). The root is read once for a call, on the path widened into the memory `Memory` gives, and its units counted
         // back in bytes, so that a share's name that is no ASCII ends where its bytes end. The controls, walked as before issue 825: a
         // drive's paths under its root and a relative path; a path of a drive's letter and colon with no separator, which the walk before
         // issue 825 took to the empty path, ends at them, as Rust's `parent` gives `C:` for `C:a` and none for `C:`
@@ -2428,6 +2444,7 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Create("\\\\?\\{{Drive}}", 9)
             Create("\\\\?\\UNC\\server\\share\\a", 9)
             Create("\\\\?\\name\\a", 9)
+            Create("\\\\?\\{{Drive}}\\a/b", 9)
             Create("\\\\.\\name\\a", 9)
             Create("\\\\sérveur\\pârt\\a", 9)
             Create("\\a\\b", 9)
@@ -2453,6 +2470,7 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 $@"make \\?\{Drive}", $@"\\?\{Drive}: -4099, widened 1",
                 @"make \\?\UNC\server\share\a", @"make \\?\UNC\server\share\", @"\\?\UNC\server\share\a: -4099, widened 1",
                 @"make \\?\name\a", @"make \\?\name\", @"\\?\name\a: -4099, widened 1",
+                $@"make \\?\{Drive}\a/b", $@"make \\?\{Drive}\", $@"\\?\{Drive}\a/b: -4099, widened 1",
                 @"make \\.\name\a", @"make \\.\name\", @"\\.\name\a: -4099, widened 1",
                 @"make \\sérveur\pârt\a", @"make \\sérveur\pârt\", @"\\sérveur\pârt\a: -4099, widened 1",
                 @"make \a\b", @"make \a", @"make \", @"\a\b: -4099, widened 1",

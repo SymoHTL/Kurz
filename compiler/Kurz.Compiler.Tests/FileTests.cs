@@ -616,8 +616,9 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // thread sleeps a second before each call it makes (`JobRun` on Linux, `JobMade` on Windows): the file made in the block of an
         // `attempt` is written under `within 100ms`, the cut ends the block's child, and the top-level code makes another file and
         // holds it open past the write's end, both files read after it. The crash a cut raises closes the files of the code it ends
-        // before the answer (`std.HandlesShut`; S5, issue 799), so that the write's file is let go of while the write runs, and the
-        // case holds the close that waits. Built on every system against each runtime, and run on the host's
+        // before the answer (`std.HandlesShut`; S5, issue 799), a file a cut call still uses among them, whose descriptor closes at that
+        // call's end, which the answer does not wait for, so that the write's file is let go of while the write runs, and the case holds
+        // the close that waits. Built on every system against each runtime, and run on the host's
         const string text = """
             string Text(string path) {
                 bytes = File.ReadAll(path) else {
@@ -2676,6 +2677,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             client.SetWriteTimeout(1ns)
             print(Bound(5, 20))
             print(Bound(5, 21) != "0 0")
+            client.SetWriteTimeout(2s)
+            print(Bound(5, 21))
             client.SetReadTimeout(null)
             print(Bound(5, 20))
             client.Close()
@@ -2696,7 +2699,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // default, which Linux would otherwise copy from the listener; a time cut down to whole microseconds, as Rust's `set_timeout` cuts it, which Linux keeps in its own ticks,
         // rounding a part of one up, so that 1.5 s and 1 ns read back as 1.5 s and a 1 ns that rounded up would not; a positive time that
         // comes to no microsecond raised to 1, a bound and not none; and `null` no bound
-        string[] lines(string seconds) => ["0 0 0 0", $"{seconds} 0 {seconds} 0", $"{seconds} 0 {seconds} 0", "2 500000 0 0", $"{seconds} 0 {seconds} 0", "0 0", "1 500000", "true", "0 0"];
+        string[] lines(string seconds) => ["0 0 0 0", $"{seconds} 0 {seconds} 0", $"{seconds} 0 {seconds} 0", "2 500000 0 0", $"{seconds} 0 {seconds} 0", "0 0", "1 500000", "true", "2 0", "0 0"];
         Ran(Bounds, "socket-bounds", lines("5"), grants: ["raw", "native"]);
 
         // the positive control: the default the runtime sets, 7 seconds, read back as 7
@@ -3317,7 +3320,10 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // poll while one it cancelled has not come back, so that an actor that left a thread with a poll cancelled there does not poll
         // the socket beside it on its new thread, the case wepoll's issue 35 reports can lose a wake: a poll is made only once the
         // socket's slot is taken, under the lock of the table of the sockets (`PollTaken` before `NtDeviceIoControlFile`), and a poll's
-        // packet gives the slot up and wakes the poll state that waits on it by a packet on its thread's port (`PollGiven`)
+        // packet gives the slot up and wakes the poll state that waits on it by a packet on its thread's port (`PollGiven`); and a
+        // worker that runs actors looks at its port while a poll of its own stands in the driver (`PollsOut` before `Polled` in
+        // `WorkerTurn`), so that the packet of a poll cancelled after its actor left the thread hands the socket on (the reading of
+        // pull request 826's round, entry 94)
         const string text = "void | IoError Bound() {\n    s = TcpStream.Connect(\"127.0.0.1:1\")\n    s.SetReadTimeout(1s)\n    mut into = Bytes()\n    s.Read(mut into, 1)\n}\n\nBound() else {\n    IoError e => print(e)\n}\n";
         var built = Compile(text, Builder.CheckRuntime(Target.Windows));
         Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
@@ -3333,6 +3339,32 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var locked = given.IndexOf("@AcquireSRWLockExclusive(", StringComparison.Ordinal);
         var woken = given.IndexOf("@PostQueuedCompletionStatus(", StringComparison.Ordinal);
         Assert.True(locked >= 0 && woken > locked && given.IndexOf("@ReleaseSRWLockExclusive(", StringComparison.Ordinal) > woken, given);
+        const string actors = "actor Counter {\n    mut long count = 0\n\n    pub void Add(long n) {\n        count = count + n\n    }\n\n    pub long Get() => count\n}\n\n"
+            + "c = spawn Counter()\nsend c.Add(2)\nprint(c.Get())\n";
+        var workers = Compile(actors, Builder.CheckRuntime(Target.Windows));
+        Assert.True(workers.Program is not null, string.Join("; ", workers.Diagnostics.Sorted));
+        var turn = System.Text.RegularExpressions.Regex.Match(workers.Program.Ir.ReplaceLineEndings("\n"), @"^define [^\n]*@""?rt\.common\.WorkerTurn\b[^\n]*\n(.*?)\n\}",
+            System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.True(turn.Success, "no `WorkerTurn` of the runtime in the IR");
+        var outs = System.Text.RegularExpressions.Regex.Match(turn.Groups[1].Value, @"call [^\n]*@""?rt\.sys\.PollsOut\b");
+        var looked = System.Text.RegularExpressions.Regex.Match(turn.Groups[1].Value, @"call [^\n]*@""?rt\.common\.Polled\b");
+        Assert.True(outs.Success && looked.Success && outs.Index < looked.Index, turn.Groups[1].Value);
+    }
+
+    [Fact]
+    public void A_build_for_windows_takes_a_socket_s_mark_off_with_its_slot_looked_up_under_the_lock_of_the_table()
+    {
+        // Issue 828: `UnmarkSocket` looks the socket's slot up once it holds the lock of the table of the sockets, as `MarkSocket`
+        // reads the table under it, so that a growth of the table on another thread between the lookup and the lock does not leave the
+        // closed socket's number in the new table while the 0 goes into the old one; read in the IR, which no run of two threads holds
+        const string text = "void | IoError Main() {\n    s = TcpStream.Connect(\"127.0.0.1:1\")\n    s.Close()\n}\n\nMain() else {\n    IoError e => print(e)\n}\n";
+        var built = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        var unmark = SysBody(built.Program.Ir.ReplaceLineEndings("\n"), "UnmarkSocket");
+        var locked = unmark.IndexOf("@AcquireSRWLockExclusive(", StringComparison.Ordinal);
+        var slot = System.Text.RegularExpressions.Regex.Match(unmark, @"call [^\n]*@""?rt\.sys\.SocketSlot\b");
+        var released = unmark.IndexOf("@ReleaseSRWLockExclusive(", StringComparison.Ordinal);
+        Assert.True(locked >= 0 && slot.Success && slot.Index > locked && released > slot.Index, unmark);
     }
 
     [Fact]

@@ -353,7 +353,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// Stage 1 refuses, before clang links it, an object that is not the one the runtime's text names: the line <c>; object:</c> names the
     /// SHA-256 of the object's bytes, which stage 1 compares before each link, as rustc refuses a crate another release of it built
-    /// (E0514; assumed: the digest and its check, issue 39, comment 7690979429). A release build's object written to the path a test
+    /// (E0514; assumed: the digest and its check, Q2 of the reading of pull request 816's round at its default, issue 39, comment
+    /// 7689935930, which the owner's answer to its Q1, comment 7690979429, did not decide). A release build's object written to the path a test
     /// build's text names is refused so, and an object that is gone; the positive control, the text's own object, builds the program.
     /// </summary>
     [Fact]
