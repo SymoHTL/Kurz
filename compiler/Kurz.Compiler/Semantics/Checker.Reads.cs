@@ -155,19 +155,21 @@ public sealed partial class Checker
     /// a value whose text holds the text of such a value, a list, a map, a nullable, a weak reference (A4 with R3) or a <c>data</c>
     /// value whose fields hold one (A3, A4), its type arguments read at each use and its fields once for each data type.
     /// </summary>
-    private bool MadeByText(Expression e) => model.HasType(e) && TextRuns(model.TypeOf(e).Type, []);
+    private bool MadeByText(Expression e) => model.HasType(e) && TextRuns(model.TypeOf(e).Type, [], []);
 
-    private static bool TextRuns(KurzType type, HashSet<DataSymbol> seen) => type switch
+    /// <summary>The walk of <see cref="MadeByText"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
+    private static bool TextRuns(KurzType type, HashSet<DataSymbol> seen, HashSet<UnionSymbol> entered) => type switch
     {
         ClassType c => c.Symbol.TextMethod is not null,
-        DataType d => d.Symbol.TextMethod is not null || d.TypeArguments.Any(a => TextRuns(a, seen))
-            || (seen.Add(d.Symbol) && d.Symbol.Fields.Any(f => TextRuns(f.Type, seen))),
+        DataType d => d.Symbol.TextMethod is not null || d.TypeArguments.Any(a => TextRuns(a, seen, entered))
+            || (seen.Add(d.Symbol) && d.Symbol.Fields.Any(f => TextRuns(f.Type, seen, entered))),
         InterfaceType face => face.Symbol.TextMethod is not null,
         TypeParameterType p => p.Symbol.ClassLimit?.TextMethod is not null || p.Symbol.Limits.Any(face => face.TextMethod is not null),
-        ListType l => TextRuns(l.Element, seen),
-        MapType m => TextRuns(m.Key, seen) || TextRuns(m.Value, seen),
-        UnionType u => u.Cases.Any(c => TextRuns(c, seen)),
-        WeakRefType w => TextRuns(w.Target, seen),
+        ListType l => TextRuns(l.Element, seen, entered),
+        MapType m => TextRuns(m.Key, seen, entered) || TextRuns(m.Value, seen, entered),
+        UnionType { Named: { } n } when !entered.Add(n) => false,
+        UnionType u => u.Cases.Any(c => TextRuns(c, seen, entered)),
+        WeakRefType w => TextRuns(w.Target, seen, entered),
         _ => false,
     };
 

@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <c>compiler-windows</c> hold, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 305;
+    private static readonly int Floor = 312;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -155,8 +155,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         output.WriteLine($"{cases.Count} corpus cases, {asTests.Count} of them run as tests, which stage 1 does not read; stage 1 reads {handled.Count}, "
             + $"{handled.Count - runs.Count} of them held by their check alone, and says not supported to {verdicts.Count - handled.Count}; "
             + $"{ran} of the {runs.Count} cases of a run it reads built and run in the build their header names, and {other} of the {others.Count} of them "
-            + $"that expect no stack-overflow in the other build too, held to this compiler's program of that build, in {clock.Elapsed.TotalSeconds:F1} s "
-            + $"of a budget of {Budget.TotalSeconds:F0} s");
+            + $"that expect no stack-overflow in the other build too, held to this compiler's program of that build, in {clock.Elapsed.TotalSeconds:F1} s, "
+            + $"each case after the first started within a budget of {Budget.TotalSeconds:F0} s");
         output.WriteLine("the constructs stage 1 does not read, by the count of the cases that stop at them:");
         foreach (var (construct, count) in unread)
         {
@@ -199,14 +199,18 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// R1: a program stage 1 builds lets go of every block it made, once, as this compiler's program does: under the fenced allocator
     /// (<see cref="ListTests.Fenced"/>), which makes a freed block inaccessible, a block let go of while a value still holds it ends the
     /// run at the first read or free that reaches it; behind the count of <see cref="ListTests.Bytes"/>, whose system refuses what was taken
-    /// and not given back past 64 mebibytes, a block nobody lets go of ends it with allocation-failed within its rounds. The program
+    /// and not given back past 64 mebibytes, a string of 64 KiB or more that a round makes and nobody lets go of ends it with
+    /// allocation-failed within its rounds, as such a block takes 128 KiB or more of the system's memory (<c>std.Allocate</c>); the part
+    /// of three bytes <c>Shown</c> prints in 6 rounds is too small for the count to see. The program
     /// makes strings and drops them in loops, assigns over them, holds them in a field of a data value and in a case of a union, returns
-    /// them, binds them in an arm, and leaves a loop that holds one by `break`; this compiler's program of it prints the same lines.
+    /// them, binds them in an arm, leaves a loop that holds one by `break`, and orders one it borrowed while an arm of a postfix `else`
+    /// that assigns nothing runs (<c>Ordered</c>, beside stage 1's refusal of an assignment there); this compiler's program of it prints
+    /// the same lines.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_string_it_made_once()
     {
-        List<string> printed = ["exit 0", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: 600"];
+        List<string> printed = ["exit 0", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: arm", "out: new1", "out: true", "out: 600"];
         foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
         {
             Assert.Equal(printed, BuiltByStage1(Strings, name, runtime));
@@ -240,6 +244,38 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             Dog d => "{d.Name}!"
         }
 
+        void Shown(string text, int at) {
+            if at % 100 == 0 {
+                print(text.Substring(0, 3))
+            }
+        }
+
+        data Oops(int Code)
+
+        string | Oops Pick(int n) {
+            if n > 0 {
+                return Oops(n)
+            }
+
+            return "{n}pick"
+        }
+
+        string Same(string x) => x
+
+        bool Ordered(int n) {
+            mut s = "old{n}"
+            less = s < Pick(n) else {
+                Oops => {
+                    print("arm")
+                    Same("zzz")
+                }
+            }
+
+            s = "new{n}"
+            print(s)
+            return less
+        }
+
         mut round = 0
         mut kept = 0
         while round < 600 {
@@ -252,9 +288,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             }
 
             pet = Dog(Grown("z", 16))
-            if round % 100 == 0 {
-                print(Named(pet).Substring(0, 3))
-            }
+            Shown(Named(pet).Substring(0, 65536), round)
 
             t = Grown("w", 17)
             while true {
@@ -267,6 +301,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             round = round + 1
         }
 
+        print(Ordered(1))
         print(kept)
 
         """;
@@ -899,7 +934,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// Stage 1 refuses, before clang links it, an object that is not the one the runtime's text names: the line <c>; object:</c> names the
     /// SHA-256 of the object's bytes, which stage 1 compares before each link, as rustc refuses a crate another release of it built
-    /// (E0514; assumed: the digest and its check, issue 39, comment 7690979429). A release build's object written to the path a test
+    /// (E0514; assumed: the digest and its check, Q2 of the reading of pull request 816's round at its default, issue 39, comment
+    /// 7689935930, which the owner's answer to its Q1, comment 7690979429, did not decide). A release build's object written to the path a test
     /// build's text names is refused so, and an object that is gone; the positive control, the text's own object, builds the program.
     /// </summary>
     [Fact]

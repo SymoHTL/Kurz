@@ -1426,10 +1426,11 @@ declaration of its name in a function is `redeclared`, as a top-level variable r
 2026-12-04, issue 713, comment 7406714338, Q40 and Q42); a use whose code calls a function that reads, itself or
 through the functions it calls, a name the use's code has not made when the call runs, the use's own before its code
 ended or one of a use after it, is `unknown-name` at the use (J17; §9, the owner, 2026-12-09, pull request 747, comment
-7543424866, Q-b, "Build-time refusal"), but for a call through a lambda's value or an interface's method, which the build
+7543424866, Q-b, "Build-time refusal"; the id and the line *(assumed, §9: the build's reading of Q-b)*), but for a call through a lambda's value or an interface's method, which the build
 does not follow, the cost the option named, "no answer for a call through a lambda or an interface", where a read of
 a name not made so far raises `unknown-name` at the read's line, at run time, the id the owner's answer gives this stop
-beside the compile error at the use, the two told apart by their time, a refusal of the build at the use against a stop of
+in its words, "ends the code with `unknown-name` at the read's line" (comment 7671176767, Q1), the refusal
+at the use taking the same id as the build's reading of Q-b *(assumed, §9)*, the two told apart by their time, a refusal of the build at the use against a stop of
 the run at the read's line, as an exception of the run-time table is raised: the crash of the actor whose message reads it (U19), a `RuntimeError` of the kind `UnknownName` to an `attempt`
 around the read and to a block of `on crash` (U30, U46) *(assumed, §5: the kind's name, `UnknownName`, and its place after
 `InvalidArgument`, as U30 marks them)*, and in the top-level code, which the code of a use that makes its names runs in, the end of the process with `error: unknown-name at <file>:<n>` on standard error, the trace and the exit

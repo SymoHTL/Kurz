@@ -182,30 +182,33 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
     }
 
     [Fact]
-    public void Log_alone_reaches_a_member_named_Log_and_a_call_of_a_level_of_Log_stays_a_log_call()
+    public void Log_alone_and_before_a_member_reaches_a_field_named_Log()
     {
-        // P1: a parameter of a primary constructor named `Log`, whose type has an `Information` of its own
+        // P1, K7: a parameter of a primary constructor named `Log`, whose type has an `Information` of its own, which
+        // `Log.Information` calls, as C#'s lookup of a simple name finds a member of the enclosing type first (the owner,
+        // 2026-12-15, issue 827, comment 7731847147, "The field, always")
         const string text = "class Sink {\n    pub void Information(string s) {\n        print(s)\n    }\n}\n\nclass Orders(Sink Log) {\n    pub void Pay() {\n        Log.Information(\"a log call\")\n        this.Log.Information(\"through this\")\n        s = Log\n        s.Information(\"by its name alone\")\n    }\n}\n\no = Orders(Sink())\no.Pay()\n";
         if (Logged(text, "log-member-named-log") is { } run)
         {
             Assert.Equal(0, run.Code);
-            Assert.Equal(["through this", "by its name alone"], run.Output);
-            Assert.Equal(["Information Orders: a log call"], run.Lines);
+            Assert.Equal(["a log call", "through this", "by its name alone"], run.Output);
+            Assert.Empty(run.Lines);
         }
     }
 
     [Fact]
-    public void In_a_property_or_a_fields_default_of_a_type_with_a_member_named_Log_a_level_of_Log_is_a_log_call_and_the_member_is_reached()
+    public void In_a_property_or_a_fields_default_a_field_named_Log_is_reached_and_a_method_named_Log_leaves_the_log_call()
     {
         // P1 outside the type's methods: a parameter of a primary constructor named `Log`, whose type has an `Information` of its own,
-        // beside a log call in a field's default and in a property, each inside a lambda, and properties that give the member by
-        // its name alone and through `this`; and a method named `Log`, called in a property's lambda
+        // which `Log.Information` calls in a field's default and in a property, each inside a lambda (K7, issue 827), and properties
+        // that give the member by its name alone and through `this`; and a method named `Log`, called in a property's lambda, beside
+        // which `Log.Information` stays a log call
         const string text = "class Sink {\n    pub void Information(string s) {\n        print(s)\n    }\n}\n\nclass Orders(Sink Log) {\n    () => void report = () => Log.Information(\"in a field's default\")\n\n    pub () => void Notice => () => Log.Information(\"in a property\")\n\n    pub Sink Kept => Log\n\n    pub Sink Through => this.Log\n\n    pub void Pay() {\n        report()\n        n = Notice\n        n()\n        k = Kept\n        k.Information(\"the member through a property\")\n        t = Through\n        t.Information(\"the member through this in a property\")\n    }\n}\n\nclass Audit {\n    pub void Log() {\n        print(\"the method Log\")\n    }\n\n    pub () => void Call => () => Log()\n\n    pub void Run() {\n        c = Call\n        c()\n        Log.Information(\"a log call beside a method named Log\")\n    }\n}\n\no = Orders(Sink())\no.Pay()\na = Audit()\na.Run()\n";
         if (Logged(text, "log-member-outside-a-method") is { } run)
         {
             Assert.Equal(0, run.Code);
-            Assert.Equal(["the member through a property", "the member through this in a property", "the method Log"], run.Output);
-            Assert.Equal(["Information Orders: in a field's default", "Information Orders: in a property", "Information Audit: a log call beside a method named Log"], run.Lines);
+            Assert.Equal(["in a field's default", "in a property", "the member through a property", "the member through this in a property", "the method Log"], run.Output);
+            Assert.Equal(["Information Audit: a log call beside a method named Log"], run.Lines);
         }
     }
 

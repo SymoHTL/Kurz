@@ -19,7 +19,9 @@ name and builds. Outside its
 class the name is the type; inside a class that has such a member, a type's place finds the type and
 an expression finds the member first, as C# reads a simple name (`HttpError.Make()` inside a class
 with an `int HttpError` is CS1061), so that inside `class S(int HttpError)` the call
-`HttpError(HttpKind.Protocol, "x")` reads the field and is `type-mismatch`.
+`HttpError(HttpKind.Protocol, "x")` reads the field and is `type-mismatch`. The member is found first
+before a member of its own too, so that inside a class with a field `Log`, `Log.Add(note)` adds to the
+field (K7; §4, the owner, 2026-12-15, issue 827, comment 7731847147, "The field, always (Recommended)").
 The names are a list the compiler holds, each a type `std/` declares or a name it reserves, where
 Rust writes its list in `std`, as the module `std::prelude::rust_2021` that its compiler names by
 edition (§12: the owner,

@@ -6133,7 +6133,9 @@ extern "C" byte* WorkerMain(byte* record) {
 // One turn of a worker thread: the epoch of the frees read and stored for the thread (`Reclaimed`), with a fence of sequential
 // consistency after the store, as the main thread's pin has (`PinnedHeld`), so that no read of the turn comes before the store a thread
 // that frees reads, as crossbeam-epoch's pin fences (not checked at source), the frees whose epoch every thread passed made, the clock read and the thread's timers fired (`Fire`), a restart whose pause ended run (`PauseEnded`, `Restart`), and
-// at every 61st turn a look at the poller with no wait while a registration waits, as on one thread (`RunTurn`), and the shared queue
+// at every 61st turn a look at the poller with no wait while a registration waits or a poll of the thread stands in the driver
+// (`sys.PollsOut`, Windows's, whose cancelled poll's packet comes to this thread's port after its actor left), as on one thread
+// (`RunTurn`), and the shared queue
 // read first; then an actor it can take run (`NextActor`, `RunTake`), or the thread's spin before its park gone on with for this turn
 // (`Spun`), or the thread parked (`WorkerPark`).
 void WorkerTurn() {
@@ -6160,7 +6162,7 @@ void WorkerTurn() {
         if turns >= 61 {
             turns = 0
             shared = true
-            if polled > 0 {
+            if polled > 0 || sys.PollsOut() > 0 {
                 Polled(0)
             }
         }
