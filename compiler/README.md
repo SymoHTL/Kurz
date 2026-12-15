@@ -583,8 +583,8 @@ A hole is kept as the source of its expression, which the parser reads once wher
 not parse is `syntax` before any check, as the C# parser finds it, and the emitter reads again where it makes the hole, and a call
 of a member is the
 call of `.` and the member's name with the value as its first argument, as Rust reads a method's call, so that the tree's types
-reach `Expr` in no more ways than the constructs stage 1 read without them: the C# compiler's check of `compiler.kz` grows with the ways its types reach `Expr`, from 7 to 86 seconds for a list
-of them in `Member` and parts that hold one in `Str` (issue 821,
+reach `Expr` in no more ways than the constructs stage 1 read without them: the C# compiler's check of `compiler.kz` grew with the ways its types reach `Expr`, from 7 to 86 seconds for a list
+of them in `Member` and parts that hold one in `Str`, before pull request 826 (issue 821,
 `knowledge/a-tree-whose-types-reach-a-union-by-many-paths-slows-the-checker.md`).
 
 It finds its variables and its functions through `Map` (M9), as Rust's compiler finds its names through hash maps (design
