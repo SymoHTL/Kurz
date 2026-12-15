@@ -136,8 +136,11 @@ the head that will be reviewed is a `judgment step`.
    `gh api graphql --paginate -f owner=<owner> -f name=<name> -F pr=<N> -f query='query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { reviewThreads(first: 50, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { isResolved path comments(first: 1) { nodes { body } } } } } } }'`
    What is still unanswered: `py -3 tools/pr_gates.py findings --pr <N>`. Gate: `pr-findings`.
 5. The one round is the round at the cap, so no edit follows it: each finding moves to the
-   collection ticket (item 8). The findings a run that ended on `budget` posted wait for the run
-   after it, on the same head, and go with the round's. Gate: `pr-findings`.
+   collection ticket (item 8). The findings a run that ended on `budget` posted come before the
+   round: either they wait for the run after it, on the same head, and go with the round's, or a
+   fix push answers them before that run, by the walk of
+   `knowledge/resolve-what-the-edit-answered.md`, and that run reviews every file the push changed
+   again (item 7). Gate: `pr-findings`.
 6. Low findings are not threads. The reviewer collects them on the open issue labelled
    `review-lows`; they hold no merge and are fixed together, or with a push that is needed
    anyway. Gate: `self-tests` for where the reviewer puts them; fixing them is a `judgment step`.

@@ -87,7 +87,7 @@ flowchart TD
     Q --> J
     I --> J{"gates green and review green on the head,
     zero unresolved threads, branch up to date?"}
-    J -- "no: the push made a new head" --> E
+    J -- "no: a new head, a merge of main at the cap or a fix push before the round" --> E
     J -- "yes" --> K["py -3 tools/merge_pr.py PR SHA: merges exactly that head, squash.
     Gate: the ruleset. The merge button skips what only the tool checks: HAZARD issue 14"]
     J -- "red for a cause outside the change" --> N["the owner approves this pull request and head:
