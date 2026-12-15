@@ -1214,7 +1214,7 @@ test "adds" {
 
 Case: [tests/test-bound-not-positive.kz](../corpus/tests/test-bound-not-positive.kz)
 ```kurz
-// a test's own bound of time is a duration above 0, as the bound of `within` is (U40)
+// a test's own bound of time is a duration of more than 0 ns, as the bound of `within` is (U40)
 test "never" within 0s {
     check true
 }

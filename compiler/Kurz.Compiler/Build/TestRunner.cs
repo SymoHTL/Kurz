@@ -77,7 +77,7 @@ public static class TestRunner
     }
 
     /// <summary>
-    /// Y12: runs <paramref name="run"/> for each index below <paramref name="count"/> on <paramref name="jobs"/> threads of their own, each
+    /// Y12: runs <paramref name="run"/> for each index from 0 to one less than <paramref name="count"/> on <paramref name="jobs"/> threads of their own, each
     /// taking the first index no thread took once its run ended, so that at most that many run at once, and hands each result to <paramref name="ready"/>
     /// in the order of the indexes, each once every index before it has its result, under one lock, so that the blocks a caller writes
     /// stand whole and in order; the results in that order. A run that throws ends the others' turns and its exception is thrown here.
@@ -87,14 +87,14 @@ public static class TestRunner
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(jobs, 1);
         var results = new T?[count];
-        var next = -1;
+        var taken = -1;
         var shown = 0;
         var gate = new object();
         ExceptionDispatchInfo? failed = null;
         var threads = Enumerable.Range(0, Math.Min(jobs, count)).Select(_ => new Thread(() =>
         {
             int i;
-            while (Volatile.Read(ref failed) is null && (i = Interlocked.Increment(ref next)) < count)
+            while (Volatile.Read(ref failed) is null && (i = Interlocked.Increment(ref taken)) < count)
             {
                 try
                 {
@@ -227,7 +227,7 @@ public static class TestRunner
     }
 
     /// <summary>
-    /// The text of a duration of <paramref name="nanoseconds"/> above 0, as a Kurz program writes it (A12, the runtime's
+    /// The text of a duration of <paramref name="nanoseconds"/> of more than 0, as a Kurz program writes it (A12, the runtime's
     /// <c>TextOfDuration</c>): days, <c>h</c>, <c>min</c>, <c>s</c>, <c>ms</c>, <c>us</c> and <c>ns</c>, from the largest down, a zero count
     /// left out, <c>1min</c> for 60 s and <c>1min30s</c> for 90 s.
     /// </summary>
