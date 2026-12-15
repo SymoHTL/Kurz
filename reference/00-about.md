@@ -12,7 +12,7 @@ stands, and the caches, `cache` and `cached`, two forms of the language that are
 when the program runs, and not their proof. The rest of actors, distribution, keywords, jobs,
 `mock`, the test's clock and the cluster test, of which chapter 20 holds only the rules that read
 their forms, answer `not supported` and state what the record decides of them (Y8 to Y10), the testing framework of §13, of which chapter 20 states what the
-record holds with no case (Y12 to Y26), packages, clients
+record holds with no case (Y12 to Y27), packages, clients
 and what the build proves, the proof of `requires` and `ensures` and the build report among it, but for the report's lines of the caches (J16), the mark
 `proved`, invariants, laws and tests with parameters, of whose rows chapter 20 states what the record decides (Y17)
 (sections 6, 7 and 9 to 13 of the record), are outside it. No rule of this reference reads a form of
@@ -98,8 +98,9 @@ its `// build:` line where it has one and before its `// allow:` line, and takes
 corpus line of issue 586, comment 6993110710); the runner runs it with the seed 0, so that its lines are the same on every run,
 and builds it, where it is marked `// threads: 1`, with its ready actors first in, first out under that seed, on Linux and on
 Windows alike (Y11; §2, assumed there). `kurz test` takes a folder of case files with this header (Y13; §13, the owner, 2026-12-15, issue 833, TF3 of
-comment 7735492945, "Case files run by kurz test"), the header a contract of the toolchain; this build reads one
-source file and no folder.
+comment 7735492945, "Case files run by kurz test"), the header a contract of the toolchain, and reads the header of a
+single file that has one (Y13; §13, assumed there); this build reads one source file and no folder, and its `kurz test`
+reads no header: a limit of this build.
 A case whose output follows one thread's order of its ready actors, first in, first out, carries the line `// threads: 1`, with which the runner
 runs it on one thread, while a case of `kurz test` without the line shows the order its seed 0 draws (Y11) (U35; §6, the owner, 2026-11-17, #519, comment 6946657505, Q5, "// threads: 1
 header (Recommended)"), and `compiler/README.md` says whether a runner reads it. The line stands after its `// system:`

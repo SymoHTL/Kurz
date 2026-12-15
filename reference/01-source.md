@@ -38,8 +38,9 @@ print(a + 1)
 ### L3 (assumed, §8, §13) Comments
 
 `//` starts a comment that runs to the end of the line. Every sample in the record uses it.
-A comment form of documentation, whose code blocks `kurz test` builds and runs, stands beside it (Y19; §13, the owner, 2026-12-15, issue 833, TF12
-of comment 7735492945, "Doc samples run"), its form open (§14).
+`///` starts a comment of documentation, whose fenced blocks `kurz test` builds and runs (Y19; §13, the owner, 2026-12-15, issue 833, TF12
+of comment 7735492945, "Doc samples run", and TF20 of comment 7738928179, "Words, as `within` (Recommended)"); this build
+builds none of them: a limit of this build.
 
 Case: [source/comment.kz](../corpus/source/comment.kz)
 ```kurz

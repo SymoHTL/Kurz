@@ -7702,7 +7702,7 @@ and a `{` follows that expression, on the line where the expression ends or, wit
 line, the latter `braces-required`, a comment after the bound, a line of a comment and an empty line counting as line breaks;
 otherwise it is a name, so that `within(3)` is a call, `within + 1` a sum and
 `within = 3` an assignment *(assumed in §6: the build's reading, proposed there and not put to the owner)*. Between a
-test's name and its block `within` is the word too, before the test's own bound of time, `test "x" within 10min { ... }` (Y16;
+test's name and its block, after its tags and its skip (Y27), `within` is the word too, before the test's own bound of time, `test "x" within 10min { ... }` (Y16;
 §13, the owner, 2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own bound"); this build refuses it there,
 `braces-required` at the line of the `test`: a limit of this build. The bound is a
 `duration`, read as a condition is (C3): a value of another type there is
