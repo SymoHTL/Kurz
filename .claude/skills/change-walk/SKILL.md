@@ -186,8 +186,9 @@ the head that will be reviewed is a `judgment step`.
       over-red rule in `CLAUDE.md` holds, that case is the owner's choice, over red at the new head,
       and no question goes to the owner. A push to a Ready pull request
       starts the run; on a Draft, `py -3 tools/review/review.py --pr <N> --plan` prints 0 batches
-      before the dispatch. A head with a file to review ends as `cap` before any pass and needs the
-      owner's approval for that head (section 4, item 4)
+      before the dispatch. A head with a file to review ends as `cap` before any pass and merges
+      over red where that second case holds, and otherwise with the owner's approval for that head
+      (section 4, item 4)
       (`knowledge/a-review-the-cache-answers-is-no-round.md`).
    Gate: `pr-findings` and the merge tool read the move at the cap, and the cap command writes
    it (`self-tests`), `--go` refuses a section with no reading (`self-tests`), and a run at the cap

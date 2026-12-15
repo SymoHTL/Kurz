@@ -72,12 +72,10 @@ flowchart TD
     with --passes N a batch gets at most N passes and the note names the limit.
     The merge then needs the owner's approval for this head: judgment step, HAZARD issue 3"]
     O --> I
-    G -- "success" --> I["read every thread; fix each finding in its file; mark Draft; push once;
-    read the plan of pr_gates.py resolve --pr N --head SHA, then resolve with --go; mark Ready again.
-    On tool, workflow and hook code a finding that does not hold, or that a HAZARD issue records,
-    is answered by a reply that says so: judgment step. On every other file only the edit counts, and at the cap the move (node Q).
-    Low findings are collected on the issue labelled review-lows: they are fixed together,
-    or with a push that is needed anyway. After the round at the cap no push: node Q. Gate: pr-findings"]
+    G -- "success" --> I["read every thread with its first comment, and the round's lows on the issue labelled review-lows.
+    The round is the one round, the round at the cap: no edit and no push follow it, and what is open moves to the
+    collection ticket (node Q). Never push to cancel a running review: judgment step.
+    Low findings are fixed together on their issue, or with a push that is needed anyway. Gate: pr-findings"]
     I -- "the round at the cap is done" --> Q["the cap, one review round counted by the labels review-round-n:
     no fix push and no run started: judgment step. What is open goes on the collection ticket, the open issue labelled
     review-leftovers, as a comment, and every open thread gets a reply that links it and is resolved: write the reading

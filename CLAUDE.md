@@ -803,8 +803,8 @@ force, so none names a gate.
   built after asking only for a name and a toolchain and every pick in it was void: retired by pull
   request 29, after the owner said build on 2026-10-09, after design round 13. Its gate stays, with
   the allowlist widened by `compiler/` (the rule "Compiler code is admitted under `compiler/` alone").
-- "After every design round, commit the record and push it to `main`": retired on 2026-10-01; a
-  round's record takes the walk of every change.
+- "After every design round, commit the record and push it to `main`": retired on 2026-10-01, since
+  nothing is pushed to `main` any more; a round's record takes the walk of every change.
 - The cap of three review rounds the owner set on 2026-10-21, after pull request 33 took thirteen
   rounds without converging: retired by the cap of one (the owner, 2026-10-22).
 - "A limit" among what keeps a review run a round, for a limit before any paid pass: retired by the
