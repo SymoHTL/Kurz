@@ -206,9 +206,10 @@ int Build(string file, Runtime runtime, string output, bool release) {
 }
 
 // The note of a runtime's object that is not the one its IR names, "" where it is: the SHA-256 of the object's bytes is the one its
-// line `; object:` names, so that no object of another build, target or release of the compiler is linked, as rustc refuses a crate
-// another release of it built (E0514) (assumed: the digest and its check, a mechanism the owner's answer of 2026-12-14 takes at its
-// default, issue 39, comment 7690979429).
+// line `; object:` names, so that no object other than the one the text names is linked, one another build, target or release wrote
+// to that path among them, as rustc refuses a crate another release of it built (E0514), a text and its object written together by
+// another release passing it (assumed: the digest and its check, Q2 of the reading of pull request 816's round at its default, issue
+// 39, comment 7689935930, which the owner's answer to its Q1, comment 7690979429, did not decide).
 string ObjectFault(Runtime runtime) {
     mut fault = ""
     match File.ReadAll(runtime.Object) {
@@ -3938,7 +3939,9 @@ int Branches(Expr condition, int then, int other) {
 }
 
 // Whether a `while true` has a `break` of its own: none (0), one that is reached (1), or one in an `if` whose condition this compiler
-// does not judge (2); a `break` of a loop inside it is that loop's.
+// does not judge (2); a `break` of a loop inside it is that loop's. A `break` in an arm of a postfix `else` of a call a statement
+// holds, in its value, its condition, its subject or a `for`'s range, is the loop's too (O5, HeldBreaks), as the C# checker's flow
+// reads it.
 int Breaks(Block b) {
     mut found = 0
     for s in b.Items {
@@ -3952,16 +3955,59 @@ int Breaks(Block b) {
                 } else {
                     f = inner
                 }
+
+                f = Max(f, HeldBreaks(x.Condition))
             }
             MatchStmt m => {
+                f = HeldBreaks(m.Subject)
                 for arm in m.Arms {
                     f = Max(f, Breaks(arm.Body))
                 }
             }
+            Handle h => f = HeldBreaks(h.Value)
+            Print p => f = HeldBreaks(p.Value)
+            Run r => f = HeldBreaks(r.Target)
+            Assign a => f = HeldBreaks(a.Value)
+            SetField t => f = HeldBreaks(t.Value)
+            Declare d => f = HeldBreaks(d.Value)
+            Return r => f = HeldBreaks(r.Value)
+            For l => f = Max(HeldBreaks(l.From), HeldBreaks(l.To))
             else => f = 0
         }
 
         found = Max(found, f)
+    }
+
+    return found
+}
+
+// O5: the largest `Breaks` of the blocks of the arms of a postfix `else` inside an expression, and of their values, so that a `break`
+// of such an arm counts as one the loop around the call takes, reached (1) as one in an `if` of a condition read when the program
+// runs is; a call's arguments, an operand, a member's target and a valued `match`'s subject and values are walked, 0 for the rest.
+int HeldBreaks(Expr x) {
+    mut found = 0
+    match x {
+        Rescue r => {
+            found = HeldBreaks(r.Target)
+            for arm in r.Arms {
+                found = Max(found, Max(Breaks(arm.Body), HeldBreaks(arm.Result)))
+            }
+        }
+        Call c => {
+            for a in c.Args {
+                found = Max(found, HeldBreaks(a))
+            }
+        }
+        Unary u => found = HeldBreaks(u.Operand)
+        Binary b => found = Max(HeldBreaks(b.Left), HeldBreaks(b.Right))
+        Member m => found = HeldBreaks(m.Target)
+        MatchExpr m => {
+            found = HeldBreaks(m.Subject)
+            for arm in m.Arms {
+                found = Max(found, HeldBreaks(arm.Result))
+            }
+        }
+        else => found = 0
     }
 
     return found
@@ -4059,7 +4105,13 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
             Line(e, "  br label %{head}")
             Open(e, head)
             Enter(e)
+            // O5, C7: a `break` or a `continue` in an arm of a postfix `else` in the condition, which each round reads, is
+            // `break-outside-loop` at the jump, as Rust refuses one with no label in a `while`'s condition (E0590)
+            e.Exit = "while-condition"
+            e.Again = "while-condition"
             condition = Condition(e, w.Condition)
+            e.Exit = exit
+            e.Again = again
             Leave(e)
             Line(e, "  br i1 {condition.Ir}, label %{body}, label %{done}")
             Open(e, body)
@@ -4079,6 +4131,10 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
                 return Fail(b.Line, "break-outside-loop", "`break` stands outside every loop (C7)")
             }
 
+            if exit == "while-condition" {
+                return Fail(b.Line, "break-outside-loop", "`break` in a `while`'s condition, which each round reads (C7, O5)")
+            }
+
             Leaving(e, e.LoopRegion, e.LoopDepth)
             Line(e, "  br label %{exit}")
             Ended(e)
@@ -4086,6 +4142,10 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
         Continue k => {
             if again == "" {
                 return Fail(k.Line, "break-outside-loop", "`continue` stands outside every loop (C7)")
+            }
+
+            if again == "while-condition" {
+                return Fail(k.Line, "break-outside-loop", "`continue` in a `while`'s condition, which each round reads (C7, O5)")
             }
 
             Leaving(e, e.LoopRegion, e.LoopDepth)
@@ -4101,6 +4161,10 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
         }
     }
 
+    // O5: the labels this statement was given are put back, so that a loop inside it, in the block of an arm of a postfix `else`,
+    // leaves its own labels to no `else` after it in the same statement, whose arms read them (EmitRescue)
+    e.Exit = exit
+    e.Again = again
     Leave(e)
 }
 
@@ -6684,6 +6748,13 @@ test "break outside a loop is break-outside-loop" {
     check(Verdict("print(1)\nbreak\n") == "2 break-outside-loop")
 }
 
+test "a break or a continue in an arm of an else in a while's condition is break-outside-loop" {
+    f = "data Bad(int N)\nint | Bad F(int i) => Bad(i)\n"
+    check(Verdict("{f}for i in 0..<3 \{\n    mut k = 0\n    while F(k) else \{\n        Bad => break\n    } < 5 \{\n        k = k + 1\n    }\n\n    print(i)\n}\n") == "6 break-outside-loop")
+    check(Verdict("{f}for i in 0..<3 \{\n    mut k = 0\n    while F(k) else \{\n        Bad => continue\n    } < 5 \{\n        k = k + 1\n    }\n\n    print(i)\n}\n") == "6 break-outside-loop")
+    check(Verdict("{f}for i in 0..<3 \{\n    mut k = 0\n    while k < 5 \{\n        n = F(k) else \{\n            Bad => break\n        }\n\n        k = k + n\n    }\n\n    print(i)\n}\n") == "ok true")
+}
+
 test "a condition of another type than bool is type-mismatch" {
     check(Verdict("if 1 \{\n    print(1)\n}\n") == "1 type-mismatch")
 }
@@ -6709,6 +6780,8 @@ test "a function whose end can be reached, and a bare return in one, are missing
     check(Verdict("print(1)\nint F() \{\n    while true \{\n    }\n}\n") == "ok true")
     check(Verdict("print(F(1))\nint F(int n) \{\n    while true \{\n        if n > 0 \{\n            break\n        }\n    }\n}\n") == "2 missing-return")
     check(Verdict("print(F(1))\nint F(int n) \{\n    if 1 == 1 \{\n        return 1\n    }\n}\n") == "2 not supported")
+    check(Verdict("data Bad(int N)\nint | Bad F(int i) => Bad(i)\nint G() \{\n    while true \{\n        n = F(2) else \{\n            Bad => break\n        }\n\n        print(n)\n    }\n}\n\nprint(G())\n") == "3 missing-return")
+    check(Verdict("data Bad(int N)\nvoid | Bad H(int i) \{\n    return Bad(i)\n}\nint G() \{\n    while true \{\n        H(2) else \{\n            Bad => \{\n                print(\"bad\")\n                break\n            }\n        }\n    }\n}\n\nprint(G())\n") == "5 missing-return")
 }
 
 test "a long where an int stands is narrowing-conversion" {

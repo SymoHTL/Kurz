@@ -323,6 +323,13 @@ public sealed partial class Checker
 
         public int LoopDepth { get; set; }
 
+        /// <summary>
+        /// O5 with C7: the <see cref="LoopDepth"/> at which the condition of a <c>while</c> this frame checks stands, -1 where it checks
+        /// none; a <c>break</c> or a <c>continue</c> with no label at that depth, outside every loop inside the condition, which each
+        /// round reads, is <c>break-outside-loop</c>, as Rust refuses one (E0590) (§8, assumed).
+        /// </summary>
+        public int ConditionLoops { get; set; } = -1;
+
         public int Line { get; init; }
 
         public List<TypeParameterSymbol> TypeParameters { get; init; } = [];
@@ -4040,6 +4047,10 @@ public sealed partial class Checker
                 {
                     Report(ErrorIds.BreakOutsideLoop, b.Line, "`break` with no loop around it (C7)");
                 }
+                else if (b.Label is null && frame.LoopDepth == frame.ConditionLoops)
+                {
+                    Report(ErrorIds.BreakOutsideLoop, b.Line, "`break` with no label in a `while`'s condition, which each round reads: a label names the loop it leaves (C7, C12, O5)");
+                }
                 else if (Jumped(b, b.Label, "break") is { } left)
                 {
                     CheckBreakValue(b, left); // C11
@@ -4055,6 +4066,10 @@ public sealed partial class Checker
                 if (frame.LoopDepth == 0)
                 {
                     Report(ErrorIds.BreakOutsideLoop, c.Line, "`continue` with no loop around it (C7)");
+                }
+                else if (c.Label is null && frame.LoopDepth == frame.ConditionLoops)
+                {
+                    Report(ErrorIds.BreakOutsideLoop, c.Line, "`continue` with no label in a `while`'s condition, which each round reads: a label names the loop it leaves (C7, C12, O5)");
                 }
                 else if (Jumped(c, c.Label, "continue") is { } next && !frame.Unreached)
                 {
