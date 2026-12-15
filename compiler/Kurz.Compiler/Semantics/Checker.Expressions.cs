@@ -779,7 +779,9 @@ public sealed partial class Checker
             return Typed.Error; // R19
         }
 
-        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _))
+        // K7: a field of the class named alone in its method is the field before a name every file sees (issue 827, comment 7731847147)
+        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _)
+            && ImplicitField(n.Name) is null)
         {
             if (KindOfCopy(n.Name, m.Member, m.Line) is { } kind)
             {
@@ -1812,7 +1814,8 @@ public sealed partial class Checker
                 || (left.Type is ListType && Types.Same(left.Type, right.Type))
                 || (left.Type is TextBuilderType && right.Type is TextBuilderType) // X15: two builders by their text (the owner, 2026-12-13, issue 766, comment 7671177573, TB3, "== by text, key refused")
                 || (left.Type is ClassType or InterfaceType && right.Type is ClassType or InterfaceType && (Types.Assignable(left.Type, right.Type) || Types.Assignable(right.Type, left.Type)))
-                || (left.Type is UnionType && right.Type is UnionType && (Types.Assignable(left.Type, right.Type) || Types.Assignable(right.Type, left.Type)));
+                || (left.Type is UnionType lu && right.Type is UnionType ru
+                    && (lu.Named is null && ru.Named is null ? Types.Assignable(left.Type, right.Type) || Types.Assignable(right.Type, left.Type) : Types.Same(left.Type, right.Type)));
             var refused = !ok ? null : left.Type switch
             {
                 // M9: two lists compare by their counts and their items (section 4, the owner, 2026-10-30, "By items, as Rust"); D3: a data

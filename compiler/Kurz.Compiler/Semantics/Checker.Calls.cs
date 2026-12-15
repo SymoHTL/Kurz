@@ -1693,7 +1693,11 @@ public sealed partial class Checker
             return view; // R19: `AtomicLong.FromPtr(p)`
         }
 
-        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _))
+        // K7: a field of the class named alone in its method is the field before a name every file sees, `Log.Add(note)` on a field
+        // `Log` among them, as C#'s lookup of a simple name finds a member of the enclosing type first (§4, the owner, 2026-12-15,
+        // issue 827, comment 7731847147, "The field, always")
+        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _)
+            && ImplicitField(n.Name) is null)
         {
             if (IsUnreadName(n.Name) || ProcessNameAsValue(n.Name, n.Line) || UnreadTypeMember(n.Name, m.Member, m.Line) || TypeParameterMember(n.Name, m.Member, m.Line))
             {

@@ -28,7 +28,8 @@ public sealed partial class Checker
     /// <see cref="IsBuiltInName"/>), where no variable refused so gives them, whose reads report nothing more (E1).
     /// </summary>
     private bool IsIntrinsicName(string name) =>
-        name is "X86" or "Arm" or "Vector128" or "Vector256" && Lookup(name).Variable is null && !(frame.Reserved?.Contains(name) ?? false);
+        name is "X86" or "Arm" or "Vector128" or "Vector256" && Lookup(name).Variable is null && !(frame.Reserved?.Contains(name) ?? false)
+        && ImplicitField(name) is null; // K7: a field of the class named alone in its method is the field (issue 827)
 
     /// <summary>The path of N3 a test of the class adds where it is true.</summary>
     private NullPath TestedPath(IntrinsicClass c)
