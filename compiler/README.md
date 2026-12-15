@@ -354,8 +354,9 @@ the call and its place, `CommandTests` the flag and the link of `winmm`, which o
 `kurz runtime-ir [--release] -o <file.ll>` writes to the file the IR of the runtime of the machine's target and of `std/` that a
 test build, or with `--release` a release build, emits, for the compiler written in Kurz (the section "The compiler written in
 Kurz"), which joins its own IR to it and hands the whole to clang (design record, section 2: the owner, 2026-12-11, issue 763,
-"New kurz flag"; the command's spelling is *(assumed)*). The text is the module the emitter writes for a program of twelve lines,
-which reaches every function of the runtime a program of stage 1 calls, each called by `kz.main` itself: `rt.common.Print.`, the
+"New kurz flag"; the command's spelling is *(assumed)*). The text is the module the emitter writes for a program of 26 lines,
+which reaches every function of the runtime a program of stage 1 calls, each called by `kz.main` itself or by a helper of the
+emitter's that `kz.main` reaches, the release of a list, its text and the room of an item added among them: `rt.common.Print.`, the
 print of a text that every print ends in, `rt.common.TextOfLong.`, the text of a number, `rt.common.Raise.`, the raise of an
 exception, `rt.common.Same.`, the comparison of two strings, and the four that write an interpolation's pieces in one block,
 `rt.common.AllocateString.`, the room of a string, `rt.common.DigitCount.` and `rt.common.WriteDigits.`, the digits of a number
@@ -363,7 +364,14 @@ counted and written, and `std.StringTakeOver.`, the block taken over as a string
 count of a string's block raised and lowered (R1); `rt.common.FormatHex.` and `rt.common.FormatLong.`, the text of an integer with
 its format (X13); `rt.common.Order.`, the order of two strings (T32); `std.Find.` and `std.BytesAt.`, a string's search (X1);
 `std.SubstringCut.`, `rt.common.NotCharBoundary.` and `piece.string`, a part of a string checked, its refusal written and the
-part made (X2); and `std.TrimStart.` and `std.TrimEnd.`, the ends of a trim (X4), as `CommandTests` holds them, without the
+part made (X2); `std.TrimStart.` and `std.TrimEnd.`, the ends of a trim (X4); the block of a list (M9, M11), `std.ListAllocate.`,
+`std.ListTakeOver.` and `std.ListOf.`, a block made, `std.ListCount.` and `std.ListItems.`, its count and its items read,
+`std.ListRetain.`, `std.ListRelease.` and `std.ListFree.`, its count raised and lowered and the block freed (R1),
+`std.ListShared.` and `std.ListCopy.`, a block other values hold copied before it changes (M3), `std.ListHasRoom.`,
+`std.ListGrow.`, `std.ListPush.`, `std.ListShorten.` and `std.ListClear.`, its items added, taken and cleared, and
+`rt.common.AllocationFailed.`, an allocation refused; the text of a list (A4), `rt.common.Allocate.`, `rt.common.ListText.` and
+`std.Free.`; and the bytes of a string and the string of bytes (T15), `std.StringList.`, `std.ListString.`,
+`rt.common.Utf8Invalid.` and `rt.common.Utf8Lossy.`, as `CommandTests` holds them, without the
 definition of `kz.main`, the function the module's `main` calls, which stage 1 writes. Its first four lines name the build,
 `; build: test` or `; build: release`, the path of the clang of the pinned major the command found, `; clang: <path>`, the
 options the command's own build gives that clang beside its input and its output, `; options: -O0 -g -lgcc_s -lm` for a test
@@ -382,7 +390,9 @@ instead of joining its IR to the runtime's text for every program, in a test bui
 line that names the object, and no global made linkable *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:`, the
 SHA-256 of the object's bytes in 64 lowercase hexadecimal digits and the object's full path, which stage 1 compares with the
 object's bytes before each link, as rustc refuses a crate another release of it built (E0514; the digest and its check
-*(assumed)*, a mechanism the owner's answer of 2026-12-14 takes at its default, issue 39, comment 7690979429); each function the module's `kz.main` calls, the eight this section names among them, defined without
+*(assumed)*, a mechanism the owner's answer of 2026-12-14 takes at its default, issue 39, comment 7690979429); each function the module's `kz.main` calls, the eight this section names among them, and each function
+that a helper of the emitter's, a function of none of the units a build compiles (`f.`, `rt.` and `std.`), calls where `kz.main`
+reaches it through such helpers, defined without
 `internal` under its name, so that another module links to it; and `kz.main` declared where its definition stood, which that
 other module defines. Every other function and global of the runtime keeps its linkage, so that a release build's optimiser
 inlines and drops them inside the object as it does in a build. The form without `--object` writes the text it wrote before,
@@ -529,25 +539,47 @@ brackets of its hole, written by the runtime's `FormatHex` and `FormatLong` (X13
 `EndsWith` of a string, given a string (X1), `Substring`, given two `int`s, a `long` among them `narrowing-conversion` (T7), whose
 part past the string raises
 `index-out-of-range` and whose cut inside a code point `not-char-boundary` (X2, X10), and `Trim`, `TrimStart` and `TrimEnd`
-(X4); and `<`, `<=`, `>` and `>=` on two strings, by their bytes (T32). In that subset it finds
+(X4); and `<`, `<=`, `>` and `>=` on two strings, by their bytes (T32). It reads lists (M9, M11): `List<T>` and `Bytes`, a
+`List<byte>`, of every type it reads, lists among them, made by `List<T>()` and `Bytes()` and by a literal `[a, b]`, which takes
+the list type that stands there or the one list type among the cases of a union there, and else the type of its items, `[]` and
+items of no one type `cannot-infer` (T27), a `..` before an item `syntax` and an item past a `byte` `constant-overflow`; a list's
+`Count`, its item `xs[i]` and its part `xs[a..<b]` and `xs[a..b]`, at positions of an `int`, a `long` or a `byte`, whose position
+outside the items raises `index-out-of-range` and whose end before its start `reversed-range-at-run-time`, or `reversed-range`
+where both ends are literals (C8); `Add`, `AddRange`, `Insert`, `RemoveAt` and `Clear`, and the write of an item, `xs[i] = v`,
+through a `mut` variable that holds the list, `mut-required` and `assign-immutable` through another variable or a parameter (M4,
+M5, M7); `Contains` (X9); `==` and `!=`, item by item; `for x in xs` (C6), over the list as it was when the loop started; and the
+print of a list, `[1, 2]` (A4). It reads `byte` (T23, T28), which widens to an `int` and a `long` and is an `int` in an
+operation, an `int` where a `byte` stands `narrowing-conversion` (T7); a string's `Bytes` and `string.FromUtf8Lossy` (T15); and
+the conversions `int(x)`, `long(x)` and `byte(x)` of an integer (T10, T20), a literal folded in the target and `constant-overflow`
+where it does not fit, and a value a narrower target does not hold `overflow` in a test build and wrapped in a release build, as
+an overflow is (T4, T5). In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
 `break-outside-loop`, `enum-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
 `narrowing-conversion`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
-`unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format` and `format-mismatch`, as the
+`unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
+`cannot-infer` and `mut-required`, as the
 rules it reads raise them, `syntax` for a hole that holds no expression or more than one, or a bracket that closes none,
 `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a change
-of case given an argument that none of their forms takes, among them, `redeclared`
+of case given an argument that none of their forms takes, and for `List<T>()`, `Bytes()` and a conversion given another count,
+`type-mismatch` for a `for` over a value that is no list, an index that is no integer, a list's member given a value of another
+type and a conversion of a value that is no number, `constant-overflow` for a literal beside a `byte` that does not fit one, and
+`syntax` for an index or an end of a part that is missing, the count and the types of a member's arguments read before the `mut`
+of its variable, as the C# checker reads them, among them, `redeclared`
 for a function or a type named as a name every file sees among them, which the `; names:` line of the runtime's IR lists (V9,
-W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default, a list in a field and
-a `data` type that holds itself among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
-is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member,
+W1). To every other construct and every other error, a base, `with`, a body, generic parameters, a default and a `data` type
+that holds itself, through a list too, among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
+is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member, a
+write of an item through a variable without `mut` whose value or position is an error too, where the C# compiler gives two errors,
 a member of a value that is no `data` value and no value of an enum, read or assigned, which the C# compiler reads or refuses
-with `unknown-name` (V10),
-a union with generic parameters or one that holds itself, a union as the type of an arm, an arm over a value's fields, an arm of a
-value after a postfix `else`, a `char`, a `byte` and the conversions, the list of strings `Split` gives and the lists `string.Join`
-joins, which stage 1 reads with no list, the `int?` of `IndexOf`, which it reads with no `null`, a change of case, a member of a
-value that is no string and every other member, a raw literal, `?` in a hole, a member's call as a statement and a member's
-call on a type's name, two variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
+with `unknown-name` (V10), but a list's `Count` and a string's `Bytes`, which this section names,
+a union with generic parameters or one that holds itself, through a list too, a union as the type of an arm, an arm over a value's
+fields, an arm of a value after a postfix `else`, a `char`, `Map`, `Split` and `string.Join`, the `int?` of the `IndexOf` of a
+string and of a list, which it reads with no `null`, a change of case, a list's other members, a change of a list that no variable
+holds, a field's list among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list of items of more than one type where no
+list type stands, numbers of two types among them, a range of `byte`s and a `match` on one, a sum of literals where a `byte`
+stands or beside a `byte` that it does not fit, a conversion of a union, a member of a value that is no string and no list and every other member, a raw literal, `?` in a hole and a member's
+call on a type's name, two
+variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
 second one, a variable the file declares and names nowhere else or a function of a value whose end can be reached, since the C#
 compiler gives every error of a file and stage 1 the first it meets *(assumed)*, it says `not supported`, at the line where it stops, and never an error id the C# compiler
 does not give there (Q10); it folds an expression of literals within limits narrower than a `long`'s and says `not supported`
@@ -556,7 +588,7 @@ past them, to a literal past an `int`'s range that no type reaches, and to a con
 
 Its programs run on the runtime the C# compiler emits. The functions of the runtime it calls it finds in that IR by the start of
 their names, `rt.common.Print.` and the like, whose end is the line of their declaration, and never writes them in; it declares
-the overflow intrinsics and `llvm.memcpy` it calls where the IR declares none, and every one it calls where it links the object.
+the overflow intrinsics, `llvm.memcpy` and `llvm.memmove` it calls where the IR declares none, and every one it calls where it links the object.
 Where it links the object, its module has a compile unit of its own and the flags of the runtime's module, which name the version
 and the form of the line tables, so that the line tables of both modules reach the program. Its own functions take the C# compiler's symbols,
 `f.`, the name and the line of the declaration, and a test build gives each instruction the line of its statement in the line
@@ -565,21 +597,29 @@ types, `%"stage1.d.Name"`, in its variable's own place, and a value of an enum t
 values of an enum that numbers none. A union is a named structure, `%"stage1.u.int|string"`, of a tag of one byte, the number
 of its case's type, and room for its largest case in words of its cases' largest alignment, as the C# emitter lays out a union
 whose cases' numbers stay under 256 (`Layout.cs`); stage 1 numbers the types in the order it meets them *(assumed: the width of
-the tag, the name of the structure and the order of the numbers)*.
+the tag, the name of the structure and the order of the numbers)*. A list is the address of
+its block, `null` for a list without items, as the C# emitter lays it out and the standard library's `ListCount` and the functions
+after it read it: the count of its holders, the count of its items, the count it has room for and the items from its 16th byte.
 
-Its programs count their strings as R1 decides and as the C# emitter emits them, so that both compilers give one program (design
-record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Counts, as R1"): a string an interpolation, a member or a
-call makes holds a block with a count, which a variable, a field of a `data` value, a case of a union and a function's result take
+Its programs count their strings and lists as R1 decides and as the C# emitter emits them, so that both compilers give one program (design
+record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617, "Counts, as R1"): a string or a list an interpolation, a
+literal, a member or a call makes holds a block with a count, which a variable, a field of a `data` value, a case of a union, an
+item of a list and a function's result take
 over, or count once more where they take a value something else holds; each statement and each condition of an `if` and a `while`
 lets go of the values made in it that nothing took, the last made first, the end of a block, a `break`, a `continue` and a `return`
 of those its variables hold, and an assignment of the value its place held, after it stores the new one. A parameter, a field read and
-a loop's variable borrow their value, and a literal holds no block. The runtime's `retain.string` and `release.string` count a
-string's block, and functions of the module, `stage1.retain.` and `stage1.release.` with the name of the type, the strings a `data`
-value's fields and a union's case hold, field by field and by the case's tag. `SelfHostTests` builds a program with stage 1 that
-makes strings and drops them in loops, assigns over them, holds them in a field and in a case, returns them, binds them in an arm
-and leaves a loop that holds one by `break`, and runs it under the fenced allocator, which ends a run at a block read or freed
-after its free, and behind the count that refuses the blocks a run did not give back past 64 mebibytes, which ends a run that
-leaks one string of a round within its rounds.
+a loop's variable borrow their value, an item read takes a count of its own, and a literal holds no block. The runtime's
+`retain.string` and `release.string` count a string's block, the standard library's `ListRetain` and `ListRelease` a list's, and
+functions of the module, `stage1.retain.` and `stage1.release.` with the name of the type, the strings and lists a `data`
+value's fields, a union's case and a list's items hold, field by field, by the case's tag and item by item, the last holder of a
+list's block freeing it by `ListFree`. A change of a list's block that other values hold copies it first, its items counted once
+more for the copy (M3), and a `for` over a list holds its block while it walks it, so that a change of the list inside the loop
+copies it. `SelfHostTests` builds a program with stage 1 that makes strings and drops them in loops, assigns over them, holds them
+in a field and in a case, returns them, binds them in an arm and leaves a loop that holds one by `break`, and one that makes lists
+and drops them, holds them in a field and in a case, copies them and changes the copy by each change a list has, holds strings in
+them and walks one its loop changes, and runs each under the fenced allocator, which ends a run at a block read or freed after its
+free, and behind the count that refuses the blocks a run did not give back past 64 mebibytes, which ends a run that leaks, in
+each round, one of the strings or one of the larger lists it makes.
 
 A hole is kept as the source of its expression, which the emitter reads where it makes the hole, and a call of a member is the
 call of `.` and the member's name with the value as its first argument, as Rust reads a method's call, so that the tree's types
