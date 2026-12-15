@@ -842,14 +842,20 @@ its success are open (§14): C# takes a `static`, `virtual`, `override` or `prot
 an interface and one in a struct or a record, refuses one of `void` (CS0547) and has no type that lists
 cases; Kurz can take each form as C# does, or refuse it, as it refuses a setter. The build says
 `not supported` to each.
-Inside a method of its class, a field whose name is also a name every file sees (W1), `Log`, `Environment`
-or `X86` among them, is the field wherever its name stands alone, before a member as alone, so that
+Inside a method, a property or a field's default of its class, a field whose name is also a name every
+file sees (W1), `Log`, `Environment` or `X86` among them, is the field wherever its name stands alone,
+before a member as alone, so that
 `Log.Add(note)` adds to a field `Log`, as C#'s lookup of a simple name finds a member of the enclosing
 type before a type of a namespace, and `this.Log` names the field as C#'s `this.` does; a method of
 such a class reaches the name every file sees through no other name (§4, the owner, 2026-12-15, issue
 827, comment 7731847147, "The field, always (Recommended)", against the name every file sees where a
 member follows it and against such a field refused at its declaration; assumed, §4: the reading of
-"c# style this", `this.Log` the field).
+"c# style this", `this.Log` the field; assumed, §4: question 1 of the reading of pull request 839's
+round at its default, a property and a field's default read as a method is, as C#'s lookup of a
+simple name finds a member of the enclosing type in each). So is a property of such a name before a
+member, and in the default of a field declared before a field of such a name the name before a member is
+`unknown-name`, as the name alone is there (assumed, §4: question 4 of the reading of pull request
+839's round at its default).
 
 Case: [classes/field-named-as-a-prelude-name.kz](../corpus/classes/field-named-as-a-prelude-name.kz)
 ```kurz
