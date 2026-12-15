@@ -1120,7 +1120,7 @@ public sealed partial class Parser
     /// <summary>
     /// Y1: <c>test "name" { ... }</c>, its name a string literal of one line, plain or raw, with at least one character, a hole in it, a
     /// <c>"""</c> block and the empty name <c>syntax</c>, its block opening on the line of its name
-    /// as C1 has an <c>if</c>'s; it stands at the top level of a file alone, and inside a block it is <c>syntax</c> (E4), read all the same, as R16's
+    /// as C1 has an <c>if</c>'s, after its own bound of time where it writes one, <c>within</c> and a number literal (Y16); it stands at the top level of a file alone, and inside a block it is <c>syntax</c> (E4), read all the same, as R16's
     /// block is, so that the rest of the file is read. Y8: <c>test cluster N seed S { ... }</c> of section 13, whose words and body are
     /// passed over, as an actor's <c>per</c> is (U1), and kept for the checker's <c>not supported</c>.
     /// </summary>
@@ -1154,7 +1154,17 @@ public sealed partial class Parser
             ReportSyntax(name.Line, "the name of a test has at least one character (Y1)");
         }
 
-        return new TestDeclaration(word.Line, text, name.Text, ParseBlockAfter(name.Line, "a `test`"));
+        Expression? bound = null;
+        if (Current is { Kind: TokenKind.Name, Text: "within" })
+        {
+            // Y16, Y27: the test's own bound of time, the word `within` after its name and a number literal alone, its sign included, as
+            // the declaration's clause of U41 takes one (PolicyValue), so that the runner reads the bound from the build; anything else
+            // there is `syntax` (assumed: the literal alone, the reading of the build)
+            Advance();
+            bound = PolicyValue("a number literal after `within`, `test \"x\" within 10min { ... }` (Y16)");
+        }
+
+        return new TestDeclaration(word.Line, text, name.Text, ParseBlockAfter(bound?.Line ?? name.Line, "a `test`"), Bound: bound);
     }
 
     /// <summary>Y8: the words of <c>test cluster</c> up to the block that opens on their line, and the block, passed over; an empty block that ends on the line of its closing brace.</summary>
