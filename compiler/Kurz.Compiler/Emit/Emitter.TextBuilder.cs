@@ -89,6 +89,8 @@ public sealed partial class Emitter
     /// builder's bytes, as C#'s <c>Append(char, int)</c> writes the character (the owner, 2026-12-13, issue 39, comment 7674963409); a
     /// negative count raises <c>index-out-of-range</c> with the count on the line under the error line, as a negative capacity does
     /// (<see cref="NotNegative"/>), before the builder is copied or grows. The arguments are made first, then the builder its place holds (M4, M7).
+    /// A total past the largest <c>int</c> ends the process with <c>allocation-failed</c> in the room helper, as a string past its bound
+    /// does (T15, M9).
     /// </summary>
     private string? EmitBuilderAppendRepeated(CallExpression c, CallInfo info)
     {
@@ -163,7 +165,8 @@ public sealed partial class Emitter
     /// <c>Insert(int, string, int)</c> inserts its copies (the owner, 2026-12-13, issue 39, comment 7674963409), the bytes from there on
     /// moved after them by a memmove, as <c>Insert(index, value)</c> moves them. The count is read first, as C#'s <c>Insert</c> reads it: a
     /// negative one raises <c>index-out-of-range</c> with the count on the line under the error line (<see cref="NotNegative"/>); then the
-    /// position, as <c>Insert(index, value)</c> reads it (X2), each before the builder is copied or grows.
+    /// position, as <c>Insert(index, value)</c> reads it (X2), each before the builder is copied or grows. A total past the largest
+    /// <c>int</c> ends the process with <c>allocation-failed</c> in the room helper, as a string past its bound does (T15, M9).
     /// </summary>
     private string? EmitBuilderInsertRepeated(CallExpression c, CallInfo info)
     {
@@ -400,7 +403,8 @@ public sealed partial class Emitter
     /// (the owner, 2026-12-13, issue 766, comment 7671177573, TB1, "index-out-of-range") and the count or capacity of another member, read as
     /// the capacity is (assumed): the runtime's <c>NegativeCount</c> writes <c>index-out-of-range</c> at <paramref name="line"/> with
     /// <c>&lt;name&gt; &lt;value&gt; is negative</c> on the line under the error line, as X10's position stands (the owner, 2026-12-13,
-    /// issue 766, comment 7671177573, TB1b, "Plus a capacity line"), <paramref name="name"/> the name C# gives the parameter.
+    /// issue 766, comment 7671177573, TB1b, "Plus a capacity line"), <paramref name="name"/> the name C# gives the parameter, and
+    /// <c>capacity</c> for the setter of <c>Capacity</c>, whose parameter C# names <c>value</c> (assumed, as the record has it).
     /// </summary>
     private void NotNegative(string value, string name, int line)
     {

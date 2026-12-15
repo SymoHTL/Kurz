@@ -663,12 +663,15 @@ public static partial class Command
     /// <para>
     /// The second form, <c>kurz runtime-ir [--release] -o file.ll --object file.o</c> (<c>.obj</c> on Windows), writes the runtime compiled
     /// once into that object, as Rust links a <c>std</c> it compiled once (section 2, the owner, 2026-12-13, issue 763, comment 7682210617,
-    /// "Compile once, link"; assumed there: the spelling of the flag and of the line that names the object): the text is the module the
-    /// object is compiled from, in which the functions the top-level code of <see cref="RuntimeHarness"/> calls, itself or through the
+    /// "Compile once, link", and for a release build as for a test build, 2026-12-14, issue 39, comment 7690979429, "Link in both, as Rust";
+    /// assumed there: the spelling of the flag and of the line that names the object, and no global of the runtime made linkable): the text
+    /// is the module the object is compiled from, in which the functions the top-level code of <see cref="RuntimeHarness"/> calls, itself or through the
     /// emitter's helpers, those a program of the compiler written in Kurz calls, are defined without <c>internal</c>, so that a module of
-    /// its own links to them under the same names (<see cref="Linkable"/>), and <c>kz.main</c> is declared where its definition stood, after a fifth line, <c>; object:</c> and the
-    /// object's full path; the object is the text compiled by the clang and with the options a build of this command compiles with
-    /// (<see cref="Clang.Compile"/>). The first form writes the text it wrote before the second form was added, byte for byte, and a build
+    /// its own links to them under the same names (<see cref="Linkable"/>), and <c>kz.main</c> is declared where its definition stood, after a fifth line, <c>; object:</c>, the SHA-256
+    /// of the object's bytes in 64 lowercase hexadecimal digits and the object's full path, the digest stage 1 compares with the object's
+    /// bytes before each link, as rustc refuses a crate another release of it built (E0514; assumed there: the digest and its check, a
+    /// mechanism the owner's answer of 2026-12-14 takes at its default, issue 39, comment 7690979429); the object is the text compiled by
+    /// the clang and with the options a build of this command compiles with (<see cref="Clang.Compile"/>). The first form writes the text it wrote before the second form was added, byte for byte, and a build
     /// emits the IR it emitted, its functions all <c>internal</c>.
     /// </para>
     /// Exit code 0; 1 with the failure written where no clang of the pinned major is found, where an output is a directory or the object's
@@ -746,7 +749,6 @@ public static partial class Command
         {
             var (start, stop) = MainAt(ir);
             var module = Linkable(ir, start, stop, newline);
-            text = head + $"; object: {Path.GetFullPath(objectPath)}{newline}" + module;
             try
             {
                 clang.Compile(module, objectPath, release, program.Lines, null);
@@ -756,6 +758,9 @@ public static partial class Command
                 error.Write(ClangFailed(e));
                 return 1;
             }
+
+            var digest = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(objectPath))); // of the bytes clang wrote
+            text = head + $"; object: {digest} {Path.GetFullPath(objectPath)}{newline}" + module;
         }
 
         try
@@ -765,6 +770,11 @@ public static partial class Command
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            if (objectPath is not null)
+            {
+                File.Delete(objectPath); // a command that fails leaves no object that a text of an earlier run names
+            }
+
             error.Write($"error: the IR cannot be written\n  note: {e.Message}\n  help: name a file that can be written with -o\n");
             return 1;
         }
@@ -812,7 +822,8 @@ public static partial class Command
     /// and each function a helper of the emitter's that it reaches through such helpers calls (<see cref="IsHelper"/>), defined without
     /// <c>internal</c>, so that the other module links to it by its name, which carries the line of its declaration. Every
     /// other function and global keeps its linkage, so that the optimiser of a release build drops and inlines them inside the object as a
-    /// build does; the code of a program of the compiler written in Kurz names no global of the runtime.
+    /// build does; the code of a program of the compiler written in Kurz names no global of the runtime (that no global is made linkable is
+    /// assumed there).
     /// </summary>
     internal static string Linkable(string ir, int start, int stop, string newline)
     {

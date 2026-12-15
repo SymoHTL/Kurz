@@ -615,10 +615,9 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // that the write lands in its own file and in no file made after it, whose handle could take the number. A runtime whose pool's
         // thread sleeps a second before each call it makes (`JobRun` on Linux, `JobMade` on Windows): the file made in the block of an
         // `attempt` is written under `within 100ms`, the cut ends the block's child, and the top-level code makes another file and
-        // holds it open past the write's end, both files read after it. In this build the crash a cut raises leaves the files of the
-        // code it ends open, a defect against the close at the last count (S5, section 12; issue 799), so that the write's file is not
-        // let go of while the write runs; where that crash lets go of it, the case holds the close that waits for the cut call. Built
-        // on every system against each runtime, and run on the host's
+        // holds it open past the write's end, both files read after it. The crash a cut raises closes the files of the code it ends
+        // before the answer (`std.HandlesShut`; S5, issue 799), so that the write's file is let go of while the write runs, and the
+        // case holds the close that waits. Built on every system against each runtime, and run on the host's
         const string text = """
             string Text(string path) {
                 bytes = File.ReadAll(path) else {
@@ -3052,6 +3051,20 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         """;
 
     [Fact]
+    public void A_build_for_windows_ends_the_creation_of_a_directory_at_the_root_of_a_drive_with_other_as_rust_ends_it()
+    {
+        // S6 with section 12 (`Directory.Create` "as Rust's `fs::create_dir_all`"): in a build for Windows the parent of a directory in
+        // the root of a drive is that root, its ASCII letter, its colon and its separator, as Rust 1.82's `Path::parent` gives it, and
+        // the root has none, so that a `NotFound` of the root's creation, on a drive that is not there, ends the walk with -4099, `Other`
+        // with the number 0, where Rust's `create_dir_all` gives `Uncategorized`; nothing here runs on Windows
+        var windows = Compile(EveryFileCall, Builder.CheckRuntime(Target.Windows));
+        Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
+        var made = SysBody(windows.Program.Ir.ReplaceLineEndings("\n"), "CreateDirectories");
+        Assert.Matches(@"\bi8 58\b", made);
+        Assert.Contains("i64 -4099", made, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_build_for_windows_lays_out_each_call_on_a_file_through_the_calls_of_windows_and_each_call_on_a_socket_through_winsock()
     {
         // S11 (the owner, 2026-12-12, issue 775, comment 7649781445, "windows now gets the whole language"): every call on a file or a
@@ -3264,6 +3277,32 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var linux = Compile(text, Builder.CheckRuntime(Target.Linux)); // the positive control
         Assert.True(linux.Program is not null, string.Join("; ", linux.Diagnostics.Sorted));
         Assert.DoesNotContain("@NtDeviceIoControlFile(", linux.Program.Ir, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_build_for_windows_polls_a_socket_in_the_driver_once_at_a_time_and_hands_it_on_at_the_poll_s_packet()
+    {
+        // Section 6 with the owner's "AFD polls, as Tokio" (issue 775, comment 7659105967; assumed, the reading of pull request 812's
+        // round): at most one poll of a socket stands in the driver in the whole process, as `mio`'s one state of a socket submits no
+        // poll while one it cancelled has not come back, so that an actor that left a thread with a poll cancelled there does not poll
+        // the socket beside it on its new thread, the case wepoll's issue 35 reports can lose a wake: a poll is made only once the
+        // socket's slot is taken, under the lock of the table of the sockets (`PollTaken` before `NtDeviceIoControlFile`), and a poll's
+        // packet gives the slot up and wakes the poll state that waits on it by a packet on its thread's port (`PollGiven`)
+        const string text = "void | IoError Bound() {\n    s = TcpStream.Connect(\"127.0.0.1:1\")\n    s.SetReadTimeout(1s)\n    mut into = Bytes()\n    s.Read(mut into, 1)\n}\n\nBound() else {\n    IoError e => print(e)\n}\n";
+        var built = Compile(text, Builder.CheckRuntime(Target.Windows));
+        Assert.True(built.Program is not null, string.Join("; ", built.Diagnostics.Sorted));
+        var ir = built.Program.Ir.ReplaceLineEndings("\n");
+        string Sys(string function) => SysBody(ir, function);
+
+        var submit = Sys("PollSubmit");
+        var taken = System.Text.RegularExpressions.Regex.Match(submit, @"call [^\n]*@""?rt\.sys\.PollTaken\b");
+        var poll = submit.IndexOf("@NtDeviceIoControlFile(", StringComparison.Ordinal);
+        Assert.True(taken.Success && poll > taken.Index, submit);
+        Assert.Matches(@"call [^\n]*@""?rt\.sys\.PollGiven\b", Sys("Completed"));
+        var given = Sys("PollGiven");
+        var locked = given.IndexOf("@AcquireSRWLockExclusive(", StringComparison.Ordinal);
+        var woken = given.IndexOf("@PostQueuedCompletionStatus(", StringComparison.Ordinal);
+        Assert.True(locked >= 0 && woken > locked && given.IndexOf("@ReleaseSRWLockExclusive(", StringComparison.Ordinal) > woken, given);
     }
 
     [Fact]

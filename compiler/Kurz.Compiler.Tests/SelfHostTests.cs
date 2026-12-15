@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Kurz.Compiler.Build;
 using Kurz.Compiler.Corpus;
@@ -440,7 +441,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             }
 
             Assert.DoesNotContain(Toolchain.Lines(File.ReadAllText(joined)).Take(5), l => l.StartsWith("; object: ", StringComparison.Ordinal));
-            Assert.Equal($"; object: {stage1.TestObject}", File.ReadAllLines(stage1.TestIr)[4]); // a line without its CR: the IR ends its lines in CRLF on Windows
+            Assert.Equal($"; object: {Digest(stage1.TestObject)} {stage1.TestObject}", File.ReadAllLines(stage1.TestIr)[4]); // a line without its CR: the IR ends its lines in CRLF on Windows
             var compilation = Builder.Compile(SourceText.FromString("program.kz", source), [], stage1.Toolchain.Runtime, testBuild: true);
             Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
             var executable = stage1.Toolchain.Build(compilation.Program, "kurz-joined-linked");
@@ -457,6 +458,51 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             Assert.Equal(theirs, Stage1Run(stage1.TestIr, "linked"));
             Assert.Equal("err: error: divide-by-zero at program.kz:7", theirs.Single(l => l.StartsWith("err: error: ", StringComparison.Ordinal)));
             Assert.Equal(OperatingSystem.IsLinux(), theirs.Contains("err:   at Down in program.kz:7") && theirs.Contains("err:   at main in program.kz:13"));
+        }
+        finally
+        {
+            Toolchain.Remove([directory]);
+        }
+    }
+
+    /// <summary>
+    /// Stage 1 refuses, before clang links it, an object that is not the one the runtime's text names: the line <c>; object:</c> names the
+    /// SHA-256 of the object's bytes, which stage 1 compares before each link, as rustc refuses a crate another release of it built
+    /// (E0514; assumed: the digest and its check, issue 39, comment 7690979429). A release build's object written to the path a test
+    /// build's text names is refused so, and an object that is gone; the positive control, the text's own object, builds the program.
+    /// </summary>
+    [Fact]
+    public void Stage_1_refuses_an_object_that_is_not_the_one_the_runtime_s_text_names()
+    {
+        var directory = Path.Combine(stage1.Toolchain.Directory, "stage1-object-named");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "program.kz"), "print(1)\n");
+            var text = Path.Combine(directory, "runtime-test.ll");
+            var objectPath = Path.Combine(directory, OperatingSystem.IsWindows() ? "runtime-test.obj" : "runtime-test.o");
+            using (var error = new StringWriter())
+            {
+                Assert.True(Command.Run(["runtime-ir", "-o", text, "--object", objectPath], TextWriter.Null, error) == 0, error.ToString());
+            }
+
+            var program = Path.Combine(directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
+            List<string> Build()
+            {
+                var (built, _, refused) = Processes.Capture(stage1.Executable, ["build", "program.kz", "--runtime", text, "-o", program], directory, BuildLimit);
+                return built != 0 ? [$"stage 1 did not build it: exit {built}", .. Toolchain.Lines(refused)] : Ran(Toolchain.Run(program));
+            }
+
+            Assert.Equal(["exit 0", "out: 1"], Build());
+            const string refusal = "error: the runtime's object is not the one its IR names";
+            const string help = "  help: write the runtime's IR and its object again with kurz runtime-ir --object";
+            File.Copy(stage1.ReleaseObject, objectPath, overwrite: true);
+            Assert.Equal(["stage 1 did not build it: exit 1", refusal, $"  note: {objectPath} is not the object whose SHA-256 the IR names", help], Build());
+            File.Delete(objectPath);
+            var gone = Build();
+            Assert.Equal(["stage 1 did not build it: exit 1", refusal], gone.Take(2));
+            Assert.StartsWith($"  note: {objectPath} cannot be read: ", gone[2], StringComparison.Ordinal);
+            Assert.Equal(help, gone[^1]);
         }
         finally
         {
@@ -744,6 +790,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             Toolchain.Remove([Path.GetDirectoryName(executable)!]);
         }
     }
+
+    /// <summary>The SHA-256 of a file's bytes in lowercase hexadecimal digits, as the line <c>; object:</c> names an object's.</summary>
+    private static string Digest(string path) => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
 
     /// <summary>The name of a case's directory among the builds: its path, with no separator and no extension.</summary>
     private static string Name(string relativePath) => relativePath.Replace('/', '_').Replace(".kz", "", StringComparison.Ordinal);

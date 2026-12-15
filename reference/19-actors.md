@@ -7059,7 +7059,7 @@ a `RuntimeError` of its kind, with the detail its error line names, the kinds be
 parts, in the table's order, `thrown` left out, and `InvalidArgument` after them, for `invalid-argument`
 (S13), which chapter 12 names outside its table *(assumed: its place after the table's, which the order
 of the table does not give)*, and `UnknownName` after it, for the stop at run time of `unknown-name` (J17), which chapter
-12 names among its compile errors *(assumed: its place, after `InvalidArgument`)*; the child's code is its
+12 names among its compile errors *(assumed, §5: its place, after `InvalidArgument`)*; the child's code is its
 construction and its methods, what they run, the construction of each actor they spawn, and the code
 of each actor they spawn under `escalate` or a block, whose crash can pass up to the child, with
 what that block throws (U32) *(assumed: as §5 marks it, the type's name, its kinds and its place,
@@ -8278,7 +8278,8 @@ Case: [system/crash-closes-file.kz](../corpus/system/crash-closes-file.kz)
 // heap of that code is freed, as a file whose last value lets go of it closes, so that the count of the descriptors of the process
 // in `/proc/self/fd` right after each run is the count before it. The first two measured runs are the controls, a file whose
 // code ends with no crash and a crash with no file, and the warm-up runs each shape once first, so that what the runtime opens at
-// its first use stands on both sides of each count.
+// its first use stands on both sides of each count. An `attempt` alone starts no worker thread (U35), so no poller comes between
+// the counts, which count every descriptor.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -8335,7 +8336,8 @@ Case: [system/crash-closes-socket.kz](../corpus/system/crash-closes-socket.kz)
 ```kurz
 // The shape of `system/crash-closes-file.kz` with a listener and the two streams of one connection, three handles of one heap: the
 // crash of the code of an `attempt` that holds them closes each where the heap of that code is freed, as their last values close
-// them, so that the count of the descriptors of the process in `/proc/self/fd` right after each run is the count before it
+// them, so that the count of the descriptors of the process in `/proc/self/fd` right after each run is the count before it. An
+// `attempt` alone starts no worker thread (U35), so no poller comes between the counts, which count every descriptor.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -8399,8 +8401,10 @@ Case: [system/parallel-file-crash.kz](../corpus/system/parallel-file-crash.kz)
 // is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use. Each
 // worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each count leaves
 // out every `epoll` that waits on something, whose fdinfo lists it in `tfd:` lines, whoever opened it, and counts one that
-// waits on nothing; the files of a run are counted. A count under the three standard streams, which an fdinfo that cannot be
-// read gives, prints a second line.
+// waits on nothing; the files of a run are counted. A worker's poller between its creation and the add of its `eventfd` lists no
+// `tfd:` line and counts: a window of two system calls the case keeps, seen in none of the 100 runs of issue 813's trace. A count
+// before the run under the three standard streams, which an fdinfo that cannot be read gives, prints a line before the case's own
+// line.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -8434,7 +8438,8 @@ int Run(bool fail) {
 }
 
 // whether the descriptor `name` counts: an fdinfo that can be read and lists no `tfd:` line; the listing's own number, closed by
-// then, is the lowest free one, which the read of its fdinfo opens, so that it counts in every count alike
+// then, is the lowest free one, which the read of its fdinfo takes while the system looks its path up, so that the read finds no
+// such file and the number is left out of every count alike
 bool Counted(string name) {
     info = File.ReadAll("/proc/self/fdinfo/{name}") else {
         IoError => return false

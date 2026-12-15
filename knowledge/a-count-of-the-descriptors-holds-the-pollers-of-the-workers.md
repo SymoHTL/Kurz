@@ -15,14 +15,14 @@ It read another count on heads that touch no runtime (issue 813):
 
 | run | pull request | date | the difference |
 |---|---|---|---|
-| local gates of a branch on `main` at 2b12d3f | none | 2026-12-14 | 1 |
+| local gates of a branch on `main` at 2b12d3f that changes only `compiler/kz/`, the harness of `kurz runtime-ir` and their tests (issue 813) | none | 2026-12-14 | 1 |
 | 49200651128 | 814 | 2026-12-14 | -2 |
 | 49220080843, twice | 819 | 2026-12-14 | -2 |
 | 49225666141 | 816 | 2026-12-14 | -2 |
 | 49225677064, twice | 816 | 2026-12-14 | -2 |
 
 Traced on Linux x86-64 in the image the `gates` job runs in, with a probe of the case that read the fdinfo of every descriptor a
-count gained or lost, 100 runs beside 24 busy loops, four programs at once (issue 813, pull request 822):
+count gained or lost, 100 runs beside 24 busy loops, four programs at once (issue 813, pull request 822, 2026-12-14):
 
 - Two fewer: the warm-up's two files, still open at the count before in at least 8 of 100 runs, where the count reached the
   one it was held to 1.2 to 65 ms on, and the measured run's files at the count after in at least 5, 4.4 to 6.3 ms on; in the
@@ -33,15 +33,18 @@ count gained or lost, 100 runs beside 24 busy loops, four programs at once (issu
 - One to five more, for good: pollers, an `epoll` each (fdinfo flags `02000002`, `tfd:` lines), which every worker thread opens at
   its own start (`WorkerMain`, `Poller` in `runtime/linux/linux.kz`, U35); under load some threads started after the count before.
 
-Under that load the case as it was failed 31 of 50 rounds, from two fewer to five more.
+Under that load, on 2026-12-14, the case as it was failed 31 of 50 rounds, from two fewer to five more.
 
 ## What to do
 
 - A count of a process's descriptors in a case leaves out the pollers of the worker threads: each descriptor whose fdinfo has a
   `tfd:` line, an `epoll` that waits on something, whoever opened it. An `epoll` that waits on nothing has no such line and is
-  counted, and a leaked `epoll` that waits on something is not; the files a case is about are counted.
-- The read of `/proc/self/fdinfo/N` opens a descriptor of its own, which takes the lowest free number, so the listing's own entry,
-  closed by then, reads as open and counts in every count alike.
+  counted, and a leaked `epoll` that waits on something is not; the files a case is about are counted. A worker's poller between its
+  creation and the add of its `eventfd` lists no `tfd:` line and counts: a window of two system calls the case keeps, seen in none
+  of the 100 runs of issue 813's trace.
+- The read of the fdinfo of the listing's own number, closed by then, fails with `NotFound` (a probe on Linux x86-64, 2026-12-14):
+  the read takes that number, the lowest free one, for a descriptor of its own while the system looks its path up. So the listing's
+  own entry counts in no count.
 - A case whose count can read none, where `fdinfo` cannot be read, holds a floor: the three standard streams.
 - Read each count where nothing it counts can still close: after an `attempt` whose crash closes its files before the answer, right
   after it; a wait for a count to settle hides the order it waits on.
