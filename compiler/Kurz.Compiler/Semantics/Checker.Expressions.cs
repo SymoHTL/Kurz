@@ -780,9 +780,10 @@ public sealed partial class Checker
             return Typed.Error; // R19
         }
 
-        // K7: a field of the class named alone in its method is the field before a name every file sees (issue 827, comment 7731847147)
+        // K7: a field of the class named alone in its method is the field before a name every file sees (issue 827, comment 7731847147),
+        // and so is a property named `Log` (MemberBeforeName)
         if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _)
-            && ImplicitField(n.Name) is null)
+            && !MemberBeforeName(n.Name))
         {
             if (KindOfCopy(n.Name, m.Member, m.Line) is { } kind)
             {
