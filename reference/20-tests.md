@@ -1144,7 +1144,10 @@ process (Y12), so that a wait the runtime does not own, a call on a file or a `r
 blocks, is cut too (§13, the owner, 2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own
 bound"). A test past its bound fails with `call-timeout`, the error a call past the deadline of a `within` block
 raises (U38), at the line of its `test` (§13, assumed there: a point of round 3 of issue 833, comment
-7738928179, taken at its default, whose words, "the error of U40's bound", are read as that error).
+7738928179, taken at its default, whose words, "the error of U40's bound", are read as that error). The words
+under the result line of a test past its bound (Y3) are that error's log line,
+`call-timeout "timed out after 1min" at users.kz:5`, as a crash's words stand there (§13, assumed there: one line
+that holds the error's id and the answer's words).
 
 No case: this build reads no bound after a test's name, `braces-required` at the line of the `test` (C1), and
 ends no test at a bound (Y5), so that the row of `call-timeout` names no Y16.
@@ -1165,8 +1168,8 @@ No case: the parameters of a test stand outside this reference (chapter 0), and 
 
 `kurz test --filter rename users.kz` runs the tests whose names hold the part `rename`, and its summary counts
 the tests it left out as not run, `3 tests: 1 passed, 0 failed, 2 not run` (Y3), a filter that matches no test
-ending the command as a program with no test ends it (Y4); `--format json` writes one object for each test and
-one for the summary, in a schema this reference states; a test carries tags, which `--only` and `--exclude`
+ending the command as a program with no test ends it (Y4), with words that stand open (§14); `--format json`
+writes one object for each test and one for the summary, in a schema whose fields this rule states; a test carries tags, which `--only` and `--exclude`
 pick; and a form `skip "reason"` counts a test as not run and fails the run where `--allow-skips` is not given,
 as ExUnit's tags and xUnit's `Skip` do (§13, the owner, 2026-12-15, issue 833, TF9 of comment 7735492945, "Also
 tags and skip", against the lean of the question, the filter and the format alone). Tags and a skip are words
@@ -1243,12 +1246,12 @@ tests"). `--changed` reads Git: the files that differ from `HEAD` in the working
 No case: a case's header names no option of its command (chapter 0), and this build's usage holds neither
 option.
 
-### Y24 (assumed, §13) How a test of the compiler reaches it
+### Y24 (decided, §13) How a test of the compiler reaches it
 
 A test of the compiler calls it as a library to read and check a text, and as a process of its own to build and
 run a program, as Rust keeps its unit tests inside the crate and its ui tests behind the binary, so that a check
-of a case starts no process and a program that ends its process ends only its own (§13, assumed there: TF1 of
-issue 833, comment 7735492945, taken at its lean).
+of a case starts no process and a program that ends its process ends only its own (§13, the owner, 2026-12-15,
+issue 833, TF1 of comment 7735492945, "Both", asked on its own in comment 7740291380).
 
 No case: the rule says how a test of the compiler reaches it, which no program's output shows.
 
