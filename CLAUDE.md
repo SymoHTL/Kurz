@@ -808,7 +808,8 @@ force, so none names a gate.
 - The cap of three review rounds the owner set on 2026-10-21, after pull request 33 took thirteen
   rounds without converging: retired by the cap of one (the owner, 2026-10-22).
 - "A limit" among what keeps a review run a round, for a limit before any paid pass: retired by the
-  owner on 2026-11-02 (issue 156).
+  owner on 2026-11-02 (issue 156), after five runs stopped at their first call with no pass paid and
+  each took its pull request's one round unreviewed.
 - "The file must change", with no case, on the design record, the reference, the corpus, the
   knowledge store and rule files: retired on 2026-10-21 by the review cap, at which a move to the
   collection ticket answers a thread too.

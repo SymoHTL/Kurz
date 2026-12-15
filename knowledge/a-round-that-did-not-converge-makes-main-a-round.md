@@ -65,7 +65,9 @@ Below the cap the refusal is unchanged. The tool merges no branch behind `main` 
   `py -3 tools/merge_pr.py <N> <full head sha> --dry-run`, and read its line on the branch behind
   `main`.
 - When it says the round did not converge, or that this is not known, ask the owner before the
-  merge: a paid round, over red at the new head, or hold.
+  merge: a paid round, over red at the new head, or hold. Where the second case of the over-red
+  rule in `CLAUDE.md` holds for the new head, that case is the owner's choice, over red at the new
+  head (the owner, 2026-11-06, issue 39, comment 6680905808), and no question goes to the owner.
 - When it says the round converged, the rest of the check of sub-item 5 is still the caller's:
   which files `main` changed, and that the title and the description are unchanged.
 - The status proves only that a workflow run of this repository posted it (HAZARD #11). A review
