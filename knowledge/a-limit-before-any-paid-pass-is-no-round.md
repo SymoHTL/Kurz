@@ -55,7 +55,7 @@ off by hand and are reviewed after the reset; the change to the reviewer touches
 - Unchanged: a run that paid a pass before the limit, a run that another failure ends (`api`, a
   crash), and a cancel, which ends the process where it is, keep their label and are rounds.
 
-## What the owner decided next (2026-12-15)
+## The owner's decision of 2026-12-15
 
 "A run that used up the budget doesnt count": a run that ends on `budget`, out of the time its job
 has, takes its own label off again and is no round, whether it paid passes or not. What it found is
