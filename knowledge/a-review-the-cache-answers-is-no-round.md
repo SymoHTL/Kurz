@@ -62,7 +62,8 @@ run in CI then replayed whole.
 - A replayed head is green: it merges with `merge_pr.py` and no `--over-red`.
 - A wrong reading costs no money. The run ends as `cap` before any pass and before its label, its
   failure line names how many files of the head the cache does not answer, and the head carries
-  `review` at `error`, which only the owner's approval of that head merges over.
+  `review` at `error`, which the second case of the over-red rule in `CLAUDE.md` merges over where
+  it holds, and otherwise only the owner's approval of that head.
 
 Gate: `self-tests` (a run at the cap that only replays completes, makes no pass and labels nothing;
 a run at the cap with one file to review ends as `cap`; the plan of the run in CI reads the state
