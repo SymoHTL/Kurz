@@ -112,6 +112,11 @@ as a call: an instance of a class, a value of a data type, an interface or a typ
 declares one, and a list, a map, a nullable or a `data` value whose text holds such a value
 (`MadeByText` and `TextRuns` in `Semantics/Checker.Reads.cs`). The fenced programs
 `text-hole-append-fenced`, `text-hole-fenced` and `text-hole-kinds-fenced` of `ListTests` hold them.
+The reading of the round of pull request 812 (2026-12-14) found two shapes that walk missed: it marked
+a data type read before it read the type arguments, so that `Box<Doc>` after `Box<int>` in one value
+was never read, and it had no arm for a weak reference; each ended with the exit code 139 under the
+fenced allocator. The type arguments are read at each use and the fields once for each data type
+since, a weak reference is read as its target, and `text-hole-kinds-fenced` holds both.
 
 **Why:** a borrow is a claim about every path from the read to the last use, and the claim was
 checked only for the paths the author thought of. A program that frees nothing never shows the

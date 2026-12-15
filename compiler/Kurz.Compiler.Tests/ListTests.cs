@@ -5353,7 +5353,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             """;
         Ran(BuildAndRun(textHole, fenced, "text-hole-fenced"), 0, ["older and older still?", "new"], "");
         // the other values whose text runs that method (A3, A4, A10): a list, a nullable, a map, a field of a `data` value, an interface
-        // and a type parameter limited to it, each a hole after the read of a `mut` parameter that names the field the method assigns,
+        // and a type parameter limited to it, a data type's second use with other type arguments, `Box<Doc>` after `Box<int>`, and a
+        // weak reference (A4 with R3), each a hole after the read of a `mut` parameter that names the field the method assigns,
         // which takes a count of its own; each line ends the run with 139 without its arm of `TextRuns`
         const string textHoleKinds = """
             interface Named {
@@ -5361,6 +5362,12 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             }
 
             data Wrap(Doc Inner)
+
+            data Box<T>(T Value)
+
+            data Two(Box<int> A, Box<Doc> B)
+
+            data Link(weak Doc? To)
 
             class Doc(mut string Body) : Named {
                 pub string Text() {
@@ -5383,6 +5390,10 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
                     InNamed(mut Body, this)
                     Body = "{Body} limit"
                     InLimit(mut Body, this)
+                    Body = "{Body} two"
+                    InTwo(mut Body, Two(Box<int>(1), Box<Doc>(this)))
+                    Body = "{Body} weak"
+                    InLink(mut Body, Link(this))
                 }
             }
 
@@ -5406,6 +5417,16 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
                 print(t)
             }
 
+            void InTwo(mut string text, Two w) {
+                t = "{text}{w}"
+                print(t)
+            }
+
+            void InLink(mut string text, Link w) {
+                t = "{text}{w}"
+                print(t)
+            }
+
             void InNamed(mut string text, Named n) {
                 t = "{text}{n}"
                 print(t)
@@ -5423,7 +5444,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
             """;
         Ran(BuildAndRun(textHoleKinds, fenced, "text-hole-kinds-fenced"), 0,
-            ["old list[?]", "new maybe?", "new map[k: ?]", "new dataWrap { Inner = ? }", "new named?", "new limit?", "new"], "");
+            ["old list[?]", "new maybe?", "new map[k: ?]", "new dataWrap { Inner = ? }", "new named?", "new limit?",
+                "new twoTwo { A = Box { Value = 1 }, B = Box { Value = ? } }", "new weakLink { To = ? }", "new"], "");
         // a key of `SortBy` that changes the list it sorts through the instance whose field holds it, by a replacement, by an `Add` and
         // from inside a method, and of strings, whose items the replaced block lets go of: the list read is held across the keys and the
         // change stands (X8, section 12, the owner, 2026-11-01, "Change stands, as C#"); a key that frees the instance whose field holds
@@ -6413,7 +6435,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         // `cmd = cmd.Arg(s).Arg(Take(mut s))`, a chain appended in place (S17), whose second argument gives `s` another block while
         // the first argument still holds the one it read: the read is counted for the statement (`Emitter.EmitCommandInPlace`), so the
-        // child gets the string the first member read; a build for Windows refuses a command (S11)
+        // child gets the string the first member read; the run is Linux's alone, whose `printf` the child runs
         if (Builder.HostTarget == Target.Linux)
         {
             const string commandChain = """

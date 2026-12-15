@@ -8,7 +8,8 @@
 // compiler names, and it says `not supported`, in the C# compiler's form, to every other construct and to every other error.
 // `stage1 build` joins the IR it writes to the IR of the runtime that `kurz runtime-ir` writes and builds the whole with the
 // clang and the options that IR names, or where that IR names the object `kurz runtime-ir --object` compiled it into, builds
-// its own module and links the object to it; `stage1 check` reads files and builds nothing.
+// its own module and links the object to it, once the object's SHA-256 is the one the IR names; `stage1 check` reads files and
+// builds nothing.
 
 return Main(args)
 
@@ -184,7 +185,12 @@ int Build(string file, Runtime runtime, string output, bool release) {
     match Compile(file, source, release, runtime) {
         Bytes ir => {
             if runtime.Object != "" {
-                code = Clang(runtime, ir, output)
+                fault = ObjectFault(runtime)
+                if fault == "" {
+                    code = Clang(runtime, ir, output)
+                } else {
+                    Failure("the runtime's object is not the one its IR names", fault, "write the runtime's IR and its object again with kurz runtime-ir --object")
+                }
             } else {
                 mut whole = Bytes()
                 whole.AddRange(runtime.Ir)
@@ -197,6 +203,24 @@ int Build(string file, Runtime runtime, string output, bool release) {
     }
 
     return code
+}
+
+// The note of a runtime's object that is not the one its IR names, "" where it is: the SHA-256 of the object's bytes is the one its
+// line `; object:` names, so that no object of another build, target or release of the compiler is linked, as rustc refuses a crate
+// another release of it built (E0514) (assumed: the digest and its check, a mechanism the owner's answer of 2026-12-14 takes at its
+// default, issue 39, comment 7690979429).
+string ObjectFault(Runtime runtime) {
+    mut fault = ""
+    match File.ReadAll(runtime.Object) {
+        Bytes bytes => {
+            if Hex.Encode(Sha256.Hash(bytes)) != runtime.Digest {
+                fault = "{runtime.Object} is not the object whose SHA-256 the IR names"
+            }
+        }
+        IoError x => fault = "{runtime.Object} cannot be read: {x}"
+    }
+
+    return fault
 }
 
 // Hands the IR to the clang the runtime's IR names, on its standard input, with the options it names after the output, as the C#
@@ -266,9 +290,9 @@ string Indented(string text) {
 // ---- the runtime's IR -----------------------------------------------------------------------------------------------------
 
 // What the runtime's IR names: its build, the clang and the options it is built with, the names every file sees, the object it
-// was compiled into, "" where it names none, the runtime's functions a program of the subset calls, by their names in the IR,
-// which carry the line of their declaration (the text of a `data` value calls the room of a string, the count of a number's
-// digits, their write and the take-over of a string's block), the functions it declares, and where it names an object, the
+// was compiled into, "" where it names none, the SHA-256 of that object's bytes, the runtime's functions a program of the subset
+// calls, by their names in the IR, which carry the line of their declaration (the text of a `data` value calls the room of a
+// string, the count of a number's digits, their write and the take-over of a string's block), the functions it declares, and where it names an object, the
 // declaration of each function a program calls, by its name, the definition of each of its types, by its name, and the nodes
 // of its module's flags; the number of its compile unit, -1 where it has no line tables, the first number of metadata it leaves
 // free, and its text.
@@ -278,6 +302,7 @@ data Runtime(
     string Options,
     List<string> Names,
     string Object,
+    string Digest,
     string Print,
     string Text,
     string Raise,
@@ -297,7 +322,7 @@ data Runtime(
     Map<string, string> Calls)
 
 // The runtime of the tests of stage 1, whose programs are read and not built: it names no function the IR defines.
-Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>())
+Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>())
 
 Runtime | Fail ReadRuntime(Bytes text) {
     n = text.Count
@@ -322,8 +347,10 @@ Runtime | Fail ReadRuntime(Bytes text) {
         return Fail(1, "", "its first lines are not `; build:`, `; clang:`, `; options:` and `; names:`")
     }
 
-    // the fifth line of a text the second form of `kurz runtime-ir` writes: the object it compiled the text into
+    // the fifth line of a text the second form of `kurz runtime-ir` writes: the SHA-256 of the object it compiled the text into, 64
+    // lowercase hexadecimal digits, and after a space the object's path (assumed: the digest and the line's spelling)
     mut object = ""
+    mut digest = ""
     objectLine = "; object: ".Bytes
     if Starts(text, start, objectLine) {
         mut end = start
@@ -331,7 +358,23 @@ Runtime | Fail ReadRuntime(Bytes text) {
             end = end + 1
         }
 
-        object = Trimmed(text, start + objectLine.Count, end)
+        first = start + objectLine.Count
+        mut formed = first + 64 < end && text[first + 64] == 32
+        for k in first..<first + 64 {
+            if formed && !IsDigit(text[k]) && (text[k] < 97 || text[k] > 102) {
+                formed = false
+            }
+        }
+
+        if formed {
+            digest = string.FromUtf8Lossy(text[first..<first + 64])
+            object = Trimmed(text, first + 65, end)
+        }
+
+        if object == "" {
+            return Fail(1, "", "its line `; object:` names no SHA-256 of the object, 64 hexadecimal digits, and its path")
+        }
+
         start = end + 1
     }
 
@@ -351,7 +394,8 @@ Runtime | Fail ReadRuntime(Bytes text) {
     wanted = Wanted()
     mut callees = Map<string, string>()
     mut types = Map<string, string>()
-    mut flagNodes = Map<int, int>()
+    mut flagIds = List<int>()
+    mut nodeAt = Map<int, int>()
     mut moduleFlags = List<string>()
     mut unit = -1
     mut free = 0
@@ -407,7 +451,7 @@ Runtime | Fail ReadRuntime(Bytes text) {
         } else if Starts(text, line, flagsLine) {
             for k in line + flagsLine.Count..<end {
                 if text[k] == 33 && k + 1 < end && IsDigit(text[k + 1]) {
-                    flagNodes[int(NumberAt(text, k + 1))] = 1
+                    flagIds.Add(int(NumberAt(text, k + 1)))
                 }
             }
         } else if line + 1 < n && text[line] == 33 && IsDigit(text[line + 1]) {
@@ -416,13 +460,8 @@ Runtime | Fail ReadRuntime(Bytes text) {
                 free = id + 1
             }
 
-            if object != "" && flagNodes.ContainsKey(id) {
-                mut body = line + 1
-                while body < end && text[body] != 61 {
-                    body = body + 1
-                }
-
-                moduleFlags.Add(Trimmed(text, body + 2, end))
+            if object != "" {
+                nodeAt[id] = line
             }
         } else if object != "" && text[line] == 37 {
             // a type's definition, `%kz.str = type { ptr, i64 }`, by its name
@@ -439,6 +478,31 @@ Runtime | Fail ReadRuntime(Bytes text) {
         line = end + 1
     }
 
+    // the nodes of the module's flags, in the order of their line, wherever the named lines stand; line tables with no flags would
+    // reach the program stripped (LLVM's `UpgradeDebugInfo` drops a module's debug information with no "Debug Info Version")
+    if object != "" {
+        for id in flagIds {
+            node = nodeAt[id] ?? -1
+            if node >= 0 {
+                mut stop = node
+                while stop < n && text[stop] != 10 {
+                    stop = stop + 1
+                }
+
+                mut body = node + 1
+                while body < stop && text[body] != 61 {
+                    body = body + 1
+                }
+
+                moduleFlags.Add(Trimmed(text, body + 2, stop))
+            }
+        }
+
+        if unit >= 0 && (moduleFlags.Count == 0 || moduleFlags.Count != flagIds.Count) {
+            return Fail(1, "", "its line tables name a compile unit and not the flags of its module")
+        }
+    }
+
     if printer == "" || number == "" || raise == "" || same == "" || release == "" || allocate == "" || digits == "" || write == "" || takeOver == "" {
         return Fail(1, "", "it defines no rt.common.Print, rt.common.TextOfLong, rt.common.Raise, rt.common.Same, release.string, rt.common.AllocateString, rt.common.DigitCount, rt.common.WriteDigits or std.StringTakeOver")
     }
@@ -449,7 +513,7 @@ Runtime | Fail ReadRuntime(Bytes text) {
         }
     }
 
-    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls)
+    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, digest, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls)
 }
 
 // The text of a line from `from` to `end`, without the carriage return a line of Windows ends in.
@@ -6594,7 +6658,7 @@ test "a data type and an enum named as a name every file sees are redeclared at 
 test "a variable, a parameter and a loop's variable named as a name every file sees are not supported" {
     mut names = List<string>()
     names.Add("gauge")
-    rt = Runtime("check", "", "", names, "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>())
+    rt = Runtime("check", "", "", names, "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>())
     check(VerdictOn("gauge = 1\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("mut gauge = 1\ngauge = 2\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("print(F(1))\nint F(int gauge) => gauge\n", rt) == "2 not supported")
@@ -7002,16 +7066,19 @@ test "the names of the runtime are read from its IR" {
     }
 }
 
-// A runtime's IR as `kurz runtime-ir --object` writes it for these tests, its lines in both line ends: its head with the object,
-// two types, a definition of each function stage 1 calls, which the object makes linkable, the declaration of `kz.main`, and the
-// line tables' unit and flags.
+// A runtime's IR as `kurz runtime-ir --object` writes it for these tests, its lines in both line ends: its head with the object's
+// SHA-256 and path, two types, a definition of each function stage 1 calls, which the object makes linkable, the declaration of
+// `kz.main`, and the line tables' unit and flags.
 string LinkedRuntime() {
-    head = "; build: test\n; clang: clang\n; options: -O0 -g\n; names: List\n; object: /o/rt.o\r\n%kz.str = type \{ ptr, i64 }\r\n%kz.unused = type \{ i8 }\n"
+    head = "; build: test\n; clang: clang\n; options: -O0 -g\n; names: List\n; object: {LinkedDigest()} /o/rt.o\r\n%kz.str = type \{ ptr, i64 }\r\n%kz.unused = type \{ i8 }\n"
     defined = "define void @\"rt.common.Print.7\"(i32 %p0, %kz.str %p1) uwtable !dbg !5 \{\ndefine internal void @\"release.string\"(%kz.str %a0) \{\ndefine %kz.str @\"rt.common.TextOfLong.9\"(i64 %p0) \{\ndefine void @\"rt.common.Raise.3\"() \{\n"
     more = "define i1 @\"rt.common.Same.4\"(%kz.str %p0, %kz.str %p1) \{\ndefine ptr @\"rt.common.AllocateString.205\"(i64 %p0) \{\ndefine i64 @\"rt.common.DigitCount.3651\"(i64 %p0) \{\ndefine void @\"rt.common.WriteDigits.1276\"(ptr %p0, i64 %p1, i32 %p2) \{\ndefine void @\"std.StringTakeOver.1797\"(ptr %p0, i64 %p1) \{\ndeclare void @kz.main()\n"
     tables = "!llvm.dbg.cu = !\{!0}\n!llvm.module.flags = !\{!3, !4}\n!0 = distinct !DICompileUnit()\n!3 = !\{i32 2, !\"Debug Info Version\", i32 3}\r\n!4 = !\{i32 7, !\"Dwarf Version\", i32 5}\n!12 = !\{}\n"
     return "{head}{defined}{more}{TestCalls("")}{tables}"
 }
+
+// The SHA-256 the fifth line of `LinkedRuntime` names, that of the bytes of "abc".
+string LinkedDigest() => "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 test "where the runtime's IR names its object, stage 1 writes a module of its own that declares what it calls and links to it" {
     program = "print(1)\n"
@@ -7020,7 +7087,7 @@ test "where the runtime's IR names its object, stage 1 writes a module of its ow
     held = "s = \"a\{1}\"\nprint(s)\n"
     match ReadRuntime(LinkedRuntime().Bytes) {
         Runtime r => {
-            check(r.Object == "/o/rt.o" && r.Unit == 0 && r.Free == 13 && r.Flags.Count == 2)
+            check(r.Object == "/o/rt.o" && r.Digest == LinkedDigest() && r.Unit == 0 && r.Free == 13 && r.Flags.Count == 2)
             check((r.Callees[r.Print] ?? "") == "declare void @\"rt.common.Print.7\"(i32 %p0, %kz.str %p1)")
             check((r.Callees[r.Release] ?? "") == "declare void @\"release.string\"(%kz.str %a0)")
             check((r.Types["%kz.str"] ?? "") == "%kz.str = type \{ ptr, i64 }")
@@ -7037,6 +7104,32 @@ test "where the runtime's IR names its object, stage 1 writes a module of its ow
             check(WritesOn(held, r, "declare void @\"release.string\"(%kz.str %a0)\n"))
         }
         Fail f => check(f.Text == "")
+    }
+
+    // the named lines of the line tables after the nodes, read where they stand; and the same text without its line of the flags,
+    // whose compile unit names line tables no flag versions, refused
+    named = "!llvm.dbg.cu = !\{!0}\n!llvm.module.flags = !\{!3, !4}\n"
+    match ReadRuntime("{LinkedRuntime().Replace(named, "")}{named}".Bytes) {
+        Runtime r => {
+            check(r.Unit == 0 && r.Flags.Count == 2)
+            check(WritesOn(program, r, "!llvm.dbg.cu = !\{!2}\n!llvm.module.flags = !\{!3, !4}\n"))
+            check(WritesOn(program, r, "!4 = !\{i32 7, !\"Dwarf Version\", i32 5}\n") && WritesOn(program, r, "unit: !2)"))
+        }
+        Fail f => check(f.Text == "")
+    }
+
+    match ReadRuntime(LinkedRuntime().Replace("!llvm.module.flags = !\{!3, !4}\n", "").Bytes) {
+        Runtime => check(false)
+        Fail f => check(f.Line == 1 && f.Text == "its line tables name a compile unit and not the flags of its module")
+    }
+
+    // a line `; object:` that names the path alone, a digest that is not 64 lowercase hexadecimal digits, or no space or no path after
+    // it, is refused
+    for line in ["; object: /o/rt.o", "; object: {LinkedDigest().ToUpper()} /o/rt.o", "; object: {LinkedDigest()}/o/rt.o", "; object: {LinkedDigest()} "] {
+        match ReadRuntime(LinkedRuntime().Replace("; object: {LinkedDigest()} /o/rt.o", line).Bytes) {
+            Runtime => check(false)
+            Fail f => check(f.Line == 1 && f.Text == "its line `; object:` names no SHA-256 of the object, 64 hexadecimal digits, and its path")
+        }
     }
 
     // the positive control: on a runtime's IR that is joined, the same program declares none of them and keeps `kz.main` internal
