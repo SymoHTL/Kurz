@@ -109,13 +109,14 @@ the head that will be reviewed is a `judgment step`.
      `knowledge/pull-request-target-is-blocked-by-default.md` first, then dispatch it as in step 1.
    - `error`: open the run and read its last line, `REVIEW DID NOT COMPLETE (<kind>)`.
      `usage-limit`: wait for the reset the message names; running it again now fixes nothing.
-     `credential`: only the owner can fix the secret. `budget`: run it again; what it found is
-     posted, what converged is replayed, and the run after it continues with the rest. A run that
+     `credential`: only the owner can fix the secret. `budget`: run it again on the same head (a
+     dispatch, step 1); what it found is posted, what converged is replayed, the run took its
+     round's label off again, and the run after it continues with the rest. A run that
      labelled the pull request is a round whatever kind it ends with (item 8): running it again
-     after any of them, `budget`, `usage-limit`, `head-moved` and the reviewer's own defects among
+     after any of them, `usage-limit`, `head-moved` and the reviewer's own defects among
      them, takes the one round, and after it no run follows; but a run that `usage-limit` ended
-     before any paid pass took its label off again, its note and its status say so, and its run
-     after the reset is the round.
+     before any paid pass, and a run that ended on `budget`, took its label off again, its note and
+     its status say so, and the run after it is the round, after the reset for the limit.
      `head-moved`: a push arrived; review the new head. `oversized`: split the change. `base`:
      the pull request must target the default branch. `cap`: the pull request had its one
      review round, and item 8 says what follows. `rules`, `empty`, `bad-diff`: the line says
@@ -134,46 +135,25 @@ the head that will be reviewed is a `judgment step`.
 4. Read every thread before fixing anything. Every thread, with its first comment:
    `gh api graphql --paginate -f owner=<owner> -f name=<name> -F pr=<N> -f query='query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { reviewThreads(first: 50, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { isResolved path comments(first: 1) { nodes { body } } } } } } }'`
    What is still unanswered: `py -3 tools/pr_gates.py findings --pr <N>`. Gate: `pr-findings`.
-5. Answer each finding by editing its file. On the design record, the reference, the corpus, the
-   knowledge store and rule files nothing else counts: if the finding misread the text, change
-   the text so that it cannot be misread. On tool, workflow and hook code a written reply also
-   counts. After the round at the cap no edit follows: the finding moves to the collection ticket
-   (item 8). Gate: `pr-findings`.
+5. The one round is the round at the cap, so no edit follows it: each finding moves to the
+   collection ticket (item 8). The findings a run that ended on `budget` posted come before the
+   round: either they wait for the run after it, on the same head, and go with the round's, or a
+   fix push answers them before that run, by the walk of
+   `knowledge/resolve-what-the-edit-answered.md`, and that run reviews every file the push changed
+   again (item 7). Gate: `pr-findings`.
 6. Low findings are not threads. The reviewer collects them on the open issue labelled
    `review-lows`; they hold no merge and are fixed together, or with a push that is needed
-   anyway. A pull request needs no further round once a round reports nothing above low, and gets
-   none after the round at the cap (item 8).
-   Gate: `self-tests` for where the reviewer puts them; fixing them is a `judgment step`.
-7. Order: edit, mark the pull request Draft, push ONE commit with every fix, resolve the threads
-   the edits answered, mark it Ready:
-   `py -3 tools/pr_gates.py resolve --pr <N> --head <the pushed commit>` prints which threads the head's edits answer and
-   which stay open and why (a person's thread, a reviewer post that names no file, a finding whose
-   commit is gone, a file that did not change, a thread in which a person wrote, or a finding that
-   sits on the pushed head, which no second run clears: nothing was pushed since it, so it needs
-   its edit, or on tool, workflow or hook code its reply, like a file that did not change), and
-   `--go` resolves the former; while the pull request shows another head than the one given as
-   `--head`, the tool refuses: run it again
-   (`knowledge/resolve-what-the-edit-answered.md`). A person's thread is theirs; a reviewer post
-   that names no file is read and answered as the thread rule says for the file the thread sits
-   on, by an edit, or on tool, workflow or hook code also by a reply, and the thread is
-   resolved by hand; a thread in which a person wrote gets its reply to the person and, on a file
-   outside tool, workflow and hook code, still its edit before it is resolved by hand, unless the
-   post is the owner's decision to make, which holds until decided; a thread on tool,
-   workflow or hook code whose file did not change gets its reply and is resolved by hand; a file that did not change elsewhere means
-   the round's push missed a fix, and that fix is the next round's one push; a finding whose commit
-   is gone cannot be proven answered by an edit and holds the merge until the owner decides. The `gates` run
-   of the push may have seen the threads open, since it reads them when it reaches `pr-findings`,
-   before or after `--go`, and an edit of the description after the review is text the
-   review never read (HAZARD #13): the walk is to mark the pull request Draft before the push,
-   resolve, then Ready, whose event starts the one review and a `gates` run on the head with its threads resolved. Each push is a new head
-   that needs its own review. Never push to cancel a running review; a push to a Ready pull
-   request does cancel it. After the round at the cap this order ends: no push, item 8.
-   `judgment step`
+   anyway. Gate: `self-tests` for where the reviewer puts them; fixing them is a `judgment step`.
+7. Never push to cancel a running review: a push to a Ready pull request does cancel it, and a run
+   that started is a bill. After a run that ended on `budget`, a push before the run after it makes
+   that run review every file the push changed again. After the round at the cap no push follows:
+   item 8. `judgment step`
 8. The cap: a pull request gets one review round, the rounds before the cap counted (the
-   owner, 2026-10-22; three from 2026-10-21). A round is a run that labelled the pull request: a run with files to
+   owner, 2026-10-22). A round is a run that labelled the pull request: a run with files to
    review puts `review-round-<n>` on before its first pass, whatever follows, but for a run that
-   the usage limit ends before any paid pass, which takes its own label off again and is no round
-   (the owner, 2026-11-02, issue 156); a dry run and `--plan` put none on. `gh pr view <N> --json labels` shows the labels, and the count is the
+   the usage limit ends before any paid pass (the owner, 2026-11-02, issue 156) and a run that ends
+   on `budget` (the owner, 2026-12-15), each of which takes its own label off again and is no round;
+   a dry run and `--plan` put none on. `gh pr view <N> --json labels` shows the labels, and the count is the
    highest `n`; a second run with a file the cache does not answer ends before any pass as
    `REVIEW DID NOT COMPLETE (cap)`, and in CI
    its `error` takes the place of the `review` status on its head, the head the round at the cap
@@ -205,10 +185,13 @@ the head that will be reviewed is a `judgment step`.
       not, or where the status does not show it, that taking `main` makes the review of the new
       head end as `cap` before any pass and the owner chooses: a paid round, over red at the new
       head, or hold
-      (`knowledge/a-round-that-did-not-converge-makes-main-a-round.md`). A push to a Ready pull request
+      (`knowledge/a-round-that-did-not-converge-makes-main-a-round.md`). Where the second case of the
+      over-red rule in `CLAUDE.md` holds, that case is the owner's choice, over red at the new head,
+      and no question goes to the owner. A push to a Ready pull request
       starts the run; on a Draft, `py -3 tools/review/review.py --pr <N> --plan` prints 0 batches
-      before the dispatch. A head with a file to review ends as `cap` before any pass and needs the
-      owner's approval for that head (section 4, item 4)
+      before the dispatch. A head with a file to review ends as `cap` before any pass and merges
+      over red where that second case holds, and otherwise with the owner's approval for that head
+      (section 4, item 4)
       (`knowledge/a-review-the-cache-answers-is-no-round.md`).
    Gate: `pr-findings` and the merge tool read the move at the cap, and the cap command writes
    it (`self-tests`), `--go` refuses a section with no reading (`self-tests`), and a run at the cap
@@ -230,12 +213,13 @@ the head that will be reviewed is a `judgment step`.
    approval of 2026-10-21, which holds for the cap of one since 2026-10-22, is given for the head
    the round at the cap reviewed, when that round completed, for the check `review` and for `gates` when its table shows `pr-findings` as its one
    FAIL; reading those conditions is a `judgment step`, since the tool takes `--over-red` as the
-   caller's statement. A round at the cap that did not complete, any other red check or gate at the
-   cap, a head that took `main` after the round at the cap (a branch behind `main` at the cap is
-   brought up to date only with the owner's approval of that new head, but for a head the cache
-   answers whole: section 3, item 8, sub-item 5), and on any other pull
+   caller's statement. A head that took `main` after the round at the cap merges green where the
+   cache answers it whole (section 3, item 8, sub-item 5), and over red with no question where the
+   second case of the over-red rule in `CLAUDE.md` holds, which is the owner's standing approval of
+   that head. A round at the cap that did not complete, any other red check or gate at the
+   cap, a head that took `main` after the round at the cap where neither holds, and on any other pull
    request a check that is red or missing for a cause outside the change: stop and ask the owner. Only
-   with the owner's approval for this pull request and this head:
+   with the owner's approval for this pull request and this head, or under that second case:
    `py -3 tools/merge_pr.py <N> <sha> --over-red <N>@<sha>=<check>[,<check>]`. The tool switches
    the ruleset off for the one merge, restores it and reads it back. While it is off nothing on
    the server holds any other pull request or a push to `main`. HAZARD (#3): the approval is the
