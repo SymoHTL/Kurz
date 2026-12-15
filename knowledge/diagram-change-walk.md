@@ -39,7 +39,7 @@ flowchart TD
     No run at all on a head: a merge conflict, a skip literal in the head commit,
     or a push the pull request did not take up (the-pull-request-shows-the-old-head-after-a-push),
     HAZARD issue 432"]
-    E --> F["mark Ready with the description final; after a review round node I marks it Ready again.
+    E --> F["mark Ready with the description final.
     The review is the default branch's workflow, reviewer and rules, with the diff as data.
     Whether the forge starts it is the event policy: HAZARD issue 10.
     An edit of the title or the description after the review is text the review never read:
@@ -55,9 +55,10 @@ flowchart TD
     G -- "error: did not complete" --> H["read the run's last line, REVIEW DID NOT COMPLETE (kind).
     Gate: the status stays error, so the ruleset holds the merge.
     usage-limit: wait for the reset. credential: the owner fixes the secret.
-    budget: re-run, what converged is replayed. A run that labelled the pull request is a round whatever its kind,
+    budget: re-run on the same head, what converged is replayed. A run that labelled the pull request is a round whatever its kind,
     so a re-run takes the one round, and when one is counted no re-run follows: node Q; but a run that usage-limit
-    ended before any paid pass took its label off again and is no round, so its run after the reset is the round.
+    ended before any paid pass, and a run that ended on budget, took its label off again and is no round, so the run
+    after it is the round, after the reset for the limit.
     head-moved: a push arrived, review the new head.
     oversized: split the change. base: target the default branch. cap: the one review round is spent, node Q.
     rules, empty, bad-diff: the line says what.
@@ -71,12 +72,10 @@ flowchart TD
     with --passes N a batch gets at most N passes and the note names the limit.
     The merge then needs the owner's approval for this head: judgment step, HAZARD issue 3"]
     O --> I
-    G -- "success" --> I["read every thread; fix each finding in its file; mark Draft; push once;
-    read the plan of pr_gates.py resolve --pr N --head SHA, then resolve with --go; mark Ready again.
-    On tool, workflow and hook code a finding that does not hold, or that a HAZARD issue records,
-    is answered by a reply that says so: judgment step. On every other file only the edit counts, and at the cap the move (node Q).
-    Low findings are collected on the issue labelled review-lows: they are fixed together,
-    or with a push that is needed anyway. After the round at the cap no push: node Q. Gate: pr-findings"]
+    G -- "success" --> I["read every thread with its first comment, and the round's lows on the issue labelled review-lows.
+    The round is the one round, the round at the cap: no edit and no push follow it, and what is open moves to the
+    collection ticket (node Q). Never push to cancel a running review: judgment step.
+    Low findings are fixed together on their issue, or with a push that is needed anyway. Gate: pr-findings"]
     I -- "the round at the cap is done" --> Q["the cap, one review round counted by the labels review-round-n:
     no fix push and no run started: judgment step. What is open goes on the collection ticket, the open issue labelled
     review-leftovers, as a comment, and every open thread gets a reply that links it and is resolved: write the reading
@@ -88,7 +87,7 @@ flowchart TD
     Q --> J
     I --> J{"gates green and review green on the head,
     zero unresolved threads, branch up to date?"}
-    J -- "no: the push made a new head" --> E
+    J -- "no: a new head, a merge of main at the cap or a fix push before the round" --> E
     J -- "yes" --> K["py -3 tools/merge_pr.py PR SHA: merges exactly that head, squash.
     Gate: the ruleset. The merge button skips what only the tool checks: HAZARD issue 14"]
     J -- "red for a cause outside the change" --> N["the owner approves this pull request and head:

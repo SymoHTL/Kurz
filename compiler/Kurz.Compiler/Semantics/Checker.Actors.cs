@@ -498,6 +498,7 @@ public sealed partial class Checker
         var (kind, why, limit, raw) = (ActorCrossing.Crosses, (string?)null, (string?)null, (string?)null);
         var classes = new HashSet<ClassSymbol>();
         var data = new HashSet<DataSymbol>();
+        var named = new HashSet<UnionSymbol>();
         void Meet(ActorCrossing k, string reason)
         {
             if (k > kind)
@@ -544,6 +545,8 @@ public sealed partial class Checker
                     Walk(m.Key);
                     Walk(m.Value);
                     break;
+                case UnionType { Named: { } n } when !named.Add(n):
+                    break; // D22: a named union entered already adds nothing, so one that holds itself through a list or a map ends here
                 case UnionType u:
                     foreach (var c in u.Cases)
                     {
@@ -637,6 +640,7 @@ public sealed partial class Checker
     {
         var classes = new HashSet<ClassSymbol>();
         var data = new HashSet<DataSymbol>();
+        var named = new HashSet<UnionSymbol>();
         string? First(IEnumerable<KurzType> types) => types.Select(Find).FirstOrDefault(s => s is not null);
         string? Find(KurzType t) => t switch
         {
@@ -644,6 +648,7 @@ public sealed partial class Checker
             WeakRefType w => Find(w.Target),
             ListType l => Find(l.Element),
             MapType m => First([m.Key, m.Value]),
+            UnionType { Named: { } n } when !named.Add(n) => null, // D22: a named union entered already adds nothing, so one that holds itself through a list or a map ends here
             UnionType u => First(u.Cases),
             DataType d when data.Add(d.Symbol) => First(d.Symbol.Fields.Select(f => SubstituteData(d, f.Type))),
             DataType d => First(HeldArguments(d)),

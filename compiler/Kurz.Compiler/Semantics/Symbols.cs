@@ -366,34 +366,61 @@ public sealed class ClassSymbol(string name, TypeDeclaration declaration)
     private const int MaxDepth = 24;
 
     /// <summary>How deep the forms of a type nest: 0 for a type with no type in it, one more for each list, map, data type, instance and function around one.</summary>
-    private static int Depth(KurzType type) => type switch
+    private static int Depth(KurzType type) => Depth(type, []);
+
+    /// <summary>The walk of <see cref="Depth(KurzType)"/>, with the named unions it stands in (<see cref="CasesDepth"/>).</summary>
+    private static int Depth(KurzType type, HashSet<UnionSymbol> entered) => type switch
     {
-        ListType l => 1 + Depth(l.Element),
-        MapType m => 1 + Math.Max(Depth(m.Key), Depth(m.Value)),
-        DataType d => 1 + d.TypeArguments.Select(Depth).DefaultIfEmpty(0).Max(),
-        ClassType c => 1 + c.Symbol.TypeArguments.Select(Depth).DefaultIfEmpty(0).Max(),
-        ActorType a => 1 + a.Symbol.TypeArguments.Select(Depth).DefaultIfEmpty(0).Max(),
-        WeakRefType w => Depth(w.Target),
-        UnionType u => u.Cases.Select(Depth).DefaultIfEmpty(0).Max(),
-        FunctionType f => 1 + f.Parameters.Append(f.Result).Select(Depth).Max(),
-        PointerType p => 1 + Depth(p.Pointee),
+        ListType l => 1 + Depth(l.Element, entered),
+        MapType m => 1 + Math.Max(Depth(m.Key, entered), Depth(m.Value, entered)),
+        DataType d => 1 + d.TypeArguments.Select(t => Depth(t, entered)).DefaultIfEmpty(0).Max(),
+        ClassType c => 1 + c.Symbol.TypeArguments.Select(t => Depth(t, entered)).DefaultIfEmpty(0).Max(),
+        ActorType a => 1 + a.Symbol.TypeArguments.Select(t => Depth(t, entered)).DefaultIfEmpty(0).Max(),
+        WeakRefType w => Depth(w.Target, entered),
+        UnionType u => CasesDepth(u, entered),
+        FunctionType f => 1 + f.Parameters.Append(f.Result).Select(t => Depth(t, entered)).Max(),
+        PointerType p => 1 + Depth(p.Pointee, entered),
         _ => 0,
     };
 
-    /// <summary>T19, T34: the generic class of an instance left empty that the type is or holds (<see cref="Runaway"/>); null for none.</summary>
-    public static ClassSymbol? RunawayIn(KurzType type) => type switch
+    /// <summary>
+    /// The deepest of a union's cases; a named union the walk stands in already adds none, so that one that holds itself through a list
+    /// or a map ends (D22), and one met again beside itself, as both sides of a <c>Map&lt;Pet, List&lt;Pet&gt;&gt;</c>, counts on each.
+    /// </summary>
+    private static int CasesDepth(UnionType u, HashSet<UnionSymbol> entered)
     {
-        ListType l => RunawayIn(l.Element),
-        MapType m => RunawayIn(m.Key) ?? RunawayIn(m.Value),
-        DataType d => d.TypeArguments.Select(RunawayIn).FirstOrDefault(c => c is not null),
+        if (u.Named is { } named && !entered.Add(named))
+        {
+            return 0;
+        }
+
+        var depth = u.Cases.Select(c => Depth(c, entered)).DefaultIfEmpty(0).Max();
+        if (u.Named is { } left)
+        {
+            entered.Remove(left);
+        }
+
+        return depth;
+    }
+
+    /// <summary>T19, T34: the generic class of an instance left empty that the type is or holds (<see cref="Runaway"/>); null for none.</summary>
+    public static ClassSymbol? RunawayIn(KurzType type) => RunawayIn(type, []);
+
+    /// <summary>The walk of <see cref="RunawayIn(KurzType)"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
+    private static ClassSymbol? RunawayIn(KurzType type, HashSet<UnionSymbol> entered) => type switch
+    {
+        ListType l => RunawayIn(l.Element, entered),
+        MapType m => RunawayIn(m.Key, entered) ?? RunawayIn(m.Value, entered),
+        DataType d => d.TypeArguments.Select(t => RunawayIn(t, entered)).FirstOrDefault(c => c is not null),
         ClassType { Symbol: { Runaway: true, Generic: { } g } } => g,
         ActorType { Symbol: { Runaway: true, Generic: { } g } } => g,
-        ClassType c => c.Symbol.TypeArguments.Select(RunawayIn).FirstOrDefault(s => s is not null),
-        ActorType a => a.Symbol.TypeArguments.Select(RunawayIn).FirstOrDefault(s => s is not null),
-        WeakRefType w => RunawayIn(w.Target),
-        UnionType u => u.Cases.Select(RunawayIn).FirstOrDefault(c => c is not null),
-        FunctionType f => f.Parameters.Append(f.Result).Select(RunawayIn).FirstOrDefault(c => c is not null),
-        PointerType p => RunawayIn(p.Pointee),
+        ClassType c => c.Symbol.TypeArguments.Select(t => RunawayIn(t, entered)).FirstOrDefault(s => s is not null),
+        ActorType a => a.Symbol.TypeArguments.Select(t => RunawayIn(t, entered)).FirstOrDefault(s => s is not null),
+        WeakRefType w => RunawayIn(w.Target, entered),
+        UnionType { Named: { } n } when !entered.Add(n) => null,
+        UnionType u => u.Cases.Select(c => RunawayIn(c, entered)).FirstOrDefault(c => c is not null),
+        FunctionType f => f.Parameters.Append(f.Result).Select(t => RunawayIn(t, entered)).FirstOrDefault(c => c is not null),
+        PointerType p => RunawayIn(p.Pointee, entered),
         _ => null,
     };
 

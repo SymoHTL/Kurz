@@ -469,7 +469,10 @@ public sealed partial class Checker
     /// type parameters standing for those arguments. The fields of a type are read on the way down and not again inside
     /// it, so that a type that holds itself ends, and each use of it is still judged on its own type arguments.
     /// </summary>
-    private static bool HasText(KurzType type, List<DataSymbol> seen) => type switch
+    private static bool HasText(KurzType type, List<DataSymbol> seen) => HasText(type, seen, []);
+
+    /// <summary>The walk of <see cref="HasText(KurzType, List{DataSymbol})"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
+    private static bool HasText(KurzType type, List<DataSymbol> seen, HashSet<UnionSymbol> entered) => type switch
     {
         PrimitiveType or EnumType or NullType => true, // A4: null shows `null`
         ActorType => true, // U2: its actor's name and number (Q10 of comment 6866132292)
@@ -477,14 +480,15 @@ public sealed partial class Checker
         HasherType => true, // H6: the name of its type
         TextBuilderType => true, // X15: the text it holds (the owner, 2026-12-13, issue 766, comment 7671177573, TB2, "The text it holds")
         ErrorType => true,
-        ListType l => HasText(l.Element, seen),
-        MapType m => HasText(m.Value, seen), // A6, M9: every type a map takes as its key has a text; a function value and a handle, which have none, are no key
-        UnionType u => u.Cases.All(c => HasText(c, seen)),
+        ListType l => HasText(l.Element, seen, entered),
+        MapType m => HasText(m.Value, seen, entered), // A6, M9: every type a map takes as its key has a text; a function value and a handle, which have none, are no key
+        UnionType { Named: { } n } when !entered.Add(n) => true,
+        UnionType u => u.Cases.All(c => HasText(c, seen, entered)),
         DataType { Symbol.TextMethod: not null } => true, // A5, D16: the text its body declares, and not its fields'
         DataType d => ArgumentsHaveText(d, seen) && (seen.Contains(d.Symbol) || Fields(d.Symbol, seen)),
         ClassType c => c.Symbol.TextMethod is not null, // A4, A5: an instance has the text its class declares, and none else
         InterfaceType face => face.Symbol.TextMethod is not null, // A10: a value of an interface that declares `string Text()`
-        WeakRefType w => HasText(w.Target, seen), // A4 with R3: the text of what its read gives
+        WeakRefType w => HasText(w.Target, seen, entered), // A4 with R3: the text of what its read gives
         PointerType or CFunctionType => true, // its text is not read (HoldsRaw), and decides nothing here
         TypeParameterType p => p.Symbol.LimitUnread || p.Symbol.Limits.Any(face => face.TextMethod is not null) // A10: a limit that declares `string Text()`
             || p.Symbol.ClassLimit?.TextMethod is not null // A9, A10: a class limit whose chain declares it
@@ -775,7 +779,9 @@ public sealed partial class Checker
             return Typed.Error; // R19
         }
 
-        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _))
+        // K7: a field of the class named alone in its method is the field before a name every file sees (issue 827, comment 7731847147)
+        if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _)
+            && ImplicitField(n.Name) is null)
         {
             if (KindOfCopy(n.Name, m.Member, m.Line) is { } kind)
             {
@@ -1808,7 +1814,8 @@ public sealed partial class Checker
                 || (left.Type is ListType && Types.Same(left.Type, right.Type))
                 || (left.Type is TextBuilderType && right.Type is TextBuilderType) // X15: two builders by their text (the owner, 2026-12-13, issue 766, comment 7671177573, TB3, "== by text, key refused")
                 || (left.Type is ClassType or InterfaceType && right.Type is ClassType or InterfaceType && (Types.Assignable(left.Type, right.Type) || Types.Assignable(right.Type, left.Type)))
-                || (left.Type is UnionType && right.Type is UnionType && (Types.Assignable(left.Type, right.Type) || Types.Assignable(right.Type, left.Type)));
+                || (left.Type is UnionType lu && right.Type is UnionType ru
+                    && (lu.Named is null && ru.Named is null ? Types.Assignable(left.Type, right.Type) || Types.Assignable(right.Type, left.Type) : Types.Same(left.Type, right.Type)));
             var refused = !ok ? null : left.Type switch
             {
                 // M9: two lists compare by their counts and their items (section 4, the owner, 2026-10-30, "By items, as Rust"); D3: a data
@@ -1877,6 +1884,7 @@ public sealed partial class Checker
                 || classDeclared.Where(x => ReferenceEquals(x.Base, c.Symbol)).Any(x => ComparesByClause(new ClassType(x), seen))),
         InterfaceType face => classDeclared.Where(x => x.Interfaces.Contains(face.Symbol)).Any(x => ComparesByClause(new ClassType(x), seen)),
         ListType l => ComparesByClause(l.Element, seen),
+        UnionType { Named: { } n } when !seen.Add(n) => false, // D22: one that holds itself through a list ends
         UnionType u => u.Cases.Any(x => ComparesByClause(x, seen)),
         DataType d when seen.Contains(d.Symbol) => HeldArguments(d).Any(a => ComparesByClause(a, seen)),
         DataType d => seen.Add(d.Symbol)

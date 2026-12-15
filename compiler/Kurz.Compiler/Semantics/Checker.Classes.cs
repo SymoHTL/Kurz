@@ -2868,10 +2868,12 @@ public sealed partial class Checker
     /// The classes a value of the type holds strongly: itself and every class derived from it, the items of a list, the keys and values
     /// of a map, the cases of a union and the fields of a data value, and where <paramref name="arguments"/> is given, what the types it
     /// gives a type parameter hold (R9); it gives a type parameter met before none; where <paramref name="faces"/> is given, the classes
-    /// it holds through an interface's type go there instead (R8).
+    /// it holds through an interface's type go there instead (R8); a named union in <paramref name="entered"/> adds nothing, so one that
+    /// holds itself through a list or a map ends (D22).
     /// </summary>
-    private void ClassesHeld(KurzType type, HashSet<ClassSymbol> reached, HashSet<DataSymbol> path, Func<TypeParameterSymbol, IEnumerable<KurzType>>? arguments = null, HashSet<ClassSymbol>? faces = null)
+    private void ClassesHeld(KurzType type, HashSet<ClassSymbol> reached, HashSet<DataSymbol> path, Func<TypeParameterSymbol, IEnumerable<KurzType>>? arguments = null, HashSet<ClassSymbol>? faces = null, HashSet<UnionSymbol>? entered = null)
     {
+        entered ??= [];
         switch (type)
         {
             case ClassType c:
@@ -2882,37 +2884,39 @@ public sealed partial class Checker
                 (faces ?? reached).UnionWith(classDeclared.Where(x => x.Implements(face.Symbol))); // R8: any class of the program that implements it
                 break;
             case ListType l:
-                ClassesHeld(l.Element, reached, path, arguments, faces);
+                ClassesHeld(l.Element, reached, path, arguments, faces, entered);
                 break;
             case MapType m:
-                ClassesHeld(m.Key, reached, path, arguments, faces);
-                ClassesHeld(m.Value, reached, path, arguments, faces);
+                ClassesHeld(m.Key, reached, path, arguments, faces, entered);
+                ClassesHeld(m.Value, reached, path, arguments, faces, entered);
+                break;
+            case UnionType { Named: { } n } when !entered.Add(n):
                 break;
             case UnionType u:
                 foreach (var c in u.Cases)
                 {
-                    ClassesHeld(c, reached, path, arguments, faces);
+                    ClassesHeld(c, reached, path, arguments, faces, entered);
                 }
 
                 break;
             case DataType d when path.Add(d.Symbol):
                 foreach (var f in d.Symbol.Fields)
                 {
-                    ClassesHeld(SubstituteData(d, f.Type), reached, path, arguments, faces);
+                    ClassesHeld(SubstituteData(d, f.Type), reached, path, arguments, faces, entered);
                 }
 
                 break;
             case DataType d:
                 foreach (var a in HeldArguments(d))
                 {
-                    ClassesHeld(a, reached, path, arguments, faces);
+                    ClassesHeld(a, reached, path, arguments, faces, entered);
                 }
 
                 break;
             case TypeParameterType p when arguments is not null:
                 foreach (var a in arguments(p.Symbol))
                 {
-                    ClassesHeld(a, reached, path, arguments, faces);
+                    ClassesHeld(a, reached, path, arguments, faces, entered);
                 }
 
                 break;
@@ -2931,7 +2935,10 @@ public sealed partial class Checker
         Dictionary<ClassSymbol, int> Calls);
 
     /// <summary>R9 (the owner, 2026-11-04, #110, comment 6643368937): the function types a value of the type can hold, at any depth, as <see cref="HoldsFunctionValue"/> finds them.</summary>
-    private static void FunctionTypesHeld(KurzType type, List<FunctionType> into, HashSet<DataSymbol> path)
+    private static void FunctionTypesHeld(KurzType type, List<FunctionType> into, HashSet<DataSymbol> path) => FunctionTypesHeld(type, into, path, []);
+
+    /// <summary>The walk of <see cref="FunctionTypesHeld(KurzType, List{FunctionType}, HashSet{DataSymbol})"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
+    private static void FunctionTypesHeld(KurzType type, List<FunctionType> into, HashSet<DataSymbol> path, HashSet<UnionSymbol> entered)
     {
         switch (type)
         {
@@ -2939,30 +2946,32 @@ public sealed partial class Checker
                 into.Add(f);
                 break;
             case ListType l:
-                FunctionTypesHeld(l.Element, into, path);
+                FunctionTypesHeld(l.Element, into, path, entered);
                 break;
             case MapType m:
-                FunctionTypesHeld(m.Key, into, path);
-                FunctionTypesHeld(m.Value, into, path);
+                FunctionTypesHeld(m.Key, into, path, entered);
+                FunctionTypesHeld(m.Value, into, path, entered);
+                break;
+            case UnionType { Named: { } n } when !entered.Add(n):
                 break;
             case UnionType u:
                 foreach (var c in u.Cases)
                 {
-                    FunctionTypesHeld(c, into, path);
+                    FunctionTypesHeld(c, into, path, entered);
                 }
 
                 break;
             case DataType d when path.Add(d.Symbol):
                 foreach (var f in d.Symbol.Fields)
                 {
-                    FunctionTypesHeld(SubstituteData(d, f.Type), into, path);
+                    FunctionTypesHeld(SubstituteData(d, f.Type), into, path, entered);
                 }
 
                 break;
             case DataType d:
                 foreach (var a in HeldArguments(d))
                 {
-                    FunctionTypesHeld(a, into, path);
+                    FunctionTypesHeld(a, into, path, entered);
                 }
 
                 break;
@@ -2977,34 +2986,43 @@ public sealed partial class Checker
         ListType l => NamesTypeParameter(l.Element),
         MapType m => NamesTypeParameter(m.Key) || NamesTypeParameter(m.Value),
         DataType d => d.TypeArguments.Any(NamesTypeParameter),
+        UnionType { Named: not null } => false, // D22: one the build reads holds no type parameter (Types.Substitute), and one that holds itself through a list ends here
         UnionType u => u.Cases.Any(NamesTypeParameter),
         FunctionType f => f.Parameters.Any(NamesTypeParameter) || NamesTypeParameter(f.Result),
         _ => false,
     };
 
     /// <summary>Whether a value of the type holds a function value, outside the instances of classes, whose own fields are judged as theirs.</summary>
-    private static bool HoldsFunctionValue(KurzType type, HashSet<DataSymbol> path) => type switch
+    private static bool HoldsFunctionValue(KurzType type, HashSet<DataSymbol> path) => HoldsFunctionValue(type, path, []);
+
+    /// <summary>The walk of <see cref="HoldsFunctionValue(KurzType, HashSet{DataSymbol})"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
+    private static bool HoldsFunctionValue(KurzType type, HashSet<DataSymbol> path, HashSet<UnionSymbol> entered) => type switch
     {
         FunctionType => true,
-        ListType l => HoldsFunctionValue(l.Element, path),
-        MapType m => HoldsFunctionValue(m.Key, path) || HoldsFunctionValue(m.Value, path),
-        UnionType u => u.Cases.Any(c => HoldsFunctionValue(c, path)),
-        DataType d when path.Add(d.Symbol) => d.Symbol.Fields.Any(f => HoldsFunctionValue(SubstituteData(d, f.Type), path)),
-        DataType d => HeldArguments(d).Any(a => HoldsFunctionValue(a, path)),
+        ListType l => HoldsFunctionValue(l.Element, path, entered),
+        MapType m => HoldsFunctionValue(m.Key, path, entered) || HoldsFunctionValue(m.Value, path, entered),
+        UnionType { Named: { } n } when !entered.Add(n) => false,
+        UnionType u => u.Cases.Any(c => HoldsFunctionValue(c, path, entered)),
+        DataType d when path.Add(d.Symbol) => d.Symbol.Fields.Any(f => HoldsFunctionValue(SubstituteData(d, f.Type), path, entered)),
+        DataType d => HeldArguments(d).Any(a => HoldsFunctionValue(a, path, entered)),
         _ => false,
     };
 
     // ---- what the checker does not read of instances ------------------------------------------------
 
     /// <summary>Whether a value of the type holds an instance of a class at any depth, outside the instances themselves.</summary>
-    private static bool HoldsInstance(KurzType type, HashSet<DataSymbol> path) => type switch
+    private static bool HoldsInstance(KurzType type, HashSet<DataSymbol> path) => HoldsInstance(type, path, []);
+
+    /// <summary>The walk of <see cref="HoldsInstance(KurzType, HashSet{DataSymbol})"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
+    private static bool HoldsInstance(KurzType type, HashSet<DataSymbol> path, HashSet<UnionSymbol> entered) => type switch
     {
         ClassType or InterfaceType or WeakRefType => true,
-        ListType l => HoldsInstance(l.Element, path),
-        MapType m => HoldsInstance(m.Key, path) || HoldsInstance(m.Value, path),
-        UnionType u => u.Cases.Any(c => HoldsInstance(c, path)),
-        DataType d when path.Add(d.Symbol) => d.Symbol.Fields.Any(f => HoldsInstance(SubstituteData(d, f.Type), path)),
-        DataType d => HeldArguments(d).Any(a => HoldsInstance(a, path)),
+        ListType l => HoldsInstance(l.Element, path, entered),
+        MapType m => HoldsInstance(m.Key, path, entered) || HoldsInstance(m.Value, path, entered),
+        UnionType { Named: { } n } when !entered.Add(n) => false,
+        UnionType u => u.Cases.Any(c => HoldsInstance(c, path, entered)),
+        DataType d when path.Add(d.Symbol) => d.Symbol.Fields.Any(f => HoldsInstance(SubstituteData(d, f.Type), path, entered)),
+        DataType d => HeldArguments(d).Any(a => HoldsInstance(a, path, entered)),
         _ => false,
     };
 
@@ -3026,17 +3044,21 @@ public sealed partial class Checker
         return true;
     }
 
-    private static string? PrivateTextClass(KurzType type, HashSet<DataSymbol> path) => type switch
+    private static string? PrivateTextClass(KurzType type, HashSet<DataSymbol> path) => PrivateTextClass(type, path, []);
+
+    /// <summary>The walk of <see cref="PrivateTextClass(KurzType, HashSet{DataSymbol})"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
+    private static string? PrivateTextClass(KurzType type, HashSet<DataSymbol> path, HashSet<UnionSymbol> entered) => type switch
     {
         ClassType c when c.Symbol.TextMethod is { } text && (text.Declaration!.Modifiers & Modifiers.Pub) == 0 => c.Symbol.Name,
         DataType { Symbol.TextMethod: { } text } d => (text.Declaration!.Modifiers & Modifiers.Pub) == 0 ? d.Symbol.Name : null, // A5, D16: its own text, and not its fields'
 
-        WeakRefType w => PrivateTextClass(w.Target, path), // A4 with R3: the text of what its read gives
-        ListType l => PrivateTextClass(l.Element, path),
-        MapType m => PrivateTextClass(m.Key, path) ?? PrivateTextClass(m.Value, path),
-        UnionType u => u.Cases.Select(c => PrivateTextClass(c, path)).FirstOrDefault(c => c is not null),
-        DataType d when path.Add(d.Symbol) => d.Symbol.Fields.Select(f => PrivateTextClass(SubstituteData(d, f.Type), path)).FirstOrDefault(c => c is not null),
-        DataType d => HeldArguments(d).Select(a => PrivateTextClass(a, path)).FirstOrDefault(c => c is not null),
+        WeakRefType w => PrivateTextClass(w.Target, path, entered), // A4 with R3: the text of what its read gives
+        ListType l => PrivateTextClass(l.Element, path, entered),
+        MapType m => PrivateTextClass(m.Key, path, entered) ?? PrivateTextClass(m.Value, path, entered),
+        UnionType { Named: { } n } when !entered.Add(n) => null,
+        UnionType u => u.Cases.Select(c => PrivateTextClass(c, path, entered)).FirstOrDefault(c => c is not null),
+        DataType d when path.Add(d.Symbol) => d.Symbol.Fields.Select(f => PrivateTextClass(SubstituteData(d, f.Type), path, entered)).FirstOrDefault(c => c is not null),
+        DataType d => HeldArguments(d).Select(a => PrivateTextClass(a, path, entered)).FirstOrDefault(c => c is not null),
         _ => null,
     };
 }
