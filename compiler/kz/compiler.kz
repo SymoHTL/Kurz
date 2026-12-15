@@ -5782,7 +5782,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
     if at < 0 && e.Class != "" && FieldIndex(TheRecord(e, e.Class), a.Id) >= 0 {
         // K7: a field of the instance assigned by its name alone
         if e.Sees.ContainsKey(a.Id) {
-            // W1: the C# checker reads such a name as what every file sees, not as the field
+            // W1: such a name is the field, as the C# checker reads it since issue 827, a reading stage 1 does not make
             return Unsupported(a.Line, "a field named alone as a name every file sees")
         }
 
@@ -6504,7 +6504,7 @@ Value | Fail Load(Emit e, Name n) {
     if at < 0 && e.Class != "" && FieldIndex(TheRecord(e, e.Class), n.Id) >= 0 {
         // K7: a field of the instance by its name alone (`knowledge/a-name-without-a-variable-may-be-a-field.md`)
         if e.Sees.ContainsKey(n.Id) {
-            // W1: the C# checker reads such a name as what every file sees, not as the field
+            // W1: such a name is the field, as the C# checker reads it since issue 827, a reading stage 1 does not make
             return Unsupported(n.Line, "a field named alone as a name every file sees")
         }
 
@@ -8553,7 +8553,7 @@ string | Fail FieldListPlace(Emit e, string owner, Expr target, int line) {
     r = TheRecord(e, owner)
     at = FieldIndex(r, ListField(target))
     if Root(target) != "" && e.Sees.ContainsKey(Root(target)) {
-        // W1: a field named alone, which the C# checker reads as what every file sees, not as the field
+        // W1: a field named alone, which the C# checker reads as the field since issue 827, a reading stage 1 does not make
         return Unsupported(line, "a field named alone as a name every file sees")
     }
 

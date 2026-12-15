@@ -598,7 +598,7 @@ beside a `byte` that does not fit one;
 of its variable, as the C# checker reads them; and `redeclared` for a function or a type named as a name every file sees, which the
 `; names:` line of the runtime's IR lists (V9, W1). To every other construct and every other error, a base, `with`, a body, generic parameters and a default among them, a class
 without parentheses or with empty ones, a member of a class's body that is no method, `this`, a method as a value, a field of a
-class named as a name every file sees and named alone in a method, whose code reads it as that name, and a method so named
+class named as a name every file sees and named alone in a method, which the C# compiler reads as the field since issue 827, and a method so named
 (W1), an assignment through a field that holds an instance or into a member of a field of an instance, the text of a value
 that holds an instance and `check` outside a test among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member, a
