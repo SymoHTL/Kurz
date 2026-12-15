@@ -2014,7 +2014,11 @@ Move() else {
 missing, with the permissions 0777 less the `umask`, on Windows the security the directory above gives
 it *(assumed, §12: the security of a directory on Windows, as Rust 1.82's `DirBuilder::mkdir` gives
 it)*, `void | IoError`, and succeeds where the
-directory exists; `Directory.List(path)` is the names of the directory's entries, without `.` and
+directory exists, creating none past the root of the path, its prefix (a drive's, a share's
+`\\server\share`, a verbatim `\\?\` or a device's `\\.\`) and the separator after it, or either alone,
+which Rust 1.82's `Path::parent` gives no parent, `Other` with the number 0 where that root is not
+there *(assumed, §12, issue 825: as Rust's `create_dir_all` gives `Uncategorized`)*;
+`Directory.List(path)` is the names of the directory's entries, without `.` and
 `..`, in the order the system gives them, or an `IoError`: each name that is UTF-8 as a string, and
 each that is not as a case that carries its bytes, so that one such name hides no other entry (§12,
 the owner, 2026-10-30), the name and the form of that case standing open (§14), and a path, a `string`, naming no such entry to

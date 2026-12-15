@@ -3076,16 +3076,21 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         """;
 
     [Fact]
-    public void A_build_for_windows_ends_the_creation_of_a_directory_at_the_root_of_a_drive_with_other_as_rust_ends_it()
+    public void A_build_for_windows_ends_the_creation_of_a_directory_at_the_root_of_a_prefix_with_other_as_rust_ends_it()
     {
-        // S6 with section 12 (`Directory.Create` "as Rust's `fs::create_dir_all`"): in a build for Windows the parent of a directory in
-        // the root of a drive is that root, its ASCII letter, its colon and its separator, as Rust 1.82's `Path::parent` gives it, and
-        // the root has none, so that a `NotFound` of the root's creation, on a drive that is not there, ends the walk with -4099, `Other`
-        // with the number 0, where Rust's `create_dir_all` gives `Uncategorized`; nothing here runs on Windows
+        // S8 with section 12 (`Directory.Create` "as Rust's `fs::create_dir_all`"; issue 825): in a build for Windows the walk of the
+        // creation of a directory ends at the root of the path, a prefix `Prefix` reads, a drive's, a share's, a verbatim one or a
+        // device's, and the separator after it, which Rust 1.82's `Path::parent` gives no parent, read once for a call (`RootBytes`),
+        // so that a `NotFound` of the root's creation, on a drive or a share that is not there, ends the walk with -4099, `Other` with
+        // the number 0, where Rust's `create_dir_all` gives `Uncategorized`; nothing here runs on Windows, and
+        // `ChildTests.On_windows_the_creation_of_a_directory_ends_its_walk_at_the_root_of_a_prefix_as_rust_s_path_parent_ends_it` runs
+        // the walk on this machine
         var windows = Compile(EveryFileCall, Builder.CheckRuntime(Target.Windows));
         Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
-        var made = SysBody(windows.Program.Ir.ReplaceLineEndings("\n"), "CreateDirectories");
-        Assert.Matches(@"\bi8 58\b", made);
+        var ir = windows.Program.Ir.ReplaceLineEndings("\n");
+        Assert.Matches(@"call i64 @""?rt\.sys\.Created\b", SysBody(ir, "CreateDirectories"));
+        var made = SysBody(ir, "Created");
+        Assert.Matches(@"call i64 @""?rt\.sys\.RootBytes\b", made);
         Assert.Contains("i64 -4099", made, StringComparison.Ordinal);
     }
 

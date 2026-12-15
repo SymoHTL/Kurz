@@ -2782,12 +2782,21 @@ long MakeDirectory(byte* path) {
 // The directory at the first `count` bytes of `path` created, with every directory above it that is missing, as Rust's
 // `fs::create_dir_all` creates them, as on Linux, `\` and `/` each a separator: where `CreateDirectoryW` finds no directory above, the
 // one above is created first and the directory made again. An empty path is created already. The byte after the `count` is written
-// NUL while the call runs and given back after it, so that a path ends where the directory above ends: at its last separator with
-// bytes in front of it, without the separators at its end. `modeAt` is Linux's (`StatModeAt`), which this call does not read. The
-// parent of a directory in the root of a drive is that root, its ASCII letter, its colon and its separator, as Rust 1.82's
-// `Path::parent` gives it, and the root has none: a `NotFound` of the root's creation, on a drive that is not there, ends the walk with
-// -4099, `Other` with the number 0, where Rust's `create_dir_all` gives `Uncategorized`, "failed to create whole tree".
+// NUL while the call runs and given back after it, so that a path ends where the directory above ends: at its last separator after
+// its root, without the separators at its end. `modeAt` is Linux's (`StatModeAt`), which this call does not read. The walk ends at
+// the root of the path (`RootBytes`), which Rust 1.82's `Path::parent` gives no parent (issue 825): a drive's letter and colon, a
+// share's `\\server\share`, a verbatim prefix such as `\\?\C:`, `\\?\UNC\server\share` or `\\?\name`, or a device's `\\.\name`, each
+// with the separator after it or without one, or a separator alone, so that a directory under a share is walked up to the share's
+// root and no further, never to `\\server` or `\`; a `NotFound` of the root's creation, on a drive or a share that is not there, ends
+// the walk with -4099, `Other` with the number 0, where Rust's `create_dir_all` gives `Uncategorized`, "failed to create whole tree".
 pub long CreateDirectories(byte* path, long count, long modeAt) {
+    return Created(path, count, -1)
+}
+
+// The walk of `CreateDirectories` over the first `count` bytes of `path`, whose root takes `root` bytes (`RootBytes`), -1 where it
+// is not read: it is read at the first `NotFound`, once for a call, since every directory the walk reaches has the same root, and
+// a failure to read it ends the walk.
+long Created(byte* path, long count, long root) {
     if count == 0 {
         return 0
     }
@@ -2797,30 +2806,32 @@ pub long CreateDirectories(byte* path, long count, long modeAt) {
         byte kept = path[count]
         path[count] = 0
         result = MakeDirectory(path)
+        mut long floor = root
+        if NotFound(result) && floor < 0 {
+            floor = RootBytes(path, count)
+            if floor < 0 {
+                result = floor
+            }
+        }
+
         if NotFound(result) {
-            int letter = int(path[0]) | 32
-            bool drive = count >= 3 && path[1] == 58 && letter >= 97 && letter <= 122 && Separator(int(path[2]))
             mut long end = count
-            while end > 1 && (path[end - 1] == 47 || path[end - 1] == 92) {
+            while end > floor && (path[end - 1] == 47 || path[end - 1] == 92) {
                 end = end - 1
             }
 
-            if drive && end == 2 {
+            if end <= floor {
                 result = -4099
             } else {
-                while end > 0 && path[end - 1] != 47 && path[end - 1] != 92 {
+                while end > floor && path[end - 1] != 47 && path[end - 1] != 92 {
                     end = end - 1
                 }
 
-                while end > 1 && (path[end - 1] == 47 || path[end - 1] == 92) {
+                while end > floor && (path[end - 1] == 47 || path[end - 1] == 92) {
                     end = end - 1
                 }
 
-                if drive && end == 2 {
-                    end = 3
-                }
-
-                result = CreateDirectories(path, end, modeAt)
+                result = Created(path, end, floor)
                 if result == 0 {
                     result = MakeDirectory(path)
                 }
@@ -2831,6 +2842,37 @@ pub long CreateDirectories(byte* path, long count, long modeAt) {
     }
 
     return result
+}
+
+// The count of the bytes of the root of the path of `count` bytes of UTF-8 at `path`, which Rust 1.82's `Path::parent` gives no
+// parent (issue 825): the prefix `Prefix` reads, a drive's letter and colon, a share's `\\server\share`, a verbatim one such as
+// `\\?\C:`, `\\?\UNC\server\share` or `\\?\name`, or a device's `\\.\name`, then a `\` or a `/` after it, as Rust's
+// `has_physical_root` reads one after a prefix and at the start of a path that has none, as in `\x`; 0 where the path has neither,
+// as in `x\y`, or -8 (`ERROR_NOT_ENOUGH_MEMORY`) where the system refuses the memory. The path is widened into memory of its own
+// (`Memory`) for `Prefix`, the one reader of a prefix (issue 820), and the units of the prefix are counted back in the bytes of
+// their UTF-8 (`WideCharToMultiByte`), so that a server's or a share's name that is no ASCII ends where its bytes end.
+long RootBytes(byte* path, long count) {
+    long size = count * 2
+    byte* wide = Memory(size)
+    if wide == null {
+        return -8
+    }
+
+    long units = WideAt(path, count, wide)
+    long prefix = Prefix(wide, units)
+    mut long bytes = 0
+    raw {
+        if prefix > 0 {
+            bytes = long(WideCharToMultiByte(65001, 0, wide, int(prefix), null, 0, null, null))
+        }
+
+        if bytes < count && (path[bytes] == 47 || path[bytes] == 92) {
+            bytes = bytes + 1
+        }
+    }
+
+    Release(wide, size)
+    return bytes
 }
 
 // The names of the entries of the directory at `path` added to `names` in the order `FindFirstFileW` and `FindNextFileW` give them,

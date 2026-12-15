@@ -2322,6 +2322,152 @@ public sealed class ChildTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void On_windows_the_creation_of_a_directory_ends_its_walk_at_the_root_of_a_prefix_as_rust_s_path_parent_ends_it()
+    {
+        // S8 with section 12 (`Directory.Create` "as Rust's `fs::create_dir_all`"; issue 825): the runtime of Windows's own walk of the
+        // creation, run on this machine over a `MakeDirectory` laid out here that prints each path it is given, fails with
+        // `ERROR_PATH_NOT_FOUND` (3), a `NotFound`, for as many creations as a row names and makes each one after them, ends at the root
+        // of the path, which Rust 1.82's `Path::parent` gives no parent: the prefix `Prefix` reads (issue 820), a share's, a verbatim
+        // one, a device's or a drive's, with the separator after it or without one, or a separator alone; a `NotFound` of the root's
+        // creation is -4099, `Other` with the number 0, a root that is there ends the walk up, and a name under a share never reaches
+        // `\\server` or `\`. The root is read once for a call, on the path widened into the memory `Memory` gives, and its units counted
+        // back in bytes, so that a share's name that is no ASCII ends where its bytes end. The controls, walked as before issue 825: a
+        // drive's paths under its root and a relative path; a path of a drive's letter and colon with no separator, which the walk before
+        // issue 825 took to the empty path, ends at them, as Rust's `parent` gives `C:` for `C:a` and none for `C:`
+        var text = ProcessTests.WindowsFunctions("pub long CreateDirectories(", "long Created(", "long RootBytes(", "long Prefix(", "long WideAt(",
+            "long LowerUnit(", "long VerbatimPrefix(", "long BackslashFrom(", "bool Verbatim(", "long SeparatorFrom(", "long UnitsOf(", "bool Utf8(") + WindowsCalls + $$"""
+            static mut long fails = 0
+            static mut long widened = 0
+            static mut byte* room = null
+
+            bool NotFound(long failure) => failure == -3
+
+            byte* Memory(long bytes) {
+                raw {
+                    widened = widened + 1
+                    return room
+                }
+            }
+
+            void Release(byte* p, long bytes) {
+            }
+
+            int WideCharToMultiByte(uint page, uint options, byte* wide, int units, byte* text, int count, void* fallback, void* used) {
+                mut long made = 0
+                mut long i = 0
+                while i < long(units) {
+                    mut long unit = 0
+                    raw {
+                        unit = long(*Ptr<ushort>(wide + i * 2))
+                    }
+
+                    if unit < 128 {
+                        made = made + 1
+                    } else if unit < 2048 {
+                        made = made + 2
+                    } else {
+                        made = made + 3
+                    }
+
+                    i = i + 1
+                }
+
+                return int(made)
+            }
+
+            long MakeDirectory(byte* path) {
+                mut long length = 0
+                raw {
+                    while path[length] != 0 {
+                        length = length + 1
+                    }
+                }
+
+                shown = Filled(length + 1, 0)
+                mut string made = ""
+                mut long failure = 0
+                raw {
+                    WideAt(path, length, Ptr<byte>(shown.Pointer))
+                    made = Wide(Ptr<byte>(shown.Pointer))
+                    if fails > 0 {
+                        fails = fails - 1
+                        failure = -3
+                    }
+                }
+
+                print("make {made}")
+                return failure
+            }
+
+            void Create(string path, long failing) {
+                mut held = List<byte>()
+                for b in path.Bytes {
+                    held.Add(b)
+                }
+
+                held.Add(byte(0))
+                wide = Filled(long(path.Bytes.Count) + 1, 0)
+                mut long result = 0
+                mut long times = 0
+                raw {
+                    fails = failing
+                    widened = 0
+                    room = Ptr<byte>(wide.Pointer)
+                    result = CreateDirectories(Ptr<byte>(held.Pointer), long(path.Bytes.Count), 0)
+                    times = widened
+                }
+
+                print("{path}: {result}, widened {times}")
+            }
+
+            Create("\\\\server\\share\\a\\b", 9)
+            Create("\\\\server\\share\\a\\b", 2)
+            Create("\\\\server\\share", 9)
+            Create("\\\\server\\share\\", 0)
+            Create("\\\\?\\{{Drive}}\\a", 9)
+            Create("\\\\?\\{{Drive}}", 9)
+            Create("\\\\?\\UNC\\server\\share\\a", 9)
+            Create("\\\\?\\name\\a", 9)
+            Create("\\\\.\\name\\a", 9)
+            Create("\\\\sérveur\\pârt\\a", 9)
+            Create("\\a\\b", 9)
+            Create("{{Drive}}\\a\\b", 9)
+            Create("{{Drive}}\\a\\b", 2)
+            Create("{{Drive}}\\\\a", 9)
+            Create("{{Drive}}/a/", 9)
+            Create("a\\b", 1)
+            Create("{{Drive}}", 9)
+            Create("{{Drive}}a", 9)
+
+            """;
+        var (code, output, error) = RanRaw(text, "windows-create-directories");
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal(
+            [
+                @"make \\server\share\a\b", @"make \\server\share\a", @"make \\server\share\", @"\\server\share\a\b: -4099, widened 1",
+                @"make \\server\share\a\b", @"make \\server\share\a", @"make \\server\share\", @"make \\server\share\a", @"make \\server\share\a\b",
+                @"\\server\share\a\b: 0, widened 1",
+                @"make \\server\share", @"\\server\share: -4099, widened 1",
+                @"make \\server\share\", @"\\server\share\: 0, widened 0",
+                $@"make \\?\{Drive}\a", $@"make \\?\{Drive}\", $@"\\?\{Drive}\a: -4099, widened 1",
+                $@"make \\?\{Drive}", $@"\\?\{Drive}: -4099, widened 1",
+                @"make \\?\UNC\server\share\a", @"make \\?\UNC\server\share\", @"\\?\UNC\server\share\a: -4099, widened 1",
+                @"make \\?\name\a", @"make \\?\name\", @"\\?\name\a: -4099, widened 1",
+                @"make \\.\name\a", @"make \\.\name\", @"\\.\name\a: -4099, widened 1",
+                @"make \\sérveur\pârt\a", @"make \\sérveur\pârt\", @"\\sérveur\pârt\a: -4099, widened 1",
+                @"make \a\b", @"make \a", @"make \", @"\a\b: -4099, widened 1",
+                $@"make {Drive}\a\b", $@"make {Drive}\a", $@"make {Drive}\", $@"{Drive}\a\b: -4099, widened 1",
+                $@"make {Drive}\a\b", $@"make {Drive}\a", $@"make {Drive}\", $@"make {Drive}\a", $@"make {Drive}\a\b", $@"{Drive}\a\b: 0, widened 1",
+                $@"make {Drive}\\a", $@"make {Drive}\", $@"{Drive}\\a: -4099, widened 1",
+                $"make {Drive}/a/", $"make {Drive}/", $"{Drive}/a/: -4099, widened 1",
+                @"make a\b", @"make a", @"make a\b", @"a\b: 0, widened 1",
+                $"make {Drive}", $"{Drive}: -4099, widened 1",
+                $"make {Drive}a", $"make {Drive}", $"{Drive}a: -4099, widened 1",
+            ],
+            output);
+    }
+
+    [Fact]
     public void On_windows_a_script_of_cmd_ends_in_bat_or_cmd_in_any_case_and_an_exit_code_is_its_32_bits_as_an_int_with_no_signal()
     {
         // S21 with Q4 of comment 7649853468: a path is a script of `cmd` where it ends in `.bat` or `.cmd` in any case, as Rust 1.82's
