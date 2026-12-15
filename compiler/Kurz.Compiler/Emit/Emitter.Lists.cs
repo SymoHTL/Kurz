@@ -50,7 +50,8 @@ public sealed partial class Emitter
 
     /// <summary>
     /// Whether letting go of a value of the type may put a value on a work list (<see cref="Enlist"/>): an instance, a block, a function
-    /// value, whose environment may hold either, and a list, a map, a plain data value or a union that holds one of them.
+    /// value, whose environment may hold either, a list or a map of a chain (<see cref="Chained"/>), which goes on a work list itself, and
+    /// a list, a map, a plain data value or a union that holds one of them.
     /// </summary>
     private bool Listed(KurzType type) => Listed(type, []);
 
@@ -58,22 +59,49 @@ public sealed partial class Emitter
     {
         ClassType or FunctionType => true,
         DataType d when layout.IsBlock(d) => true,
-        ListType l => Listed(l.Element, seen),
-        MapType m => Listed(m.Key, seen) || Listed(m.Value, seen),
+        ListType l => Chained(l) || Listed(l.Element, seen),
+        MapType m => Chained(m) || Listed(m.Key, seen) || Listed(m.Value, seen),
         DataType d => seen.Add(Lower.Mangle(d)) && Layout.Fields(d).Any(f => Listed(f, seen)),
         UnionType u => u.Cases.Any(c => Listed(c, seen)),
         _ => false,
     };
 
     /// <summary>
+    /// Whether the list or the map type is one of a chain: its items, or its entries' keys or values, hold a list or a map of its own type
+    /// through plain data values, unions, lists and maps, as <c>data L(int V, List&lt;L&gt; Rest)</c> holds <c>List&lt;L&gt;</c> in its items,
+    /// so that the release of one block of the type can reach the release of another, one call deeper for each link. Its last count puts
+    /// its block on a work list, as a block's does (<see cref="ReleaseChained"/>), so that a chain of any length is freed with no stack
+    /// deeper than the nesting of the types in it (section 3, "A long chain": the owner, 2026-11-01, "Iterative, never crashes"; issue
+    /// 824). A block, an instance and a function value end the walk: each is let go of by its own release.
+    /// </summary>
+    private bool Chained(KurzType type) => type switch
+    {
+        ListType l => Reaches(l.Element, Lower.Mangle(type), []),
+        MapType m => Reaches(m.Key, Lower.Mangle(type), []) || Reaches(m.Value, Lower.Mangle(type), []),
+        _ => false,
+    };
+
+    /// <summary>Whether a value of the type holds the list or the map type named <paramref name="target"/> through plain data values, unions, lists and maps (<see cref="Chained"/>).</summary>
+    private bool Reaches(KurzType type, string target, HashSet<string> seen) => type switch
+    {
+        ListType or MapType when Lower.Mangle(type) == target => true,
+        ListType l => seen.Add(Lower.Mangle(l)) && Reaches(l.Element, target, seen),
+        MapType m => seen.Add(Lower.Mangle(m)) && (Reaches(m.Key, target, seen) || Reaches(m.Value, target, seen)),
+        DataType d when !layout.IsBlock(d) => seen.Add(Lower.Mangle(d)) && Layout.Fields(d).Any(f => Reaches(f, target, seen)),
+        UnionType u => u.Cases.Any(c => Reaches(c, target, seen)),
+        _ => false,
+    };
+
+    /// <summary>
     /// Whether letting go of a value of the type may close a handle at once, not from a work list: a handle, a function value, whose
-    /// environment may hold one, and a list, a map, a plain data value or a union that holds one of them.
+    /// environment may hold one, and a list, a map, a plain data value or a union that holds one of them; a list or a map of a chain
+    /// (<see cref="Chained"/>) closes what its items hold from its work list, as a block does.
     /// </summary>
     private bool Closes(KurzType type, HashSet<string> seen) => type switch
     {
         HandleType or FunctionType => true,
-        ListType l => Closes(l.Element, seen),
-        MapType m => Closes(m.Key, seen) || Closes(m.Value, seen),
+        ListType l => !Chained(l) && Closes(l.Element, seen),
+        MapType m => !Chained(m) && (Closes(m.Key, seen) || Closes(m.Value, seen)),
         DataType d when !layout.IsBlock(d) => seen.Add(Lower.Mangle(d)) && Layout.Fields(d).Any(f => Closes(f, seen)),
         UnionType u => u.Cases.Any(c => Closes(c, seen)),
         _ => false,
@@ -593,6 +621,12 @@ public sealed partial class Emitter
 
         var name = Helper($"release.{Lower.Mangle(type)}", "void", [Ir(type)], () =>
         {
+            if (Chained(type))
+            {
+                ReleaseChained(type);
+                return;
+            }
+
             if (type is MapType map)
             {
                 MapReleaseBody(map);
@@ -608,37 +642,7 @@ public sealed partial class Emitter
                 fn.Block(free);
                 if (Holds(list.Element, Walk.Listed))
                 {
-                    // R1: the items' parts that end at once in their order, then, back to front, the parts that put a value on a work
-                    // list, then the split containers, freed; U12: a loop that takes such a list empties the place of each item it
-                    // moved, which each walk passes by: it tests the item for `null`, which the loop leaves in the place of each item
-                    // it moved, before it releases the item's part. Without the test the case `actors/move-loop-takes-list.kz` and
-                    // the programs of `ActorTests.Every_block_a_move_hands_on_is_let_go_of_once`,
-                    // `ActorTests.A_function_value_whose_type_writes_move_takes_the_argument_there_and_every_block_is_let_go_of_once`
-                    // and `KeywordTests.A_loop_that_takes_a_list_keywords_fill_empties_a_copy_of_it` end with exit code 139, and the
-                    // fenced program of `ListTests.No_block_is_read_or_written_after_it_is_freed` prints none of its lines
-                    var taken = TakenItems(list.Element) && Ir(list.Element) == "ptr";
-                    Hold(() =>
-                    {
-                        foreach (var walk in Walks.Where(w => Holds(list.Element, w)))
-                        {
-                            EachItem("%a0", list.Element, item =>
-                            {
-                                if (!taken)
-                                {
-                                    ReleasePart(item, list.Element, walk);
-                                    return;
-                                }
-
-                                var here = fn.Label("here");
-                                var gone = fn.Label("moved");
-                                fn.CondBranch(fn.Value($"icmp eq ptr {item}, null"), gone, here);
-                                fn.Block(here);
-                                ReleasePart(item, list.Element, walk);
-                                fn.Branch(gone);
-                                fn.Block(gone);
-                            }, backward: walk == Walk.Listed);
-                        }
-                    });
+                    Hold(() => ItemWalks(list));
                 }
                 else if (Counted(list.Element))
                 {
@@ -682,6 +686,83 @@ public sealed partial class Emitter
         });
         fn.Emit($"call void {name}({Ir(type)} {value})");
     }
+
+    /// <summary>
+    /// In a helper over a list's block <c>%a0</c> whose items hold a part that puts a value on a work list: R1: the items' parts that end at
+    /// once in their order, then, back to front, the parts that put a value on a work list, then the split containers, freed; U12: a loop
+    /// that takes such a list empties the place of each item it moved, which each walk passes by: it tests the item for `null`, which the
+    /// loop leaves in the place of each item it moved, before it releases the item's part. Without the test the case
+    /// `actors/move-loop-takes-list.kz` and the programs of `ActorTests.Every_block_a_move_hands_on_is_let_go_of_once`,
+    /// `ActorTests.A_function_value_whose_type_writes_move_takes_the_argument_there_and_every_block_is_let_go_of_once` and
+    /// `KeywordTests.A_loop_that_takes_a_list_keywords_fill_empties_a_copy_of_it` end with exit code 139, and the fenced program of
+    /// `ListTests.No_block_is_read_or_written_after_it_is_freed` prints none of its lines.
+    /// </summary>
+    private void ItemWalks(ListType list)
+    {
+        var taken = TakenItems(list.Element) && Ir(list.Element) == "ptr";
+        foreach (var walk in Walks.Where(w => Holds(list.Element, w)))
+        {
+            EachItem("%a0", list.Element, item =>
+            {
+                if (!taken)
+                {
+                    ReleasePart(item, list.Element, walk);
+                    return;
+                }
+
+                var here = fn.Label("here");
+                var gone = fn.Label("moved");
+                fn.CondBranch(fn.Value($"icmp eq ptr {item}, null"), gone, here);
+                fn.Block(here);
+                ReleasePart(item, list.Element, walk);
+                fn.Branch(gone);
+                fn.Block(gone);
+            }, backward: walk == Walk.Listed);
+        }
+    }
+
+    /// <summary>
+    /// In the release helper of a list or a map of a chain (<see cref="Chained"/>): one holder less of its block, and the last puts the
+    /// block on the type's work list, linked through its count, which is no count from there on, as the last count of a block of a data
+    /// type does (<see cref="ReleaseBlock"/>), so that its items are let go of off the drain (<see cref="DropChained"/>), not inside the
+    /// release that let go of it: a chain of any length is freed with no stack deeper than the nesting of the types in it, in the order
+    /// the work lists give a chain of blocks (R1; section 3, "A long chain"; issue 824).
+    /// </summary>
+    private void ReleaseChained(KurzType type)
+    {
+        var list = WorkList(Lower.Mangle(type), () => DropChained(type));
+        var last = fn.Value($"call i1 {StdFunction(type is MapType ? "MapRelease" : "ListRelease")}(ptr %a0)");
+        var ends = fn.Label("last");
+        var held = fn.Label("held");
+        fn.CondBranch(last, ends, held);
+        fn.Block(ends);
+        Enlist(list);
+        fn.Block(held);
+        fn.Return(null);
+    }
+
+    /// <summary>
+    /// The end of a block of a list or a map of a chain that its work list gives (<see cref="ReleaseChained"/>): its items, or its entries,
+    /// let go of in the three walks of R1, as a block's fields are (<see cref="DropBlock"/>), then the block freed. The lists are worked
+    /// off with a release under way (<see cref="EmitDrain"/>), so each block of the chain whose last count the walks let go of waits on
+    /// its list.
+    /// </summary>
+    private string DropChained(KurzType type) => Helper($"drop.{Lower.Mangle(type)}", "void", ["ptr"], () =>
+    {
+        if (type is MapType map)
+        {
+            EntryWalks(map);
+            fn.Emit($"call void {StdFunction("MapFree")}(ptr %a0, i64 {EntrySize(map)})");
+        }
+        else
+        {
+            var list = (ListType)type;
+            ItemWalks(list);
+            fn.Emit($"call void {StdFunction("ListFree")}(ptr %a0, i64 {ItemSize(list.Element)})");
+        }
+
+        fn.Return(null);
+    });
 
     /// <summary>Whether the value is a string the module holds as a constant, a literal, which holds no block (<see cref="StringValue"/>).</summary>
     private static bool IsLiteral(string value) => value.StartsWith("{ ptr ", StringComparison.Ordinal) || value == "zeroinitializer";

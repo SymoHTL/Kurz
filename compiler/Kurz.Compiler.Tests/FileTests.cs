@@ -796,6 +796,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         class Lists(List<Pair> One, List<Pair> Two)
         class Tables(Map<string, Pair> One, Map<string, Pair> Two)
         data Fns(() => bool F, () => bool G, Fns? Next)
+        data Branch(File H, List<Branch> Kids)
+        data Grove(Map<int, Grove> Kids, File H)
 
         () => bool Make(A x, A y) => () => x.Inner == null && y.Inner == null
 
@@ -822,6 +824,14 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         void EndLists(Lists l) {}
         void EndTables(Tables t) {}
         void EndFns(Fns f) {}
+        void EndBranch(Branch b) {}
+        void EndGrove(Grove g) {}
+
+        Map<int, Grove> | IoError Plot() {
+            mut m = Map<int, Grove>()
+            m[1] = Grove(Map<int, Grove>(), File.Create("1.txt"))
+            return m
+        }
 
         void | IoError Fields() {
             EndP(P(A(File.Create("1.txt"), A(File.Create("2.txt"), null)), A(File.Create("3.txt"), A(File.Create("4.txt"), null))))
@@ -870,6 +880,14 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             EndLists(Both())
         }
 
+        void | IoError Branches() {
+            EndBranch(Branch(File.Create("1.txt"), [Branch(File.Create("2.txt"), [Branch(File.Create("3.txt"), [])]), Branch(File.Create("4.txt"), [Branch(File.Create("5.txt"), [])])]))
+        }
+
+        void | IoError Groves() {
+            EndGrove(Grove(Plot(), File.Create("2.txt")))
+        }
+
         void | IoError All() {
             Fields()
             Blocks()
@@ -882,6 +900,8 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Maps()
             Closures()
             Twice()
+            Branches()
+            Groves()
         }
 
         All() else {
@@ -933,11 +953,16 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // two fields do (R1, section 3, the owner, 2026-11-05, pull request 332, comment 6664352637), where the second's handles closed
         // first before; and one list in two fields of one instance ends once. The same runs on the fenced allocator, which ends the
         // process on a read of a freed block: a release that freed that list the first time its walk back to front met it would read
-        // it again at the other field. The text the edit searches for is the start of `CloseFile` as `runtime/linux/linux.kz` writes it,
-        // its lines `Mark(fd, false)` and `CutDropped(fd)` among it, and the write of the descriptor goes at the start of its `raw` block
+        // it again at the other field. A list of a chain, whose items hold a list of their own type, waits on a work list as a block
+        // does (issue 824): its items' handles close when the list ends, in their order, and then the items' nested lists end in the
+        // items' order, depth-first, `3, 4, 6, 5, 7`, where the release that called itself for each item closed them depth-first,
+        // `3, 4, 5, 6, 7`; and a map of a chain in a field before a handle ends after that handle, `4, 3`, as a block in that field
+        // does, where its entries' handles closed first, `3, 4`. The text the edit searches for is the start of `CloseFile` as
+        // `runtime/linux/linux.kz` writes it, its lines `Mark(fd, false)` and `CutDropped(fd)` among it, and the write of the
+        // descriptor goes at the start of its `raw` block
         (string, string, string) close = ("runtime/linux/linux.kz", "pub long CloseFile(int fd) {\n    Mark(fd, false)\n    if CutDropped(fd) {\n        return 0\n    }\n\n    mut long result = 0\n    raw {\n", "pub long CloseFile(int fd) {\n    Mark(fd, false)\n    if CutDropped(fd) {\n        return 0\n    }\n\n    mut long result = 0\n    raw {\n        mut byte mark = byte(fd + 48)\n        Write(1, &mark, 1)\n        mark = byte(10)\n        Write(1, &mark, 1)\n");
         var closes = ListTests.Edited(close);
-        Ran(Ends, "ends-in-order", ["3", "4", "5", "6", "3", "4", "5", "6", "3", "4", "5", "3", "4", "5", "3", "5", "4", "6", "4", "3", "3", "4", "5", "3", "5", "7", "4", "6", "8", "3", "5", "4", "6", "3", "5", "4", "6", "3", "4"], runtimes: [closes, ListTests.Edited([.. ListTests.Fence, close])]);
+        Ran(Ends, "ends-in-order", ["3", "4", "5", "6", "3", "4", "5", "6", "3", "4", "5", "3", "4", "5", "3", "5", "4", "6", "4", "3", "3", "4", "5", "3", "5", "7", "4", "6", "8", "3", "5", "4", "6", "3", "5", "4", "6", "3", "4", "3", "4", "6", "5", "7", "4", "3"], runtimes: [closes, ListTests.Edited([.. ListTests.Fence, close])]);
 
         // a map's entries end in the map's order, the order a `for` over it gives, which no test may expect (M10): the keys a `for`
         // prints, each the descriptor of its value's file, are the descriptors closed after them, in the same order, where the

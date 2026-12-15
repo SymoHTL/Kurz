@@ -422,6 +422,11 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
         ["memory/long-chain-freed.kz"] = "a million instances alive at once, each in pages of its own with an inaccessible page after them: " +
             "two million mappings, past the limit of a process on Linux (`vm.max_map_count`, 1048576 where the run was seen " +
             "ending with `allocation-failed`), and a page of memory each, about four gibibytes",
+        ["memory/data-chain-list-freed.kz"] = "a million blocks of lists alive at once, each in pages of its own: past the limit of " +
+            "mappings, seen ending with `allocation-failed (32 bytes)`; `FileTests` lets go of chains through a list under the fence " +
+            "(issue 824)",
+        ["memory/data-chain-union-list-freed.kz"] = "a million blocks of lists alive at once, each in pages of its own, as in " +
+            "`memory/data-chain-list-freed.kz`",
     };
 
     /// <summary>

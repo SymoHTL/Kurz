@@ -2494,7 +2494,15 @@ fields too, after its base's *(assumed, section 4: a reading of the owner's answ
 release lets go of waits on the work list of its family, the type at the top of its relation of
 inheritance, as an instance waits on its class's, and the same release works it off, so that a chain
 of any length is freed with no stack deeper than the nesting of the types in it (a reading of the
-owner's answer on classes of 2026-11-01, "Iterative, never crashes"). An instance of a class a block
+owner's answer on classes of 2026-11-01, "Iterative, never crashes"). A list or a map of a chain, whose
+items hold a list or a map of its own type through plain data values, unions, lists and maps, as the
+items of `List<L>` do with `data L(int V, List<L> Rest)`, waits on the work list of its type at its last
+count in the same way, linked through its block's count, and the drain lets go of its items in the
+three walks and frees it, so that such a chain is freed with no stack deeper than the nesting of its
+types and such a list or map is not split across the walks of the value that holds it *(assumed,
+section 3: the build's reading of the same answer, issue 824)*; pinned by the cases
+`memory/data-chain-list-freed.kz`, `memory/data-chain-union-list-freed.kz` and
+`memory/data-chain-map-freed.kz`, and by `FileTests`' order of such a list's and such a map's handles. An instance of a class a block
 holds is let go of with the block, and so is the weak count of a `weak` reference it holds (R3). The one value of a type without fields is a constant of the module,
 which nothing writes, whose count carries the highest bit, held for ever, as a literal's count of bytes
 carries its mark, and the change of a count in a family with such a type tests that bit first, which a
