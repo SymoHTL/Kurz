@@ -485,7 +485,7 @@ public sealed partial class Checker
         UnionType { Named: { } n } when !entered.Add(n) => true,
         UnionType u => u.Cases.All(c => HasText(c, seen, entered)),
         DataType { Symbol.TextMethod: not null } => true, // A5, D16: the text its body declares, and not its fields'
-        DataType d => ArgumentsHaveText(d, seen) && (seen.Contains(d.Symbol) || Fields(d.Symbol, seen)),
+        DataType d => ArgumentsHaveText(d, seen, entered) && (seen.Contains(d.Symbol) || Fields(d.Symbol, seen, entered)),
         ClassType c => c.Symbol.TextMethod is not null, // A4, A5: an instance has the text its class declares, and none else
         InterfaceType face => face.Symbol.TextMethod is not null, // A10: a value of an interface that declares `string Text()`
         WeakRefType w => HasText(w.Target, seen, entered), // A4 with R3: the text of what its read gives
@@ -496,13 +496,14 @@ public sealed partial class Checker
         _ => false, // a function value
     };
 
-    private static bool ArgumentsHaveText(DataType d, List<DataSymbol> seen) =>
-        d.Symbol.TypeParameters.Zip(d.TypeArguments).All(pair => !d.Symbol.Fields.Any(f => Types.Mentions(f.Type, pair.First)) || HasText(pair.Second, seen));
+    // D22: the named unions entered already go along, so that a union reached again through a type argument or a field ends the walk
+    private static bool ArgumentsHaveText(DataType d, List<DataSymbol> seen, HashSet<UnionSymbol> entered) =>
+        d.Symbol.TypeParameters.Zip(d.TypeArguments).All(pair => !d.Symbol.Fields.Any(f => Types.Mentions(f.Type, pair.First)) || HasText(pair.Second, seen, entered));
 
-    private static bool Fields(DataSymbol symbol, List<DataSymbol> seen)
+    private static bool Fields(DataSymbol symbol, List<DataSymbol> seen, HashSet<UnionSymbol> entered)
     {
         seen.Add(symbol);
-        var result = symbol.Fields.All(f => HasText(f.Type, seen));
+        var result = symbol.Fields.All(f => HasText(f.Type, seen, entered));
         seen.RemoveAt(seen.Count - 1);
         return result;
     }
