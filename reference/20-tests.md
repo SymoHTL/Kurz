@@ -1,12 +1,16 @@
 # 20. Tests
 
-A program's tests are `test` blocks at the top level of its files, which `kurz test file.kz` runs one at a
-time, each in an actor of its own, and `check`, a statement that stands in any code (§2, §11; issue 586,
+A program's tests are `test` blocks at the top level of its files, which `kurz test file.kz` runs, each in an
+actor of its own, and `check`, a statement that stands in any code (§2, §11; issue 586,
 comments 6992687784 and 6993110710, and the owner's answers of 2026-11-20, comment 7051499099, each rule
 marked as it stands), and `advance`, which moves the runtime's clock in a test (Y10). The cluster test of
-§13 and `mock` are read and answered `not supported` (Y8, Y9).
+§13 and `mock` are read and answered `not supported` (Y8, Y9). The testing framework the owner chose on
+2026-12-15 (§13, issue 833), a process for each test, case files, checked allocators, a value for the run, a test's
+bound of time, rows, filters, tags and skips, samples of documentation, snapshots, mutants, swept seeds and walked
+interleavings, and runs of the tests a change reaches, stands in Y12 to Y26 as the record holds it, with no case,
+since this build does none of it.
 
-### Y1 (decided, §11) `test "name" { ... }`, and its words
+### Y1 (decided, §11, §13) `test "name" { ... }`, and its words
 
 A test is a block `test "name" { ... }` at the top level of a file: the word `test`, a string literal of
 one line, plain or raw (L20), with at least one character, its name, and a block that opens on the line of
@@ -20,7 +24,9 @@ test's, is `syntax` at the line of its `test` (E4), and the parser reads the blo
 follows it; a second test of one name in a program is `syntax` at the line of the second, its text naming
 the line of the first *(assumed: D3 of issue 586, comment 6992687784, said back there)*. The names are
 compared by their value, so that `"A"` and `"\u0041"` are one name (§11, the owner, 2026-11-20, issue
-586, comment 7051499099, Q10 (a) of comment 6994632453 at its lean).
+586, comment 7051499099, Q10 (a) of comment 6994632453 at its lean). A test's own bound of time stands between its name
+and its block, `test "x" within 10min { ... }` (Y16; §13, the owner, 2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own
+bound").
 
 `test`, `check`, `mock` and `advance` are words only where their form stands (L18): `test` at the start
 of a statement before a string literal, or before `cluster` and a token that can start an expression and
@@ -127,7 +133,7 @@ check x = check(1)
 print(x.N)
 ```
 
-### Y2 (assumed, §2, §11) `kurz test`, the tests it runs and their order
+### Y2 (assumed, §2, §11, §13) `kurz test`, the tests it runs and their order
 
 `kurz test file.kz` runs every `test` block of the program that file starts, of its files and never of
 `std/`'s, one at a time, in the order of the blocks in each file, and runs no top-level code of the
@@ -143,6 +149,13 @@ back there)*. It has no filter by name, no parallel tests and no format of its o
 *(assumed: D4 of comment 6992687784, said back there)*, and takes a seed (Y11). A case of the corpus that runs its program's tests
 carries the header line `// command: test` (chapter 0) *(assumed: the corpus line of comment 6993110710, a
 reading of the build said back there)*.
+Retired on 2026-12-15 by the owner's answers of issue 833 (§13, the testing framework): "one at a time", by TF2
+of comment 7735492945, "Process per test, parallel", under which each test runs in a process of its own, at most
+N at a time (Y12); and "no filter by name, no parallel tests and no format of its output but text", by that
+answer and by TF9 of the same comment, "Also tags and skip" (Y18); and "runs no top-level code of the program"
+is narrowed by TF6 of that comment, "Immutable per-run value": the code of a value marked for the run runs once,
+before the first test (Y15). This build runs a program's tests in one process, one at a time, and its usage
+holds none of the options of Y12 to Y26, as the case of this rule shows: a limit of this build.
 
 Case: [tests/two-tests-in-order.kz](../corpus/tests/two-tests-in-order.kz)
 ```kurz
@@ -160,7 +173,7 @@ test "second" {
 }
 ```
 
-### Y3 (decided, §2) What `kurz test` writes, and its exit code
+### Y3 (decided, §2, §13) What `kurz test` writes, and its exit code
 
 `kurz test` writes a line for each test on standard output, in the order the tests run, unless an error
 ends the process (Y5): `test "name" ... ok`, or `test "name" ... FAILED (seed <N>)`, the seed of the run
@@ -181,7 +194,14 @@ test "survives 60 days" ... FAILED (seed 1234)
 
 A test's own `print` goes to standard output as it runs, so that its lines stand before the line of its
 result *(assumed: D5 of comment 6992687784, said back there, and F4 of comment 6993110710, a reading of
-the build said back there)*. The command exits with 0 where every test passed and with 1 where one failed,
+the build said back there)*. Retired on 2026-12-15 by the owner's answer of issue 833, TF2 of comment 7735492945, "Process per test, parallel"
+(§13, Y12), of "in the order the tests run", of "unless an error ends the process (Y5)" and of D5: a test's
+standard output and standard error are captured and written under its result line, the lines standing in the
+order of the file (Y2), and an error that ends a test's process fails that test alone; this build writes a test's
+lines as it runs, before its result line, and ends the run at such an error, as the cases of this chapter show: a
+limit of this build. A run that leaves tests out, by a filter, a tag or a `skip`, counts them as not run in its
+summary, `3 tests: 1 passed, 0 failed, 2 not run` (Y18; §13, the owner, 2026-12-15, issue 833, TF9 of comment 7735492945, "Also
+tags and skip"). The command exits with 0 where every test passed and with 1 where one failed,
 the code of a refused program (§2, the owner, 2026-11-20, comment 7051499099, Q4 of comment 6992687784
 at its lean).
 
@@ -216,7 +236,7 @@ stands), and exits with 1, so that a run that checked nothing does not look like
 No case: the refusal of a program with no test is the command's own, with no id (E2), which a case cannot
 expect; `CommandTests` holds its line, its `help:` line and its exit code.
 
-### Y5 (decided, §11) A test runs in an actor of its own
+### Y5 (decided, §11, §13) A test runs in an actor of its own
 
 Each test runs in an actor of its own, a child of the runner. The test fails where that actor crashes, by
 a `throw`, a failed `check` (Y6), `overflow` in a test build (T5), an overflow of the test's own stack,
@@ -254,26 +274,33 @@ ends the process wherever it happens (U19), `allocation-failed` among them, and 
 an actor's stack, at which the build ends the process as the system ends it (U19), ends the run inside a
 test too: its error line stands on standard error, and neither that test's line, nor the tests after it,
 nor the counts are written, and the exit code is 1 (§11, the owner, 2026-11-20, comment 7051499099:
-reading l of comment 6997332522, a reading of the build said back there, stands). The crash of a test's
+reading l of comment 6997332522, a reading of the build said back there, stands). Retired on 2026-12-15 by the owner's
+answer of issue 833, TF2 of comment 7735492945, "Process per test, parallel" (§13, Y12), of reading l: such an end
+fails that test alone, with its seed; this build ends the run so: a limit of this build. The crash of a test's
 own actor writes no line on standard error, its words standing under the test's `FAILED` line (Y3), and
 the crash of an actor the test spawned keeps its line (U24). At a test's end every actor it made is
 dropped at once, parked ones too, as U13 drops what is queued at a program's end; the numbers of actors
 (U2) go on counting, each test's own actor taking one as a spawned actor does, so that the actors of a
 test are numbered after those of the tests before it, so that where each of two tests spawns one child,
 the first test's child is `#2` and the second's `#4`, and a socket or a file its actors hold stays open
-*(assumed: F3, F6 and F22 of comment 6993110710, readings of the build said back there)*. No log line names a
+*(assumed: F3, F6 and F22 of comment 6993110710, readings of the build said back there)*. Retired on 2026-12-15 by
+TF2 (§13, Y12), of F22: what a test's actors hold closes with its process; F3's count across tests stood on one
+process for the tests of a file, and how the actors of a test are numbered in its own process stands open (§14). No log line names a
 test's own actor, since its crash writes none, and the line of its wait in a loop under a `FAILED` line
 names it by the name `test` that F2 of comment 6993110710 gives it in the log line of a crash, `test#1` in
 `tests/test-deadlock.kz` *(assumed: F2, a reading of the build said back there)*. A test has no bound of time: a test that waits on a
 wait the runtime does not own, a call on a file, whose wait runs on the pool of threads for blocking
 calls, or a `raw` call of a C function that blocks (§11), holds the run *(assumed: D6 of comment
-6992687784, said back there)*.
+6992687784, said back there)*. Retired on 2026-12-15 by the owner's answer of issue 833, TF7 of comment
+7735492945, "60 s default + own bound" (§13, Y16): a test runs within 60 s of real time or the bound it writes, and
+the runner ends its process at that bound; this build sets a test no bound: a limit of this build.
 
 A test is checked as a function of its file with no parameter and a `void` result is: its body reads no
 variable of the top-level code, `unknown-name` at the read, and a declaration in the test of a name the
 top-level code declares is `redeclared` (F16), and no `args` (S13), and a failure case that can leave it
 is `unlisted-case` (O3) *(assumed: D1 of comment 6992687784, said back there, and F17 and F18 of comment
-6993110710, readings of the build said back there)*.
+6993110710, readings of the build said back there)*. Narrowed on 2026-12-15 by TF6 of issue 833, comment
+7735492945, "Immutable per-run value" (§13, Y15): a test reads a value marked for the run.
 
 Case: [tests/test-reads-top-level.kz](../corpus/tests/test-reads-top-level.kz)
 ```kurz
@@ -1038,3 +1065,172 @@ test "speaks" {
     check a.Said() + b.Said() + c.Said() + d.Said() == 4
 }
 ```
+
+### Y12 (decided, §13) A process for each test
+
+`kurz test` starts the built program once for each test, at most N at a time, `--jobs N`, each test's standard
+output and standard error captured and written under its result line (Y3), the lines in the order of the file
+(Y2); a crash that ends a test's process, a stack overflow among them, fails that test alone, with its seed
+(Y11), and what the test's actors held closes with its process; each process runs a test's actors on one thread
+(U35), so that a seed still replays the order of a failed test (§13, the owner, 2026-12-15, issue 833, TF2 of
+comment 7735492945, "Process per test, parallel"). The default of `--jobs`, how the actors of a test are
+numbered in its process, and whether each process starts the generators of the run's seed afresh stand open
+(§14).
+
+No case: a case's header names no option of its command (chapter 0), and this build runs a program's tests in
+one process, one at a time, with no `--jobs` in its usage, as the cases of Y2 to Y11 show; a case of this rule
+would expect what no build does.
+
+### Y13 (decided, §13) Case files under `kurz test`
+
+`kurz test` also takes a folder of `.kz` case files whose header is the one chapter 0 gives the corpus, so that
+the cases of this corpus and a user's cases of an exact output or of a compile error have one grammar and one
+runner, as Rust's ui tests and trybuild do (§13, the owner, 2026-12-15, issue 833, TF3 of comment 7735492945, "Case
+files run by kurz test"). Whether `kurz test` given one case file reads its header or runs its `test` blocks
+stands open (§14).
+
+No case: a case is a single file (chapter 0), and this build reads the path it is given as a source file, so
+that a folder ends the command with `error: the source cannot be read`.
+
+### Y14 (decided, §13) `--allocator fenced` and `--allocator counted`
+
+Every command that builds takes `--allocator fenced` or `--allocator counted`, a variant of the runtime that the
+toolchain ships, as rustc's `-Zsanitizer=address` picks AddressSanitizer: a fenced build puts each block on
+pages of its own that end at an inaccessible page and makes a freed block inaccessible, so that a read past a
+block or of a freed block ends the process with the system's signal, and a counted build gives a test the bytes
+allocated and not freed, and a limit that ends the run with `allocation-failed` (O11) (§13, the owner,
+2026-12-15, issue 833, TF4 of comment 7735492945, "Flag on every build"). How a test reads those bytes and how
+the limit is given stand open (§14).
+
+No case: a case's header names no option of its command (chapter 0), and the usage of this build's commands
+holds no `--allocator`.
+
+### Y15 (decided, §13) A value for the run
+
+A value at the top level of a file that is marked for the run is computed once, before the first test, and every
+test reads it, where Y5 has a test read no other variable of the top-level code; its type is an immutable `data`
+type, so that tests share a value and never a state, as xUnit's class fixtures and ExUnit's `setup_all` share
+one (§13, the owner, 2026-12-15, issue 833, TF6 of comment 7735492945, "Immutable per-run value"). The mark, how
+the value reaches the process of each test (Y12), and the id of the compile error for a type that holds mutable
+state stand open (§14).
+
+No case: the mark stands open, and a case would bake it in (chapter 0).
+
+### Y16 (decided, §13) A test's bound of time
+
+A test runs within 60 s of real time, and one past it fails with its seed (Y11) and the words
+`timed out after 1min`; a test sets a bound of its own in the form of `within` (U40),
+`test "x" within 10min { ... }`; at the bound the runner ends the test's process (Y12), so that a wait the
+runtime does not own, a call on a file or a `raw` call of a C function that blocks, is cut too (§13, the owner,
+2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own bound"). Whether a test past its bound
+carries an id of the error table stands open (§14).
+
+No case: this build reads no bound after a test's name, `braces-required` at the line of the `test` (C1), and
+ends no test at a bound (Y5).
+
+### Y17 (decided, §13) Rows of a test with parameters
+
+A test with parameters (chapter 0) takes rows written by hand after its parameters,
+`test "adds" (int a, int b) rows (1, 2), (0, 0) { ... }`, each row a result line of its own, run before the
+generated inputs, and a generated input that fails is printed as a row to paste into the source (§13, the owner,
+2026-12-15, issue 833, TF8 of comment 7735492945, "Rows in the source"). The text of a row's result line, and
+whether `rows` is a word only where its form stands (L18), stand open (§14).
+
+No case: the parameters of a test stand outside this reference (chapter 0), and this build refuses them with
+`braces-required` at the line of the `test` (C1).
+
+### Y18 (decided, §13) `--filter`, `--format json`, tags and `skip`
+
+`kurz test --filter rename users.kz` runs the tests whose names hold the part `rename`, and its summary counts
+the tests it left out as not run, `3 tests: 1 passed, 0 failed, 2 not run` (Y3), a filter that matches no test
+ending the command as a program with no test ends it (Y4); `--format json` writes one object for each test and
+one for the summary, in a schema this reference states; a test carries tags, which `--only` and `--exclude`
+pick; and a form `skip "reason"` counts a test as not run and fails the run where `--allow-skips` is not given,
+as ExUnit's tags and xUnit's `Skip` do (§13, the owner, 2026-12-15, issue 833, TF9 of comment 7735492945, "Also
+tags and skip", against the lean of the question, the filter and the format alone). The form of a tag, where
+`skip "reason"` stands, whether `skip` is a word only where its form stands (L18), the line of a filter that
+matches no test, whether a summary that left no test out writes `0 not run`, and the schema's fields stand open
+(§14).
+
+No case: a case's header names no option of its command (chapter 0); this build's usage holds none of these
+options, and a statement `skip "reason"` in a test is `syntax` at its line (E4).
+
+### Y19 (decided, §13) Samples of documentation that run
+
+A comment form of documentation holds code blocks that `kurz test` builds and runs, each block a test whose
+`check`s hold, with a mark for a block that must not compile, as rustdoc and ExUnit's doctests run their samples
+and rustdoc marks `compile_fail` (§13, the owner, 2026-12-15, issue 833, TF12 of comment 7735492945, "Doc
+samples run"). The form of such a comment, beside `//` (L3), and the form of the mark stand open (§14).
+
+No case: the form stands open, and a case would bake it in (chapter 0).
+
+### Y20 (decided, §13) `check snapshot(value)` and `--accept`
+
+`check snapshot(value)` holds a value's text to a copy a reviewer accepted: a small value's text stands in the
+test's source and a large one's in a `.snap` file beside it, and `kurz test --accept` writes the new text after
+its diff, as Rust's insta keeps both and C#'s Verify keeps files (§13, the owner, 2026-12-15, issue 833, TF13 of
+comment 7735493454, "Inline + file snapshots"). The text it holds of a value, the size that parts a small value
+from a large one, where an inline copy stands in the source, the name of the file, and whether `snapshot` is a
+word only where its form stands (L18) stand open (§14).
+
+No case: this build reads `snapshot` as a name, `unknown-name` at its line (V10), and its usage holds no
+`--accept`.
+
+### Y21 (decided, §13) `--mutate`
+
+`kurz test --mutate` changes the checked tree, an operator, a condition, a constant or a statement taken out,
+runs the tests of each mutant in processes of their own and lists every mutant that no test caught, with its
+file and line, as cargo-mutants, Stryker.NET and PIT do, the compiler's types keeping every mutant buildable
+(§13, the owner, 2026-12-15, issue 833, TF14 of comment 7735493454, "Built into kurz test"). What a run that
+lists such a mutant exits with stands open (§14).
+
+No case: a case's header names no option of its command (chapter 0), and this build's usage holds no `--mutate`.
+
+### Y22 (decided, §13) `--seeds N` and `--explore`
+
+`kurz test --seeds N` runs a test under N seeds and prints a failing one, which `--seed` replays (Y11), and
+`--explore` walks the interleavings of a test's actors systematically within a bound, as Coyote does for C# and
+loom for Rust (§13, the owner, 2026-12-15, issue 833, TF15 of comment 7735493454, "Seed sweep + exploration").
+The bound of `--explore`, how it prints and replays an interleaving it finds, and what both order where the
+count of threads is 1, which takes the ready actors first in, first out under any seed (Y11), stand open (§14).
+
+No case: a case's header names no option of its command (chapter 0), and this build's usage holds neither
+option.
+
+### Y23 (decided, §13) `--watch` and `--changed`
+
+`kurz test --watch` runs again, at each save, the tests whose code reaches a changed function, from the
+compiler's graph of calls, and `--changed` does the same once against version control, as Jest's `--onlyChanged`
+and `dotnet watch test` do (§13, the owner, 2026-12-15, issue 833, TF16 of comment 7735493454, "Watch + affected
+tests"). The version control `--changed` reads, and what it compares a file with, stand open (§14).
+
+No case: a case's header names no option of its command (chapter 0), and this build's usage holds neither
+option.
+
+### Y24 (assumed, §13) How a test of the compiler reaches it
+
+A test of the compiler calls it as a library to read and check a text, and as a process of its own to build and
+run a program, as Rust keeps its unit tests inside the crate and its ui tests behind the binary, so that a check
+of a case starts no process and a program that ends its process ends only its own (§13, assumed there: TF1 of
+issue 833, comment 7735492945, taken at its lean).
+
+No case: the rule says how a test of the compiler reaches it, which no program's output shows.
+
+### Y25 (assumed, §6, §13) A crash a test expects
+
+A test holds code to a crash it expects with `attempt` and a match on `Crashed` (U46), `check` on its `Reason`
+and its `Place`, and no form of its own, and under `kurz test` a crash that an `attempt` of the test holds
+writes no log line (U50) (§13, assumed there: TF10 of issue 833, comment 7735492945, taken at its default).
+
+No case: this build writes that log line under `kurz test` too (U50), and a case stands on what a build does.
+
+### Y26 (assumed, §13) Coverage, fuzzing and benchmarks
+
+`kurz test --coverage` reports coverage from LLVM's source-based instrumentation, as rustc's
+`-C instrument-coverage`; fuzzing runs the generated inputs of a test with parameters (chapter 0) for a bound of
+time with LLVM's coverage feedback, as cargo-fuzz drives libFuzzer; and benchmarks are a library on
+`Hint.BlackBox` (F18) and the monotonic clock (S25), as criterion, BenchmarkDotNet and Benchee are (§13, assumed
+there: TF11 of issue 833, comment 7735492945, taken at its default).
+
+No case: this build's usage holds no `--coverage`, the parameters of a test stand outside this reference
+(chapter 0), and the library of benchmarks has no name.

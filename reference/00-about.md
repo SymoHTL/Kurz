@@ -11,9 +11,11 @@ stands, and the caches, `cache` and `cached`, two forms of the language that are
 `requires` and `ensures`: chapter 23 holds their forms, where they stand, the compile errors they raise and their check
 when the program runs, and not their proof. The rest of actors, distribution, keywords, jobs,
 `mock`, the test's clock and the cluster test, of which chapter 20 holds only the rules that read
-their forms, answer `not supported` and state what the record decides of them (Y8 to Y10), packages, clients
+their forms, answer `not supported` and state what the record decides of them (Y8 to Y10), the testing framework of §13, of which chapter 20 states what the
+record holds with no case (Y12 to Y26), packages, clients
 and what the build proves, the proof of `requires` and `ensures` and the build report among it, but for the report's lines of the caches (J16), the mark
-`proved`, invariants, laws and tests with parameters (sections 6, 7 and 9 to 13 of the record) are outside it. No rule of this reference reads a form of
+`proved`, invariants, laws and tests with parameters, of whose rows chapter 20 states what the record decides (Y17)
+(sections 6, 7 and 9 to 13 of the record), are outside it. No rule of this reference reads a form of
 what the build proves beyond `requires` and `ensures`: the build reads `invariant`, `law` and the parameters of a test as text no rule gives
 a meaning. It refuses `invariant` and the parameters of a test at the first token it cannot read there: the
 parameters of a test stand where the block's `{` stands and are `braces-required` at the line of the test
@@ -95,7 +97,9 @@ A case that runs its program's tests under `kurz test` in place of the program c
 its `// build:` line where it has one and before its `// allow:` line, and takes no other command (Y2; §2, assumed there: the
 corpus line of issue 586, comment 6993110710); the runner runs it with the seed 0, so that its lines are the same on every run,
 and builds it, where it is marked `// threads: 1`, with its ready actors first in, first out under that seed, on Linux and on
-Windows alike (Y11; §2, assumed there).
+Windows alike (Y11; §2, assumed there). `kurz test` takes a folder of case files with this header (Y13; §13, the owner, 2026-12-15, issue 833, TF3 of
+comment 7735492945, "Case files run by kurz test"), the header a contract of the toolchain; this build reads one
+source file and no folder.
 A case whose output follows one thread's order of its ready actors, first in, first out, carries the line `// threads: 1`, with which the runner
 runs it on one thread, while a case of `kurz test` without the line shows the order its seed 0 draws (Y11) (U35; §6, the owner, 2026-11-17, #519, comment 6946657505, Q5, "// threads: 1
 header (Recommended)"), and `compiler/README.md` says whether a runner reads it. The line stands after its `// system:`

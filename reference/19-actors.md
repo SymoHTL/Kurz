@@ -9237,7 +9237,7 @@ within 100ms {
 }
 ```
 
-### U50 (assumed, §6) The crash an `attempt` holds
+### U50 (assumed, §6, §13) The crash an `attempt` holds
 
 A crash of the block writes the one `Error` log line of a crash a supervisor handles (U24) as the case reaches the parent
 *(assumed: T23 of comment 6980152255, built at the default while it waits for the owner)*, `attempt#<n> crashed: ...`,
@@ -9246,7 +9246,9 @@ to the owner)*. The child has a heap of its own and a pooled stack, both freed a
 value copied into the parent's heap before its own is freed, as a block of `on crash` gets it (U30); an `attempt` inside
 the block of an `attempt` belongs to the inner child, whose crash the inner one holds, and a crash the inner one does not
 hold, a throw of its arms among it, is the outer child's, as under `escalate` (U25) *(assumed: the small defaults of
-comment 6980152255, not asked)*.
+comment 6980152255, not asked)*. Under `kurz test` a crash that an `attempt` of a test holds writes no such
+line (Y25; §13, assumed there: TF10 of issue 833, comment 7735492945, taken at its default); this build writes it
+there too: a limit of this build.
 
 Case: [actors/attempt-nested.kz](../corpus/actors/attempt-nested.kz)
 ```kurz
