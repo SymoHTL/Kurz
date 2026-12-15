@@ -1160,8 +1160,8 @@ file, which cannot cross, is refused at compile time (§13, the owner, 2026-12-1
 compile error `per-run-mutable` (§13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken
 at its default). Whether a type that is immutable but holds an identity is `per-run-mutable` too, or an error of
 its own, stands open (§14). A value for the run of a type that is no `data` type, `int` and `string` among them,
-is refused at compile time, with an id that stands open (§14) (§13: TF6's "an immutable `data` type"; the default
-of question B3 of the reading of the round of pull request 837, issue 39). The runner computes the values in a
+is refused at compile time, with an id that stands open (§14) (§13, assumed there: TF6's "an immutable `data`
+type", the default of question B3 of the reading of the round of pull request 837, issue 39). The runner computes the values in a
 start of the built program of its own, before the first test's, which runs the code of every value for the run,
 writes their bytes and runs no test, as nextest runs its setup scripts, commands of their own, before the tests
 ("Nextest supports running setup scripts before tests are run", its documentation); the cost is one more start
