@@ -2095,6 +2095,52 @@ public sealed class CheckerTests
         Names(arm + "        numbers = List<int>()\n        5\n    }\n}))", "`numbers`", "an assignment changes `numbers`");
     }
 
+    [Fact]
+    public void What_an_argument_keeps_is_read_with_each_data_type_and_class_once_so_a_union_of_twenty_that_hold_lists_of_it_is_checked_at_once()
+    {
+        // issue 821: the walk of the types that can hold a function value reads each data type and class once per question, where a
+        // walk of every path to it took 53.2 s over 12 data types that each hold a list of their union, more over 12 such classes, and
+        // does not end over 20. The check runs on a thread of its own, the parse done, and its bound is wide beside the milliseconds
+        // it takes
+        static void CheckedWithin30s(string program)
+        {
+            var diagnostics = new DiagnosticBag();
+            var tree = Parser.Parse(SourceText.FromString("test.kz", program), diagnostics);
+            Assert.Empty(diagnostics.Items);
+            Exception? thrown = null;
+            var check = new Thread(() =>
+            {
+                try
+                {
+                    Checker.Check(tree, diagnostics);
+                }
+                catch (Exception e)
+                {
+                    thrown = e;
+                }
+            }) { IsBackground = true };
+            check.Start();
+            Assert.True(check.Join(TimeSpan.FromSeconds(30)), "the check did not end within 30 s");
+            Assert.Null(thrown);
+            Assert.Empty(diagnostics.Items);
+        }
+
+        static string Union(string kind, char first, string union)
+        {
+            var names = Enumerable.Range(0, 20).Select(i => $"{first}{(char)('a' + i)}").ToList();
+            return string.Concat(names.Select(n => $"{kind} {n}(List<{union}> Xs)\n")) + $"union {union}({string.Join(", ", names)})\n\n"
+                + $"mut xs = List<{union}>()\nxs.Add({names[0]}(List<{union}>()))\nprint(xs.Count)";
+        }
+
+        CheckedWithin30s(Union("data", 'N', "Expr"));
+        CheckedWithin30s(Union("class", 'C', "Cx"));
+
+        // a function value two data types deep under the union is still found past the cases met before it, and through a data type
+        // met again with other type arguments, which are read before the set
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors("data Deep(() => int F)\ndata Na(List<Expr> Xs)\ndata Nb(List<Expr> Xs, Deep D)\nunion Expr(Na, Nb)\n\nExpr Keep(() => int g) => Na(List<Expr>())\n\nmut xs = List<Expr>()\nxs.Add(Keep(() => xs.Count))\nprint(xs.Count)"));
+        Assert.Equal([(ErrorIds.ChangedWhileHeld, 9)], Errors("data Q<T>(int X)\ndata Na(Q<int> A, List<Expr> Xs)\ndata Nb(List<Expr> Xs, Q<() => int> B)\nunion Expr(Na, Nb)\n\nExpr Keep(() => int g) => Na(Q<int>(1), List<Expr>())\n\nmut xs = List<Expr>()\nxs.Add(Keep(() => xs.Count))\nprint(xs.Count)"));
+    }
+
     // ---- control flow (chapter 10) --------------------------------------------------------------------
 
     [Fact]

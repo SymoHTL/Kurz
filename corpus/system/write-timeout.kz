@@ -18,7 +18,7 @@ void | IoError Stall() {
         chunk.AddRange(piece)
     }
 
-    start = timestamp.Now
+    start = instant.Now
     mut writing = true
     while writing {
         client.Write(chunk) else {
@@ -29,7 +29,7 @@ void | IoError Stall() {
         }
     }
 
-    print(timestamp.Now - start < 4s)
+    print(instant.Now - start < 4s)
     server.Close()
 }
 

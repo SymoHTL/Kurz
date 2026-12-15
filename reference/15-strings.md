@@ -1598,7 +1598,10 @@ a string, or a growth or the room of `TextBuilder(capacity)` that the system ref
 with `allocation-failed`, as a list's growth does (M9) *(assumed, §12)*; no case holds it, since a case cannot make memory run out (the row of
 `allocation-failed` in the table of errors).
 
-The set of members is C#'s that mean something for a builder of UTF-8 (§12, the owner, 2026-12-13, issue
+The set of members is the one the owner's answer lists as C#'s that mean something for a builder of
+UTF-8, `Append(value, repeatCount)` of a `char`, `AppendJoin`, `Insert(index, value, count)`, the two
+forms of `Replace` with a start and a count, `TextBuilder(value)`, `Capacity` and `EnsureCapacity`, beside
+the members of the answers before it (§12, the owner, 2026-12-13, issue
 39, comment 7674963409, "Add the useful C# members", against the eight members alone and against the same
 with `Length`). `tb.Append(value, repeatCount)` writes the `char` `repeatCount` times;
 `tb.AppendJoin(separator, values)` writes what `string.Join` gives of the same arguments, a `string` or a
@@ -1607,24 +1610,31 @@ with `Length`). `tb.Append(value, repeatCount)` writes the `char` `repeatCount` 
 `tb.Replace(oldChar, newChar, startIndex, count)` write the new value in place of each occurrence of the
 old one that stands whole within the `count` bytes from `startIndex`, a part read as `Substring` reads it
 (X2), and leave one that crosses the end of the part as it stands, an empty old value changing nothing,
-as in X5; `TextBuilder(value)` makes a builder that holds the text, with the room of the text's block;
+as in X5; `TextBuilder(value)` makes a builder that holds the text's block, as `s.Bytes` holds it, which
+the builder's first write copies (M3), with that block's room, and for a literal, which holds no block
+(T15), a block of its bytes, so that `TextBuilder("hello").Capacity` is 5 and `TextBuilder("").Capacity` 0;
 `tb.Capacity` is an `int`, the count of bytes the builder's block has room for, 0
 with no block, and `tb.Capacity = n` gives the block room for exactly `n` bytes, a room under the count of
-its bytes raising `index-out-of-range`, as C#'s setter refuses one under its `Length`; and
+its bytes raising `index-out-of-range` with no line under the error line, a negative room read first,
+as C#'s setter refuses one under its `Length`; and
 `tb.EnsureCapacity(capacity)` sets `Capacity` to `capacity` where it is less and gives `Capacity` after
-it. A negative `repeatCount`, `count` or `capacity` raises `index-out-of-range` before the builder is
+it. A negative `repeatCount` of `Append`, `count` of `Insert` or `capacity` of `Capacity` or
+`EnsureCapacity` raises `index-out-of-range` before the builder is
 copied or grows, and the line under the error line names it with C#'s name of the parameter,
 `repeatCount -1 is negative`, and `capacity` for the setter, as a negative capacity of
-`TextBuilder(capacity)` does; `Insert(index, value, count)` reads its count before its position, as C#'s
+`TextBuilder(capacity)` does; a negative `count` of the two forms with a start and a count is a part that
+reaches outside the text, as `Substring` reads a negative length, with no line under the error line (X2);
+`Insert(index, value, count)` reads its count before its position, as C#'s
 does *(assumed, §12: C#'s names and parameters, of `Replace` with a start and a count C#'s two forms
 alone, the occurrence that crosses the end of the part and the order of `Insert`'s reads as C#'s, checked
 2026-12-13 on .NET 10, an empty old value as in X5 where C#'s throws, a negative count read as a negative
-capacity is, `capacity` where C#'s setter names `value`, an exact room, the room of a text's block where
+capacity is, `capacity` where C#'s setter names `value`, an exact room, the line of a room under the count, none, and
+a negative room read first, the room of a text's block where
 C#'s takes at least 16, and `Capacity` set through a path from a `mut` variable or parameter, as a field
 of a data value is set (M4), and through a field of an instance `not supported`, as an assignment into a
 value held there is (K2), a limit of the build)*. `AppendFormat` stays out, the holes of
 an interpolation giving its formats (A4), and so do `CopyTo`, `MaxCapacity` and `Length` (§12, the same
-comment). Where UTF-8 differs from C#'s UTF-16, a position, a count and a capacity count bytes, a `char`
+comment). A call of any other member is `unknown-name` (V10). Where UTF-8 differs from C#'s UTF-16, a position, a count and a capacity count bytes, a `char`
 writes the one to four bytes of its code point for each of its copies, and a part whose start or end
 falls inside a code point is `not-char-boundary` (X2).
 
@@ -2060,7 +2070,8 @@ What a program reads of its strings does not change (M3), but for the address a 
 the variable holds the text the interpolation makes, and every
 part is made first, in the order written, so that `s = "{s}{s}"` doubles the text. Every other value that
 holds the block keeps its text: where a variable, a field, an item, a key of a map, a lambda's capture,
-`s.Bytes` or the string a builder's `ToString()` gave (X15) holds it too, the block is left as it is and
+`s.Bytes`, a builder `TextBuilder(value)` made of it (X15) or the string a builder's `ToString()` gave
+(X15) holds it too, the block is left as it is and
 the append makes a block of its own for the text alone, as every other interpolation makes one (L6); so
 does the first append to a literal or to the empty string, which hold no block (T15); a block made so has
 the room of its text, no more, so that the first append to it grows it *(assumed, §12: the default of Q3 of

@@ -1,0 +1,11 @@
+// expect: output
+// | InvalidInput 0 []
+// system: windows
+// rules: S21
+
+// an empty program on Windows: `InvalidInput` with the number 0 and the empty path, before any call of the system, as Rust 1.82's
+// `resolve_exe` refuses one there, "program path has no file name", where a build for Linux gives `NotFound`
+Command.New("").Status() else {
+    IoError e => print("{e.Kind} {e.Code} [{e.Path}]")
+    ExitError e => print(e)
+}
