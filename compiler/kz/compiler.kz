@@ -6637,6 +6637,10 @@ Value | Fail NewList(Emit e, Call c) {
     // the C# compiler gives `unknown-name`
     type = Resolve(e, Named(c.Callee), c.Line, false)
     if c.Args.Count != 0 {
+        if c.Callee == "Bytes" {
+            return Fail(c.Line, "argument-mismatch", "`Bytes()` takes no arguments (M9)")
+        }
+
         return Fail(c.Line, "argument-mismatch", "`List<T>()` takes no arguments (M9)")
     }
 
@@ -8631,6 +8635,22 @@ test "a for over a value that is no list and an index that is no integer are typ
     check(Verdict("xs = [1, 2]\nprint(xs[1..])\n") == "2 syntax")
     check(Verdict("byte | string x = 5\nprint(x)\n") == "ok true")
     check(Verdict("xs = [1]\nxs.Add()\nprint(xs)\n") == "2 argument-mismatch")
+}
+
+// The text of a program's failure, as `stage1 check` writes it after the line and the id.
+string Said(string text) {
+    mut said = ""
+    match Compile("t.kz", text.Bytes, false, Unbuilt()) {
+        Bytes ir => said = "ok {ir.Count > 0}"
+        Fail f => said = f.Text
+    }
+
+    return said
+}
+
+test "a list made with arguments names the maker it called, as the C# compiler does" {
+    check(Said("x = Bytes(5)\nprint(x)\n") == "`Bytes()` takes no arguments (M9)")
+    check(Said("x = List<int>(5)\nprint(x)\n") == "`List<T>()` takes no arguments (M9)")
 }
 
 test "a list's member or a conversion given a value of another type is type-mismatch, a literal past a byte beside one constant-overflow" {
