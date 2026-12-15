@@ -2478,7 +2478,24 @@ fields' order, raises it again and frees the block when it is back at 0, after t
 items where they hold such containers themselves. One value may hold one block in two fields, so a
 walk that freed the block the first time it met it would read it again; the count below 0 counts
 those meetings, and no memory is taken. A closure's environment takes the walk as an argument of the
-function that lets go of it, 0 for all three. No count of an
+function that lets go of it, 0 for all three. A closure whose captures can hold a function value,
+directly or through a field of a data value, a case of a union, an item of a list or a key or a
+value of a map, which the checker marks (`LambdaInfo.CapturesFunction`), is the one kind through which
+a chain of closures can form, and its environment is let go of from the work list of closures, one
+list for all of them, linked through its count (section 3: the owner, 2026-12-15, issue 829, comment
+7734561806, "(c) A work list only where it is needed"): its function puts it on the list at 0 and at
+3, where the third walk of a split release meets it the last time, does nothing at 1 and 2, and at 4,
+which the drain gives it, lets go of the captures in the three walks and frees it. So a chain of a
+million such closures is freed with no stack deeper than the nesting of its types, and every other
+closure is let go of as before: a program with none builds to the same IR. A type parameter counts as
+a capture that can hold a function value, since a call can make it one, and an instance ends the
+search, since its release has a work list of its own; such a closure's captures end when the drain
+reaches it, after the value that held it, and of several that one value holds, which the third walk
+puts on the list in their order, the last ends first *(assumed, section 3: the build's reading of the
+answer, issue 829)*; pinned by the cases `memory/closure-chain-freed.kz`,
+`memory/closure-field-chain-freed.kz`, `memory/closure-chain-short-freed.kz` and
+`memory/closure-field-chain-short-freed.kz`, by `EmitterTests`' test of the closures that take the list
+and by `FileTests`' order of such closures' handles. No count of an
 instance is elided. Pinned by `ListTests`: the classes' program under the allocator that makes every
 freed block inaccessible, twenty rounds of instances through every way out of a block there and 3000
 within the sixteen pieces, the same instances all kept not, the same for instances of derived classes
