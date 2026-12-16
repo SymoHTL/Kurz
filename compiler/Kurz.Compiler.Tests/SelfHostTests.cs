@@ -606,25 +606,26 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// holds it for the blocks of a `data` type, every instance of a round holding a string of 256 KiB whose loss over the rounds alone
     /// passes the count. The program makes instances and copies their references, changes them through a method, a function and a loop's
     /// variable over a list of them, replaces a `mut` field's string and instance, holds an instance in a field of a `data` value and in a
-    /// list whose item it writes, compares instances by identity, prints them through their classes' `Text()`, and makes twelve chains
-    /// of 100,000 instances one after another, each let go of with no deeper stack than one instance's; this compiler's program of it
-    /// prints the same lines.
+    /// list whose item it writes, compares instances by identity, prints them through their classes' `Text()`, and makes chains of
+    /// 100,000 instances one after another, each let go of with no deeper stack than one instance's: twelve behind the count and one under
+    /// the fence, as <see cref="A_program_stage_1_builds_lets_go_of_every_block_it_made_once"/> makes its chains (issue 851), where twelve
+    /// met the 30 s of a run under the fence in the <c>gates</c> job (run 49849236355); this compiler's program of it prints the same lines.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_instance_it_made_once()
     {
-        List<string> printed = ["exit 0", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 1200000", "out: 6000"];
-        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        List<string> Printed(int chains) => ["exit 0", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", $"out: {chains * 100000}", "out: 6000"];
+        foreach (var (name, runtime, chains) in new[] { ("fenced", ListTests.Fenced, 1), ("counted", ListTests.Bytes(), 12) })
         {
-            Assert.Equal(printed, BuiltByStage1(Instances, name, runtime));
+            Assert.Equal(Printed(chains), BuiltByStage1(Instances(chains), name, runtime));
         }
 
-        var compilation = Builder.Compile(SourceText.FromString("instances.kz", Instances), [], ListTests.Bytes(), testBuild: true);
-        Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-instances"))));
+        var compilation = Builder.Compile(SourceText.FromString("instances.kz", Instances(12)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(Printed(12), Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-instances"))));
     }
 
-    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_instance_it_made_once"/>.</summary>
-    private const string Instances = """
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_instance_it_made_once"/>, with its number of chains.</summary>
+    private static string Instances(int chains) => $$"""
         data End
 
         class Account(string Owner, mut int Balance, mut List<string> Notes) {
@@ -707,7 +708,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         }
 
         mut long links = 0
-        for chains in 0..<12 {
+        for chains in 0..<{{chains}} {
             mut Link | End deep = End
             for i in 0..<100000 {
                 deep = Link(i, "t", deep)

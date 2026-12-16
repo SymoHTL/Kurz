@@ -379,8 +379,9 @@ build on Linux, and the names every file sees, which a file's own function canno
 so that stage 1 builds with that clang and those options and finds a function of one of those names `redeclared`. Its fifth
 line, `; types: ProcessOutput=0 IoError=1 ...`, names each type the module numbered, the cases of the union the runtime's
 `CommandOutput` gives among them, as `Name=Number`: its name as the IR names it without its spaces, and the number a union's tag
-holds for it, in the order of the numbers (design record, section 5, round 19, "Program-wide type number"), so that stage 1 gives
-each of those types the number the runtime's unions hold (section 2, issue 763; the line, its place and its spelling
+holds for it after the last `=` of the word, since a function type's name holds `=>`, as the runtime of Windows numbers one,
+in the order of the numbers (design record, section 5, round 19, "Program-wide type number"), so that stage 1 gives each of those
+types the number the runtime's unions hold (section 2, issue 763; the line, its place and its spelling
 *(assumed)*). The harness also runs a command, `Command.New(s).Args(ys).Input(b).Output()`, so that the module holds
 `rt.common.CommandNew.`, `rt.common.CommandArgs.`, `rt.common.CommandInput.` and `rt.sys.CommandOutput.`, and writes a file,
 `File.WriteAll(s, b)`, so that it holds `rt.sys.OpenFile.`, `rt.sys.WriteFile.`, `rt.sys.WriteHandle.` on Windows, where
@@ -771,7 +772,8 @@ through a list and through another type, and makes twelve chains of 100,000 link
 fence, which reads the same frees in one), and one that makes
 instances of classes and changes them through a method, a function and a loop's variable over a list of them, replaces the
 string and the instance of their `mut` fields, adds to the list of a `mut` field, compares them and prints them through their
-classes' `Text()`, and makes twelve chains of 100,000 instances one after another, and one that writes over a map's entry, copies
+classes' `Text()`, and makes twelve chains of 100,000 instances one after another (one chain in its run under the fence, as the
+links), and one that writes over a map's entry, copies
 maps and changes the copy by a write, `Remove`, `Clear` and a `mut` parameter, holds a map in a field and in a list, returns one,
 clears one that holds lists, walks one and leaves the walk by `break` and `return`, and changes one inside its walk, and runs each
 under the

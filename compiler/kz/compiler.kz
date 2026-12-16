@@ -520,9 +520,13 @@ Runtime | Fail ReadRuntime(Bytes text) {
                     stop = stop + 1
                 }
 
-                mut equals = word
-                while equals < stop && text[equals] != 61 {
-                    equals = equals + 1
+                // the number after the last `=` of the word, since a function type's name holds `=>`, as the runtime of Windows
+                // names `Ptr<extern"C"()=>int>`
+                mut equals = stop
+                for k in word..<stop {
+                    if text[k] == 61 {
+                        equals = k
+                    }
                 }
 
                 if equals == word || equals + 1 >= stop || !IsDigit(text[equals + 1]) {
@@ -14059,6 +14063,12 @@ test "the line `; types:` gives each type it names the runtime's number, whereve
     // the control: on a line that names neither type, the order alone numbers them, `IoError` first
     match ReadRuntime(TestRuntime("List").Bytes) {
         Runtime r => check(WritesOn(program, r, "  store i8 1, ptr ") && !WritesOn(program, r, "  store i8 2, ptr "))
+        Fail f => check(f.Text == "")
+    }
+
+    // a name that holds `=`, a function type's `=>`, as the runtime of Windows writes one, takes the number after the last `=` of its word
+    match ReadRuntime(TestRuntime("List").Replace("; types: Unused=200\n", "; types: Ptr<extern\"C\"()=>int>=9 Unused=200\n").Bytes) {
+        Runtime r => check((r.Numbers["Ptr<extern\"C\"()=>int>"] ?? -1) == 9 && (r.Numbers["Unused"] ?? -1) == 200 && r.Numbers.Count == 2)
         Fail f => check(f.Text == "")
     }
 

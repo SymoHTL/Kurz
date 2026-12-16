@@ -447,11 +447,17 @@ public sealed class CommandTests : IDisposable
         Assert.StartsWith("; types: ", lines[4], StringComparison.Ordinal);
         var types = lines[4]["; types: ".Length..].Split(' ');
         Assert.Equal(Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: !release).Program!.Types, types);
-        var numbered = types.Select(t => t.Split('=')).ToDictionary(t => t[0], t => int.Parse(t[1], CultureInfo.InvariantCulture));
+        // the number after the last `=` of each word, since a function type's name holds `=>`
+        var numbered = types.ToDictionary(t => t[..t.LastIndexOf('=')], t => int.Parse(t[(t.LastIndexOf('=') + 1)..], CultureInfo.InvariantCulture));
         Assert.Subset(numbered.Keys.ToHashSet(), new HashSet<string> { "ProcessOutput", "IoError", "ExitError" });
         // in the order of the numbers, each once, and no name with a space, which would split it
         Assert.Equal(Enumerable.Range(0, types.Length), numbered.Values);
-        Assert.DoesNotContain(types, t => t.Count(c => c == '=') != 1);
+        Assert.DoesNotContain(types, t => t.LastIndexOf('=') < 1);
+        // the runtime of Windows numbers function types, `Ptr<extern"C"()=>int>` among them, whose names hold `=`: each word still
+        // gives its number after its last `=`, in the order of the numbers, which stage 1 reads so on Windows (ReadRuntime)
+        var windows = Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], Builder.CheckRuntime(Target.Windows), testBuild: true).Program!.Types;
+        Assert.Contains(windows, t => t.Contains("=>", StringComparison.Ordinal));
+        Assert.Equal(Enumerable.Range(0, windows.Count), windows.Select(t => int.Parse(t[(t.LastIndexOf('=') + 1)..], CultureInfo.InvariantCulture)));
         // a name the IR writes with a space, a map's type among a union's cases, is written without it
         var spaced = Builder.Compile(SourceText.FromString("types", "Map<string, int> | IoError Made() => Map<string, int>()\nmatch Made() {\n"
             + "    Map<string, int> m => print(m.Count)\n    IoError x => print(x)\n}\n"), [], runtime, testBuild: true);
