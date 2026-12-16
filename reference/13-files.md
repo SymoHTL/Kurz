@@ -6142,9 +6142,10 @@ its read at a Ctrl-Z where command extensions are enabled, the standard output h
 output handle and the input is Unicode, the conditions Microsoft's page of `ReadConsole` gives that
 wake, and where they do not hold a read in the console's line mode returns at the line's end alone,
 and a Ctrl-Z typed in that line stays in the text the read gives, as in Rust's read, so that the input
-does not end, where the build, as Rust's read, departs from the words of that answer *(assumed, §12:
-question 2 of the reading of pull request 839's round at its default, as Rust's read, which the
-owner's answer of comment 7650080158 does not settle; Microsoft's page, not run)*. Typed text that holds a surrogate that is not one of a pair
+does not end, the option's "Ctrl-Z ends the input" being read by its "as Rust" as Rust's read, where
+the console wakes at the Ctrl-Z *(assumed, §12: the reading of the owner's answer of comment 7650080158
+by its "as Rust", question 2 of the reading of pull request 839's round at its default; Microsoft's
+page, not run)*. Typed text that holds a surrogate that is not one of a pair
 is an `IoError` `InvalidData` with the number 0, a high surrogate that ends a read short of its bound,
 before a Ctrl-Z, among them, where Rust keeps it for the read after it, and a read the console ends
 at Ctrl-C with no text

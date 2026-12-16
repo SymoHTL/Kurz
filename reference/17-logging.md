@@ -24,16 +24,17 @@ first *(decided, §4: the owner, 2026-12-15, issue 827, comment 7731847147, "The
 field's default read as a method is, as C#'s lookup of a simple name finds a member of the enclosing
 type in each)*; `Log` before a member reaches a property named `Log` where `Log` alone reaches it
 too, and in the default of a field
-declared before a field named `Log`, where `Log` alone is `unknown-name`, `Log` before a member is
-`unknown-name` too *(assumed: question 4 of the reading of pull request 839's round, at its
-default)*, while beside a method named `Log` it stays a log call. In the type's methods and its
+declared before a field named `Log`, and in any field's default of a type with a property named
+`Log`, where `Log` alone is `unknown-name`, `Log` before a member is `unknown-name` too, as C#'s
+CS0236 refuses an instance member in a field's initializer *(assumed: question 4 of the reading
+of pull request 839's round, at its default)*, while beside a method named `Log` it stays a log call. In the type's methods and its
 properties, `Log` alone, `Log()` and `this.Log` reach the member, as K7 reads a member's name; in a
 field's default, where K7 reads no `this` and no method or property of the instance, `Log` alone
 reaches a parameter of the primary constructor named `Log` and a field named `Log` declared above
 the default, and is `unknown-name` where the member named `Log` is a field declared below it, a
 method or a property, while `this.Log`, and `Log()` for a
 method named `Log`, are `unknown-name` (K7). A member of `Log` that names no level, where `Log`
-reaches no member of the type, is `unknown-name` (V10). So is `Log` alone where no member takes its name; and so is a log function used as a value,
+before a member is a log call, is `unknown-name` (V10). So is `Log` alone where no member takes its name; and so is a log function used as a value,
 `f = Log.Information`. A log call gives
 nothing: it is a statement, as a call of `print` is, and `x = Log.Information("a")` is `syntax`, a
 call with a `void` success used as a value (O10). *(proposed)*

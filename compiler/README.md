@@ -560,8 +560,9 @@ print of a list, `[1, 2]` (A4). It reads `byte` (T23, T28), which widens to an `
 operation, an `int` where a `byte` stands `narrowing-conversion` (T7); a string's `Bytes` and `string.FromUtf8Lossy` (T15); and
 the conversions `int(x)`, `long(x)` and `byte(x)` of an integer (T10, T20), a literal folded in the target and `constant-overflow`
 where it does not fit, and a value a narrower target does not hold `overflow` in a test build and wrapped in a release build, as
-an overflow is (T4, T5). It reads `data` types and named unions that hold a value of their own type (D10, D22, R6), directly,
-through a union, through another `data` type of the file or through a list: their values made, their fields read and assigned
+an overflow is (T4, T5). It reads `data` types that hold a value of their own type (D10, D22, R6), directly, through a union,
+through another `data` type of the file or through a list, and named unions that hold one only through a `data` type of the
+file: their values made, their fields read and assigned
 into through a `mut` variable, compared, printed and matched, and held by a variable, a parameter, a field, a case and a list's
 item, as the C# compiler reads them; a named union that lists itself, directly or through other named unions, is `union-cycle`
 at the union of the cycle read last, through the unions on its way, once for the cycle (D22). It reads classes (K1, K2, K7):
@@ -624,12 +625,12 @@ them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
 among its cases, a `char`, `Split` and `string.Join`, the `int?` of the `IndexOf` of a
 string and of a list, a read of a variable or a field of a nullable type, whose type the C# checker narrows by the flow before
-it (N3, N7), the text of a value that may be `null`, `null` where no nullable type stands, a map of keys of another type or of
+it (N3, N7), the text of a value that may be `null`, `null` where no type stands or where a type holds `null` in another form, a map of keys of another type or of
 values of an unnamed union, a map or a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
 whose value is an `Entry<K, V>`, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
 of a declaration whole or whose variable another argument of the call names, a change of case, `Substring` given a value that is no number, a list's other
 members, a change
-of a list or a map that no variable holds, a field's list or map among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
+of a list or a map that no variable holds, a field of a `data` value and a field reached through another field among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
 of more than one type and all integers, or among which a union stands, a range of `byte`s and a `match` on one, a sum of literals where a `byte`
 stands or beside a `byte` that it does not fit, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
@@ -685,8 +686,9 @@ a loop's variable borrow their value, as nothing changes their place while it is
 that calls it (F16) and takes a `mut` parameter only at a call that is its statement whole or the value that declares a variable
 whole, a method changes the fields of its instance, whose read takes a count of its own, and no variable, and an arm of a postfix
 `else` inside an expression assigns no place of a counted type, and no field on a path through a block, declared before the arm, and
-passes no such variable as `mut`, and changes no list a variable declared before it holds, by a method or a write of an item, all of which stage 1 says `not supported` to (M7); an item read takes a count of its own; and a literal
-holds no block. The runtime's
+passes no such variable as `mut`, and changes no list a variable declared before it holds, by a method or a write of an item, all of
+which stage 1 says `not supported` to (M7), a change of the list outside such an arm standing open (issue 844); an item read takes a
+count of its own; and a literal holds no block. The runtime's
 `retain.string` and `release.string` count a string's block, the standard library's `ListRetain` and `ListRelease` a list's, and
 functions of the module, `stage1.retain.` and `stage1.release.` with the name of the type, the strings and lists a `data`
 value's fields, a union's case and a list's items hold, field by field, by the case's tag and item by item, the last holder of a
@@ -2628,21 +2630,26 @@ walk that freed the block the first time it met it would read it again; the coun
 those meetings, and no memory is taken. A closure's environment takes the walk as an argument of the
 function that lets go of it, 0 for all three. A closure whose captures can hold a function value,
 directly or through a field of a data value, a case of a union, an item of a list or a key or a
-value of a map, which the checker marks (`LambdaInfo.CapturesFunction`), is the one kind through which
-a chain of closures can form, and its environment is let go of from the work list of closures, one
+value of a map, which the checker reads for each instantiation of a lambda from the types its type
+arguments give (`Checker.CapturesFunction`), is the one kind of closure through which a chain of
+closures forms outside instances, a chain through instances not nesting either, since each
+instance's release has a work list of its own, and its environment is let go of from the work list of closures, one
 list for all of them, linked through its count (section 3: the owner, 2026-12-15, issue 829, comment
 7734561806, "(c) A work list only where it is needed"): its function puts it on the list at 0 and at
 3, where the third walk of a split release meets it the last time, does nothing at 1 and 2, and at 4,
 which the drain gives it, lets go of the captures in the three walks and frees it. So a chain of a
 million such closures is freed with no stack deeper than the nesting of its types, and every other
-closure is let go of as before: a program with none builds to the same IR. A type parameter counts as
-a capture that can hold a function value, since a call can make it one, and an instance ends the
+closure is let go of as before: a program with none builds to the same IR. A capture of a type
+parameter's type counts by the type each instantiation gives it, so that the closure of `Keep<int>`,
+which holds an int alone, takes no list and that of `Keep<() => int>` does (the reading of issue 39,
+comment 7762636568), and an instance ends the
 search, since its release has a work list of its own; such a closure's captures end when the drain
 reaches it, after the value that held it, and of several that one value holds, which the third walk
-puts on the list in their order, the last ends first *(assumed, section 3: the build's reading of the
-answer, issue 829)*; pinned by the cases `memory/closure-chain-freed.kz`,
-`memory/closure-field-chain-freed.kz`, `memory/closure-chain-short-freed.kz` and
-`memory/closure-field-chain-short-freed.kz`, by `EmitterTests`' test of the closures that take the list
+puts on the list in their order, the last ends first (section 3: the owner, 2026-12-16, issue 39,
+comment 7762453925, "(a) Last ends first (Recommended)"); pinned by the cases `memory/closure-chain-freed.kz`,
+`memory/closure-field-chain-freed.kz`, `memory/closure-chain-short-freed.kz`,
+`memory/closure-field-chain-short-freed.kz` and the chains of R1 through a union, a list, a map, a type
+parameter and an instance (`memory/closure-*-chain-*freed.kz`), by `EmitterTests`' test of the closures that take the list
 and by `FileTests`' order of such closures' handles. No count of an
 instance is elided. Pinned by `ListTests`: the classes' program under the allocator that makes every
 freed block inaccessible, twenty rounds of instances through every way out of a block there and 3000
@@ -2655,9 +2662,12 @@ the releases of its fields' classes before its class is among the released. Pinn
 order, with a runtime that writes the descriptor of each file it closes, of an instance's fields, a
 block's, a list's items in a field and in an argument, a closure's captures in a block, a map's entries
 in an instance, in the order a `for` over the map gives, two plain values' handles before the instances
-they hold, fields `(a: A, h: File)`, whose `h` closes first, two lists, two maps and two closures in
-two fields whose items each hold a handle and an instance, the first one's handles, then the second's,
-then the first one's instances, then the second's, and one list in two fields, ended once, each also
+they hold, fields `(a: A, h: File)`, whose `h` closes first, two lists and two maps in two fields
+whose items each hold a handle and an instance, the first one's handles, then the second's, then the
+first one's instances, then the second's, two closures in two fields that each capture a handle and
+an instance, whose handles close as the drain of the work list of closures reaches each closure, the
+last first, and whose instances go on the instances' own work list, which ends them after, and one
+list in two fields, ended once, each also
 under the allocator that makes every freed block inaccessible. A `throw`, which no `else` catches, since an `else` takes the cases a call returns (O5),
 and a raise end the process with their error line, and no count is lowered there.
 A value of a block type is counted as an instance is, by the count in front of its type's number, as

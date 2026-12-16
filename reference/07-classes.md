@@ -842,8 +842,8 @@ its success are open (§14): C# takes a `static`, `virtual`, `override` or `prot
 an interface and one in a struct or a record, refuses one of `void` (CS0547) and has no type that lists
 cases; Kurz can take each form as C# does, or refuse it, as it refuses a setter. The build says
 `not supported` to each.
-Inside a method, a property or a field's default of its class, a field whose name is also a name every
-file sees (W1), `Log`, `Environment` or `X86` among them, is the field wherever its name stands alone,
+Inside a method, a property or the default of a field declared after it in its class, a field whose name is
+also a name every file sees (W1), `Log`, `Environment` or `X86` among them, is the field wherever its name stands alone,
 before a member as alone, so that
 `Log.Add(note)` adds to a field `Log`, as C#'s lookup of a simple name finds a member of the enclosing
 type before a type of a namespace, and `this.Log` names the field as C#'s `this.` does; a method of

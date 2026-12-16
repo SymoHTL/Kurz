@@ -933,7 +933,9 @@ place, as Rust's `enum Json { Int(i64), Str(String), List(Vec<Json>) }` holds it
 §4: D22's reason, a list holds its items in a block, not in place; the product pass of issue 823,
 comment 7710271648)*, nor is one reached again through the values of a map, `union Json(int, string,
 Map<string, Json>)`, as a map holds its entries in a block, as Rust's `HashMap` holds its values
-*(assumed, §4: question 3 of the reading of pull request 839's round at its default)*, and
+*(assumed, §4: question 3 of the reading of pull request 839's round at its default)*, nor is one
+reached again through the keys of a map, `union K(int, Map<K, int>)`, for the same reason *(assumed,
+§4: the build's reading, the reading of the round of pull request 848)*, and
 at `union Pet(Pet)` `union-one-case` comes before `union-cycle` *(assumed, §4: the build's order, which
 the answer did not name)*.
 

@@ -449,12 +449,15 @@ Gate: review rule "rules for sessions".
   of it by `Add`, `AddRange`, `Insert`, `RemoveAt`, `Clear` or a write of an item in such an arm, found on
   2026-12-15 in the readings of the rounds of pull requests 836 and 839 (the same test block holds it)
   ([knowledge/a-borrow-outlives-its-source.md](knowledge/a-borrow-outlives-its-source.md)). Each
-  such construct of the C# compiler has a line in a fenced program of `ListTests`, and each of stage 1
-  a check in its test block of the refusal (`ArmAssigns`), and a refusal counts every form that changes
-  a place. Gate: `compiler-tests`
+  such construct of the C# compiler has a line in a fenced program of `ListTests`, each of stage 1 that
+  takes a count a line in its fenced programs of strings and of lists that `SelfHostTests` runs, and
+  each of stage 1 that rests on its refusal a check in its test block of the refusal (`ArmAssigns`), and
+  a refusal counts every form that changes a place. A change of the list outside such an arm, which
+  stage 1 builds, stands open (issue 844). Gate: `compiler-tests`
   (`ListTests.No_block_is_read_or_written_after_it_is_freed`, and `CheckerTests` for the changes
-  the walk counts, `SelfHostTests.Stage_1_s_own_tests_pass_under_kurz_test` for stage 1's refusal) for the shapes those tests hold; a borrowing construct no program reaches, and a
-  change the walk does not count: review rule "compiler".
+  the walk counts, `SelfHostTests.Stage_1_s_own_tests_pass_under_kurz_test` for stage 1's refusal and
+  its fenced programs) for the shapes those tests hold; a borrowing construct no program reaches, and a
+  change the walk does not count: review rule "compiler"; the open shape of issue 844: HAZARD (#844).
 
 - **A module global the emitter declares is declared where its existence is decided once.** A
   helper builds the helpers it calls inside its own body (`Helper` in `Emit/Emitter.Data.cs`), so a

@@ -51,9 +51,10 @@ a map, a capture of a type parameter's type counts by the type each instantiatio
 closure of an instantiation that gives it `int` is released as it is (the reading of issue 39, comment
 7762636568), and an instance ends the search; such a closure's environment whose last count ends waits
 on a work list, what its captures hold is let go of from there, after the value that held it, it is
-not let go of in parts, and the closures that one value holds go on the list in that value's order,
-the last of them ending first
-*(assumed, §3: the build's reading of "(c) A work list only where it is needed", issue 829)*. No case
+not let go of in parts *(assumed, §3: the build's reading of "(c) A work list only where it is needed",
+issue 829)*, and the closures that one value holds go on the list in that value's order, the last of
+them ending first (§3, the owner, 2026-12-16, issue 39, comment 7762453925, "(a) Last ends first
+(Recommended)"). No case
 shows the order: a release runs no code of the
 program between two fields, and a handle that closes at its last count (S5) shows it only outside
 the program, where the compiler's tests read it from a runtime that writes the descriptor of each
