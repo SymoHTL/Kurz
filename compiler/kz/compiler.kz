@@ -9443,6 +9443,10 @@ string StringBytes(Emit e, string text) {
 // (T1); every other member of `string` is not read.
 Value | Fail StringCall(Emit e, Call m) {
     id = After(m.Callee, 1)
+    if id == "Join" {
+        return JoinCall(e, m)
+    }
+
     lossy = id == "FromUtf8Lossy"
     if (!lossy && id != "FromUtf8") || m.Args.Count != 2 {
         return Unsupported(m.Line, "the member `{id}` of `string`")
@@ -9516,6 +9520,62 @@ Value | Fail StringCall(Emit e, Call m) {
     r = Temp(e)
     Line(e, "  {r} = load {Ir(result)}, ptr {slot}")
     return Value(result, r, false)
+}
+
+// X6: `string.Join(separator, texts)` of a string and a list of strings, the strings with the separator between two of them, joined by
+// the standard library's `Join`, as the C# emitter's `EmitStringJoin` joins a list of strings: the new string, or the empty string
+// where it has no bytes (Made). The separator and the list are borrowed for the call; a block the system refuses, or one past the
+// largest `int`, is the library's `asked`, which ends the program (M9, T15). Other arguments are not read.
+Value | Fail JoinCall(Emit e, Call m) {
+    if m.Args.Count != 3 {
+        return Unsupported(m.Line, "`string.Join` of other than two arguments")
+    }
+
+    separator = Evaluate(e, m.Args[1], StringType())
+    list = Evaluate(e, m.Args[2], ListOf("string"))
+    if separator.Type != StringType() || list.Type != ListOf("string") {
+        return Unsupported(m.Line, "`string.Join` of other than a `string` and a list of strings")
+    }
+
+    count = Got(e, "sext i32 {ListCount(e, list.Ir)} to i64")
+    made = NewSlot(e, "i64")
+    asked = Asked(e)
+    texts = ItemsOf(e, list.Ir)
+    joined = Got(e, "call ptr {Fn(e, "std.Join.")}(ptr {texts}, i64 {count}, ptr {TextBytes(e, separator)}, i64 {TextCount(e, separator)}, ptr {made}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    return MadeText(e, joined, Got(e, "load i64, ptr {made}"), Value(NoType(), "", false))
+}
+
+// X5, X6: the string a function of the standard library made, as the C# emitter's `Made` reads it: the string `same` itself, held once
+// more, where the count is -1 and `same` holds a string; the empty string where it is 0; else the new block's bytes, a string that
+// holds a block (T15).
+Value MadeText(Emit e, string bytes, string made, Value same) {
+    slot = NewSlot(e, "%kz.str")
+    done = Label(e)
+    if same.Type == StringType() {
+        kept = Label(e)
+        other = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp eq i64 {made}, -1")}, label %{kept}, label %{other}")
+        Open(e, kept)
+        Retained(e, same)
+        Line(e, "  store %kz.str {same.Ir}, ptr {slot}")
+        Line(e, "  br label %{done}")
+        Open(e, other)
+    }
+
+    empty = Label(e)
+    some = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {made}, 0")}, label %{empty}, label %{some}")
+    Open(e, empty)
+    Line(e, "  store %kz.str {Constant(e, "")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, some)
+    marked = Got(e, "or i64 {made}, -9223372036854775808")
+    text = Got(e, "insertvalue %kz.str {Got(e, "insertvalue %kz.str undef, ptr {bytes}, 0")}, i64 {marked}, 1")
+    Line(e, "  store %kz.str {text}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(StringType(), Got(e, "load %kz.str, ptr {slot}"), false)
 }
 
 // ---- the counts (R1) ------------------------------------------------------------------------------------------------------
@@ -12265,7 +12325,7 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // probed, grown, rehashed, switched onto SipHash-1-3, changed, walked and freed, the hash of a key, and the end of a program whose
 // system gave no randomness (M9, M10); the reading of the monotonic clock (S25); and a file read whole (S6), the path as C reads it
 // and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
-// deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2).
+// deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2); the strings of a list joined (X6).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -12314,6 +12374,7 @@ List<string> Wanted() {
     keys.Add("rt.common.WaitCut.")
     keys.Add("std.Sha256Hash.")
     keys.Add("std.HexEncode.")
+    keys.Add("std.Join.")
     for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk"] {
         keys.Add("std.{name}.")
     }
@@ -13091,7 +13152,7 @@ test "an escape of one character, four digits after u and eight after U writes t
     check(Verdict("print(\"\\u00E\")\n") == "1 unknown-escape")
 }
 
-test "a char and string.Join are not supported" {
+test "a char and string.Join of a string are not supported" {
     check(Verdict("c = 'a'\nprint(c)\n") == "1 not supported")
     check(Verdict("print(string.Join(\",\", \"a\"))\n") == "1 not supported")
 }
@@ -13579,4 +13640,12 @@ test "string.FromUtf8 gives the string of bytes that are UTF-8, or the case Inva
     check(!Writes(program, "@\"rt.common.Utf8Lossy.\""))
     check(Writes("print(string.FromUtf8Lossy(\"a\".Bytes))\n", "@\"rt.common.Utf8Lossy.\""))
     check(Verdict("print(string.FromUtf8(1))\n") == "1 not supported")
+}
+
+test "string.Join joins a list of strings with the separator between two of them, by a function of the standard library (X6)" {
+    program = "xs = [\"a\", \"b\"]\nprint(string.Join(\", \", xs))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call ptr @\"std.Join.\"(ptr "))
+    check(Verdict("print(string.Join(\",\", [1]))\n") == "1 not supported")
+    check(Verdict("print(string.Join(\",\"))\n") == "1 not supported")
 }
