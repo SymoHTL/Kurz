@@ -3279,7 +3279,8 @@ Expr | Fail ParseList(Cursor c) {
 // in sight (L9, V10), or of a `data` type without fields (D8); a call of a function, which may stand before its declaration
 // (F6), or of a `data` type's constructor (D2); a list (ParseList) and a new list, `List<T>()` and `Bytes()` (M9); a conversion to
 // an integer type, `int(x)` (T10); and `string` before a member, `string.FromUtf8Lossy(b)` (T15), the name of an integer type or
-// `bool` before one, `int.MaxValue` (T2), and `instant` and `timestamp` before one, `timestamp.Now` (S15, S25).
+// `bool` before one, `int.MaxValue` (T2), and `instant` and `timestamp` before one, `timestamp.Now` (S15, S25), and `duration`,
+// `duration.FromSeconds(n)` (T38).
 Expr | Fail ParseAtom(Cursor c) {
     if IsSign(Peek(c), "[") {
         return ParseList(c)
@@ -3300,7 +3301,7 @@ Expr | Fail ParseAtom(Cursor c) {
         return Call(t.Line, t.Text, ParseArguments(c))
     }
 
-    if (IsWord(t, "string") || IsWord(t, "instant") || IsWord(t, "timestamp") || (t.Kind == Tk.Word && (IsIntegerWord(t.Text) || IsRealWord(t.Text))) || IsWord(t, "bool")) && IsSign(Peek(c), ".") {
+    if (IsWord(t, "string") || IsWord(t, "instant") || IsWord(t, "timestamp") || IsWord(t, "duration") || (t.Kind == Tk.Word && (IsIntegerWord(t.Text) || IsRealWord(t.Text))) || IsWord(t, "bool")) && IsSign(Peek(c), ".") {
         return Name(t.Line, t.Text)
     }
 
@@ -6610,7 +6611,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
 // its path through the fields of fields; through an immutable variable, a parameter or a loop's variable `assign-immutable` (D4).
 // Through a `mut` variable, a member that is no field is `unknown-name` (V10), and the `Number` of a value of an enum that numbers
 // none `enum-number` (D20); through another variable the C# compiler names both errors, which this compiler does not name. A path
-// through a value of another type is not read. In a function, a root named as a top-level variable is `unknown-name` (F16,
+// through a time value is `assign-immutable` or `unknown-name` (T39), and one through a value of another type is not read. In a function, a root named as a top-level variable is `unknown-name` (F16,
 // V10), as `Load` gives a read of it. The value stored is counted as R1 counts a string a field holds: taken over from its
 // region, or counted once more where something else holds it (`Owned`), and the value it overwrites let go of after the store
 // (`StoreOver`); a `data` value is a structure in its variable's own place, no block, but where IsBlock reads its type as one,
@@ -6641,6 +6642,16 @@ void | Fail EmitSetField(Emit e, SetField s) {
             DataOf d => owner = d.Name
             EnumOf x => owner = x.Name
             else => owner = ""
+        }
+
+        if IsTime(TypeName(type)) {
+            // T39, S25: a member of a time value is read and never written, `assign-immutable` (M4), and one its type does not have
+            // `unknown-name` (V10), as the C# checker's `MemberOf` gives them; through an immutable variable `assign-immutable` (D4)
+            if fixed || (type == DurationType() && (TotalScale(id) > 0 || id == "WholeNanoseconds")) || (type == InstantType() && id == "Elapsed") {
+                return Fail(s.Line, "assign-immutable", "`{id}` is no field of a data value and cannot be assigned (M4)")
+            }
+
+            return Fail(s.Line, "unknown-name", "{Article(type)} has no member `{id}` (V10)")
         }
 
         if owner == "" {
@@ -8123,6 +8134,57 @@ int BigBits(List<long> big) {
     return bits
 }
 
+// A `long` that is not negative as an integer of any size.
+List<long> BigOf(long value) {
+    mut out = List<long>()
+    mut long rest = value
+    while rest > 0 {
+        out.Add(rest & 4294967295)
+        rest = rest / 4294967296
+    }
+
+    return out
+}
+
+// An integer of any size times a count of nanoseconds of T38's units: one less than 2 to the 31st at once, and a greater one, a
+// multiple of 1000, as 1000 times its thousandth.
+List<long> BigTimes(List<long> big, long times) {
+    if times < 2147483648 {
+        return BigMulAdd(big, times, 0)
+    }
+
+    return BigMulAdd(BigTimes(big, times / 1000), 1000, 0)
+}
+
+// An integer of any size over 2 to `bits`, the rest dropped.
+List<long> BigShiftRight(List<long> big, int bits) {
+    mut out = List<long>()
+    mut long unit = 1
+    for i in 0..<bits % 32 {
+        unit = unit * 2
+    }
+
+    skip = bits / 32
+    if skip >= big.Count {
+        return out
+    }
+
+    for i in skip..<big.Count {
+        mut long limb = big[i] / unit
+        if i + 1 < big.Count {
+            limb = limb | ((big[i + 1] % unit) * (4294967296 / unit))
+        }
+
+        out.Add(limb)
+    }
+
+    while out.Count > 0 && out[out.Count - 1] == 0 {
+        out.RemoveAt(out.Count - 1)
+    }
+
+    return out
+}
+
 Value | Fail Evaluate(Emit e, Expr x, Type want) {
     if Literal(x) {
         reach = Reach(e, want)
@@ -8225,8 +8287,9 @@ Value | Fail Load(Emit e, Name n) {
 // D1, D14: a field of a `data` value, read with a dot; D12: a value of an enum, `Plan.Free`; D18: the number of a value of an
 // enum whose declaration numbers its values, `Number`, an `int`, which an enum that numbers none does not have (`enum-number`,
 // D20). Another member of a `data` value, of a value of an enum or of the name of a type of the file is `unknown-name` (D1, D12,
-// V10), but `From` of an enum's name, a function, which stands here with no call (`syntax`, D18, F11); a member of a value of
-// another type is not read. No count is taken of the field read, which borrows its value as a parameter and a loop's variable
+// V10), but `From` of an enum's name, a function, which stands here with no call (`syntax`, D18, F11); T39: the counts of a
+// duration, `TotalSeconds` and its siblings and `WholeNanoseconds`, any other member of a duration or a timestamp `unknown-name`;
+// a member of a value of another type is not read. No count is taken of the field read, which borrows its value as a parameter and a loop's variable
 // do (R1): nothing changes the variable it is read from while the statement uses it, since stage 1 reads a `mut` argument only at a
 // call that is its statement whole or the value that declares a variable whole (WholeCall), a method changes the fields of its
 // instance and no variable, and stage 1 refuses an assignment of that variable, and a `mut` argument of it, and a change of a list it holds, in an arm of a postfix
@@ -8305,6 +8368,11 @@ Value | Fail EmitMember(Emit e, Member m) {
         return WallNow(e)
     }
 
+    if type == "duration" {
+        // T38: the constructors of a time of a count are called; no member of the type stands with no call (V10)
+        return Fail(m.Line, "unknown-name", "`duration` has no member `{m.Id}` (V10)")
+    }
+
     target = Evaluate(e, m.Target, NoType())
     if target.Type == InstantType() {
         if m.Id != "Elapsed" {
@@ -8314,6 +8382,31 @@ Value | Fail EmitMember(Emit e, Member m) {
         // S25, T31: `instant.Now - t`, the reading taken first and the clock read after it, `overflow` in every build
         now = MonotonicNow(e)
         return Checked(e, "sub", now, target, DurationType(), m.Line)
+    }
+
+    if target.Type == DurationType() {
+        // T39: `d.TotalSeconds` and its siblings, the count of nanoseconds as the nearest `double` divided by the nanoseconds of the
+        // unit, as the C# emitter's `DurationTotal` writes it, and `WholeNanoseconds`, the exact `long`; any other member is
+        // `unknown-name` (V10), C#'s components, `Seconds`, among them
+        scale = TotalScale(m.Id)
+        if scale > 0 {
+            count = Got(e, "sitofp i64 {target.Ir} to double")
+            if scale == 1 {
+                return Value(DoubleType(), count, false)
+            }
+
+            return Value(DoubleType(), Got(e, "fdiv double {count}, {RealIr(RealOf("{scale}", false).Bits)}"), false)
+        }
+
+        if m.Id == "WholeNanoseconds" {
+            return Value(LongType(), target.Ir, false)
+        }
+
+        return Fail(m.Line, "unknown-name", "a `duration` has no member `{m.Id}` (V10)")
+    }
+
+    if target.Type == TimestampType() {
+        return Fail(m.Line, "unknown-name", "a `timestamp` has no member `{m.Id}` (V10)")
     }
     if IsList(target.Type) {
         if m.Id != "Count" {
@@ -8403,6 +8496,185 @@ Value ClockNow(Emit e, string clock, Type type) {
     now = Temp(e)
     Line(e, "  {now} = load i64, ptr {slot}")
     return Value(type, now, false)
+}
+
+// T38: the nanoseconds of one unit of a constructor of a time of a count, as the C# checker's `TimeFrom` gives them: one for each
+// unit of a duration literal (L14), `duration.FromSeconds` and its siblings, and on a `timestamp` the seconds and the milliseconds
+// since 1970; 0 for a member that is none.
+long TimeScale(string type, string member) {
+    if type == "timestamp" {
+        return match member {
+            "FromUnixSeconds" => 1000000000
+            "FromUnixMilliseconds" => 1000000
+            else => 0
+        }
+    }
+
+    return match member {
+        "FromNanoseconds" => 1
+        "FromMicroseconds" => 1000
+        "FromMilliseconds" => 1000000
+        "FromSeconds" => 1000000000
+        "FromMinutes" => 60000000000
+        "FromHours" => 3600000000000
+        "FromDays" => 86400000000000
+        else => 0
+    }
+}
+
+// T39: the nanoseconds of the unit a duration's `TotalX` member counts in, the unit of `duration.FromX`, 0 for a member that is none.
+long TotalScale(string member) {
+    if !member.StartsWith("Total") {
+        return 0
+    }
+
+    return TimeScale("duration", "From{After(member, 5)}")
+}
+
+// T38: `duration.FromSeconds(n)` and the other constructors of a time of a count (TimeScale), as the C# checker's `CheckTimeFrom`
+// reads them and its emitter's `EmitTimeFrom` writes them: the count's own type picks the form, an integer that widens to `long`
+// the `long` form, multiplied, and any other number the `double` form (TimeOfReal); both raise `overflow` where the time leaves 64
+// bits, in every build (T31). A count of another type is `type-mismatch` (T1), and a constant whose time does not fit
+// `constant-overflow` at the count's line (T6), a `ulong` one decided by the `double` it rounds to. Other than one count, a call
+// with no value, `null`, a value of a union, `null` among its cases, and a constant this compiler keeps no value of, an operation on
+// real constants, which the C# checker folds, are not read.
+Value | Fail TimeFrom(Emit e, Call m, Type result, long scale) {
+    form = "`{TypeName(result)}{m.Callee}`"
+    if m.Args.Count != 2 {
+        return Unsupported(m.Line, "{form} given other than one count")
+    }
+
+    x = m.Args[1]
+    line = LineOf(x)
+    count = Evaluate(e, x, NoType())
+    if count.Type == VoidType() || count.Type == NullType() || IsUnion(count.Type) {
+        return Unsupported(line, "{form} given a call with no value, `null` or a union")
+    }
+
+    if !IsNumberType(count.Type) {
+        return Fail(line, "type-mismatch", "{Article(count.Type)} where a `long` is required (T1, T38)")
+    }
+
+    real = !(IsInteger(count.Type) && Widens(count.Type, LongType()))
+    if IsConstant(x) {
+        if !count.Fixed {
+            return Unsupported(line, "{form} of a real constant this compiler does not fold")
+        }
+
+        mut fits = true
+        if !IsInteger(count.Type) {
+            fits = NanosecondsFit(HexValue(count.Ir), scale)
+        } else {
+            k = ConstantOf(count, line)
+            if real {
+                fits = NanosecondsFit(RealOf("{k}", false).Bits, scale)
+            } else {
+                fits = k <= long.MaxValue / scale && k >= long.MinValue / scale
+            }
+        }
+
+        if !fits {
+            return Fail(line, "constant-overflow", "{form} of the constant does not fit {Article(result)} (T6, T38)")
+        }
+    }
+
+    if real {
+        return TimeOfReal(e, ToReal(e, count, DoubleType()), result, scale, m.Line)
+    }
+
+    whole = Widen(e, count, LongType())
+    if scale == 1 {
+        return Value(result, whole.Ir, false)
+    }
+
+    return Checked(e, "mul", whole, Value(LongType(), "{scale}", true), result, m.Line)
+}
+
+// T38: the time of a `double` count of units of `scale` nanoseconds, as the C# emitter's `EmitTimeFrom` writes it: the count split
+// at its point, its whole units multiplied as a `long` and its fraction's product rounded to the nearest nanosecond, ties to even,
+// where the error of that product (`fma`) decides a product rounded onto a half, so that the double's exact value is rounded once;
+// a count of nanoseconds rounded whole. NaN and an infinity fail the range and raise `overflow`, in every build (T31).
+Value TimeOfReal(Emit e, Value count, Type result, long scale, int line) {
+    Use(e, "llvm.trunc.f64", "declare double @llvm.trunc.f64(double)")
+    Use(e, "llvm.rint.f64", "declare double @llvm.rint.f64(double)")
+    Use(e, "llvm.fma.f64", "declare double @llvm.fma.f64(double, double, double)")
+    least = RealIr(RealOf("-9223372036854775808", false).Bits)
+    most = RealIr(RealOf("9223372036854775808", false).Bits)
+    if scale == 1 {
+        nearest = Got(e, "call double @llvm.rint.f64(double {count.Ir})")
+        RaiseUnless(e, Got(e, "and i1 {Got(e, "fcmp oge double {nearest}, {least}")}, {Got(e, "fcmp olt double {nearest}, {most}")}"), line)
+        return Value(result, Got(e, "fptosi double {nearest} to i64"), false)
+    }
+
+    whole = Got(e, "call double @llvm.trunc.f64(double {count.Ir})")
+    RaiseUnless(e, Got(e, "and i1 {Got(e, "fcmp oge double {whole}, {least}")}, {Got(e, "fcmp olt double {whole}, {most}")}"), line)
+    units = Checked(e, "mul", Value(LongType(), Got(e, "fptosi double {whole} to i64"), false), Value(LongType(), "{scale}", true), result, line)
+    fraction = Got(e, "fsub double {count.Ir}, {whole}")
+    unit = RealIr(RealOf("{scale}", false).Bits)
+    product = Got(e, "fmul double {fraction}, {unit}")
+    error = Got(e, "call double @llvm.fma.f64(double {fraction}, double {unit}, double {Got(e, "fneg double {product}")})")
+    near = Got(e, "call double @llvm.rint.f64(double {product})")
+    off = Got(e, "fsub double {product}, {near}")
+    zero = RealIr(0)
+    one = RealIr(RealOf("1", false).Bits)
+    up = Got(e, "and i1 {Got(e, "fcmp oeq double {off}, {RealIr(RealOf("0.5", false).Bits)}")}, {Got(e, "fcmp ogt double {error}, {zero}")}")
+    down = Got(e, "and i1 {Got(e, "fcmp oeq double {off}, {RealIr(RealOf("-0.5", false).Bits)}")}, {Got(e, "fcmp olt double {error}, {zero}")}")
+    raised = Got(e, "select i1 {up}, double {Got(e, "fadd double {near}, {one}")}, double {near}")
+    rounded = Got(e, "select i1 {down}, double {Got(e, "fsub double {raised}, {one}")}, double {raised}")
+    return Checked(e, "add", units, Value(LongType(), Got(e, "fptosi double {rounded} to i64"), false), result, line)
+}
+
+// T31, T38: a test that raises `overflow` at the line where it does not hold, in every build.
+void RaiseUnless(Emit e, string holds, int line) {
+    fail = Label(e)
+    ok = Label(e)
+    Line(e, "  br i1 {holds}, label %{ok}, label %{fail}")
+    Open(e, fail)
+    Raise(e, "overflow", line)
+    Open(e, ok)
+}
+
+// T38: whether the nanoseconds of a count, a `double`'s bits, of units of `scale` nanoseconds each fit 64 bits (Nanoseconds), as
+// the C# checker's `NanosecondsOf` finds them: less than 2 to the 63rd, or 2 to the 63rd itself where the count is negative; NaN and
+// an infinity fit none.
+bool NanosecondsFit(long bits, long scale) {
+    if int((bits >> 52) & 2047) == 2047 {
+        return false
+    }
+
+    n = Nanoseconds(bits, scale)
+    return BigBits(n) < 64 || (bits < 0 && BigCompare(n, BigShift(BigOf(1), 63)) == 0)
+}
+
+// T38: the magnitude of the nanoseconds of a finite count, a `double`'s bits, of units of `scale` nanoseconds each, the double's
+// exact value rounded to the nearest nanosecond, ties to even, as the C# checker's `NanosecondsOf` rounds it.
+List<long> Nanoseconds(long bits, long scale) {
+    mut exponent = int((bits >> 52) & 2047)
+    mut long mantissa = bits & 4503599627370495
+    if exponent == 0 {
+        // a subnormal: no hidden bit
+        exponent = 1
+    } else {
+        mantissa = mantissa | 4503599627370496
+    }
+
+    // the count is the mantissa times 2 to the power of the exponent less 1075
+    product = BigTimes(BigOf(mantissa), scale)
+    shift = exponent - 1075
+    mut nanoseconds = product
+    if shift >= 0 {
+        nanoseconds = BigShift(product, shift)
+    } else {
+        whole = BigShiftRight(product, 0 - shift)
+        rest = BigSub(product, BigShift(whole, 0 - shift))
+        half = BigCompare(BigShift(rest, 1), BigShift(BigOf(1), 0 - shift))
+        nanoseconds = whole
+        if half > 0 || (half == 0 && whole.Count > 0 && whole[0] % 2 == 1) {
+            nanoseconds = BigMulAdd(whole, 1, 1)
+        }
+    }
+
+    return nanoseconds
 }
 
 // A call of a function of the file (F1, F6), each argument of its parameter's type or an `int` widened to its `long` (T8); of a
@@ -12562,14 +12834,15 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return StringCall(e, m)
     }
 
-    if named == "timestamp" {
-        // T38: a time of a count of seconds or milliseconds since 1970 is not read; another function of the type is `unknown-name`
-        // (V10), as the C# checker reads it
-        if m.Callee == ".FromUnixSeconds" || m.Callee == ".FromUnixMilliseconds" {
-            return Unsupported(m.Line, "`timestamp{m.Callee}` (T38)")
+    if named == "duration" || named == "timestamp" {
+        // T38: the constructors of a time of a count (TimeFrom); another function of the type is `unknown-name` (V10), as the C#
+        // checker reads it
+        scale = TimeScale(named, After(m.Callee, 1))
+        if scale == 0 {
+            return Fail(m.Line, "unknown-name", "`{named}` has no member `{After(m.Callee, 1)}` (V10)")
         }
 
-        return Fail(m.Line, "unknown-name", "`timestamp` has no member `{After(m.Callee, 1)}` (V10)")
+        return TimeFrom(e, m, Prim(named), scale)
     }
 
     if named == "File" {
@@ -15030,6 +15303,74 @@ test "timestamp.Now reads the wall clock, a timestamp and a duration add and sub
     check(Verdict("timestamp At(instant t) => t\nprint(At(instant.Now))\n") == "1 type-mismatch")
     check(Verdict("print(timestamp.Then)\n") == "1 unknown-name")
     check(Verdict("print(timestamp.FromSeconds(5))\n") == "1 unknown-name")
+}
+
+test "duration.FromSeconds and its siblings make a time of a count, whose own type picks the long or the double form (T38)" {
+    check(Verdict("int n = 90\nlong big = 2\nprint(duration.FromMinutes(n))\nprint(duration.FromDays(big))\nprint(duration.FromSeconds(1.5))\nprint(timestamp.FromUnixSeconds(1.5))\nprint(timestamp.FromUnixMilliseconds(1793179801500))\n") == "ok true")
+    check(TimeScale("duration", "FromNanoseconds") == 1 && TimeScale("duration", "FromMicroseconds") == 1000 && TimeScale("duration", "FromMilliseconds") == 1000000)
+    check(TimeScale("duration", "FromSeconds") == 1000000000 && TimeScale("duration", "FromMinutes") == 60000000000 && TimeScale("duration", "FromHours") == 3600000000000)
+    check(TimeScale("duration", "FromDays") == 86400000000000 && TimeScale("timestamp", "FromUnixSeconds") == 1000000000 && TimeScale("timestamp", "FromUnixMilliseconds") == 1000000)
+    check(TimeScale("duration", "FromUnixSeconds") == 0 && TimeScale("timestamp", "FromSeconds") == 0 && TimeScale("duration", "FromWeeks") == 0)
+    check(Writes("int n = 90\nprint(duration.FromSeconds(n))\n", "sext i32"))
+    check(Writes("long n = 2\nprint(timestamp.FromUnixMilliseconds(n))\n", ", i64 1000000)"))
+    check(WritesIn("long n = 2\nprint(duration.FromDays(n))\n", "llvm.smul.with.overflow.i64", true))
+    check(!Writes("long n = 2\nprint(duration.FromNanoseconds(n))\n", "llvm.smul.with.overflow"))
+    check(Writes("double c = 1.5\nprint(duration.FromSeconds(c))\n", "call double @llvm.fma.f64(double %"))
+    check(Writes("double c = 1.5\nprint(duration.FromSeconds(c))\n", ", 0x3FE0000000000000"))
+    check(Writes("double c = 1.5\nprint(duration.FromSeconds(c))\n", ", 0xBFE0000000000000"))
+    check(WritesIn("double c = 1.5\nprint(duration.FromSeconds(c))\n", "llvm.sadd.with.overflow.i64", true))
+    check(Writes("double c = 2.5\nprint(duration.FromNanoseconds(c))\n", "call double @llvm.rint.f64(double %"))
+    check(!Writes("double c = 2.5\nprint(duration.FromNanoseconds(c))\n", "call double @llvm.trunc.f64("))
+    check(Writes("double c = 2.5\nprint(duration.FromNanoseconds(c))\n", "fcmp oge double"))
+    check(Writes("ulong u = 5\nprint(duration.FromNanoseconds(u))\n", "uitofp i64"))
+    check(Writes("float f = 1.5f\nprint(duration.FromSeconds(f))\n", "@llvm.fma.f64(double %"))
+    check(Verdict("print(duration.FromSeconds(\"90\"))\n") == "1 type-mismatch")
+    check(Verdict("print(duration.FromSeconds(true))\n") == "1 type-mismatch")
+    check(Verdict("print(duration.FromDays(106752))\n") == "1 constant-overflow")
+    check(Verdict("print(duration.FromDays(106751))\n") == "ok true")
+    check(Verdict("print(duration.FromDays(-106752))\n") == "1 constant-overflow")
+    check(Verdict("print(duration.FromDays(-106751))\n") == "ok true")
+    check(Verdict("print(duration.FromSeconds(10000000000UL))\n") == "1 constant-overflow")
+    check(Verdict("print(duration.FromSeconds(9000000000UL))\n") == "ok true")
+    check(Verdict("print(duration.FromNanoseconds(9223372036854775807.0))\n") == "1 constant-overflow")
+    check(Verdict("print(duration.FromNanoseconds(-9223372036854775808.0))\n") == "ok true")
+    check(Verdict("print(duration.FromSeconds(\n1e300))\n") == "2 constant-overflow")
+    check(Verdict("print(duration.FromSeconds(0.0 / 0.0))\n") == "1 not supported")
+    check(Verdict("print(duration.FromSeconds(1, 2))\n") == "1 not supported")
+    check(Verdict("print(duration.FromWeeks(1))\n") == "1 unknown-name")
+    check(Verdict("print(timestamp.FromUnixDays(1))\n") == "1 unknown-name")
+    check(Verdict("print(duration.FromSeconds)\n") == "1 unknown-name")
+}
+
+test "a count of nanoseconds is the double's exact value rounded to the nearest, ties to even, and fits 64 bits or not at all (T38)" {
+    check(Nanoseconds(RealOf("2.5", false).Bits, 1) == BigOf(2))
+    check(Nanoseconds(RealOf("3.5", false).Bits, 1) == BigOf(4))
+    check(Nanoseconds(RealOf("2.6", false).Bits, 1) == BigOf(3))
+    check(Nanoseconds(RealOf("0.30917081949999997", false).Bits, 1000000000) == BigOf(309170819))
+    check(Nanoseconds(RealOf("-0.25", false).Bits, 1000000000) == BigOf(250000000))
+    check(Nanoseconds(RealOf("1e16", false).Bits, 1) == BigOf(10000000000000000))
+    check(Nanoseconds(RealOf("1.5", false).Bits, 86400000000000) == BigOf(129600000000000))
+    check(NanosecondsFit(RealOf("-9223372036854775808", false).Bits, 1))
+    check(!NanosecondsFit(RealOf("9223372036854775808", false).Bits, 1))
+    check(!NanosecondsFit(RealOf("-9223372036854777856", false).Bits, 1))
+    check(NanosecondsFit(RealOf("9223372036854774784", false).Bits, 1))
+}
+
+test "a duration's TotalSeconds and its siblings are its count of a unit as a double, and WholeNanoseconds its exact long (T39)" {
+    check(Verdict("d = 1500ms\nprint(d.TotalSeconds)\nprint(d.TotalNanoseconds)\nlong n = d.WholeNanoseconds\nprint(n)\nprint(90s.TotalMinutes)\n") == "ok true")
+    check(Writes("d = 1500ms\nprint(d.TotalSeconds)\n", ", 0x41CDCD6500000000"))
+    check(Writes("d = 1500ms\nprint(d.TotalNanoseconds)\n", "sitofp i64"))
+    check(!Writes("d = 1500ms\nprint(d.TotalNanoseconds)\n", "fdiv double"))
+    check(TotalScale("TotalHours") == 3600000000000 && TotalScale("TotalWeeks") == 0 && TotalScale("FromHours") == 0)
+    check(Verdict("d = 1500ms\nprint(d.Seconds)\n") == "2 unknown-name")
+    check(Verdict("t = timestamp.Now\nprint(t.Year)\n") == "2 unknown-name")
+    check(Verdict("print(duration.Zero)\n") == "1 unknown-name")
+    check(Verdict("mut d = 1500ms\nd.TotalSeconds = 1.0\nprint(d)\n") == "2 assign-immutable")
+    check(Verdict("mut d = 1500ms\nd.WholeNanoseconds = 1\nprint(d)\n") == "2 assign-immutable")
+    check(Verdict("mut d = 1500ms\nd.Seconds = 1\nprint(d)\n") == "2 unknown-name")
+    check(Verdict("d = 1500ms\nd.Seconds = 1\nprint(d)\n") == "2 assign-immutable")
+    check(Verdict("mut i = instant.Now\ni.Elapsed = 1s\nprint(i.Elapsed)\n") == "2 assign-immutable")
+    check(Verdict("mut t = timestamp.Now\nt.Elapsed = 1s\nprint(t)\n") == "2 unknown-name")
 }
 
 test "functions of one name are told apart by their parameters, and a call picks the one its arguments fit (F12 to F14)" {
