@@ -9443,7 +9443,8 @@ string StringBytes(Emit e, string text) {
 // (T1); every other member of `string` is not read.
 Value | Fail StringCall(Emit e, Call m) {
     id = After(m.Callee, 1)
-    if id != "FromUtf8Lossy" || m.Args.Count != 2 {
+    lossy = id == "FromUtf8Lossy"
+    if (!lossy && id != "FromUtf8") || m.Args.Count != 2 {
         return Unsupported(m.Line, "the member `{id}` of `string`")
     }
 
@@ -9456,6 +9457,16 @@ Value | Fail StringCall(Emit e, Call m) {
         return Fail(m.Line, "type-mismatch", "{Article(list.Type)} where a `Bytes` is required (T1)")
     }
 
+    // T15: `string.FromUtf8` gives the case `InvalidUtf8` with the count of the bytes before the first sequence that is not UTF-8, as
+    // the C# emitter's `EmitFromUtf8` does
+    mut Type result = StringType()
+    if !lossy {
+        mut cases = List<Type>()
+        cases.Add(StringType())
+        cases.Add(RecordType("InvalidUtf8"))
+        result = UnionType(e, cases)
+    }
+
     count = Temp(e)
     invalid = Temp(e)
     good = Temp(e)
@@ -9464,7 +9475,7 @@ Value | Fail StringCall(Emit e, Call m) {
     Line(e, "  {invalid} = call i64 {Fn(e, "rt.common.Utf8Invalid.")}(ptr {items}, i64 {count})")
     e.Slots = e.Slots + 1
     slot = "%v{e.Slots}"
-    Alloca(e, "  {slot} = alloca %kz.str\n")
+    Alloca(e, "  {slot} = alloca {Ir(result)}\n")
     valid = Label(e)
     bad = Label(e)
     done = Label(e)
@@ -9483,17 +9494,28 @@ Value | Fail StringCall(Emit e, Call m) {
     Line(e, "  {pointer} = insertvalue %kz.str undef, ptr {bytes}, 0")
     Line(e, "  {text} = insertvalue %kz.str {pointer}, i64 {marked}, 1")
     Line(e, "  {chosen} = select i1 {none}, %kz.str {Constant(e, "")}, %kz.str {text}")
-    Line(e, "  store %kz.str {chosen}, ptr {slot}")
+    if lossy {
+        Line(e, "  store %kz.str {chosen}, ptr {slot}")
+    } else {
+        Line(e, "  store {Ir(result)} {MakeUnion(e, result, StringType(), chosen)}, ptr {slot}")
+    }
+
     Line(e, "  br label %{done}")
     Open(e, bad)
-    other = Temp(e)
-    Line(e, "  {other} = call %kz.str {Fn(e, "rt.common.Utf8Lossy.")}(ptr {items}, i64 {count})")
-    Line(e, "  store %kz.str {other}, ptr {slot}")
+    if lossy {
+        other = Temp(e)
+        Line(e, "  {other} = call %kz.str {Fn(e, "rt.common.Utf8Lossy.")}(ptr {items}, i64 {count})")
+        Line(e, "  store %kz.str {other}, ptr {slot}")
+    } else {
+        at = Got(e, "insertvalue {Ir(RecordType("InvalidUtf8"))} undef, i32 {Got(e, "trunc i64 {invalid} to i32")}, 0")
+        Line(e, "  store {Ir(result)} {MakeUnion(e, result, RecordType("InvalidUtf8"), at)}, ptr {slot}")
+    }
+
     Line(e, "  br label %{done}")
     Open(e, done)
     r = Temp(e)
-    Line(e, "  {r} = load %kz.str, ptr {slot}")
-    return Value(StringType(), r, false)
+    Line(e, "  {r} = load {Ir(result)}, ptr {slot}")
+    return Value(result, r, false)
 }
 
 // ---- the counts (R1) ------------------------------------------------------------------------------------------------------
@@ -13547,4 +13569,14 @@ test "Sha256.Hash gives the digest of bytes and Hex.Encode their hexadecimal dig
     check(Verdict("print(Hex.Encode())\n") == "1 argument-mismatch")
     check(Verdict("print(Sha256.Hash(1))\n") == "1 not supported")
     check(Verdict("print(Hex.Decode(\"a\"))\n") == "1 not supported")
+}
+
+test "string.FromUtf8 gives the string of bytes that are UTF-8, or the case InvalidUtf8 with the count before the first sequence that is not (T15)" {
+    program = "match string.FromUtf8(\"a\".Bytes) \{\n    string s => print(s)\n    InvalidUtf8 x => print(x.At)\n}\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call i64 @\"rt.common.Utf8Invalid.\"(ptr "))
+    check(Writes(program, " = insertvalue %\"stage1.d.InvalidUtf8\" undef, i32 "))
+    check(!Writes(program, "@\"rt.common.Utf8Lossy.\""))
+    check(Writes("print(string.FromUtf8Lossy(\"a\".Bytes))\n", "@\"rt.common.Utf8Lossy.\""))
+    check(Verdict("print(string.FromUtf8(1))\n") == "1 not supported")
 }
