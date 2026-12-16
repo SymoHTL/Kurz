@@ -712,23 +712,19 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     }
 
     /// <summary>
-    /// Y2, Y3, Y12, E3: a case under <c>kurz test</c>, its program's tests run as the command runs them, each in a process of its own
-    /// (<see cref="TestRunner"/>), with the seed 0 and the trace on, the case's count of threads given each process, in the directory of
-    /// its build: the header's lines hold the blocks and the counts, with the log line of each crash that a case of a crash leaves out
-    /// (<see cref="LeftOut"/>) taken out of the standard error each test's block shows, and the run's exit code is 1 where a test failed,
-    /// else 0; a case that throws names the id and the place of the words under the first <c>FAILED</c> line.
+    /// Y2, Y3, Y12, Y18, E3: a case under <c>kurz test</c>, its program's tests run as the command runs them with no option, each in a
+    /// process of its own, a skipped one in none (<see cref="TestRunner.Write"/>), with the seed 0 and the trace on, the case's count of
+    /// threads given each process, in the directory of its build: the header's lines hold the blocks and the counts, with the log line of
+    /// each crash that a case of a crash leaves out (<see cref="LeftOut"/>) taken out of the standard error each test's block shows, and the
+    /// run's exit code is 1 where a case throws, else 0; a case that throws names the id and the place of the words under the first
+    /// <c>FAILED</c> line.
     /// </summary>
     private static void TestCase(string relativePath, CaseHeader header, EmittedProgram program, string executable, string? threads)
     {
         var environment = new Dictionary<string, string?> { ["KURZ_TRACE"] = null, ["KURZ_LOG"] = null, ["KURZ_THREADS"] = threads };
-        var text = new System.Text.StringBuilder();
-        var passed = 0;
-        TestRunner.Run(executable, program.Tests, relativePath, 0, Environment.ProcessorCount, Path.GetDirectoryName(executable), environment, (i, result) =>
-        {
-            text.Append(TestRunner.Block(program.Tests[i], result with { Error = LeftOut(result.Error, header.Rules, CutCallees.Contains(relativePath)) }, 0));
-            passed += result.Passed ? 1 : 0;
-        });
-        text.Append(TestRunner.Summary(program.Tests.Count, passed));
+        using var text = new StringWriter();
+        var code = TestRunner.Write(executable, program.Tests, relativePath, 0, Environment.ProcessorCount, Path.GetDirectoryName(executable), environment, TestOptions.None, text,
+            result => result with { Error = LeftOut(result.Error, header.Rules, CutCallees.Contains(relativePath)) });
         var output = Toolchain.Lines(text.ToString());
         // U63, U64: in a case that names its loop, a chain's ID, which a thread draws at random (U17), stands in the header as `<chain>`,
         // where the words under a test's `FAILED` line list the loop's waits (Y5; chapter 0)
@@ -742,7 +738,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
             Assert.EndsWith($" at {relativePath}:{header.ErrorLine}", output[failed + 1], StringComparison.Ordinal);
         }
 
-        Assert.Equal(header.Expectation == Expectation.Throws, passed < program.Tests.Count);
+        Assert.Equal(header.Expectation == Expectation.Throws ? 1 : 0, code);
     }
 
     [Fact]

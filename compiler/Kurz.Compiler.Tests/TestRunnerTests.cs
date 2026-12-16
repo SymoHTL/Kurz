@@ -66,7 +66,7 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
         Assert.Equal("run 1", thrown.Message);
     }
 
-    private static readonly TestEntry Seventh = new("\"a\"", 7, TestRunner.DefaultBound);
+    private static readonly TestEntry Seventh = new("\"a\"", 7, TestRunner.DefaultBound, "a", [], null);
 
     [Fact]
     public void A_process_that_wrote_its_ok_line_last_and_ended_with_0_passed_and_what_it_wrote_before_is_its_output()
@@ -116,8 +116,112 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
         // Y3 (assumed there: the order and the indent): an empty line stays empty
         Assert.Equal("test \"a\" ... ok\n    x\n\n    y\n    e\n", TestRunner.Block(Seventh, new TestResult(true, [], "x\n\ny", "e\n"), 5));
         Assert.Equal("test \"a\" ... FAILED (seed 18446744073709551615)\n    thrown \"down\" at f.kz:8\n    x\n", TestRunner.Block(Seventh, new TestResult(false, ["thrown \"down\" at f.kz:8"], "x\n", ""), ulong.MaxValue));
-        Assert.Equal("1 test: 1 passed, 0 failed, 0 not run\n", TestRunner.Summary(1, 1));
-        Assert.Equal("3 tests: 1 passed, 2 failed, 0 not run\n", TestRunner.Summary(3, 1));
+        Assert.Equal("1 test: 1 passed, 0 failed, 0 not run\n", TestRunner.Summary(1, 1, 0));
+        Assert.Equal("3 tests: 1 passed, 2 failed, 0 not run\n", TestRunner.Summary(3, 1, 2));
+    }
+
+    private static readonly TestEntry[] Picked =
+    [
+        new("\"adds\"", 1, TestRunner.DefaultBound, "adds", ["fast"], null),
+        new("\"renames a user\"", 5, TestRunner.DefaultBound, "renames a user", ["slow", "db"], null),
+        new("\"Renames twice\"", 9, TestRunner.DefaultBound, "Renames twice", [], "flaky"),
+        new("\"counts\"", 13, TestRunner.DefaultBound, "counts", ["slow"], null),
+    ];
+
+    private static string PickedBy(string? filter, string[] only, string[] exclude) =>
+        string.Join(", ", Picked.Where(new TestOptions(filter, only, exclude, false, false).Picks).Select(t => t.Name));
+
+    [Fact]
+    public void A_run_picks_the_tests_whose_name_holds_the_filter_that_carry_a_tag_of_only_and_none_of_exclude()
+    {
+        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults): the part of the name's value, case-sensitive; a
+        // union of the tags of `--only` given more than once; `--exclude` wins over `--only`; and the three joined as an and
+        Assert.Equal("adds, renames a user, Renames twice, counts", PickedBy(null, [], []));
+        Assert.Equal("renames a user", PickedBy("rename", [], []));
+        Assert.Equal("Renames twice", PickedBy("Rename", [], []));
+        Assert.Equal("adds, renames a user", PickedBy(null, ["fast", "db"], []));
+        Assert.Equal("counts", PickedBy(null, ["slow"], ["db"]));
+        Assert.Equal("adds, Renames twice, counts", PickedBy(null, [], ["db"]));
+        Assert.Equal("counts", PickedBy("s", ["slow"], ["db"]));
+    }
+
+    [Theory]
+    [InlineData("nothing", new string[0], new string[0], "error: no test matches the filter (nothing)\n")]
+    [InlineData(null, new[] { "net" }, new string[0], "error: no test matches the tags (--only net)\n")]
+    [InlineData(null, new[] { "fast", "net" }, new string[0], "error: no test matches the tags (--only fast --only net)\n")]
+    [InlineData(null, new[] { "slow" }, new[] { "slow" }, "error: no test matches the tags (--only slow --exclude slow)\n")]
+    [InlineData("adds", new string[0], new[] { "net" }, "error: no test matches the filter (adds) and the tags (--exclude net)\n")]
+    [InlineData("adds", new string[0], new[] { "fast" }, "error: no test matches the filter (adds) and the tags (--exclude fast)\n")]
+    [InlineData("twice", new string[0], new string[0], null)]
+    [InlineData(null, new[] { "fast" }, new[] { "db" }, null)]
+    [InlineData(null, new string[0], new string[0], null)]
+    public void A_run_whose_options_leave_every_test_out_or_name_a_tag_no_test_carries_ends_with_the_line_that_names_what_was_given(string? filter, string[] only,
+        string[] exclude, string? line)
+    {
+        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults, Q1 and Q11, and the words of the tags and of both,
+        // the reading of the build): a tag nobody wrote ends the run though a test is left; a run that picks only a skipped test is no such
+        // end; and a run with neither option never ends so
+        Assert.Equal(line, TestRunner.Unmatched(Picked, new TestOptions(filter, only, exclude, false, false)));
+    }
+
+    [Fact]
+    public void A_skipped_test_starts_no_process_and_fails_the_run_unless_skips_are_allowed_and_a_test_left_out_writes_nothing()
+    {
+        // Y3, Y18 (§13, assumed: issue 833, comment 7772341891): no program stands at the executable's path, so a test that started a process
+        // would fail with `callee-crashed`; the skipped test's line in its place, the test left out no line, both not run, and the exit code
+        // 1 where skips are not allowed, else 0; the event of a skipped test names its reason and 0 ms
+        var missing = Path.Combine(Path.GetTempPath(), "kurz-tests-no-such-program");
+        var tests = Picked[1..3];
+        (int, string) Ran(TestOptions options)
+        {
+            using var output = new StringWriter();
+            var code = TestRunner.Write(missing, tests, "f.kz", 5, 2, null, new Dictionary<string, string?>(), options, output);
+            return (code, output.ToString());
+        }
+
+        const string text = "test \"Renames twice\" ... skipped (flaky)\n2 tests: 0 passed, 0 failed, 2 not run\n";
+        Assert.Equal((1, text), Ran(new TestOptions("twice", [], [], false, false)));
+        Assert.Equal((0, text), Ran(new TestOptions("twice", [], [], true, false)));
+        var (code, json) = Ran(new TestOptions("twice", [], [], true, true));
+        Assert.Equal(0, code);
+        Assert.Matches("^\\{\"type\":\"test\",\"name\":\"Renames twice\",\"result\":\"skipped\",\"ms\":0,\"seed\":5,\"output\":\"flaky\"\\}\n"
+            + "\\{\"type\":\"summary\",\"name\":\"f\\.kz\",\"result\":\"passed\",\"ms\":[0-9]+,\"seed\":5,\"output\":\"2 tests: 0 passed, 0 failed, 2 not run\"\\}\n$", json);
+        var (all, written) = Ran(TestOptions.None); // the positive control: the test that is not skipped starts a process, which is not there
+        Assert.Equal(1, all);
+        Assert.Contains("test \"renames a user\" ... FAILED (seed 5)\n    callee-crashed", written, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_event_is_a_line_of_json_with_six_fields_the_lines_under_a_tests_line_unindented_and_control_characters_alone_escaped()
+    {
+        // Y18 (the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed there: the output, and
+        // escapes for control characters alone, where System.Text.Json's encoders escape a character outside the BMP and U+2028 too)
+        Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"passed\",\"ms\":12,\"seed\":5,\"output\":\"x\\n\\ny\\ne\\n\"}\n",
+            TestRunner.Event(Seventh, new TestResult(true, [], "x\n\ny", "e\n", 12), 5));
+        Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"failed\",\"ms\":3,\"seed\":18446744073709551615,\"output\":\"thrown \\\"down\\\" at f.kz:8\\nx\\n\"}\n",
+            TestRunner.Event(Seventh, new TestResult(false, ["thrown \"down\" at f.kz:8"], "x\n", "", 3), ulong.MaxValue));
+        Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"skipped\",\"ms\":0,\"seed\":5,\"output\":\"needs a server\"}\n",
+            TestRunner.Event(Seventh, new TestResult(false, [], "", "", 0, "needs a server"), 5));
+        var outside = char.ConvertFromUtf32(0x1F600);
+        var text = string.Concat("a\"b\\c", (char)1, "\n\t\r\b\f", (char)0x7F, (char)0x85, "é", outside, (char)0x2028, (char)0xFFFD);
+        Assert.Equal(string.Concat("\"a\\\"b\\\\c\\u0001\\n\\t\\r\\b\\f\\u007F\\u0085é", outside, (char)0x2028, (char)0xFFFD, "\""), TestRunner.Quoted(text));
+        using var parsed = System.Text.Json.JsonDocument.Parse(TestRunner.Event("summary", text, "failed", 0, 0, text));
+        Assert.Equal(["type", "name", "result", "ms", "seed", "output"], parsed.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(text, parsed.RootElement.GetProperty("output").GetString());
+        // a test's output is read as UTF-8 (`Processes`), whose bytes that are no UTF-8 .NET makes U+FFFD as Rust's `from_utf8_lossy`
+        // does, one for the three bytes of a cut sequence of four, the example of its documentation
+        byte[] cut = [.. "Hello "u8, 0xF0, 0x90, 0x80, .. "World"u8];
+        Assert.Equal("Hello " + (char)0xFFFD + "World", System.Text.Encoding.UTF8.GetString(cut));
+    }
+
+    [Fact]
+    public void A_skipped_tests_block_is_its_line_with_its_reason_and_the_counts_write_the_tests_not_run()
+    {
+        // Y3, Y18 (§13, assumed: issue 833, comment 7772341891): `skipped (reason)` and nothing under it; every test of the file counted, those
+        // neither passed nor failed not run
+        Assert.Equal("test \"a\" ... skipped (needs a server)\n", TestRunner.Block(Seventh, new TestResult(false, ["x"], "y\n", "", 0, "needs a server"), 5));
+        Assert.Equal("3 tests: 1 passed, 0 failed, 2 not run\n", TestRunner.Summary(3, 1, 0));
+        Assert.Equal("1 test: 0 passed, 0 failed, 1 not run\n", TestRunner.Summary(1, 0, 0));
     }
 
     [Theory]
@@ -142,12 +246,16 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
     }
 
     [Fact]
-    public void Each_test_of_the_build_carries_its_line_and_its_bound_60_s_where_it_writes_none()
+    public void Each_test_of_the_build_carries_its_line_its_bound_60_s_where_it_writes_none_its_name_its_tags_and_its_skip()
     {
-        // Y16: the bound by default and the one a test writes after `within`, read from the build
-        var compilation = Builder.Compile(SourceText.FromString("program.kz", "test \"a\" {\n}\n\ntest \"b\" within 10min {\n}\n"), [], toolchain.Runtime, testBuild: true, tests: true);
+        // Y16: the bound by default and the one a test writes after `within`, read from the build; Y18, Y27: the value of its name, which
+        // `--filter` reads, its tags in the order written, none where it writes none, and the reason of its skip, the words in any order
+        var compilation = Builder.Compile(SourceText.FromString("program.kz", "test \"a\" {\n}\n\ntest \"b\\u0041\" within 10min tags slow, net {\n}\n\n"
+            + "test \"c\" skip \"needs a server\" tags net {\n}\n"), [], toolchain.Runtime, testBuild: true, tests: true);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
-        Assert.Equal([new TestEntry("\"a\"", 1, 60_000_000_000), new TestEntry("\"b\"", 4, 600_000_000_000)], compilation.Program.Tests);
+        Assert.Equal([new TestEntry("\"a\"", 1, 60_000_000_000, "a", [], null), new TestEntry("\"b\\u0041\"", 4, 600_000_000_000, "bA", ["slow", "net"], null),
+            new TestEntry("\"c\"", 7, 60_000_000_000, "c", ["net"], "needs a server")], compilation.Program.Tests);
+        Assert.NotEqual(new TestEntry("\"a\"", 1, 1, "a", ["x", "y"], null), new TestEntry("\"a\"", 1, 1, "a", ["y", "x"], null)); // the tags in their order
         Assert.Empty(Builder.Compile(SourceText.FromString("program.kz", "test \"a\" {\n}\n"), [], toolchain.Runtime, testBuild: true).Program!.Tests); // a build of `run` runs no test
     }
 
@@ -157,10 +265,12 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
     [InlineData("test \"a\" within 5 {\n}\n", "type-mismatch", 1)]
     [InlineData("test \"a\" within {\n}\n", "syntax", 1)]
     [InlineData("d = 1s\n\ntest \"a\" within d {\n}\n", "syntax", 3)]
-    [InlineData("test \"a\" tags slow {\n}\n", "braces-required", 1)]
+    [InlineData("test \"a\" tags slow skip \"x\" within 0s {\n}\n", "bound-not-positive", 1)]
+    [InlineData("test \"a\" slow {\n}\n", "braces-required", 1)]
     public void A_tests_bound_is_a_positive_duration_written_as_a_literal(string text, string id, int line)
     {
-        // Y16, Y27 (assumed there: a literal alone, as the clause of U41 takes one), U40: another word after the name is C1's
+        // Y16, Y27 (assumed there: a literal alone, as the clause of U41 takes one), U40: after the other words too; a word after the name
+        // that is none of the three is C1's
         var compilation = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: true, tests: true);
         Assert.Contains((id, line), compilation.Diagnostics.Sorted.Select(d => (d.Id, d.Line)));
     }
