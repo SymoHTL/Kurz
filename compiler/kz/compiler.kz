@@ -787,6 +787,73 @@ bool IsKeyword(string word) => match word {
     else => false
 }
 
+// L12: the words a declared name may not be, as the C# compiler's `CoreWords.IsReserved` lists them: the core words of L18, with
+// those of actors and `impl`, and the names of the built-in types of L19.
+bool IsReserved(string word) => match word {
+    "if" => true
+    "else" => true
+    "match" => true
+    "for" => true
+    "in" => true
+    "while" => true
+    "break" => true
+    "continue" => true
+    "return" => true
+    "throw" => true
+    "mut" => true
+    "data" => true
+    "class" => true
+    "interface" => true
+    "enum" => true
+    "flags" => true
+    "with" => true
+    "equal" => true
+    "by" => true
+    "impl" => true
+    "pub" => true
+    "prot" => true
+    "internal" => true
+    "static" => true
+    "this" => true
+    "virtual" => true
+    "override" => true
+    "weak" => true
+    "raw" => true
+    "use" => true
+    "void" => true
+    "true" => true
+    "false" => true
+    "null" => true
+    "asm" => true
+    "naked" => true
+    "extern" => true
+    "Ptr" => true
+    "SizeOf" => true
+    "actor" => true
+    "spawn" => true
+    "send" => true
+    "sbyte" => true
+    "byte" => true
+    "short" => true
+    "ushort" => true
+    "int" => true
+    "uint" => true
+    "long" => true
+    "ulong" => true
+    "float" => true
+    "double" => true
+    "decimal" => true
+    "bool" => true
+    "string" => true
+    "char" => true
+    "duration" => true
+    "timestamp" => true
+    "longduration" => true
+    "longtimestamp" => true
+    "instant" => true
+    else => false
+}
+
 bool IsType(string word) => IsIntegerWord(word) || IsRealWord(word) || word == "bool" || word == "string" || IsTime(word)
 
 // T2, T26: the names of the floating-point types, `double` of 64 bits and `float` of 32, IEEE 754's binary64 and binary32.
@@ -2664,6 +2731,11 @@ Stmt | Fail ParseDeclare(Cursor c) {
     }
 
     name = Take(c)
+    if name.Kind == Tk.Word && IsReserved(name.Text) {
+        // L12: a core word where the variable's name stands, as the C# parser's `ExpectName` reports it
+        return Fail(name.Line, "reserved-word", "`{name.Text}` is a core word and cannot be the name of a variable (L12)")
+    }
+
     if !IsName(name) {
         return Unexpected(name)
     }
@@ -3280,7 +3352,7 @@ Expr | Fail ParseList(Cursor c) {
 // (F6), or of a `data` type's constructor (D2); a list (ParseList) and a new list, `List<T>()` and `Bytes()` (M9); a conversion to
 // an integer type, `int(x)` (T10); and `string` before a member, `string.FromUtf8Lossy(b)` (T15), the name of an integer type or
 // `bool` before one, `int.MaxValue` (T2), and `instant` and `timestamp` before one, `timestamp.Now` (S15, S25), and `duration`,
-// `duration.FromSeconds(n)` (T38).
+// `duration.FromSeconds(n)` (T38); a conversion to a time type, `instant(x)` (T13, T36).
 Expr | Fail ParseAtom(Cursor c) {
     if IsSign(Peek(c), "[") {
         return ParseList(c)
@@ -3299,6 +3371,11 @@ Expr | Fail ParseAtom(Cursor c) {
     t = Take(c)
     if t.Kind == Tk.Word && (IsIntegerWord(t.Text) || IsRealWord(t.Text)) && IsSign(Peek(c), "(") {
         return Call(t.Line, t.Text, ParseArguments(c))
+    }
+
+    if t.Kind == Tk.Word && IsTime(t.Text) && IsSign(Peek(c), "(") {
+        // T13, T36: a conversion to a time type, `instant(x)`, read as a call of `as` and the type's name (TimeConversion)
+        return Call(t.Line, "as {t.Text}", ParseArguments(c))
     }
 
     if (IsWord(t, "string") || IsWord(t, "instant") || IsWord(t, "timestamp") || IsWord(t, "duration") || (t.Kind == Tk.Word && (IsIntegerWord(t.Text) || IsRealWord(t.Text))) || IsWord(t, "bool")) && IsSign(Peek(c), ".") {
@@ -8719,6 +8796,10 @@ Value | Fail EmitCall(Emit e, Call c) {
         return Conversion(e, c)
     }
 
+    if c.Callee.StartsWith("as ") {
+        return TimeConversion(e, c)
+    }
+
     if c.Callee == "print" {
         return Unsupported(c.Line, "`print` as a value")
     }
@@ -10396,6 +10477,33 @@ Value | Fail Conversion(Emit e, Call c) {
     }
 
     return Value(target, Got(e, "trunc {from} {v.Ir} to {to}"), false)
+}
+
+// T10, T13, T36: a conversion to a time type, `duration(d)`, as the C# checker's `ConvertKind` reads it: one value, else
+// `argument-mismatch` (T10), of the type itself, kept as it is; a value of any other type, a number or another time type,
+// `type-mismatch`. A literal of a number, which the C# checker types by the time type that reaches it, and a call with no value or
+// a value of a union are not read.
+Value | Fail TimeConversion(Emit e, Call c) {
+    Type target = Prim(After(c.Callee, 3))
+    if c.Args.Count != 1 {
+        return Fail(c.Line, "argument-mismatch", "a conversion to `{TypeName(target)}` takes one value (T10)")
+    }
+
+    x = c.Args[0]
+    if Literal(x) {
+        return Unsupported(c.Line, "a conversion to a time type of a literal of a number")
+    }
+
+    v = Evaluate(e, x, NoType())
+    if v.Type == target {
+        return v
+    }
+
+    if v.Type == VoidType() || IsUnion(v.Type) {
+        return Unsupported(c.Line, "a conversion to a time type of a call with no value or of a union")
+    }
+
+    return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, T13, T36)")
 }
 
 // T10, T23, T26: a conversion to or from a floating-point type, as the C# checker's `ConvertNumber` and its emitter's `ToFloating`
@@ -15371,6 +15479,21 @@ test "a duration's TotalSeconds and its siblings are its count of a unit as a do
     check(Verdict("d = 1500ms\nd.Seconds = 1\nprint(d)\n") == "2 assign-immutable")
     check(Verdict("mut i = instant.Now\ni.Elapsed = 1s\nprint(i.Elapsed)\n") == "2 assign-immutable")
     check(Verdict("mut t = timestamp.Now\nt.Elapsed = 1s\nprint(t)\n") == "2 unknown-name")
+}
+
+test "a core word where a variable's name stands is reserved-word, and a conversion to a time type takes a value of that type alone (L12, T36)" {
+    check(Verdict("int instant = 1\nprint(instant)\n") == "1 reserved-word")
+    check(Verdict("mut int = 5\nprint(1)\n") == "1 reserved-word")
+    check(Verdict("string timestamp = \"a\"\nprint(1)\n") == "1 reserved-word")
+    check(Verdict("int void = 1\nprint(1)\n") == "1 reserved-word")
+    check(Verdict("int union = 1\nprint(union)\n") == "1 not supported")
+    check(Verdict("print(instant(5s))\n") == "1 type-mismatch")
+    check(Verdict("i = instant.Now\nprint(instant(i) == i)\n") == "ok true")
+    check(Verdict("print(duration(5s))\n") == "ok true")
+    check(Verdict("t = timestamp.Now\nprint(duration(t))\n") == "2 type-mismatch")
+    check(Verdict("d = 5s\nprint(timestamp(d))\n") == "2 type-mismatch")
+    check(Verdict("print(instant(5s, 1s))\n") == "1 argument-mismatch")
+    check(Verdict("print(duration(5))\n") == "1 not supported")
 }
 
 test "functions of one name are told apart by their parameters, and a call picks the one its arguments fit (F12 to F14)" {
