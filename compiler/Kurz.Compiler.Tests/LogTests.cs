@@ -216,11 +216,13 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
     [Theory]
     [InlineData("class Sink {\n    pub void Information(string s) {\n        print(\"sink {s}\")\n    }\n\n    pub void Foo(string s) {\n        print(\"foo {s}\")\n    }\n}\n\nclass Orders {\n    pub Sink Log => Sink()\n\n    pub void Pay() {\n        Log.Information(\"a\")\n    }\n}\n\no = Orders()\no.Pay()\n", 0, "sink a")]
     [InlineData("class Sink {\n    pub void Information(string s) {\n        print(\"sink {s}\")\n    }\n}\n\nclass Orders {\n    () => void report = () => Log.Information(\"in a default\")\n    Sink Log = Sink()\n\n    pub void Pay() {\n        report()\n    }\n}\n\no = Orders()\no.Pay()\n", 8, "")]
+    [InlineData("class Sink {\n    pub void Information(string s) {\n        print(\"sink {s}\")\n    }\n}\n\nclass Orders {\n    () => void report = () => Log.Information(\"in a default\")\n\n    pub Sink Log => Sink()\n\n    pub void Pay() {\n        report()\n    }\n}\n\no = Orders()\no.Pay()\n", 8, "")]
     public void Log_before_a_member_reaches_a_property_named_Log_and_in_the_default_of_a_field_before_one_named_Log_is_unknown_name(string text, int line, string printed)
     {
-        // P1, K7: `Log` before a member reads a property named `Log`, and in the default of a field declared before a field named `Log` it is
-        // `unknown-name` at that line, as `Log` alone is there, as C#'s lookup of a simple name finds a member of the enclosing type
-        // first (assumed: question 4 of the reading of pull request 839's round, at its default)
+        // P1, K7: `Log` before a member reads a property named `Log`, and in the default of a field declared before a field named `Log`, or
+        // in a field's default of a class with a property named `Log`, it is `unknown-name` at that line, as `Log` alone is there, as C#'s
+        // lookup of a simple name finds a member of the enclosing type first and C#'s CS0236 refuses an instance member in a field's
+        // initializer (assumed: question 4 of the reading of pull request 839's round, at its default)
         if (line > 0)
         {
             var refused = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: true);
