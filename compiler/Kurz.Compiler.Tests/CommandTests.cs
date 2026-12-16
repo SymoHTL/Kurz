@@ -428,7 +428,7 @@ public sealed class CommandTests : IDisposable
             "std.ListHasRoom.", "std.ListShared.", "std.ListGrow.", "std.ListCopy.", "std.ListPush.", "std.ListShorten.", "std.ListClear.",
             "std.ListOf.", "std.ListAllocate.", "std.ListTakeOver.", "std.ListString.", "std.StringList.", "rt.sys.Arguments.",
             "rt.common.InvalidArgument.", "rt.sys.Exit.", "rt.sys.MonotonicNow.", "rt.common.CPath.", "rt.common.FreePath.", "file.read.all\"",
-            "rt.sys.ErrorKind.", "rt.sys.ErrorCode.", "rt.common.WaitCut.", "std.Sha256Hash.", "std.HexEncode.", "std.Join.", "std.Split.", "std.Replace.",
+            "rt.sys.ErrorKind.", "rt.sys.ErrorCode.", "rt.common.WaitCut.", "std.Sha256Hash.", "std.HexEncode.", "std.Join.", "std.Split.", "std.Replace.", "rt.common.CommandNew.", "rt.common.CommandArgs.", "rt.common.CommandInput.", "rt.sys.CommandOutput.",
             "std.MapKeys.", "rt.common.RandomFailed.", "std.MapNew.", "std.MapHash.", "std.MapFastHash.", "std.MapRoom.", "std.MapControl.",
             "std.MapSlots.", "std.MapLongLookup.", "std.MapRehashMark.", "std.MapRehashPlace.", "std.MapEmpty.", "std.MapAdded.", "std.MapTripped.",
             "std.MapSwitched.", "std.MapGrow.", "std.MapGrown.", "std.MapCount.", "std.MapRetain.", "std.MapRelease.", "std.MapFree.",
@@ -441,6 +441,17 @@ public sealed class CommandTests : IDisposable
         }
 
         Assert.Equal(!release, lines.Any(l => l.Contains("!dbg", StringComparison.Ordinal)));
+
+        // section 2 (issue 763): the fifth line names each type the module numbered with its number, the cases of the union the
+        // runtime's `CommandOutput` gives among them, each number once, as the build of the harness numbers them
+        Assert.StartsWith("; types: ", lines[4], StringComparison.Ordinal);
+        var types = lines[4]["; types: ".Length..].Split(' ');
+        Assert.Equal(Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: !release).Program!.Types, types);
+        var numbered = types.Select(t => t.Split('=')).ToDictionary(t => t[0], t => int.Parse(t[1], CultureInfo.InvariantCulture));
+        Assert.Subset(numbered.Keys.ToHashSet(), new HashSet<string> { "ProcessOutput", "IoError", "ExitError" });
+        // in the order of the numbers, each once, and no name with a space, which would split it
+        Assert.Equal(Enumerable.Range(0, types.Length), numbered.Values);
+        Assert.DoesNotContain(types, t => t.Count(c => c == '=') != 1);
     }
 
     [Fact]
@@ -527,6 +538,9 @@ public sealed class CommandTests : IDisposable
         var first = Path.Combine(root, "first.ll");
         Assert.Equal((0, "", ""), Kurz(["runtime-ir", .. build, "-o", first]));
         var joined = File.ReadAllLines(first);
+        // section 2 (issue 763): the line `; types:` after the line `; object:`, as the first form writes it after `; names:`
+        Assert.StartsWith("; types: ", lines[5], StringComparison.Ordinal);
+        Assert.Equal(joined[4], lines[5]);
         var runtime = Builder.CheckRuntime(Builder.HostTarget ?? throw new InvalidOperationException("the runtime has no directory for this system"));
         var emitted = Toolchain.Lines(Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: !release).Program!.Ir);
         foreach (var name in new[]
@@ -539,7 +553,7 @@ public sealed class CommandTests : IDisposable
             "std.ListGrow.", "std.ListCopy.", "std.ListPush.", "std.ListShorten.", "std.ListClear.", "std.ListOf.", "std.ListAllocate.",
             "std.ListTakeOver.", "std.ListString.", "std.StringList.", "rt.sys.Arguments.", "rt.common.InvalidArgument.", "rt.sys.Exit.", "rt.sys.MonotonicNow.",
             "rt.common.CPath.", "rt.common.FreePath.", "file.read.all\"", "rt.sys.ErrorKind.", "rt.sys.ErrorCode.", "rt.common.WaitCut.",
-            "std.Sha256Hash.", "std.HexEncode.", "std.Join.", "std.Split.", "std.Replace.",
+            "std.Sha256Hash.", "std.HexEncode.", "std.Join.", "std.Split.", "std.Replace.", "rt.common.CommandNew.", "rt.common.CommandArgs.", "rt.common.CommandInput.", "rt.sys.CommandOutput.",
             "std.MapKeys.", "rt.common.RandomFailed.", "std.MapNew.", "std.MapHash.", "std.MapFastHash.", "std.MapRoom.", "std.MapControl.",
             "std.MapSlots.", "std.MapLongLookup.", "std.MapRehashMark.", "std.MapRehashPlace.", "std.MapEmpty.", "std.MapAdded.", "std.MapTripped.",
             "std.MapSwitched.", "std.MapGrow.", "std.MapGrown.", "std.MapCount.", "std.MapRetain.", "std.MapRelease.", "std.MapFree.",

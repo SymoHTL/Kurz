@@ -695,7 +695,9 @@ public static partial class Command
     /// (M10, A6); and the reading of the monotonic clock (S25), <c>rt.sys.MonotonicNow.</c>; and a file read whole (S6), <c>rt.common.CPath.</c>
     /// and <c>rt.common.FreePath.</c>, its path as C reads it, the emitter's <c>file.read.all</c>, the read, <c>rt.sys.ErrorKind.</c> and
     /// <c>rt.sys.ErrorCode.</c>, the kind and the number of its failure (S1), and <c>rt.common.WaitCut.</c>, a call a deadline cut; and the
-    /// SHA-256 of bytes and their hexadecimal digits (H1, H2), <c>std.Sha256Hash.</c> and <c>std.HexEncode.</c>;
+    /// SHA-256 of bytes and their hexadecimal digits (H1, H2), <c>std.Sha256Hash.</c> and <c>std.HexEncode.</c>; a command run (S17, S18),
+    /// <c>rt.common.CommandNew.</c>, <c>rt.common.CommandArgs.</c>, <c>rt.common.CommandInput.</c> and <c>rt.sys.CommandOutput.</c>, which
+    /// gives a union of the runtime's types;
     /// and the strings of a list joined (X6), <c>std.Join.</c>; a string split (X5), <c>std.Split.</c>;
     /// and a part of a string replaced (X5), <c>std.Replace.</c>.
     /// </summary>
@@ -711,6 +713,7 @@ public static partial class Command
         + "print(string.Join(s, ys))\n"
         + "print(u.Split(s))\n"
         + "print(u.Replace(s, t))\n"
+        + "match Command.New(s).Args(ys).Input(b).Output() {\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x.Code)\n    ExitError x => print(x.Program)\n}\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n";
 
     /// <summary>
@@ -722,7 +725,10 @@ public static partial class Command
     /// <c>; build: release</c>; <c>; clang:</c> and the path of the clang of the pinned major this command finds; and <c>; options:</c> with
     /// the options this command's build gives that clang beside the input and the output (<see cref="Clang.Options"/>), so that the joined
     /// IR is built by the clang and with the options a build of this command takes; and <c>; names:</c> with the names every file sees,
-    /// which a file's own function cannot take (<see cref="Checker.NamesEveryFileSees"/>). The names of the runtime's
+    /// which a file's own function cannot take (<see cref="Checker.NamesEveryFileSees"/>); then <c>; types:</c>, after the line
+    /// <c>; object:</c> of the second form, with each type the module numbered as <c>Name=Number</c> (<see cref="EmittedProgram.Types"/>),
+    /// so that the other compiler gives the runtime's types the numbers the runtime's unions hold (section 2, issue 763; assumed there:
+    /// the line, its place and its spelling). The names of the runtime's
     /// functions carry the line of their declaration, and the other compiler reads them from the text.
     /// <para>
     /// The second form, <c>kurz runtime-ir [--release] -o file.ll --object file.o</c> (<c>.obj</c> on Windows), writes the runtime compiled
@@ -809,7 +815,8 @@ public static partial class Command
         var newline = ir.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n"; // the IR ends its lines in CRLF on Windows
         var head = $"; build: {(release ? "release" : "test")}{newline}; clang: {clang.Path}{newline}; options: {string.Join(' ', clang.Options(program.Libraries, release, program.Lines))}{newline}"
             + $"; names: {string.Join(' ', Checker.NamesEveryFileSees.Distinct().Order(StringComparer.Ordinal))}{newline}";
-        var text = head + WithoutMain(ir);
+        var types = $"; types: {string.Join(' ', program.Types)}{newline}";
+        var text = head + types + WithoutMain(ir);
         if (objectPath is not null)
         {
             var (start, stop) = MainAt(ir);
@@ -825,7 +832,7 @@ public static partial class Command
             }
 
             var digest = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(objectPath))); // of the bytes clang wrote
-            text = head + $"; object: {digest} {Path.GetFullPath(objectPath)}{newline}" + module;
+            text = head + $"; object: {digest} {Path.GetFullPath(objectPath)}{newline}" + types + module;
         }
 
         try

@@ -868,7 +868,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         {
             var harness = Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: true).Program!;
             var newline = harness.Ir.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-            var head = string.Concat(File.ReadAllLines(stage1.TestIr).Take(4).Select(l => l + newline));
+            var head = string.Concat(File.ReadAllLines(stage1.TestIr).Take(4).Select(l => l + newline)) + $"; types: {string.Join(' ', harness.Types)}{newline}";
             var runtimeIr = Path.Combine(directory, "runtime.ll");
             File.WriteAllText(runtimeIr, head + Command.WithoutMain(harness.Ir));
             File.WriteAllText(Path.Combine(directory, "program.kz"), text);
@@ -989,6 +989,18 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         Assert.NotEmpty(lines);
         Assert.Matches("^([1-9][0-9]*) tests: \\1 passed, 0 failed, 0 not run$", lines[^1]);
         Assert.Equal(0, code);
+    }
+
+    /// <summary>
+    /// Section 2 (issue 763): stage 1 reads its own source whole, so that it can build itself; a construct its source takes up that
+    /// stage 1 does not read, or an error it finds there, fails this test with the line where stage 1 stopped.
+    /// </summary>
+    [Fact]
+    public void Stage_1_reads_its_own_source_whole()
+    {
+        var source = Path.Combine(CorpusTests.Root, Stage1.SourcePath);
+        var (code, written, error) = Processes.Capture(stage1.Executable, ["check", "--runtime", stage1.TestIr, source], CorpusDirectory, CheckLimit);
+        Assert.True((code, written, error) == (0, "", ""), $"stage 1 does not read its own source whole: exit {code}, {written}{error}");
     }
 
     [Fact]

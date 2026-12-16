@@ -376,7 +376,13 @@ definition of `kz.main`, the function the module's `main` calls, which stage 1 w
 `; build: test` or `; build: release`, the path of the clang of the pinned major the command found, `; clang: <path>`, the
 options the command's own build gives that clang beside its input and its output, `; options: -O0 -g -lgcc_s -lm` for a test
 build on Linux, and the names every file sees, which a file's own function cannot take (V9, W1), `; names: Arm AtomicBool ...`,
-so that stage 1 builds with that clang and those options and finds a function of one of those names `redeclared`. The runtime's functions keep their names, which carry
+so that stage 1 builds with that clang and those options and finds a function of one of those names `redeclared`. Its fifth
+line, `; types: ProcessOutput=0 IoError=1 ...`, names each type the module numbered, the cases of the union the runtime's
+`CommandOutput` gives among them, as `Name=Number`: its name as the IR names it without its spaces, and the number a union's tag
+holds for it, in the order of the numbers (design record, section 5, round 19, "Program-wide type number"), so that stage 1 gives
+each of those types the number the runtime's unions hold (section 2, issue 763; the line, its place and its spelling
+*(assumed)*). The harness also runs a command, `Command.New(s).Args(ys).Input(b).Output()`, so that the module holds
+`rt.common.CommandNew.`, `rt.common.CommandArgs.`, `rt.common.CommandInput.` and `rt.sys.CommandOutput.`. The runtime's functions keep their names, which carry
 the line of their declaration (`rt.common.Print.292`), and stage 1 reads them from the text. The command fails as `build` does
 where it finds no clang of the pinned major and where the runtime has no directory for the machine, with `error: the output is
 a directory` where the output is a directory, and with `error: the IR cannot be written` where the file cannot be written; each
@@ -391,7 +397,7 @@ line that names the object, and no global made linkable *(assumed)*). Its text i
 SHA-256 of the object's bytes in 64 lowercase hexadecimal digits and the object's full path, which stage 1 compares with the
 object's bytes before each link, as rustc refuses a crate another release of it built (E0514; the digest and its check
 *(assumed)*: Q2 of the reading of pull request 816's round at its default, issue 39, comment 7689935930, which the owner's
-answer to its Q1, comment 7690979429, did not decide); each function the module's `kz.main` calls, the eight this section
+answer to its Q1, comment 7690979429, did not decide); after it the line `; types:`, as the first form writes it; each function the module's `kz.main` calls, the eight this section
 names among them, and each function
 that a helper of the emitter's, a function of none of the units a build compiles (`f.`, `rt.` and `std.`), calls where `kz.main`
 reaches it through such helpers, defined without
@@ -620,8 +626,14 @@ more fit and `argument-mismatch` where none does, unless an argument has an erro
 words alone where the path is empty, and `Other`'s with the system's number after them (S1, S6); `Sha256.Hash` and `Hex.Encode`
 of bytes (H1, H2); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
 that is not UTF-8 (T15); `string.Join` of a string and a list of strings (X6); and a string's `Split` of a string and `Replace` of
-two (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; `InvalidUtf8`, `IoKind` and
-`IoError` are declared as the C# checker declares the types every file sees, after the file's own. To every other
+two (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
+in one chain, `Command.New(program)`, with `Args` of a list of strings and `Input` of bytes after it, in any number and order,
+which `Output()` ends, the union of `ProcessOutput`, `IoError` and `ExitError` the runtime gives (S17, S18), with
+`argument-mismatch` for an argument of `Output`; `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `ProcessOutput` and `ExitError`
+are declared as the C# checker declares the types every file sees, after the file's own. It reads the line `; types:` of the
+runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
+the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
+that names a type without its number, with a message that names the line. To every other
 construct and every other error, a base, `with`, a body, generic parameters and a default among them, a class
 without parentheses or with empty ones, a member of a class's body that is no method, `this`, a method as a value, a field of a
 class named as a name every file sees and named alone in a method, which the C# compiler reads as the field since issue 827, and a method so named
@@ -636,7 +648,8 @@ a union with generic parameters, one that holds itself through lists alone, with
 reads since issue 823, a file whose unions have more than one error among
 them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
-among its cases, a `char`, `string.Join` of other than a string and a list of strings, the `int?` of the `IndexOf` of a
+among its cases, a `char`, `string.Join` of other than a string and a list of strings, a `Command` other than one chain that
+`Output()` ends, `Input` of a string, a case of a union whose number is past 255, the `int?` of the `IndexOf` of a
 string and of a list, a read of a variable or a field of a nullable type, whose type the C# checker narrows by the flow before
 it (N3, N7), the text of a value that may be `null`, `null` where no nullable type stands, a map of keys of another type or of
 values of an unnamed union, a map or a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
@@ -665,6 +678,9 @@ Of the monotonic clock it calls the system's `MonotonicNow`, and the runtime's `
 Of a file read whole it calls the runtime's `CPath` and `FreePath`, the system's `ErrorKind` and `ErrorCode`, the runtime's
 `WaitCut` and `file.read.all`, the function the C# emitter writes for the read, which the runtime's IR holds (S1, S6); of a hash,
 a join, a split and a replace the standard library's `Sha256Hash`, `HexEncode`, `Join`, `Split` and `Replace` (H1, H2, X5, X6).
+Of a command it calls the runtime's `CommandNew`, `CommandArgs` and `CommandInput`, the system's `CommandOutput`, whose union holds
+the tags the line `; types:` names, and the runtime's `WaitCut`; the kind of an `IoError` that union holds, an `i8` where the C#
+emitter lays it out, it widens in place to its own `i32` (S17, S18).
 Of a map it calls the functions of the standard library the C# emitter calls, `MapNew`, `MapKeys`, `MapHash`, `MapFastHash`,
 `MapRoom`, `MapControl`, `MapSlots`, `MapLongLookup`, `MapRehashMark`, `MapRehashPlace`, `MapEmpty`, `MapAdded`, `MapTripped`,
 `MapSwitched`, `MapGrow`, `MapGrown`, `MapCount`, `MapRetain`, `MapRelease`, `MapFree`, `MapShared`, `MapCopy`, `MapErase`,

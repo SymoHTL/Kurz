@@ -320,10 +320,11 @@ data Runtime(
     int Unit,
     int Free,
     Bytes Ir,
-    Map<string, string> Calls)
+    Map<string, string> Calls,
+    Map<string, int> Numbers)
 
 // The runtime of the tests of stage 1, whose programs are read and not built: it names no function the IR defines.
-Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>())
+Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>())
 
 Runtime | Fail ReadRuntime(Bytes text) {
     n = text.Count
@@ -403,6 +404,9 @@ Runtime | Fail ReadRuntime(Bytes text) {
     unitLine = "!llvm.dbg.cu = !\{!".Bytes
     flagsLine = "!llvm.module.flags = ".Bytes
     typeWord = " = type ".Bytes
+    typesLine = "; types: ".Bytes
+    mut numbers = Map<string, int>()
+    mut typed = false
     mut line = start
     while line < n {
         mut end = line
@@ -447,6 +451,34 @@ Runtime | Fail ReadRuntime(Bytes text) {
             }
         } else if Starts(text, line, declare) {
             declared.Add(NameIn(text, line, end))
+        } else if Starts(text, line, typesLine) {
+            // section 5: each type the runtime's module numbered, `Name=Number`, wherever the line stands, which stage 1 gives the type
+            // too (TagOf), so that a union the runtime gives holds the tags stage 1 reads
+            typed = true
+            mut word = line + typesLine.Count
+            mut last = end
+            if last > word && text[last - 1] == 13 {
+                last = last - 1
+            }
+
+            while word < last {
+                mut stop = word
+                while stop < last && text[stop] != 32 {
+                    stop = stop + 1
+                }
+
+                mut equals = word
+                while equals < stop && text[equals] != 61 {
+                    equals = equals + 1
+                }
+
+                if equals == word || equals + 1 >= stop || !IsDigit(text[equals + 1]) {
+                    return Fail(1, "", "its line `; types:` names a type without its number, as `Name=Number`")
+                }
+
+                numbers[string.FromUtf8Lossy(text[word..<equals])] = int(NumberAt(text, equals + 1))
+                word = stop + 1
+            }
         } else if Starts(text, line, unitLine) {
             unit = int(NumberAt(text, line + unitLine.Count))
         } else if Starts(text, line, flagsLine) {
@@ -504,6 +536,10 @@ Runtime | Fail ReadRuntime(Bytes text) {
         }
     }
 
+    if !typed {
+        return Fail(1, "", "it has no line `; types:`, which names the number of each type of its module")
+    }
+
     if printer == "" || number == "" || raise == "" || same == "" || release == "" || allocate == "" || digits == "" || write == "" || takeOver == "" {
         return Fail(1, "", "it defines no rt.common.Print, rt.common.TextOfLong, rt.common.Raise, rt.common.Same, release.string, rt.common.AllocateString, rt.common.DigitCount, rt.common.WriteDigits or std.StringTakeOver")
     }
@@ -514,7 +550,7 @@ Runtime | Fail ReadRuntime(Bytes text) {
         }
     }
 
-    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, digest, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls)
+    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, digest, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls, numbers)
 }
 
 // The text of a line from `from` to `end`, without the carriage return a line of Windows ends in.
@@ -3319,8 +3355,10 @@ Bytes | Fail Generated(Emit e, Program program) {
     }
 
     CountHelpers(e)
-    if e.Tags.Count > 256 {
-        return Unsupported(1, "more than 256 types among the cases of the program's unions")
+    for name, tag in e.Tags {
+        if tag > 255 {
+            return Unsupported(1, "a case of a union whose type's number is past 255, which its `i8` tag does not hold")
+        }
     }
 
     for s in e.Unions {
@@ -3520,7 +3558,8 @@ void | Fail Declarations(Emit e) {
 }
 
 // S1, T15: the types every file sees, which no file declares (V9), read from their declarations as the C# checker's `BuiltInTypes`
-// declares them, after the file's own types: of those, stage 1 reads `InvalidUtf8`, `IoKind` and `IoError`.
+// declares them, after the file's own types: of those, stage 1 reads `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `ProcessOutput`
+// and `ExitError`.
 void | Fail BuiltIns(Emit e) {
     tokens = Lex(BuiltInText().Bytes, 1)
     program = ParseProgram(Cursor(tokens, 0, 1))
@@ -3539,7 +3578,7 @@ void | Fail BuiltIns(Emit e) {
     }
 }
 
-string BuiltInText() => "data InvalidUtf8(int At)\nenum IoKind \{ NotFound, PermissionDenied, AlreadyExists, NotADirectory, IsADirectory, DirectoryNotEmpty, ReadOnlyFilesystem, FilesystemLoop, StaleNetworkFileHandle, InvalidInput, InvalidFilename, ArgumentListTooLong, StorageFull, FilesystemQuotaExceeded, FileTooLarge, NotSeekable, TooManyLinks, CrossesDevices, ResourceBusy, ExecutableFileBusy, Deadlock, Interrupted, WouldBlock, OutOfMemory, Unsupported, TimedOut, BrokenPipe, AddressInUse, AddressNotAvailable, NetworkDown, NetworkUnreachable, HostUnreachable, ConnectionRefused, ConnectionReset, ConnectionAborted, NotConnected, WriteZero, InvalidData, Other }\ndata IoError(IoKind Kind, int Code, string Path)\n"
+string BuiltInText() => "data InvalidUtf8(int At)\nenum IoKind \{ NotFound, PermissionDenied, AlreadyExists, NotADirectory, IsADirectory, DirectoryNotEmpty, ReadOnlyFilesystem, FilesystemLoop, StaleNetworkFileHandle, InvalidInput, InvalidFilename, ArgumentListTooLong, StorageFull, FilesystemQuotaExceeded, FileTooLarge, NotSeekable, TooManyLinks, CrossesDevices, ResourceBusy, ExecutableFileBusy, Deadlock, Interrupted, WouldBlock, OutOfMemory, Unsupported, TimedOut, BrokenPipe, AddressInUse, AddressNotAvailable, NetworkDown, NetworkUnreachable, HostUnreachable, ConnectionRefused, ConnectionReset, ConnectionAborted, NotConnected, WriteZero, InvalidData, Other }\ndata IoError(IoKind Kind, int Code, string Path)\ndata ExitStatus(int Code, int? Signal, bool Success)\ndata ProcessOutput(ExitStatus Status, Bytes Stdout, Bytes Stderr)\ndata ExitError(string Program, ProcessOutput Output)\n"
 
 // F12: whether two functions take as many parameters of the same types, each at its place.
 bool SameParameters(Function a, Function b) {
@@ -4783,14 +4822,42 @@ string UnionIr(Emit e, Shape s) {
     return "\{ i8, [{room.Bytes / room.Align} x i{room.Align * 8}] }"
 }
 
-// The tag of a case: its type's number, given in the order in which the program first needs one, as the C# emitter numbers types.
+// The tag of a case: its type's number, the one the runtime's line `; types:` names for it, so that a union the runtime gives holds
+// the tags stage 1 reads, or else given in the order in which the program first needs one, as the C# emitter numbers types, the
+// first number that neither that line nor an earlier type holds (section 5).
 int TagOf(Emit e, Type type) {
     key = TypeName(type)
     if !e.Tags.ContainsKey(key) {
-        e.Tags[key] = e.Tags.Count
+        mut number = e.Rt.Numbers[key.Replace(" ", "")] ?? -1
+        if number < 0 {
+            number = e.Tags.Count
+            while Taken(e, number) {
+                number = number + 1
+            }
+        }
+
+        e.Tags[key] = number
     }
 
     return e.Tags[key] ?? 0
+}
+
+// Whether a type holds the number already: one the runtime's line `; types:` names, or an earlier type of the program.
+bool Taken(Emit e, int number) {
+    mut found = false
+    for name, n in e.Rt.Numbers {
+        if n == number {
+            found = true
+        }
+    }
+
+    for name, n in e.Tags {
+        if n == number {
+            found = true
+        }
+    }
+
+    return found
 }
 
 // D9: a value of a union, made of its case's tag and the value in its room (`MakeUnion`); a `void` case puts nothing there.
@@ -10626,6 +10693,14 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return HashCall(e, m, named)
     }
 
+    if m.Callee == ".Output" && IsCommandChain(m.Args[0]) {
+        return CommandCall(e, m)
+    }
+
+    if named == "Command" {
+        return Unsupported(m.Line, Chainless())
+    }
+
     if (named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type)) || ListOwner(e, m.Args[0]) != "" {
         return EmitListCall(e, m)
     }
@@ -12022,6 +12097,113 @@ string KindWords(string name) {
     return string.FromUtf8Lossy(out)
 }
 
+// ---- commands (S17, S18) -------------------------------------------------------------------------------------------------------
+
+// S17, S18: `Command.New(program)` with `Args(words)` and `Input(bytes)` after it, in one chain that `Output()` ends, as the C#
+// emitter's `EmitCommandCall` makes it: the command, the block of a list of strings the runtime's `CommandNew` makes, each member
+// appended to it in the order of the chain by the runtime's `CommandArgs` and `CommandInput`, its argument borrowed for its call;
+// `Output()` the system's `CommandOutput`, which starts the child, waits for its end and gives the union of `ProcessOutput`,
+// `IoError` and `ExitError` with the tags of the numbers the runtime's line `; types:` names (TagOf), then the runtime's `WaitCut`;
+// the command is let go of at the statement's end. The kind of the case `IoError`, an `i8` where the C# emitter lays it out
+// (Lower.EnumBits), is widened in place to stage 1's `i32`.
+Value | Fail CommandCall(Emit e, Call m) {
+    if m.Args.Count != 1 {
+        return Fail(m.Line, "argument-mismatch", "`Output` takes no argument (S18, F13)")
+    }
+
+    slot = CommandOf(e, m.Args[0])
+    run = Got(e, "load ptr, ptr {slot}")
+    mut cases = List<Type>()
+    cases.Add(RecordType("ProcessOutput"))
+    cases.Add(RecordType("IoError"))
+    cases.Add(RecordType("ExitError"))
+    whole = UnionType(e, cases)
+    failed = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {failed}")
+    result = NewSlot(e, Ir(whole))
+    // the union in the literal structure the C# emitter's call and the runtime's definition name (UnionIr)
+    given = UnionIr(e, ShapeOf(e, whole))
+    Line(e, "  store {given} {Got(e, "call {given} {Fn(e, "rt.sys.CommandOutput.")}(ptr {run}, ptr {failed})")}, ptr {result}")
+    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {Got(e, "load i64, ptr {failed}")}, %kz.str {e.FileText}, i32 {m.Line})")
+    widen = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i8 {Got(e, "load i8, ptr {result}")}, {TagOf(e, RecordType("IoError"))}")}, label %{widen}, label %{done}")
+    Open(e, widen)
+    at = Got(e, "getelementptr {Ir(whole)}, ptr {result}, i32 0, i32 1")
+    Line(e, "  store i32 {Got(e, "zext i8 {Got(e, "load i8, ptr {at}")} to i32")}, ptr {at}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    Loose(e, Value(TextsType(), run, false))
+    return Value(whole, Got(e, "load {Ir(whole)}, ptr {result}"), false)
+}
+
+// S17: whether an expression is `Command.New(...)` with `Args` and `Input` after it, a chain that `Output()` can end.
+bool IsCommandChain(Expr x) {
+    mut found = false
+    match x {
+        Call c => {
+            if c.Callee == ".New" {
+                match c.Args[0] {
+                    Name n => found = n.Id == "Command"
+                    else => found = false
+                }
+            } else if c.Callee == ".Args" || c.Callee == ".Input" {
+                found = IsCommandChain(c.Args[0])
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+// S17: the slot of the command a chain makes (IsCommandChain), each member appended in its order.
+string | Fail CommandOf(Emit e, Expr x) {
+    match x {
+        Call c => return CommandStep(e, c)
+        else => return Unsupported(LineOf(x), Chainless())
+    }
+}
+
+string | Fail CommandStep(Emit e, Call c) {
+    if c.Args.Count != 2 {
+        return Unsupported(c.Line, "a member of a `Command` given other than one argument")
+    }
+
+    if c.Callee == ".New" {
+        program = Evaluate(e, c.Args[1], StringType())
+        if program.Type != StringType() {
+            return Unsupported(c.Line, "`Command.New` of another value than a `string`")
+        }
+
+        slot = NewSlot(e, "ptr")
+        Line(e, "  store ptr {Got(e, "call ptr {Fn(e, "rt.common.CommandNew.")}(%kz.str {program.Ir})")}, ptr {slot}")
+        return slot
+    }
+
+    slot = CommandOf(e, c.Args[0])
+    if c.Callee == ".Args" {
+        words = Evaluate(e, c.Args[1], TextsType())
+        if words.Type != TextsType() {
+            return Unsupported(c.Line, "`Args` of another value than a list of strings")
+        }
+
+        Line(e, "  call void {Fn(e, "rt.common.CommandArgs.")}(ptr {slot}, ptr {words.Ir})")
+        return slot
+    }
+
+    bytes = Evaluate(e, c.Args[1], BytesType())
+    if bytes.Type != BytesType() {
+        return Unsupported(c.Line, "`Input` of another value than `Bytes`")
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.CommandInput.")}(ptr {slot}, ptr {bytes.Ir})")
+    return slot
+}
+
+// The words of a `Command` that stage 1 does not read.
+string Chainless() => "a `Command` other than one chain of `Command.New`, `Args` and `Input` that `Output()` ends"
+
 // ---- hashes (H1, H2) ----------------------------------------------------------------------------------------------------------
 
 // H1, H2: `Sha256.Hash(bytes)`, the digest, a new list the standard library's `Sha256Hash` makes, and `Hex.Encode(bytes)`, its
@@ -12381,7 +12563,8 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // system gave no randomness (M9, M10); the reading of the monotonic clock (S25); and a file read whole (S6), the path as C reads it
 // and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
 // deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2); the strings of a list joined (X6);
-// a string split (X5); a part of a string replaced (X5).
+// a string split (X5); a part of a string replaced (X5); a command made, its arguments and its input appended and its child run, its
+// output, its status or its failure given (S17, S18).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -12433,6 +12616,10 @@ List<string> Wanted() {
     keys.Add("std.Join.")
     keys.Add("std.Split.")
     keys.Add("std.Replace.")
+    keys.Add("rt.common.CommandNew.")
+    keys.Add("rt.common.CommandArgs.")
+    keys.Add("rt.common.CommandInput.")
+    keys.Add("rt.sys.CommandOutput.")
     for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk"] {
         keys.Add("std.{name}.")
     }
@@ -12599,7 +12786,7 @@ test "check takes a bool in a test, is not read in other code, and is a name bef
 string TestRuntime(string names) => TestRuntimeWithout(names, "")
 
 // TestRuntime without the definition of the function of Wanted whose key is given, or of none for "".
-string TestRuntimeWithout(string names, string missing) => "; build: test\n; clang: clang\n; options: -O0 -lm\n; names: {names}\ndefine internal void @\"rt.common.Print.7\"(i32 %p0) \{\ndefine internal void @\"release.string\"(%kz.str %a0) \{\ndefine internal %kz.str @\"rt.common.TextOfLong.9\"(i64 %p0) \{\ndefine internal void @\"rt.common.Raise.3\"() \{\ndefine internal i1 @\"rt.common.Same.4\"() \{\ndefine internal ptr @\"rt.common.AllocateString.205\"(i64 %p0) \{\ndefine internal i64 @\"rt.common.DigitCount.3651\"(i64 %p0) \{\ndefine internal void @\"rt.common.WriteDigits.1276\"(ptr %p0, i64 %p1, i32 %p2) \{\ndefine internal void @\"std.StringTakeOver.1797\"(ptr %p0, i64 %p1) \{\n{TestCalls(missing)}"
+string TestRuntimeWithout(string names, string missing) => "; build: test\n; clang: clang\n; options: -O0 -lm\n; names: {names}\n; types: Unused=200\ndefine internal void @\"rt.common.Print.7\"(i32 %p0) \{\ndefine internal void @\"release.string\"(%kz.str %a0) \{\ndefine internal %kz.str @\"rt.common.TextOfLong.9\"(i64 %p0) \{\ndefine internal void @\"rt.common.Raise.3\"() \{\ndefine internal i1 @\"rt.common.Same.4\"() \{\ndefine internal ptr @\"rt.common.AllocateString.205\"(i64 %p0) \{\ndefine internal i64 @\"rt.common.DigitCount.3651\"(i64 %p0) \{\ndefine internal void @\"rt.common.WriteDigits.1276\"(ptr %p0, i64 %p1, i32 %p2) \{\ndefine internal void @\"std.StringTakeOver.1797\"(ptr %p0, i64 %p1) \{\n{TestCalls(missing)}"
 
 // The definitions of the functions of Wanted in TestRuntime, but for the one whose key is given.
 string TestCalls(string missing) {
@@ -12704,7 +12891,7 @@ test "a data type and an enum named as a name every file sees are redeclared at 
 test "a variable, a parameter and a loop's variable named as a name every file sees are not supported" {
     mut names = List<string>()
     names.Add("gauge")
-    rt = Runtime("check", "", "", names, "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>())
+    rt = Runtime("check", "", "", names, "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>())
     check(VerdictOn("gauge = 1\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("mut gauge = 1\ngauge = 2\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("print(F(1))\nint F(int gauge) => gauge\n", rt) == "2 not supported")
@@ -13573,7 +13760,7 @@ test "the names of the runtime are read from its IR" {
 // SHA-256 and path, two types, a definition of each function stage 1 calls, which the object makes linkable, the declaration of
 // `kz.main`, and the line tables' unit and flags.
 string LinkedRuntime() {
-    head = "; build: test\n; clang: clang\n; options: -O0 -g\n; names: List\n; object: {LinkedDigest()} /o/rt.o\r\n%kz.str = type \{ ptr, i64 }\r\n%kz.unused = type \{ i8 }\n"
+    head = "; build: test\n; clang: clang\n; options: -O0 -g\n; names: List\n; object: {LinkedDigest()} /o/rt.o\r\n; types: Unused=200\r\n%kz.str = type \{ ptr, i64 }\r\n%kz.unused = type \{ i8 }\n"
     defined = "define void @\"rt.common.Print.7\"(i32 %p0, %kz.str %p1) uwtable !dbg !5 \{\ndefine internal void @\"release.string\"(%kz.str %a0) \{\ndefine %kz.str @\"rt.common.TextOfLong.9\"(i64 %p0) \{\ndefine void @\"rt.common.Raise.3\"() \{\n"
     more = "define i1 @\"rt.common.Same.4\"(%kz.str %p0, %kz.str %p1) \{\ndefine ptr @\"rt.common.AllocateString.205\"(i64 %p0) \{\ndefine i64 @\"rt.common.DigitCount.3651\"(i64 %p0) \{\ndefine void @\"rt.common.WriteDigits.1276\"(ptr %p0, i64 %p1, i32 %p2) \{\ndefine void @\"std.StringTakeOver.1797\"(ptr %p0, i64 %p1) \{\ndeclare void @kz.main()\n"
     tables = "!llvm.dbg.cu = !\{!0}\n!llvm.module.flags = !\{!3, !4}\n!0 = distinct !DICompileUnit()\n!3 = !\{i32 2, !\"Debug Info Version\", i32 3}\r\n!4 = !\{i32 7, !\"Dwarf Version\", i32 5}\n!12 = !\{}\n"
@@ -13722,4 +13909,64 @@ test "Replace gives the string with each part that is the first argument replace
     check(Writes(program, " = icmp eq i64 ") && Writes(program, ", -1\n") && Writes(program, "  call void @\"retain.string\"(%kz.str "))
     check(Verdict("s = \"ab\"\nprint(s.Replace(\"a\"))\n") == "2 argument-mismatch")
     check(Verdict("s = \"ab\"\nprint(s.Replace(1, 2))\n") == "2 not supported")
+}
+
+test "the line `; types:` gives each type it names the runtime's number, wherever it stands, and a text without it is refused (section 5)" {
+    program = "match File.ReadAll(\"a\") \{\n    Bytes b => print(b.Count)\n    IoError x => print(x.Code)\n}\n"
+    // the line after the line tables' nodes, where no line of the head stands, its line end CRLF
+    match ReadRuntime("{TestRuntime("List").Replace("; types: Unused=200\n", "")}; types: int=7 IoError=1\r\n".Bytes) {
+        Runtime r => {
+            check((r.Numbers["IoError"] ?? -1) == 1 && (r.Numbers["int"] ?? -1) == 7 && r.Numbers.Count == 2)
+            // the type the line names takes its number, and the program's own `Bytes` the first number past those taken that the line
+            // holds not, 2 where the order alone gives 1
+            check(WritesOn(program, r, "  store i8 1, ptr ") && WritesOn(program, r, "  store i8 2, ptr "))
+        }
+        Fail f => check(f.Text == "")
+    }
+
+    // the control: on a line that names neither type, the order alone numbers them, `IoError` first
+    match ReadRuntime(TestRuntime("List").Bytes) {
+        Runtime r => check(WritesOn(program, r, "  store i8 1, ptr ") && !WritesOn(program, r, "  store i8 2, ptr "))
+        Fail f => check(f.Text == "")
+    }
+
+    match ReadRuntime(TestRuntime("List").Replace("; types: Unused=200\n", "").Bytes) {
+        Runtime => check(false)
+        Fail f => check(f.Line == 1 && f.Text == "it has no line `; types:`, which names the number of each type of its module")
+    }
+
+    for line in ["; types: IoError=\n", "; types: =3\n", "; types: IoError\n", "; types: Unused=200 \n"] {
+        match ReadRuntime(TestRuntime("List").Replace("; types: Unused=200\n", line).Bytes) {
+            Runtime => check(line == "; types: Unused=200 \n")
+            Fail f => check(f.Text == "its line `; types:` names a type without its number, as `Name=Number`")
+        }
+    }
+
+    // a number past what an `i8` tag holds is not supported, and 255 is read
+    match ReadRuntime(TestRuntime("List").Replace("Unused=200", "IoError=256").Bytes) {
+        Runtime r => check(VerdictOn(program, r) == "1 not supported")
+        Fail f => check(f.Text == "")
+    }
+
+    match ReadRuntime(TestRuntime("List").Replace("Unused=200", "IoError=255").Bytes) {
+        Runtime r => check(VerdictOn(program, r) == "ok true")
+        Fail f => check(f.Text == "")
+    }
+}
+
+test "Command.New with Args and Input, which Output ends, runs a program by the runtime's functions and gives its union (S17, S18)" {
+    program = "match Command.New(\"cc\").Args([\"-v\"]).Input(\"x\".Bytes).Output() \{\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x)\n    ExitError x => print(x.Program)\n}\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call ptr @\"rt.common.CommandNew.\"(%kz.str "))
+    check(Writes(program, "  call void @\"rt.common.CommandArgs.\"(ptr "))
+    check(Writes(program, "  call void @\"rt.common.CommandInput.\"(ptr "))
+    check(Writes(program, " = call \{ i8, [6 x i64] } @\"rt.sys.CommandOutput.\"(ptr "))
+    check(Writes(program, " = zext i8 ") && Writes(program, "  call void @\"rt.common.WaitCut.\"(i64 "))
+    // the command, a list of strings, let go of where no other list of strings is
+    bare = "match Command.New(\"cc\").Output() \{\n    ProcessOutput o => print(o.Status.Code)\n    else => print(2)\n}\n"
+    check(Verdict(bare) == "ok true" && Writes(bare, "  call void @\"stage1.release.List<string>\"(ptr "))
+    // a command held by a variable, and a chain that another member ends, are not read
+    check(Verdict("c = Command.New(\"cc\")\nmatch c.Output() \{\n    ProcessOutput o => print(1)\n    else => print(2)\n}\n") == "1 not supported")
+    check(Verdict("match Command.New(\"cc\").Args([\"-v\"]).Status() \{\n    ExitStatus s => print(s.Code)\n    else => print(2)\n}\n") == "1 not supported")
+    check(Verdict("match Command.New(\"cc\").Output(1) \{\n    ProcessOutput o => print(1)\n    else => print(2)\n}\n") == "1 argument-mismatch")
 }
