@@ -2782,7 +2782,9 @@ A crash of the actor over a `File.ReadAll` or a `File.WriteAll` whose read or wr
 the call opened, which no `File` holds, as it closes a `File` of the heap it frees, at the end of that read or write, as a
 close waits for a cut call (S6, S5), and a crash over a `TcpStream.Connect` whose connection waits in the poller closes the
 socket the call opened, which no `TcpStream` holds, at once (S9) *(assumed, §12: issue 808 and its like, the close of a
-call that fell, as Rust's unwinding drops the `File` of `fs::read` and the socket of `TcpStream::connect`)*.
+call that fell, as Rust's unwinding drops the `File` of `fs::read` and the socket of `TcpStream::connect`)*. The cases of
+these closes count the descriptors of a Linux process; no case counts the handles of a Windows process, where the same
+closes are read in the build alone (issue 858).
 
 Case: [system/park-accept-first.kz](../corpus/system/park-accept-first.kz)
 ```kurz
