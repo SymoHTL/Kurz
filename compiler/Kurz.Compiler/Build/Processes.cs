@@ -30,6 +30,23 @@ public static class Processes
     /// </summary>
     public static (int Code, string Output, string Error) Capture(string file, IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan limit, IReadOnlyDictionary<string, string?>? environment = null, string? input = null)
     {
+        var run = Bounded(file, arguments, workingDirectory, limit, environment, input);
+        return (run.Code, run.Output, run.Error + run.Note);
+    }
+
+    /// <summary>
+    /// What <see cref="Bounded"/> gives of a run: the exit code, -1 as <see cref="Capture"/> gives it, what the program wrote on its two
+    /// streams, whether it ended within its limit, and what <see cref="Capture"/> adds to its error stream, empty where the program ended
+    /// within its limit and its streams with it.
+    /// </summary>
+    public sealed record BoundedRun(int Code, string Output, string Error, bool Answered, string Note);
+
+    /// <summary>
+    /// Runs a program as <see cref="Capture"/> does, and gives what the program wrote apart from what the run says of its end, and
+    /// whether the program ended within its limit, which the runner of <c>kurz test</c> reads as a test's end at its bound (Y16).
+    /// </summary>
+    public static BoundedRun Bounded(string file, IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan limit, IReadOnlyDictionary<string, string?>? environment = null, string? input = null)
+    {
         ArgumentNullException.ThrowIfNull(arguments);
         var info = new ProcessStartInfo(file)
         {
@@ -58,7 +75,7 @@ public static class Processes
             using var process = Process.Start(info);
             if (process is null)
             {
-                return (-1, string.Empty, $"`{file}` did not start");
+                return new BoundedRun(-1, string.Empty, string.Empty, true, $"`{file}` did not start");
             }
 
             if (input is null)
@@ -90,19 +107,19 @@ public static class Processes
                 var ended = End("/proc", orphans);
                 var drained = Task.WaitAll([output, error], Drain);
                 var held = Held(orphans, ended);
-                return (-1, drained ? output.Result : string.Empty, (drained ? error.Result : string.Empty) + $"\n`{file}` {ending}, and an orphan holds its output: {held}");
+                return new BoundedRun(-1, drained ? output.Result : string.Empty, drained ? error.Result : string.Empty, answered, $"\n`{file}` {ending}, and an orphan holds its output: {held}");
             }
 
             if (!answered)
             {
-                return (-1, output.Result, error.Result + $"\n`{file}` {ending}");
+                return new BoundedRun(-1, output.Result, error.Result, answered, $"\n`{file}` {ending}");
             }
 
-            return (process.ExitCode, output.Result, error.Result);
+            return new BoundedRun(process.ExitCode, output.Result, error.Result, answered, string.Empty);
         }
         catch (System.ComponentModel.Win32Exception e)
         {
-            return (-1, string.Empty, $"`{file}` did not start: {e.Message}");
+            return new BoundedRun(-1, string.Empty, string.Empty, true, $"`{file}` did not start: {e.Message}");
         }
     }
 

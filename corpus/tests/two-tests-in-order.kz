@@ -1,9 +1,9 @@
 // expect: output
-// | in first
 // | test "first" ... ok
-// | in second
+// |     in first
 // | test "second" ... ok
-// | 2 tests: 2 passed, 0 failed
+// |     in second
+// | 2 tests: 2 passed, 0 failed, 0 not run
 // command: test
 // rules: Y2
 

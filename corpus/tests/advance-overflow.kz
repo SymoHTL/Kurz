@@ -3,7 +3,7 @@
 // | test "a long wait again" ... ok
 // | test "two long waits" ... FAILED (seed 0)
 // |     overflow at tests/advance-overflow.kz:22
-// | 3 tests: 2 passed, 1 failed
+// | 3 tests: 2 passed, 1 failed, 0 not run
 // command: test
 // rules: Y10
 

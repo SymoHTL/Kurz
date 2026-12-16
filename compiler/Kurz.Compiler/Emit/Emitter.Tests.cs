@@ -16,6 +16,9 @@ public sealed partial class Emitter
     /// function the code calls is, with its own line as the statement that queued it, and named by that line, since its name, a string
     /// literal, holds what no IR name may (<see cref="Instance"/>); a trace names it <c>test "name"</c>. The runner takes the build's seed,
     /// its bits as an <c>i64</c>, and starts its generators with it before the first test, and whether the build is ordered (Y11).
+    /// Y12: each entry holds the test's seed too, which <see cref="TestRunner.SeedOf"/> derives from the build's seed and the test's name,
+    /// and the runner takes <c>KURZ_TEST</c>, read at the start as <c>KURZ_THREADS</c> is, which names the one test a process of
+    /// <c>kurz test</c> runs; the tests, with their bounds of time (Y16), are what <see cref="EmittedProgram.Tests"/> gives the command.
     /// </summary>
     private void EmitTestRun()
     {
@@ -27,11 +30,15 @@ public sealed partial class Emitter
             var name = $"@\"{key}\"";
             instances[key] = name;
             pending.Enqueue((f, NoMap, name, features, t.Line));
-            entries.Add($"{{ ptr, %kz.str, i64 }} {{ ptr {name}, %kz.str {StringValue(t.Written ?? string.Empty)}, i64 {Number(t.Line)} }}");
+            var own = unchecked((long)TestRunner.SeedOf(seed, t.Name ?? string.Empty));
+            entries.Add($"{{ ptr, %kz.str, i64, i64 }} {{ ptr {name}, %kz.str {StringValue(t.Written ?? string.Empty)}, i64 {Number(t.Line)}, i64 {Number(own)} }}");
+            var bound = t.Bound is { } b ? (long)((IntegerConstant)Model.TypeOf(b).Constant!).Value : TestRunner.DefaultBound;
+            testEntries.Add(new TestEntry(t.Written ?? string.Empty, t.Line, bound));
         }
 
-        module.Global($"@kz.tests = internal constant [{Number(entries.Count)} x {{ ptr, %kz.str, i64 }}] [{string.Join(", ", entries)}]");
-        fn.Emit($"call void {RuntimeFunction("RunTests")}(ptr @kz.tests, i64 {Number(entries.Count)}, %kz.str {StringValue(unit.File)}, i64 {Number(unchecked((long)seed))}, i1 {(ordered ? "true" : "false")})");
+        module.Global($"@kz.tests = internal constant [{Number(entries.Count)} x {{ ptr, %kz.str, i64, i64 }}] [{string.Join(", ", entries)}]");
+        var (found, named) = EmitVariable(TestRunner.Variable, "test");
+        fn.Emit($"call void {RuntimeFunction("RunTests")}(ptr @kz.tests, i64 {Number(entries.Count)}, %kz.str {StringValue(unit.File)}, i64 {Number(unchecked((long)seed))}, i1 {(ordered ? "true" : "false")}, i32 {found}, %kz.str {named})");
     }
 
     /// <summary>

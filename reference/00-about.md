@@ -66,7 +66,7 @@ carries the `Case:` line alone.
 
 // expect: output
 // | test "adds" ... ok
-// | 1 test: 1 passed, 0 failed
+// | 1 test: 1 passed, 0 failed, 0 not run
 // command: test                      optional: the case runs its program's tests, as `kurz test` does (Y2)
 // rules: Y2
 
