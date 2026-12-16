@@ -212,7 +212,8 @@ the code of a refused program (§2, the owner, 2026-11-20, comment 7051499099, Q
 at its lean). A skipped test's line is `test "name" ... skipped (<reason>)`, in its place in the order of the file,
 with nothing under it, a test left out writes no line, and a skipped test fails the run as a failed one does, with
 the exit code 1, unless `--allow-skips` is given (Y18; §13, assumed there: issue 833, comment 7772341891, the
-product pass's defaults).
+product pass's defaults); under `--allow-skips` a run whose every picked test was skipped exits with 0 *(assumed:
+the session's default)*.
 
 Case: [tests/check-fails-in-test.kz](../corpus/tests/check-fails-in-test.kz)
 ```kurz
@@ -1286,16 +1287,20 @@ every test out, or that names a tag no test of the file carries, ends before its
 error and the exit code 1, `error: no test matches the filter (<part>)`, `error: no test matches the tags (--only
 <tag> --exclude <tag>)`, the tags of `--only` first, each in the order given, or `error: no test matches the filter
 (<part>) and the tags (...)` where both are given, and a file with no test keeps Y4's words *(assumed: the product
-pass's defaults, and the words of the tags and of both, the reading of the build)*. A skipped test does not run,
+pass's defaults, Q11 of comment 7772358161 for a tag no test carries, a tag of `--exclude` among them the session's
+default, and the words of the tags and of both, the reading of the build)*. A skipped test does not run,
 and its line and the exit code stand in Y3 *(assumed: the product pass's defaults)*. Of the events, the summary's
 `name` is the file as the command line gave it, its `ms` the whole run of the tests, its `seed` the run's seed, its
 `result` `passed` where the exit code is 0, else `failed`, and its `output` the summary line without its line feed;
 a test's `name` is the value of its name, and a failed test's `output` the words and the lines its text form writes
-under its line, unindented, each ended by a line feed; `ms` and `seed` are numbers; bytes of a test's output that
+under its line, unindented, each ended by a line feed; `ms` is a number; bytes of a test's output that
 are no UTF-8 are read as U+FFFD, as Rust's `from_utf8_lossy` reads them; and a string escapes `"`, `\` and the
 control characters alone, U+0000 to U+001F and U+007F to U+009F, as System.Text.Json writes them, every other
 character standing as it is *(assumed: issue 833, comment 7772341891, the product pass's defaults, and a test's
-name, the numbers and the range of the control characters, the reading of the build)*. `--format text` is the form
+name, the number of `ms` and the range of the control characters, the reading of the build)*. `seed` is a string of
+its decimal digits, `"seed":"14451782620453091832"`, since RFC 8259 (section 6) names integers beyond 2^53 as not
+interoperable, JavaScript's `JSON.parse` rounds such a seed, and a seed is given back to `--seed` *(assumed: the
+session's default, for RFC 8259 section 6)*. `--format text` is the form
 without the option, and another value ends the command before its build with `error: format (<the value>)` on
 standard error and the exit code 1, as Y11 reads `--seed`; every option stands before the file, and `--filter` or
 `--format` given twice, `--allow-skips` given twice, or an option with no value, writes the usage on standard error
@@ -1425,7 +1430,8 @@ commas, and a word after its last name starts a word of its own; after `skip` co
 line, plain or raw, with no hole and at least one character, as a test's name is (Y1); a word given twice, `tags`
 with no name, a tag named twice in one list and `skip` with no reason are `syntax` at the line of the `test` (E4),
 and another word after the name is `braces-required` there (C1) *(assumed: issue 833, comment 7772341891, the
-product pass's defaults, and the reason's literal, the reading of the build)*.
+product pass's defaults, and the forms of the reason's literal, a hole, a `"""` block and an empty literal being no
+reason, the session's default)*.
 
 Case: [tests/test-tags.kz](../corpus/tests/test-tags.kz)
 

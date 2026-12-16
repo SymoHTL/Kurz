@@ -1290,13 +1290,13 @@ public sealed class CommandTests : IDisposable
             return (code, System.Text.RegularExpressions.Regex.Replace(output, "\"ms\":[0-9]+", "\"ms\":0"), error);
         }
 
-        Assert.Equal((1, "{\"type\":\"test\",\"name\":\"renames a user\",\"result\":\"passed\",\"ms\":0,\"seed\":7,\"output\":\"r\\n\"}\n"
-            + "{\"type\":\"test\",\"name\":\"renames twice\",\"result\":\"skipped\",\"ms\":0,\"seed\":7,\"output\":\"flaky\"}\n"
-            + $"{{\"type\":\"test\",\"name\":\"counts\",\"result\":\"failed\",\"ms\":0,\"seed\":7,\"output\":\"check-failed \\\"n == 2 (3 == 2)\\\" at {file}:16\\n\"}}\n"
-            + $"{{\"type\":\"summary\",\"name\":\"{file}\",\"result\":\"failed\",\"ms\":0,\"seed\":7,\"output\":\"4 tests: 1 passed, 1 failed, 2 not run\"}}\n", ""),
+        Assert.Equal((1, "{\"type\":\"test\",\"name\":\"renames a user\",\"result\":\"passed\",\"ms\":0,\"seed\":\"7\",\"output\":\"r\\n\"}\n"
+            + "{\"type\":\"test\",\"name\":\"renames twice\",\"result\":\"skipped\",\"ms\":0,\"seed\":\"7\",\"output\":\"flaky\"}\n"
+            + $"{{\"type\":\"test\",\"name\":\"counts\",\"result\":\"failed\",\"ms\":0,\"seed\":\"7\",\"output\":\"check-failed \\\"n == 2 (3 == 2)\\\" at {file}:16\\n\"}}\n"
+            + $"{{\"type\":\"summary\",\"name\":\"{file}\",\"result\":\"failed\",\"ms\":0,\"seed\":\"7\",\"output\":\"4 tests: 1 passed, 1 failed, 2 not run\"}}\n", ""),
             Json("--exclude", "fast"));
-        Assert.Equal((0, "{\"type\":\"test\",\"name\":\"adds\",\"result\":\"passed\",\"ms\":0,\"seed\":7,\"output\":\"a\\n\"}\n"
-            + $"{{\"type\":\"summary\",\"name\":\"{file}\",\"result\":\"passed\",\"ms\":0,\"seed\":7,\"output\":\"4 tests: 1 passed, 0 failed, 3 not run\"}}\n", ""),
+        Assert.Equal((0, "{\"type\":\"test\",\"name\":\"adds\",\"result\":\"passed\",\"ms\":0,\"seed\":\"7\",\"output\":\"a\\n\"}\n"
+            + $"{{\"type\":\"summary\",\"name\":\"{file}\",\"result\":\"passed\",\"ms\":0,\"seed\":\"7\",\"output\":\"4 tests: 1 passed, 0 failed, 3 not run\"}}\n", ""),
             Json("--only", "fast"));
     }
 

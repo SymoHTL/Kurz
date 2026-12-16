@@ -187,8 +187,8 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
         Assert.Equal((0, text), Ran(new TestOptions("twice", [], [], true, false)));
         var (code, json) = Ran(new TestOptions("twice", [], [], true, true));
         Assert.Equal(0, code);
-        Assert.Matches("^\\{\"type\":\"test\",\"name\":\"Renames twice\",\"result\":\"skipped\",\"ms\":0,\"seed\":5,\"output\":\"flaky\"\\}\n"
-            + "\\{\"type\":\"summary\",\"name\":\"f\\.kz\",\"result\":\"passed\",\"ms\":[0-9]+,\"seed\":5,\"output\":\"2 tests: 0 passed, 0 failed, 2 not run\"\\}\n$", json);
+        Assert.Matches("^\\{\"type\":\"test\",\"name\":\"Renames twice\",\"result\":\"skipped\",\"ms\":0,\"seed\":\"5\",\"output\":\"flaky\"\\}\n"
+            + "\\{\"type\":\"summary\",\"name\":\"f\\.kz\",\"result\":\"passed\",\"ms\":[0-9]+,\"seed\":\"5\",\"output\":\"2 tests: 0 passed, 0 failed, 2 not run\"\\}\n$", json);
         var (all, written) = Ran(TestOptions.None); // the positive control: the test that is not skipped starts a process, which is not there
         Assert.Equal(1, all);
         Assert.Contains("test \"renames a user\" ... FAILED (seed 5)\n    callee-crashed", written, StringComparison.Ordinal);
@@ -198,12 +198,14 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
     public void An_event_is_a_line_of_json_with_six_fields_the_lines_under_a_tests_line_unindented_and_control_characters_alone_escaped()
     {
         // Y18 (the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed there: the output, and
-        // escapes for control characters alone, where System.Text.Json's encoders escape a character outside the BMP and U+2028 too)
-        Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"passed\",\"ms\":12,\"seed\":5,\"output\":\"x\\n\\ny\\ne\\n\"}\n",
+        // escapes for control characters alone, where System.Text.Json's encoders escape a character outside the BMP and U+2028 too; the seed
+        // a string of its decimal digits, the greatest `ulong` among them, which a number beyond 2^53 would not keep in JavaScript: assumed, the
+        // session's default, for RFC 8259 section 6)
+        Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"passed\",\"ms\":12,\"seed\":\"5\",\"output\":\"x\\n\\ny\\ne\\n\"}\n",
             TestRunner.Event(Seventh, new TestResult(true, [], "x\n\ny", "e\n", 12), 5));
-        Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"failed\",\"ms\":3,\"seed\":18446744073709551615,\"output\":\"thrown \\\"down\\\" at f.kz:8\\nx\\n\"}\n",
+        Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"failed\",\"ms\":3,\"seed\":\"18446744073709551615\",\"output\":\"thrown \\\"down\\\" at f.kz:8\\nx\\n\"}\n",
             TestRunner.Event(Seventh, new TestResult(false, ["thrown \"down\" at f.kz:8"], "x\n", "", 3), ulong.MaxValue));
-        Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"skipped\",\"ms\":0,\"seed\":5,\"output\":\"needs a server\"}\n",
+        Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"skipped\",\"ms\":0,\"seed\":\"5\",\"output\":\"needs a server\"}\n",
             TestRunner.Event(Seventh, new TestResult(false, [], "", "", 0, "needs a server"), 5));
         var outside = char.ConvertFromUtf32(0x1F600);
         var text = string.Concat("a\"b\\c", (char)1, "\n\t\r\b\f", (char)0x7F, (char)0x85, "é", outside, (char)0x2028, (char)0xFFFD);

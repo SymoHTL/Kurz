@@ -318,7 +318,8 @@ or names a tag no test carries, gets `error: no test matches the filter (<part>)
 out writes no line, a skipped one starts no process and writes `test "name" ... skipped (<reason>)` in its place, both count as
 not run, and a skip ends the run with 1 unless `--allow-skips` is given (Y3, Y18). `--format json` writes, in place of the text,
 one line of JSON for each test that ran or was skipped and one for the summary, `{"type":"test","name":"adds","result":"passed",
-"ms":3,"seed":7,"output":"..."}`, the fields in that order, `result` `passed`, `failed` or `skipped`, a test's `output` the lines
+"ms":3,"seed":"7","output":"..."}`, the fields in that order, the seed a string of its decimal digits, which a number beyond 2^53
+would not keep in JavaScript (RFC 8259, section 6), `result` `passed`, `failed` or `skipped`, a test's `output` the lines
 its text form writes under its line, unindented, or its reason, and the summary's `name` the file as given, its `ms` the run's,
 its `result` `passed` where the exit code is 0, else `failed`, and its `output` the summary line; `Utf8JsonWriter` writes the
 object, and the strings are written by `TestRunner.Quoted`, which escapes `"`, `\` and the control characters alone, since the

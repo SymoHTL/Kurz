@@ -333,7 +333,7 @@ public static class TestRunner
 
     /// <summary>
     /// Y18: the event of a test under <c>--format json</c>: the type <c>test</c>, the value of its name, the result <c>passed</c>,
-    /// <c>failed</c> or <c>skipped</c>, the whole milliseconds its process took, 0 for a skipped test, the run's seed, and as its output the
+    /// <c>failed</c> or <c>skipped</c>, the whole milliseconds its process took, 0 for a skipped test, the run's seed as a string, and as its output the
     /// lines its block writes under its line, unindented, each ended by a line feed, or a skipped test's reason (§13, the owner, 2026-12-16,
     /// issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed there: the name's value and the output's lines).
     /// </summary>
@@ -349,7 +349,9 @@ public static class TestRunner
     /// Y18: an event of <c>--format json</c>, one object on a line of its own, with the six fields in this order, written by
     /// System.Text.Json's <see cref="Utf8JsonWriter"/>, each string through <see cref="Quoted"/>, since the writer's encoders escape more
     /// than the control characters, a character outside the BMP and U+2028 among it (§13, assumed: issue 833, comment 7772341891, the
-    /// fields as decided and escapes for control characters alone).
+    /// fields as decided and escapes for control characters alone). The seed is a string of its decimal digits, <c>"seed":"7"</c>, since
+    /// RFC 8259 (section 6) names integers beyond 2^53 as not interoperable, JavaScript's <c>JSON.parse</c> rounds such a seed, and a seed
+    /// is given back to <c>--seed</c> (assumed: the session's default, for RFC 8259 section 6).
     /// </summary>
     internal static string Event(string type, string name, string result, long ms, ulong seed, string output)
     {
@@ -364,7 +366,8 @@ public static class TestRunner
             json.WritePropertyName("result");
             json.WriteRawValue(Quoted(result));
             json.WriteNumber("ms", ms);
-            json.WriteNumber("seed", seed);
+            json.WritePropertyName("seed");
+            json.WriteRawValue(Quoted(seed.ToString(CultureInfo.InvariantCulture)));
             json.WritePropertyName("output");
             json.WriteRawValue(Quoted(output));
             json.WriteEndObject();
