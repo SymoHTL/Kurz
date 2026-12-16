@@ -3013,20 +3013,26 @@ public sealed partial class Checker
         _ => false,
     };
 
+    /// <summary>A lambda as the checker read it (<see cref="LambdaInfo"/>).</summary>
+    private static LambdaInfo Lambda(IReadOnlyList<VariableSymbol> parameters, IReadOnlyList<VariableSymbol> captures, FunctionType type) => new(parameters, captures, type);
+
     /// <summary>
-    /// A lambda as the checker read it (<see cref="LambdaInfo"/>), with whether a variable it captures can hold a function value: a
-    /// function value, or a type parameter, which a call can make a function type *(assumed)*, held directly or through a field of a
-    /// <c>data</c> value, a case of a union, an item of a list or a key or a value of a map (R1; section 3, "A long chain": the owner,
-    /// 2026-12-15, issue 829, comment 7734561806, "(c) A work list only where it is needed", which names such a closure the only kind
-    /// through which a chain of closures can form). An instance of a class ends the walk, as its release puts it on a work list of its
-    /// own *(assumed)*. One question for all the captures: a data type and a named union met once add nothing when met again, so each
-    /// is read once, as rustc's query cache answers <c>needs_drop</c> once per type (issue 821).
+    /// Whether a variable of one of <paramref name="types"/>, the types of a closure's captures, can hold a function value: a function
+    /// value, or a type parameter, which a call can make a function type *(assumed)*, held directly or through a field of a <c>data</c>
+    /// value, a case of a union, an item of a list or a key or a value of a map (R1; section 3, "A long chain": the owner, 2026-12-15,
+    /// issue 829, comment 7734561806, "(c) A work list only where it is needed"). The emitter asks it of each instantiation of a lambda
+    /// with the types its type arguments give, so that a closure of a generic function takes the work list only where those arguments can
+    /// make a capture hold a function value, the closure of <c>Keep&lt;int&gt;</c>, which holds an int alone, none (the reading of issue
+    /// 39, comment 7762636568). An instance of a class ends the walk, as its release puts it on a work list of its own *(assumed)*. One
+    /// question for all the captures: a named union met once adds nothing when met again, and a data type met once adds only its type
+    /// arguments when met again (<see cref="HeldArguments"/>), its fields being read once, so each declaration's fields and cases are read
+    /// once, as rustc's query cache answers <c>needs_drop</c> once per type (issue 821).
     /// </summary>
-    private static LambdaInfo Lambda(IReadOnlyList<VariableSymbol> parameters, IReadOnlyList<VariableSymbol> captures, FunctionType type)
+    internal static bool CapturesFunction(IEnumerable<KurzType> types)
     {
         HashSet<DataSymbol> path = [];
         HashSet<UnionSymbol> entered = [];
-        return new LambdaInfo(parameters, captures, type, captures.Any(v => HoldsFunctionValue(v.Type, path, entered, open: true)));
+        return types.Any(t => HoldsFunctionValue(t, path, entered, open: true));
     }
 
     // ---- what the checker does not read of instances ------------------------------------------------

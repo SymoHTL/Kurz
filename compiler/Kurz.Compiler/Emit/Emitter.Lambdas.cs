@@ -56,7 +56,7 @@ public sealed partial class Emitter
             throw Unsupported(l.Line, $"a lambda that reads a variable of type `{vector}`, whose environment is not aligned to it (R18)");
         }
 
-        var (made, environment) = Enclosed(key, name, captures, types, l.Line, listed: info.CapturesFunction);
+        var (made, environment) = Enclosed(key, name, captures, types, l.Line, listed: Checker.CapturesFunction(types));
         lambdas.Enqueue(new PendingLambda(unit, l, map, name, environment, captures, display) { Features = features, Origin = origin });
         return Temp(made, type);
     }
@@ -67,10 +67,10 @@ public sealed partial class Emitter
     /// held once more; the IR type of that environment beside it, named after <paramref name="key"/>. A lambda's (<see cref="EmitLambda"/>)
     /// and a statement's of a <c>parallel</c> block (<see cref="EmitParallel"/>), whose second copy of the statement around it makes the
     /// value again with the type <paramref name="declared"/> already (Z15). Where <paramref name="listed"/> says that a capture can hold a
-    /// function value (<see cref="LambdaInfo.CapturesFunction"/>), the environment's last count puts it on the work list of closures
-    /// (<see cref="EnlistEnvironment"/>), so that a chain of closures is freed with no stack deeper than the nesting of the types in it (R1;
-    /// section 3, "A long chain": the owner, 2026-12-15, issue 829, comment 7734561806, "(c) A work list only where it is needed"); every
-    /// other environment is let go of as it was.
+    /// function value, as <see cref="Checker.CapturesFunction"/> reads the types of this instantiation, the environment's last count puts
+    /// it on the work list of closures (<see cref="EnlistEnvironment"/>), so that a chain of closures is freed with no stack deeper than
+    /// the nesting of the types in it (R1; section 3, "A long chain": the owner, 2026-12-15, issue 829, comment 7734561806, "(c) A work
+    /// list only where it is needed"); every other environment is let go of as it was.
     /// </summary>
     private (string Value, string Environment) Enclosed(string key, string name, IReadOnlyList<VariableSymbol> captures, List<KurzType> types, int line, bool declared = false, bool listed = false)
     {
