@@ -1,5 +1,4 @@
 // expect: throws deadlock at 48
-// | 0
 // | test "keeps out calls of thirteen places" ... FAILED (seed 0)
 // |     deadlock at tests/test-restart-reentrant-places.kz:48
 // |     kept out at tests/test-restart-reentrant-places.kz:49
@@ -13,15 +12,16 @@
 // |     kept out at tests/test-restart-reentrant-places.kz:57
 // |     kept out at tests/test-restart-reentrant-places.kz:58
 // |     ... and 2 more
-// | 0
+// |     0
 // | test "keeps out calls of three places, two of them twice" ... FAILED (seed 0)
 // |     deadlock at tests/test-restart-reentrant-places.kz:48 (2 calls)
 // |     kept out at tests/test-restart-reentrant-places.kz:49 (2 calls)
 // |     kept out at tests/test-restart-reentrant-places.kz:60
-// | 0
+// |     0
 // | test "keeps out two calls of one place" ... FAILED (seed 0)
 // |     deadlock at tests/test-restart-reentrant-places.kz:48 (2 calls)
-// | 3 tests: 0 passed, 3 failed
+// |     0
+// | 3 tests: 0 passed, 3 failed, 0 not run
 // command: test
 // threads: 1
 // rules: Y5, U22

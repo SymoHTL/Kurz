@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <c>compiler-windows</c> hold, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 257;
+    private static readonly int Floor = 265;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -424,6 +424,175 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         """;
 
     /// <summary>
+    /// D10, M3, M4, R1: a program stage 1 builds lets go of every block of a `data` type that holds a value of its own type, of every list
+    /// and of every string they held, once, under the fenced allocator and behind the count, as
+    /// <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/> holds it for strings, every block of a round holding a
+    /// string whose loss over the rounds alone passes the count. The program makes a chain and drops it in a loop, holds a tree in a field
+    /// and in a case of a union, changes a copy through a path of fields after the copy, holds blocks in a list and writes an item of a copy
+    /// of it, holds itself through a list and through another type, prints a chain of a type whose only counted field holds itself, and
+    /// makes twelve chains of 100,000 links one after another, each let go of with no deeper stack than one link's, whose blocks alone pass
+    /// the count where one of them is not freed, then 64 chains of 250 pairs of links of two types in turn, a link of one of them holding
+    /// a string of 8 KiB, which pass the count where a release works the lists off for one round alone; this compiler's program of it
+    /// prints the same lines.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_block_it_made_once()
+    {
+        List<string> printed = ["exit 0", "out: Tally { N = 2, Prev = Tally { N = 1, Prev = Tally { N = 0, Prev = End } } }", "out: 2",
+            "out: n", "out: 3", "out: 1", "out: Tally { N = 202, Prev = Tally { N = 201, Prev = Tally { N = 200, Prev = End } } }",
+            "out: 2", "out: n", "out: 3", "out: 1", "out: Tally { N = 402, Prev = Tally { N = 401, Prev = Tally { N = 400, Prev = End } } }",
+            "out: 2", "out: n", "out: 3", "out: 1", "out: 1200000", "out: 6000", "out: 16000"];
+        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(printed, BuiltByStage1(Recursive, name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("recursive.kz", Recursive), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-recursive"))));
+    }
+
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_block_it_made_once"/>.</summary>
+    private const string Recursive = """
+        data End
+
+        data Node(string Text, int N, Node | End Rest)
+
+        data Leaf(int Value, string Name)
+
+        data Pair(Tree Left, Tree Right)
+
+        union Tree(Leaf, Pair)
+
+        union Kept(int, Node)
+
+        data Holder(Node First, Tree Shape)
+
+        data Kids(string Name, List<Kids> Items)
+
+        data Outer(int N, Inner | End Rest)
+
+        data Inner(string Tag, Outer Back)
+
+        data Tally(int N, Tally | End Prev)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Sum(Tree t) => match t {
+            Leaf l => l.Value
+            Pair p => Sum(p.Left) + Sum(p.Right)
+        }
+
+        int Length(Node | End chain) {
+            mut n = 0
+            mut cur = chain
+            mut going = true
+            while going {
+                match cur {
+                    Node x => {
+                        n = n + 1
+                        cur = x.Rest
+                    }
+                    End => going = false
+                }
+            }
+
+            return n
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < 600 {
+            mut Node | End chain = End
+            for i in 0..<4 {
+                chain = Node(Grown("x", 15), i, chain)
+            }
+
+            kept = kept + Length(chain)
+            Tree t = Pair(Leaf(round, Grown("l", 17)), Pair(Leaf(1, "a"), Leaf(2, "b")))
+            first = Node(Grown("y", 17), round, chain)
+            h = Holder(first, t)
+            kept = kept + Sum(h.Shape) - round
+            mut c = h
+            c.First.N = -1
+            c.First.Text = "c"
+            if h.First.N == round && c.First.N == -1 {
+                kept = kept + 1
+            }
+
+            Kept held = first
+            match held {
+                Node n => {
+                    if n.Rest == chain {
+                        kept = kept + 1
+                    }
+                }
+                int => kept = kept - 100
+            }
+
+            mut xs = [h.First, Node(Grown("a", 17), 1, End)]
+            ys = xs
+            xs[0] = Node("b", 2, xs[1])
+            if xs != ys {
+                kept = kept + 1
+            }
+
+            k = Kids(Grown("k", 17), [Kids("m", List<Kids>()), Kids("n", [Kids(Grown("o", 17), List<Kids>())])])
+            mut o = Outer(1, Inner(Grown("j", 17), Outer(0, End)))
+            o = Outer(2, Inner(Grown("i", 17), o))
+            mut Tally | End tally = End
+            for i in 0..<3 {
+                tally = Tally(i + round, tally)
+            }
+
+            if round % 200 == 0 {
+                print(tally)
+                print(xs[0].N)
+                print(k.Items[1].Name)
+                print(Sum(t) - round)
+                match o.Rest {
+                    Inner i => print(i.Back.N)
+                    End => print("end")
+                }
+            }
+
+            round = round + 1
+        }
+
+        mut long links = 0
+        for chains in 0..<12 {
+            mut Node | End deep = End
+            for i in 0..<100000 {
+                deep = Node("d", i, deep)
+            }
+
+            links = links + Length(deep)
+        }
+
+        big = Grown("t", 13)
+        mut long pairs = 0
+        for rings in 0..<64 {
+            mut ring = Outer(0, End)
+            for i in 1..<250 {
+                ring = Outer(i, Inner("{big}{i}", ring))
+            }
+
+            pairs = pairs + ring.N + 1
+        }
+
+        print(links)
+        print(kept)
+        print(pairs)
+
+        """;
+
+    /// <summary>
     /// Stage 1's build of a program, with the runtime given, a test build, and its run as <see cref="Run"/> runs a case: its exit code
     /// and the lines of both its streams, or stage 1's failure to build it. The runtime's IR is the module of
     /// <see cref="Command.RuntimeHarness"/> built with that runtime, as <c>kurz runtime-ir</c> writes it, under the head of its file.
@@ -555,7 +724,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         var lines = Toolchain.Lines(written);
         Assert.Equal("", error);
         Assert.NotEmpty(lines);
-        Assert.Matches("^([1-9][0-9]*) tests: \\1 passed, 0 failed$", lines[^1]);
+        Assert.Matches("^([1-9][0-9]*) tests: \\1 passed, 0 failed, 0 not run$", lines[^1]);
         Assert.Equal(0, code);
     }
 

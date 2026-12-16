@@ -42,7 +42,8 @@ public sealed partial class Emitter
 
         var key = $"{unit.Prefix}.{display.Replace('"', '\'')}.lambda.{Number(l.Line)}.{Number(++lambdaCount)}";
         var name = $"@\"{key}\"";
-        var captures = Model.LambdaOf(l).Captures;
+        var info = Model.LambdaOf(l);
+        var captures = info.Captures;
         if (captures.Count == 0)
         {
             lambdas.Enqueue(new PendingLambda(unit, l, map, name, null, captures, display) { Features = features, Origin = origin });
@@ -55,7 +56,7 @@ public sealed partial class Emitter
             throw Unsupported(l.Line, $"a lambda that reads a variable of type `{vector}`, whose environment is not aligned to it (R18)");
         }
 
-        var (made, environment) = Enclosed(key, name, captures, types, l.Line);
+        var (made, environment) = Enclosed(key, name, captures, types, l.Line, listed: info.CapturesFunction);
         lambdas.Enqueue(new PendingLambda(unit, l, map, name, environment, captures, display) { Features = features, Origin = origin });
         return Temp(made, type);
     }
@@ -65,9 +66,13 @@ public sealed partial class Emitter
     /// the types <paramref name="types"/>, allocated where it is made: its count, 1, the function that lets go of it, then the values, each
     /// held once more; the IR type of that environment beside it, named after <paramref name="key"/>. A lambda's (<see cref="EmitLambda"/>)
     /// and a statement's of a <c>parallel</c> block (<see cref="EmitParallel"/>), whose second copy of the statement around it makes the
-    /// value again with the type <paramref name="declared"/> already (Z15).
+    /// value again with the type <paramref name="declared"/> already (Z15). Where <paramref name="listed"/> says that a capture can hold a
+    /// function value (<see cref="LambdaInfo.CapturesFunction"/>), the environment's last count puts it on the work list of closures
+    /// (<see cref="EnlistEnvironment"/>), so that a chain of closures is freed with no stack deeper than the nesting of the types in it (R1;
+    /// section 3, "A long chain": the owner, 2026-12-15, issue 829, comment 7734561806, "(c) A work list only where it is needed"); every
+    /// other environment is let go of as it was.
     /// </summary>
-    private (string Value, string Environment) Enclosed(string key, string name, IReadOnlyList<VariableSymbol> captures, List<KurzType> types, int line, bool declared = false)
+    private (string Value, string Environment) Enclosed(string key, string name, IReadOnlyList<VariableSymbol> captures, List<KurzType> types, int line, bool declared = false, bool listed = false)
     {
         var environment = $"%\"env.{key}\"";
         if (!declared)
@@ -89,6 +94,34 @@ public sealed partial class Emitter
 
             var all = fn.Label("all");
             var walks = Walks.Select(w => fn.Label(w.ToString().ToLowerInvariant())).ToList();
+            if (listed)
+            {
+                // issue 829: at 0, the last count, and at 3, the last meeting of the third walk of a split release, the environment goes
+                // on the work list of closures, and nothing of it ends at once at 1 and 2, as with a block; the drain gives it back at 4,
+                // where the three walks let go of the captures and it is freed (DropListedEnvironment)
+                var drained = fn.Label("drained");
+                fn.Terminate($"switch i32 %a1, label %{all} [{string.Concat(walks.Select((w, i) => $" i32 {Number(i + 1)}, label %{w}"))} i32 {Number(Drained)}, label %{drained} ]");
+                fn.Block(all);
+                fn.Emit($"call void {EnlistEnvironment()}(ptr %a0)");
+                fn.Return(null);
+                for (var w = 0; w < Walks.Length; w++)
+                {
+                    fn.Block(walks[w]);
+                    if (Walks[w] == Walk.Free)
+                    {
+                        fn.Emit($"call void {EnlistEnvironment()}(ptr %a0)");
+                    }
+
+                    fn.Return(null);
+                }
+
+                fn.Block(drained);
+                ReleaseInOrder(types, Load);
+                FreeEnvironment();
+                fn.Return(null);
+                return;
+            }
+
             fn.Terminate($"switch i32 %a1, label %{all} [{string.Concat(walks.Select((w, i) => $" i32 {Number(i + 1)}, label %{w}"))} ]");
             fn.Block(all);
             if (types.Any(t => Holds(t, Walk.Listed)))
@@ -222,6 +255,33 @@ public sealed partial class Emitter
         fn.Emit($"call void {drop}(ptr {environment}, i32 0)");
         fn.Return(null);
         fn.Block(held);
+        fn.Return(null);
+    });
+
+    /// <summary>
+    /// The argument with which the drain calls the function that lets go of an environment on the work list of closures, after 0 for
+    /// all three walks and 1 to 3 for one walk each (<see cref="Enclosed"/>, <see cref="DropListedEnvironment"/>).
+    /// </summary>
+    private const int Drained = 4;
+
+    /// <summary>
+    /// In the function that lets go of the environment of a closure whose captures can hold a function value, at its last count: the
+    /// environment <c>%a0</c> put on the work list of closures, linked through its count, which is no count from there on, as the last
+    /// count of an instance puts it on its class's (<see cref="ReleaseInstance"/>), and the lists worked off unless a release is already
+    /// under way (<see cref="Enlist"/>). One list holds every such closure, whose drain calls the function each environment holds
+    /// (<see cref="DropListedEnvironment"/>), so that a chain of closures of any length is freed with no stack deeper than the nesting of
+    /// the types in it (R1; section 3, "A long chain"; issue 829).
+    /// </summary>
+    private string EnlistEnvironment() => Helper("enlist.fn", "void", ["ptr"], () => Enlist(WorkList("fn", DropListedEnvironment)));
+
+    /// <summary>
+    /// The end of an environment the work list of closures gives (<see cref="EnlistEnvironment"/>): the function that lets go of it, which
+    /// the environment holds, called with <see cref="Drained"/>, so that it lets go of the captures in the three walks of R1 and frees it.
+    /// </summary>
+    private string DropListedEnvironment() => Helper("drop.fn", "void", ["ptr"], () =>
+    {
+        var drop = fn.Value($"load ptr, ptr {fn.Value("getelementptr { i64, ptr }, ptr %a0, i32 0, i32 1")}");
+        fn.Emit($"call void {drop}(ptr %a0, i32 {Number(Drained)})");
         fn.Return(null);
     });
 

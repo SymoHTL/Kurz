@@ -1,8 +1,8 @@
 // expect: throws deadlock at 23
-// | 0
 // | test "restarts into a call it keeps out" ... FAILED (seed 0)
 // |     deadlock at tests/test-restart-reentrant.kz:23
-// | 1 test: 0 passed, 1 failed
+// |     0
+// | 1 test: 0 passed, 1 failed, 0 not run
 // command: test
 // threads: 1
 // rules: Y5, U22
