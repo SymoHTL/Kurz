@@ -158,8 +158,8 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
     public void A_run_whose_options_leave_every_test_out_or_name_a_tag_no_test_carries_ends_with_the_line_that_names_what_was_given(string? filter, string[] only,
         string[] exclude, string? line)
     {
-        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults, Q1 and Q11, and the words of the tags and of both,
-        // the reading of the build): a tag nobody wrote ends the run though a test is left; a run that picks only a skipped test is no such
+        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults, which answer Q1 and Q11 of comment 7772358161,
+        // and the words of the tags and of both, the reading of the build): a tag nobody wrote ends the run though a test is left; a run that picks only a skipped test is no such
         // end; and a run with neither option never ends so
         Assert.Equal(line, TestRunner.Unmatched(Picked, new TestOptions(filter, only, exclude, false, false)));
     }
@@ -197,8 +197,8 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
     [Fact]
     public void An_event_is_a_line_of_json_with_six_fields_the_lines_under_a_tests_line_unindented_and_control_characters_alone_escaped()
     {
-        // Y18 (the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed there: the output, and
-        // escapes for control characters alone, where System.Text.Json's encoders escape a character outside the BMP and U+2028 too; the seed
+        // Y18 (the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed: the output, and the
+        // escapes of `Quoted`, the reading of the build, where System.Text.Json's encoders escape a character outside the BMP and U+2028 too; the seed
         // a string of its decimal digits, the greatest `ulong` among them, which a number beyond 2^53 would not keep in JavaScript: assumed, the
         // session's default, for RFC 8259 section 6)
         Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"passed\",\"ms\":12,\"seed\":\"5\",\"output\":\"x\\n\\ny\\ne\\n\"}\n",

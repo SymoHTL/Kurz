@@ -1283,7 +1283,8 @@ public sealed class ParserTests
     {
         // Y16, Y18, Y27: `tags` and its names, in the order written, `skip` and its reason, the value of a plain or raw literal, and `within`
         // and its literal, in any order before the block (the owner, 2026-12-16, issue 833, comment 7772341891, "Any order, once each"); a
-        // name after `tags` is a tag, `skip` and `tags` among them, while a word after the list's last name starts a word of its own
+        // name after `tags` is a tag, `skip` and `tags` among them, while a word after the list's last name starts a word of its own; right
+        // after `tags`, such a word is a tag by the reading of the build, a question that stands open (§14; issue 833, comment 7788039600)
         var (tree, diagnostics) = Parse(program);
         Assert.Empty(diagnostics.Items);
         var test = Assert.IsType<TestDeclaration>(tree.Statements.Single());
@@ -1307,7 +1308,7 @@ public sealed class ParserTests
     public void A_word_after_a_tests_name_given_twice_or_without_what_it_takes_is_syntax_at_the_line_of_its_test(string program, string text)
     {
         // Y18, Y27, E4 (assumed: issue 833, comment 7772341891, the product pass's defaults; the reason a literal of one line with no hole
-        // and at least one character, as a name is, Y1): one `syntax` at the line of the `test`, the statement given up, and the file read
+        // and at least one character, as a name is, Y1, the session's default): one `syntax` at the line of the `test`, the statement given up, and the file read
         // on after it
         var (tree, diagnostics) = Parse(program + "\nint x = 1");
         Assert.Equal([(ErrorIds.Syntax, 1)], diagnostics.Items.Select(d => (d.Id, d.Line)));
@@ -1318,7 +1319,8 @@ public sealed class ParserTests
     [Fact]
     public void Tags_and_skip_are_names_outside_the_words_of_a_test()
     {
-        // Y27: `tags` and `skip` are words only after a test's name, so that a variable may be named so, inside a test's body too
+        // Y27: `tags` and `skip` are words only after a test's name, so that a variable may be named so, inside a test's body too; the tag
+        // `tags` right after `tags` is the reading of the build, which stands open (§14; issue 833, comment 7788039600)
         var (tree, diagnostics) = Parse("tags = [1]\nskip = 2\n\ntest \"a\" tags tags {\n    tags = 3\n    skip = tags\n}");
         Assert.Empty(diagnostics.Items);
         Assert.Equal(3, tree.Statements.Count);

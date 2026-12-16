@@ -311,7 +311,9 @@ public static partial class Command
     /// <c>--only</c> and <c>--exclude</c> each take the word after them as a tag, as often as given; <c>--allow-skips</c> stands once; and
     /// <c>--format</c> takes <c>text</c>, the form without it, or <c>json</c>, once, any other value ending the command before its build with
     /// <c>error: format (&lt;the value&gt;)</c> and the exit code 1, as <c>--seed</c> refuses one (§13, assumed: issue 833, comment
-    /// 7772341891, and the usage of a second <c>--filter</c> or <c>--format</c> and of one with no value, as of <c>--jobs</c>).
+    /// 7772341891, for the union of <c>--only</c> and of <c>--exclude</c>; item 5 of the product pass, comment 7772358161, for the refusal
+    /// of a format's value and the usage of an option with no value; and the usage of a second <c>--filter</c>, <c>--format</c> or
+    /// <c>--allow-skips</c>, the reading of the build, as of <c>--jobs</c>).
     /// </summary>
     private static int TestFile(List<string> arguments, TextWriter output, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places, Func<ulong?> draw)
     {
