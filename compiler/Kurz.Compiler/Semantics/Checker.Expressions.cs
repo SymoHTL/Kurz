@@ -2085,7 +2085,7 @@ public sealed partial class Checker
         }
 
         var lambdaType = new FunctionType(parameterTypes, result, moves.Contains(true) ? moves : null);
-        model.RecordLambda(l, new LambdaInfo(parameters, lambda.Captures.ToList(), lambdaType)); // the symbols declared here: a reader of the model never runs while the checker does
+        model.RecordLambda(l, Lambda(parameters, lambda.Captures.ToList(), lambdaType)); // the symbols declared here: a reader of the model never runs while the checker does
         return new Typed(lambdaType);
     }
 

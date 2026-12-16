@@ -38,7 +38,18 @@ unions, lists and maps, as the items of `List<L>` do with `data L(int Value, Lis
 chain too: its block whose last count ends waits on a work list as a block does, and what its items
 hold is let go of from there, after the value that held it, so that such a chain of any length is
 freed without exhausting the stack, and such a list or map is not let go of in parts *(assumed, §3:
-the build's reading of "Iterative, never crashes" for a chain through a list or a map)*. No case
+the build's reading of "Iterative, never crashes" for a chain through a list or a map)*. A closure
+whose captures can hold a function value, the only kind through which a chain of closures can form,
+is released through a work list, so that the release of a long chain of closures never nests, and
+every other closure is released as it is, at no added cost (§3, the owner, 2026-12-15, issue 829,
+comment 7734561806, "(c) A work list only where it is needed"); the cost is an analysis of captures in
+the checker, which reads each lambda's captures, and the closures that take the work list are released
+in another order. A capture can hold a function value directly or through a field of a data value, a
+case of a union, an item of a list or a key or a value of a map, and a type parameter counts as one
+that can, while an instance ends the search; such a closure's environment whose last count ends waits
+on a work list, what its captures hold is let go of from there, after the value that held it, it is
+not let go of in parts, and of several such closures that one value holds the last ends first
+*(assumed, §3: the build's reading of "(c) A work list only where it is needed", issue 829)*. No case
 shows the order: a release runs no code of the
 program between two fields, and a handle that closes at its last count (S5) shows it only outside
 the program, where the compiler's tests read it from a runtime that writes the descriptor of each
@@ -150,6 +161,67 @@ for i in 1..<100000 {
 
 print(head.Value)
 head = M(-1, Map<int, M>())
+print("freed")
+```
+
+Case: [memory/closure-chain-freed.kz](../corpus/memory/closure-chain-freed.kz)
+```kurz
+mut () => int f = () => 0
+for i in 0..<1000000 {
+    g = f
+    f = () => g() + 1
+}
+
+print("built")
+f = () => 0
+print("freed")
+```
+
+Case: [memory/closure-field-chain-freed.kz](../corpus/memory/closure-field-chain-freed.kz)
+```kurz
+data F(int V, () => int G)
+
+mut F top = F(0, () => 0)
+for i in 1..<1000000 {
+    prev = top
+    top = F(i, () => prev.V)
+}
+
+print(top.V)
+top = F(-1, () => 0)
+print("freed")
+```
+
+Case: [memory/closure-chain-short-freed.kz](../corpus/memory/closure-chain-short-freed.kz)
+```kurz
+// `memory/closure-chain-freed.kz` with 100000 links, as many blocks as `memory/closure-field-chain-short-freed.kz` holds, which the
+// fenced allocator holds alive at once, each in two mappings: on the runner of the `gates` job a chain of 150000 printed no line
+// under the fence; a release that calls itself for each link ends with `stack-overflow` at the million links of that case, not here
+mut () => int f = () => 0
+for i in 0..<100000 {
+    g = f
+    f = () => g() + 1
+}
+
+print("built")
+f = () => 0
+print("freed")
+```
+
+Case: [memory/closure-field-chain-short-freed.kz](../corpus/memory/closure-field-chain-short-freed.kz)
+```kurz
+// `memory/closure-field-chain-freed.kz` with 100000 links, which the fenced allocator holds alive at once, where it cannot map a
+// million blocks; a release that calls itself for each link ends with `stack-overflow` on a stack of 8 MiB at this length too
+data F(int V, () => int G)
+
+mut F top = F(0, () => 0)
+for i in 1..<100000 {
+    prev = top
+    top = F(i, () => prev.V)
+}
+
+print(top.V)
+top = F(-1, () => 0)
 print("freed")
 ```
 

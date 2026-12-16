@@ -521,8 +521,12 @@ public sealed record LogSite(int Level, string? Category, IReadOnlyList<string> 
 /// </summary>
 public sealed record Assertion(string Text, BinaryExpression? Comparison, KurzType? Left, KurzType? Right);
 
-/// <summary>A lambda as the checker read it: its parameters, the variables of the functions around it that it reads (F11, F15) and its type.</summary>
-public sealed record LambdaInfo(IReadOnlyList<VariableSymbol> Parameters, IReadOnlyList<VariableSymbol> Captures, FunctionType Type);
+/// <summary>
+/// A lambda as the checker read it: its parameters, the variables of the functions around it that it reads (F11, F15), its type, and
+/// whether one of those variables can hold a function value, the one kind of closure through which a chain of closures can form, whose
+/// environment the emitter lets go of from a work list (R1; section 3, "A long chain"; issue 829; <c>Checker.Lambda</c>).
+/// </summary>
+public sealed record LambdaInfo(IReadOnlyList<VariableSymbol> Parameters, IReadOnlyList<VariableSymbol> Captures, FunctionType Type, bool CapturesFunction);
 
 /// <summary>
 /// U46, U47: an <c>attempt</c> as the checker read it: the lambda of no parameter its block is read as, the union of its value, the
