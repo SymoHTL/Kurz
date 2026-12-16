@@ -68,8 +68,9 @@ PARTLY = 5
 # at most ROUND_CAP of them, the rounds before the cap counted. A round is a review run that labelled the pull request: a run with
 # files to review puts ROUND_LABEL plus the round's number on before its first pass, so it is a round
 # whatever follows, a cancel or a failure before any pass included, but for a run that the usage limit
-# ends before any paid pass (the owner, 2026-11-02, issue 156) and a run that runs out of time, `budget`
-# (the owner, 2026-12-15), each of which takes its own label off again and is no round; a dry run and a
+# ends before any paid pass (the owner, 2026-11-02, issue 156) and the first run of a head that runs out of
+# time, `budget` (the owner, 2026-12-15 and 2026-12-16), each of which takes its own label off again and is
+# no round, while the second such run of that head is the round; a dry run and a
 # count of the batches put none on. The count is the highest such number: a lower label taken off
 # changes nothing, and one label put on by hand counts the rounds no reviewer labelled. What a
 # pull request at the cap still holds goes on the collection ticket, an open issue labelled

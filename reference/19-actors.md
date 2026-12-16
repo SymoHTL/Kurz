@@ -8086,9 +8086,12 @@ and a `{` follows that expression, on the line where the expression ends or, wit
 line, the latter `braces-required`, a comment after the bound, a line of a comment and an empty line counting as line breaks;
 otherwise it is a name, so that `within(3)` is a call, `within + 1` a sum and
 `within = 3` an assignment *(assumed in §6: the build's reading, proposed there and not put to the owner)*. Between a
-test's name and its block, after its tags and its skip (Y27), `within` is the word too, before the test's own bound of time, `test "x" within 10min { ... }` (Y16;
+test's name and its block `within` is the word too, before the test's own bound of time, `test "x" within 10min { ... }`, after its tags and its skip as Y27's sample sets them, whether in that order alone and where against the test's parameters and its `rows` (Y17) standing open (§14) (Y16;
 §13, the owner, 2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own bound"); this build refuses it there,
-`braces-required` at the line of the `test`: a limit of this build. The bound is a
+`braces-required` at the line of the `test`: a limit of this build. A test's own bound is a constant, as T25 reads one, a
+literal or one folded from literals, which `kurz test` reads from the build before it starts the test's process (Y12); a bound
+there that is no constant is a compile error at the line where the bound starts, whose id stands open (§14) *(assumed: question
+2 of the reading of the round of pull request 837, at its default)*. The bound is a
 `duration`, read as a condition is (C3): a value of another type there is
 `type-mismatch`, a `duration?` is `nullable-unchecked` (N2), and a call with a `void` success is `syntax` (O10); and a `{`
 of the block on a line after the bound's is `braces-required` at the line where the bound ends, as C1 has it of an `if`
@@ -8787,10 +8790,11 @@ Case: [system/parallel-file-crash.kz](../corpus/system/parallel-file-crash.kz)
 // their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` right after the run
 // is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use. Each
 // worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each count leaves
-// out every descriptor whose fdinfo gives the flags `02000002`, read and write and close-on-exec, as `epoll_create1` with
-// `EPOLL_CLOEXEC` makes every poller of the runtime, whoever opened it and whether it waits on something or not, so that a
-// poller counts in no count from its creation on; the files of a run, `02100001`, are counted. A count before the run under the three standard streams, which an fdinfo that cannot be read gives, prints a line before the case's own
-// line.
+// out every descriptor whose fdinfo gives the flags `02000002`, read and write and close-on-exec with no `O_NONBLOCK`, as
+// `epoll_create1` with `EPOLL_CLOEXEC` makes every poller of the runtime from its creation, and as no other descriptor of the
+// runtime or of this case is made, the runtime's `eventfd`s being non-blocking (`02004002`); the files of a run, `02100001` on
+// x86-64 and `02400001` on AArch64, are counted. A count before the run under the three standard streams, which an fdinfo that
+// cannot be read gives, prints a line before the case's own line.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -8823,7 +8827,7 @@ int Run(bool fail) {
     return v
 }
 
-// whether the descriptor `name` counts: an fdinfo that can be read and gives no flags `02000002`, an `epoll`'s; the listing's own number, closed by
+// whether the descriptor `name` counts: an fdinfo that can be read and gives no flags `02000002`; the listing's own number, closed by
 // then, is the lowest free one, which the read of its fdinfo takes while the system looks its path up, so that the read finds no
 // such file and the number is left out of every count alike
 bool Counted(string name) {
@@ -8838,7 +8842,7 @@ bool Counted(string name) {
     return !text.Contains("flags:\t02000002\n")
 }
 
-// the descriptors of the process but each `epoll`
+// the descriptors of the process but each one whose fdinfo gives the flags `02000002`
 int | IoError Count() {
     mut count = 0
     for name in Directory.List("/proc/self/fd") {
@@ -9632,8 +9636,10 @@ to the owner)*. The child has a heap of its own and a pooled stack, both freed a
 value copied into the parent's heap before its own is freed, as a block of `on crash` gets it (U30); an `attempt` inside
 the block of an `attempt` belongs to the inner child, whose crash the inner one holds, and a crash the inner one does not
 hold, a throw of its arms among it, is the outer child's, as under `escalate` (U25) *(assumed: the small defaults of
-comment 6980152255, not asked)*. Under `kurz test` a crash that an `attempt` of a test holds writes no such
-line (Y25; §13, assumed there: TF10 of issue 833, comment 7735492945, taken at its default); this build writes it
+comment 6980152255, not asked)*. Under `kurz test` a crash that an `attempt` holds in a test's process writes no such
+line, an `attempt` of the test's block, of a function it calls or of an actor it spawns, an inner one among them, since that
+process runs the one test (Y12) (Y25; §13, assumed there: TF10 of issue 833, comment 7735492945, taken at its default;
+assumed: the scope, which the default does not name); this build writes it
 there too: a limit of this build.
 
 Case: [actors/attempt-nested.kz](../corpus/actors/attempt-nested.kz)

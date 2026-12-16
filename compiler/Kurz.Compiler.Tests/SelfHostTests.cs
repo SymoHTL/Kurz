@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <c>compiler-windows</c> hold, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 265;
+    private static readonly int Floor = 312;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -319,7 +319,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     public void A_program_stage_1_builds_lets_go_of_every_list_it_made_once()
     {
         List<string> printed = ["exit 0", "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]",
-            "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: 9002100", "out: 3000"];
+            "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: 9002100", "out: 4500"];
         foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
         {
             Assert.Equal(printed, BuiltByStage1(Lists, name, runtime));
@@ -370,7 +370,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             b.Items = ys[1..<30000]
             sum = sum + xs[0] + ys[0] + b.Items.Count + b.Items[0]
             mut ss = [Grown("a", 18), Grown("b", 18)]
+            pair = ss
             ss.Insert(1, Grown("c", 18))
+            trio = ss
             first = ss.RemoveAt(0)
             Held h = ss
             ts = ss
@@ -392,7 +394,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             mut vs = [Grown("e", 18), first]
             vs.Clear()
             vs.Add("v")
-            kept = kept + Size(h) + ss.Count + us.Count + tail.Count + vs.Count
+            kept = kept + Size(h) + ss.Count + us.Count + tail.Count + vs.Count + pair.Count + trio.Count
             mut zs = [1, 2]
             for z in zs {
                 zs.Add(z)
@@ -588,6 +590,268 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         print(links)
         print(kept)
         print(pairs)
+
+        """;
+
+    /// <summary>
+    /// K1, K2, K7, R1: a program stage 1 builds lets go of every instance of a class, of every list and of every string they held, once,
+    /// under the fenced allocator and behind the count, as <see cref="A_program_stage_1_builds_lets_go_of_every_block_it_made_once"/>
+    /// holds it for the blocks of a `data` type, every instance of a round holding a string of 256 KiB whose loss over the rounds alone
+    /// passes the count. The program makes instances and copies their references, changes them through a method, a function and a loop's
+    /// variable over a list of them, replaces a `mut` field's string and instance, holds an instance in a field of a `data` value and in a
+    /// list whose item it writes, compares instances by identity, prints them through their classes' `Text()`, and makes twelve chains
+    /// of 100,000 instances one after another, each let go of with no deeper stack than one instance's; this compiler's program of it
+    /// prints the same lines.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_instance_it_made_once()
+    {
+        List<string> printed = ["exit 0", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 1200000", "out: 6000"];
+        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(printed, BuiltByStage1(Instances, name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("instances.kz", Instances), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-instances"))));
+    }
+
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_instance_it_made_once"/>.</summary>
+    private const string Instances = """
+        data End
+
+        class Account(string Owner, mut int Balance, mut List<string> Notes) {
+            pub void Deposit(int amount, string note) {
+                Balance = Balance + amount
+                Notes.Add(note)
+            }
+
+            pub string Text() => "{Owner.Bytes.Count}: {Balance} after {Notes.Count}"
+        }
+
+        class Link(int N, string Tag, Link | End Rest)
+
+        class Box(mut string Name, mut Account Held)
+
+        data Shelf(Box Item, int Place)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        Account Opened(string owner) => Account(owner, 0, List<string>())
+
+        void Pay(Account a, int n) {
+            a.Deposit(n, Grown("p", 18))
+        }
+
+        int Length(Link | End chain) {
+            mut n = 0
+            mut cur = chain
+            mut going = true
+            while going {
+                match cur {
+                    Link x => {
+                        n = n + 1
+                        cur = x.Rest
+                    }
+                    End => going = false
+                }
+            }
+
+            return n
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < 300 {
+            a = Opened(Grown("o", 18))
+            b = a
+            a.Deposit(5, Grown("d", 18))
+            Pay(b, 7)
+            box = Box(Grown("n", 18), a)
+            box.Name = Grown("m", 18)
+            box.Held = Opened(Grown("x", 18))
+            box.Held.Deposit(1, "y")
+            shelf = Shelf(box, round)
+            mut accounts = [a, Opened("z"), box.Held]
+            for acc in accounts {
+                acc.Deposit(1, Grown("l", 18))
+            }
+
+            accounts[1] = a
+            a.Notes.Add(Grown("q", 18))
+            kept = kept + a.Balance + accounts[1].Notes.Count + shelf.Item.Held.Balance
+            if a == b && a != box.Held && Link(1, "a", End) == Link(1, "a", End) {
+                kept = kept + 1
+            }
+
+            if round % 100 == 0 {
+                print(a)
+                print("{shelf.Item.Held} {box.Name.Bytes.Count}")
+            }
+
+            round = round + 1
+        }
+
+        mut long links = 0
+        for chains in 0..<12 {
+            mut Link | End deep = End
+            for i in 0..<100000 {
+                deep = Link(i, "t", deep)
+            }
+
+            links = links + Length(deep)
+        }
+
+        print(links)
+        print(kept)
+
+        """;
+
+    /// <summary>
+    /// M9, M10, R1: a program stage 1 builds lets go of every block of a map it made, and of every string and list its entries held, once,
+    /// under the fenced allocator and behind the count, as <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/>
+    /// holds it for strings, every map a round changes holding a string of 256 KiB and one map of each round 20,000 entries, whose loss
+    /// over the rounds alone passes the count. The program writes over an entry, copies a map and changes the copy by a write, by
+    /// <c>Remove</c>, by <c>Clear</c> and through a <c>mut</c> parameter, holds a map in a field of a <c>data</c> value and in a list,
+    /// returns one from a function, clears one that holds lists, walks one and leaves the walk by <c>break</c> and by <c>return</c>, and
+    /// changes one inside its walk; this compiler's program of it prints the same lines.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_map_it_made_once()
+    {
+        List<string> printed = ["exit 0", "out: small", "out: [z: [h]]", "out: 19999 n199", "out: r", "out: small", "out: [z: [h]]",
+            "out: 19999 n199", "out: r", "out: small", "out: [z: [h]]", "out: 19999 n199", "out: r", "out: 5700"];
+        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(printed, BuiltByStage1(Maps, name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("maps.kz", Maps), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-maps"))));
+    }
+
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_map_it_made_once"/>.</summary>
+    private const string Maps = """
+        data Shelf(Map<string, int> Counts, int N)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        Map<int, int> Filled(int n) {
+            mut table = Map<int, int>()
+            for i in 0..<n {
+                table[i] = i
+            }
+
+            return table
+        }
+
+        Map<int, string> Named(int n, string tag) {
+            mut table = Map<int, string>()
+            for i in 0..<n {
+                table[i] = "{tag}{i}"
+            }
+
+            return table
+        }
+
+        void Put(mut Map<string, string> table, string k, string v) {
+            table[k] = v
+        }
+
+        int Sizes(Map<string, List<string>> table) {
+            mut n = 0
+            for k, v in table {
+                n = n + v.Count + k.Bytes.Count
+            }
+
+            return n
+        }
+
+        string First(Map<int, string> table) {
+            for k, v in table {
+                return v
+            }
+
+            return ""
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < 300 {
+            big = Grown("a", 18)
+            mut m = Map<string, string>()
+            m[big] = Grown("b", 18)
+            m[big] = Grown("B", 18)
+            m["k"] = big
+            m["k"] = Grown("c", 18)
+            held = m
+            m["k"] = "small"
+            Put(mut m, "p", Grown("d", 18))
+            before = m
+            removed = m.Remove(big) ?? ""
+            kept = kept + removed.Bytes.Count / 262144 + held.Count + m.Count + before.Count
+            if (held["k"] ?? "") != "small" {
+                kept = kept + 1
+            }
+
+            shelf = Shelf(Map<string, int>(), round)
+            mut counts = shelf.Counts
+            counts[Grown("e", 18)] = 1
+            kept = kept + shelf.Counts.Count + counts.Count
+            mut lists = Map<string, List<string>>()
+            lists["x"] = [Grown("f", 18), "g"]
+            lists["y"] = List<string>()
+            kept = kept + Sizes(lists)
+            lists.Clear()
+            lists["z"] = ["h"]
+            ints = Filled(20000)
+            for k, v in ints {
+                if k == 3 {
+                    break
+                }
+            }
+
+            named = Named(200, "n")
+            mut walked = Map<string, string>()
+            walked["s"] = Grown("g", 18)
+            for k, v in walked {
+                walked["{k}t"] = v
+                walked[k] = "r"
+            }
+
+            mut other = held
+            other.Clear()
+            maps = [held, m]
+            kept = kept + maps[0].Count + walked.Count
+            if First(named).StartsWith("n") {
+                kept = kept + 1
+            }
+
+            if round % 100 == 0 {
+                print(m["k"] ?? "")
+                print(lists)
+                print("{ints[19999] ?? 0} {named[199] ?? ""}")
+                print(walked["s"] ?? "")
+            }
+
+            round = round + 1
+        }
+
+        print(kept)
 
         """;
 

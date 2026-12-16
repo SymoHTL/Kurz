@@ -110,12 +110,14 @@ the head that will be reviewed is a `judgment step`.
    - `error`: open the run and read its last line, `REVIEW DID NOT COMPLETE (<kind>)`.
      `usage-limit`: wait for the reset the message names; running it again now fixes nothing.
      `credential`: only the owner can fix the secret. `budget`: run it again on the same head (a
-     dispatch, step 1); what it found is posted, what converged is replayed, the run took its
-     round's label off again, and the run after it continues with the rest. A run that
+     dispatch, step 1); what it found is posted, what converged is replayed, the first such run of
+     a head took its round's label off again, and the run after it continues with the rest. The
+     second run of that head that ends on `budget` keeps its label: it is the round, at the cap and
+     not completed, so the merge needs the owner's approval for that head (section 4, item 4). A run that
      labelled the pull request is a round whatever kind it ends with (item 8): running it again
      after any of them, `usage-limit`, `head-moved` and the reviewer's own defects among
      them, takes the one round, and after it no run follows; but a run that `usage-limit` ended
-     before any paid pass, and a run that ended on `budget`, took its label off again, its note and
+     before any paid pass, and the first run of a head that ended on `budget`, took its label off again, its note and
      its status say so, and the run after it is the round, after the reset for the limit.
      `head-moved`: a push arrived; review the new head. `oversized`: split the change. `base`:
      the pull request must target the default branch. `cap`: the pull request had its one
@@ -136,7 +138,8 @@ the head that will be reviewed is a `judgment step`.
    `gh api graphql --paginate -f owner=<owner> -f name=<name> -F pr=<N> -f query='query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { reviewThreads(first: 50, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { isResolved path comments(first: 1) { nodes { body } } } } } } }'`
    What is still unanswered: `py -3 tools/pr_gates.py findings --pr <N>`. Gate: `pr-findings`.
 5. The one round is the round at the cap, so no edit follows it: each finding moves to the
-   collection ticket (item 8). The findings a run that ended on `budget` posted come before the
+   collection ticket (item 8), those of a second run of a head that ended on `budget` among them,
+   since that run is the round. The findings the first run of a head that ended on `budget` posted come before the
    round: either they wait for the run after it, on the same head, and go with the round's, or a
    fix push answers them before that run, by the walk of
    `knowledge/resolve-what-the-edit-answered.md`, and that run reviews every file the push changed
@@ -145,14 +148,15 @@ the head that will be reviewed is a `judgment step`.
    `review-lows`; they hold no merge and are fixed together, or with a push that is needed
    anyway. Gate: `self-tests` for where the reviewer puts them; fixing them is a `judgment step`.
 7. Never push to cancel a running review: a push to a Ready pull request does cancel it, and a run
-   that started is a bill. After a run that ended on `budget`, a push before the run after it makes
+   that started is a bill. After the first run of a head that ended on `budget`, a push before the run after it makes
    that run review every file the push changed again. After the round at the cap no push follows:
    item 8. `judgment step`
 8. The cap: a pull request gets one review round, the rounds before the cap counted (the
    owner, 2026-10-22). A round is a run that labelled the pull request: a run with files to
    review puts `review-round-<n>` on before its first pass, whatever follows, but for a run that
-   the usage limit ends before any paid pass (the owner, 2026-11-02, issue 156) and a run that ends
-   on `budget` (the owner, 2026-12-15), each of which takes its own label off again and is no round;
+   the usage limit ends before any paid pass (the owner, 2026-11-02, issue 156) and the first run of
+   a head that ends on `budget` (the owner, 2026-12-15), each of which takes its own label off again
+   and is no round, while the second such run of that head is the round (the owner, 2026-12-16);
    a dry run and `--plan` put none on. `gh pr view <N> --json labels` shows the labels, and the count is the
    highest `n`; a second run with a file the cache does not answer ends before any pass as
    `REVIEW DID NOT COMPLETE (cap)`, and in CI

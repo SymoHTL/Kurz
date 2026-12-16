@@ -682,12 +682,25 @@ public static partial class Command
     /// <c>std.ListClear.</c>, its items added, taken and cleared, and <c>rt.common.AllocationFailed.</c>, an allocation refused; the text
     /// of a list (A4), <c>rt.common.Allocate.</c>, <c>rt.common.ListText.</c> and <c>std.Free.</c>; and the bytes of a string and the
     /// string of bytes (T15), <c>std.StringList.</c>, <c>std.ListString.</c>, <c>rt.common.Utf8Invalid.</c> and
-    /// <c>rt.common.Utf8Lossy.</c>.
+    /// <c>rt.common.Utf8Lossy.</c>; the program's arguments (S13), <c>rt.sys.Arguments.</c> and <c>rt.common.InvalidArgument.</c>, their
+    /// refusal; the end of a top-level <c>return</c> with a value (F17), <c>rt.sys.Exit.</c>; and the block of a map (M9), of a key that
+    /// keeps its hash and of one that does not: <c>std.MapKeys.</c> and <c>rt.common.RandomFailed.</c>, the keys of its hash and their
+    /// refusal, <c>std.MapNew.</c>, a block made, <c>std.MapHash.</c>, a key's hash, <c>std.MapFastHash.</c>, <c>std.MapRoom.</c>,
+    /// <c>std.MapControl.</c> and <c>std.MapSlots.</c>, its probe, <c>std.MapLongLookup.</c>, <c>std.MapRehashMark.</c> and
+    /// <c>std.MapRehashPlace.</c>, a probe past its bound and the rehash in place, <c>std.MapEmpty.</c>, <c>std.MapAdded.</c>,
+    /// <c>std.MapTripped.</c>, <c>std.MapSwitched.</c>, <c>std.MapGrow.</c> and <c>std.MapGrown.</c>, an entry added and the block switched or
+    /// grown, <c>std.MapCount.</c>, its count, <c>std.MapRetain.</c>, <c>std.MapRelease.</c> and <c>std.MapFree.</c>, its count raised and
+    /// lowered and the block freed (R1), <c>std.MapShared.</c> and <c>std.MapCopy.</c>, a block other values hold copied (M3),
+    /// <c>std.MapErase.</c> and <c>std.MapClear.</c>, its entries taken, and <c>std.MapWalk.</c>, the hold of a loop over it and of its text
+    /// (M10, A6).
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
         + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n"
         + "mut xs = [n]\nxs.Add(n)\nxs[0] = n\nxs.Insert(0, n)\nprint(xs.RemoveAt(0))\nprint(xs[0..<1])\nprint(xs.Contains(n))\nzs = xs\n"
-        + "xs.Clear()\nprint(zs)\nys = [s]\nprint(ys)\nb = s.Bytes\nprint(string.FromUtf8Lossy(b))\n";
+        + "xs.Clear()\nprint(zs)\nys = [s]\nprint(ys)\nb = s.Bytes\nprint(string.FromUtf8Lossy(b))\n"
+        + "mut m = Map<string, int>()\nm[s] = n\nprint(m[s] ?? n)\nprint(m.ContainsKey(s))\nfor k, v in m {\n    print(\"{k}{v}\")\n}\n"
+        + "print(m)\nw = m\nprint(m.Remove(s) ?? n)\nm.Clear()\nprint(w.Count)\nmut q = Map<int, int>()\nq[n] = n\nprint(q.Count)\n"
+        + "if args.Count > n {\n    eprint(s)\n    return n\n}\n";
 
     /// <summary>
     /// <c>kurz runtime-ir [--release] -o file.ll</c>: writes to the file the IR of the runtime of the machine's target and of <c>std/</c>, as

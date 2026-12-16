@@ -1116,8 +1116,42 @@ def suite(case):
     case("run: a run that ran out of time says in its note that it is no round, and to run it again now",
          len(failure) == 1 and f"it ran out of time, so this run is no review round, and its label `{kit.ROUND_LABEL}1` was taken off again" in failure[0]
          and "Run it again now: what converged is replayed" in failure[0], [n["body"][:300] for n in forge.notes])
+    case("run: a run that ran out of time warns in its note that a second run of this head out of time is the round",
+         len(failure) == 1 and "a second run of this head that runs out of time is the review round" in failure[0],
+         [n["body"][:400] for n in forge.notes])
     case("run: a run that ran out of time says in its status that no round counted",
          forge.statuses == error and forge.said == ["review did not complete: budget: no round counted"], forge.said)
+    # A second run of one head that runs out of time is the round (the owner, 2026-12-16, issue 39, comment 7768164197): the
+    # state the first stores names the head, and a run of that head that ends another way carries it on.
+    code, out = run_review(forge, limited(1, out_of_time), ["--pr", "1"], ci=True, credential="x")
+    case("run: a second run of one head that runs out of time keeps its round label, as the round",
+         code == 1 and rounds_of(forge) == [f"{kit.ROUND_LABEL}1"] and "REVIEW DID NOT COMPLETE (budget)" in out and "off again" not in out
+         and f"kept the label {kit.ROUND_LABEL}1: a run of this head ran out of time before" in out, (code, forge.labels, out[-300:]))
+    case("run: a second run of one head that runs out of time says in its status that it is the round",
+         forge.said[-1:] == ["review did not complete: budget, the second run of this head out of time: the round"], forge.said)
+    case("run: a second run of one head that runs out of time says in its detail that it is the round, and posts no second note",
+         f"a run of this head ran out of time before, so this run is the review round, and its label `{kit.ROUND_LABEL}1` stays" in out
+         and len([n for n in forge.notes if "did not complete" in n["body"]]) == 1, (out[-400:], [n["body"][:200] for n in forge.notes]))
+    forge = MemoryForge()
+    run_review(forge, limited(1, out_of_time), ["--pr", "1"], ci=True, credential="x")
+    forge.heads = ["d" * 40]  # edited: a push after the run out of time
+    code, out = run_review(forge, limited(1, out_of_time), ["--pr", "1"], ci=True, credential="x")
+    case("run: a run out of time on another head than the run out of time before it is no round",
+         code == 1 and rounds_of(forge) == [] and f"took the label {kit.ROUND_LABEL}1 off again: the run ran out of time" in out,
+         (code, forge.labels, out[-300:]))
+    forge = MemoryForge()
+    run_review(forge, limited(1, out_of_time), ["--pr", "1"], ci=True, credential="x")
+    marked_first = (forge.marks(rv.STATE_MARK) or [{}])[-1].get("budget")
+    forge.heads = ["d" * 40]  # edited: a push after the run out of time
+    run_review(forge, limited(0), ["--pr", "1"], ci=True, credential="x")  # that head's run, ended by the usage limit before any paid pass
+    case("run: a run of another head that ends another way drops the mark of the head a run before it ran out of time on",
+         marked_first == HEAD and "budget" not in (forge.marks(rv.STATE_MARK) or [{}])[-1], (marked_first, forge.marks(rv.STATE_MARK)[-1:]))
+    forge = MemoryForge()
+    run_review(forge, limited(1, out_of_time), ["--pr", "1"], ci=True, credential="x")
+    run_review(forge, limited(0), ["--pr", "1"], ci=True, credential="x")  # the usage limit before any paid pass, between the two
+    code, out = run_review(forge, limited(1, out_of_time), ["--pr", "1"], ci=True, credential="x")
+    case("run: a run of the head that ends another way between two runs out of time leaves the second the round",
+         code == 1 and rounds_of(forge) == [f"{kit.ROUND_LABEL}1"] and "kept the label" in out, (code, forge.labels, out[-300:]))
     forge = MemoryForge()
     code, out = run_review(forge, scripted_model({**found, "new.kz": out_of_time}), ["--pr", "1"], ci=True, credential="x")
     failure = [n["body"] for n in forge.notes if "did not complete" in n["body"]]

@@ -1,6 +1,6 @@
 ---
 name: a-local-of-the-runtime-takes-no-name-a-test-s-edit-adds
-description: A test of ListTests edits the runtime of its machine's target and adds a module global of its own, `thread static mut long taken`, in front of the target's `Memory`; pull request 826 named a local of `PollTaken` in the runtime of Windows `taken`, which the edit then redeclared, and the job `compiler-windows` was red on its head 19b21e6 where every Linux run was green (2026-12-14), since on Linux the edit lands in `linux.kz`; a local of a runtime takes no name a test's edit adds, and a test checks every such edit against the runtime of Windows on every system
+description: A test of ListTests edits the runtime of its machine's target and adds a module global of its own, `thread static mut long taken`, in front of the target's `Memory`; pull request 826 named a local of `PollTaken` in the runtime of Windows `taken`, which the edit then redeclared, and the job `compiler-windows` was red on its head 19b21e6 where every Linux run was green (2026-12-14), since on Linux the edit lands in `linux.kz`; a local of a runtime takes no name a test's edit adds, and `ListTests` checks three such edits, `BudgetIn`, `CountingIn` and `TakingIn`, against the runtime of Windows on every system
 metadata:
   type: feedback
 ---

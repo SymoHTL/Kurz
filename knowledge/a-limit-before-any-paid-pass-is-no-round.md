@@ -1,6 +1,6 @@
 ---
 name: a-limit-before-any-paid-pass-is-no-round
-description: Postmortem of 2026-11-02 - the reviewer's spend limit was reached while eleven review runs were in flight or queued, and five of them stopped at their first call with no pass paid, yet each put review-round-1 on before its first pass and so took its pull request's one round; the owner's answer (issue 156) - a run that the usage limit ends before any paid pass, no pass done and no call billed, takes its own label off again and is no round, while a run that paid a pass, a cancel and any other failure stay rounds; and the owner's answer of 2026-12-15 - a run that ends on budget, out of time, does the same, paid passes or not
+description: Postmortem of 2026-11-02 - the reviewer's spend limit was reached while eleven review runs were in flight or queued, and five of them stopped at their first call with no pass paid, yet each put review-round-1 on before its first pass and so took its pull request's one round; the owner's answer (issue 156) - a run that the usage limit ends before any paid pass, no pass done and no call billed, takes its own label off again and is no round, while a run that paid a pass, a cancel and any other failure stay rounds; and the owner's answer of 2026-12-15 - a run that ends on budget, out of time, does the same, paid passes or not; and the owner's answer of 2026-12-16 (issue 39) - only the first such run of a head, since the second run of that head that ends on budget is the round
 metadata:
   type: feedback
 ---
@@ -67,15 +67,37 @@ complete: budget: no round counted". A refused removal ends it as `failed`, as a
 "`budget`: run it again" in three places beside the cap of one, at which the run again had ended as
 `cap` before any pass.
 
+## The owner's decision of 2026-12-16
+
+The review of pull request 840 found the hole that decision left: a batch that cannot converge
+within the job's time ends every run on `budget`, and each such run was paid and no round, with
+nothing to bound them. Asked on issue 39 (comment 7744515799) to choose between a second run of the
+same head out of time being the round, a run out of time that converged no new batch being the
+round, and no bound with a hazard, the owner chose the first (comment 7768164197). The first run of
+a head that ends on `budget` takes its label off as above, and its note adds that a second run of
+this head that runs out of time is the review round. The state the reviewer stores names the head a
+run of it ran out of time on, and every run of that head carries it on, one that ends another way
+between the two too, so the second such run keeps its label: its log says it kept the label, its
+note, where one is posted (the note of a failure is posted once per head), says it is the round, and
+its status reads "review did not complete: budget, the second run of this head out of time: the
+round". That round did not complete, so its merge needs the owner's approval for that head. A push
+makes a new head, whose first run out of time is no round again: the owner's words name the same
+head.
+
 ## How to apply
 
 - After a usage limit, read the labels before the next run: `gh pr view <N> --json labels`. A run
   that paid nothing left no label; one that paid a pass left its round.
 - Two runs of one pull request that start at the same moment label the same round, and one of them
-  can take off the label the other counts on: HAZARD #41, as are labels changed by hand.
+  can take off the label the other counts on: HAZARD #41, as are labels changed by hand and the
+  reviewer's state comment edited or deleted by hand, which holds the head a run ran out of time on.
+  Each account reads its own state, so a run off the pipeline does not see the head a run in CI ran
+  out of time on, nor the other way round.
 
 Gate: `self-tests` (the label taken off at a limit before any paid pass, the note and the status
 that say so, the label kept after a paid pass, after a billed call, after another failure and on a
 cancel, a refused removal ending as `failed`, and a replayed file being no pass; and the label taken
 off at a run out of time after a paid pass, its note, after a post too, its status and its refused
-removal; each with its red proof).
+removal; and the label kept at the second run out of time of one head, its status, the head named
+in the state, carried on by a run between that ended another way, and the first run's note that
+warns of it; each with its red proof).
