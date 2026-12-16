@@ -10663,7 +10663,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         }
 
         if id == "Split" {
-            return Unsupported(m.Line, "the list of strings `Split` gives (X5, M9)")
+            return Split(e, target, args[0])
         }
 
         if id == "IndexOf" {
@@ -10748,6 +10748,21 @@ Value Search(Emit e, string id, Value text, Value needle) {
     }
 
     return Value(BoolType(), t, false)
+}
+
+// X5: `s.Split(separator)`, the list of strings the standard library's `Split` makes, with a count of its own, as the C# emitter's
+// `EmitStringSplit` makes it; a block the system refuses ends the program (M9).
+Value Split(Emit e, Value text, Value separator) {
+    pin = TextBytes(e, separator)
+    m = TextCount(e, separator)
+    bytes = TextBytes(e, text)
+    marked = Got(e, "extractvalue %kz.str {text.Ir}, 1")
+    n = Got(e, "and i64 {marked}, 9223372036854775807")
+    block = Got(e, "icmp slt i64 {marked}, 0")
+    asked = Asked(e)
+    list = Got(e, "call ptr {Fn(e, "std.Split.")}(ptr {bytes}, i64 {n}, i1 {block}, ptr {pin}, i64 {m}, ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {list}, null"), asked)
+    return Value(ListOf("string"), list, false)
 }
 
 // X2: `s.Substring(start, length)`, the part of the string from the byte at `start`, `length` bytes of it, as the C# emitter's
@@ -12325,7 +12340,8 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // probed, grown, rehashed, switched onto SipHash-1-3, changed, walked and freed, the hash of a key, and the end of a program whose
 // system gave no randomness (M9, M10); the reading of the monotonic clock (S25); and a file read whole (S6), the path as C reads it
 // and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
-// deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2); the strings of a list joined (X6).
+// deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2); the strings of a list joined (X6);
+// a string split (X5).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -12375,6 +12391,7 @@ List<string> Wanted() {
     keys.Add("std.Sha256Hash.")
     keys.Add("std.HexEncode.")
     keys.Add("std.Join.")
+    keys.Add("std.Split.")
     for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk"] {
         keys.Add("std.{name}.")
     }
@@ -12686,7 +12703,7 @@ test "a condition of another type than bool is type-mismatch" {
 
 test "constructs outside the subset are not supported" {
     check(Verdict("x = [1]\nprint(x.IndexOf(1))\n") == "2 not supported")
-    check(Verdict("print(\"a,b\".Split(\",\"))\n") == "1 not supported")
+    check(Verdict("print(\"a,b\".Split(\",\"))\n") == "ok true")
     check(Verdict("x = 3000000000\nprint(x)\n") == "1 not supported")
 }
 
@@ -13201,7 +13218,7 @@ test "a string's search, part and trim are the runtime's, and an argument none o
     check(Verdict("s = \"ab\"\nprint(s.Trim(5))\n") == "2 argument-mismatch")
     check(Verdict("s = \"ab\"\nprint(s.Split(5))\n") == "2 argument-mismatch")
     check(Verdict("s = \"ab\"\nprint(s.ToLower(1))\n") == "2 argument-mismatch")
-    check(Verdict("s = \"ab\"\nprint(s.Split(\",\"))\n") == "2 not supported")
+    check(Writes("s = \"ab\"\nprint(s.Split(\",\"))\n", " = call ptr @\"std.Split.\"(ptr "))
     check(Verdict("s = \"ab\"\nprint(s.Contains())\n") == "2 argument-mismatch")
     check(Verdict("enum Plan \{ Free = 1 }\nprint(Plan.From(1) == Plan.Free)\n") == "2 not supported")
     check(Verdict("s = \"ab\"\nprint(s.Substring(1))\n") == "2 argument-mismatch")
@@ -13648,4 +13665,11 @@ test "string.Join joins a list of strings with the separator between two of them
     check(Writes(program, " = call ptr @\"std.Join.\"(ptr "))
     check(Verdict("print(string.Join(\",\", [1]))\n") == "1 not supported")
     check(Verdict("print(string.Join(\",\"))\n") == "1 not supported")
+}
+
+test "Split gives the list of the parts of a string between its separators, by a function of the standard library (X5)" {
+    program = "s = \"a,b\"\nparts = s.Split(\",\")\nprint(parts[1])\nfor p in s.Split(\",\") \{\n    print(p)\n}\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call ptr @\"std.Split.\"(ptr "))
+    check(Writes(program, " = icmp slt i64 ") && Writes(program, "  call void @\"rt.common.AllocationFailed.\"(i64 "))
 }
