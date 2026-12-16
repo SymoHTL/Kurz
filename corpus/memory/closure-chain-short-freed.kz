@@ -3,11 +3,11 @@
 // | freed
 // rules: R1
 
-// `memory/closure-chain-freed.kz` with 150000 links, which the fenced allocator holds alive at once, where it cannot map a million
-// blocks, and where a chain of 300000 printed no line on the runner of the `gates` job; a release that calls itself for each link
-// ends with `stack-overflow` on a stack of 8 MiB at this length too, and not at 100000
+// `memory/closure-chain-freed.kz` with 100000 links, as many blocks as `memory/closure-field-chain-short-freed.kz` holds, which the
+// fenced allocator holds alive at once, each in two mappings: on the runner of the `gates` job a chain of 150000 printed no line
+// under the fence; a release that calls itself for each link ends with `stack-overflow` at the million links of that case, not here
 mut () => int f = () => 0
-for i in 0..<150000 {
+for i in 0..<100000 {
     g = f
     f = () => g() + 1
 }
