@@ -50,7 +50,7 @@ public static class Processes
     /// (assumed: issue 39, comment 7543506745): on Linux the program starts in a process group of its own, which the limit ends whole
     /// (<see cref="Group"/>), and on Windows it is put into a job object, which the limit ends whole and which ends what is left in it
     /// when the run ends (<see cref="Job"/>). A process that left the group, or that the program started before it joined its job,
-    /// is not reached.
+    /// is not reached, and a program that ended before it joined its job ran without one (<see cref="Joined"/>).
     /// </summary>
     public static BoundedRun Bounded(string file, IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan limit, IReadOnlyDictionary<string, string?>? environment = null, string? input = null, bool whole = false)
     {
@@ -379,6 +379,33 @@ public static class Processes
     }
 
     /// <summary>
+    /// Puts a started <paramref name="process"/> into a job by <paramref name="hold"/> (<see cref="Job.Hold"/> on Windows), which joins it
+    /// only after it started, and so possibly after it ended: a process that has ended where the join is refused ran whole, and stays
+    /// without a job, the processes it started outside it as those a program starts before it joins are, in place of a program read as
+    /// one that did not start, as processkit, a crate of Rust, reads a child that exited before its assignment (assumed: issue 39,
+    /// comment 7543506745). Any other refusal ends the process and its tree, waits for its end and throws again, the process left to
+    /// its caller.
+    /// </summary>
+    internal static TJob? Joined<TJob>(Process process, Func<Process, TJob> hold)
+        where TJob : class
+    {
+        try
+        {
+            return hold(process);
+        }
+        catch (System.ComponentModel.Win32Exception) when (process.HasExited)
+        {
+            return null;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit();
+            throw;
+        }
+    }
+
+    /// <summary>
     /// A program started as .NET starts a process, whose end at its limit ends its tree, the processes that are its children and theirs;
     /// on Windows, where <see cref="Bounded"/> ends its work whole, its job too (<see cref="Job"/>).
     /// </summary>
@@ -396,9 +423,10 @@ public static class Processes
 
         /// <summary>
         /// Starts the program with its three streams redirected, its input closed where <paramref name="fed"/> is not set, and on Windows
-        /// in a job of its own where <paramref name="whole"/> is; null where .NET started none. A job that cannot be made or taken ends
-        /// the program it started and throws <see cref="System.ComponentModel.Win32Exception"/>, which <see cref="Bounded"/> answers as a
-        /// program that did not start.
+        /// in a job of its own where <paramref name="whole"/> is; null where .NET started none. A job that cannot be made or taken by a
+        /// program that still runs ends the program it started and throws <see cref="System.ComponentModel.Win32Exception"/>, which
+        /// <see cref="Bounded"/> answers as a program that did not start; a program that ended before it joined runs without one
+        /// (<see cref="Joined"/>).
         /// </summary>
         public static Child? Start(string file, IReadOnlyList<string> arguments, string? workingDirectory, IReadOnlyDictionary<string, string?>? environment, bool fed, bool whole)
         {
@@ -435,12 +463,10 @@ public static class Processes
             {
                 try
                 {
-                    job = Job.Hold(process);
+                    job = Joined(process, Job.Hold);
                 }
                 catch (System.ComponentModel.Win32Exception)
                 {
-                    process.Kill(entireProcessTree: true);
-                    process.WaitForExit();
                     process.Dispose();
                     throw;
                 }

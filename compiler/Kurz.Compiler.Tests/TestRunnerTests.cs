@@ -183,6 +183,41 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
     }
 
     [Fact]
+    public void A_process_that_ended_before_its_job_took_it_runs_without_one_and_one_that_runs_ends_where_its_job_is_refused()
+    {
+        // Windows joins a test's process to its job only after the process started: a refusal of a process that has ended by then reads
+        // it as a run with no job, not as a program that did not start; a refusal of one that runs ends it and throws. The hold stands in
+        // for the job, so that every system runs the three ends
+        var windows = OperatingSystem.IsWindows();
+        System.Diagnostics.Process Started(string command)
+        {
+            // its streams are the test's own pipes, so that a process left running holds none of the suite's
+            var info = new System.Diagnostics.ProcessStartInfo(windows ? "cmd.exe" : "/bin/sh")
+            {
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            info.ArgumentList.Add(windows ? "/c" : "-c");
+            info.ArgumentList.Add(command);
+            return System.Diagnostics.Process.Start(info)!;
+        }
+
+        Func<System.Diagnostics.Process, object> refused = _ => throw new System.ComponentModel.Win32Exception(5);
+        var job = new object();
+
+        using var ended = Started("exit 0");
+        ended.WaitForExit();
+        Assert.Null(Processes.Joined(ended, refused));
+
+        using var held = Started(windows ? "ping -n 30 127.0.0.1" : "sleep 30");
+        Assert.Same(job, Processes.Joined(held, _ => job)); // a join that holds gives the job
+        Assert.Throws<System.ComponentModel.Win32Exception>(() => Processes.Joined(held, refused));
+        Assert.True(held.HasExited, "a process whose join was refused while it ran still runs");
+    }
+
+    [Fact]
     public void A_signal_the_command_passes_on_reaches_the_process_group_of_a_run_under_way()
     {
         if (!OperatingSystem.IsLinux())
