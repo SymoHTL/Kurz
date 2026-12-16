@@ -301,6 +301,27 @@ print(a == Tree(1, [Tree(2, List<Tree>())]))
 print(a)
 ```
 
+A `data` value that holds values of its own type through a named union (D22) is equal to another by the content of every
+value it holds, at every depth, as through a list.
+
+Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
+```kurz
+data Leaf(int Value)
+data Node(Tree Left, Tree Right)
+
+union Tree(Leaf, Node)
+
+int Sum(Tree tree) => match tree {
+    Leaf l => l.Value
+    Node n => Sum(n.Left) + Sum(n.Right)
+}
+
+t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
+print(Sum(t))
+print(t)
+print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))
+```
+
 ### D4 (decided, §4) Immutable
 
 A field of a `data` value that is held in an immutable variable cannot be assigned: the compile
@@ -969,22 +990,6 @@ union Herd(Pet, Cat)
 ```
 
 Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
-```kurz
-data Leaf(int Value)
-data Node(Tree Left, Tree Right)
-
-union Tree(Leaf, Node)
-
-int Sum(Tree tree) => match tree {
-    Leaf l => l.Value
-    Node n => Sum(n.Left) + Sum(n.Right)
-}
-
-t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
-print(Sum(t))
-print(t)
-print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))
-```
 
 Case: [data/named-union-through-a-list.kz](../corpus/data/named-union-through-a-list.kz)
 ```kurz

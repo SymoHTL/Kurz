@@ -2,7 +2,7 @@
 // | 6
 // | Node { Left = Leaf { Value = 1 }, Right = Node { Left = Leaf { Value = 2 }, Right = Leaf { Value = 3 } } }
 // | true
-// rules: D22
+// rules: D22, D3, A3, A4, C4, C9, O8
 
 data Leaf(int Value)
 data Node(Tree Left, Tree Right)
