@@ -648,7 +648,8 @@ in a field and in a case, returns them, binds them in an arm and leaves a loop t
 and drops them, holds them in a field and in a case, copies them and changes the copy by each change a list has, holds strings in
 them and walks one its loop changes, and one that makes a chain and drops it in a loop, holds a tree in a field and in a case,
 changes a copy through a path of fields after the copy, holds blocks in a list and writes an item of a copy of it, holds itself
-through a list and through another type, and makes twelve chains of 100,000 links one after another, and runs each under the
+through a list and through another type, and makes twelve chains of 100,000 links one after another (one chain in its run under the
+fence, which reads the same frees in one), and runs each under the
 fenced allocator, which ends a run at a block read or freed after its
 free, and behind the count that refuses the blocks a run did not give back past 64 mebibytes, which ends a run that leaks, in
 each round, a string of 64 KiB or more or one of the larger lists it makes, or the blocks of its chains.
