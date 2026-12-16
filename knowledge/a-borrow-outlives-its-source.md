@@ -1,6 +1,6 @@
 ---
 name: a-borrow-outlives-its-source
-description: The counting of lists (pull request 63) read a list from a place without a count of its own and kept it while code that could change the place ran; three shapes reached main, one inside an expression (2026-10-24), which the checker refuses since the owner's answers (M7), the name an arm binds, which holds a count of its own since, and an assignment in an else arm's block inside an expression (2026-10-25), which the checker's walk of M7 missed and refuses since; the counting of strings (pull request 78) reached main with a string's hole the walk held nothing of, refused since, and an interpolation of one hole that was the string itself, a new value since; the key of a list's SortBy (2026-11-01) changed the list it sorted through an instance, past the promise of F11 that rested on a lambda changing nothing it captures, and the sort holds the list it read with a count of its own since; the lowering of inline assembly (pull request 520) found the place of an output into a path of fields of a block where its operand stood and held it across the place of another output and across a later operand whose call gave the variable another block (2026-11-13), and finds it after the call since; a field passed to a `mut` parameter and read before a call that assigns it through the instance, a call of the chain that a call that waits lets in or a direct call (2026-11-15), takes a count since, and so does one read before a hole whose text a `Text()` of the program makes, in an append in place and in an interpolation (2026-12-13, issue 811); the compiler written in Kurz borrowed a string across an assignment in an arm of a postfix `else` inside the expression (2026-12-15, pull request 831's round), and says `not supported` to such an assignment since; a borrow names what keeps its source unchanged while it is used, and a walk that checks it names every statement that changes a place
+description: The counting of lists (pull request 63) read a list from a place without a count of its own and kept it while code that could change the place ran; three shapes reached main, one inside an expression (2026-10-24), which the checker refuses since the owner's answers (M7), the name an arm binds, which holds a count of its own since, and an assignment in an else arm's block inside an expression (2026-10-25), which the checker's walk of M7 missed and refuses since; the counting of strings (pull request 78) reached main with a string's hole the walk held nothing of, refused since, and an interpolation of one hole that was the string itself, a new value since; the key of a list's SortBy (2026-11-01) changed the list it sorted through an instance, past the promise of F11 that rested on a lambda changing nothing it captures, and the sort holds the list it read with a count of its own since; the lowering of inline assembly (pull request 520) found the place of an output into a path of fields of a block where its operand stood and held it across the place of another output and across a later operand whose call gave the variable another block (2026-11-13), and finds it after the call since; a field passed to a `mut` parameter and read before a call that assigns it through the instance, a call of the chain that a call that waits lets in or a direct call (2026-11-15), takes a count since, and so does one read before a hole whose text a `Text()` of the program makes, in an append in place and in an interpolation (2026-12-13, issue 811); the compiler written in Kurz borrowed a string across an assignment in an arm of a postfix `else` inside the expression (2026-12-15, pull request 831's round), and says `not supported` to such an assignment since, and a list across a change of it in such an arm by a member or a write of an item (2026-12-15, the rounds of pull requests 836 and 839), refused since too; a borrow names what keeps its source unchanged while it is used, and a walk that checks it names every statement that changes a place
 metadata:
   type: feedback
 ---
@@ -129,9 +129,20 @@ member the block the assignment had let go of: wrong bytes under the plain alloc
 139 under the fenced one, as the same did through a field, a call's argument and `==`. Since then stage 1 says
 `not supported` to an assignment of a variable or a path of fields of a counted type, declared
 before the arm, in an arm of a postfix `else` inside an expression (`ArmAssigns` in
-`compiler/kz/compiler.kz`), a narrower reading than the C# checker's, which its test block "an
-assignment of a counted place declared before an arm of else inside an expression is not supported
-in that arm" holds.
+`compiler/kz/compiler.kz`), a reading stricter than the C# checker's within such an arm, and limited
+to arms of a postfix `else`, which its test block "an assignment of a counted place declared before
+an arm of else inside an expression is not supported in that arm" holds.
+
+One more was found on 2026-12-15, in the readings of the rounds of pull requests 836 and 839: **a
+change of a list in such an arm.** Stage 1 reads a list a variable holds with no count of its own where
+the expression reads an item, a part, `Contains` or a call's argument, and `ArmAssigns` refused an
+assignment there and no change of a list by `Add`, `AddRange`, `Insert`, `RemoveAt`, `Clear` or a
+write of an item, which go through `ListPlace`: `Sum(xs, Find(2) else { NotFound => { xs.AddRange(more) ... } })`
+gave `Sum` the block `AddRange` had freed as it grew the list, and an `Add` there did the same across
+an item, a part and `Contains`; each ended with the exit code 139 under the fenced allocator, where the
+C# compiler refuses it with `changed-while-held`. Since then `ListPlace` says `not supported` to a
+change of a list a variable declared before such an arm holds, in that arm (`ArmAssigns`), which
+checks of the same test block hold.
 
 **Why:** a borrow is a claim about every path from the read to the last use, and the claim was
 checked only for the paths the author thought of. A program that frees nothing never shows the
@@ -140,7 +151,7 @@ defect; one whose freed blocks are given out again shows it as wrong output, not
 **How to apply:** every construct of the emitter that reads a place and keeps what it read past a
 call or a statement names what keeps the place unchanged: the checker's refusal within one
 expression (M7, `Semantics/Checker.Reads.cs`), an interpolation's holes among them, and in the compiler written in Kurz its
-refusal of an assignment in an arm of a postfix `else` inside an expression (`ArmAssigns`), no state outside a function that holds a
+refusal of an assignment and of a change of a list in an arm of a postfix `else` inside an expression (`ArmAssigns`), no state outside a function that holds a
 list or a string (R13),
 the count a loop holds of its collection (C6), the place of an `asm` output into a variable or a
 path of fields found after the call, when the output is stored (R11), the count the name an arm binds holds, the count
@@ -158,9 +169,9 @@ can reach the field it names (`Calls` in
 can wait, which no crash or end of the callee frees. A construct
 that has none takes a count of what it read. A promise of another rule that no code can reach the
 place, F11's for a lambda, is no such name: a later rule can open a way to it, as K2's methods did,
-so every member that runs a program's code while it holds a place is listed (`SortBy`, X8). Each one gets a line in a fenced program of `ListTests`
+so every member that runs a program's code while it holds a place is listed (`SortBy`, X8). Each such construct of the C# compiler has a line in a fenced program of `ListTests`
 (an allocator that makes every freed block inaccessible), where a read after the free ends the run
-with the system's signal. A refusal of the checker names every form that changes a place, a `mut`
+with the system's signal, and each of stage 1 a check in its test block of the refusal (`ArmAssigns`). A refusal of the checker names every form that changes a place, a `mut`
 argument, a `mut` method on a variable or a path of fields, an assignment, in every place a statement can stand inside an expression,
 each with a refused case and an allowed one. Gate: `compiler-tests` for the shapes those programs
 and the checker's tests hold; a new borrowing construct that no program reaches, and a change the

@@ -1695,9 +1695,9 @@ public sealed partial class Checker
 
         // K7: a field of the class named alone in its method is the field before a name every file sees, `Log.Add(note)` on a field
         // `Log` among them, as C#'s lookup of a simple name finds a member of the enclosing type first (§4, the owner, 2026-12-15,
-        // issue 827, comment 7731847147, "The field, always")
+        // issue 827, comment 7731847147, "The field, always"), and so is a property named `Log` (MemberBeforeName)
         if (m.Target is NameExpression n && Lookup(n.Name).Variable is null && !(frame.Reserved?.Contains(n.Name) ?? false) && !LeftOutSlot(n.Name, out _)
-            && ImplicitField(n.Name) is null)
+            && !MemberBeforeName(n.Name))
         {
             if (IsUnreadName(n.Name) || ProcessNameAsValue(n.Name, n.Line) || UnreadTypeMember(n.Name, m.Member, m.Line) || TypeParameterMember(n.Name, m.Member, m.Line))
             {

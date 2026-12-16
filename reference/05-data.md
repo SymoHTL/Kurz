@@ -910,7 +910,9 @@ of the product pass of issue 720, comment 7373853594)*, nor is one reached again
 of a list, `union Json(int, string, List<Json>)`, as a list holds its items in a block and not in
 place, as Rust's `enum Json { Int(i64), Str(String), List(Vec<Json>) }` holds its `Vec` *(assumed,
 §4: D22's reason, a list holds its items in a block, not in place; the product pass of issue 823,
-comment 7710271648)*, and
+comment 7710271648)*, nor is one reached again through the values of a map, `union Json(int, string,
+Map<string, Json>)`, as a map holds its entries in a block, as Rust's `HashMap` holds its values
+*(assumed, §4: question 3 of the reading of pull request 839's round at its default)*, and
 at `union Pet(Pet)` `union-one-case` comes before `union-cycle` *(assumed, §4: the build's order, which
 the answer did not name)*.
 
@@ -999,6 +1001,14 @@ int Ints(Json value) => match value {
 Json j = [1, "a", [2]]
 print(j)
 print(Ints(j))
+```
+
+Case: [data/named-union-through-a-map.kz](../corpus/data/named-union-through-a-map.kz)
+```kurz
+union Json(int, string, Map<string, Json>)
+
+Json j = 1
+print(j)
 ```
 
 ### D23 (decided, §4, §5) A named union is one type

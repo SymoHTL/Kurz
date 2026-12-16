@@ -83,7 +83,9 @@ What follows from it:
   before it ends red, and the log prints one line per pass.
 - Passes run in rounds (`in_rounds` in `review.py`): every batch gets one pass before any batch
   gets a second. A time budget of about batches times pass time divided by three buys one pass
-  over everything; a run that ends there is red (`budget`), and the next run continues.
+  over everything; a run that ends there is red (`budget`), and the next run continues: the first
+  such run of a head is no round, and the second is the round
+  ([[a-limit-before-any-paid-pass-is-no-round]]).
 - A review run in CI, a dispatch (`gh workflow run review.yml`) or the run the forge starts by
   itself when the session marks a pull request Ready or pushes to a Ready one, starts without a
   question to the owner. The question before every run, the owner's decision of 2026-10-02 after
