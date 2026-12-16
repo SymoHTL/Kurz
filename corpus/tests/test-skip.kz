@@ -1,0 +1,24 @@
+// expect: throws check-failed at 23
+// | test "adds" ... ok
+// | test "needs a server" ... skipped (no server here)
+// | test "counts" ... FAILED (seed 0)
+// |     check-failed "names.Count == 2 (3 == 2)" at tests/test-skip.kz:23
+// | 3 tests: 1 passed, 1 failed, 1 not run
+// command: test
+// rules: Y6, Y18, Y27
+
+// a skipped test does not run, its line names its reason in the order of the file, and it counts as not run; a skip fails the run
+// where `--allow-skips` is not given, which a case cannot give, since its header names no option of its command (chapter 0)
+test "adds" {
+    check 1 + 1 == 2
+}
+
+test "needs a server" skip "no server here" tags net {
+    n = 2
+    check n == 3
+}
+
+test "counts" {
+    names = ["a", "b", "c"]
+    check names.Count == 2
+}

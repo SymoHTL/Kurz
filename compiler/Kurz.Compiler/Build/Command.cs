@@ -43,10 +43,13 @@ namespace Kurz.Compiler.Build;
 /// and runs it, and <c>kurz exec [--release] [--lines] [--cpu name] "program text"</c> builds its argument, whose lines are named <c>exec</c>, and runs
 /// it, each in a place of its own (<see cref="Place"/>), which it removes after the run, with the places a run cut short left removed at its
 /// start; the program takes the words after <c>--</c> and the command's streams (<see cref="Processes.Run"/>), and the command ends with the
-/// program's exit code. <c>kurz test [--release] [--lines] [--cpu name] [--seed N] [--jobs N] file.kz</c> builds the file's tests in place
-/// of its top-level code once and starts the program once for each test, at most <c>--jobs</c> at a time, with no words for it, under the
-/// seed <c>N</c> or a new one (Y11), each test held to its bound of time, writes a block for each test in the order of the file and the
-/// counts, and ends with 0 where every test passed, else 1 (chapter 20, Y2 to Y5, Y11, Y12, Y16; <see cref="Tested"/>). <c>kurz runtime-ir [--release] -o file.ll</c> writes the IR of the runtime of
+/// program's exit code. <c>kurz test [--release] [--lines] [--cpu name] [--warnings-as-errors] [--seed N] [--jobs N] [--filter part]
+/// [--only tag]... [--exclude tag]... [--allow-skips] [--format text|json] file.kz</c> builds the file's tests in place
+/// of its top-level code once and starts the program once for each test the options pick that writes no <c>skip</c>, at most
+/// <c>--jobs</c> at a time, with no words for it, under the seed <c>N</c> or a new one (Y11), each test held to its bound of time, writes a
+/// block or an event of JSON for each picked test in the order of the file and the counts, and ends with 0 where no test failed and none
+/// was skipped, or <c>--allow-skips</c> is given, else 1 (chapter 20, Y2 to Y5, Y11, Y12, Y16, Y18; <see cref="TestFile"/>,
+/// <see cref="Tested"/>). <c>kurz runtime-ir [--release] -o file.ll</c> writes the IR of the runtime of
 /// the machine's target and of <c>std/</c>, as a test build or a release build emits them, for the compiler written in Kurz, which joins its
 /// own IR to them, and with <c>--object file.o</c> also an object of it, compiled once, which that compiler links its own module to
 /// (<see cref="RuntimeIr"/>). A
@@ -58,7 +61,7 @@ public static partial class Command
     public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]\n"
         + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
         + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
-        + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] <file.kz>\n"
+        + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--format text|json] <file.kz>\n"
         + "       kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]\n"
         + "       run and exec pass the words after -- to the program\n";
 
@@ -304,7 +307,11 @@ public static partial class Command
     /// 7236862019, Q4 of comment 7228411861). <c>--jobs N</c> runs at most N tests' processes at a time, N by default the logical CPUs the
     /// system reports (Y12; §13, the owner, 2026-12-15, issue 833, TF18), a whole number of 1 or more in digits alone, its value the word after
     /// it, any other value ending the command before its build with <c>error: jobs (&lt;the value&gt;)</c> and the exit code 1, as
-    /// <c>--seed</c> refuses one (Y12; assumed: the reading of the build).
+    /// <c>--seed</c> refuses one (Y12; assumed: the reading of the build). Y18: <c>--filter</c> takes the word after it as its part, once;
+    /// <c>--only</c> and <c>--exclude</c> each take the word after them as a tag, as often as given; <c>--allow-skips</c> stands once; and
+    /// <c>--format</c> takes <c>text</c>, the form without it, or <c>json</c>, once, any other value ending the command before its build with
+    /// <c>error: format (&lt;the value&gt;)</c> and the exit code 1, as <c>--seed</c> refuses one (§13, assumed: issue 833, comment
+    /// 7772341891, and the usage of a second <c>--filter</c> or <c>--format</c> and of one with no value, as of <c>--jobs</c>).
     /// </summary>
     private static int TestFile(List<string> arguments, TextWriter output, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places, Func<ulong?> draw)
     {
@@ -314,6 +321,11 @@ public static partial class Command
         string? cpu = null;
         ulong? seed = null;
         int? jobs = null;
+        string? filter = null;
+        List<string> only = [];
+        List<string> exclude = [];
+        var allowSkips = false;
+        string? format = null;
         string? sourcePath = null;
         for (var i = 0; i < arguments.Count; i++)
         {
@@ -351,6 +363,27 @@ public static partial class Command
 
                     jobs = n;
                     break;
+                case "--filter" when filter is null && sourcePath is null && i + 1 < arguments.Count:
+                    filter = arguments[++i];
+                    break;
+                case "--only" when sourcePath is null && i + 1 < arguments.Count:
+                    only.Add(arguments[++i]);
+                    break;
+                case "--exclude" when sourcePath is null && i + 1 < arguments.Count:
+                    exclude.Add(arguments[++i]);
+                    break;
+                case "--allow-skips" when !allowSkips && sourcePath is null:
+                    allowSkips = true;
+                    break;
+                case "--format" when format is null && sourcePath is null && i + 1 < arguments.Count:
+                    format = arguments[++i];
+                    if (format is not ("text" or "json"))
+                    {
+                        error.Write($"error: format ({format})\n");
+                        return 1;
+                    }
+
+                    break;
                 case var p when sourcePath is null && !p.StartsWith('-'):
                     sourcePath = p;
                     break;
@@ -370,7 +403,8 @@ public static partial class Command
             return 1;
         }
 
-        return BuildAndRun(() => Read(sourcePath, error), [], release, lines, cpu, fatal, error, find, host, places, tests: true, drawn, (jobs ?? Environment.ProcessorCount, output));
+        var options = new TestOptions(filter, only, exclude, allowSkips, format == "json");
+        return BuildAndRun(() => Read(sourcePath, error), [], release, lines, cpu, fatal, error, find, host, places, tests: true, drawn, (jobs ?? Environment.ProcessorCount, output, options));
     }
 
     /// <summary>
@@ -436,10 +470,11 @@ public static partial class Command
     /// <paramref name="program"/> as its arguments; the program's exit code, or 1 where it was refused or the command failed. The
     /// places a run cut short left are removed at the start, before the build. Where <paramref name="tests"/> holds, the build runs the
     /// program's tests (<c>kurz test</c>) under the seed <paramref name="seed"/> (Y11), each in a process of its own, at most
-    /// <paramref name="runner"/>'s count at a time, their blocks and counts on its writer (<see cref="Tested"/>); where
-    /// <paramref name="fatal"/> holds, a lint fails the build as an error does (E8).
+    /// <paramref name="runner"/>'s count at a time, those its options pick, their blocks and counts on its writer (<see cref="Tested"/>),
+    /// and a run whose options leave every test out ends before clang builds it, with its line (Y18, <see cref="TestRunner.Unmatched"/>);
+    /// where <paramref name="fatal"/> holds, a lint fails the build as an error does (E8).
     /// </summary>
-    private static int BuildAndRun(Func<SourceText?> read, IReadOnlyList<string> program, bool release, bool lines, string? cpu, bool fatal, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places, bool tests = false, ulong seed = 0, (int Jobs, TextWriter Output)? runner = null)
+    private static int BuildAndRun(Func<SourceText?> read, IReadOnlyList<string> program, bool release, bool lines, string? cpu, bool fatal, TextWriter error, Func<ClangSearch> find, Target? host, Func<string?> places, bool tests = false, ulong seed = 0, (int Jobs, TextWriter Output, TestOptions Options)? runner = null)
     {
         if (host is not { } target)
         {
@@ -458,6 +493,12 @@ public static partial class Command
         Place.RemoveLeft(root);
         if (read() is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), fatal, error, tests, seed) is not { } emitted)
         {
+            return 1;
+        }
+
+        if (runner is { } picking && TestRunner.Unmatched(emitted.Tests, picking.Options) is { } unmatched)
+        {
+            error.Write(unmatched);
             return 1;
         }
 
@@ -487,42 +528,20 @@ public static partial class Command
                 return 1;
             }
 
-            return runner is { } r ? Tested(emitted.Tests, executable, source.Name, seed, r.Jobs, r.Output, error) : RunProgram(executable, program, root, error);
+            return runner is { } r ? Tested(emitted.Tests, executable, source.Name, seed, r.Jobs, r.Options, r.Output, error) : RunProgram(executable, program, root, error);
         }
     }
 
     /// <summary>
-    /// <c>kurz test</c>'s run of the built program (Y2, Y3, Y12, Y16): the program once for each test, in the caller's directory, with the
-    /// command's environment and an empty standard input, as chapter 0 runs a case, at most <paramref name="jobs"/> at a time
-    /// (<see cref="TestRunner"/>); each test's block on <paramref name="output"/> in the order of the file, then the counts; the exit code
-    /// 0 where every test passed, else 1 (Y3, Q4). A failure of the run itself, which ends its schedule, is the command's own: its error
-    /// on <paramref name="error"/> in the form the command writes its own failures in, the counts of the tests whose blocks stand, none of
-    /// them not run (Y3, Y18), and the exit code 1 (the reading of issue 39, comment 7762969548; assumed: the words).
+    /// <c>kurz test</c>'s run of the built program (Y2, Y3, Y12, Y16, Y18): the program once for each test <paramref name="options"/> picks
+    /// that writes no <c>skip</c>, in the caller's directory, with the command's environment and an empty standard input, as chapter 0 runs
+    /// a case, at most <paramref name="jobs"/> at a time; each picked test's block or event on <paramref name="output"/> in the order of the
+    /// file, then the counts or the summary's event, named by <paramref name="file"/> as the command line gave it; the exit code
+    /// <see cref="TestRunner.Write"/> gives. A failure of the run itself, which ends its schedule, is the command's own, its error on
+    /// <paramref name="error"/> (<see cref="TestRunner.Write"/>).
     /// </summary>
-    internal static int Tested(IReadOnlyList<TestEntry> tests, string executable, string file, ulong seed, int jobs, TextWriter output, TextWriter error)
-    {
-        var passed = 0;
-        var reached = 0;
-        try
-        {
-            TestRunner.Run(executable, tests, file, seed, jobs, null, new Dictionary<string, string?>(), (i, result) =>
-            {
-                output.Write(TestRunner.Block(tests[i], result, seed));
-                output.Flush();
-                passed += result.Passed ? 1 : 0;
-                reached++;
-            });
-        }
-        catch (Exception e)
-        {
-            error.Write($"error: the run of the tests ended before its last test\n  note: {e.Message.Replace("\n", "\n    ", StringComparison.Ordinal)}\n  help: the counts are those of the tests run before it\n");
-            output.Write(TestRunner.Summary(reached, passed));
-            return 1;
-        }
-
-        output.Write(TestRunner.Summary(tests.Count, passed));
-        return passed == tests.Count ? 0 : 1;
-    }
+    internal static int Tested(IReadOnlyList<TestEntry> tests, string executable, string file, ulong seed, int jobs, TestOptions options, TextWriter output, TextWriter error) =>
+        TestRunner.Write(executable, tests, file, seed, jobs, null, new Dictionary<string, string?>(), options, output, error: error);
 
     /// <summary>
     /// Has clang build the program (<see cref="Builder.Build"/>); false with the failure written where it does not: each <c>asm</c> the

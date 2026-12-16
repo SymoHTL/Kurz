@@ -838,6 +838,22 @@ public sealed class CommandTests : IDisposable
     [InlineData("test", "--jobs", "1", "--jobs", "1", "a.kz")] // Y12: `--jobs` once, before the file, and a value after it
     [InlineData("test", "a.kz", "--jobs", "1")]
     [InlineData("test", "--jobs")]
+    [InlineData("test", "--filter", "a", "--filter", "b", "a.kz")] // Y18: `--filter` and `--format` once, `--allow-skips` once, each before the file
+    [InlineData("test", "--filter")]
+    [InlineData("test", "a.kz", "--filter", "a")]
+    [InlineData("test", "--only")]
+    [InlineData("test", "a.kz", "--only", "slow")]
+    [InlineData("test", "--exclude")]
+    [InlineData("test", "a.kz", "--exclude", "slow")]
+    [InlineData("test", "--allow-skips", "--allow-skips", "a.kz")]
+    [InlineData("test", "a.kz", "--allow-skips")]
+    [InlineData("test", "--format", "json", "--format", "json", "a.kz")]
+    [InlineData("test", "--format")]
+    [InlineData("test", "a.kz", "--format", "json")]
+    [InlineData("run", "--filter", "a", "a.kz")] // Y18: the options that pick tests and their form are `test`'s alone
+    [InlineData("run", "--allow-skips", "a.kz")]
+    [InlineData("build", "--format", "json", "a.kz")]
+    [InlineData("exec", "--only", "slow", "print(1)")]
     [InlineData("run", "--jobs", "1", "a.kz")] // Y12: the count of processes is `test`'s alone
     [InlineData("run", "--seed", "1", "a.kz")] // Y11: the seed is `test`'s alone
     [InlineData("build", "--seed", "1", "a.kz")]
@@ -872,7 +888,7 @@ public sealed class CommandTests : IDisposable
             (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]\n"
                 + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
                 + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
-                + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] <file.kz>\n"
+                + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--format text|json] <file.kz>\n"
                 + "       kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]\n"
                 + "       run and exec pass the words after -- to the program\n"),
             Kurz(arguments));
@@ -907,6 +923,31 @@ public sealed class CommandTests : IDisposable
         // Y12 (assumed there): the value of `--jobs` in digits alone, 1 to the greatest `int`; any other ends the command with its line,
         // before the file is read, as a refused seed does (Y11)
         Assert.Equal((1, "", $"error: jobs ({value})\n"), Kurz("test", "--jobs", value, "missing.kz"));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("JSON")]
+    [InlineData("xml")]
+    [InlineData(" json")]
+    [InlineData("--release")]
+    [InlineData("a.kz")]
+    public void A_format_that_is_neither_text_nor_json_ends_the_command_before_its_build(string value) =>
+        // Y18 (§13, assumed: issue 833, comment 7772341891): the value of `--format` is the word after it, `text` or `json` as written; any
+        // other ends the command with its line, before the file is read, as a refused seed does (Y11)
+        Assert.Equal((1, "", $"error: format ({value})\n"), Kurz("test", "--format", value, "missing.kz"));
+
+    [Theory]
+    [InlineData("--only", "a", "--only", "b")]
+    [InlineData("--exclude", "a", "--exclude", "b")]
+    [InlineData("--allow-skips", "--filter", "a", "--format", "text", "--only", "a", "--exclude", "a")]
+    public void Only_and_exclude_stand_as_often_as_given_and_each_option_of_a_test_once_before_the_file(params string[] options)
+    {
+        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults): the command line is read, and the command ends
+        // on the file it cannot read, where a second `--filter`, `--format` or `--allow-skips` gets the usage
+        var (code, output, error) = Kurz(["test", .. options, "missing.kz"]);
+        Assert.Equal((1, ""), (code, output));
+        Assert.Matches(@"^error: the source cannot be read\n  note: .+\n  help: name a Kurz source file that can be read\n$", error);
+    }
 
     [Fact]
     public void A_command_line_ends_at_the_first_word_that_breaks_a_rule() =>
@@ -1276,6 +1317,72 @@ public sealed class CommandTests : IDisposable
         var source = Path.Combine(root, "none.kz");
         File.WriteAllText(source, "print(1)\n");
         Assert.Equal((1, "", $"error: no test in {source}\n  help: write a test as `test \"name\" {{ ... }}` at the top level of the file\n"), KurzWithPlaces("test", source));
+        NoPlaceLeft(made: false);
+    }
+
+    /// <summary>Four tests: two that pass with tags, a skipped one whose check would fail, and one that fails with a tag (Y18, Y27).</summary>
+    private const string Tagged = "test \"adds\" tags fast {\n    print(\"a\")\n}\n\ntest \"renames a user\" tags slow, db {\n    print(\"r\")\n}\n\n"
+        + "test \"renames twice\" skip \"flaky\" {\n    n = 3\n    check n == 2\n}\n\ntest \"counts\" tags slow {\n    n = 3\n    check n == 2\n}\n";
+
+    [Fact]
+    public void Test_runs_the_tests_the_filter_and_the_tags_pick_writes_a_skipped_one_in_its_place_and_fails_on_a_skip_unless_skips_are_allowed()
+    {
+        // Y3, Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults): a test left out writes no line, a skipped test
+        // its line with its reason in the order of the file and runs not, both counted not run; `--filter` a part of the name, case-sensitive;
+        // `--only` and `--exclude` given more than once; the exit code 1 where a test failed or one was skipped, unless `--allow-skips`
+        var source = Path.Combine(root, "picked.kz");
+        File.WriteAllText(source, Tagged);
+        var failed = $"test \"counts\" ... FAILED (seed 1)\n    check-failed \"n == 2 (3 == 2)\" at {source}:16\n";
+        Assert.Equal((1, $"test \"adds\" ... ok\n    a\ntest \"renames a user\" ... ok\n    r\ntest \"renames twice\" ... skipped (flaky)\n{failed}4 tests: 2 passed, 1 failed, 1 not run\n", ""),
+            KurzWithPlaces("test", "--seed", "1", source));
+        const string renames = "test \"renames a user\" ... ok\n    r\ntest \"renames twice\" ... skipped (flaky)\n4 tests: 1 passed, 0 failed, 3 not run\n";
+        Assert.Equal((1, renames, ""), KurzWithPlaces("test", "--filter", "renames", source));
+        Assert.Equal((0, renames, ""), KurzWithPlaces("test", "--allow-skips", "--filter", "renames", "--format", "text", source));
+        Assert.Equal((0, "test \"adds\" ... ok\n    a\ntest \"renames a user\" ... ok\n    r\n4 tests: 2 passed, 0 failed, 2 not run\n", ""),
+            KurzWithPlaces("test", "--only", "fast", "--only", "db", source));
+        Assert.Equal((1, $"{failed}4 tests: 0 passed, 1 failed, 3 not run\n", ""), KurzWithPlaces("test", "--seed", "1", "--only", "slow", "--exclude", "db", source));
+        Assert.Equal((1, "test \"adds\" ... ok\n    a\ntest \"renames twice\" ... skipped (flaky)\n4 tests: 1 passed, 0 failed, 3 not run\n", ""),
+            KurzWithPlaces("test", "--filter", "s", "--exclude", "slow", "--exclude", "db", source));
+        Assert.Equal((1, "", "error: no test matches the filter (Renames)\n"), KurzWithPlaces("test", "--filter", "Renames", source)); // a part of the name in its own case
+        NoPlaceLeft(made: true);
+    }
+
+    [Fact]
+    public void Test_writes_a_line_of_json_for_each_test_it_ran_or_skipped_and_one_for_the_summary_under_format_json()
+    {
+        // Y18 (the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed there: the summary's
+        // fields, a test's output as the lines under its text line, unindented): the six fields in their order, the tests in the order of the
+        // file, a test left out none; the milliseconds of each are what the clock gave, set to 0 here
+        var source = Path.Combine(root, "events.kz");
+        File.WriteAllText(source, Tagged);
+        var file = source.Replace("\\", "\\\\");
+        (int, string, string) Json(params string[] options)
+        {
+            var (code, output, error) = KurzWithPlaces(["test", "--seed", "7", "--format", "json", .. options, source]);
+            return (code, System.Text.RegularExpressions.Regex.Replace(output, "\"ms\":[0-9]+", "\"ms\":0"), error);
+        }
+
+        Assert.Equal((1, "{\"type\":\"test\",\"name\":\"renames a user\",\"result\":\"passed\",\"ms\":0,\"seed\":\"7\",\"output\":\"r\\n\"}\n"
+            + "{\"type\":\"test\",\"name\":\"renames twice\",\"result\":\"skipped\",\"ms\":0,\"seed\":\"7\",\"output\":\"flaky\"}\n"
+            + $"{{\"type\":\"test\",\"name\":\"counts\",\"result\":\"failed\",\"ms\":0,\"seed\":\"7\",\"output\":\"check-failed \\\"n == 2 (3 == 2)\\\" at {file}:16\\n\"}}\n"
+            + $"{{\"type\":\"summary\",\"name\":\"{file}\",\"result\":\"failed\",\"ms\":0,\"seed\":\"7\",\"output\":\"4 tests: 1 passed, 1 failed, 2 not run\"}}\n", ""),
+            Json("--exclude", "fast"));
+        Assert.Equal((0, "{\"type\":\"test\",\"name\":\"adds\",\"result\":\"passed\",\"ms\":0,\"seed\":\"7\",\"output\":\"a\\n\"}\n"
+            + $"{{\"type\":\"summary\",\"name\":\"{file}\",\"result\":\"passed\",\"ms\":0,\"seed\":\"7\",\"output\":\"4 tests: 1 passed, 0 failed, 3 not run\"}}\n", ""),
+            Json("--only", "fast"));
+    }
+
+    [Fact]
+    public void Test_whose_options_leave_every_test_out_or_name_a_tag_no_test_carries_ends_before_its_build_with_the_line_that_names_them()
+    {
+        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults): no test left, or a tag no test writes, is the
+        // command's own failure, as a file with no test is (Y4); the program is not built and no place is made, under `--format json` too
+        var source = Path.Combine(root, "unmatched.kz");
+        File.WriteAllText(source, Tagged);
+        Assert.Equal((1, "", "error: no test matches the filter (nothing)\n"), KurzWithPlaces("test", "--filter", "nothing", source));
+        Assert.Equal((1, "", "error: no test matches the tags (--only net)\n"), KurzWithPlaces("test", "--only", "net", "--format", "json", source));
+        Assert.Equal((1, "", "error: no test matches the tags (--only fast --exclude net)\n"), KurzWithPlaces("test", "--exclude", "net", "--only", "fast", source));
+        Assert.Equal((1, "", "error: no test matches the filter (adds) and the tags (--exclude fast)\n"), KurzWithPlaces("test", "--filter", "adds", "--exclude", "fast", source));
         NoPlaceLeft(made: false);
     }
 

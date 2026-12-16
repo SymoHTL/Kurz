@@ -1,0 +1,7 @@
+// expect: error braces-required at 5
+// rules: Y27
+
+// after a test's name stand `tags`, `skip` and `within` alone, and another word stands where the block's `{` opens
+test "adds" tags fast slow {
+    check 1 + 1 == 2
+}

@@ -18,7 +18,9 @@ public sealed partial class Emitter
     /// its bits as an <c>i64</c>, and starts its generators with it before the first test, and whether the build is ordered (Y11).
     /// Y12: each entry holds the test's seed too, which <see cref="TestRunner.SeedOf"/> derives from the build's seed and the test's name,
     /// and the runner takes <c>KURZ_TEST</c>, read at the start as <c>KURZ_THREADS</c> is, which names the one test a process of
-    /// <c>kurz test</c> runs; the tests, with their bounds of time (Y16), are what <see cref="EmittedProgram.Tests"/> gives the command.
+    /// <c>kurz test</c> runs; the tests, with their bounds of time (Y16), the values of their names, their tags and their skips (Y18), are
+    /// what <see cref="EmittedProgram.Tests"/> gives the command, which alone reads a skip: the program run without the variable runs a
+    /// skipped test too.
     /// </summary>
     private void EmitTestRun()
     {
@@ -33,7 +35,7 @@ public sealed partial class Emitter
             var own = unchecked((long)TestRunner.SeedOf(seed, t.Name ?? string.Empty));
             entries.Add($"{{ ptr, %kz.str, i64, i64 }} {{ ptr {name}, %kz.str {StringValue(t.Written ?? string.Empty)}, i64 {Number(t.Line)}, i64 {Number(own)} }}");
             var bound = t.Bound is { } b ? (long)((IntegerConstant)Model.TypeOf(b).Constant!).Value : TestRunner.DefaultBound;
-            testEntries.Add(new TestEntry(t.Written ?? string.Empty, t.Line, bound));
+            testEntries.Add(new TestEntry(t.Written ?? string.Empty, t.Line, bound, t.Name ?? string.Empty, t.Tags ?? [], t.Skip));
         }
 
         module.Global($"@kz.tests = internal constant [{Number(entries.Count)} x {{ ptr, %kz.str, i64, i64 }}] [{string.Join(", ", entries)}]");
