@@ -1226,6 +1226,9 @@ Type DurationType() => Prim("duration")
 // M9: `Bytes`, a second name of `List<byte>`.
 Type BytesType() => ListOf("byte")
 
+// X5, X6: `List<string>`, the type `Split` gives and `string.Join` takes.
+Type TextsType() => ListOf("string")
+
 Type RecordType(string id) => DataOf(id)
 
 Type EnumType(string id) => EnumOf(id)
@@ -9532,8 +9535,8 @@ Value | Fail JoinCall(Emit e, Call m) {
     }
 
     separator = Evaluate(e, m.Args[1], StringType())
-    list = Evaluate(e, m.Args[2], ListOf("string"))
-    if separator.Type != StringType() || list.Type != ListOf("string") {
+    list = Evaluate(e, m.Args[2], NoType())
+    if separator.Type != StringType() || list.Type != TextsType() {
         return Unsupported(m.Line, "`string.Join` of other than a `string` and a list of strings")
     }
 
@@ -10789,7 +10792,7 @@ Value Split(Emit e, Value text, Value separator) {
     asked = Asked(e)
     list = Got(e, "call ptr {Fn(e, "std.Split.")}(ptr {bytes}, i64 {n}, i1 {block}, ptr {pin}, i64 {m}, ptr {asked})")
     Refused(e, Got(e, "icmp eq ptr {list}, null"), asked)
-    return Value(ListOf("string"), list, false)
+    return Value(TextsType(), list, false)
 }
 
 // X5: `s.Replace(old, new)`, the string the standard library's `Replace` makes, the string itself where nothing changes (MadeText),

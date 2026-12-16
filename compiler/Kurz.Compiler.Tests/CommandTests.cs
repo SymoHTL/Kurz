@@ -435,7 +435,9 @@ public sealed class CommandTests : IDisposable
             "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.",
         })
         {
-            Assert.Single(lines, l => l.StartsWith("define internal ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal));
+            // a copy of a function for a set of features (R18), `.for.` in its name, which the hashes of H1 reach, is no second definition
+            Assert.Single(lines, l => l.StartsWith("define internal ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal)
+                && !l.Contains(".for.", StringComparison.Ordinal));
         }
 
         Assert.Equal(!release, lines.Any(l => l.Contains("!dbg", StringComparison.Ordinal)));
@@ -544,7 +546,8 @@ public sealed class CommandTests : IDisposable
             "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.",
         })
         {
-            bool Defines(string l) => l.StartsWith("define ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal);
+            bool Defines(string l) => l.StartsWith("define ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal)
+                && !l.Contains(".for.", StringComparison.Ordinal); // a copy for a set of features (R18) is no second definition
             Assert.DoesNotContain("define internal ", Assert.Single(lines, Defines), StringComparison.Ordinal);
             Assert.StartsWith("define internal ", Assert.Single(joined, Defines), StringComparison.Ordinal);
             Assert.StartsWith("define internal ", Assert.Single(emitted, Defines), StringComparison.Ordinal);
