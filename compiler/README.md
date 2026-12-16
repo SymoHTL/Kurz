@@ -2076,7 +2076,10 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   descriptor 0 the caller closed is `/dev/null` from the start (`Standard`), which reads as empty. Where the
   read of `ReadAll` fails otherwise, the bytes it took go back to the reader's buffer from its start (`KeepRest`), made again with
   room for them where it has less, and the handle keeps that room after a handle's fields, so that the next one frees it with its
-  size. The module declares the handle where a file of the program calls a member of `Stdin`. In a build for Windows the read of
+  size. Every buffer of that reader, its first fill's, its first pull's and the one `KeepRest` makes, is made and freed under the
+  reader's lock in a heap of its own, the runtime's `stdinHeap`, made at its first block (`StdinAllocate`, `StdinFree`), so that it
+  lives as long as the process, whichever code reads first, and the crash of that code leaves it to the reads after it (issue 771).
+  The module declares the handle where a file of the program calls a member of `Stdin`. In a build for Windows the read of
   descriptor 0 is the runtime's `ReadHandle`, on the handle `GetStdHandle` gives, which ends a pipe whose writer closed it with 0,
   and which reads a console, one `GetConsoleMode` reads a mode of, by `ConsoleRead`: `ReadConsoleW` woken at Ctrl-Z, a Ctrl-Z that
   ends the units dropped, a read Ctrl-C ended with no unit made again, and the units put in UTF-8 by `WideCharToMultiByte`, a
@@ -3386,7 +3389,10 @@ copies every counted block it reaches, so that no actor holds a count of a block
 reference to an actor naming its slot and its number (U12). A heap holds the list of the handles of
 files and sockets among its blocks, the first at the sixteenth word of its table of size classes, which
 no class takes, and two links in each handle (`std.HandleListed`), which the last count of a handle
-takes it off (`std.HandleUnlisted`), and its free and its reset walk that list before they free a
+takes it off (`std.HandleUnlisted`); a block of a handle's size that holds only a descriptor and the
+word of the calls in flight stands on it for the length of a call that opens a descriptor no handle
+holds and waits: `File.ReadAll`'s and `File.WriteAll`'s file, and the socket of a `TcpStream.Connect`,
+which the runtime's `Attempt` writes there once it opened it, the block holding the mark 1 while it holds no socket (issue 808). Its free and its reset walk that list before they free a
 block, closing each handle still open by the target's `CloseFile` (`std.HandlesClosed`), so that a
 handle held by the code a crash ends, or in a field of an actor that crashes or ends, closes there; a
 heap that takes over another takes over its list (`std.HandlesTaken`), and a read or a write that

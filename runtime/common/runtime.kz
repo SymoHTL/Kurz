@@ -225,6 +225,39 @@ pub void HandleListed(byte* handle) {
     }
 }
 
+// The heap of the reader of the process's standard input (S22), outside every actor's heap and every thread's own, in which the
+// buffers of that reader are made and freed (`StdinAllocate`, `StdinFree`), so that the buffer the reader keeps lives as long as the
+// process, whichever code made it, as Rust's `Stdin` keeps its `BufReader` in a static of the process (issue 771): a buffer made in
+// the heap of the code that first filled it went with the crash of that code, and the reader kept the freed block. Every block of
+// it is made and freed under the reader's lock, which serializes them, so that no two threads use the heap at once, where a
+// thread's own heap takes the blocks of its own thread alone; null before the reader's first buffer.
+static mut byte* stdinHeap = null
+
+// `size` bytes of the heap of the reader of standard input (`stdinHeap`), made at the first call, as `Allocate` gives them, under
+// the reader's lock; a heap or a block the system refuses ends the process as a refused allocation does.
+pub byte* StdinAllocate(long size) {
+    raw {
+        if stdinHeap == null {
+            stdinHeap = std.HeapNew(0)
+            if stdinHeap == null {
+                AllocationFailed(256)
+            }
+        }
+
+        return AllocateIn(stdinHeap, size)
+    }
+}
+
+// The block `p` of `size` bytes of the heap of the reader of standard input (`StdinAllocate`) given back to that heap, under the
+// reader's lock, with that heap serving for the free, so that the free waits on no list of the heap the code serves (`std.Free`).
+pub void StdinFree(byte* p, long size) {
+    raw {
+        byte* before = std.HeapUse(stdinHeap)
+        std.Free(p, size)
+        std.HeapUse(before)
+    }
+}
+
 // The end of the process for an allocation refused, and for a string asked of more bytes than the
 // largest `int` (T15; the owner, "C#'s limit" on 2026-10-23 and "allocation-failed" on 2026-10-24): `error:
 // allocation-failed (<n> bytes)` and the exit code 1, with no place and no trace (O11).
