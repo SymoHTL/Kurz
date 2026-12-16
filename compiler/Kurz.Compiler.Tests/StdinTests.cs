@@ -32,11 +32,12 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// command whose output is piped into it, or with the redirections <paramref name="redirect"/> given; its exit code, its lines and
     /// its error stream. On Windows, which has no <c>/bin/sh</c>, the program is started by itself with <paramref name="given"/>, the
     /// input's bytes as text, on its standard input, an empty pipe where the test gives no input (S11, S22); null there, once the build
-    /// is held, where the test gives its input as a command alone or a redirection, which only the shell of Linux makes.
+    /// is held, where the test gives its input as a command alone or a redirection, which only the shell of Linux makes. Built against
+    /// <paramref name="runtime"/> where the test gives one, else this machine's runtime.
     /// </summary>
-    private (int Code, IReadOnlyList<string> Output, string Error)? Ran(string text, string name, string input, string redirect = "", string? given = null)
+    private (int Code, IReadOnlyList<string> Output, string Error)? Ran(string text, string name, string input, string redirect = "", string? given = null, CheckedRuntime? runtime = null)
     {
-        var compilation = Compile(text, toolchain.Runtime);
+        var compilation = Compile(text, runtime ?? toolchain.Runtime);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         if (Builder.HostTarget == Target.Windows && given is null && (input.Length > 0 || redirect.Length > 0))
         {
@@ -404,11 +405,12 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// <c>gates</c> job runs in, which no file pins (HAZARD #15), connects to a listener of the test, puts the connection on descriptor 0
     /// and runs the program in its place. The listener sends <c>first\nrest of it</c>, waits
     /// half a second, so that the program's <c>ReadAll</c> waits on its read, and then resets the connection (<paramref name="reset"/>,
-    /// a close that lingers 0 seconds) or closes it.
+    /// a close that lingers 0 seconds) or closes it. Built against <paramref name="runtime"/> where the test gives one, else this
+    /// machine's runtime.
     /// </summary>
-    private (int Code, IReadOnlyList<string> Output, string Error) OverStream(string text, string name, bool reset)
+    private (int Code, IReadOnlyList<string> Output, string Error) OverStream(string text, string name, bool reset, CheckedRuntime? runtime = null)
     {
-        var compilation = Compile(text, toolchain.Runtime);
+        var compilation = Compile(text, runtime ?? toolchain.Runtime);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, name);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -430,6 +432,116 @@ public sealed class StdinTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var (code, output, error) = Processes.Capture("python3", ["-c", wrapper, executable, port.ToString(System.Globalization.CultureInfo.InvariantCulture)], Path.GetDirectoryName(executable), TimeSpan.FromSeconds(30), new Dictionary<string, string?> { ["KURZ_TRACE"] = "0" });
         Assert.True(other.Wait(TimeSpan.FromSeconds(30)), "the listener did not end");
         return (code, Toolchain.Lines(output), error);
+    }
+
+    /// <summary>The lines of a program that reads standard input in the code of an <c>attempt</c> that crashes at the given line, then after it.</summary>
+    private const string Crashing = """
+        string Text(Bytes bytes) {
+            text = string.FromUtf8(bytes) else {
+                InvalidUtf8 => "?"
+            }
+
+            return text
+        }
+
+        string Read(int count) {
+            mut bytes = Bytes()
+            n = Stdin.Read(mut bytes, count) else {
+                IoError e => return "{e.Kind}"
+            }
+
+            return "{n} {Text(bytes)}"
+        }
+
+        void Line(string at) {
+            match Stdin.ReadLine() {
+                string l => print("{at} {l}")
+                null => print("{at} end")
+                IoError e => print(e)
+                InvalidUtf8 e => print(e)
+            }
+        }
+
+        void Rest() {
+            match Stdin.ReadAll() {
+                Bytes b => print(b.Count)
+                IoError e => print(e)
+            }
+        }
+
+        v = attempt {
+            FIRST
+            l = [1, 2]
+            print(l[5])
+            return 0
+        } else {
+            Crashed c => -1
+        }
+
+        print(v)
+        AFTER
+        """;
+
+    /// <summary>The line of the crash of the code of <see cref="Crashing"/>'s <c>attempt</c>.</summary>
+    private const int CrashingLine = 37;
+
+    /// <summary>The program <see cref="Crashing"/> with <paramref name="first"/>, one line, in the code of its <c>attempt</c> and <paramref name="after"/> after it.</summary>
+    private static string Crashed(string first, string after) =>
+        Crashing.Replace("FIRST", first, StringComparison.Ordinal).Replace("AFTER", after, StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("read")]
+    [InlineData("line")]
+    public void The_buffer_of_stdin_first_made_in_code_that_crashed_outlives_the_crash(string kind)
+    {
+        // S22, S3, S16 (issue 771): the buffer of standard input's reader, made at its first fill or pull, here in the code of an
+        // `attempt` that crashes after it, stands in the heap of that reader, which lives as long as the process, as `Stdin` does
+        // (the runtime's `StdinAllocate`), so that the reads after the block take the bytes that fill or pull read: a `Read` of 2 that
+        // fills the buffer with all ten bytes (`read`), and a `ReadLine` that pulls three lines into it (`line`). Each runs under the
+        // runtime and under the fenced allocator, where a read of a freed block ends the run with the system's signal
+        // (`ListTests.Fenced`); on `main` before the change, at 812f374, the buffer stood in the heap of the block's code, which its
+        // crash freed: the run printed bytes another allocation wrote there, `after 2 26`, and the fenced run ended with the signal at
+        // the first read after the block
+        var (text, input, given, printed) = kind == "read"
+            ? (Crashed("print(\"inside {Read(2)}\")", "print(\"after {Read(2)}\")\nprint(\"then {Read(5)}\")"), "printf 'abcdefghij'", "abcdefghij",
+                new[] { "inside 2 ab", "-1", "after 2 cd", "then 5 efghi" })
+            : (Crashed("Line(\"inside\")", "Line(\"after\")\nLine(\"then\")"), "printf 'ab\\ncd\\nef'", "ab\ncd\nef", new[] { "inside ab", "-1", "after cd", "then ef" });
+        foreach (var (runtime, suffix) in new[] { (toolchain.Runtime, "plain"), (ListTests.Fenced, "fenced") })
+        {
+            if (Ran(text, $"stdin-crash-{kind}-{suffix}", input, given: given, runtime: runtime) is { } run)
+            {
+                Assert.True(printed.SequenceEqual(run.Output), $"{suffix}, exit {run.Code}: {string.Join(" | ", run.Output)}; {run.Error}");
+                var (crashes, rest) = ActorTests.Logged(run.Error);
+                Assert.Equal([$"attempt#1 crashed: index-out-of-range at program.kz:{CrashingLine}"], crashes);
+                Assert.Equal((0, ""), (run.Code, rest));
+            }
+        }
+    }
+
+    [Fact]
+    public void The_bytes_a_ReadAll_kept_in_code_that_crashed_outlive_the_crash()
+    {
+        // S22, S19 (issue 771): the buffer `KeepRest` makes for the bytes a `ReadAll` took before its read failed, here the first buffer
+        // of standard input's reader, made in the code of an `attempt` that crashes after it, stands in the heap of that reader, so that
+        // the reads after the block take those bytes, under the runtime and under the fenced allocator; on `main` before the change, at
+        // 812f374, it stood in the heap of the block's code, which its crash freed. Standard input is a stream that resets after
+        // `first\nrest of it` (`OverStream`), of Linux
+        var text = Crashed("Rest()", "Line(\"after\")\nLine(\"then\")");
+        if (Builder.HostTarget == Target.Windows)
+        {
+            Assert.NotNull(Compile(text, toolchain.Runtime).Program);
+            return;
+        }
+
+        string[] printed = ["connection reset: <stdin>", "-1", "after first", "then rest of it"];
+        foreach (var (runtime, suffix) in new[] { (toolchain.Runtime, "plain"), (ListTests.Fenced, "fenced") })
+        {
+            var run = OverStream(text, $"stdin-kept-crash-{suffix}", reset: true, runtime: runtime);
+            Assert.True(printed.SequenceEqual(run.Output), $"{suffix}, exit {run.Code}: {string.Join(" | ", run.Output)}; {run.Error}");
+            var (crashes, rest) = ActorTests.Logged(run.Error);
+            Assert.Equal([$"attempt#1 crashed: index-out-of-range at program.kz:{CrashingLine}"], crashes);
+            Assert.Equal((0, ""), (run.Code, rest));
+        }
     }
 
     [Fact]

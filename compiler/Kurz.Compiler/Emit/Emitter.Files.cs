@@ -33,7 +33,8 @@ public sealed partial class Emitter
     /// descriptor 0, the path <c>&lt;stdin&gt;</c> its <c>IoError</c> names, and the one reader's state (<see cref="ReaderAt"/>) that every
     /// read and pull of the process goes through, under the reader's lock, as Rust's <c>Stdin</c> holds one <c>BufReader</c> behind a
     /// <c>Mutex</c> (section 12, the owner, 2026-11-01, "A type Stdin"). No value holds it and no <c>Close</c> marks it, so it lasts as
-    /// long as the process, with the buffer of its reader (section 12, assumed: "`Stdin` having no `Close`"). It holds the room of its
+    /// long as the process, with the buffer of its reader (section 12, assumed: "`Stdin` having no `Close`"), which is made in the heap
+    /// of that reader, outside the heap of the code that reads first (<see cref="BufferAllocate"/>; issue 771). It holds the room of its
     /// reader's buffer as every handle does (<see cref="ReaderRoom"/>).
     /// </summary>
     private const string StdinHandle = "@kz.stdin";
@@ -560,7 +561,8 @@ public sealed partial class Emitter
 
     /// <summary>
     /// S3, S24: the fill of the handle's empty buffer that a <c>Read</c> below 8 KiB and a <c>Fill</c> make, under the lock the caller
-    /// holds: the buffer made at the first fill, then one read of up to <see cref="LineBuffer"/> bytes into it, a socket's woken by a
+    /// holds: the buffer made at the first fill, where the handle's buffers are made (<see cref="BufferAllocate"/>), then one read of up
+    /// to <see cref="LineBuffer"/> bytes into it, a socket's woken by a
     /// <c>Close</c> (<see cref="Woken"/>), whose failure lets the lock go (<paramref name="unlock"/>) and stores nothing; the buffer and
     /// the count read, an <c>i64</c>.
     /// </summary>
@@ -571,7 +573,7 @@ public sealed partial class Emitter
         var made = fn.Label("buffered");
         fn.CondBranch(fn.Value($"icmp eq ptr {fn.Value($"load ptr, ptr {slot}")}, null"), none, made);
         fn.Block(none);
-        fn.Emit($"store ptr {fn.Value($"call ptr {RuntimeFunction("Allocate")}(i64 {LineBuffer})")}, ptr {slot}");
+        fn.Emit($"store ptr {fn.Value($"call ptr {BufferAllocate(handle == StdinHandle)}(i64 {LineBuffer})")}, ptr {slot}");
         fn.Branch(made);
         fn.Block(made);
         var filled = fn.Value($"load ptr, ptr {slot}");
@@ -922,7 +924,7 @@ public sealed partial class Emitter
         var line = fn.Alloca("%kz.str", "line");
         fn.Emit($"store %kz.str {StringValue(string.Empty)}, ptr {line}");
         var at = fn.Alloca("i32", "at");
-        var r = EndAtClosedStdin(StdinHandle, fn.Value($"call i64 {PullLine()}(ptr {HandleField(StdinHandle, 8)}, ptr {HandleField(StdinHandle, ReaderAt)}, ptr {line}, ptr {at})"));
+        var r = EndAtClosedStdin(StdinHandle, fn.Value($"call i64 {PullLine(stdin: true)}(ptr {HandleField(StdinHandle, 8)}, ptr {HandleField(StdinHandle, ReaderAt)}, ptr {line}, ptr {at})"));
         FailBelowZero(o, r, HandlePath(StdinHandle));
         var given = fn.Label("line.given");
         var end = fn.Label("line.end");
@@ -992,10 +994,12 @@ public sealed partial class Emitter
     /// that gave an <c>IoError</c> gathered of a pipe (the owner, 2026-11-12, issue 174, (a)). The bytes hold every byte the buffer held
     /// before the call, so none is left in it. A buffer with less room than the bytes, or none, is made again with the room of the larger
     /// of the bytes and <see cref="LineBuffer"/>, which a fill reads into, and its room kept in the handle (<see cref="ReaderRoom"/>), the
-    /// old buffer freed with its own. No byte taken, nothing is put.
+    /// old buffer freed with its own, each where the handle's buffers are made (<see cref="BufferAllocate"/>, <see cref="BufferFree"/>).
+    /// No byte taken, nothing is put.
     /// </summary>
     private void KeepRest(string handle, string reader, string block)
     {
+        var stdin = handle == StdinHandle;
         var count = fn.Value($"sext i32 {fn.Value($"call i32 {StdFunction("ListCount")}(ptr {block})")} to i64");
         var some = fn.Label("keep.some");
         var done = fn.Label("keep.done");
@@ -1011,12 +1015,12 @@ public sealed partial class Emitter
         fn.CondBranch(fn.Value($"or i1 {fn.Value($"icmp eq ptr {buffer}, null")}, {fn.Value($"icmp slt i64 {room}, {count}")}"), small, fits);
         fn.Block(small);
         var grown = fn.Value($"select i1 {fn.Value($"icmp sgt i64 {count}, {LineBuffer}")}, i64 {count}, i64 {LineBuffer}");
-        var made = fn.Value($"call ptr {RuntimeFunction("Allocate")}(i64 {grown})");
+        var made = fn.Value($"call ptr {BufferAllocate(stdin)}(i64 {grown})");
         var free = fn.Label("keep.free");
         var stored = fn.Label("keep.stored");
         fn.CondBranch(fn.Value($"icmp ne ptr {buffer}, null"), free, stored);
         fn.Block(free);
-        fn.Emit($"call void {StdFunction("Free")}(ptr {buffer}, i64 {room})");
+        fn.Emit($"call void {BufferFree(stdin)}(ptr {buffer}, i64 {room})");
         fn.Branch(stored);
         fn.Block(stored);
         fn.Emit($"store ptr {made}, ptr {slot}");
@@ -1115,7 +1119,7 @@ public sealed partial class Emitter
         fn.Emit($"store %kz.str {StringValue(string.Empty)}, ptr {slot}");
         fn.CondBranch(fn.Value($"call i1 {EnterHandle()}(ptr {handle})"), open, closed);
         fn.Block(open);
-        fn.Emit($"store i64 {EndAtClosedStdin(handle, fn.Value($"call i64 {PullLine()}(ptr {descriptor}, ptr {reader}, ptr {slot}, ptr {at})"))}, ptr {pulled}");
+        fn.Emit($"store i64 {EndAtClosedStdin(handle, fn.Value($"call i64 {PullLine(handle == StdinHandle)}(ptr {descriptor}, ptr {reader}, ptr {slot}, ptr {at})"))}, ptr {pulled}");
         fn.Emit($"call void {LeaveHandle()}(ptr {handle})");
         fn.Branch(done);
         fn.Block(closed);
@@ -1163,7 +1167,9 @@ public sealed partial class Emitter
     /// <summary>
     /// S16: the helper that pulls the next line of the descriptor at <c>%a0</c>, through
     /// the reader's state at <c>%a1</c> (<see cref="ReaderAt"/>) into the string at <c>%a2</c>, under the reader's lock, as Rust's
-    /// <c>BufRead::read_line</c> reads one through a <c>BufReader</c>. The buffer, made at the first pull, is read again
+    /// <c>BufRead::read_line</c> reads one through a <c>BufReader</c>, one helper for standard input's reader, where <paramref name="stdin"/>
+    /// holds, and one for every other. The buffer, made at the first pull where the handle's buffers are made
+    /// (<see cref="BufferAllocate"/>), is read again
     /// where every byte of it was taken, <see cref="LineBuffer"/> bytes at a time; the next <c>\n</c> is looked for with the standard
     /// library's <c>Find</c>, as Rust's <c>read_until</c> looks for it with <c>memchr</c>, and the bytes up to it are taken, gathered in a
     /// list of bytes, which a line that runs past the buffer grows as <c>read_until</c> grows its <c>Vec</c>. The <c>\n</c> and a
@@ -1172,7 +1178,7 @@ public sealed partial class Emitter
     /// taken, with the position of their first sequence that is not put at <c>%a3</c>; 0 at the end of the file where no byte is left;
     /// the failure of a read, which gives up the bytes gathered, as Rust's <c>lines()</c> gives no part of such a line.
     /// </summary>
-    private string PullLine() => Helper("lines.pull", "i64", ["ptr", "ptr", "ptr", "ptr"], () =>
+    private string PullLine(bool stdin) => Helper(stdin ? "stdin.pull" : "lines.pull", "i64", ["ptr", "ptr", "ptr", "ptr"], () =>
     {
         var bytes = new ListType(Types.Byte);
         var word = ReaderField("%a1", ReaderLock);
@@ -1182,7 +1188,7 @@ public sealed partial class Emitter
         var made = fn.Label("buffered");
         fn.CondBranch(fn.Value($"icmp eq ptr {fn.Value($"load ptr, ptr {place}")}, null"), none, made);
         fn.Block(none);
-        fn.Emit($"store ptr {fn.Value($"call ptr {RuntimeFunction("Allocate")}(i64 {LineBuffer})")}, ptr {place}");
+        fn.Emit($"store ptr {fn.Value($"call ptr {BufferAllocate(stdin)}(i64 {LineBuffer})")}, ptr {place}");
         fn.Branch(made);
         fn.Block(made);
         var buffer = fn.Value($"load ptr, ptr {place}");
@@ -1342,6 +1348,18 @@ public sealed partial class Emitter
     private string HandleDescriptor(string handle) => fn.Value($"load i32, ptr {HandleField(handle, 8)}");
 
     private string HandlePath(string handle) => fn.Value($"load %kz.str, ptr {HandleField(handle, 16)}");
+
+    /// <summary>
+    /// S3, S16, S22: the function that makes a buffer of a handle's reader, a fill's, a pull's and the one <see cref="KeepRest"/> makes:
+    /// for standard input's reader, where <paramref name="stdin"/> holds, the runtime's <c>StdinAllocate</c>, in the heap of that reader,
+    /// which lives as long as the process, as <c>Stdin</c> does, whichever code reads first (issue 771); for any other handle the
+    /// allocation entry, in the heap the code allocates in, which holds the handle, since a handle crosses into no <c>attempt</c>,
+    /// statement or actor (U12).
+    /// </summary>
+    private string BufferAllocate(bool stdin) => RuntimeFunction(stdin ? "StdinAllocate" : "Allocate");
+
+    /// <summary>The function that frees a buffer <see cref="BufferAllocate"/> made: the runtime's <c>StdinFree</c> for standard input's reader, the standard library's <c>Free</c> for any other.</summary>
+    private string BufferFree(bool stdin) => stdin ? RuntimeFunction("StdinFree") : StdFunction("Free");
 
     /// <summary>A new handle's block, held by one value, for the descriptor and the path, of which it holds a count (S5).</summary>
     private string NewHandle(string fd, string path)
