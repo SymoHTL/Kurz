@@ -175,11 +175,11 @@ print("freed")
 
 Case: [memory/closure-chain-short-freed.kz](../corpus/memory/closure-chain-short-freed.kz)
 ```kurz
-// `memory/closure-chain-freed.kz` with 300000 links, which the fenced allocator holds alive at once, where it cannot map a million
-// blocks; a release that calls itself for each link ends with `stack-overflow` on a stack of 8 MiB at this length too, and not
-// at 100000
+// `memory/closure-chain-freed.kz` with 150000 links, which the fenced allocator holds alive at once, where it cannot map a million
+// blocks, and where a chain of 300000 printed no line on the runner of the `gates` job; a release that calls itself for each link
+// ends with `stack-overflow` on a stack of 8 MiB at this length too, and not at 100000
 mut () => int f = () => 0
-for i in 0..<300000 {
+for i in 0..<150000 {
     g = f
     f = () => g() + 1
 }

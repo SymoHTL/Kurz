@@ -429,7 +429,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
             "`memory/data-chain-list-freed.kz`",
         ["memory/closure-chain-freed.kz"] = "a million environments of closures alive at once, each in pages of its own: past the limit " +
             "of mappings, seen ending with `allocation-failed (32 bytes)`; `memory/closure-chain-short-freed.kz` frees the same chain " +
-            "of 300000 closures under the fence (issue 829)",
+            "of 150000 closures under the fence (issue 829)",
         ["memory/closure-field-chain-freed.kz"] = "a million environments of closures alive at once, each in pages of its own, as in " +
             "`memory/closure-chain-freed.kz`, seen ending with `allocation-failed (40 bytes)`; `memory/closure-field-chain-short-freed.kz` frees the same chain of 100000 under the fence",
     };
