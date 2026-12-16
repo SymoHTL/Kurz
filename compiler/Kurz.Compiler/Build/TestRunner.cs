@@ -1,28 +1,62 @@
+using System.Buffers;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Text;
+using System.Text.Json;
 
 namespace Kurz.Compiler.Build;
 
 /// <summary>
-/// Y12, Y16: a test of the build of <c>kurz test</c>, in the order of its file: its name as written, its quotes included, which its result
-/// line shows (Y3), its line, which the words of its end at its bound name, and its bound of time in nanoseconds, the one it writes after
-/// <c>within</c>, else <see cref="TestRunner.DefaultBound"/>.
+/// Y12, Y16, Y18: a test of the build of <c>kurz test</c>, in the order of its file: its name as written, its quotes included, which its
+/// result line shows (Y3), its line, which the words of its end at its bound name, its bound of time in nanoseconds, the one it writes after
+/// <c>within</c>, else <see cref="TestRunner.DefaultBound"/>, the value of its name, which <c>--filter</c> reads and its event names, its
+/// tags, which <c>--only</c> and <c>--exclude</c> read, and the reason of its <c>skip</c>, null where it writes none. Two entries are equal
+/// where each of these is, the tags in their order.
 /// </summary>
-public sealed record TestEntry(string Written, int Line, long Bound);
+public sealed record TestEntry(string Written, int Line, long Bound, string Name, IReadOnlyList<string> Tags, string? Skip)
+{
+    public bool Equals(TestEntry? other) =>
+        other is not null && (Written, Line, Bound, Name, Skip) == (other.Written, other.Line, other.Bound, other.Name, other.Skip) && Tags.SequenceEqual(other.Tags);
+
+    public override int GetHashCode() => HashCode.Combine(Written, Line, Bound, Name, Skip, Tags.Count);
+}
 
 /// <summary>
-/// Y3, Y12: what the process of one test gave: whether the test passed, the words under its <c>FAILED</c> line, without their indent, and
-/// what the process wrote on standard output, its result line taken off, and on standard error.
+/// Y3, Y12, Y18: what the process of one test gave: whether the test passed, the words under its <c>FAILED</c> line, without their indent,
+/// what the process wrote on standard output, its result line taken off, and on standard error, and the whole milliseconds the process
+/// took; a skipped test, which no process runs, has the reason of its <c>skip</c> in <paramref name="Skip"/>, did not pass, and took 0 ms.
 /// </summary>
-public sealed record TestResult(bool Passed, IReadOnlyList<string> Words, string Output, string Error);
+public sealed record TestResult(bool Passed, IReadOnlyList<string> Words, string Output, string Error, long Ms = 0, string? Skip = null);
 
 /// <summary>
-/// The runner of <c>kurz test</c> (chapter 20, Y2, Y3, Y12, Y16): it starts the built program once for each test, at most
+/// Y18: what a run of <c>kurz test</c> picks and how it writes: the part of <c>--filter</c>, the tags of <c>--only</c> and of
+/// <c>--exclude</c> in the order the command line gave each, <c>--allow-skips</c>, and <c>--format json</c> in place of the text form.
+/// </summary>
+public sealed record TestOptions(string? Filter, IReadOnlyList<string> Only, IReadOnlyList<string> Exclude, bool AllowSkips, bool Json)
+{
+    /// <summary>A run with none of these options: every test, a skip failing the run, in the text form.</summary>
+    public static TestOptions None { get; } = new(null, [], [], false, false);
+
+    /// <summary>
+    /// Y18: whether the run picks <paramref name="test"/>: the value of its name holds the part of <c>--filter</c>, case-sensitive, it
+    /// carries a tag of <c>--only</c> where one is given, each given once or more a union, and none of <c>--exclude</c>, which wins over
+    /// <c>--only</c> (§13, assumed: issue 833, comment 7772341891, the product pass's defaults).
+    /// </summary>
+    public bool Picks(TestEntry test)
+    {
+        ArgumentNullException.ThrowIfNull(test);
+        return (Filter is null || test.Name.Contains(Filter, StringComparison.Ordinal)) && (Only.Count == 0 || test.Tags.Any(Only.Contains)) && !test.Tags.Any(Exclude.Contains);
+    }
+}
+
+/// <summary>
+/// The runner of <c>kurz test</c> (chapter 20, Y2, Y3, Y12, Y16, Y18): it starts the built program once for each test the run picks
+/// (<see cref="TestOptions.Picks"/>) that writes no <c>skip</c>, at most
 /// <c>--jobs</c> at a time, the program running the test that <see cref="Variable"/> names by its index (the runtime's <c>RunTests</c>),
 /// each process held to the test's bound of time and ended at it with its whole tree (<see cref="Processes.Bounded"/>), and writes a
-/// block for each test in the order of the file, whatever order the processes end in (<see cref="Block"/>), then the counts
-/// (<see cref="Summary"/>).
+/// block for each picked test in the order of the file, whatever order the processes end in (<see cref="Block"/>), or an event of JSON,
+/// then the counts (<see cref="Summary"/>).
 /// </summary>
 public static class TestRunner
 {
@@ -56,24 +90,92 @@ public static class TestRunner
     }
 
     /// <summary>
-    /// Runs each of <paramref name="tests"/> in a process of its own, <paramref name="executable"/> started in
-    /// <paramref name="workingDirectory"/>, the caller's where it is null, with <paramref name="environment"/> beside
-    /// <see cref="Variable"/>, at most <paramref name="jobs"/> at a time, and hands each result to <paramref name="ready"/> in the order of
-    /// the file, once every test before it has its own; the results in that order. <paramref name="file"/> is the file the words of a
-    /// test's end name and <paramref name="seed"/> the seed of the run, which a failed test's line names (Y11).
+    /// Runs each of <paramref name="tests"/> that <paramref name="picks"/> picks, every one where it is null, in a process of its own,
+    /// <paramref name="executable"/> started in <paramref name="workingDirectory"/>, the caller's where it is null, with
+    /// <paramref name="environment"/> beside <see cref="Variable"/>, at most <paramref name="jobs"/> at a time, and hands each result to
+    /// <paramref name="ready"/> with the test's index in the order of the file, once every picked test before it has its own; the results in
+    /// that order. A picked test that writes <c>skip</c> starts no process, and its result is skipped, with its reason (Y18); a test left
+    /// out gets no result. <paramref name="file"/> is the file the words of a test's end name and <paramref name="seed"/> the seed of the
+    /// run, which a failed test's line names (Y11).
     /// </summary>
     public static IReadOnlyList<TestResult> Run(string executable, IReadOnlyList<TestEntry> tests, string file, ulong seed, int jobs, string? workingDirectory,
-        IReadOnlyDictionary<string, string?> environment, Action<int, TestResult> ready)
+        IReadOnlyDictionary<string, string?> environment, Action<int, TestResult> ready, Func<TestEntry, bool>? picks = null)
     {
         ArgumentNullException.ThrowIfNull(tests);
         ArgumentNullException.ThrowIfNull(environment);
-        return Dispatch(tests.Count, jobs, i =>
+        ArgumentNullException.ThrowIfNull(ready);
+        var picked = Enumerable.Range(0, tests.Count).Where(i => picks?.Invoke(tests[i]) ?? true).ToList();
+        return Dispatch(picked.Count, jobs, k =>
         {
+            var i = picked[k];
+            if (tests[i].Skip is { } reason)
+            {
+                return new TestResult(false, [], string.Empty, string.Empty, Skip: reason);
+            }
+
             var variables = new Dictionary<string, string?>(environment, StringComparer.Ordinal) { [Variable] = i.ToString(CultureInfo.InvariantCulture) };
+            var clock = Stopwatch.StartNew();
             // a wait for a process takes at most int.MaxValue milliseconds, some 24 days, which a longer bound waits
             var run = Processes.Bounded(executable, [], workingDirectory, TimeSpan.FromTicks(Math.Min(tests[i].Bound / 100, int.MaxValue * TimeSpan.TicksPerMillisecond)), variables);
-            return Read(run, tests[i], file, seed);
-        }, ready);
+            return Read(run, tests[i], file, seed) with { Ms = clock.ElapsedMilliseconds };
+        }, (k, result) => ready(picked[k], result));
+    }
+
+    /// <summary>
+    /// Y3, Y18: runs the tests <paramref name="options"/> picks (<see cref="Run"/>) and writes on <paramref name="output"/>, in the order
+    /// of the file, each one's block (<see cref="Block"/>), or its event under <c>--format json</c> (<see cref="Event(TestEntry, TestResult, ulong)"/>),
+    /// then the counts (<see cref="Summary"/>) or the summary's event, which names <paramref name="file"/>, the whole milliseconds of the
+    /// run and the counts' line; each result passes through <paramref name="shown"/> first where it is given, as the corpus's runner takes
+    /// a crash's log line off. The exit code: 0 where no test failed and none was skipped, or <c>--allow-skips</c> is given, else 1 (Y3,
+    /// Q4; §13, assumed: issue 833, comment 7772341891, the product pass's default for a skip).
+    /// </summary>
+    public static int Write(string executable, IReadOnlyList<TestEntry> tests, string file, ulong seed, int jobs, string? workingDirectory,
+        IReadOnlyDictionary<string, string?> environment, TestOptions options, TextWriter output, Func<TestResult, TestResult>? shown = null)
+    {
+        ArgumentNullException.ThrowIfNull(tests);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(output);
+        var clock = Stopwatch.StartNew();
+        var passed = 0;
+        var failed = 0;
+        var skipped = 0;
+        Run(executable, tests, file, seed, jobs, workingDirectory, environment, (i, result) =>
+        {
+            var seen = shown is null ? result : shown(result);
+            output.Write(options.Json ? Event(tests[i], seen, seed) : Block(tests[i], seen, seed));
+            output.Flush();
+            skipped += seen.Skip is null ? 0 : 1;
+            passed += seen.Passed ? 1 : 0;
+            failed += seen.Skip is null && !seen.Passed ? 1 : 0;
+        }, options.Picks);
+        var code = failed == 0 && (skipped == 0 || options.AllowSkips) ? 0 : 1;
+        var summary = Summary(tests.Count, passed, failed);
+        output.Write(options.Json ? Event("summary", file, code == 0 ? "passed" : "failed", clock.ElapsedMilliseconds, seed, summary[..^1]) : summary);
+        output.Flush();
+        return code;
+    }
+
+    /// <summary>
+    /// Y18: the line that ends a run whose <c>--filter</c> or tags leave every test of the file out, or one of whose tags no test of the
+    /// file carries, naming what the command line gave, with its line feed: <c>error: no test matches the filter (part)</c>,
+    /// <c>error: no test matches the tags (--only a --exclude b)</c>, the tags of <c>--only</c> first, each in the order given, or
+    /// <c>error: no test matches the filter (part) and the tags (...)</c> where both are given; null where the run picks a test and every
+    /// tag given is a test's, and where neither is given (§13, assumed: issue 833, comment 7772341891, the product pass's defaults, and the
+    /// words of both and of the tags, the reading of the build).
+    /// </summary>
+    public static string? Unmatched(IReadOnlyList<TestEntry> tests, TestOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(tests);
+        ArgumentNullException.ThrowIfNull(options);
+        var given = options.Only.Concat(options.Exclude).ToList();
+        if ((options.Filter is null && given.Count == 0) || (tests.Any(options.Picks) && given.All(tag => tests.Any(t => t.Tags.Contains(tag)))))
+        {
+            return null;
+        }
+
+        var filter = options.Filter is { } part ? $"the filter ({part})" : null;
+        var tags = given.Count > 0 ? $"the tags ({string.Join(' ', options.Only.Select(t => $"--only {t}").Concat(options.Exclude.Select(t => $"--exclude {t}")))})" : null;
+        return $"error: no test matches {string.Join(" and ", new[] { filter, tags }.OfType<string>())}\n";
     }
 
     /// <summary>
@@ -197,14 +299,20 @@ public static class TestRunner
     /// Y3: the block of a test: its result line, <c>test "name" ... ok</c> or <c>test "name" ... FAILED (seed N)</c>, and under it the
     /// words of a failed test, then each line its process wrote on standard output and then on standard error, each indented by four
     /// spaces as the words are, an empty line left empty (Y12; assumed: the order, the indent and both streams under every test's line,
-    /// as <c>go test</c> writes a test's log indented under its result).
+    /// as <c>go test</c> writes a test's log indented under its result). Y18: a skipped test's block is its line alone,
+    /// <c>test "name" ... skipped (reason)</c> (§13, assumed: issue 833, comment 7772341891, the product pass's default).
     /// </summary>
     public static string Block(TestEntry test, TestResult result, ulong seed)
     {
         ArgumentNullException.ThrowIfNull(test);
         ArgumentNullException.ThrowIfNull(result);
+        if (result.Skip is { } reason)
+        {
+            return $"test {test.Written} ... skipped ({reason})\n";
+        }
+
         var text = new StringBuilder(result.Passed ? $"test {test.Written} ... ok\n" : string.Create(CultureInfo.InvariantCulture, $"test {test.Written} ... FAILED (seed {seed})\n"));
-        foreach (var line in result.Words.Concat(Lines(result.Output)).Concat(Lines(result.Error)))
+        foreach (var line in Under(result))
         {
             text.Append(line.Length == 0 ? "\n" : "    " + line + "\n");
         }
@@ -212,12 +320,103 @@ public static class TestRunner
         return text.ToString();
     }
 
+    /// <summary>Y3: the lines under a test's result line, unindented: the words of its failure, then its standard output, then its standard error.</summary>
+    private static IEnumerable<string> Under(TestResult result) => result.Words.Concat(Lines(result.Output)).Concat(Lines(result.Error));
+
     /// <summary>
-    /// Y3: the counts after the last block, <c>3 tests: 1 passed, 2 failed, 0 not run</c>, <c>test</c> in place of <c>tests</c> for one,
-    /// each count written, a zero among them, the tests not run 0, since this build leaves no test out (Y18).
+    /// Y3: the counts after the last block, <c>3 tests: 1 passed, 0 failed, 2 not run</c>, <c>test</c> in place of <c>tests</c> for one,
+    /// each count written, a zero among them; <paramref name="count"/> is every test of the file, and those neither passed nor failed, left
+    /// out or skipped, are not run (Y18).
     /// </summary>
-    public static string Summary(int count, int passed) =>
-        string.Create(CultureInfo.InvariantCulture, $"{count} {(count == 1 ? "test" : "tests")}: {passed} passed, {count - passed} failed, 0 not run\n");
+    public static string Summary(int count, int passed, int failed) =>
+        string.Create(CultureInfo.InvariantCulture, $"{count} {(count == 1 ? "test" : "tests")}: {passed} passed, {failed} failed, {count - passed - failed} not run\n");
+
+    /// <summary>
+    /// Y18: the event of a test under <c>--format json</c>: the type <c>test</c>, the value of its name, the result <c>passed</c>,
+    /// <c>failed</c> or <c>skipped</c>, the whole milliseconds its process took, 0 for a skipped test, the run's seed as a string, and as its output the
+    /// lines its block writes under its line, unindented, each ended by a line feed, or a skipped test's reason (§13, the owner, 2026-12-16,
+    /// issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed there: the name's value and the output's lines).
+    /// </summary>
+    public static string Event(TestEntry test, TestResult result, ulong seed)
+    {
+        ArgumentNullException.ThrowIfNull(test);
+        ArgumentNullException.ThrowIfNull(result);
+        return Event("test", test.Name, result.Skip is not null ? "skipped" : result.Passed ? "passed" : "failed", result.Ms, seed,
+            result.Skip ?? string.Concat(Under(result).Select(l => l + "\n")));
+    }
+
+    /// <summary>
+    /// Y18: an event of <c>--format json</c>, one object on a line of its own, with the six fields in this order, written by
+    /// System.Text.Json's <see cref="Utf8JsonWriter"/>, each string through <see cref="Quoted"/>, since the writer's encoders escape more
+    /// than the control characters, a character outside the BMP and U+2028 among it (§13, assumed: issue 833, comment 7772341891, the
+    /// fields as decided and escapes for control characters alone). The seed is a string of its decimal digits, <c>"seed":"7"</c>, since
+    /// RFC 8259 (section 6) names integers beyond 2^53 as not interoperable, JavaScript's <c>JSON.parse</c> rounds such a seed, and a seed
+    /// is given back to <c>--seed</c> (assumed: the session's default, for RFC 8259 section 6).
+    /// </summary>
+    internal static string Event(string type, string name, string result, long ms, ulong seed, string output)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            json.WritePropertyName("type");
+            json.WriteRawValue(Quoted(type));
+            json.WritePropertyName("name");
+            json.WriteRawValue(Quoted(name));
+            json.WritePropertyName("result");
+            json.WriteRawValue(Quoted(result));
+            json.WriteNumber("ms", ms);
+            json.WritePropertyName("seed");
+            json.WriteRawValue(Quoted(seed.ToString(CultureInfo.InvariantCulture)));
+            json.WritePropertyName("output");
+            json.WriteRawValue(Quoted(output));
+            json.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan) + "\n";
+    }
+
+    /// <summary>
+    /// Y18: a string as JSON writes it, between quotes, <c>"</c> and <c>\</c> after a backslash, each control character, Unicode's Cc,
+    /// U+0000 to U+001F and U+007F to U+009F, as <c>\b</c>, <c>\t</c>, <c>\n</c>, <c>\f</c>, <c>\r</c> or <c>\u</c> and four hexadecimal
+    /// digits, as System.Text.Json writes them, and every other character as it is.
+    /// </summary>
+    internal static string Quoted(string text)
+    {
+        var quoted = new StringBuilder("\"");
+        foreach (var c in text)
+        {
+            switch (c)
+            {
+                case '"' or '\\':
+                    quoted.Append('\\').Append(c);
+                    break;
+                case '\b':
+                    quoted.Append("\\b");
+                    break;
+                case '\t':
+                    quoted.Append("\\t");
+                    break;
+                case '\n':
+                    quoted.Append("\\n");
+                    break;
+                case '\f':
+                    quoted.Append("\\f");
+                    break;
+                case '\r':
+                    quoted.Append("\\r");
+                    break;
+                case var control when char.IsControl(control):
+                    quoted.Append(CultureInfo.InvariantCulture, $"\\u{(int)control:X4}");
+                    break;
+                default:
+                    quoted.Append(c);
+                    break;
+            }
+        }
+
+        return quoted.Append('"').ToString();
+    }
 
     /// <summary>The lines of a text: each line ended by a line feed, a last piece with no line feed a line too, so an ended text's empty end is none.</summary>
     private static List<string> Lines(string text)
