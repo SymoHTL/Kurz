@@ -428,7 +428,7 @@ public sealed class CommandTests : IDisposable
             "std.ListHasRoom.", "std.ListShared.", "std.ListGrow.", "std.ListCopy.", "std.ListPush.", "std.ListShorten.", "std.ListClear.",
             "std.ListOf.", "std.ListAllocate.", "std.ListTakeOver.", "std.ListString.", "std.StringList.", "rt.sys.Arguments.",
             "rt.common.InvalidArgument.", "rt.sys.Exit.", "rt.sys.MonotonicNow.", "rt.common.CPath.", "rt.common.FreePath.", "file.read.all\"",
-            "rt.sys.ErrorKind.", "rt.sys.ErrorCode.", "rt.common.WaitCut.", "std.Sha256Hash.", "std.HexEncode.", "std.Join.", "std.Split.", "std.Replace.", "rt.common.CommandNew.", "rt.common.CommandArgs.", "rt.common.CommandInput.", "rt.sys.CommandOutput.",
+            "rt.sys.ErrorKind.", "rt.sys.ErrorCode.", "rt.common.WaitCut.", "std.Sha256Hash.", "std.HexEncode.", "std.Join.", "std.Split.", "std.Replace.", "rt.common.CommandNew.", "rt.common.CommandArgs.", "rt.common.CommandInput.", "rt.sys.CommandOutput.", "rt.sys.OpenFile.", "rt.sys.WriteFile.", "rt.sys.CloseFile.",
             "std.MapKeys.", "rt.common.RandomFailed.", "std.MapNew.", "std.MapHash.", "std.MapFastHash.", "std.MapRoom.", "std.MapControl.",
             "std.MapSlots.", "std.MapLongLookup.", "std.MapRehashMark.", "std.MapRehashPlace.", "std.MapEmpty.", "std.MapAdded.", "std.MapTripped.",
             "std.MapSwitched.", "std.MapGrow.", "std.MapGrown.", "std.MapCount.", "std.MapRetain.", "std.MapRelease.", "std.MapFree.",
@@ -452,6 +452,11 @@ public sealed class CommandTests : IDisposable
         // in the order of the numbers, each once, and no name with a space, which would split it
         Assert.Equal(Enumerable.Range(0, types.Length), numbered.Values);
         Assert.DoesNotContain(types, t => t.Count(c => c == '=') != 1);
+        // a name the IR writes with a space, a map's type among a union's cases, is written without it
+        var spaced = Builder.Compile(SourceText.FromString("types", "Map<string, int> | IoError Made() => Map<string, int>()\nmatch Made() {\n"
+            + "    Map<string, int> m => print(m.Count)\n    IoError x => print(x)\n}\n"), [], runtime, testBuild: true);
+        Assert.True(spaced.Program is not null, string.Join(", ", spaced.Diagnostics.Sorted.Select(d => $"{d.Id} at {d.Line}")));
+        Assert.Contains(spaced.Program!.Types, t => t.StartsWith("Map<string,int>=", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -553,7 +558,7 @@ public sealed class CommandTests : IDisposable
             "std.ListGrow.", "std.ListCopy.", "std.ListPush.", "std.ListShorten.", "std.ListClear.", "std.ListOf.", "std.ListAllocate.",
             "std.ListTakeOver.", "std.ListString.", "std.StringList.", "rt.sys.Arguments.", "rt.common.InvalidArgument.", "rt.sys.Exit.", "rt.sys.MonotonicNow.",
             "rt.common.CPath.", "rt.common.FreePath.", "file.read.all\"", "rt.sys.ErrorKind.", "rt.sys.ErrorCode.", "rt.common.WaitCut.",
-            "std.Sha256Hash.", "std.HexEncode.", "std.Join.", "std.Split.", "std.Replace.", "rt.common.CommandNew.", "rt.common.CommandArgs.", "rt.common.CommandInput.", "rt.sys.CommandOutput.",
+            "std.Sha256Hash.", "std.HexEncode.", "std.Join.", "std.Split.", "std.Replace.", "rt.common.CommandNew.", "rt.common.CommandArgs.", "rt.common.CommandInput.", "rt.sys.CommandOutput.", "rt.sys.OpenFile.", "rt.sys.WriteFile.", "rt.sys.CloseFile.",
             "std.MapKeys.", "rt.common.RandomFailed.", "std.MapNew.", "std.MapHash.", "std.MapFastHash.", "std.MapRoom.", "std.MapControl.",
             "std.MapSlots.", "std.MapLongLookup.", "std.MapRehashMark.", "std.MapRehashPlace.", "std.MapEmpty.", "std.MapAdded.", "std.MapTripped.",
             "std.MapSwitched.", "std.MapGrow.", "std.MapGrown.", "std.MapCount.", "std.MapRetain.", "std.MapRelease.", "std.MapFree.",

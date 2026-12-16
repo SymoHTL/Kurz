@@ -16,11 +16,12 @@ return Main(args)
 // ---- the command ----------------------------------------------------------------------------------------------------------
 
 int Main(List<string> words) {
-    if words.Count == 0 || (words[0] != "build" && words[0] != "check") {
+    if words.Count == 0 || (words[0] != "build" && words[0] != "check" && words[0] != "ir") {
         return Usage()
     }
 
-    building = words[0] == "build"
+    // `ir` takes the words of `build`, and writes the IR of the module where `build` hands it to clang
+    building = words[0] == "build" || words[0] == "ir"
     mut release = false
     mut files = List<string>()
     mut runtimePath = ""
@@ -50,7 +51,12 @@ int Main(List<string> words) {
     }
 
     if building && output == files[0] {
-        Failure("the executable would be written over its source", "both are {output}", "name another output with -o")
+        mut made = "executable"
+        if words[0] == "ir" {
+            made = "IR"
+        }
+
+        Failure("the {made} would be written over its source", "both are {output}", "name another output with -o")
         return 1
     }
 
@@ -93,11 +99,15 @@ int Main(List<string> words) {
         return 1
     }
 
+    if words[0] == "ir" {
+        return WriteIr(files[0], runtime, output, release)
+    }
+
     return Build(files[0], runtime, output, release)
 }
 
 int Usage() {
-    eprint("usage: stage1 build [--release] <file.kz> --runtime <runtime.ll> -o <output>\n       stage1 check --runtime <runtime.ll> <file.kz>...")
+    eprint("usage: stage1 build [--release] <file.kz> --runtime <runtime.ll> -o <output>\n       stage1 ir [--release] <file.kz> --runtime <runtime.ll> -o <file.ll>\n       stage1 check --runtime <runtime.ll> <file.kz>...")
     return 1
 }
 
@@ -164,6 +174,38 @@ void Report(string file, Fail f) {
     } else {
         eprint("{file}:{f.Line}: {f.Id}: {f.Text}")
     }
+}
+
+// `stage1 ir`: the IR of the module stage 1 makes of the file, nothing joined or linked to it, written to the output, which a build
+// of the compiler written in Kurz by itself compares with stage 1's (section 2, issue 763; the command and its spelling assumed);
+// 0, or 1 with the failure written.
+int WriteIr(string file, Runtime runtime, string output, bool release) {
+    mut code = 1
+    match File.ReadAll(file) {
+        Bytes source => {
+            match Compile(file, source, release, runtime) {
+                Bytes ir => code = Written(output, ir)
+                Fail f => Report(file, f)
+            }
+        }
+        IoError x => Failure("the source cannot be read", "{x}", "name a Kurz source file that can be read")
+    }
+
+    return code
+}
+
+// The IR written to the output, as `kurz runtime-ir` writes its text: 0, or 1 with the failure written.
+int Written(string output, Bytes ir) {
+    mut code = 0
+    match File.WriteAll(output, ir) {
+        IoError x => {
+            Failure("the IR cannot be written", "{x}", "name a file that can be written with -o")
+            code = 1
+        }
+        else => code = 0
+    }
+
+    return code
 }
 
 int Build(string file, Runtime runtime, string output, bool release) {
@@ -11943,9 +11985,13 @@ void TextBody(Emit e, Type type) {
 // whole by the function the C# emitter writes for it, `file.read.all`, which stage 1 calls in the runtime's IR as it calls the
 // runtime's own; a result below 0 the case `IoError` of the kind and the number the runtime's `ErrorKind` and `ErrorCode` give, with
 // the path, and the bytes read let go of; then the runtime's `WaitCut`, which ends a call a deadline cut (issue 750). The path is
-// borrowed for the call. A path of another type and every other member of `File` are not read.
+// borrowed for the call. A path of another type and every other member of `File` but `WriteAll` (WriteCall) are not read.
 Value | Fail FileCall(Emit e, Call m) {
     id = After(m.Callee, 1)
+    if id == "WriteAll" {
+        return WriteCall(e, m)
+    }
+
     if id != "ReadAll" {
         return Unsupported(m.Line, "the member `{id}` of `File`")
     }
@@ -12095,6 +12141,78 @@ string KindWords(string name) {
     }
 
     return string.FromUtf8Lossy(out)
+}
+
+// S6: `File.WriteAll(path, bytes)`, `void` or the case `IoError` (S1), as the C# emitter's `EmitPathCall` writes it, as Rust's
+// `fs::write`: the path as C reads it (CPath), a NUL byte in which ends the call with `InvalidInput` and the number 0; the file
+// created or emptied by the system's `OpenFile`, the bytes written by its `WriteFile` and the file closed by its `CloseFile`, whose
+// result is not read; a result of `OpenFile` or `WriteFile` below 0 the case `IoError` of the kind and the number the system gives
+// (SystemFailed), and fewer bytes written than the count `WriteZero` with the number 0 (S4); then the runtime's `WaitCut`. The path
+// and the bytes are borrowed for the call; a path of another type and other than `Bytes` are not read.
+Value | Fail WriteCall(Emit e, Call m) {
+    if m.Args.Count != 3 {
+        return Fail(m.Line, "argument-mismatch", "`File.WriteAll` takes two arguments, a path and bytes (S6, F13)")
+    }
+
+    path = Evaluate(e, m.Args[1], StringType())
+    if path.Type != StringType() {
+        return Unsupported(m.Line, "`File.WriteAll` of another path than a `string`")
+    }
+
+    bytes = Evaluate(e, m.Args[2], BytesType())
+    if bytes.Type != BytesType() {
+        return Unsupported(m.Line, "`File.WriteAll` of other than `Bytes`")
+    }
+
+    mut cases = List<Type>()
+    cases.Add(VoidType())
+    cases.Add(RecordType("IoError"))
+    whole = UnionType(e, cases)
+    slot = NewSlot(e, Ir(whole))
+    cut = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {cut}")
+    copy = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {path.Ir})")
+    nul = Label(e)
+    named = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {copy}, null")}, label %{nul}, label %{named}")
+    Open(e, nul)
+    IoFailed(e, whole, slot, "{KindAt(e, "InvalidInput")}", "0", path.Ir, done)
+    Open(e, named)
+    opened = Got(e, "call i64 {Fn(e, "rt.sys.OpenFile.")}(ptr {copy}, i1 true)")
+    Line(e, "  call void {Fn(e, "rt.common.FreePath.")}(ptr {copy}, %kz.str {path.Ir})")
+    SystemFailed(e, whole, slot, cut, opened, path.Ir, done)
+    fd = Got(e, "trunc i64 {opened} to i32")
+    items = ItemsOf(e, bytes.Ir)
+    count = Got(e, "zext i32 {ListCount(e, bytes.Ir)} to i64")
+    written = Got(e, "call i64 {Fn(e, "rt.sys.WriteFile.")}(i32 {fd}, ptr {items}, i64 {count})")
+    Line(e, "  call i64 {Fn(e, "rt.sys.CloseFile.")}(i32 {fd})")
+    SystemFailed(e, whole, slot, cut, written, path.Ir, done)
+    fewer = Label(e)
+    full = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {written}, {count}")}, label %{fewer}, label %{full}")
+    Open(e, fewer)
+    IoFailed(e, whole, slot, "{KindAt(e, "WriteZero")}", "0", path.Ir, done)
+    Open(e, full)
+    Line(e, "  store {Ir(whole)} {MakeUnion(e, whole, VoidType(), "")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {Got(e, "load i64, ptr {cut}")}, %kz.str {e.FileText}, i32 {m.Line})")
+    return Value(whole, Got(e, "load {Ir(whole)}, ptr {slot}"), false)
+}
+
+// S1: a result of the system below 0 ends the call with the case `IoError` of the kind and the number the system's `ErrorKind` and
+// `ErrorCode` give, the result kept for the runtime's `WaitCut`, as the C# emitter's `FailBelowZero`; else the code after it goes on.
+void SystemFailed(Emit e, Type whole, string slot, string cut, string result, string path, string done) {
+    failed = Label(e)
+    ok = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {result}, 0")}, label %{failed}, label %{ok}")
+    Open(e, failed)
+    Line(e, "  store i64 {result}, ptr {cut}")
+    kind = Got(e, "zext i8 {Got(e, "call i8 {Fn(e, "rt.sys.ErrorKind.")}(i64 {result})")} to i32")
+    code = Got(e, "call i32 {Fn(e, "rt.sys.ErrorCode.")}(i64 {result})")
+    IoFailed(e, whole, slot, kind, code, path, done)
+    Open(e, ok)
 }
 
 // ---- commands (S17, S18) -------------------------------------------------------------------------------------------------------
@@ -12564,7 +12682,7 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
 // deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2); the strings of a list joined (X6);
 // a string split (X5); a part of a string replaced (X5); a command made, its arguments and its input appended and its child run, its
-// output, its status or its failure given (S17, S18).
+// output, its status or its failure given (S17, S18); a file created or emptied, written and closed (S6).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -12620,6 +12738,9 @@ List<string> Wanted() {
     keys.Add("rt.common.CommandArgs.")
     keys.Add("rt.common.CommandInput.")
     keys.Add("rt.sys.CommandOutput.")
+    keys.Add("rt.sys.OpenFile.")
+    keys.Add("rt.sys.WriteFile.")
+    keys.Add("rt.sys.CloseFile.")
     for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk"] {
         keys.Add("std.{name}.")
     }
@@ -13967,6 +14088,19 @@ test "Command.New with Args and Input, which Output ends, runs a program by the 
     check(Verdict(bare) == "ok true" && Writes(bare, "  call void @\"stage1.release.List<string>\"(ptr "))
     // a command held by a variable, and a chain that another member ends, are not read
     check(Verdict("c = Command.New(\"cc\")\nmatch c.Output() \{\n    ProcessOutput o => print(1)\n    else => print(2)\n}\n") == "1 not supported")
+    check(ErrorText("c = Command.New(\"cc\")\nmatch c.Output() \{\n    ProcessOutput o => print(1)\n    else => print(2)\n}\n") == Chainless())
     check(Verdict("match Command.New(\"cc\").Args([\"-v\"]).Status() \{\n    ExitStatus s => print(s.Code)\n    else => print(2)\n}\n") == "1 not supported")
     check(Verdict("match Command.New(\"cc\").Output(1) \{\n    ProcessOutput o => print(1)\n    else => print(2)\n}\n") == "1 argument-mismatch")
+}
+
+test "File.WriteAll creates or empties a file and writes its bytes, or gives the case IoError (S4, S6)" {
+    program = "match File.WriteAll(\"a\", \"x\".Bytes) \{\n    IoError x => print(x)\n    else => print(0)\n}\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call i64 @\"rt.sys.OpenFile.\"(ptr ") && Writes(program, ", i1 true)\n"))
+    check(Writes(program, " = call i64 @\"rt.sys.WriteFile.\"(i32 ") && Writes(program, "  call i64 @\"rt.sys.CloseFile.\"(i32 "))
+    // a result below 0 the system's kind and number, kept for WaitCut, and fewer bytes than the count `WriteZero`, the 37th kind
+    check(Writes(program, " = call i8 @\"rt.sys.ErrorKind.\"(i64 ") && Writes(program, "  call void @\"rt.common.WaitCut.\"(i64 "))
+    check(Writes(program, " = insertvalue %\"stage1.d.IoError\" undef, i32 36, 0\n"))
+    check(Verdict("match File.WriteAll(\"a\") \{\n    IoError x => print(x)\n    else => print(0)\n}\n") == "1 argument-mismatch")
+    check(Verdict("match File.WriteAll(\"a\", \"x\") \{\n    IoError x => print(x)\n    else => print(0)\n}\n") == "1 not supported")
 }

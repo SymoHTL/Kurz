@@ -382,7 +382,8 @@ line, `; types: ProcessOutput=0 IoError=1 ...`, names each type the module numbe
 holds for it, in the order of the numbers (design record, section 5, round 19, "Program-wide type number"), so that stage 1 gives
 each of those types the number the runtime's unions hold (section 2, issue 763; the line, its place and its spelling
 *(assumed)*). The harness also runs a command, `Command.New(s).Args(ys).Input(b).Output()`, so that the module holds
-`rt.common.CommandNew.`, `rt.common.CommandArgs.`, `rt.common.CommandInput.` and `rt.sys.CommandOutput.`. The runtime's functions keep their names, which carry
+`rt.common.CommandNew.`, `rt.common.CommandArgs.`, `rt.common.CommandInput.` and `rt.sys.CommandOutput.`, and writes a file,
+`File.WriteAll(s, b)`, so that it holds `rt.sys.OpenFile.`, `rt.sys.WriteFile.` and `rt.sys.CloseFile.`. The runtime's functions keep their names, which carry
 the line of their declaration (`rt.common.Print.292`), and stage 1 reads them from the text. The command fails as `build` does
 where it finds no clang of the pinned major and where the runtime has no directory for the machine, with `error: the output is
 a directory` where the output is a directory, and with `error: the IR cannot be written` where the file cannot be written; each
@@ -492,7 +493,19 @@ file, which this compiler builds (design record, section 2: the owner, 2026-12-0
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: stage1 build [--release] <file.kz> --runtime <runtime.ll> -o <output>
+           stage1 ir [--release] <file.kz> --runtime <runtime.ll> -o <file.ll>
            stage1 check --runtime <runtime.ll> <file.kz>...
+
+`ir`, a stable tool, takes the words of `build` and writes the IR of the module `build` makes of the file to the output, nothing
+joined or linked to it: where the runtime's IR names an object, the module `build` hands clang; where it names none, the IR
+`build` joins to the runtime's text. Stage 1 builds its own source into stage 2, which writes the same IR for a file as stage 1
+does: `SelfHostTests` holds that, byte for byte, with the exit codes and the lines on standard error, for stage 1's source and every
+corpus case stage 1 reads, within 75 s, about four times its time in the image the `gates` job runs in (section 2, issue 763; the
+command, its spelling, the compare and its budget *(assumed)*). It refuses a command line without the file, without
+`--runtime` or without `-o` with the usage, a runtime's IR that cannot be read, that is not in the form `kurz runtime-ir` writes
+or is of the other build with the lines `error:`, `note:` and `help:` that `build` writes, an output that is the source with
+`error: the IR would be written over its source`, and an output that cannot be written with `error: the IR cannot be written`;
+each exits with 1. `SelfHostTests` holds the IR it writes and its refusals.
 
 `build` reads the file, checks it and writes its IR. Where the IR of `--runtime`, which `kurz runtime-ir` wrote for the same
 build, `--release` for a release build, names an object in its `; object:` line, in a release build as in a test build (the
@@ -621,7 +634,8 @@ of its variable, as the C# checker reads them; and `redeclared` for a function o
 functions of one name told apart by their parameters, two of the same types `duplicate-function` at the second one's line, a call
 picking the one its arguments fit, each of its own type, the one alone or the one alone that fits exactly, `ambiguous-call` where
 more fit and `argument-mismatch` where none does, unless an argument has an error of its own (F12 to F14, E1). It reads
-`File.ReadAll(path)`, the file's bytes or the case `IoError` of its kind, the system's number and the path, a path with a NUL byte
+`File.ReadAll(path)`, the file's bytes, and `File.WriteAll(path, bytes)`, `void`, with `WriteZero` and the number 0 where fewer
+bytes than the count were written (S4), or the case `IoError` of its kind, the system's number and the path, a path with a NUL byte
 `InvalidInput` with the number 0, and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
 words alone where the path is empty, and `Other`'s with the system's number after them (S1, S6); `Sha256.Hash` and `Hex.Encode`
 of bytes (H1, H2); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
@@ -676,7 +690,8 @@ their names, `rt.common.Print.` and the like, whose end is the line of their dec
 the overflow intrinsics, `llvm.memcpy` and `llvm.memmove` it calls where the IR declares none, and every one it calls where it links the object.
 Of the monotonic clock it calls the system's `MonotonicNow`, and the runtime's `AllocationFailed` where the system refuses it (S25).
 Of a file read whole it calls the runtime's `CPath` and `FreePath`, the system's `ErrorKind` and `ErrorCode`, the runtime's
-`WaitCut` and `file.read.all`, the function the C# emitter writes for the read, which the runtime's IR holds (S1, S6); of a hash,
+`WaitCut` and `file.read.all`, the function the C# emitter writes for the read, which the runtime's IR holds, and of a file written
+whole the system's `OpenFile`, `WriteFile` and `CloseFile` (S1, S6); of a hash,
 a join, a split and a replace the standard library's `Sha256Hash`, `HexEncode`, `Join`, `Split` and `Replace` (H1, H2, X5, X6).
 Of a command it calls the runtime's `CommandNew`, `CommandArgs` and `CommandInput`, the system's `CommandOutput`, whose union holds
 the tags the line `; types:` names, and the runtime's `WaitCut`; the kind of an `IoError` that union holds, an `i8` where the C#

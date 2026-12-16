@@ -697,7 +697,8 @@ public static partial class Command
     /// <c>rt.sys.ErrorCode.</c>, the kind and the number of its failure (S1), and <c>rt.common.WaitCut.</c>, a call a deadline cut; and the
     /// SHA-256 of bytes and their hexadecimal digits (H1, H2), <c>std.Sha256Hash.</c> and <c>std.HexEncode.</c>; a command run (S17, S18),
     /// <c>rt.common.CommandNew.</c>, <c>rt.common.CommandArgs.</c>, <c>rt.common.CommandInput.</c> and <c>rt.sys.CommandOutput.</c>, which
-    /// gives a union of the runtime's types;
+    /// gives a union of the runtime's types; a file written whole (S6), <c>rt.sys.OpenFile.</c>, <c>rt.sys.WriteFile.</c> and
+    /// <c>rt.sys.CloseFile.</c>;
     /// and the strings of a list joined (X6), <c>std.Join.</c>; a string split (X5), <c>std.Split.</c>;
     /// and a part of a string replaced (X5), <c>std.Replace.</c>.
     /// </summary>
@@ -713,6 +714,7 @@ public static partial class Command
         + "print(string.Join(s, ys))\n"
         + "print(u.Split(s))\n"
         + "print(u.Replace(s, t))\n"
+        + "match File.WriteAll(s, b) {\n    IoError x => print(x.Code)\n    else => print(0)\n}\n"
         + "match Command.New(s).Args(ys).Input(b).Output() {\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x.Code)\n    ExitError x => print(x.Program)\n}\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n";
 
