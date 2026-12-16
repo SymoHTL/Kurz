@@ -8306,8 +8306,8 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
         return Fail(LineOf(subject), "syntax", "a call with a `void` success as the subject of `match` (O10)")
     }
 
-    if v.Type == ByteType() || IsList(v.Type) || IsMap(v.Type) || IsNullable(e, v.Type) {
-        return Unsupported(line, "a `match` on a `byte`, a list, a map or a value that may be `null`")
+    if (IsInteger(v.Type) && v.Type != IntType() && v.Type != LongType()) || IsList(v.Type) || IsMap(v.Type) || IsNullable(e, v.Type) {
+        return Unsupported(line, "a `match` on an integer other than an `int` and a `long`, a list, a map or a value that may be `null`")
     }
 
     cases = CasesOf(e, v.Type)
@@ -8383,7 +8383,13 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
             match arm.Value {
                 Num n => {
                     // L10, C9: an integer literal is an `int` where its value fits one, so over a union of `int` and `long` it is an
-                    // arm of the `int` case, as the C# compiler reads it
+                    // arm of the `int` case, as the C# compiler reads it; over a case of another integer type it is not read
+                    for c in cases {
+                        if IsInteger(c) && c != IntType() && c != LongType() {
+                            return Unsupported(arm.Line, "a literal arm over a case of an integer other than an `int` and a `long`")
+                        }
+                    }
+
                     if HasType(cases, IntType()) {
                         type = IntType()
                     } else if HasType(cases, LongType()) {
@@ -14624,6 +14630,12 @@ test "a literal takes the integer type that reaches it, constant-overflow where 
     check(Verdict("byte b = 200 + 100\nprint(b)\n") == "1 constant-overflow")
     check(Verdict("uint u = 5\nprint(-u)\n") == "2 not supported")
     check(Verdict("ushort u = 5\nprint(-u)\n") == "ok true")
+}
+
+test "a match on an integer other than an int and a long, and a literal arm over a case of one, are not supported" {
+    check(Verdict("sbyte s = -5\nmatch s \{\n    -5 => print(1)\n    else => print(2)\n}\n") == "2 not supported")
+    check(Verdict("uint | string v = 7u\nmatch v \{\n    7 => print(1)\n    else => print(2)\n}\n") == "3 not supported")
+    check(Verdict("uint | string v = 7u\nmatch v \{\n    uint n => print(n)\n    string s => print(s)\n}\n") == "ok true")
 }
 
 test "a conversion between integer types raises overflow where the value does not fit, as the C# emitter tests it" {
