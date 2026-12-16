@@ -694,6 +694,17 @@ long UnitFactor(string unit) => match unit {
     else => 0
 }
 
+// L14: the largest count of a unit whose nanoseconds a `long` holds, the largest `long` over the unit's nanoseconds; a count of
+// nanoseconds is a `long` already (Lex).
+long UnitMost(string unit) => match unit {
+    "us" => 9223372036854775
+    "ms" => 9223372036854
+    "s" => 9223372036
+    "min" => 153722867
+    "h" => 2562047
+    else => 106751
+}
+
 // The words this compiler does not read: the core words outside the subset (L18, L19), the words of forms (L18) and the words of
 // the keywords of std/ (J9).
 bool IsRefused(string word) => match word {
@@ -2968,12 +2979,12 @@ Expr | Fail UnitLiteral(Token t, bool negative) {
     }
 
     count = Digits(t.Text.Substring(0, at))
-    factor = UnitFactor(t.Text.Substring(at, bytes.Count - at))
-    if count > 9223372036854775807 / factor {
+    unit = t.Text.Substring(at, bytes.Count - at)
+    if unit != "ns" && count > UnitMost(unit) {
         return Unsupported(t.Line, "a duration past the range of a `duration` (L14, T29)")
     }
 
-    mut value = count * factor
+    mut value = count * UnitFactor(unit)
     if negative {
         value = 0 - value
     }
@@ -3019,7 +3030,8 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // `Others` the functions of the module written after the program's beside the counts' (OtherHelper), `Seen` the types a walk of the
 // types read already, and `Whole` whether the call a statement runs is the statement whole (WholeCall). `Kept` is the depth of the
 // innermost arm of a postfix `else` inside an expression, 0 where none is open: a variable of a lower depth is one the expression
-// around that arm may have read (Recover).
+// around that arm may have read (Recover). `Overloaded` holds the names more than one function of the file has (F12), whose first
+// function alone `FunctionAt` names.
 class Emit(
     string File,
     bool Release,
@@ -3081,7 +3093,8 @@ class Emit(
     mut int Unit,
     mut bool InTest,
     mut string Class,
-    mut bool Whole)
+    mut bool Whole,
+    mut Map<string, int> Overloaded)
 
 Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
     mut utf8 = false
@@ -3205,7 +3218,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false)
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -3362,8 +3375,9 @@ void Arguments(Emit e) {
 // The declarations of the file, put into their maps and checked, in this order: the `data` types, the enums, the functions,
 // then the types their fields, parameters and results name, each found among the file's (Resolve). A type or a function named as a
 // name every file sees is `redeclared` (V9, W1), and so is one named as a type of the file declared on a line before it (V9,
-// `NewType`); a second function of one name, and a type or a function named as a type of the file declared further down the
-// file, are not read.
+// `NewType`); a second function of one name is told apart from the first by its parameters (F12, Overload), and two whose
+// parameters are of the same types are `duplicate-function` at the second one's line; a second method of one name, and a type or a
+// function named as a type of the file declared further down the file, are not read.
 void | Fail Declarations(Emit e) {
     for i in 0..<e.Records.Count {
         r = e.Records[i]
@@ -3387,7 +3401,12 @@ void | Fail Declarations(Emit e) {
     for i in 0..<e.Functions.Count {
         f = e.Functions[i]
         if e.FunctionAt.ContainsKey(f.Id) {
-            return Unsupported(f.Line, "a second function of one name")
+            if f.Id.Contains(".") {
+                return Unsupported(f.Line, "a second method of one name")
+            }
+
+            e.Overloaded[f.Id] = 1
+            continue
         }
 
         if f.Id == "eprint" {
@@ -3483,6 +3502,32 @@ void | Fail Declarations(Emit e) {
     }
 
     e.Functions = functions
+    for i in 0..<functions.Count {
+        f = functions[i]
+        if e.Overloaded.ContainsKey(f.Id) {
+            for j in 0..<i {
+                if functions[j].Id == f.Id && SameParameters(functions[j], f) {
+                    // F12: names and `mut` make no difference
+                    return Fail(f.Line, "duplicate-function", "`{f.Id}` is declared already with these parameter types (F12)")
+                }
+            }
+        }
+    }
+}
+
+// F12: whether two functions take as many parameters of the same types, each at its place.
+bool SameParameters(Function a, Function b) {
+    if a.Params.Count != b.Params.Count {
+        return false
+    }
+
+    for k in 0..<a.Params.Count {
+        if a.Params[k].Type != b.Params[k].Type {
+            return false
+        }
+    }
+
+    return true
 }
 
 // D22: the cases of each named union, each a type of the subset or of the file: one that names no type is `unknown-name` at its
@@ -6848,6 +6893,10 @@ Value | Fail EmitCall(Emit e, Call c) {
         return Fail(c.Line, "syntax", "a value of an enum is no call of its type (D18)")
     }
 
+    if e.Overloaded.ContainsKey(c.Callee) && (e.Class == "" || FindFunction(e, "{e.Class}.{c.Callee}") < 0) {
+        return Called(e, c, Overload(e, c), c.Args, "")
+    }
+
     at = FindFunction(e, c.Callee)
     if e.Class != "" && FindFunction(e, "{e.Class}.{c.Callee}") >= 0 {
         if at >= 0 {
@@ -6863,6 +6912,184 @@ Value | Fail EmitCall(Emit e, Call c) {
     }
 
     return Called(e, c, e.Functions[at], c.Args, "")
+}
+
+// F13, F14: the function a call of a name with more than one function picks, by the types of its arguments, each of its own type
+// (ArgumentType), a literal's its own too where more than one function has the name (L10, L17): of those that take as many
+// arguments, each given where its parameter's type is or takes it (Assignable), the same type for a `mut` parameter, the one alone,
+// or among more the one alone whose parameters are the arguments' own types; more is `ambiguous-call` and none
+// `argument-mismatch`, at the call's line, the first of the errors the C# checker gives where an argument holds one inside it. An
+// argument whose type stage 1 does not find before it reads it is read for its own error, which stands alone there (E1), and is not
+// read where it has none.
+Function | Fail Overload(Emit e, Call c) {
+    mut types = List<Type>()
+    for a in c.Args {
+        operand = Unmarked(a)
+        type = ArgumentType(e, operand)
+        if type == NoType() {
+            Evaluate(e, operand, NoType())
+            return Unsupported(c.Line, "a call of a name with more than one function, of an argument whose type stage 1 does not find before it reads it")
+        }
+
+        types.Add(type)
+    }
+
+    mut fitting = List<int>()
+    mut exact = List<int>()
+    for i in 0..<e.Functions.Count {
+        f = e.Functions[i]
+        if f.Id == c.Callee && f.Params.Count == types.Count {
+            mut fits = true
+            mut same = true
+            for k in 0..<types.Count {
+                p = f.Params[k]
+                if (p.Mut && types[k] != p.Type) || !Assignable(e, types[k], p.Type) {
+                    fits = false
+                }
+
+                if types[k] != p.Type {
+                    same = false
+                }
+            }
+
+            if fits {
+                fitting.Add(i)
+                if same {
+                    exact.Add(i)
+                }
+            }
+        }
+    }
+
+    if fitting.Count == 1 {
+        return e.Functions[fitting[0]]
+    }
+
+    if fitting.Count > 1 && exact.Count == 1 {
+        return e.Functions[exact[0]]
+    }
+
+    if exact.Count > 1 {
+        return Fail(c.Line, "ambiguous-call", "the call fits more than one function exactly (F13)")
+    }
+
+    if fitting.Count > 1 {
+        return Fail(c.Line, "ambiguous-call", "the call fits more than one function, none of them exactly (F13)")
+    }
+
+    return Fail(c.Line, "argument-mismatch", "the call fits none of the functions named `{c.Callee}` (F13)")
+}
+
+// An argument without the `mut` written before it (M7).
+Expr Unmarked(Expr a) {
+    mut operand = a
+    match a {
+        Unary u => {
+            if u.Op == "mut" {
+                operand = u.Operand
+            }
+        }
+        else => operand = a
+    }
+
+    return operand
+}
+
+// F13: the type of an argument as the C# checker weighs it against each function of a name, found before stage 1 reads it: a
+// literal's own, an `int` where it fits one and a `long` else (L10), a string's, a `bool`'s, a duration's, a variable's in sight, a
+// field's of a `data` value or an instance, `!`'s and a comparison's, integer arithmetic's (T8, T28), and the result of a call of a
+// name with one function of the file or of a `data` type's constructor; `NoType()` for every other argument, a value that may be
+// `null` and a call's whole result among them (O4).
+Type ArgumentType(Emit e, Expr x) {
+    mut type = NoType()
+    match x {
+        Num n => {
+            if n.Value >= -2147483648 && n.Value <= 2147483647 {
+                type = IntType()
+            } else {
+                type = LongType()
+            }
+        }
+        Str => type = StringType()
+        Interp => type = StringType()
+        Truth => type = BoolType()
+        Name n => {
+            at = Find(e, n.Id)
+            if at >= 0 {
+                type = e.Vars[at].Type
+            }
+        }
+        Call c => type = CallType(e, c)
+        Member m => {
+            match ArgumentType(e, m.Target) {
+                DataOf d => {
+                    if e.RecordAt.ContainsKey(d.Name) {
+                        r = TheRecord(e, d.Name)
+                        at = FieldIndex(r, m.Id)
+                        if at >= 0 {
+                            type = r.Fields[at].Type
+                        }
+                    }
+                }
+                else => type = NoType()
+            }
+        }
+        Unary u => {
+            if u.Op == "!" {
+                type = BoolType()
+            }
+        }
+        Binary b => {
+            l = ArgumentType(e, b.Left)
+            r = ArgumentType(e, b.Right)
+            if b.Op == "==" || b.Op == "!=" || b.Op == "<" || b.Op == "<=" || b.Op == ">" || b.Op == ">=" || b.Op == "&&" || b.Op == "||" {
+                type = BoolType()
+            } else if (b.Op == "+" || b.Op == "-" || b.Op == "*" || b.Op == "/" || b.Op == "%") && IsInteger(l) && IsInteger(r) {
+                // T8, T28: an `int`, a `byte` promoted to one, or a `long` where either operand is one
+                type = IntType()
+                if l == LongType() || r == LongType() {
+                    type = LongType()
+                }
+            }
+        }
+        else => type = NoType()
+    }
+
+    if IsNullable(e, type) {
+        return NoType()
+    }
+
+    return type
+}
+
+// F13: the result of a call as an argument (ArgumentType): a duration's (UnitLiteral), a conversion's (T10), a `data` type's
+// constructor's, and a function's of the file that is the one of its name and gives no unnamed union, outside a class, whose
+// methods a name alone may call.
+Type CallType(Emit e, Call c) {
+    if c.Callee == "duration" {
+        return DurationType()
+    }
+
+    if c.Callee == "int" || c.Callee == "long" || c.Callee == "byte" {
+        // T10: a conversion's
+        return Prim(c.Callee)
+    }
+
+    if e.RecordAt.ContainsKey(c.Callee) {
+        return RecordType(c.Callee)
+    }
+
+    at = FindFunction(e, c.Callee)
+    if at < 0 || e.Overloaded.ContainsKey(c.Callee) || e.Class != "" || c.Callee.Contains(".") {
+        return NoType()
+    }
+
+    result = e.Functions[at].Type
+    if result == VoidType() || IsUnnamed(e, result) {
+        return NoType()
+    }
+
+    return result
 }
 
 // F1, K7: the call of a function of the file, each argument given as its parameter takes it, after `first`, the instance a method
@@ -7030,6 +7257,11 @@ Value | Fail EmitUnary(Emit e, Unary u) {
         t = Temp(e)
         Line(e, "  {t} = xor i1 {v.Ir}, true")
         return Value(BoolType(), t, false)
+    }
+
+    if IsTime(TypeName(v.Type)) {
+        // T31: the negation of a time value is its arithmetic, which stage 1 does not read
+        return Unsupported(u.Line, "`-` on {Article(v.Type)}")
     }
 
     if !IsNumber(v.Type) {
@@ -12175,10 +12407,14 @@ test "a count with a unit of time is a duration, and two durations compare as th
     check(Writes("print(3min > 2s)\n", "icmp sgt i64 180000000000, 2000000000"))
     check(Writes("print(-1h < 0ns)\n", "icmp slt i64 -3600000000000, 0"))
     check(Verdict("print(106752days > 1s)\n") == "1 not supported")
+    check(Verdict("print(9223372036854775807ns > 9223372036854ms)\n") == "ok true")
+    check(Verdict("print(9223372036855ms > 1s)\n") == "1 not supported")
     check(Verdict("print(5kb)\n") == "1 not supported")
     check(Verdict("print(5sec)\n") == "1 not supported")
     check(Verdict("print(1.5s)\n") == "1 not supported")
     check(Verdict("print(2s + 1s < 4s)\n") == "1 not supported")
+    check(Verdict("d = 2s - 1s\nprint(d == 1s)\n") == "1 not supported")
+    check(Verdict("d = 2s\nprint(-d < 0ns)\n") == "2 not supported")
     check(Verdict("print(2s < 1)\n") == "1 not supported")
     check(Verdict("print(2s)\n") == "1 not supported")
 }
@@ -12188,8 +12424,24 @@ test "instant.Now reads the monotonic clock, and Elapsed is the duration since a
     check(Writes("t = instant.Now\nprint(t.Elapsed >= 0ns)\n", "call i1 @\"rt.sys.MonotonicNow.\"(ptr %v"))
     check(WritesIn("t = instant.Now\nprint(t.Elapsed >= 0ns)\n", "llvm.ssub.with.overflow.i64", true))
     check(!WritesIn("x = args.Count\nprint(x - 1 > 0)\n", "llvm.ssub.with.overflow", true))
-    check(Verdict("print(instant.Later)\n") == "1 not supported")
+    check(Verdict("print(instant.Soon)\n") == "1 not supported")
     check(Verdict("t = instant.Now\nprint(t.Since < 1s)\n") == "2 not supported")
+}
+
+test "functions of one name are told apart by their parameters, and a call picks the one its arguments fit (F12 to F14)" {
+    sizes = "print(Size(1))\nprint(Size(1, 2))\nprint(Size(\"ab\"))\nint Size(int n) => n\nint Size(int n, int m) => n + m\nint Size(string s) => s.Bytes.Count\n"
+    check(Verdict(sizes) == "ok true")
+    check(Writes(sizes, "call i32 @\"f.Size.6\"(%kz.str"))
+    check(Writes(sizes, "call i32 @\"f.Size.5\"(i32 1, i32 2)"))
+    check(Writes("print(Pick(1))\nint Pick(long n) => 1\nint Pick(int n) => 2\n", "call i32 @\"f.Pick.3\"(i32 1)"))
+    check(Writes("mut long w = 1\nprint(Pick(w))\nint Pick(long n) => 1\nint Pick(int n) => 2\n", "call i32 @\"f.Pick.3\"(i64 %"))
+    check(Writes("x = 1\nprint(Pick(x + 1))\nint Pick(long n) => 1\nint Pick(int n) => 2\n", "call i32 @\"f.Pick.4\"(i32 %"))
+    check(Writes("x = 1\nprint(Pick(long(x)))\nint Pick(long n) => 1\nint Pick(int n) => 2\n", "call i32 @\"f.Pick.3\"(i64 %"))
+    check(Verdict("int Twice(int n) => n\nint Twice(int m) => m\nprint(Twice(1))\n") == "2 duplicate-function")
+    check(Verdict("print(Two(true))\nint Two(int n) => n\nint Two(string s) => s.Bytes.Count\n") == "1 argument-mismatch")
+    check(Verdict("x = 1\nprint(Both(x, x))\nlong Both(long a, int b) => a + b\nlong Both(int a, long b) => a + b\n") == "2 ambiguous-call")
+    check(Verdict("print(Two(nothing))\nint Two(int n) => n\nint Two(string s) => s.Bytes.Count\n") == "1 unknown-name")
+    check(Verdict("print(Two(Flag(nothing)))\nint Two(int n) => n\nint Two(string s) => s.Bytes.Count\nbool Flag(int n) => n > 0\n") == "1 argument-mismatch")
 }
 
 test "a range of literals whose end lies before its start is reversed-range" {
