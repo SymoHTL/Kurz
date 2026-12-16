@@ -419,8 +419,11 @@ public sealed record ConstAssertStatement(int Line, Expression Condition, String
 /// included, which the command prints (Y3). <paramref name="Cluster"/> marks section 13's <c>test cluster N seed S { ... }</c>, whose words
 /// and body the parser passes over, so that it has no name and an empty body, and which the checker says <c>not supported</c> to (Y8).
 /// <paramref name="Bound"/> is the test's own bound of time, <c>test "x" within 10min { ... }</c>, null where it writes none (Y16).
+/// <paramref name="Tags"/> are the names after its word <c>tags</c>, in the order written, none where it writes none, and
+/// <paramref name="Skip"/> the value of the string literal after its word <c>skip</c>, its reason, null where it writes none (Y18, Y27).
 /// </summary>
-public sealed record TestDeclaration(int Line, string? Name, string? Written, Block Body, bool Cluster = false, Expression? Bound = null) : Statement(Line);
+public sealed record TestDeclaration(int Line, string? Name, string? Written, Block Body, bool Cluster = false, Expression? Bound = null, IReadOnlyList<string>? Tags = null,
+    string? Skip = null) : Statement(Line);
 
 /// <summary>
 /// <c>check condition</c> (Y6): a <c>bool</c> that crashes the actor that runs it with the run-time error <c>check-failed</c> where it is
