@@ -382,7 +382,10 @@ line, `; types: ProcessOutput=0 IoError=1 ...`, names each type the module numbe
 holds for it after the last `=` of the word, since a function type's name holds `=>`, as the runtime of Windows numbers one,
 in the order of the numbers (design record, section 5, round 19, "Program-wide type number"), so that stage 1 gives each of those
 types the number the runtime's unions hold (section 2, issue 763; the line, its place and its spelling
-*(assumed)*). The harness also runs a command, `Command.New(s).Args(ys).Input(b).Output()`, so that the module holds
+*(assumed)*). Each function stage 1 writes carries the probe of the stack that the runtime's `define` of
+`rt.common.Print.` carries, `"probe-stack"="inline-asm"` on Linux and none on Windows, as the emitter gives every
+function of a module the same one: on Windows LLVM reads the attribute's value as the name of the function that probes a
+frame larger than a page. The harness also runs a command, `Command.New(s).Args(ys).Input(b).Output()`, so that the module holds
 `rt.common.CommandNew.`, `rt.common.CommandArgs.`, `rt.common.CommandInput.` and `rt.sys.CommandOutput.`, and writes a file,
 `File.WriteAll(s, b)`, so that it holds `rt.sys.OpenFile.`, `rt.sys.WriteFile.`, `rt.sys.WriteHandle.` on Windows, where
 kernel32's `WriteFile` takes that name (R16), and `rt.sys.CloseFile.`. The runtime's functions keep their names, which carry

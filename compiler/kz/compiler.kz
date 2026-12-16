@@ -349,7 +349,7 @@ string Indented(string text) {
 // string, the count of a number's digits, their write and the take-over of a string's block), the functions it declares, and where it names an object, the
 // declaration of each function a program calls, by its name, the definition of each of its types, by its name, and the nodes
 // of its module's flags; the number of its compile unit, -1 where it has no line tables, the first number of metadata it leaves
-// free, and its text.
+// free, its text, and the attribute of a probe of the stack after `uwtable` that its functions carry, "" where they carry none.
 data Runtime(
     string Build,
     string Clang,
@@ -374,10 +374,11 @@ data Runtime(
     int Free,
     Bytes Ir,
     Map<string, string> Calls,
-    Map<string, int> Numbers)
+    Map<string, int> Numbers,
+    string Probe)
 
 // The runtime of the tests of stage 1, whose programs are read and not built: it names no function the IR defines.
-Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>())
+Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "")
 
 Runtime | Fail ReadRuntime(Bytes text) {
     n = text.Count
@@ -460,6 +461,7 @@ Runtime | Fail ReadRuntime(Bytes text) {
     typesLine = "; types: ".Bytes
     mut numbers = Map<string, int>()
     mut typed = false
+    mut probe = ""
     mut line = start
     while line < n {
         mut end = line
@@ -473,6 +475,12 @@ Runtime | Fail ReadRuntime(Bytes text) {
             mut called = true
             if printer == "" && name.StartsWith("rt.common.Print.") {
                 printer = callee
+                // the C# emitter gives every function of a module one probe of the stack (IrModule.InlineProbe): inline on Linux, and
+                // none on Windows, where LLVM reads the attribute's value as the name of the function that probes, so that a frame
+                // larger than a page would call a function `inline-asm` that no object defines; stage 1's functions take the runtime's
+                if string.FromUtf8Lossy(text[line..<end]).Contains(" uwtable \"probe-stack\"=\"inline-asm\"") {
+                    probe = " \"probe-stack\"=\"inline-asm\""
+                }
             } else if number == "" && name.StartsWith("rt.common.TextOfLong.") {
                 number = callee
             } else if raise == "" && name.StartsWith("rt.common.Raise.") {
@@ -607,7 +615,7 @@ Runtime | Fail ReadRuntime(Bytes text) {
         }
     }
 
-    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, digest, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls, numbers)
+    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, digest, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls, numbers, probe)
 }
 
 // The text of a line from `from` to `end`, without the carriage return a line of Windows ends in.
@@ -3397,7 +3405,7 @@ Bytes | Fail Generated(Emit e, Program program) {
     }
 
     // `kz.main`, which the runtime's `main` calls: in the object's module where that is linked, so not internal there
-    Close(e, "define {linkage}void @kz.main() uwtable \"probe-stack\"=\"inline-asm\"{main} \{")
+    Close(e, "define {linkage}void @kz.main() uwtable{e.Rt.Probe}{main} \{")
     for f in e.Functions {
         EmitFunction(e, f)
     }
@@ -5450,7 +5458,7 @@ void | Fail EmitFunction(Emit e, Function f) {
         Line(e, "  unreachable")
     }
 
-    Close(e, "define internal {Ir(f.Type)} {Symbol(f)}({string.Join(", ", parameters)}) uwtable \"probe-stack\"=\"inline-asm\"{debug} \{")
+    Close(e, "define internal {Ir(f.Type)} {Symbol(f)}({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{debug} \{")
 }
 
 // O1, O10: whether a function's success is `void`: its result, or the first case of its union.
@@ -13027,7 +13035,7 @@ test "a data type and an enum named as a name every file sees are redeclared at 
 test "a variable, a parameter and a loop's variable named as a name every file sees are not supported" {
     mut names = List<string>()
     names.Add("gauge")
-    rt = Runtime("check", "", "", names, "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>())
+    rt = Runtime("check", "", "", names, "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "")
     check(VerdictOn("gauge = 1\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("mut gauge = 1\ngauge = 2\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("print(F(1))\nint F(int gauge) => gauge\n", rt) == "2 not supported")
@@ -14127,6 +14135,22 @@ test "File.WriteAll creates or empties a file and writes its bytes, or gives the
     // the runtime of Windows names the write of a descriptor `WriteHandle`, which stage 1 calls there
     match ReadRuntime(TestRuntime("List").Replace("@\"rt.sys.WriteFile.12\"", "@\"rt.sys.WriteHandle.12\"").Bytes) {
         Runtime r => check((r.Calls["rt.sys.WriteFile."] ?? "") == "@\"rt.sys.WriteHandle.12\"" && WritesOn(program, r, " = call i64 @\"rt.sys.WriteHandle.12\"(i32 "))
+        Fail f => check(f.Text == "")
+    }
+}
+
+test "stage 1's functions carry the probe of the stack the runtime's functions carry, inline on Linux and none on Windows" {
+    program = "print(F())\nint F() => 1\n"
+    // the runtime of Windows defines its functions with `uwtable` alone: LLVM reads the value of `"probe-stack"` there as the name
+    // of the function that probes a frame larger than a page
+    match ReadRuntime(TestRuntime("List").Bytes) {
+        Runtime r => check(r.Probe == "" && WritesOn(program, r, "@kz.main() uwtable") && WritesOn(program, r, "@\"f.F.2\"() uwtable") && !WritesOn(program, r, "probe-stack"))
+        Fail f => check(f.Text == "")
+    }
+
+    linux = TestRuntime("List").Replace("(i32 %p0) \{\ndefine internal void @\"release.string\"", "(i32 %p0) uwtable \"probe-stack\"=\"inline-asm\" \{\ndefine internal void @\"release.string\"")
+    match ReadRuntime(linux.Bytes) {
+        Runtime r => check(r.Probe == " \"probe-stack\"=\"inline-asm\"" && WritesOn(program, r, "@kz.main() uwtable \"probe-stack\"=\"inline-asm\"") && WritesOn(program, r, "@\"f.F.2\"() uwtable \"probe-stack\"=\"inline-asm\""))
         Fail f => check(f.Text == "")
     }
 }
