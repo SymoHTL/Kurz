@@ -195,7 +195,7 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
     }
 
     [Fact]
-    public void An_event_is_a_line_of_json_with_six_fields_the_lines_under_a_tests_line_unindented_and_control_characters_alone_escaped()
+    public void An_event_is_a_line_of_json_with_six_fields_the_lines_under_a_tests_line_unindented_and_quotes_backslashes_and_control_characters_alone_escaped()
     {
         // Y18 (the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed: the output, and the
         // escapes of `Quoted`, the reading of the build, where System.Text.Json's encoders escape a character outside the BMP and U+2028 too; the seed

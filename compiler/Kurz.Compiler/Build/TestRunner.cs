@@ -380,7 +380,7 @@ public static class TestRunner
     /// <summary>
     /// Y18: a string as JSON writes it, between quotes, <c>"</c> and <c>\</c> after a backslash, each control character, Unicode's Cc,
     /// U+0000 to U+001F and U+007F to U+009F, as <c>\b</c>, <c>\t</c>, <c>\n</c>, <c>\f</c>, <c>\r</c> or <c>\u</c> and four hexadecimal
-    /// digits, as System.Text.Json writes them, and every other character as it is.
+    /// digits, upper-case, as System.Text.Json writes them, and every other character as it is.
     /// </summary>
     internal static string Quoted(string text)
     {
