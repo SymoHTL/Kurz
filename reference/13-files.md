@@ -145,15 +145,16 @@ byte of the system, as it did before the buffer. A `max` of 0 enters the call as
 so that through a holder of a closed handle it gets S5's error, and otherwise takes the handle's lock
 to look at the buffer, as every `Read` does (below). `Read`, a `File`'s `Lines()` (S16), and `Fill` and
 `Consume` (S24) are the ways to the buffered bytes. The buffer is
-made at the handle's first read that fills it, and every holder shares it (S5), under the handle's
-lock: a fill holds the lock while its read waits, so that a read or a pull through another holder
+made at the handle's first read that fills it, in the heap that holds the handle, so that it lives as
+long as the handle, `Stdin`'s in a heap of its reader's own, as long as the process (S22), and every
+holder shares it (S5), under the handle's lock: a fill holds the lock while its read waits, so that a read or a pull through another holder
 waits behind it, and a read that goes straight lets it go before it waits. A read that fails, or
 whose time runs out (S9), stores nothing in the buffer. A `Write` after buffered reads of one handle
 would land where the program's reads ended, the position moved back over the bytes read ahead, as
 C#'s `FileStream` moves it, which no handle reaches, since `File.Open` opens a file to read and
 `File.Create` to write (S2) and a stream has no position; a second `File.Open` of a file has its own
 descriptor, position and buffer. *(assumed, §12: the `max` of 0, the buffer made at the first fill,
-every holder sharing it under the lock, the read that fails storing nothing, the write after
+the heap it is made in, every holder sharing it under the lock, the read that fails storing nothing, the write after
 buffered reads and the second handle)*
 
 Case: [system/read-appends.kz](../corpus/system/read-appends.kz)
@@ -1148,7 +1149,8 @@ ignoring an error of that close. A file, or a listener or a stream (S9), that no
 by the code a crash ends or in a field of an actor that crashes or ends, closes so where the heap that
 holds it is freed or emptied, before the crash or the end reaches the code that waits on it (§12, the
 owner, 2026-12-13, issue 39, comment 7678817479, "Close first, as Rust"), each heap holding the list
-of its handles and leaving as it is a handle whose descriptor a `Close` with no call in flight
+of its handles, the descriptor a `File.ReadAll` or a `File.WriteAll` opened among them for the length
+of its call (S6), and leaving as it is a handle whose descriptor a `Close` with no call in flight
 released, and a read or a write that the pool of threads for blocking calls still makes on it when its
 actor falls holds that close to the end of the call, in a build for Linux and in one for Windows, as a
 `Close` waits for a cut call (S10) *(assumed, §12: that the fall puts such a call among the cut
@@ -1860,7 +1862,13 @@ Main() else {
 
 `File.ReadAll(path)` reads the whole file at `path` into a `Bytes`, `Bytes | IoError`, and
 `File.WriteAll(path, bytes)` creates or empties the file at `path` and writes `bytes` into it,
-`void | IoError`. A file of more bytes than a list holds raises `allocation-failed` (M9).
+`void | IoError`. A file of more bytes than a list holds raises `allocation-failed` (M9). Each closes
+the file it opened before it returns, the error of that close ignored, as Rust's `fs::read` and
+`fs::write` drop their `File`, and the descriptor stands on the list of the handles of the heap of the
+code that makes the call while the call runs, so that where that code falls while its read or its write
+waits on the pool of threads for blocking calls, the fall closes it as it closes a `File` of that heap,
+at the end of the read or the write the pool still makes (S5, S10) *(assumed, §12: issue 808, the close
+of a call that fell, as Rust's unwinding drops the `File` of `fs::read`)*.
 
 Case: [system/whole-file.kz](../corpus/system/whole-file.kz)
 ```kurz
@@ -2769,6 +2777,11 @@ owner, 2026-12-13, issue 39, comment 7675992810, Q1 of the reading of pull reque
 each job, and the gap kept as a limit of the build; the cost is a descriptor that a cut call with no end keeps open to the
 program's end, and a pipe whose other end sees the close at the end of the cut call); the top-level code under such a block hands its calls to the pool, as an actor
 does, so that its wait can end at the deadline (§6, the owner, 2026-12-11, issue 762, comment 7628822743, "Hop under within").
+A crash of the actor over a `File.ReadAll` or a `File.WriteAll` whose read or write waits on the pool closes the descriptor
+the call opened, which no `File` holds, as it closes a `File` of the heap it frees, at the end of that read or write, as a
+close waits for a cut call (S6, S5), and a crash over a `TcpStream.Connect` whose connection waits in the poller closes the
+socket the call opened, which no `TcpStream` holds, at once (S9) *(assumed, §12: issue 808 and its like, the close of a
+call that fell, as Rust's unwinding drops the `File` of `fs::read` and the socket of `TcpStream::connect`)*.
 
 Case: [system/park-accept-first.kz](../corpus/system/park-accept-first.kz)
 ```kurz
@@ -6492,7 +6505,12 @@ Removed() else {
 `Stdin.ReadAll()` reads what is left into a `Bytes`, `Bytes | IoError`, `Stdin.Read(mut into, max)`
 appends up to `max` bytes as `f.Read` does (S3), and `Stdin.ReadLine()` gives one line, `string? |
 IoError | InvalidUtf8`, `null` at the end; one buffer serves the whole process, behind a lock taken for
-each pull (§12, the owner, 2026-11-01, "A type Stdin" and "Also Stdin.ReadLine()"). The lines are read
+each pull (§12, the owner, 2026-11-01, "A type Stdin" and "Also Stdin.ReadLine()"). That buffer, and the
+one a `ReadAll` whose read fails keeps its bytes in, is made under the lock in a heap of the reader's
+own, which lives as long as the process, whichever code reads first, so that a crash of that code, an
+`attempt`'s or an actor's, leaves the buffer and its bytes to the reads after it, as Rust's `Stdin`
+keeps its `BufReader` in a static of the process *(assumed, §12: issue 771, the reading of "one buffer
+serves the whole process")*. The lines are read
 as a file's are: `\n` and `\r\n` end a line and are taken off it, no empty line follows the last line
 break, a line that is not UTF-8 ends the read with `InvalidUtf8` (T15), `Stdin.Lines()` stands as a
 `for` loop's collection alone, a failure leaves the loop as a call's case leaves it, and the next read
