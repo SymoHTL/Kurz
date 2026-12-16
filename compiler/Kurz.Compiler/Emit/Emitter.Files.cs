@@ -286,8 +286,10 @@ public sealed partial class Emitter
                     FreePath(c, path);
                     FailBelowZero(o, opened, path);
                     var fd = fn.Value($"trunc i64 {opened} to i32");
+                    var entry = Listed(fd); // listed while the write waits, so that a fall closes it (issue 808)
                     var (items, count) = BytesOf(arguments[1]);
                     var written = SysCall("WriteFile", $"i32 {fd}, ptr {items}, i64 {count}");
+                    Unlisted(entry);
                     SysCall("CloseFile", $"i32 {fd}");
                     FailBelowZero(o, written, path);
                     WriteZeroBelow(o, written, count, path);
@@ -818,7 +820,8 @@ public sealed partial class Emitter
     /// S6: the helper that reads the whole file at the C path in <c>%a0</c> into the list of bytes at <c>%a1</c>, as Rust's
     /// <c>fs::read</c> reads it: the room for the size the system names for the open file (<c>DescriptorSize</c>, <c>BytesHint</c>),
     /// made at once, as <c>fs::read</c> reserves the size the file's metadata gives, then the piece <c>BytesPiece</c> gives, read again
-    /// while a read gives bytes, the file closed after, its error ignored. A list full at that size, or at the largest <c>int</c> of
+    /// while a read gives bytes, the descriptor on the list of the handles of the code's heap while it reads (<see cref="Listed"/>), the
+    /// file closed after, its error ignored. A list full at that size, or at the largest <c>int</c> of
     /// items, reads one byte more, as Rust's <c>read_to_end</c> reads a probe where its <c>Vec</c> is full at the room it started with:
     /// none is the end of the file, and one is added after room for it is made, which grows the list past that size as
     /// <c>read_to_end</c> grows its <c>Vec</c> and, past the limit, raises <c>allocation-failed</c> as an <c>Add</c> past it does (M9).
@@ -834,6 +837,7 @@ public sealed partial class Emitter
         fn.Return($"i64 {opened}");
         fn.Block(open);
         var fd = fn.Value($"trunc i64 {opened} to i32");
+        var entry = Listed(fd); // listed while the reads wait, so that a fall closes it (issue 808)
         var result = fn.Alloca("i64", "result");
         var probe = fn.Alloca("i8", "probe");
         var hint = fn.Value($"call i64 {StdFunction("BytesHint")}(i64 {SysCall("DescriptorSize", $"i32 {fd}")})");
@@ -867,6 +871,7 @@ public sealed partial class Emitter
         fn.Emit($"call void {StdFunction("BytesAdded")}(ptr {block}, i64 {r})");
         fn.Branch(loop);
         fn.Block(end);
+        Unlisted(entry);
         SysCall("CloseFile", $"i32 {fd}");
         fn.Return($"i64 {fn.Value($"load i64, ptr {result}")}");
     });
@@ -1378,6 +1383,33 @@ public sealed partial class Emitter
         // on the list of the handles of its heap, whose free closes it where no value let go of it (section 12, issue 799)
         fn.Emit($"call void {RuntimeFunction("HandleListed")}(ptr {handle})");
         return handle;
+    }
+
+    /// <summary>
+    /// S6, S5: the descriptor <paramref name="fd"/> that a <c>ReadAll</c> or a <c>WriteAll</c> of <c>File</c> opened, which no
+    /// <c>File</c> holds, put on the list of the handles of the heap the code allocates in for the length of the call, as
+    /// <see cref="NewHandle"/> puts a handle there, so that where the code falls while the call waits on the pool of blocking calls,
+    /// the fall closes it, at the end of the read or the write the pool still makes (issue 808; section 12, the owner, 2026-12-13,
+    /// issue 799, comment 7671177412, "List per heap"), as Rust's <c>fs::read</c> and <c>fs::write</c> close theirs when the stack
+    /// unwinds past their <c>File</c>. The list takes a block of a handle's size (<see cref="HandleSize"/>), whose links stand at its
+    /// 64th and 72nd bytes, and reads of it the descriptor and the word of the calls in flight, 0 here, beside them
+    /// (<c>std.HandlesShut</c>, <c>std.HandlesClosed</c>, <c>std.HandleHolds</c>), so that a block with those two words is listed as
+    /// a handle is; the block, which <see cref="Unlisted"/> takes off the list and frees before the call closes the descriptor.
+    /// </summary>
+    private string Listed(string fd)
+    {
+        var entry = fn.Value($"call ptr {RuntimeFunction("Allocate")}(i64 {HandleSize})");
+        fn.Emit($"store i32 {fd}, ptr {HandleField(entry, 8)}");
+        fn.Emit($"store i32 0, ptr {HandleField(entry, InFlightAt)}");
+        fn.Emit($"call void {RuntimeFunction("HandleListed")}(ptr {entry})");
+        return entry;
+    }
+
+    /// <summary>S6, S5: the block <see cref="Listed"/> made taken off the list of its heap and freed, before the call closes its descriptor, so that no free of the heap closes the descriptor again.</summary>
+    private void Unlisted(string entry)
+    {
+        fn.Emit($"call void {StdFunction("HandleUnlisted")}(ptr {entry}, i64 {HandleSize})");
+        fn.Emit($"call void {StdFunction("Free")}(ptr {entry}, i64 {HandleSize})");
     }
 
     /// <summary>
