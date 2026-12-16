@@ -735,7 +735,7 @@ public static partial class Command
     /// and the strings of a list joined (X6), <c>std.Join.</c>; a string split (X5), <c>std.Split.</c>;
     /// and a part of a string replaced (X5), <c>std.Replace.</c>; and the text of a <c>double</c> and of a <c>float</c> (A8, A14),
     /// <c>rt.common.TextOfDouble.</c> and <c>rt.common.TextOfFloat.</c>, and with a format (X13), <c>rt.common.FormatDouble.</c> and
-    /// <c>rt.common.FormatFloat.</c>.
+    /// <c>rt.common.FormatFloat.</c>; and the text of a duration (A12), <c>rt.common.TextOfDuration.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(ulong(n))\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
         + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n"
@@ -743,7 +743,7 @@ public static partial class Command
         + "xs.Clear()\nprint(zs)\nys = [s]\nprint(ys)\nb = s.Bytes\nprint(string.FromUtf8Lossy(b))\n"
         + "mut m = Map<string, int>()\nm[s] = n\nprint(m[s] ?? n)\nprint(m.ContainsKey(s))\nfor k, v in m {\n    print(\"{k}{v}\")\n}\n"
         + "print(m)\nw = m\nprint(m.Remove(s) ?? n)\nm.Clear()\nprint(w.Count)\nmut q = Map<int, int>()\nq[n] = n\nprint(q.Count)\n"
-        + "i = instant.Now\nprint(i.Elapsed < 1s)\n"
+        + "i = instant.Now\nprint(i.Elapsed < 1s)\nprint(i.Elapsed)\n"
         + "match File.ReadAll(s) {\n    Bytes r => print(r.Count)\n    IoError x => print(x.Code)\n}\n"
         + "print(Hex.Encode(Sha256.Hash(b)))\n"
         + "print(string.Join(s, ys))\n"

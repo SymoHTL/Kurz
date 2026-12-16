@@ -644,7 +644,7 @@ after a nullable value (N4); and a `mut` parameter of a list or a map, passed by
 is its statement or the value that declares a variable whole (M7). In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
 `break-outside-loop`, `enum-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
-`narrowing-conversion`, `sign-mix`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
+`narrowing-conversion`, `sign-mix`, `inexact-literal`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
 `cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`
 and `equals-method`, as the
@@ -676,8 +676,13 @@ a constant at the build and `constant-overflow` where it does not fit, a value a
 saturated in a release build, tested as the C# emitter tests it (T26); their print and their formats, by the runtime's functions
 of their bits, `D` and `X` `format-mismatch` (A8, A14, X13); and `==`, IEEE's at the top, in a list's items and in a union's
 case, and C#'s `Equals`, NaN equal to NaN, in a field of a `data` value (D3, M9). It reads the types
-`instant` and `duration`, each the `i64` of its nanoseconds, a count with a unit of time from `ns` to `days` (L14), `instant.Now`,
-`t.Elapsed`, which raises `overflow` in every build (S25, T31), and the comparison of two durations or of two instants (T36); and
+`instant` and `duration`, each the `i64` of its nanoseconds, a count with a unit of time from `ns` to `days`, with a fraction
+that falls on a whole nanosecond, `inexact-literal` where it does not (L14), `instant.Now`, `t.Elapsed`, which raises
+`overflow` in every build (S25, T31), `+` and `-` of two durations, a duration, the difference of two instants, a duration, and
+an instant and a duration, an instant, and `-` on a duration, each raising `overflow` in every build where it leaves the range
+of 64 bits, two constant durations folded at the build, and `type-mismatch` for another operator or operand (T18, T31, T36),
+the comparison of two durations or of two instants (T36), and the text of a duration and of an instant, its time since the
+clock's zero, by the runtime's `TextOfDuration` (A12, S25); and
 functions of one name told apart by their parameters, two of the same types `duplicate-function` at the second one's line, a call
 picking the one its arguments fit, each of its own type, the one alone or the one alone that fits exactly, `ambiguous-call` where
 more fit and `argument-mismatch` where none does, unless an argument has an error of its own (F12 to F14, E1). It reads
@@ -714,8 +719,9 @@ among its cases, a `char`, `string.Join` of other than a string and a list of st
 string and of a list, a read of a variable or a field of a nullable type, whose type the C# checker narrows by the flow before
 it (N3, N7), the text of a value that may be `null`, `null` where no nullable type stands, a map of keys of another type or of
 values of an unnamed union, a map or a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
-whose value is an `Entry<K, V>`, the text and the arithmetic of an `instant` or a `duration`, a duration of a fraction, past the
-range of a `duration` or of a unit of bytes, a second method of one name, an argument of a call of a name with more than one
+whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a duration past the range of a
+`duration`, a count of a unit of time of more than 18 digits or of a unit of bytes, an operator of two constant durations one
+of which has 19 digits of nanoseconds, a second method of one name, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
 of a declaration whole or whose variable another argument of the call names, a change of case, `Substring` given a value that is no number, a list's other
 members, a change

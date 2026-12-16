@@ -971,7 +971,7 @@ Lexed | Fail LexNumber(Bytes source, int start, int line) {
     }
 
     if UnitFactor(tail) != 0 && fraction {
-        return Unsupported(line, "a number literal with a fraction and a unit (L14)")
+        return UnitFraction(source, start, at, tail, stop, line)
     }
 
     if suffix != "" && (fraction || exponent) {
@@ -1008,6 +1008,61 @@ Lexed | Fail LexNumber(Bytes source, int start, int line) {
     }
 
     return Lexed(Token(Tk.Number, "{value}{suffix}", line), stop)
+}
+
+// L14: a count of a unit of time with a fraction, its nanoseconds, as the C# checker's `CheckUnit` scales it: the token of the count
+// of nanoseconds (UnitLiteral) where the fraction falls on a whole one, else the token `inexact`, which the read of the literal finds
+// `inexact-literal` (EmitCall); a count of more than 18 digits, or one past the range of a `duration`, is not read.
+Lexed | Fail UnitFraction(Bytes source, int start, int at, string unit, int stop, int line) {
+    mut long whole = 0
+    mut long part = 0
+    mut long scale = 1
+    mut digits = 0
+    mut after = false
+    for i in start..<at {
+        b = source[i]
+        if b == 46 {
+            after = true
+        } else if b != 95 {
+            if digits == 18 {
+                return Unsupported(line, "a count with a unit of time of more than 18 digits")
+            }
+
+            digits = digits + 1
+            if after {
+                part = part * 10 + (long(b) - 48)
+                scale = scale * 10
+            } else {
+                whole = whole * 10 + (long(b) - 48)
+            }
+        }
+    }
+
+    factor = UnitFactor(unit)
+    if unit != "ns" && whole >= UnitMost(unit) {
+        return Unsupported(line, "a duration past the range of a `duration` (L14, T29)")
+    }
+
+    // the fraction's part over its scale, times the unit's nanoseconds, cut by their common divisor so that nothing leaves a `long`
+    common = Gcd(factor, scale)
+    if part % (scale / common) != 0 {
+        return Lexed(Token(Tk.Unit, "inexact", line), stop)
+    }
+
+    return Lexed(Token(Tk.Unit, "{whole * factor + part / (scale / common) * (factor / common)}ns", line), stop)
+}
+
+// The greatest common divisor of two positive integers.
+long Gcd(long a, long b) {
+    mut long x = a
+    mut long y = b
+    while y != 0 {
+        rest = x % y
+        x = y
+        y = rest
+    }
+
+    return x
 }
 
 // The value of a digit of the radix, -1 for a byte that is none.
@@ -3360,6 +3415,13 @@ List<string> | Fail HoleWords(Token t) {
 // function of a file takes (IsKeyword); one past the range of a `duration`, which the C# checker reads as a `longduration`, is not
 // read.
 Expr | Fail UnitLiteral(Token t, bool negative) {
+    if t.Text == "inexact" {
+        // L14: a fraction that falls on no whole nanosecond (UnitFraction), `inexact-literal` where the literal is read
+        mut marked = List<Expr>()
+        marked.Add(Num(t.Line, 0, "", "inexact"))
+        return Call(t.Line, "duration", marked)
+    }
+
     bytes = t.Text.Bytes
     mut at = 0
     while IsDigit(bytes[at]) {
@@ -4510,11 +4572,6 @@ void | Fail Showable(Emit e, Type type, int line) {
 
     if Holds(e, type, NullType()) {
         return Unsupported(line, "the text of a value that may be `null`")
-    }
-
-    if Holds(e, type, InstantType()) || Holds(e, type, DurationType()) {
-        // T36, S25: the text of a duration, which the runtime makes, is not read
-        return Unsupported(line, "the text of an `instant` or a `duration`")
     }
 }
 
@@ -6242,6 +6299,14 @@ Shown ShowOf(Emit e, Value v) {
         // A8, A11: a `float` by the runtime's `TextOfFloat`, from its bits
         text = Temp(e)
         Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfFloat.")}(i32 {Got(e, "bitcast float {v.Ir} to i32")})")
+        return Shown(text, true)
+    }
+
+    if v.Type == DurationType() || v.Type == InstantType() {
+        // A12, S25: a duration, and a reading of the clock as its time since the clock's zero, by the runtime's `TextOfDuration`,
+        // from the two words of its nanoseconds as 128 bits, the high one its sign
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfDuration.")}(i64 {v.Ir}, i64 {Got(e, "ashr i64 {v.Ir}, 63")})")
         return Shown(text, true)
     }
 
@@ -7978,6 +8043,51 @@ Value | Fail RealArithmetic(Emit e, string op, Value left, Value right, int line
 // T2: an integer or a floating-point type, a number an operator of T18 takes beside a floating-point one.
 bool IsNumberType(Type type) => IsInteger(type) || IsReal(type)
 
+// T31, T36: `+` and `-` of time values, as the C# checker's `TimeArithmetic` types them: two durations give a duration, two instants
+// their difference, a duration, and an instant and a duration, in either order for `+` and the instant first for `-`, an instant;
+// each raises `overflow` in every build where the result leaves the range of 64 bits, as the C# emitter writes it, and two constant
+// durations are folded at the build, where stage 1 says `not supported` to one of 19 digits of nanoseconds (ConstantOf). Another
+// operator, and an operand of another type beside a time value, are `type-mismatch` (T13, T18).
+Value | Fail TimeArithmetic(Emit e, Binary b, string op, Value left, Value right) {
+    mut type = NoType()
+    if left.Type == DurationType() && right.Type == DurationType() && (op == "+" || op == "-") {
+        type = DurationType()
+    } else if left.Type == InstantType() && right.Type == InstantType() && op == "-" {
+        type = DurationType()
+    } else if left.Type == InstantType() && right.Type == DurationType() && (op == "+" || op == "-") {
+        type = InstantType()
+    } else if left.Type == DurationType() && right.Type == InstantType() && op == "+" {
+        type = InstantType()
+    }
+
+    if type == NoType() {
+        mut rule = "T13"
+        if left.Type == InstantType() || right.Type == InstantType() {
+            rule = "T36"
+        }
+
+        return Fail(b.Line, "type-mismatch", "`{op}` takes no `{TypeName(left.Type)}` and `{TypeName(right.Type)}` (T18, {rule})")
+    }
+
+    if left.Fixed && right.Fixed {
+        // each of at most 18 digits (ConstantOf), so that their sum and their difference fit a `long`
+        l = ConstantOf(left, b.Line)
+        r = ConstantOf(right, b.Line)
+        if op == "+" {
+            return Value(type, "{l + r}", true)
+        }
+
+        return Value(type, "{l - r}", true)
+    }
+
+    mut instruction = "add"
+    if op == "-" {
+        instruction = "sub"
+    }
+
+    return Checked(e, instruction, left, right, type, b.Line)
+}
+
 // The count of the bits of an integer of any size, 0 for 0.
 int BigBits(List<long> big) {
     if big.Count == 0 {
@@ -8270,9 +8380,17 @@ Value | Fail EmitCall(Emit e, Call c) {
     if c.Callee == "duration" {
         // L14: a count with a unit of time, its nanoseconds (UnitLiteral)
         mut long value = 0
+        mut inexact = false
         match c.Args[0] {
-            Num n => value = n.Value
+            Num n => {
+                value = n.Value
+                inexact = n.Digits == "inexact"
+            }
             else => value = 0
+        }
+
+        if inexact {
+            return Fail(c.Line, "inexact-literal", "the fraction does not fall on a whole nanosecond (L14)")
         }
 
         return Value(DurationType(), "{value}", true)
@@ -8704,9 +8822,15 @@ Value | Fail EmitUnary(Emit e, Unary u) {
         return Value(v.Type, Got(e, "xor {Ir(v.Type)} {v.Ir}, -1"), false)
     }
 
-    if IsTime(TypeName(v.Type)) {
-        // T31: the negation of a time value is its arithmetic, which stage 1 does not read
-        return Unsupported(u.Line, "`-` on {Article(v.Type)}")
+    if v.Type == DurationType() {
+        // T31: the negation of a duration, a constant's at the build, else raising `overflow` in every build where it leaves the
+        // range, as the C# checker folds and its emitter writes it
+        if v.Fixed {
+            value = ConstantOf(v, u.Line)
+            return Value(v.Type, "{0 - value}", true)
+        }
+
+        return Checked(e, "sub", Value(v.Type, "0", true), v, v.Type, u.Line)
     }
 
     if IsReal(v.Type) {
@@ -8802,9 +8926,12 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
     right = Promoted(e, right)
 
     if IsTime(TypeName(left.Type)) || IsTime(TypeName(right.Type)) {
-        // T36, S25: two durations or two instants compare as their nanoseconds; the arithmetic of time values (T31) and an operand of
-        // another type, which a literal is (L17), are not read
-        if left.Type != right.Type || op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
+        // T36, S25: two durations or two instants compare as their nanoseconds; a comparison of other operands is not read
+        if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
+            return TimeArithmetic(e, b, op, left, right)
+        }
+
+        if left.Type != right.Type {
             return Unsupported(b.Line, "`{op}` on {Article(left.Type)} and {Article(right.Type)}")
         }
 
@@ -14367,6 +14494,7 @@ List<string> Wanted() {
     keys.Add("rt.common.TextOfFloat.")
     keys.Add("rt.common.FormatDouble.")
     keys.Add("rt.common.FormatFloat.")
+    keys.Add("rt.common.TextOfDuration.")
     keys.Add("rt.common.Order.")
     keys.Add("rt.common.NotCharBoundary.")
     keys.Add("std.Find.")
@@ -14790,12 +14918,46 @@ test "a count with a unit of time is a duration, and two durations compare as th
     check(Verdict("print(9223372036855ms > 1s)\n") == "1 not supported")
     check(Verdict("print(5kb)\n") == "1 not supported")
     check(Verdict("print(5sec)\n") == "1 syntax")
-    check(Verdict("print(1.5s)\n") == "1 not supported")
-    check(Verdict("print(2s + 1s < 4s)\n") == "1 not supported")
-    check(Verdict("d = 2s - 1s\nprint(d == 1s)\n") == "1 not supported")
-    check(Verdict("d = 2s\nprint(-d < 0ns)\n") == "2 not supported")
+    check(Verdict("print(1.5s)\n") == "ok true")
+    check(Verdict("print(2s + 1s < 4s)\n") == "ok true")
+    check(Verdict("d = 2s - 1s\nprint(d == 1s)\n") == "ok true")
+    check(Verdict("d = 2s\nprint(-d < 0ns)\n") == "ok true")
     check(Verdict("print(2s < 1)\n") == "1 not supported")
-    check(Verdict("print(2s)\n") == "1 not supported")
+    check(Verdict("print(2s)\n") == "ok true")
+}
+
+test "time values add and subtract as T31 and T36 type them, raising overflow in every build, and a duration's text is the runtime's" {
+    check(Writes("d = 2s\nprint(d + 1s > d)\n", "llvm.sadd.with.overflow.i64"))
+    check(WritesIn("d = 2s\nprint(d - 1s > d)\n", "llvm.ssub.with.overflow.i64", true))
+    check(WritesIn("d = 2s\nprint(-d < d)\n", "llvm.ssub.with.overflow.i64", true))
+    check(Writes("print(2s + 1s < 4s)\n", "icmp slt i64 3000000000, 4000000000"))
+    check(Writes("print(-(2s) < 0ns)\n", "icmp slt i64 -2000000000, 0"))
+    check(Verdict("t = instant.Now\nu = instant.Now\nprint(u - t >= 0ns)\nprint(t + 1s > t)\nprint(t - 1s < t)\nprint(1s + t > t)\n") == "ok true")
+    check(Writes("t = instant.Now\nprint(t + 1s > t)\n", "llvm.sadd.with.overflow.i64"))
+    check(Verdict("t = instant.Now\nprint(t + t > t)\n") == "2 type-mismatch")
+    check(Verdict("t = instant.Now\nprint(1s - t > t)\n") == "2 type-mismatch")
+    check(Verdict("t = instant.Now\nprint(t * 2 > t)\n") == "2 type-mismatch")
+    check(Verdict("d = 2s\nprint(d * 2 > d)\n") == "2 type-mismatch")
+    check(Verdict("d = 2s\nprint(d / d > d)\n") == "2 type-mismatch")
+    check(Verdict("d = 2s\nprint(d + 1 > d)\n") == "2 type-mismatch")
+    check(Verdict("t = instant.Now\nprint(-t > t)\n") == "2 type-mismatch")
+    check(Verdict("print(106751days + 1s > 1s)\n") == "1 not supported")
+    check(Writes("print(1500ms)\n", "rt.common.TextOfDuration.\"(i64 1500000000, i64 %t"))
+    check(Writes("d = 2s\nprint(\"\{d}\")\n", "ashr i64"))
+    check(Writes("t = instant.Now\nprint(t)\n", "rt.common.TextOfDuration."))
+}
+
+test "a count of a unit of time with a fraction is its nanoseconds where the fraction falls on a whole one, else inexact-literal" {
+    check(Writes("print(1.5s)\n", "i64 1500000000,"))
+    check(Writes("print(-0.5us)\n", "i64 -500,"))
+    check(Writes("print(1.00025s)\n", "i64 1000250000,"))
+    check(Writes("print(.5days)\n", "i64 43200000000000,"))
+    check(Writes("print(1_000.000_001ms)\n", "i64 1000000001,"))
+    check(Verdict("print(0.0000000001s)\n") == "1 inexact-literal")
+    check(Verdict("print(1.5ns)\n") == "1 inexact-literal")
+    check(Verdict("print(1.0ns)\n") == "ok true")
+    check(Verdict("print(9223372037.5s)\n") == "1 not supported")
+    check(Verdict("print(0.1234567890123456789s)\n") == "1 not supported")
 }
 
 test "instant.Now reads the monotonic clock, and Elapsed is the duration since a reading, checked in every build" {
@@ -15620,7 +15782,7 @@ test "a real literal is digits with a fraction, an exponent or the suffix f or d
     check(Verdict("print(1e)\n") == "1 syntax")
     check(Verdict("print(0x1d)\nprint(0b1d)\n") == "2 syntax")
     check(Verdict("print(1.5m)\n") == "1 not supported")
-    check(Verdict("print(1.5ms)\n") == "1 not supported")
+    check(Verdict("print(1.5ms)\n") == "ok true")
     check(Writes("x = .5\nprint(x)\n", "0x3FE0000000000000"))
     check(Writes("x = 1e3\nprint(x)\n", "0x408F400000000000"))
     check(Writes("x = 5d\nprint(x)\n", "0x4014000000000000"))
