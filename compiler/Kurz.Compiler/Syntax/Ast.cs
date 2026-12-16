@@ -418,8 +418,9 @@ public sealed record ConstAssertStatement(int Line, Expression Condition, String
 /// Y7). <paramref name="Name"/> is the value of its plain string literal and <paramref name="Written"/> that literal as written, its quotes
 /// included, which the command prints (Y3). <paramref name="Cluster"/> marks section 13's <c>test cluster N seed S { ... }</c>, whose words
 /// and body the parser passes over, so that it has no name and an empty body, and which the checker says <c>not supported</c> to (Y8).
+/// <paramref name="Bound"/> is the test's own bound of time, <c>test "x" within 10min { ... }</c>, null where it writes none (Y16).
 /// </summary>
-public sealed record TestDeclaration(int Line, string? Name, string? Written, Block Body, bool Cluster = false) : Statement(Line);
+public sealed record TestDeclaration(int Line, string? Name, string? Written, Block Body, bool Cluster = false, Expression? Bound = null) : Statement(Line);
 
 /// <summary>
 /// <c>check condition</c> (Y6): a <c>bool</c> that crashes the actor that runs it with the run-time error <c>check-failed</c> where it is

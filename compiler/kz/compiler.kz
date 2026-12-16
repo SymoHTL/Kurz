@@ -2464,7 +2464,8 @@ Rescue | Fail ParseRescue(Cursor c, Call call) {
 
 // O5: whether an arm of `else` opens with a value rather than a statement: a literal, a `-`, a `!`, a parenthesis, or a name that no
 // `=`, `(` or name follows, and that a `.` follows where it starts with a capital, a value of an enum, or where no `=` follows its path
-// of names and dots, a member read rather than a field assigned. A call opens a statement, whose value `Recover` takes as the arm's.
+// of names and dots, a member read rather than a field assigned or a method called. A call opens a statement, whose value `Recover`
+// takes as the arm's.
 bool StartsValue(Cursor c) {
     t = Peek(c)
     after = PeekAt(c, 1)
@@ -2485,7 +2486,7 @@ bool StartsValue(Cursor c) {
         i = i + 2
     }
 
-    return !IsSign(PeekAt(c, i), "=")
+    return !IsSign(PeekAt(c, i), "=") && !IsSign(PeekAt(c, i), "(")
 }
 
 // C1: the block a construct takes opens with `{` on the line where its header ends; a block on the line after it, and a
@@ -2737,10 +2738,11 @@ Expr | Fail ParseIndex(Cursor c, Expr target) {
     return Call(open.Line, callee, args)
 }
 
-// M9: a position of an index or an end of a part, which the C# parser requires: `]` or `..` where one stands is `syntax`.
+// M9, C8, E4: an index and the ends of a part are expressions, so `]` or `..` where one stands is text no rule gives a meaning,
+// `syntax` (E4).
 void | Fail Bounded(Token t) {
     if IsSign(t, "]") || IsSign(t, "..") || IsSign(t, "..<") {
-        return Fail(t.Line, "syntax", "an index and the ends of a part are expressions, and `{t.Text}` stands where one does (M9)")
+        return Fail(t.Line, "syntax", "an index and the ends of a part are expressions, and `{t.Text}` stands where one does (M9, E4)")
     }
 }
 
@@ -4104,13 +4106,11 @@ List<string> Cases(string name) {
 // M9: the type of a list's items, found again from its name, as the type a written name names.
 Type ItemOf(Emit e, ListOf l) => KeyType(e, l.Key)
 
+// D9, M9: the key of a written union may start with a list case, `List<int>|string`, so it is looked up among the unions before it is
+// read as a list's.
 Type KeyType(Emit e, string key) {
     if key == "Bytes" {
         return BytesType()
-    }
-
-    if key.StartsWith("List<") {
-        return ListOf(key.Substring(5, key.Bytes.Count - 6))
     }
 
     if key.StartsWith("Map<") {
@@ -4120,6 +4120,10 @@ Type KeyType(Emit e, string key) {
 
     if e.UnionAt.ContainsKey(key) {
         return UnionOf(key)
+    }
+
+    if key.StartsWith("List<") {
+        return ListOf(key.Substring(5, key.Bytes.Count - 6))
     }
 
     if e.RecordAt.ContainsKey(key) {
@@ -5317,7 +5321,8 @@ int Breaks(Block b) {
 
 // O5: the largest `Breaks` of the blocks of the arms of a postfix `else` inside an expression, and of their values, so that a `break`
 // of such an arm counts as one the loop around the call takes, reached (1) as one in an `if` of a condition read when the program
-// runs is; a call's arguments, an operand, a member's target and a valued `match`'s subject and values are walked, 0 for the rest.
+// runs is; a call's arguments, an operand, a member's target, a valued `match`'s subject and values and a string's holes are walked,
+// 0 for the rest.
 int HeldBreaks(Expr x) {
     mut found = 0
     match x {
@@ -5341,10 +5346,27 @@ int HeldBreaks(Expr x) {
                 found = Max(found, HeldBreaks(arm.Result))
             }
         }
+        Interp s => {
+            for p in s.Parts {
+                if p.Hole {
+                    found = Max(found, HoleBreaks(p, s.Line))
+                }
+            }
+        }
         else => found = 0
     }
 
     return found
+}
+
+// O5, L6: the `HeldBreaks` of a hole's expression, parsed again as the emitter parses it (`ParseHole`); `ParseTemplate` parsed every
+// hole before, so none fails here, and one that did would give 2.
+int HoleBreaks(Part p, int line) {
+    hole = ParseHole(p, line) else {
+        Fail => return 2
+    }
+
+    return HeldBreaks(hole)
 }
 
 int Max(int a, int b) {
@@ -5774,8 +5796,12 @@ string Joined(Emit e, List<Piece> pieces) {
 // before that arm: the expression around the call may have read its string or its block and borrowed it (a member's target, an
 // argument, an operand of an order), and the assignment would let go of the block that borrow still reads, which the C# checker
 // refuses as `changed-while-held`. Stage 1 says `not supported` to every such assignment, a declaration's whole value among them,
-// which the C# checker lets pass: a narrower reading, with no id of its own (Q10).
-string ArmAssigns() => "an assignment of a counted place in an arm of `else` inside an expression, which the C# checker reads by M7"
+// which the C# checker lets pass: a narrower reading, with no id of its own (Q10). A change
+// of a list a variable declared before the arm holds, by `Add`, `AddRange`, `Insert`, `RemoveAt`, `Clear` or a write of an item, is
+// such a change too, since the expression may have read the list with no count of its own (an item, a part, `Contains`, an
+// argument) and `AddRange` or `Add` may free the block it read as the list grows: `ListPlace`, which every such change goes through,
+// says it.
+string ArmAssigns() => "an assignment of a counted place, or a change of a list, in an arm of `else` inside an expression, which the C# checker reads by M7"
 
 void | Fail EmitAssign(Emit e, Assign a) {
     at = Find(e, a.Id)
@@ -6065,11 +6091,15 @@ Value | Fail Given(Emit e, Expr x, Type want) {
             else => past = false
         }
 
+        // L17: a `byte` that stands there is tried before the widening to a `long`, so that a literal past an `int` where a `byte`
+        // stands is `constant-overflow`, as the C# checker gives it
         mut type = IntType()
-        if reach == LongType() || (reach == NoType() && want != NoType() && past) {
+        if reach == LongType() {
             type = LongType()
         } else if want == ByteType() || (IsUnion(want) && !HasType(CasesOf(e, want), IntType()) && HasType(CasesOf(e, want), ByteType())) {
             type = ByteType()
+        } else if reach == NoType() && want != NoType() && past {
+            type = LongType()
         }
 
         if type == ByteType() {
@@ -6555,7 +6585,7 @@ Value | Fail Load(Emit e, Name n) {
 // another type is not read. No count is taken of the field read, which borrows its value as a parameter and a loop's variable
 // do (R1): nothing changes the variable it is read from while the statement uses it, since stage 1 reads a `mut` argument only at a
 // call that is its statement whole or the value that declares a variable whole (WholeCall), a method changes the fields of its
-// instance and no variable, and stage 1 refuses an assignment of that variable, and a `mut` argument of it, in an arm of a postfix
+// instance and no variable, and stage 1 refuses an assignment of that variable, and a `mut` argument of it, and a change of a list it holds, in an arm of a postfix
 // `else` inside the expression that read it (ArmAssigns, M7); a `data` value is a structure in its variable's own place, no block, or where IsBlock reads its type as one a block
 // with a count, which a path copies before it writes into it (D10, WritablePath), and an assignment to a field lets go of what
 // the field held only after it stored the new value (`StoreOver`) (`knowledge/a-borrow-outlives-its-source.md`).
@@ -7847,7 +7877,8 @@ Value Divide(Emit e, bool quotient, Value l, Value r, Type type, int line) {
 // T10, T20: `int(x)`, `long(x)` and `byte(x)` of an integer: a literal folded in the target, which reaches the literals inside the
 // conversion (L17), `constant-overflow` where it does not fit; a wider target widens the value (T23); a narrower one keeps it where it
 // fits, and where it does not a test build raises `overflow` and a release build wraps it, as an overflow does (T4, T5). Another
-// value, an expression of literals in a `byte` and another count of arguments are not read.
+// count of arguments is `argument-mismatch` (T10), and a value that is no integer, a `bool`, a string, a list or a value of a `data`
+// type or an enum, `type-mismatch` (T10, T13); an expression of literals in a `byte`, a call with no value and a union are not read.
 Value | Fail Conversion(Emit e, Call c) {
     Type target = Prim(c.Callee)
     if c.Args.Count != 1 {
@@ -8108,7 +8139,8 @@ void Pushed(Emit e, string slot, Type item, string value) {
     Line(e, "  store {Ir(item)} {value}, ptr {at}")
 }
 
-// M9: `List<T>()` and `Bytes()`, a list without items, which takes no block; another count of arguments is not read.
+// M9: `List<T>()` and `Bytes()`, a list without items, which takes no block; the type is read first, a type the file does not
+// declare not read, and another count of arguments is `argument-mismatch` (M9).
 Value | Fail NewList(Emit e, Call c) {
     // E1, M9: the type first, as the C# checker reads it, so that a type nothing declares is not read whatever the arguments, where
     // the C# compiler gives `unknown-name`
@@ -8128,7 +8160,7 @@ Value | Fail NewList(Emit e, Call c) {
 // with room for all of them, as the C# emitter's `EmitListLiteral` makes it. The literal takes the list type that stands there, or
 // the one list type among the cases of a union that stands there, and each item is read under its item type, an item of another
 // type `type-mismatch`; where no list type stands, the items give it, `[]` and items of no one type `cannot-infer`. Items of
-// numbers of two types and of a union beside another type are not read.
+// two integer types, a `byte` among them, and of a union beside another type are not read.
 Value | Fail ListLiteral(Emit e, Call c, Type want) {
     mut Type type = NoType()
     if IsList(want) {
@@ -8187,7 +8219,7 @@ Value | Fail ListLiteral(Emit e, Call c, Type want) {
         mut numbers = true
         mut unions = false
         for v in values {
-            if v.Type != item && (!IsNumber(v.Type) || !IsNumber(item)) {
+            if v.Type != item && (!IsInteger(v.Type) || !IsInteger(item)) {
                 numbers = false
             }
 
@@ -8385,7 +8417,8 @@ Value | Fail ListPart(Emit e, Call c, Value list) {
 }
 
 // The slot of the list a change goes through: a `mut` local variable that holds a list; through another variable the error given
-// (`mut-required` for a member, M5, M7; `assign-immutable` for a write of an item, M4, D4), at the line. Another place is not read.
+// (`mut-required` for a member, M5, M7; `assign-immutable` for a write of an item, M4, D4), at the line. Another place, and a variable
+// declared before an arm of `else` inside an expression in which the change stands (ArmAssigns, M7), are not read.
 string | Fail ListPlace(Emit e, Expr target, string id, int line) {
     mut owner = ListOwner(e, target)
     if owner == "" {
@@ -8424,6 +8457,11 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
         }
 
         return Fail(line, id, "`{name}` was declared without `mut`, and the call changes its list (M5, M7)")
+    }
+
+    // M7: no change of a list declared before an arm of `else` inside an expression, in that arm (ArmAssigns)
+    if v.Depth < e.Kept {
+        return Unsupported(line, ArmAssigns())
     }
 
     return v.Slot
@@ -8992,8 +9030,8 @@ string StringBytes(Emit e, string text) {
 }
 
 // T15: `string.FromUtf8Lossy(b)`, the string of the bytes of `b`, which shares their block, or where a sequence is not UTF-8 a new
-// one with U+FFFD for each maximal part of one, as the C# emitter's `EmitFromUtf8` makes it; every other member of `string` is not
-// read.
+// one with U+FFFD for each maximal part of one, as the C# emitter's `EmitFromUtf8` makes it, a value of another type `type-mismatch`
+// (T1); every other member of `string` is not read.
 Value | Fail StringCall(Emit e, Call m) {
     id = After(m.Callee, 1)
     if id != "FromUtf8Lossy" || m.Args.Count != 2 {
@@ -9002,7 +9040,11 @@ Value | Fail StringCall(Emit e, Call m) {
 
     list = Evaluate(e, m.Args[1], BytesType())
     if list.Type != BytesType() {
-        return Unsupported(m.Line, "`string.FromUtf8Lossy` of another value than `Bytes`")
+        if list.Type == VoidType() {
+            return Unsupported(m.Line, "an argument of a member that is a call with no value")
+        }
+
+        return Fail(m.Line, "type-mismatch", "{Article(list.Type)} where a `Bytes` is required (T1)")
     }
 
     count = Temp(e)
@@ -9895,7 +9937,8 @@ void Hold(Emit e, Value v, int line) {
 // `syntax` at its line (O10). A hole of a string a variable or a field holds is borrowed across the holes after it, which change no
 // place: a hole stands on its line (L6), where a block holds one statement (L5) and an arm of `else` that assigns recovers no value
 // (O5), stage 1 reads a `mut` argument only at a call that is its statement whole or the value that declares a variable whole
-// (WholeCall), which no hole is, and it says `not supported` to an assignment of a counted place, and to a `mut` argument, in an arm of
+// (WholeCall), which no hole is, and it says `not supported` to an assignment of a counted place, and to a `mut` argument, and to a change of a list
+// in an arm of
 // `else` inside an expression (ArmAssigns).
 Value | Fail EmitInterp(Emit e, Interp s) {
     mut pieces = List<Piece>()
@@ -10039,8 +10082,12 @@ bool IsFormat(string format) {
 // `narrowing-conversion` (T7). A `char`, a list a member gives (`Split`), a value that may be `null` (`IndexOf`), a change of case, a member of
 // a value that is no string, `Substring` given a value that is no number, which the C# checker refuses as `type-mismatch` (T1), and
 // every other member are not read. Its target is borrowed while its arguments run, which change no counted place: stage 1 reads no
-// `mut` argument and no `mut` method, and says `not supported` to an assignment of a counted place in an arm of `else` inside an
-// expression (ArmAssigns).
+// `mut` argument, and says `not supported` to an assignment of a counted place and to a change of a list in an arm of `else` inside
+// an expression (ArmAssigns). A list's target is read before the arguments, with no count of its own: an item's read counts its
+// block (`ListItem`), a loose value its region holds, and the place of a variable or of a field changes while an argument is
+// evaluated only in an arm of a postfix `else`, which assigns no counted place and changes no list declared before it (`ArmAssigns`,
+// M7); a function reads no variable of its caller (F16), and stage 1 reads no `mut` parameter
+// (`knowledge/a-borrow-outlives-its-source.md`).
 Value | Fail EmitMemberCall(Emit e, Call m) {
     mut named = ""
     match m.Args[0] {
@@ -11945,6 +11992,7 @@ test "a function whose end can be reached, and a bare return in one, are missing
     check(Verdict("print(F(1))\nint F(int n) \{\n    if 1 == 1 \{\n        return 1\n    }\n}\n") == "2 not supported")
     check(Verdict("data Bad(int N)\nint | Bad F(int i) => Bad(i)\nint G() \{\n    while true \{\n        n = F(2) else \{\n            Bad => break\n        }\n\n        print(n)\n    }\n}\n\nprint(G())\n") == "3 missing-return")
     check(Verdict("data Bad(int N)\nvoid | Bad H(int i) \{\n    return Bad(i)\n}\nint G() \{\n    while true \{\n        H(2) else \{\n            Bad => \{\n                print(\"bad\")\n                break\n            }\n        }\n    }\n}\n\nprint(G())\n") == "5 missing-return")
+    check(Verdict("data Bad(int N)\nint | Bad F(int i) => Bad(i)\nint G() \{\n    while true \{\n        print(\"\{F(2) else \{ Bad => break }}\")\n    }\n}\n\nprint(G())\n") == "3 missing-return")
 }
 
 test "a long where an int stands is narrowing-conversion" {
@@ -12043,6 +12091,7 @@ test "a call's postfix else takes its cases, recovers, returns or goes on, and p
     check(Verdict("data Bad(int N)\n\nbool | Bad F(int i) \{\n    if i == 2 \{\n        return Bad(i)\n    }\n\n    return i > 0\n}\n\nflag = true\nfor i in 0..<3 \{\n    b = F(i) else \{\n        Bad => !flag\n    }\n\n    print(b)\n}\n") == "ok true")
     check(Verdict("data Bad(int N)\ndata P(int N)\n\nint | Bad F(int i) \{\n    if i == 2 \{\n        return Bad(i)\n    }\n\n    return i\n}\n\np = P(7)\nfor i in 0..<4 \{\n    n = F(i) else \{\n        Bad => p.N\n    }\n\n    print(n)\n}\n") == "ok true")
     check(Verdict("data Bad(int N)\n\nvoid Show(int n) => print(n)\n\nvoid | Bad F(int n) => Show(n)\n\nF(2) else \{\n    Bad => print(\"bad\")\n}\n\nprint(\"end\")\n") == "ok true")
+    check(Verdict("data NotFound\nvoid | NotFound Check(int id) \{\n    return NotFound\n}\nmut items = List<int>()\nCheck(2) else \{\n    NotFound => items.Add(5)\n}\nprint(items.Count)\n") == "ok true")
 }
 
 test "an assignment of a counted place declared before an arm of else inside an expression is not supported in that arm" {
@@ -12061,6 +12110,9 @@ test "an assignment of a counted place declared before an arm of else inside an 
     check(Verdict("{find}{fill}mut xs = [n, 2]\nfound = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        Fill(mut xs)\n        Same(\"c\")\n    }\n})\nprint(found)\nprint(xs)\n") == "24 not supported")
     check(Verdict("{find}{fill}found = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        mut ys = [n]\n        Fill(mut ys)\n        Same(\"c\")\n    }\n})\nprint(found)\n") == "ok true")
     check(Verdict("{find}mut k = n\nfound = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        k = 10\n        Same(\"c\")\n    }\n})\nprint(found)\nprint(k)\n") == "ok true")
+    check(Verdict("{find}mut xs = [\"\{n}a\"]\nfound = Has(xs[0], Find(2) else \{\n    NotFound => \{\n        xs.Clear()\n        Same(\"c\")\n    }\n})\nprint(found)\n") == "21 not supported")
+    check(Verdict("{find}mut xs = [\"\{n}a\"]\nfound = Has(xs[0], Find(2) else \{\n    NotFound => \{\n        xs[0] = \"\{n}zz\"\n        Same(\"c\")\n    }\n})\nprint(found)\n") == "21 not supported")
+    check(Verdict("{find}found = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        mut ys = [\"\{n}a\"]\n        ys.Add(\"b\")\n        Same(ys[1])\n    }\n})\nprint(found)\n") == "ok true")
     check(Verdict("{find}found = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        mut t = \"\{n}x\"\n        t = \"\{n}zz\"\n        Same(t)\n    }\n})\nprint(found)\n") == "ok true")
     check(Verdict("{find}mut s = \"\{n}abc\"\nCheck(2) else \{\n    NotFound => \{\n        s = \"\{n}zz\"\n    }\n}\nprint(s)\n") == "ok true")
     check(Verdict("{find}mut s = \"old\{n}\"\nless = s < (Find(2) else \{\n    NotFound => \{\n        print(\"arm\")\n        Same(\"zzz\")\n    }\n})\ns = \"new\{n}\"\nprint(s)\nprint(less)\n") == "ok true")
@@ -12412,6 +12464,8 @@ test "a list is made, changed through a mut variable, read by its count, an item
     check(Verdict("mut xs = [1, 2]\nxs.Add(3)\nxs[0] = 4\nxs.Insert(0, 5)\nprint(xs.RemoveAt(0))\nprint(xs[0..<1])\nprint(xs[0..1])\nprint(xs.Contains(2))\nxs.Clear()\nprint(xs.Count)\n") == "ok true")
     check(Verdict("mut ys = List<string>()\nys.Add(\"a\")\nfor y in ys \{\n    print(y)\n}\nprint(ys == [\"a\"])\nprint(ys)\n") == "ok true")
     check(Verdict("data P(List<int> Xs)\nunion U(int, List<long>)\nU u = [1]\nprint(P([1]))\nprint(u)\nList<List<int>> m = [[1], []]\nprint(m[0][0])\n") == "ok true")
+    check(Verdict("mut xs = List<List<int> | string>()\nxs.Add(\"a\")\nxs.Add([1, 2])\nprint(xs)\n") == "ok true")
+    check(!Writes("List<int> | string a = [1]\nxs = [a]\nprint(xs)\n", "getelementptr void"))
     check(Writes("xs = [1, 2]\nprint(xs)\n", " = call ptr @\"std.ListAllocate.\"(i64 2, i64 4, ptr "))
     check(Writes("xs = [1, 2]\nprint(xs)\n", " = call %kz.str @\"rt.common.ListText.\"(ptr "))
     check(Writes("xs = [\"a\"]\nprint(xs[0..<1])\n", " = call ptr @\"std.ListOf.\"(ptr "))
@@ -12427,6 +12481,8 @@ test "a literal takes the list type that stands there, else its items give it, a
     check(Verdict("Bytes b = [1, 300]\nprint(b)\n") == "1 constant-overflow")
     check(Verdict("a = [1]\nb = [..a]\nprint(b)\n") == "2 syntax")
     check(!Writes("List<int> xs = []\nprint(xs)\n", "std.ListAllocate."))
+    check(Verdict("b = byte(5)\nxs = [b, 1]\nprint(xs)\n") == "2 not supported")
+    check(Verdict("b = byte(5)\nxs = [b, 300]\nprint(xs)\n") == "2 not supported")
 }
 
 test "a for over a value that is no list and an index that is no integer are type-mismatch, a list's member given another count argument-mismatch" {
@@ -12628,6 +12684,8 @@ test "a byte widens to an int and a long and is an int in an operation, and an i
     check(Verdict("byte b = 200\nint n = b\nlong l = b\nprint(n + l + b)\n") == "ok true")
     check(Verdict("n = 5\nbyte b = n\nprint(b)\n") == "2 narrowing-conversion")
     check(Verdict("byte b = 300\nprint(b)\n") == "1 constant-overflow")
+    check(Verdict("byte b = 3000000000\nprint(b)\n") == "1 constant-overflow")
+    check(Verdict("byte | string u = 3000000000\nprint(u)\n") == "1 constant-overflow")
     check(Writes("byte b = 200\nprint(b + 1)\n", " = zext i8 "))
     check(!Writes("byte b = 200\nprint(b + 1)\n", " = sext i8 "))
 }
@@ -12647,7 +12705,7 @@ test "the bytes of a string are the standard library's list of them, and a strin
     check(Writes(program, " = call ptr @\"std.StringList.\"(ptr "))
     check(Writes(program, " = call i64 @\"rt.common.Utf8Invalid.\"(ptr "))
     check(Writes(program, " = call %kz.str @\"rt.common.Utf8Lossy.\"(ptr "))
-    check(Verdict("print(string.FromUtf8Lossy(1))\n") == "1 not supported")
+    check(Verdict("print(string.FromUtf8Lossy(1))\n") == "1 type-mismatch")
 }
 
 test "the names of the runtime are read from its IR" {

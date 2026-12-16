@@ -7911,8 +7911,11 @@ public sealed class CheckerTests
         const string Pointer = "union Json(int, string, List<Json>)\n\ndata Bad(string* P)\n\ndata Doc(Json Root)\n\nprint(1)";
         const string Keyword = "union Json(int, string, List<Json>)\n\nkeyword count <type K> <List<K> keys> {\n    List<K> all = keys\n"
             + "    print(all.Count)\n}\n\nJson j = [1, \"a\", [2]]\ncount [j]";
+        // the text of a union reached again through a type argument of a generic data type's field
+        const string GenericData = "data Node<T>(List<T> Kids)\nunion Tree(int, Node<Tree>)\nTree t = 1\nprint(t)";
         foreach (var (program, printed) in new[]
         {
+            (GenericData, "1\n"),
             (Json, "[1, a, [2]]\n2\n"),
             (Uses, "false\n[1, a, [2]] and [1, a, [3]]\nDoc { Root = [1, a, [2]] }\n[1, a, [3]]\n[1, a, [2]]\n[[1, a, [2]]: 1]\n"),
             (ClassCase, "3\n"),

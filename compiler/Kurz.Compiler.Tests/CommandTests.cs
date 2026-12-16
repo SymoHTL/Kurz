@@ -835,6 +835,10 @@ public sealed class CommandTests : IDisposable
     [InlineData("test", "--seed")] // Y11: a `--seed` that is the last word, before any file
     [InlineData("test", "a.kz", "--seed", "1")] // Y2, Y11: an option after the file is the usage's
     [InlineData("test", "a.kz", "--release")]
+    [InlineData("test", "--jobs", "1", "--jobs", "1", "a.kz")] // Y12: `--jobs` once, before the file, and a value after it
+    [InlineData("test", "a.kz", "--jobs", "1")]
+    [InlineData("test", "--jobs")]
+    [InlineData("run", "--jobs", "1", "a.kz")] // Y12: the count of processes is `test`'s alone
     [InlineData("run", "--seed", "1", "a.kz")] // Y11: the seed is `test`'s alone
     [InlineData("build", "--seed", "1", "a.kz")]
     [InlineData("exec", "--seed", "1", "print(1)")]
@@ -868,7 +872,7 @@ public sealed class CommandTests : IDisposable
             (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]\n"
                 + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
                 + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
-                + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>\n"
+                + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] <file.kz>\n"
                 + "       kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]\n"
                 + "       run and exec pass the words after -- to the program\n"),
             Kurz(arguments));
@@ -887,6 +891,22 @@ public sealed class CommandTests : IDisposable
         // Y11: the value of `--seed` in digits alone, 0 to the greatest `ulong`; any other ends the command with its line, before the
         // file is read, so that a file that is not there is not named
         Assert.Equal((1, "", $"error: seed ({value})\n"), Kurz("test", "--seed", value, "missing.kz"));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("0")]
+    [InlineData("x")]
+    [InlineData("-1")]
+    [InlineData("+1")]
+    [InlineData(" 1")]
+    [InlineData("1.0")]
+    [InlineData("2147483648")]
+    [InlineData("--release")]
+    [InlineData("a.kz")]
+    public void A_count_of_jobs_that_is_no_whole_number_of_1_or_more_ends_the_command_before_its_build(string value) =>
+        // Y12 (assumed there): the value of `--jobs` in digits alone, 1 to the greatest `int`; any other ends the command with its line,
+        // before the file is read, as a refused seed does (Y11)
+        Assert.Equal((1, "", $"error: jobs ({value})\n"), Kurz("test", "--jobs", value, "missing.kz"));
 
     [Fact]
     public void A_command_line_ends_at_the_first_word_that_breaks_a_rule() =>
@@ -917,23 +937,39 @@ public sealed class CommandTests : IDisposable
         // Y11 (§2, assumed there): `007` is the seed 7, which the failed line names as its number
         var source = Path.Combine(root, "zeros.kz");
         File.WriteAllText(source, "test \"fails\" {\n    n = 2\n    check n == 3\n}\n");
-        Assert.Equal((1, $"test \"fails\" ... FAILED (seed 7)\n    check-failed \"n == 3 (2 == 3)\" at {source}:3\n1 test: 0 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "007", source));
+        Assert.Equal((1, $"test \"fails\" ... FAILED (seed 7)\n    check-failed \"n == 3 (2 == 3)\" at {source}:3\n1 test: 0 passed, 1 failed, 0 not run\n", ""), KurzWithPlaces("test", "--seed", "007", source));
     }
 
     [Fact]
     public void The_order_a_seed_draws_is_the_one_splitmix64_and_xoshiro256pp_give_by_the_take_of_Y11()
     {
-        // Y11 (§2, assumed there): the order of the four speakers ready at one turn, worked out here apart from the runtime, from
-        // SplitMix64 and xoshiro256++ as their authors give them; the seed 0's order is the corpus case's, `b c a d`
-        Assert.Equal("bcad", WorkedOrder(0));
+        // Y11 (§2, assumed there), Y12: the order of the four speakers ready at one turn, worked out here apart from the runtime, from
+        // SplitMix64 and xoshiro256++ as their authors give them, started from the test's seed (TestSeed); the seed 0's order is the
+        // corpus case's, `c d b a`, under the test's line
+        Assert.Equal("cdba", WorkedOrder(TestSeed(0, "speaks")));
         var source = Path.Combine(root, "worked.kz");
         File.WriteAllText(source, Speakers + "test \"speaks\" {\n" + Spawned + "}\n");
         foreach (var seed in new ulong[] { 0, 1, 2, 3, 4, 5, 18446744073709551615 })
         {
             var (code, output, error) = KurzWithPlaces("test", "--seed", seed.ToString(System.Globalization.CultureInfo.InvariantCulture), source);
             Assert.Equal((0, ""), (code, error));
-            Assert.Equal(WorkedOrder(seed), string.Concat(output.Split('\n')[..4]));
+            Assert.Equal(WorkedOrder(TestSeed(seed, "speaks")), string.Concat(output.Split('\n')[1..5].Select(l => l.Trim())));
         }
+    }
+
+    /// <summary>
+    /// Y11, Y12: the seed a test's process starts its generators from, worked out here apart from the compiler: the run's seed made
+    /// exclusive-or with the 64-bit FNV-1a hash of the UTF-8 bytes of the test's name, as Fowler, Noll and Vo give it.
+    /// </summary>
+    private static ulong TestSeed(ulong seed, string name)
+    {
+        var hash = 0xCBF29CE484222325UL;
+        foreach (var b in System.Text.Encoding.UTF8.GetBytes(name))
+        {
+            hash = unchecked((hash ^ b) * 0x100000001B3UL);
+        }
+
+        return seed ^ hash;
     }
 
     /// <summary>
@@ -1014,17 +1050,17 @@ public sealed class CommandTests : IDisposable
             var (code, output, error) = KurzWithPlaces("test", "--seed", seed.ToString(System.Globalization.CultureInfo.InvariantCulture), source);
             Assert.Equal((0, ""), (code, error));
             var lines = output.Split('\n');
-            Assert.Equal(["a", "b", "c", "d"], lines[..4].Order().ToList());
-            Assert.Equal(["test \"speaks\" ... ok", "1 test: 1 passed, 0 failed", ""], lines[4..].ToList());
-            orders.Add(string.Concat(lines[..4]));
+            Assert.Equal(["a", "b", "c", "d"], lines[1..5].Select(l => l.Trim()).Order().ToList());
+            Assert.Equal(["test \"speaks\" ... ok", "1 test: 1 passed, 0 failed, 0 not run", ""], lines[..1].Concat(lines[5..]).ToList());
+            orders.Add(string.Concat(lines[1..5].Select(l => l.Trim())));
         }
 
         Assert.True(orders.Distinct().Count() > 1, string.Join(" ", orders));
-        Assert.Equal(orders[2], string.Concat(KurzWithPlaces("test", "--seed", "3", source).Output.Split('\n')[..4]));
+        Assert.Equal(orders[2], string.Concat(KurzWithPlaces("test", "--seed", "3", source).Output.Split('\n')[1..5].Select(l => l.Trim())));
         var drawn = orders.FindIndex(o => o != "abcd") + 1;
         var one = Processes.Capture(Host, [Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
             new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = "1" });
-        Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), one);
+        Assert.Equal((0, "test \"speaks\" ... ok\n    a\n    b\n    c\n    d\n1 test: 1 passed, 0 failed, 0 not run\n", ""), one);
 
         // Y11, U35, Q5 (b) of comment 7228411861: a process that may use one core and no `KURZ_THREADS` is a count of 1 too, first in, first
         // out under the same seed: on Linux, where `taskset` gives the process one core, and on Windows, where `start /affinity 1` gives its
@@ -1035,20 +1071,20 @@ public sealed class CommandTests : IDisposable
         {
             var core = Processes.Capture("taskset", ["-c", "0", Host, Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
                 new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = null });
-            Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), core);
+            Assert.Equal((0, "test \"speaks\" ... ok\n    a\n    b\n    c\n    d\n1 test: 1 passed, 0 failed, 0 not run\n", ""), core);
         }
         else if (OperatingSystem.IsWindows())
         {
             var core = Processes.Capture("cmd.exe", ["/c", "start", "", "/b", "/wait", "/affinity", "1", Host, Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null,
                 TimeSpan.FromMinutes(2), new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = null });
-            Assert.Equal((0, "a\nb\nc\nd\ntest \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), core);
+            Assert.Equal((0, "test \"speaks\" ... ok\n    a\n    b\n    c\n    d\n1 test: 1 passed, 0 failed, 0 not run\n", ""), core);
         }
 
         // U35, Q5 (c) of comment 7205593463: `KURZ_THREADS` set to more than 1 leaves a test's actors on one thread, so the seed's order
         // holds there too
         var four = Processes.Capture(Host, [Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
             new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = "4" });
-        Assert.Equal((0, string.Concat(orders[drawn - 1].Select(c => $"{c}\n")) + "test \"speaks\" ... ok\n1 test: 1 passed, 0 failed\n", ""), four);
+        Assert.Equal((0, "test \"speaks\" ... ok\n" + string.Concat(orders[drawn - 1].Select(c => $"    {c}\n")) + "1 test: 1 passed, 0 failed, 0 not run\n", ""), four);
     }
 
     /// <summary>The actor of the tests of the seed, which prints its name for <c>Say</c> (Y11).</summary>
@@ -1111,20 +1147,34 @@ public sealed class CommandTests : IDisposable
         // greatest `ulong` among the values `--seed` takes
         var source = Path.Combine(root, "adds.kz");
         File.WriteAllText(source, "test \"adds\" {\n    check 1 + 1 == 2\n}\n\ntest \"counts\" {\n    names = [\"a\", \"b\", \"c\"]\n    check names.Count == 2\n}\n");
-        Assert.Equal((1, $"test \"adds\" ... ok\ntest \"counts\" ... FAILED (seed 18446744073709551615)\n    check-failed \"names.Count == 2 (3 == 2)\" at {source}:7\n2 tests: 1 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "18446744073709551615", source));
+        Assert.Equal((1, $"test \"adds\" ... ok\ntest \"counts\" ... FAILED (seed 18446744073709551615)\n    check-failed \"names.Count == 2 (3 == 2)\" at {source}:7\n2 tests: 1 passed, 1 failed, 0 not run\n", ""), KurzWithPlaces("test", "--seed", "18446744073709551615", source));
         var one = Path.Combine(root, "one.kz");
         File.WriteAllText(one, "test \"adds\" {\n    check 1 + 1 == 2\n}\n");
-        Assert.Equal((0, "test \"adds\" ... ok\n1 test: 1 passed, 0 failed\n", ""), KurzWithPlaces("test", one));
+        Assert.Equal((0, "test \"adds\" ... ok\n1 test: 1 passed, 0 failed, 0 not run\n", ""), KurzWithPlaces("test", one));
         NoPlaceLeft(made: true);
     }
 
     [Fact]
     public void Test_runs_no_top_level_code_and_the_tests_in_the_order_of_the_file()
     {
-        // Y2, D1: the top-level code does not run, and the tests run in the order the file writes them, not by name
+        // Y2, D1, Y3: the top-level code does not run, and the tests' lines stand in the order the file writes them, not by name, each
+        // test's own output under its line
         var source = Path.Combine(root, "order.kz");
         File.WriteAllText(source, "print(\"top\")\n\ntest \"b\" {\n    print(\"in b\")\n}\n\nprint(\"middle\")\n\ntest \"a\" {\n    print(\"in a\")\n}\n");
-        Assert.Equal((0, "in b\ntest \"b\" ... ok\nin a\ntest \"a\" ... ok\n2 tests: 2 passed, 0 failed\n", ""), KurzWithPlaces("test", source));
+        Assert.Equal((0, "test \"b\" ... ok\n    in b\ntest \"a\" ... ok\n    in a\n2 tests: 2 passed, 0 failed, 0 not run\n", ""), KurzWithPlaces("test", source));
+    }
+
+    [Fact]
+    public void Test_writes_what_a_tests_process_wrote_as_it_wrote_it_whatever_the_locale()
+    {
+        // Y3: the lines of a test's process stand under its line as the UTF-8 it wrote, which the command writes on its standard output
+        // as UTF-8 whatever the locale on Linux or the console's code page on Windows names, as the program's own write was before the
+        // runner captured it; a locale of Latin-1 would turn the check mark into a question mark
+        var source = Path.Combine(root, "utf8.kz");
+        File.WriteAllText(source, "test \"grüßt\" {\n    print(\"größer ✓\")\n}\n");
+        var run = Processes.Capture(Host, [Dll, "test", source], null, TimeSpan.FromMinutes(2),
+            new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["LANG"] = "en_US.ISO-8859-1", ["LC_ALL"] = "en_US.ISO-8859-1" });
+        Assert.Equal((0, "test \"grüßt\" ... ok\n    größer ✓\n1 test: 1 passed, 0 failed, 0 not run\n", ""), run);
     }
 
     [Fact]
@@ -1134,7 +1184,7 @@ public sealed class CommandTests : IDisposable
         // test after it runs
         var source = Path.Combine(root, "crash.kz");
         File.WriteAllText(source, "test \"throws\" {\n    throw \"down\"\n}\n\ntest \"passes\" {\n    print(\"ran\")\n}\n");
-        Assert.Equal((1, $"test \"throws\" ... FAILED (seed 1)\n    thrown \"down\" at {source}:2\nran\ntest \"passes\" ... ok\n2 tests: 1 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "1", source));
+        Assert.Equal((1, $"test \"throws\" ... FAILED (seed 1)\n    thrown \"down\" at {source}:2\ntest \"passes\" ... ok\n    ran\n2 tests: 1 passed, 1 failed, 0 not run\n", ""), KurzWithPlaces("test", "--seed", "1", source));
     }
 
     [Fact]
@@ -1152,7 +1202,7 @@ public sealed class CommandTests : IDisposable
             + "test \"after\" {\n    print(\"after\")\n}\n");
         var run = KurzWithPlaces("test", "--seed", "1", source);
         Assert.Equal((1, $"test \"waits\" ... FAILED (seed 1)\n    deadlock \"test#1 waits at {quoted}:15 on Worker#2 in chain <chain>\\n"
-            + $"Worker#2 waits for the decision of test#1 on its crash in chain <chain>\" at {source}:15\nafter\ntest \"after\" ... ok\n2 tests: 1 passed, 1 failed\n", ""),
+            + $"Worker#2 waits for the decision of test#1 on its crash in chain <chain>\" at {source}:15\ntest \"after\" ... ok\n    after\n2 tests: 1 passed, 1 failed, 0 not run\n", ""),
             (run.Code, RunTests.Chains(run.Output), run.Error));
     }
 
@@ -1183,8 +1233,8 @@ public sealed class CommandTests : IDisposable
         // section 2, T5: `kurz test` builds the test build unless `--release` says otherwise, as `run` does
         var source = Path.Combine(root, "wraps.kz");
         File.WriteAllText(source, "int Bump(int n) => n + 1\n\ntest \"wraps\" {\n    print(Bump(2147483647))\n}\n");
-        Assert.Equal((1, $"test \"wraps\" ... FAILED (seed 1)\n    overflow at {source}:1\n1 test: 0 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "1", source));
-        Assert.Equal((0, "-2147483648\ntest \"wraps\" ... ok\n1 test: 1 passed, 0 failed\n", ""), KurzWithPlaces("test", "--release", source));
+        Assert.Equal((1, $"test \"wraps\" ... FAILED (seed 1)\n    overflow at {source}:1\n1 test: 0 passed, 1 failed, 0 not run\n", ""), KurzWithPlaces("test", "--seed", "1", source));
+        Assert.Equal((0, "test \"wraps\" ... ok\n    -2147483648\n1 test: 1 passed, 0 failed, 0 not run\n", ""), KurzWithPlaces("test", "--release", source));
     }
 
     [Fact]
@@ -1194,16 +1244,17 @@ public sealed class CommandTests : IDisposable
         // failed `check` stands there; the call before it, which keeps the clause, passes
         var source = Path.Combine(root, "halves.kz");
         File.WriteAllText(source, "int Half(int n) requires n % 2 == 0 => n / 2\n\ntest \"halves\" {\n    check Half(4) == 2\n    print(Half(3))\n}\n");
-        Assert.Equal((1, $"test \"halves\" ... FAILED (seed 1)\n    contract-failed \"requires of Half: n % 2 == 0 (1 == 0)\" at {source}:1\n1 test: 0 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "1", source));
+        Assert.Equal((1, $"test \"halves\" ... FAILED (seed 1)\n    contract-failed \"requires of Half: n % 2 == 0 (1 == 0)\" at {source}:1\n1 test: 0 passed, 1 failed, 0 not run\n", ""), KurzWithPlaces("test", "--seed", "1", source));
     }
 
     [Fact]
     public void A_failed_check_evaluates_each_side_once_and_shows_the_left_side_first()
     {
-        // Y6, Q1, F1: `Bump()` prints once, and the failure shows its value before the right side's
+        // Y6, Q1, F1: `Bump()` prints once, and the failure shows its value before the right side's; Y3: the words under the line, and
+        // the test's own output under them
         var source = Path.Combine(root, "once.kz");
         File.WriteAllText(source, "int Bump() {\n    print(\"bump\")\n    return 2\n}\n\ntest \"bump is one\" {\n    check Bump() == 1\n}\n");
-        Assert.Equal((1, $"bump\ntest \"bump is one\" ... FAILED (seed 1)\n    check-failed \"Bump() == 1 (2 == 1)\" at {source}:7\n1 test: 0 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "1", source));
+        Assert.Equal((1, $"test \"bump is one\" ... FAILED (seed 1)\n    check-failed \"Bump() == 1 (2 == 1)\" at {source}:7\n    bump\n1 test: 0 passed, 1 failed, 0 not run\n", ""), KurzWithPlaces("test", "--seed", "1", source));
     }
 
     [Fact]
@@ -1224,7 +1275,7 @@ public sealed class CommandTests : IDisposable
         // release build names the overflow's line only with the line tables, while on Windows that overflow ends the process
         var source = Path.Combine(root, "lines.kz");
         File.WriteAllText(source, "test \"adds\" {\n    check 1 + 1 == 2\n}\n");
-        Assert.Equal((0, "test \"adds\" ... ok\n1 test: 1 passed, 0 failed\n", ""), KurzWithPlaces("test", "--lines", source));
+        Assert.Equal((0, "test \"adds\" ... ok\n1 test: 1 passed, 0 failed, 0 not run\n", ""), KurzWithPlaces("test", "--lines", source));
         if (!OperatingSystem.IsLinux())
         {
             return;
@@ -1232,8 +1283,8 @@ public sealed class CommandTests : IDisposable
 
         var deep = Path.Combine(root, "deep.kz");
         File.WriteAllText(deep, "int Down(int n) {\n    int deeper = Down(n + 1)\n    print(deeper)\n    return deeper\n}\n\ntest \"recurses\" {\n    print(Down(0))\n}\n");
-        Assert.Equal((1, "test \"recurses\" ... FAILED (seed 1)\n    stack-overflow (no line tables: build with --lines)\n1 test: 0 passed, 1 failed\n", ""), KurzWithPlaces("test", "--release", "--seed", "1", deep));
-        Assert.Equal((1, $"test \"recurses\" ... FAILED (seed 1)\n    stack-overflow at {deep}:2\n1 test: 0 passed, 1 failed\n", ""), KurzWithPlaces("test", "--seed", "1", "--release", "--lines", deep));
+        Assert.Equal((1, "test \"recurses\" ... FAILED (seed 1)\n    stack-overflow (no line tables: build with --lines)\n1 test: 0 passed, 1 failed, 0 not run\n", ""), KurzWithPlaces("test", "--release", "--seed", "1", deep));
+        Assert.Equal((1, $"test \"recurses\" ... FAILED (seed 1)\n    stack-overflow at {deep}:2\n1 test: 0 passed, 1 failed, 0 not run\n", ""), KurzWithPlaces("test", "--seed", "1", "--release", "--lines", deep));
     }
 
     [Fact]
@@ -1243,7 +1294,7 @@ public sealed class CommandTests : IDisposable
         // takes, builds the tests, and a name clang does not know is the command's own failure, the words of `kurz build`'s
         var source = Path.Combine(root, "cpu.kz");
         File.WriteAllText(source, "test \"adds\" {\n    check 1 + 1 == 2\n}\n");
-        Assert.Equal((0, "test \"adds\" ... ok\n1 test: 1 passed, 0 failed\n", ""), KurzWithPlaces("test", "--cpu", "native", source));
+        Assert.Equal((0, "test \"adds\" ... ok\n1 test: 1 passed, 0 failed, 0 not run\n", ""), KurzWithPlaces("test", "--cpu", "native", source));
         var (code, output, error) = Kurz("build", "--cpu", "pentium9", source);
         Assert.Equal((1, ""), (code, output));
         Assert.Contains("`pentium9`", error, StringComparison.Ordinal);
@@ -1263,29 +1314,46 @@ public sealed class CommandTests : IDisposable
     }
 
     [Fact]
-    public void The_numbers_of_actors_go_on_counting_across_tests()
+    public void A_tests_process_numbers_its_actors_afresh_and_the_crash_lines_it_writes_stand_under_its_line()
     {
-        // F6, U2: the end of a test frees its actors and leaves the count of the actors spawned as it stands, so that the first test's own
-        // actor is #1 and its child #2, and the second test's #3 and #4, which the log line of each child's crash names (U24)
+        // Y12, U2 (§13, assumed there): each test runs in a process of its own, whose runtime numbers its actors from 1, so that each
+        // test's own actor is #1 and its child #2, which the log line of each child's crash names (U24); that line, on the standard error
+        // of the test's process, stands under the test's line after its standard output (Y3)
         var source = Path.Combine(root, "numbers.kz");
         File.WriteAllText(source, "actor Flaky {\n    pub void Fail() {\n        throw \"flaky\"\n    }\n\n    pub int Ping() => 1\n}\n\n"
             + "test \"first\" {\n    f = spawn Flaky() on crash restart after 1ms\n    send f.Fail()\n    print(f.Ping())\n}\n\n"
             + "test \"second\" {\n    f = spawn Flaky() on crash restart after 1ms\n    send f.Fail()\n    print(f.Ping())\n}\n");
         var (code, output, error) = KurzWithPlaces("test", source);
-        var (crashes, rest) = ActorTests.Logged(error);
-        Assert.Equal((0, "1\ntest \"first\" ... ok\n1\ntest \"second\" ... ok\n2 tests: 2 passed, 0 failed\n", ""), (code, output, rest));
-        Assert.Equal([$"Flaky#2 crashed: thrown \"flaky\" at {source}:3", $"Flaky#4 crashed: thrown \"flaky\" at {source}:3"], crashes);
+        Assert.Equal((0, ""), (code, error));
+        var lines = output.Split('\n');
+        Assert.True(lines.Length == 8, output);
+        Assert.Equal(["test \"first\" ... ok", "    1", "test \"second\" ... ok", "    1", "2 tests: 2 passed, 0 failed, 0 not run", ""], new[] { lines[0], lines[1], lines[3], lines[4], lines[6], lines[7] });
+        var (crashes, rest) = ActorTests.Logged(lines[2][4..] + "\n" + lines[5][4..] + "\n");
+        Assert.Equal("", rest);
+        Assert.Equal([$"Flaky#2 crashed: thrown \"flaky\" at {source}:3", $"Flaky#2 crashed: thrown \"flaky\" at {source}:3"], crashes);
     }
 
     [Fact]
-    public void An_error_that_ends_the_process_in_a_test_ends_the_run_with_its_error_line_no_counts_and_exit_1()
+    public void A_test_whose_process_an_error_ends_or_its_bound_ends_fails_alone_and_the_lines_stand_in_the_order_of_the_file()
     {
-        // Y5, U19, O11: `allocation-failed` ends the process wherever it is raised, a test's actor among them, as an abort ends Rust's
-        // harness: the lines of the tests before it stand, and neither that test's line, nor the tests after it, nor the counts are written
+        // Y3, Y12, Y16, U19, O11: `allocation-failed` ends the process wherever it is raised, a test's actor among them, and a test runs in
+        // a process of its own, so that such an end fails that test alone, with its seed and the words `callee-crashed` at its line, which
+        // name the process's exit code (assumed there); a test past its own bound fails with `call-timeout` at its line and the words
+        // `timed out after` and its bound, the runner having ended its process; the third test passes; each test's output stands under its
+        // line, the lines in the order of the file whatever order the processes end in, one process at a time or three, and the counts
+        // with the tests not run, 0; the exit code 1, on Linux and on Windows
         var source = Path.Combine(root, "ends.kz");
-        File.WriteAllText(source, "test \"before\" {\n    print(\"before\")\n}\n\ntest \"grows past the limit\" {\n    mut s = \"a\"\n    mut i = 0\n    while i < 16 {\n"
-            + "        s = \"{s}{s}\"\n        i = i + 1\n    }\n\n    t = s.Replace(\"a\", s)\n    print(t.Bytes.Count)\n}\n\ntest \"after\" {\n    print(\"after\")\n}\n");
-        Assert.Equal((1, "before\ntest \"before\" ... ok\n", "error: allocation-failed (4294967296 bytes)\n"), KurzWithPlaces("test", source));
+        File.WriteAllText(source, "test \"grows past the limit\" {\n    print(\"before\")\n    mut s = \"a\"\n    mut i = 0\n    while i < 16 {\n"
+            + "        s = \"{s}{s}\"\n        i = i + 1\n    }\n\n    t = s.Replace(\"a\", s)\n    print(t.Bytes.Count)\n}\n\n"
+            + "test \"spins\" within 2s {\n    print(\"spinning\")\n    mut n = 0\n    while true {\n        n = n % 7 + 1\n    }\n}\n\n"
+            + "test \"adds\" {\n    print(\"in adds\")\n    check 1 + 1 == 2\n}\n");
+        var expected = (1, $"test \"grows past the limit\" ... FAILED (seed 1)\n    callee-crashed \"the test's process ended with exit code 1\" at {source}:1\n    before\n"
+            + "    error: allocation-failed (4294967296 bytes)\n"
+            + $"test \"spins\" ... FAILED (seed 1)\n    call-timeout \"timed out after 2s\" at {source}:14\n    spinning\n"
+            + "test \"adds\" ... ok\n    in adds\n3 tests: 1 passed, 2 failed, 0 not run\n", "");
+        Assert.Equal(expected, KurzWithPlaces("test", "--seed", "1", "--jobs", "3", source));
+        Assert.Equal(expected, KurzWithPlaces("test", "--seed", "1", "--jobs", "1", source));
+        NoPlaceLeft(made: true);
     }
 
     [Fact]
@@ -1374,7 +1442,7 @@ public sealed class CommandTests : IDisposable
         var tests = Path.Combine(root, "digests.kz");
         File.WriteAllText(tests, "test \"digest\" {\n    check Md5.Hash(Bytes()).Count == 16\n}\n");
         Assert.Equal((1, "", $"{tests}:2: {lint}"), KurzWithPlaces("test", "--warnings-as-errors", tests));
-        Assert.Equal((0, "test \"digest\" ... ok\n1 test: 1 passed, 0 failed\n", $"{tests}:2: warning: {lint}"), KurzWithPlaces("test", "--seed", "1", tests));
+        Assert.Equal((0, "test \"digest\" ... ok\n1 test: 1 passed, 0 failed, 0 not run\n", $"{tests}:2: warning: {lint}"), KurzWithPlaces("test", "--seed", "1", tests));
         NoPlaceLeft(made: true);
     }
 

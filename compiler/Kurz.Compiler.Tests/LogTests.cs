@@ -200,8 +200,9 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
     public void In_a_property_or_a_fields_default_a_field_named_Log_is_reached_and_a_method_named_Log_leaves_the_log_call()
     {
         // P1 outside the type's methods: a parameter of a primary constructor named `Log`, whose type has an `Information` of its own,
-        // which `Log.Information` calls in a field's default and in a property, each inside a lambda (K7, issue 827), and properties
-        // that give the member by its name alone and through `this`; and a method named `Log`, called in a property's lambda, beside
+        // which `Log.Information` calls in a field's default and in a property, each inside a lambda (K7, issue 827; a property and a
+        // field's default read as a method is, assumed: question 1 of the reading of pull request 839's round, at its default), and
+        // properties that give the member by its name alone and through `this`; and a method named `Log`, called in a property's lambda, beside
         // which `Log.Information` stays a log call
         const string text = "class Sink {\n    pub void Information(string s) {\n        print(s)\n    }\n}\n\nclass Orders(Sink Log) {\n    () => void report = () => Log.Information(\"in a field's default\")\n\n    pub () => void Notice => () => Log.Information(\"in a property\")\n\n    pub Sink Kept => Log\n\n    pub Sink Through => this.Log\n\n    pub void Pay() {\n        report()\n        n = Notice\n        n()\n        k = Kept\n        k.Information(\"the member through a property\")\n        t = Through\n        t.Information(\"the member through this in a property\")\n    }\n}\n\nclass Audit {\n    pub void Log() {\n        print(\"the method Log\")\n    }\n\n    pub () => void Call => () => Log()\n\n    pub void Run() {\n        c = Call\n        c()\n        Log.Information(\"a log call beside a method named Log\")\n    }\n}\n\no = Orders(Sink())\no.Pay()\na = Audit()\na.Run()\n";
         if (Logged(text, "log-member-outside-a-method") is { } run)
@@ -209,6 +210,29 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
             Assert.Equal(0, run.Code);
             Assert.Equal(["in a field's default", "in a property", "the member through a property", "the member through this in a property", "the method Log"], run.Output);
             Assert.Equal(["Information Audit: a log call beside a method named Log"], run.Lines);
+        }
+    }
+
+    [Theory]
+    [InlineData("class Sink {\n    pub void Information(string s) {\n        print(\"sink {s}\")\n    }\n\n    pub void Foo(string s) {\n        print(\"foo {s}\")\n    }\n}\n\nclass Orders {\n    pub Sink Log => Sink()\n\n    pub void Pay() {\n        Log.Information(\"a\")\n    }\n}\n\no = Orders()\no.Pay()\n", 0, "sink a")]
+    [InlineData("class Sink {\n    pub void Information(string s) {\n        print(\"sink {s}\")\n    }\n}\n\nclass Orders {\n    () => void report = () => Log.Information(\"in a default\")\n    Sink Log = Sink()\n\n    pub void Pay() {\n        report()\n    }\n}\n\no = Orders()\no.Pay()\n", 8, "")]
+    public void Log_before_a_member_reaches_a_property_named_Log_and_in_the_default_of_a_field_before_one_named_Log_is_unknown_name(string text, int line, string printed)
+    {
+        // P1, K7: `Log` before a member reads a property named `Log`, and in the default of a field declared before a field named `Log` it is
+        // `unknown-name` at that line, as `Log` alone is there, as C#'s lookup of a simple name finds a member of the enclosing type
+        // first (assumed: question 4 of the reading of pull request 839's round, at its default)
+        if (line > 0)
+        {
+            var refused = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: true);
+            Assert.Equal([("unknown-name", line)], refused.Diagnostics.Sorted.Select(d => (d.Id, d.Line)));
+            return;
+        }
+
+        if (Logged(text, "log-member-property-named-log") is { } run)
+        {
+            Assert.Equal(0, run.Code);
+            Assert.Equal([printed], run.Output);
+            Assert.Empty(run.Lines);
         }
     }
 

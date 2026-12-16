@@ -1,0 +1,14 @@
+// expect: output
+// | built
+// | freed
+// rules: R1
+
+mut () => int f = () => 0
+for i in 0..<1000000 {
+    g = f
+    f = () => g() + 1
+}
+
+print("built")
+f = () => 0
+print("freed")

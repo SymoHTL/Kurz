@@ -907,7 +907,7 @@ public sealed partial class Checker
             erringBlocks.Add(policy);
         }
 
-        model.RecordLambda(l, new LambdaInfo([parameter], block.Captures.ToList(), new FunctionType([type], Types.Void)));
+        model.RecordLambda(l, Lambda([parameter], block.Captures.ToList(), new FunctionType([type], Types.Void)));
         model.RecordCrashReason(type.TypeArguments[0]);
         return popped.Count > 0 && reasons is not null && !quietBlocks;
     }

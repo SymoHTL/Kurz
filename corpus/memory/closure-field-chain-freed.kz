@@ -1,0 +1,16 @@
+// expect: output
+// | 999999
+// | freed
+// rules: R1
+
+data F(int V, () => int G)
+
+mut F top = F(0, () => 0)
+for i in 1..<1000000 {
+    prev = top
+    top = F(i, () => prev.V)
+}
+
+print(top.V)
+top = F(-1, () => 0)
+print("freed")

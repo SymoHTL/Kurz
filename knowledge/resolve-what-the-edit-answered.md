@@ -1,15 +1,16 @@
 ---
 name: resolve-what-the-edit-answered
-description: After a fix push before the round (to the threads of a run that ended on budget; none follows the round), py -3 tools/pr_gates.py resolve --pr N --head <pushed commit> prints which unresolved reviewer threads the head's edits answer (every file of the finding changed since the finding's commit, the findings gate's reading of an edit) and which stay open and why; --go resolves the former, one write a second. Two pull requests had this as a hand-written script (21 and 22, 2026-10-07) before the third need made it the tool
+description: After a fix push before the round (to the threads of the first run of a head that ended on budget; none follows the round), py -3 tools/pr_gates.py resolve --pr N --head <pushed commit> prints which unresolved reviewer threads the head's edits answer (every file of the finding changed since the finding's commit, the findings gate's reading of an edit) and which stay open and why; --go resolves the former, one write a second. Two pull requests had this as a hand-written script (21 and 22, 2026-10-07) before the third need made it the tool
 metadata:
   type: reference
 ---
 
 At the cap of one review round (the owner, 2026-10-22) no fix push follows the round: its open
 threads move to the collection ticket ([[the-walk-at-the-cap-is-a-command]]). This walk is for the
-threads posted before the round, by a run that ended on `budget`, which is no round (the owner,
-2026-12-15): a fix push before the run after it makes that run review every file the push changed
-again.
+threads posted before the round, by the first run of a head that ended on `budget`, which is no
+round (the owner, 2026-12-15): a fix push before the run after it makes that run review every file
+the push changed again. A second run of that head that ends on `budget` is the round (the owner,
+2026-12-16), and its threads move to the collection ticket.
 
 A review run can end with threads to resolve. The rule (CLAUDE.md, "Git, pull requests &
 merging") says a thread above low is answered by an edit of its file, and on tool, workflow or

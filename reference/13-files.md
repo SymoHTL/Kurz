@@ -1469,10 +1469,11 @@ Case: [system/parallel-file-crash.kz](../corpus/system/parallel-file-crash.kz)
 // their last values close them, so that the count of the descriptors of the process in `/proc/self/fd` right after the run
 // is the count before it; a first run with no crash and one with a crash open what the runtime opens at its first use. Each
 // worker thread opens its poller, an `epoll`, at its own start, which can come after any count (issue 813): each count leaves
-// out every descriptor whose fdinfo gives the flags `02000002`, read and write and close-on-exec, as `epoll_create1` with
-// `EPOLL_CLOEXEC` makes every poller of the runtime, whoever opened it and whether it waits on something or not, so that a
-// poller counts in no count from its creation on; the files of a run, `02100001`, are counted. A count before the run under the three standard streams, which an fdinfo that cannot be read gives, prints a line before the case's own
-// line.
+// out every descriptor whose fdinfo gives the flags `02000002`, read and write and close-on-exec with no `O_NONBLOCK`, as
+// `epoll_create1` with `EPOLL_CLOEXEC` makes every poller of the runtime from its creation, and as no other descriptor of the
+// runtime or of this case is made, the runtime's `eventfd`s being non-blocking (`02004002`); the files of a run, `02100001` on
+// x86-64 and `02400001` on AArch64, are counted. A count before the run under the three standard streams, which an fdinfo that
+// cannot be read gives, prints a line before the case's own line.
 void Fail(bool fail) {
     xs = List<int>()
     if fail {
@@ -1505,7 +1506,7 @@ int Run(bool fail) {
     return v
 }
 
-// whether the descriptor `name` counts: an fdinfo that can be read and gives no flags `02000002`, an `epoll`'s; the listing's own number, closed by
+// whether the descriptor `name` counts: an fdinfo that can be read and gives no flags `02000002`; the listing's own number, closed by
 // then, is the lowest free one, which the read of its fdinfo takes while the system looks its path up, so that the read finds no
 // such file and the number is left out of every count alike
 bool Counted(string name) {
@@ -1520,7 +1521,7 @@ bool Counted(string name) {
     return !text.Contains("flags:\t02000002\n")
 }
 
-// the descriptors of the process but each `epoll`
+// the descriptors of the process but each one whose fdinfo gives the flags `02000002`
 int | IoError Count() {
     mut count = 0
     for name in Directory.List("/proc/self/fd") {
@@ -6142,7 +6143,8 @@ output handle and the input is Unicode, the conditions Microsoft's page of `Read
 wake, and where they do not hold a read in the console's line mode returns at the line's end alone,
 and a Ctrl-Z typed in that line stays in the text the read gives, as in Rust's read, so that the input
 does not end, where the build, as Rust's read, departs from the words of that answer *(assumed, §12:
-Microsoft's page, not run)*. Typed text that holds a surrogate that is not one of a pair
+question 2 of the reading of pull request 839's round at its default, as Rust's read, which the
+owner's answer of comment 7650080158 does not settle; Microsoft's page, not run)*. Typed text that holds a surrogate that is not one of a pair
 is an `IoError` `InvalidData` with the number 0, a high surrogate that ends a read short of its bound,
 before a Ctrl-Z, among them, where Rust keeps it for the read after it, and a read the console ends
 at Ctrl-C with no text

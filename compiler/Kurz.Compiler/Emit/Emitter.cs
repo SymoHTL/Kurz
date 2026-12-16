@@ -26,6 +26,12 @@ public sealed record EmittedProgram(string Ir, IReadOnlyList<string> Libraries, 
     /// (<see cref="Builder.Build"/>).
     /// </summary>
     public IReadOnlyList<AsmAlone> Asms { get; init; } = [];
+
+    /// <summary>
+    /// Y12, Y16: the tests of the build of <c>kurz test</c>, in the order of the file, each with its name as written, its line and its
+    /// bound of time, which the runner starts a process for (<see cref="TestRunner"/>); none in any other build.
+    /// </summary>
+    public IReadOnlyList<TestEntry> Tests { get; init; } = [];
 }
 
 /// <summary>
@@ -80,6 +86,7 @@ public sealed partial class Emitter
     private readonly Dictionary<string, string> instances = new(StringComparer.Ordinal);
     private readonly Queue<(FunctionSymbol Function, IReadOnlyDictionary<TypeParameterSymbol, KurzType> Map, string Name, System.Collections.Immutable.ImmutableSortedSet<string> Features, int Origin)> pending = new();
     private readonly List<IrFunction> emitted = [];
+    private readonly List<TestEntry> testEntries = []; // Y12: the tests of the build of `kurz test`, which EmittedProgram.Tests gives
     private readonly SortedSet<string> libraries = new(StringComparer.Ordinal);
     private readonly Dictionary<DataSymbol, Unit> dataOwners = new(ReferenceEqualityComparer.Instance);
     private readonly List<(Unit Unit, VariableDeclaration Declaration)> state = [];
@@ -358,7 +365,7 @@ public sealed partial class Emitter
 
         EmitRegexTable(); // G4: the one global of the tables, once every pattern is emitted
         EmitAsmUsed(); // R12: once every `naked` body is emitted
-        return new EmittedProgram(module.Render(), libraries.ToList(), !test, lines, cpu.Name is null ? null : Clang.CpuFlag(cpu.Name, cpu.X86)) { Asms = AsmsInLlvmOrder() };
+        return new EmittedProgram(module.Render(), libraries.ToList(), !test, lines, cpu.Name is null ? null : Clang.CpuFlag(cpu.Name, cpu.X86)) { Asms = AsmsInLlvmOrder(), Tests = testEntries };
     }
 
     /// <summary>The functions, the C declarations, the data types and the state outside a function of a file (R13, R16), each by its symbol.</summary>

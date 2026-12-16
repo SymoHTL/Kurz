@@ -288,13 +288,22 @@ words (the owner, 2026-10-29, "Keep these words"), the first on Linux and the se
 no child inherits the lock file, they check on Linux alone, reading `/proc`: on Windows nothing
 checks either.
 
-`kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>` builds the file's tests in place of its
-top-level code, which does not run, and runs them in a place of its own as `kurz run` runs a program,
-with no word for the program: `--`, an argument and an option after the file are the usage's, since a test reads no
-`args` (Y2, F17, Y11). It writes `test "name" ... ok` or `test "name" ... FAILED (seed 1234)`, the seed of the run, for each test, in the order of
-the file, after the lines the test printed, the words of a failed test's crash indented under its
-`FAILED` line, and then the counts, `2 tests: 1 passed, 1 failed`, `1 test:` for one (Y3), and ends with
-0 where every test passed and 1 where one failed (Q4). A program the checker accepts with no test gets
+`kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] <file.kz>` builds the file's tests in
+place of its top-level code, which does not run, once, in a place of its own, and starts the built program once for each test,
+at most `--jobs` at a time, by default the logical CPUs .NET reports (`Environment.ProcessorCount`), with no word for the program:
+`--`, an argument and an option after the file are the usage's, since a test reads no `args` (Y2, F17, Y11, Y12). The runner,
+`TestRunner` in `Build/`, names the test a process runs by `KURZ_TEST`, the test's index in the order of the file, and runs each
+process through `Processes.Bounded`, with the command's environment, its directory and an empty standard input, held to the
+test's bound of time, 60 s or the one it writes after `within`, at which the process ends with its whole tree
+(`Process.Kill(true)`) and the test fails with `call-timeout "timed out after <bound>"` at its line (Y16). A process that wrote
+its result line last and ended with 0 passed, one that wrote its `FAILED` line and its words and ended with 1 failed with those
+words, and any other end, an error that ends the process among them, fails with `callee-crashed "the test's process ended with
+exit code <code>"` at the test's line (Y12). For each test, in the order of the file whatever order the processes end in, it
+writes `test "name" ... ok` or `test "name" ... FAILED (seed 1234)`, the seed of the run, then the words of a failed test, then
+what its process wrote on standard output and then on standard error, each line indented by four spaces, on the command's
+standard output as UTF-8 whatever the locale or the console's code page names (`Program.cs`), and then the counts,
+`2 tests: 1 passed, 1 failed, 0 not run`, `1 test:` for one (Y3), and ends with 0 where every test passed and 1 where one failed
+(Q4). The corpus runner runs a case of `// command: test` through the same runner, with the seed 0. A program the checker accepts with no test gets
 `error: no test in <file>` and a `help:` line naming the form, and the exit code 1 (Y4, Q6).
 The run takes the seed `--seed` gives, a `ulong` in digits alone, the word after the flag whatever it is,
 or a new one that the command draws from the system's randomness with .NET's `RandomNumberGenerator`
@@ -400,7 +409,7 @@ Any other command line gets the usage on standard error and the exit code 1:
            kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]
            kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
            kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
-           kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>
+           kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] <file.kz>
            kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]
            run and exec pass the words after -- to the program
 
@@ -517,9 +526,11 @@ name (A3, A4); the text it makes of a number or of a `data` value to print it is
 go of once printed. It reads unions, written
 `A | B` and named, `union Pet(Cat, Dog)`, of those types and of other unions, a `void` case in a function's result alone (D9,
 D22, D23, O10): a value of a case where its union stands, `==` and `!=` on two values of one union (D3) and on two unions
-whose first cases are the same and one of which holds every case of the other, in either order, a pair whose first cases differ
+written with `|` whose first cases are the same and one of which holds every case of the other, in either order, a pair whose first cases differ
 being `type-mismatch` (D3; design record, section 4: the owner, 2026-12-14, issue 817, comment 7690978582, "Keep the widening"),
-a case read as the other's case where it widens into it, `int | string` beside `long | string` compared as `long | string`, as
+a named union beside another union being `type-mismatch` (D3, D23),
+a case read as the other's case where it widens into it, `int | string` beside `long | string` compared as `long | string`, its
+first case read as `long` before the first cases are compared, as
 the C# checker reads it *(assumed: the record's reading of a case that widens, which the answer's words do not name)*, and
 the print of a union, the text of its case; `match` as a statement and as a value (C4,
 C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with arms of a type, with a name or none, of a literal,
@@ -538,7 +549,8 @@ part past the string raises
 (X4); and `<`, `<=`, `>` and `>=` on two strings, by their bytes (T32). It reads lists (M9, M11): `List<T>` and `Bytes`, a
 `List<byte>`, of every type it reads, lists among them, made by `List<T>()` and `Bytes()` and by a literal `[a, b]`, which takes
 the list type that stands there or the one list type among the cases of a union there, and else the type of its items, `[]` and
-items of no one type `cannot-infer` (T27), a `..` before an item `syntax` and an item past a `byte` `constant-overflow`; a list's
+items of no one type `cannot-infer` (T27), but items of more than one type that are all integers, a `byte` among them, or among
+which a union stands, which it says `not supported` to, a `..` before an item `syntax` and an item past a `byte` `constant-overflow`; a list's
 `Count`, its item `xs[i]` and its part `xs[a..<b]` and `xs[a..b]`, at positions of an `int`, a `long` or a `byte`, whose position
 outside the items raises `index-out-of-range` and whose end before its start `reversed-range-at-run-time`, or `reversed-range`
 where both ends are literals (C8); `Add`, `AddRange`, `Insert`, `RemoveAt` and `Clear`, and the write of an item, `xs[i] = v`,
@@ -590,8 +602,8 @@ rules it reads raise them, among them `syntax` for a hole that holds no expressi
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
 change of case given an argument that none of their forms takes, which it reads before it says `not supported` to the list
 `Split` gives and to a change of case, and for `List<T>()`, `Bytes()` and a conversion given another count;
-`type-mismatch` for a `for` over a value that is no list, an index that is no integer, a list's member given a value of another
-type and a conversion of a value that is no number, and for a map's key that is a map, `==` and `!=` of values that hold a map,
+`type-mismatch` for a `for` over a value that is no list, an index that is no integer, a list's member and `string.FromUtf8Lossy`
+given a value of another type and a conversion of a value that is no number, and for a map's key that is a map, `==` and `!=` of values that hold a map,
 `null` where a type that holds no `null` stands and `??` after a value that is not nullable; `constant-overflow` for a literal
 beside a `byte` that does not fit one;
 `syntax` for an index or an end of a part that is missing, the count and the types of a member's arguments read before the `mut`
@@ -603,6 +615,7 @@ class named as a name every file sees and named alone in a method, which the C# 
 that holds an instance and `check` outside a test among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member, a
 write of an item through a variable without `mut` whose value or position is an error too, where the C# compiler gives two errors,
+a type that is none of the file's types, in `List<T>()` among them, to which the C# compiler gives `unknown-name` (V10),
 a member of a value that is no `data` value and no value of an enum, read or assigned, which the C# compiler reads or refuses
 with `unknown-name` (V10), but a list's `Count` and a string's `Bytes`, which this section names,
 a union with generic parameters, one that holds itself through lists alone, with no `data` type between, which the C# compiler
@@ -616,8 +629,8 @@ values of an unnamed union, a map or a nullable type as a case of a union, a map
 whose value is an `Entry<K, V>`, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
 of a declaration whole or whose variable another argument of the call names, a change of case, `Substring` given a value that is no number, a list's other
 members, a change
-of a list or a map that no variable holds, a field's list or map among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list of items of more than one type where no
-list type stands, numbers of two types among them, a range of `byte`s and a `match` on one, a sum of literals where a `byte`
+of a list or a map that no variable holds, a field's list or map among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
+of more than one type and all integers, or among which a union stands, a range of `byte`s and a `match` on one, a sum of literals where a `byte`
 stands or beside a `byte` that it does not fit, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
 call on a type's name, two
@@ -672,7 +685,7 @@ a loop's variable borrow their value, as nothing changes their place while it is
 that calls it (F16) and takes a `mut` parameter only at a call that is its statement whole or the value that declares a variable
 whole, a method changes the fields of its instance, whose read takes a count of its own, and no variable, and an arm of a postfix
 `else` inside an expression assigns no place of a counted type, and no field on a path through a block, declared before the arm, and
-passes no such variable as `mut`, all of which stage 1 says `not supported` to; an item read takes a count of its own; and a literal
+passes no such variable as `mut`, and changes no list a variable declared before it holds, by a method or a write of an item, all of which stage 1 says `not supported` to (M7); an item read takes a count of its own; and a literal
 holds no block. The runtime's
 `retain.string` and `release.string` count a string's block, the standard library's `ListRetain` and `ListRelease` a list's, and
 functions of the module, `stage1.retain.` and `stage1.release.` with the name of the type, the strings and lists a `data`
@@ -702,7 +715,8 @@ in a field and in a case, returns them, binds them in an arm and leaves a loop t
 and drops them, holds them in a field and in a case, copies them and changes the copy by each change a list has, holds strings in
 them and walks one its loop changes, and one that makes a chain and drops it in a loop, holds a tree in a field and in a case,
 changes a copy through a path of fields after the copy, holds blocks in a list and writes an item of a copy of it, holds itself
-through a list and through another type, and makes twelve chains of 100,000 links one after another, and one that makes
+through a list and through another type, and makes twelve chains of 100,000 links one after another (one chain in its run under the
+fence, which reads the same frees in one), and one that makes
 instances of classes and changes them through a method, a function and a loop's variable over a list of them, replaces the
 string and the instance of their `mut` fields, adds to the list of a `mut` field, compares them and prints them through their
 classes' `Text()`, and makes twelve chains of 100,000 instances one after another, and one that writes over a map's entry, copies
@@ -717,7 +731,7 @@ A hole is kept as the source of its expression, which the parser reads once wher
 not parse is `syntax` before any check, as the C# parser finds it, and the emitter reads again where it makes the hole, and a call
 of a member is the
 call of `.` and the member's name with the value as its first argument, as Rust reads a method's call, so that the tree's types
-reach `Expr` in no more ways than the constructs stage 1 read without them: the C# compiler's check of `compiler.kz` grew with the ways its types reach `Expr`, from 7 to 86 seconds for a list
+reach `Expr` in no more ways than the constructs stage 1 read without them: the C# compiler's check of `compiler.kz` grew with the ways its types reach `Expr`, from 7.1 to 86.2 seconds, as issue 821 gives them, for a list
 of them in `Member` and parts that hold one in `Str`, before pull request 826 (issue 821,
 `knowledge/a-tree-whose-types-reach-a-union-by-many-paths-slows-the-checker.md`).
 
@@ -2612,7 +2626,24 @@ fields' order, raises it again and frees the block when it is back at 0, after t
 items where they hold such containers themselves. One value may hold one block in two fields, so a
 walk that freed the block the first time it met it would read it again; the count below 0 counts
 those meetings, and no memory is taken. A closure's environment takes the walk as an argument of the
-function that lets go of it, 0 for all three. No count of an
+function that lets go of it, 0 for all three. A closure whose captures can hold a function value,
+directly or through a field of a data value, a case of a union, an item of a list or a key or a
+value of a map, which the checker marks (`LambdaInfo.CapturesFunction`), is the one kind through which
+a chain of closures can form, and its environment is let go of from the work list of closures, one
+list for all of them, linked through its count (section 3: the owner, 2026-12-15, issue 829, comment
+7734561806, "(c) A work list only where it is needed"): its function puts it on the list at 0 and at
+3, where the third walk of a split release meets it the last time, does nothing at 1 and 2, and at 4,
+which the drain gives it, lets go of the captures in the three walks and frees it. So a chain of a
+million such closures is freed with no stack deeper than the nesting of its types, and every other
+closure is let go of as before: a program with none builds to the same IR. A type parameter counts as
+a capture that can hold a function value, since a call can make it one, and an instance ends the
+search, since its release has a work list of its own; such a closure's captures end when the drain
+reaches it, after the value that held it, and of several that one value holds, which the third walk
+puts on the list in their order, the last ends first *(assumed, section 3: the build's reading of the
+answer, issue 829)*; pinned by the cases `memory/closure-chain-freed.kz`,
+`memory/closure-field-chain-freed.kz`, `memory/closure-chain-short-freed.kz` and
+`memory/closure-field-chain-short-freed.kz`, by `EmitterTests`' test of the closures that take the list
+and by `FileTests`' order of such closures' handles. No count of an
 instance is elided. Pinned by `ListTests`: the classes' program under the allocator that makes every
 freed block inaccessible, twenty rounds of instances through every way out of a block there and 3000
 within the sixteen pieces, the same instances all kept not, the same for instances of derived classes
@@ -2978,8 +3009,10 @@ text on the line after it. That path takes a count of each counted side before i
 the `Text()` of one side may assign the place the other was read through, a `mut` parameter's, whose read
 takes no count, and lets go of them once the text is joined (`ListTests`, the line `check-operands-fenced`). A `test` block emits nothing in the build of
 `kurz build`, `kurz run` and `kurz exec` (Q5). In the build of `kurz test` the top-level code is the
-table of the tests, each test's function, its name as written and its line, and a call of the runtime's
-`RunTests`, which runs each test in an actor of its own, a child of the top-level code with the policy
+table of the tests, each test's function, its name as written, its line and its seed, the run's seed made exclusive-or with
+the FNV-1a hash of the test's name (`TestRunner.SeedOf`, Y11), the read of `KURZ_TEST`, and a call of the runtime's
+`RunTests`, which runs the one test `KURZ_TEST` names, its generators started from its seed, and writes its line and its words
+and no counts, or, where the variable is not set, every test under the run's seed with the counts (Y12); it runs each test in an actor of its own, a child of the top-level code with the policy
 `stop`, by one message with no deadline (D6), and waits for it as the top-level code waits for a call
 (`RootWait`, the loop `Wait` runs). The test passes where the actor answered, and fails where it crashed,
 the words of its crash kept for the line under `FAILED` and no log line written for it (F1, F3), or where
@@ -2990,11 +3023,13 @@ does (`Kept`, U22, U52) and `RunTests` names (Y5), and where more than one close
 test made ends at once, parked ones too (F6): the records of the run queue, each activation's stack back
 in the pool with its open copy sessions ended, the stack a pending block keeps, every heap, the heaps of
 messages, the timers, the pauses and the deadline of the top-level code's `within`, so that no timer and
-no message heap names a heap freed; the numbers of actors go on counting (U2). A socket or a file a
+no message heap names a heap freed; in a run of every test the numbers of actors go on counting (U2), and a test's own process
+numbers them from 1 (Y12). A socket or a file a
 test's actors hold at that end stays open, as nothing of an actor's end closes one (F22). The test's own
 actor is named `test` (F2), a name no log line shows, since its crash writes none (F3). `ActorTests`
-holds the end of a test's actors and the bound of a test's message, `CommandTests` what the command
-writes, and the corpus's `tests/` cases what a case of `kurz test` shows (E3).
+holds the end of a test's actors and the bound of a test's message, `TestRunnerTests` the runner's order, its count of
+processes, its reading of a process, a test's seed and bound, and the run of the test `KURZ_TEST` names, `CommandTests` what the
+command writes, and the corpus's `tests/` cases what a case of `kurz test` shows (E3).
 
 ### Contracts
 

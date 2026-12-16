@@ -72,8 +72,8 @@ public sealed partial class Emitter
     /// through plain data values, unions, lists and maps, as <c>data L(int V, List&lt;L&gt; Rest)</c> holds <c>List&lt;L&gt;</c> in its items,
     /// so that the release of one block of the type can reach the release of another, one call deeper for each link. Its last count puts
     /// its block on a work list, as a block's does (<see cref="ReleaseChained"/>), so that a chain of any length is freed with no stack
-    /// deeper than the nesting of the types in it (section 3, "A long chain": the owner, 2026-11-01, "Iterative, never crashes"; issue
-    /// 824). A block, an instance and a function value end the walk: each is let go of by its own release.
+    /// deeper than the nesting of the types in it (section 3, "A long chain": the owner, 2026-11-01, "Iterative, never crashes", read
+    /// for a chain through a list or a map <i>(assumed: issue 824, which the owner did not choose)</i>). A block, an instance and a function value end the walk: each is let go of by its own release.
     /// </summary>
     private bool Chained(KurzType type) => type switch
     {

@@ -57,8 +57,8 @@ flowchart TD
     usage-limit: wait for the reset. credential: the owner fixes the secret.
     budget: re-run on the same head, what converged is replayed. A run that labelled the pull request is a round whatever its kind,
     so a re-run takes the one round, and when one is counted no re-run follows: node Q; but a run that usage-limit
-    ended before any paid pass, and a run that ended on budget, took its label off again and is no round, so the run
-    after it is the round, after the reset for the limit.
+    ended before any paid pass, and the first run of a head that ended on budget, took its label off again and is no round, so the run
+    after it is the round, after the reset for the limit; the second run of that head that ends on budget keeps its label: it is the round, node Q.
     head-moved: a push arrived, review the new head.
     oversized: split the change. base: target the default branch. cap: the one review round is spent, node Q.
     rules, empty, bad-diff: the line says what.

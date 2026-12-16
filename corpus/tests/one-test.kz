@@ -1,6 +1,6 @@
 // expect: output
 // | test "adds" ... ok
-// | 1 test: 1 passed, 0 failed
+// | 1 test: 1 passed, 0 failed, 0 not run
 // command: test
 // rules: Y3
 

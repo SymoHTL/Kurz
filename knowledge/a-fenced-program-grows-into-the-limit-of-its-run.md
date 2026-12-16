@@ -50,7 +50,14 @@ its count, printed at the program's end:
   program's) and ran 0.4 to 2.0 s while the whole suite ran; the matches test's five ranges ran 0.8 to 1.8 s there, and their
   blocks were not counted.
 - The text a program builds is not the first cost to cut: count the blocks of the program without it.
+- Work the fence repeats to no end is cut from the fenced run alone, where the count needs it. The program of
+  `SelfHostTests.A_program_stage_1_builds_lets_go_of_every_block_it_made_once` made twelve chains of 100,000 links, whose fenced
+  run took 9.9 and 11.1 s alone, about 9 s of it the chains, and met the limit in the `gates` job on 2026-12-16 (run 49743630913,
+  issue 851). The fence reads the frees of one chain as of twelve; the count does not: the twelve, kept, end the counted run with
+  `allocation-failed` in the programs of both compilers, where one kept chain passes. The fenced run makes one chain since issue
+  851, 2.0 s alone, and the counted runs keep twelve.
 
 Gate: `compiler-tests` for the ranges (the two tests through `HoldToNet`, which a range that passes over a pattern, ends one
-pattern short or puts its lines before the earlier ranges' turns red, each seen red on 2026-11-19). That a program a test runs
-stays well within its limit is a `judgment step`: nothing measures a program's time against it.
+pattern short or puts its lines before the earlier ranges' turns red, each seen red on 2026-11-19), and for the chains the test of
+issue 851, which expects one chain's count of its fenced run and twelve of its counted ones. That a program a test runs stays well
+within its limit is a `judgment step`: nothing measures a program's time against it.
