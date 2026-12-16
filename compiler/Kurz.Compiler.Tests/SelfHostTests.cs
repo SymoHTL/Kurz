@@ -430,29 +430,30 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// string whose loss over the rounds alone passes the count. The program makes a chain and drops it in a loop, holds a tree in a field
     /// and in a case of a union, changes a copy through a path of fields after the copy, holds blocks in a list and writes an item of a copy
     /// of it, holds itself through a list and through another type, prints a chain of a type whose only counted field holds itself, and
-    /// makes twelve chains of 100,000 links one after another, each let go of with no deeper stack than one link's, whose blocks alone pass
-    /// the count where one of them is not freed, then 64 chains of 250 pairs of links of two types in turn, a link of one of them holding
-    /// a string of 8 KiB, which pass the count where a release works the lists off for one round alone; this compiler's program of it
-    /// prints the same lines.
+    /// makes chains of 100,000 links one after another, each let go of with no deeper stack than one link's: twelve behind the count, whose
+    /// blocks pass it where they are kept, and one under the fence, which reads the frees of one chain as of twelve, where twelve took 10 of
+    /// the 30 s of a run alone and met that limit on a loaded runner (issue 851); then 64 chains of 250 pairs of links of two types in turn,
+    /// a link of one of them holding a string of 8 KiB, which pass the count where a release works the lists off for one round alone; this
+    /// compiler's program of it prints the same lines.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_block_it_made_once()
     {
-        List<string> printed = ["exit 0", "out: Tally { N = 2, Prev = Tally { N = 1, Prev = Tally { N = 0, Prev = End } } }", "out: 2",
+        List<string> Printed(int chains) => ["exit 0", "out: Tally { N = 2, Prev = Tally { N = 1, Prev = Tally { N = 0, Prev = End } } }", "out: 2",
             "out: n", "out: 3", "out: 1", "out: Tally { N = 202, Prev = Tally { N = 201, Prev = Tally { N = 200, Prev = End } } }",
             "out: 2", "out: n", "out: 3", "out: 1", "out: Tally { N = 402, Prev = Tally { N = 401, Prev = Tally { N = 400, Prev = End } } }",
-            "out: 2", "out: n", "out: 3", "out: 1", "out: 1200000", "out: 6000", "out: 16000"];
-        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+            "out: 2", "out: n", "out: 3", "out: 1", $"out: {chains * 100000}", "out: 6000", "out: 16000"];
+        foreach (var (name, runtime, chains) in new[] { ("fenced", ListTests.Fenced, 1), ("counted", ListTests.Bytes(), 12) })
         {
-            Assert.Equal(printed, BuiltByStage1(Recursive, name, runtime));
+            Assert.Equal(Printed(chains), BuiltByStage1(Recursive(chains), name, runtime));
         }
 
-        var compilation = Builder.Compile(SourceText.FromString("recursive.kz", Recursive), [], ListTests.Bytes(), testBuild: true);
-        Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-recursive"))));
+        var compilation = Builder.Compile(SourceText.FromString("recursive.kz", Recursive(12)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(Printed(12), Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-recursive"))));
     }
 
-    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_block_it_made_once"/>.</summary>
-    private const string Recursive = """
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_block_it_made_once"/>, with its number of chains.</summary>
+    private static string Recursive(int chains) => $$"""
         data End
 
         data Node(string Text, int N, Node | End Rest)
@@ -566,7 +567,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         }
 
         mut long links = 0
-        for chains in 0..<12 {
+        for chains in 0..<{{chains}} {
             mut Node | End deep = End
             for i in 0..<100000 {
                 deep = Node("d", i, deep)
