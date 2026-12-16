@@ -14016,7 +14016,7 @@ test "string.FromUtf8 gives the string of bytes that are UTF-8, or the case Inva
     check(Writes(program, " = insertvalue %\"stage1.d.InvalidUtf8\" undef, i32 "))
     check(!Writes(program, "@\"rt.common.Utf8Lossy.\""))
     check(Writes("print(string.FromUtf8Lossy(\"a\".Bytes))\n", "@\"rt.common.Utf8Lossy.\""))
-    check(Verdict("print(string.FromUtf8(1))\n") == "1 not supported")
+    check(Verdict("print(string.FromUtf8(1))\n") == "1 type-mismatch")
 }
 
 test "string.Join joins a list of strings with the separator between two of them, by a function of the standard library (X6)" {
