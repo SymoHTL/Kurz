@@ -646,8 +646,8 @@ is its statement or the value that declares a variable whole (M7). In that subse
 `break-outside-loop`, `enum-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
 `narrowing-conversion`, `sign-mix`, `inexact-literal`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
-`cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`
-and `equals-method`, as the
+`cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`,
+`equals-method`, `ambiguous-call`, `duplicate-function` and `reserved-word`, as the
 rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
 change of case given an argument that none of their forms takes, which it reads before it says `not supported` to a change
@@ -676,13 +676,21 @@ a constant at the build and `constant-overflow` where it does not fit, a value a
 saturated in a release build, tested as the C# emitter tests it (T26); their print and their formats, by the runtime's functions
 of their bits, `D` and `X` `format-mismatch` (A8, A14, X13); and `==`, IEEE's at the top, in a list's items and in a union's
 case, and C#'s `Equals`, NaN equal to NaN, in a field of a `data` value (D3, M9). It reads the types
-`instant` and `duration`, each the `i64` of its nanoseconds, a count with a unit of time from `ns` to `days`, with a fraction
+`instant`, `duration` and `timestamp`, each the `i64` of its nanoseconds, a count with a unit of time from `ns` to `days`, with a fraction
 that falls on a whole nanosecond, `inexact-literal` where it does not (L14), `instant.Now`, `t.Elapsed`, which raises
-`overflow` in every build (S25, T31), `+` and `-` of two durations, a duration, the difference of two instants, a duration, and
-an instant and a duration, an instant, and `-` on a duration, each raising `overflow` in every build where it leaves the range
+`overflow` in every build (S25, T31), `timestamp.Now`, the wall clock (S15), `+` and `-` of two durations, a duration, the
+difference of two instants or of two timestamps, a duration, and an instant and a duration, an instant, and a timestamp and a
+duration, a timestamp, and `-` on a duration, each raising `overflow` in every build where it leaves the range
 of 64 bits, two constant durations folded at the build, and `type-mismatch` for another operator or operand (T18, T31, T36),
-the comparison of two durations or of two instants (T36), and the text of a duration and of an instant, its time since the
-clock's zero, by the runtime's `TextOfDuration` (A12, S25); and
+the comparison of two durations, of two instants or of two timestamps (T36), and the text of a duration and of an instant, its
+time since the clock's zero, by the runtime's `TextOfDuration`, and of a timestamp by its `TextOfTimestamp` (A12, A16, S25);
+`duration.FromSeconds(n)` and its siblings and `timestamp.FromUnixSeconds(n)` and `FromUnixMilliseconds(n)`, the count's own
+type picking the `long` form or the `double` form, whose nanoseconds are rounded once, ties to even, either raising `overflow` in
+every build where the time leaves 64 bits, `type-mismatch` for a count that is no number and `constant-overflow` for a constant
+whose time does not fit (T38); a duration's `TotalSeconds` and its siblings, a `double`, and `WholeNanoseconds`, a `long`, any
+other member of a duration or a timestamp and of the names `duration` and `timestamp` `unknown-name` (V10), and an assignment of
+a member of a time value `assign-immutable` (T39, M4); a conversion to a time type of a value of that type, any other value
+`type-mismatch` (T13, T36); `reserved-word` for a core word where a variable's name stands (L12); and
 functions of one name told apart by their parameters, two of the same types `duplicate-function` at the second one's line, a call
 picking the one its arguments fit, each of its own type, the one alone or the one alone that fits exactly, `ambiguous-call` where
 more fit and `argument-mismatch` where none does, unless an argument has an error of its own (F12 to F14, E1). It reads
@@ -720,7 +728,9 @@ string and of a list, a read of a variable or a field of a nullable type, whose 
 it (N3, N7), the text of a value that may be `null`, `null` where no nullable type stands, a map of keys of another type or of
 values of an unnamed union, a map or a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
 whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a duration past the range of a
-`duration`, a count of a unit of time of more than 18 digits or of a unit of bytes, an operator of two constant durations one
+`duration`, a time of a count that is an operation of real constants, a conversion to a time type of a number literal, a
+member of `instant` other than `Now`,
+a count of a unit of time of more than 18 digits or of a unit of bytes, an operator of two constant durations one
 of which has 19 digits of nanoseconds, a second method of one name, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
 of a declaration whole or whose variable another argument of the call names, a change of case, `Substring` given a value that is no number, a list's other
@@ -735,7 +745,7 @@ the bound)*, an operator of real constants converted to an integer, whose value 
 call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
 keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
-call on a type's name, two
+call on a type's name other than `duration` and `timestamp`, two
 variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
 second one, a variable a function or the top-level code declares and names nowhere else in it or a function of a value whose end
 can be reached, since the C#
