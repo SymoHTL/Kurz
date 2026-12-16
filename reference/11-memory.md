@@ -230,7 +230,9 @@ print("freed")
 ```
 
 A chain of closures through a case of a union, an item of a list, a value of a map and a capture of a type parameter's type is
-freed so too, and one through instances, which end the search, is freed through the instances' own work list.
+freed so too, and one through instances, which end the search, is freed through the instances' own work list. The chains through a
+list, a map and a type parameter end with `stack-overflow` without the work list only at a million links, which the plain allocator
+alone holds alive at once, so each of them has a case of that length too.
 
 Case: [memory/closure-union-chain-freed.kz](../corpus/memory/closure-union-chain-freed.kz)
 ```kurz
@@ -270,6 +272,21 @@ f = () => 0
 print("freed")
 ```
 
+Case: [memory/closure-list-chain-long-freed.kz](../corpus/memory/closure-list-chain-long-freed.kz)
+```kurz
+// `memory/closure-list-chain-freed.kz` with a million links: a release that calls itself for each link ends with `stack-overflow` at
+// this length, and not at the 50000 links of that case, which the fenced allocator holds alive at once
+mut () => int f = () => 0
+for i in 0..<1000000 {
+    List<() => int> g = [f]
+    f = () => g.Count
+}
+
+print("built")
+f = () => 0
+print("freed")
+```
+
 Case: [memory/closure-map-chain-freed.kz](../corpus/memory/closure-map-chain-freed.kz)
 ```kurz
 // each closure captures a map whose value is the closure before it, a capture that can hold a function value through a value of a
@@ -277,6 +294,22 @@ Case: [memory/closure-map-chain-freed.kz](../corpus/memory/closure-map-chain-fre
 // once on the runner of the `gates` job
 mut () => int f = () => 0
 for i in 0..<25000 {
+    mut g = Map<int, () => int>()
+    g[i] = f
+    f = () => g.Count
+}
+
+print("built")
+f = () => 0
+print("freed")
+```
+
+Case: [memory/closure-map-chain-long-freed.kz](../corpus/memory/closure-map-chain-long-freed.kz)
+```kurz
+// `memory/closure-map-chain-freed.kz` with a million links: a release that calls itself for each link ends with `stack-overflow` at
+// this length, and not at the 25000 links of that case, which the fenced allocator holds alive at once
+mut () => int f = () => 0
+for i in 0..<1000000 {
     mut g = Map<int, () => int>()
     g[i] = f
     f = () => g.Count
@@ -298,6 +331,24 @@ int Size<T>(T value) => 1
 
 mut () => int f = () => 0
 for i in 0..<100000 {
+    f = Link(f)
+}
+
+print("built")
+f = () => 0
+print("freed")
+```
+
+Case: [memory/closure-parameter-chain-long-freed.kz](../corpus/memory/closure-parameter-chain-long-freed.kz)
+```kurz
+// `memory/closure-parameter-chain-freed.kz` with a million links: a release that calls itself for each link ends with
+// `stack-overflow` at this length, and not at the 100000 links of that case, which the fenced allocator holds alive at once
+() => int Link<T>(T held) => () => Size(held)
+
+int Size<T>(T value) => 1
+
+mut () => int f = () => 0
+for i in 0..<1000000 {
     f = Link(f)
 }
 
