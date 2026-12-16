@@ -370,7 +370,8 @@ flowchart TD
         R7["review rounds, the owner's cap of one (2026-10-22; three from 2026-10-21): a round is a run that labelled the pull request;
         a run with files to review, in CI or off the pipeline, puts review-round-n on before its first pass,
         a round whatever follows, but for a run the usage limit ends before any paid pass (the owner, 2026-11-02) and a run
-        that ends on budget, out of time (the owner, 2026-12-15), each of which takes its own label off again and is no round; the count is the highest n (kit.review_rounds); at one every run with a file
+        that is the first of its head to end on budget, out of time (the owner, 2026-12-15), each of which takes its own label off again and is no round,
+        while the second run of that head that ends on budget keeps its label and is the round (the owner, 2026-12-16), the head named in the state the reviewer stores; the count is the highest n (kit.review_rounds); at one every run with a file
         the replay cache does not answer ends
         before any pass as cap, in CI with the status review at error naming the cap, on the head the round at the cap
         reviewed too; a run there whose every file replays makes no pass, puts no label on and completes,
@@ -379,7 +380,7 @@ flowchart TD
         as a run off the pipeline does, and says NOT CHECKED, exit 1, never cap, where it reads a state of the CI account
         and the checkout's reviewer is not the default branch's, whatever key that state carries (issue 300).
         Red: self-tests (the count, the label before the first pass, the label taken off at a limit before any paid pass and at
-        a run out of time, and its refusal, the end and its status, the run that only replays, whose state a plan reads and its NOT CHECKED).
+        the first run out of time of a head, and kept at the second, and its refusal, the end and its status, the run that only replays, whose state a plan reads and its NOT CHECKED).
         A label taken off or put on by hand, a second issue with the collection label, two runs that start
         at the same moment, and a dry run, which puts on no label: HAZARD issue 41"]
     end
