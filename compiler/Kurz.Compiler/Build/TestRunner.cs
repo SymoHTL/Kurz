@@ -20,7 +20,8 @@ public sealed record TestResult(bool Passed, IReadOnlyList<string> Words, string
 /// <summary>
 /// The runner of <c>kurz test</c> (chapter 20, Y2, Y3, Y12, Y16): it starts the built program once for each test, at most
 /// <c>--jobs</c> at a time, the program running the test that <see cref="Variable"/> names by its index (the runtime's <c>RunTests</c>),
-/// each process held to the test's bound of time and ended at it with its whole tree (<see cref="Processes.Bounded"/>), and writes a
+/// each process held to the test's bound of time and ended at it with the processes it started, in its process group on Linux and its
+/// job object on Windows (<see cref="Processes.Bounded"/>), and writes a
 /// block for each test in the order of the file, whatever order the processes end in (<see cref="Block"/>), then the counts
 /// (<see cref="Summary"/>).
 /// </summary>
@@ -71,7 +72,7 @@ public static class TestRunner
         {
             var variables = new Dictionary<string, string?>(environment, StringComparer.Ordinal) { [Variable] = i.ToString(CultureInfo.InvariantCulture) };
             // a wait for a process takes at most int.MaxValue milliseconds, some 24 days, which a longer bound waits
-            var run = Processes.Bounded(executable, [], workingDirectory, TimeSpan.FromTicks(Math.Min(tests[i].Bound / 100, int.MaxValue * TimeSpan.TicksPerMillisecond)), variables);
+            var run = Processes.Bounded(executable, [], workingDirectory, TimeSpan.FromTicks(Math.Min(tests[i].Bound / 100, int.MaxValue * TimeSpan.TicksPerMillisecond)), variables, whole: true);
             return Read(run, tests[i], file, seed);
         }, ready);
     }

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Kurz.Compiler.Build;
 
@@ -44,58 +45,38 @@ public static class Processes
     /// <summary>
     /// Runs a program as <see cref="Capture"/> does, and gives what the program wrote apart from what the run says of its end, and
     /// whether the program ended within its limit, which the runner of <c>kurz test</c> reads as a test's end at its bound (Y16).
+    /// Where <paramref name="whole"/> is set, the end at the limit reaches the processes the program started, those whose parent ended
+    /// before it among them, which no walk of its tree finds once their new parent took them over, as cargo-nextest ends a test's
+    /// (assumed: issue 39, comment 7543506745): on Linux the program starts in a process group of its own, which the limit ends whole
+    /// (<see cref="Group"/>), and on Windows it is put into a job object, which the limit ends whole and which ends what is left in it
+    /// when the run ends (<see cref="Job"/>). A process that left the group, or that the program started before it joined its job,
+    /// is not reached.
     /// </summary>
-    public static BoundedRun Bounded(string file, IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan limit, IReadOnlyDictionary<string, string?>? environment = null, string? input = null)
+    public static BoundedRun Bounded(string file, IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan limit, IReadOnlyDictionary<string, string?>? environment = null, string? input = null, bool whole = false)
     {
         ArgumentNullException.ThrowIfNull(arguments);
-        var info = new ProcessStartInfo(file)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WorkingDirectory = workingDirectory ?? string.Empty,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8, // what clang and the command write, whatever the console's page
-            StandardErrorEncoding = Encoding.UTF8,
-            StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), // the text alone, with no mark of its order before it
-        };
-        foreach (var a in arguments)
-        {
-            info.ArgumentList.Add(a);
-        }
-
-        foreach (var (name, value) in environment ?? new Dictionary<string, string?>())
-        {
-            info.Environment[name] = value;
-        }
-
         try
         {
-            using var process = Process.Start(info);
+            using IStarted? process = whole && OperatingSystem.IsLinux()
+                ? Group.Start(file, arguments, workingDirectory, environment)
+                : Child.Start(file, arguments, workingDirectory, environment, input is not null, whole);
             if (process is null)
             {
                 return new BoundedRun(-1, string.Empty, string.Empty, true, $"`{file}` did not start");
             }
 
-            if (input is null)
-            {
-                process.StandardInput.Close(); // nothing on its standard input (S22)
-            }
-
             var clock = Stopwatch.StartNew();
-            var pipes = Pipes(process);
-            var output = process.StandardOutput.ReadToEndAsync();
-            var error = process.StandardError.ReadToEndAsync();
-            var fed = input is null ? Task.CompletedTask : Feed(process.StandardInput, input);
-            var answered = process.WaitForExit((int)limit.TotalMilliseconds);
+            var pipes = Pipes(process.Output.BaseStream, process.Error.BaseStream);
+            var output = process.Output.ReadToEndAsync();
+            var error = process.Error.ReadToEndAsync();
+            var fed = input is null ? Task.CompletedTask : Feed(process.Input!, input);
+            var answered = process.Exited(limit);
             var stood = string.Empty;
             if (!answered)
             {
                 // read before the end, which takes the program's entry away
                 stood = OperatingSystem.IsLinux() ? Stood("/proc", process.Id) : string.Empty;
-                process.Kill(entireProcessTree: true);
-                process.WaitForExit();
+                process.End();
             }
 
             fed.Wait(Drain); // a write the program's end broke has ended by now; one it did not end is left to its task
@@ -115,7 +96,7 @@ public static class Processes
                 return new BoundedRun(-1, output.Result, error.Result, answered, $"\n`{file}` {ending}");
             }
 
-            return new BoundedRun(process.ExitCode, output.Result, error.Result, answered, string.Empty);
+            return new BoundedRun(process.Code, output.Result, error.Result, answered, string.Empty);
         }
         catch (System.ComponentModel.Win32Exception e)
         {
@@ -145,7 +126,7 @@ public static class Processes
     /// The pipes of the program's two streams as Linux names them, <c>pipe:[inode]</c>, read from this process's own ends of
     /// them, which the same name stands for; none elsewhere, where no list of a process's handles is read.
     /// </summary>
-    private static HashSet<string> Pipes(Process process)
+    private static HashSet<string> Pipes(Stream output, Stream error)
     {
         var pipes = new HashSet<string>(StringComparer.Ordinal);
         if (!OperatingSystem.IsLinux())
@@ -153,7 +134,7 @@ public static class Processes
             return pipes;
         }
 
-        foreach (var stream in new[] { process.StandardOutput.BaseStream, process.StandardError.BaseStream })
+        foreach (var stream in new[] { output, error })
         {
             if (stream is PipeStream pipe && new FileInfo($"/proc/self/fd/{pipe.SafePipeHandle.DangerousGetHandle()}").LinkTarget is { } name)
             {
@@ -370,5 +351,528 @@ public static class Processes
         using var process = Process.Start(Inheriting(file, arguments)) ?? throw new System.ComponentModel.Win32Exception($"`{file}` did not start");
         process.WaitForExit();
         return process.ExitCode;
+    }
+
+    /// <summary>A program <see cref="Bounded"/> started, its two streams read and its end waited for.</summary>
+    private interface IStarted : IDisposable
+    {
+        /// <summary>The id of the program's process.</summary>
+        public int Id { get; }
+
+        /// <summary>What the program writes on its standard output.</summary>
+        public StreamReader Output { get; }
+
+        /// <summary>What the program writes on its standard error.</summary>
+        public StreamReader Error { get; }
+
+        /// <summary>The program's standard input where the caller writes on it, null where it was closed at the start (S22).</summary>
+        public StreamWriter? Input { get; }
+
+        /// <summary>The program's exit code once it ended: on Linux 128 and the signal's number where a signal ended it, as .NET gives it.</summary>
+        public int Code { get; }
+
+        /// <summary>Whether the program ended within <paramref name="limit"/>.</summary>
+        public bool Exited(TimeSpan limit);
+
+        /// <summary>Ends the program at its limit, with what of its work the end reaches, and waits for the program's end.</summary>
+        public void End();
+    }
+
+    /// <summary>
+    /// A program started as .NET starts a process, whose end at its limit ends its tree, the processes that are its children and theirs;
+    /// on Windows, where <see cref="Bounded"/> ends its work whole, its job too (<see cref="Job"/>).
+    /// </summary>
+    private sealed class Child(Process process, Job? job) : IStarted
+    {
+        public int Id => process.Id;
+
+        public StreamReader Output => process.StandardOutput;
+
+        public StreamReader Error => process.StandardError;
+
+        public StreamWriter? Input => process.StandardInput;
+
+        public int Code => process.ExitCode;
+
+        /// <summary>
+        /// Starts the program with its three streams redirected, its input closed where <paramref name="fed"/> is not set, and on Windows
+        /// in a job of its own where <paramref name="whole"/> is; null where .NET started none. A job that cannot be made or taken ends
+        /// the program it started and throws <see cref="System.ComponentModel.Win32Exception"/>, which <see cref="Bounded"/> answers as a
+        /// program that did not start.
+        /// </summary>
+        public static Child? Start(string file, IReadOnlyList<string> arguments, string? workingDirectory, IReadOnlyDictionary<string, string?>? environment, bool fed, bool whole)
+        {
+            var info = new ProcessStartInfo(file)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = workingDirectory ?? string.Empty,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, // what clang and the command write, whatever the console's page
+                StandardErrorEncoding = Encoding.UTF8,
+                StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), // the text alone, with no mark of its order before it
+            };
+            foreach (var a in arguments)
+            {
+                info.ArgumentList.Add(a);
+            }
+
+            foreach (var (name, value) in environment ?? new Dictionary<string, string?>())
+            {
+                info.Environment[name] = value;
+            }
+
+            var process = Process.Start(info);
+            if (process is null)
+            {
+                return null;
+            }
+
+            Job? job = null;
+            if (whole && OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    job = Job.Hold(process);
+                }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    process.Kill(entireProcessTree: true);
+                    process.WaitForExit();
+                    process.Dispose();
+                    throw;
+                }
+            }
+
+            if (!fed)
+            {
+                process.StandardInput.Close(); // nothing on its standard input (S22)
+            }
+
+            return new Child(process, job);
+        }
+
+        public bool Exited(TimeSpan limit) => process.WaitForExit((int)limit.TotalMilliseconds);
+
+        public void End()
+        {
+            process.Kill(entireProcessTree: true);
+            job?.End();
+            process.WaitForExit();
+        }
+
+        public void Dispose()
+        {
+            process.Dispose();
+            job?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// A job object of Windows that a program's process is put into once it started, made to end the processes in it when its last
+    /// handle closes, so that the end at the limit, and the end of the run, reach every process the program started after it joined,
+    /// whatever ended between them (<c>JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE</c>).
+    /// </summary>
+    private sealed class Job : IDisposable
+    {
+        private readonly JobHandle handle;
+
+        private Job(JobHandle handle) => this.handle = handle;
+
+        /// <summary>Puts <paramref name="process"/> into a new job; a job that cannot be made, set or joined throws.</summary>
+        public static Job Hold(Process process)
+        {
+            var handle = Native.CreateJob(IntPtr.Zero, IntPtr.Zero);
+            var limits = Marshal.AllocHGlobal(Native.LimitsSize);
+            try
+            {
+                Marshal.Copy(new byte[Native.LimitsSize], 0, limits, Native.LimitsSize);
+                Marshal.WriteInt32(limits, Native.LimitFlagsOffset, Native.KillOnJobClose);
+                if (handle.IsInvalid || !Native.SetJobLimits(handle, Native.ExtendedLimits, limits, Native.LimitsSize) || !Native.AssignToJob(handle, process.SafeHandle))
+                {
+                    var error = Marshal.GetLastPInvokeError();
+                    handle.Dispose();
+                    throw new System.ComponentModel.Win32Exception(error);
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(limits);
+            }
+
+            return new Job(handle);
+        }
+
+        /// <summary>Ends every process in the job.</summary>
+        public void End() => _ = Native.TerminateJob(handle, 1);
+
+        public void Dispose() => handle.Dispose();
+    }
+
+    /// <summary>The handle of a <see cref="Job"/>, closed with the handle's own call.</summary>
+    private sealed class JobHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public JobHandle()
+            : base(ownsHandle: true)
+        {
+        }
+
+        protected override bool ReleaseHandle() => Native.CloseHandle(handle);
+    }
+
+    /// <summary>
+    /// A program started on Linux in a process group of its own, through <c>posix_spawn</c>, since .NET's start of a process makes no group
+    /// there: the end at its limit ends the group whole. The terminal sends its interrupt and its quit to its own group alone, so this process
+    /// passes them, a hangup and a request to end on to every group a run holds (<see cref="Forward"/>), and a test's process ends with the
+    /// command as it did in the command's group. A thread of its own waits for the program's end and leaves it unreaped, so that no other
+    /// process takes the group's id while the group is ended; the code is read once the program ended. Its standard input is an empty pipe
+    /// whose writing end is closed (S22), and every signal starts at its default, unblocked, as .NET starts a process.
+    /// </summary>
+    internal sealed class Group : IStarted
+    {
+        /// <summary>The groups of the runs under way.</summary>
+        private static readonly HashSet<int> Live = [];
+
+        /// <summary>The handlers that pass a signal on, made at the first start.</summary>
+        private static readonly Lazy<PosixSignalRegistration[]> Passing = new(() =>
+            [Pass(PosixSignal.SIGINT, 2), Pass(PosixSignal.SIGQUIT, 3), Pass(PosixSignal.SIGHUP, 1), Pass(PosixSignal.SIGTERM, 15)]);
+
+        private readonly int pid;
+        private readonly ManualResetEventSlim exited = new();
+        private int? code;
+
+        private Group(int pid, StreamReader output, StreamReader error)
+        {
+            this.pid = pid;
+            Output = output;
+            Error = error;
+        }
+
+        public int Id => pid;
+
+        public StreamReader Output { get; }
+
+        public StreamReader Error { get; }
+
+        public StreamWriter? Input => null;
+
+        public int Code => Reap();
+
+        /// <summary>
+        /// Starts <paramref name="file"/>, found as <c>execvp</c> finds it, with <paramref name="arguments"/>, in
+        /// <paramref name="workingDirectory"/> where it is given, with this process's variables and <paramref name="environment"/>'s, a
+        /// null one taken away; an error of the start throws <see cref="System.ComponentModel.Win32Exception"/>.
+        /// </summary>
+        public static Group Start(string file, IReadOnlyList<string> arguments, string? workingDirectory, IReadOnlyDictionary<string, string?>? environment)
+        {
+            _ = Passing.Value;
+            var opened = new List<int>();
+            var buffers = new List<IntPtr>();
+            var texts = new List<IntPtr>();
+            try
+            {
+                var input = Pipe(opened);
+                var output = Pipe(opened);
+                var error = Pipe(opened);
+                var actions = Buffer(buffers);
+                var attributes = Buffer(buffers);
+                var signals = Buffer(buffers);
+                Check(Native.ActionsInit(actions));
+                try
+                {
+                    Check(Native.AttributesInit(attributes));
+                    try
+                    {
+                        Check(Native.AddDup2(actions, input[0], 0));
+                        Check(Native.AddDup2(actions, output[1], 1));
+                        Check(Native.AddDup2(actions, error[1], 2));
+                        if (!string.IsNullOrEmpty(workingDirectory))
+                        {
+                            Check(Native.AddDirectory(actions, workingDirectory));
+                        }
+
+                        Check(Native.SetFlags(attributes, Native.SpawnGroup | Native.SpawnDefaults | Native.SpawnMask));
+                        Check(Native.SetGroup(attributes, 0));
+                        _ = Native.FillSet(signals);
+                        Check(Native.SetDefaults(attributes, signals));
+                        _ = Native.EmptySet(signals);
+                        Check(Native.SetMask(attributes, signals));
+                        // a path with a directory is read from this process's directory, before the child's change of its own
+                        var path = file.Contains('/', StringComparison.Ordinal) ? Path.GetFullPath(file) : file;
+                        Check(Native.Spawn(out var pid, path, actions, attributes, Texts(texts, [file, .. arguments]), Texts(texts, Variables(environment))));
+                        lock (Live)
+                        {
+                            Live.Add(pid);
+                        }
+
+                        var started = new Group(pid, Reader(opened, output[0]), Reader(opened, error[0]));
+                        new Thread(started.Wait) { IsBackground = true }.Start();
+                        return started;
+                    }
+                    finally
+                    {
+                        _ = Native.AttributesDestroy(attributes);
+                    }
+                }
+                finally
+                {
+                    _ = Native.ActionsDestroy(actions);
+                }
+            }
+            finally
+            {
+                foreach (var descriptor in opened)
+                {
+                    _ = Native.Close(descriptor); // the child's ends, and the writing end of its input, which nothing writes on
+                }
+
+                buffers.ForEach(Marshal.FreeHGlobal);
+                texts.ForEach(Marshal.FreeCoTaskMem);
+            }
+        }
+
+        /// <summary>Passes the signal numbered <paramref name="number"/> on to every group of a run under way.</summary>
+        internal static void Forward(int number)
+        {
+            lock (Live)
+            {
+                foreach (var group in Live)
+                {
+                    _ = Native.Kill(-group, number);
+                }
+            }
+        }
+
+        public bool Exited(TimeSpan limit) => exited.Wait(limit);
+
+        public void End()
+        {
+            _ = Native.Kill(-pid, Native.KillSignal);
+            exited.Wait();
+        }
+
+        public void Dispose()
+        {
+            if (!exited.IsSet)
+            {
+                End();
+            }
+
+            _ = Reap();
+            exited.Dispose();
+            Output.Dispose();
+            Error.Dispose();
+        }
+
+        private static PosixSignalRegistration Pass(PosixSignal signal, int number) => PosixSignalRegistration.Create(signal, _ => Forward(number));
+
+        private static void Check(int error)
+        {
+            if (error != 0)
+            {
+                throw new System.ComponentModel.Win32Exception(error);
+            }
+        }
+
+        private static int[] Pipe(List<int> opened)
+        {
+            var ends = new int[2];
+            if (Native.Pipe(ends, Native.CloseOnExec) != 0)
+            {
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+            }
+
+            opened.AddRange(ends);
+            return ends;
+        }
+
+        private static IntPtr Buffer(List<IntPtr> buffers)
+        {
+            var buffer = Marshal.AllocHGlobal(Native.Opaque);
+            buffers.Add(buffer);
+            return buffer;
+        }
+
+        /// <summary>The texts as C reads a list of them: each in UTF-8 with a zero after it, and a null pointer after the last.</summary>
+        private static IntPtr[] Texts(List<IntPtr> texts, IEnumerable<string> values)
+        {
+            var pointers = values.Select(Marshal.StringToCoTaskMemUTF8).ToList();
+            texts.AddRange(pointers);
+            return [.. pointers, IntPtr.Zero];
+        }
+
+        private static IEnumerable<string> Variables(IReadOnlyDictionary<string, string?>? environment)
+        {
+            var variables = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (System.Collections.DictionaryEntry variable in Environment.GetEnvironmentVariables())
+            {
+                variables[(string)variable.Key] = (string?)variable.Value ?? string.Empty;
+            }
+
+            foreach (var (name, value) in environment ?? new Dictionary<string, string?>())
+            {
+                if (value is null)
+                {
+                    variables.Remove(name);
+                }
+                else
+                {
+                    variables[name] = value;
+                }
+            }
+
+            return variables.Select(v => $"{v.Key}={v.Value}");
+        }
+
+        /// <summary>A reader of the reading end <paramref name="descriptor"/>, which it owns from then on.</summary>
+        private static StreamReader Reader(List<int> opened, int descriptor)
+        {
+            opened.Remove(descriptor);
+            return new StreamReader(new AnonymousPipeClientStream(PipeDirection.In, new SafePipeHandle(descriptor, ownsHandle: true)), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        }
+
+        /// <summary>Waits for the program's end, which it leaves to <see cref="Reap"/>.</summary>
+        private void Wait()
+        {
+            var info = Marshal.AllocHGlobal(Native.InfoSize);
+            try
+            {
+                while (Native.WaitId(Native.ById, pid, info, Native.ExitedOnly | Native.NoWait) != 0 && Marshal.GetLastPInvokeError() == Native.Interrupted)
+                {
+                    // a signal broke the wait: wait again
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(info);
+                exited.Set();
+            }
+        }
+
+        /// <summary>The program's code, read once it ended; its group leaves the groups a signal is passed on to then.</summary>
+        private int Reap()
+        {
+            if (code is { } known)
+            {
+                return known;
+            }
+
+            lock (Live)
+            {
+                Live.Remove(pid);
+            }
+
+            int status, reaped;
+            while ((reaped = Native.WaitPid(pid, out status, 0)) < 0 && Marshal.GetLastPInvokeError() == Native.Interrupted)
+            {
+                // a signal broke the wait: wait again
+            }
+
+            code = reaped != pid ? -1 : (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f);
+            return code.Value;
+        }
+    }
+
+    /// <summary>
+    /// The calls of <see cref="Group"/> and <see cref="Job"/>, with the numbers of Linux on x86-64 and on 64-bit Arm, which are alike for
+    /// these, and the layout of Windows' <c>JOBOBJECT_EXTENDED_LIMIT_INFORMATION</c> on a 64-bit system.
+    /// </summary>
+    private static class Native
+    {
+        /// <summary>The bytes given to each of <c>posix_spawn_file_actions_t</c>, <c>posix_spawnattr_t</c> and <c>sigset_t</c>, more than glibc and musl take.</summary>
+        public const int Opaque = 1024;
+
+        /// <summary>The bytes of a <c>siginfo_t</c>.</summary>
+        public const int InfoSize = 128;
+
+        public const int CloseOnExec = 0x80000;
+        public const short SpawnGroup = 0x02;
+        public const short SpawnDefaults = 0x04;
+        public const short SpawnMask = 0x08;
+        public const int ById = 1;
+        public const int ExitedOnly = 4;
+        public const int NoWait = 0x01000000;
+        public const int Interrupted = 4;
+        public const int KillSignal = 9;
+
+        public const int LimitsSize = 144;
+        public const int LimitFlagsOffset = 16;
+        public const int KillOnJobClose = 0x2000;
+        public const int ExtendedLimits = 9;
+
+        [DllImport("libc", EntryPoint = "pipe2", SetLastError = true)]
+        public static extern int Pipe(int[] ends, int flags);
+
+        [DllImport("libc", EntryPoint = "posix_spawn_file_actions_init")]
+        public static extern int ActionsInit(IntPtr actions);
+
+        [DllImport("libc", EntryPoint = "posix_spawn_file_actions_destroy")]
+        public static extern int ActionsDestroy(IntPtr actions);
+
+        [DllImport("libc", EntryPoint = "posix_spawn_file_actions_adddup2")]
+        public static extern int AddDup2(IntPtr actions, int descriptor, int target);
+
+        [DllImport("libc", EntryPoint = "posix_spawn_file_actions_addchdir_np")]
+        public static extern int AddDirectory(IntPtr actions, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+        [DllImport("libc", EntryPoint = "posix_spawnattr_init")]
+        public static extern int AttributesInit(IntPtr attributes);
+
+        [DllImport("libc", EntryPoint = "posix_spawnattr_destroy")]
+        public static extern int AttributesDestroy(IntPtr attributes);
+
+        [DllImport("libc", EntryPoint = "posix_spawnattr_setflags")]
+        public static extern int SetFlags(IntPtr attributes, short flags);
+
+        [DllImport("libc", EntryPoint = "posix_spawnattr_setpgroup")]
+        public static extern int SetGroup(IntPtr attributes, int group);
+
+        [DllImport("libc", EntryPoint = "posix_spawnattr_setsigdefault")]
+        public static extern int SetDefaults(IntPtr attributes, IntPtr signals);
+
+        [DllImport("libc", EntryPoint = "posix_spawnattr_setsigmask")]
+        public static extern int SetMask(IntPtr attributes, IntPtr signals);
+
+        [DllImport("libc", EntryPoint = "sigfillset")]
+        public static extern int FillSet(IntPtr signals);
+
+        [DllImport("libc", EntryPoint = "sigemptyset")]
+        public static extern int EmptySet(IntPtr signals);
+
+        [DllImport("libc", EntryPoint = "posix_spawnp")]
+        public static extern int Spawn(out int pid, [MarshalAs(UnmanagedType.LPUTF8Str)] string file, IntPtr actions, IntPtr attributes, IntPtr[] arguments, IntPtr[] environment);
+
+        [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
+        public static extern int Kill(int pid, int signal);
+
+        [DllImport("libc", EntryPoint = "waitid", SetLastError = true)]
+        public static extern int WaitId(int type, int id, IntPtr info, int options);
+
+        [DllImport("libc", EntryPoint = "waitpid", SetLastError = true)]
+        public static extern int WaitPid(int pid, out int status, int options);
+
+        [DllImport("libc", EntryPoint = "close", SetLastError = true)]
+        public static extern int Close(int descriptor);
+
+        [DllImport("kernel32", EntryPoint = "CreateJobObjectW", SetLastError = true)]
+        public static extern JobHandle CreateJob(IntPtr attributes, IntPtr name);
+
+        [DllImport("kernel32", EntryPoint = "SetInformationJobObject", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetJobLimits(JobHandle job, int kind, IntPtr information, int length);
+
+        [DllImport("kernel32", EntryPoint = "AssignProcessToJobObject", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool AssignToJob(JobHandle job, SafeProcessHandle process);
+
+        [DllImport("kernel32", EntryPoint = "TerminateJobObject", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool TerminateJob(JobHandle job, uint code);
+
+        [DllImport("kernel32", EntryPoint = "CloseHandle", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool CloseHandle(IntPtr handle);
     }
 }

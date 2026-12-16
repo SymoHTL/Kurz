@@ -141,6 +141,71 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
         Assert.Equal(["call-timeout \"timed out after 2s500ms\" at f.kz:7"], own.Words);
     }
 
+    [Fact]
+    public void A_process_the_test_started_whose_parent_ended_first_ends_at_the_tests_bound()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return; // the job object of Windows is built there and run by no test here
+        }
+
+        // Y16: a test's program whose child starts `sleep` and ends at once, so that `sleep` outlives its parent, holds no pipe of the run
+        // and stands in no walk of the program's tree; the program then waits past its bound of 2 s, which ends its process group whole
+        var directory = Directory.CreateTempSubdirectory("kurz-group-").FullName;
+        var orphan = string.Empty;
+        try
+        {
+            var program = Path.Combine(directory, "program");
+            File.WriteAllText(program, "#!/bin/sh\n(sleep 300 </dev/null >/dev/null 2>&1 & echo $!)\nsleep 300\n");
+            File.SetUnixFileMode(program, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var result = Assert.Single(TestRunner.Run(program, [Seventh with { Bound = 2_000_000_000 }], "f.kz", 5, 1, null, new Dictionary<string, string?>(), (_, _) => { }));
+            orphan = result.Output.Trim();
+            Assert.True(orphan.Length > 0 && orphan.All(char.IsAsciiDigit), $"the program wrote no pid: [{result.Output}]");
+            Assert.Equal(["call-timeout \"timed out after 2s\" at f.kz:7"], result.Words);
+            var since = System.Diagnostics.Stopwatch.StartNew();
+            while (CaptureTests.Lives(orphan) && since.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                Thread.Sleep(50);
+            }
+
+            Assert.False(CaptureTests.Lives(orphan), $"the process {orphan}, whose parent ended first, still runs {since.Elapsed} after the bound");
+        }
+        finally
+        {
+            if (orphan.Length > 0 && CaptureTests.Lives(orphan))
+            {
+                using var left = System.Diagnostics.Process.GetProcessById(int.Parse(orphan, System.Globalization.CultureInfo.InvariantCulture));
+                left.Kill();
+            }
+
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_signal_the_command_passes_on_reaches_the_process_group_of_a_run_under_way()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return; // a process group is Linux's: on Windows a test's process ends with the command, whose end closes its job
+        }
+
+        // the terminal's interrupt reaches the command's group alone, and the command passes it on to the group of each test's process;
+        // a continue signal, 18, which every other process takes as nothing, so that its passing to the groups of the other tests of the
+        // suite under way leaves them as they are, ends this program with 7
+        Processes.BoundedRun? run = null;
+        var waiting = new Thread(() => run = Processes.Bounded("/bin/sh", ["-c", "trap 'exit 7' CONT; while true; do sleep 0.1; done"], null, TimeSpan.FromSeconds(20), whole: true));
+        waiting.Start();
+        var since = System.Diagnostics.Stopwatch.StartNew();
+        while (!waiting.Join(TimeSpan.FromMilliseconds(200)) && since.Elapsed < TimeSpan.FromSeconds(15))
+        {
+            Processes.Group.Forward(18);
+        }
+
+        waiting.Join();
+        Assert.Equal((7, true), (run!.Code, run.Answered));
+    }
+
     [Theory]
     [InlineData(1, "before\n")] // an error that ends the process, `allocation-failed` among them (U19, O11)
     [InlineData(0, "")] // a process that ended with 0 and wrote no line
