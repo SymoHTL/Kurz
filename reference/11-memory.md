@@ -39,16 +39,20 @@ chain too: its block whose last count ends waits on a work list as a block does,
 hold is let go of from there, after the value that held it, so that such a chain of any length is
 freed without exhausting the stack, and such a list or map is not let go of in parts *(assumed, §3:
 the build's reading of "Iterative, never crashes" for a chain through a list or a map)*. A closure
-whose captures can hold a function value, the only kind through which a chain of closures can form,
+whose captures can hold a function value outside an instance
 is released through a work list, so that the release of a long chain of closures never nests, and
 every other closure is released as it is, at no added cost (§3, the owner, 2026-12-15, issue 829,
 comment 7734561806, "(c) A work list only where it is needed"); the cost is an analysis of captures in
 the checker, which reads each lambda's captures, and the closures that take the work list are released
-in another order. A capture can hold a function value directly or through a field of a data value, a
-case of a union, an item of a list or a key or a value of a map, and a type parameter counts as one
-that can, while an instance ends the search; such a closure's environment whose last count ends waits
+in another order. A chain of closures forms through instances too, and its release does not nest
+either, since each instance's release has a work list of its own. A capture can hold a function value
+directly or through a field of a data value, a case of a union, an item of a list or a key or a value of
+a map, a capture of a type parameter's type counts by the type each instantiation gives it, so that the
+closure of an instantiation that gives it `int` is released as it is (the reading of issue 39, comment
+7762636568), and an instance ends the search; such a closure's environment whose last count ends waits
 on a work list, what its captures hold is let go of from there, after the value that held it, it is
-not let go of in parts, and of several such closures that one value holds the last ends first
+not let go of in parts, and the closures that one value holds go on the list in that value's order,
+the last of them ending first
 *(assumed, §3: the build's reading of "(c) A work list only where it is needed", issue 829)*. No case
 shows the order: a release runs no code of the
 program between two fields, and a handle that closes at its last count (S5) shows it only outside
@@ -222,6 +226,102 @@ for i in 1..<100000 {
 
 print(top.V)
 top = F(-1, () => 0)
+print("freed")
+```
+
+A chain of closures through a case of a union, an item of a list, a value of a map and a capture of a type parameter's type is
+freed so too, and one through instances, which end the search, is freed through the instances' own work list.
+
+Case: [memory/closure-union-chain-freed.kz](../corpus/memory/closure-union-chain-freed.kz)
+```kurz
+// each closure captures a union whose case `Hold` holds the closure before it in a field, a capture that can hold a function value
+// through a case of a union: a chain of 100000 links, one environment a link, as many blocks as the fenced allocator holds alive at
+// once on the runner of the `gates` job
+data End
+data Hold(() => int G)
+
+mut () => int f = () => 0
+for i in 0..<100000 {
+    Hold | End g = Hold(f)
+    f = () => match g {
+        Hold => 1
+        End => 0
+    }
+}
+
+print("built")
+f = () => 0
+print("freed")
+```
+
+Case: [memory/closure-list-chain-freed.kz](../corpus/memory/closure-list-chain-freed.kz)
+```kurz
+// each closure captures a list whose item is the closure before it, a capture that can hold a function value through an item of a
+// list: a chain of 50000 links, an environment and a list a link, 100000 blocks, as many as the fenced allocator holds alive at once
+// on the runner of the `gates` job
+mut () => int f = () => 0
+for i in 0..<50000 {
+    List<() => int> g = [f]
+    f = () => g.Count
+}
+
+print("built")
+f = () => 0
+print("freed")
+```
+
+Case: [memory/closure-map-chain-freed.kz](../corpus/memory/closure-map-chain-freed.kz)
+```kurz
+// each closure captures a map whose value is the closure before it, a capture that can hold a function value through a value of a
+// map: a chain of 25000 links, an environment and the blocks of a map a link, well within what the fenced allocator holds alive at
+// once on the runner of the `gates` job
+mut () => int f = () => 0
+for i in 0..<25000 {
+    mut g = Map<int, () => int>()
+    g[i] = f
+    f = () => g.Count
+}
+
+print("built")
+f = () => 0
+print("freed")
+```
+
+Case: [memory/closure-parameter-chain-freed.kz](../corpus/memory/closure-parameter-chain-freed.kz)
+```kurz
+// each closure is made by `Link<() => int>`, whose capture's type is the type parameter `T`, which this instantiation makes the type of
+// the closure before it: a chain of 100000 links, one environment a link, as many blocks as the fenced allocator holds alive at once
+// on the runner of the `gates` job
+() => int Link<T>(T held) => () => Size(held)
+
+int Size<T>(T value) => 1
+
+mut () => int f = () => 0
+for i in 0..<100000 {
+    f = Link(f)
+}
+
+print("built")
+f = () => 0
+print("freed")
+```
+
+Case: [memory/closure-instance-chain-freed.kz](../corpus/memory/closure-instance-chain-freed.kz)
+```kurz
+// each closure captures an instance whose field holds the closure before it: the instance ends the search, so the closure is released
+// as it is, and the release of the chain does not nest, since each instance's release has a work list of its own; a chain of 50000
+// links, an environment and an instance a link, 100000 blocks, as many as the fenced allocator holds alive at once on the runner of
+// the `gates` job
+class Box(int N, () => int G)
+
+mut () => int f = () => 0
+for i in 0..<50000 {
+    b = Box(i, f)
+    f = () => b.N
+}
+
+print("built")
+f = () => 0
 print("freed")
 ```
 
