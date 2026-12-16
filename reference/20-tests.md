@@ -8,8 +8,10 @@ marked as it stands), and `advance`, which moves the runtime's clock in a test (
 2026-12-15 (§13, issue 833), a process for each test, case files, checked allocators, a value for the run, a test's
 bound of time, rows, filters, tags and skips, samples of documentation, snapshots, mutants, swept seeds and walked
 interleavings, and runs of the tests a change reaches, stands in Y12 to Y27 as the record holds it; of it this build
-runs each test in a process of its own (Y12) within its bound of time (Y16), with their cases, and the rest stands
-with no case, since this build does none of it.
+runs each test in a process of its own (Y12) within its bound of time (Y16), picks the tests a filter and tags name,
+skips a test that writes `skip` and writes the events of `--format json` (Y18), and reads a test's tags, its skip
+and its bound in any order after its name (Y27), with their cases, and the rest stands with no case, since this build
+does none of it.
 
 ### Y1 (decided, §11, §13) `test "name" { ... }`, and its words
 
@@ -144,7 +146,8 @@ compared code point by code point (§2, the owner, 2026-11-20, issue 586, commen
 comment 6998786049 at its lean), an order the build, which reads one file and follows none, does not
 reach. It takes `--release`, `--lines` and `--cpu <name>` before the file, as `kurz run` takes them (§2,
 the owner, 2026-11-20, comment 7051499099: reading m of comment 6998786049, a reading of the build said
-back there, stands), `--seed <N>` there too (Y11), and no argument after the file: `--` or another argument there is an error of its
+back there, stands), `--seed <N>` there too (Y11), the options that pick the tests and the form of the output there too,
+`--filter <part>`, `--only <tag>`, `--exclude <tag>`, `--allow-skips` and `--format text|json` (Y18), and no argument after the file: `--` or another argument there is an error of its
 usage, since a test reads no `args` (Y5) *(assumed: F17 of comment 6993110710, a reading of the build said
 back there)*. It has no filter by name, no parallel tests and no format of its output but text
 *(assumed: D4 of comment 6992687784, said back there)*, and takes a seed (Y11). A case of the corpus that runs its program's tests
@@ -206,7 +209,10 @@ tags and skip"). Narrowed on 2026-12-15, of the summary `<n> tests: <p> passed, 
 count where it is 0 too, `<n> tests: <p> passed, <f> failed, <s> not run`
 (Y18; §13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its default). The command exits with 0 where every test passed and with 1 where one failed,
 the code of a refused program (§2, the owner, 2026-11-20, comment 7051499099, Q4 of comment 6992687784
-at its lean).
+at its lean). A skipped test's line is `test "name" ... skipped (<reason>)`, in its place in the order of the file,
+with nothing under it, a test left out writes no line, and a skipped test fails the run as a failed one does, with
+the exit code 1, unless `--allow-skips` is given (Y18; §13, assumed there: issue 833, comment 7772341891, the
+product pass's defaults).
 
 Case: [tests/check-fails-in-test.kz](../corpus/tests/check-fails-in-test.kz)
 ```kurz
@@ -633,6 +639,25 @@ Positive(-1)
 ```
 
 Case: [tests/check-fails-in-test.kz](../corpus/tests/check-fails-in-test.kz)
+
+Case: [tests/test-skip.kz](../corpus/tests/test-skip.kz)
+```kurz
+// a skipped test does not run, its line names its reason in the order of the file, and it counts as not run; a skip fails the run
+// where `--allow-skips` is not given, which a case cannot give, since its header names no option of its command (chapter 0)
+test "adds" {
+    check 1 + 1 == 2
+}
+
+test "needs a server" skip "no server here" tags net {
+    n = 2
+    check n == 3
+}
+
+test "counts" {
+    names = ["a", "b", "c"]
+    check names.Count == 2
+}
+```
 
 ### Y7 (decided, §11) `build`, `run` and `exec` check every test
 
@@ -1097,7 +1122,8 @@ The runner names the test a process runs by the variable `KURZ_TEST` of its envi
 the order of the file, where Rust's libtest and cargo-nextest name a test by its name on the command line, so that
 a test's process reads no argument, as a test reads no `args` (Y5); a value that names no test ends the process
 before any test with `error: test-variable (<the value>)` on standard error and the exit code 1, and the program
-run without the variable runs every test in one process, one after another *(assumed: the variable, its index, its
+run without the variable runs every test in one process, one after another, a skipped one among them, since the
+runner alone reads a skip and starts no process for it (Y18) *(assumed: the variable, its index, its
 error and the run without it, the reading of the build)*. `--jobs` stands before the file, once, and its value is
 the word after it, a whole number of 1 or more in decimal digits alone; any other value ends the command before its
 build with `error: jobs (<the value>)` on standard error and the exit code 1, as Y11 reads `--seed` *(assumed: the
@@ -1179,7 +1205,7 @@ No case: this build ends the statement after `per`, `syntax` at its line (E4), a
 
 A test runs within 60 s of real time, and one past it fails with its seed (Y11) and the words
 `timed out after 1min`; a test sets a bound of its own in the form of `within` (U40),
-`test "x" within 10min { ... }`, after its tags and its skip (Y27); at the bound the runner ends the test's
+`test "x" within 10min { ... }`, before or after its tags and its skip, in any order (Y27); at the bound the runner ends the test's
 process (Y12), so that a wait the runtime does not own, a call on a file or a `raw` call of a C function that
 blocks, is cut too (§13, the owner, 2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own
 bound"). A test past its bound fails with `call-timeout`, the error a call past the deadline of a `within` block
@@ -1236,7 +1262,7 @@ No case: the parameters of a test stand outside this reference (chapter 0), and 
 
 `kurz test --filter rename users.kz` runs the tests whose names hold the part `rename`, and its summary counts
 the tests it left out as not run, `3 tests: 1 passed, 0 failed, 2 not run` (Y3), a filter that matches no test
-ending the command as a program with no test ends it (Y4), with words that stand open (§14); `--format json`
+ending the command as a program with no test ends it (Y4); `--format json`
 writes one object for each test and one for the summary, in a schema whose fields this rule states; a test carries tags, which `--only` and `--exclude`
 pick; and a form `skip "reason"` counts a test as not run and fails the run where `--allow-skips` is not given,
 as ExUnit's tags and xUnit's `Skip` do (§13, the owner, 2026-12-15, issue 833, TF9 of comment 7735492945, "Also
@@ -1246,11 +1272,53 @@ after the test's name, before its own bound of time, `test "x" tags slow, net sk
 filter that picks no test fails the run so, as nextest's `--no-tests=fail` does, a summary writes its count of
 tests not run where it is 0 too (Y3), and `--format json` writes each object on a line of its own, an event,
 with the fields `type`, `name`, `result`, `ms`, `seed` and `output`, as `go test -json` streams its events (§13,
-assumed there: points of round 3 of issue 833, comment 7738928179, taken at their defaults). The values that the
-fields `type` and `result` take stand open (§14).
+assumed there: points of round 3 of issue 833, comment 7738928179, taken at their defaults). An event's `type` is
+`test` for each test that ran or was skipped, in the order of the file, and `summary` for the one event after them,
+and its `result` is `passed`, `failed` or `skipped`; a skipped test's `output` is its reason and its `ms` 0, and a
+test left out writes no event (§13, the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped
+(Recommended)").
 
-No case: a case's header names no option of its command (chapter 0); this build's usage holds none of these
-options, and a test's `tags` or `skip` after its name is `braces-required` at the line of the `test` (C1).
+The filter is a part of the value of a test's name (Y1), compared character by character in its case, and of the
+name alone; `--only` and `--exclude` may each be given more than once, each the union of its tags; and a test runs
+where it carries a tag of `--only`, where that option is given, and none of `--exclude`, and its name holds the
+filter *(assumed: issue 833, comment 7772341891, the product pass's defaults)*. A run whose filter or tags leave
+every test out, or that names a tag no test of the file carries, ends before its build with one line on standard
+error and the exit code 1, `error: no test matches the filter (<part>)`, `error: no test matches the tags (--only
+<tag> --exclude <tag>)`, the tags of `--only` first, each in the order given, or `error: no test matches the filter
+(<part>) and the tags (...)` where both are given, and a file with no test keeps Y4's words *(assumed: the product
+pass's defaults, and the words of the tags and of both, the reading of the build)*. A skipped test does not run,
+and its line and the exit code stand in Y3 *(assumed: the product pass's defaults)*. Of the events, the summary's
+`name` is the file as the command line gave it, its `ms` the whole run of the tests, its `seed` the run's seed, its
+`result` `passed` where the exit code is 0, else `failed`, and its `output` the summary line without its line feed;
+a test's `name` is the value of its name, and a failed test's `output` the words and the lines its text form writes
+under its line, unindented, each ended by a line feed; `ms` and `seed` are numbers; bytes of a test's output that
+are no UTF-8 are read as U+FFFD, as Rust's `from_utf8_lossy` reads them; and a string escapes `"`, `\` and the
+control characters alone, U+0000 to U+001F and U+007F to U+009F, as System.Text.Json writes them, every other
+character standing as it is *(assumed: issue 833, comment 7772341891, the product pass's defaults, and a test's
+name, the numbers and the range of the control characters, the reading of the build)*. `--format text` is the form
+without the option, and another value ends the command before its build with `error: format (<the value>)` on
+standard error and the exit code 1, as Y11 reads `--seed`; every option stands before the file, and `--filter` or
+`--format` given twice, `--allow-skips` given twice, or an option with no value, writes the usage on standard error
+and exits with 1 *(assumed: the product pass's defaults)*.
+
+The options have no case, since a case's header names no option of its command (chapter 0), and the compiler's tests
+of the command and of its runner hold them; a case under `// command: test` shows a test's tags and its skip, which
+fails the run.
+
+Case: [tests/test-tags.kz](../corpus/tests/test-tags.kz)
+```kurz
+// a test's tags and its own bound of time stand after its name in any order, each once, and a run that picks no tag runs every test
+test "adds" tags fast, unit {
+    check 1 + 1 == 2
+}
+
+test "counts" within 10s tags slow {
+    names = ["a", "b"]
+    check names.Count == 2
+}
+```
+
+Case: [tests/test-skip.kz](../corpus/tests/test-skip.kz)
 
 ### Y19 (decided, §13) Samples of documentation that run
 
@@ -1351,7 +1419,64 @@ words `per run` before its declaration, `per run Config config = Load()` (Y15), 
 a variable may be named `tags` (§13, the owner, 2026-12-15, issue 833, TF20 of comment 7738928179, "Words, as
 `within` (Recommended)", against C#'s attributes and ExUnit's marks before the test), and so are `rows` (Y17)
 and `snapshot` (Y20) (§13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its
-default). Whether the words after a test's name stand in that order alone stands open (§14).
+default). The words after a test's name stand in any order, each at most once (§13, the owner, 2026-12-16, issue
+833, comment 7772341891, "Any order, once each"). After `tags` come the names of the test's tags, separated by
+commas, and a word after its last name starts a word of its own; after `skip` comes its reason, a string literal of one
+line, plain or raw, with no hole and at least one character, as a test's name is (Y1); a word given twice, `tags`
+with no name, a tag named twice in one list and `skip` with no reason are `syntax` at the line of the `test` (E4),
+and another word after the name is `braces-required` there (C1) *(assumed: issue 833, comment 7772341891, the
+product pass's defaults, and the reason's literal, the reading of the build)*.
 
-No case: of these words this build reads `within` alone, whose cases stand in Y16: a test's `tags` and `skip` after its name are `braces-required`
-at the line of the `test` (C1), and `per run` ends its statement after `per`, `syntax` at its line (E4).
+Case: [tests/test-tags.kz](../corpus/tests/test-tags.kz)
+
+Case: [tests/test-skip.kz](../corpus/tests/test-skip.kz)
+
+Case: [tests/test-word-twice.kz](../corpus/tests/test-word-twice.kz)
+```kurz
+// each word after a test's name stands once, in any order
+test "adds" tags fast within 1s tags unit {
+    check 1 + 1 == 2
+}
+```
+
+Case: [tests/test-tags-empty.kz](../corpus/tests/test-tags-empty.kz)
+```kurz
+// `tags` takes the names of the test's tags, at least one
+test "adds" tags {
+    check 1 + 1 == 2
+}
+```
+
+Case: [tests/test-tag-twice.kz](../corpus/tests/test-tag-twice.kz)
+```kurz
+// a tag stands once among a test's tags
+test "adds" tags fast, unit, fast {
+    check 1 + 1 == 2
+}
+```
+
+Case: [tests/test-skip-no-reason.kz](../corpus/tests/test-skip-no-reason.kz)
+```kurz
+// `skip` takes its reason, a string literal of one line with no hole and at least one character, as a test's name is (Y1)
+test "adds" skip {
+    check 1 + 1 == 2
+}
+```
+
+Case: [source/tags-and-skip-as-names.kz](../corpus/source/tags-and-skip-as-names.kz)
+```kurz
+// `tags` and `skip` are words only after a test's name, so that a variable may be named so
+tags = 1
+skip = 2
+print(tags + skip)
+```
+
+Case: [tests/test-word-unknown.kz](../corpus/tests/test-word-unknown.kz)
+```kurz
+// after a test's name stand `tags`, `skip` and `within` alone, and another word stands where the block's `{` opens
+test "adds" tags fast slow {
+    check 1 + 1 == 2
+}
+```
+
+No case: of `per run`, which this build ends after `per`, `syntax` at its line (E4).
