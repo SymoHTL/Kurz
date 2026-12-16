@@ -601,11 +601,16 @@ outside the items raises `index-out-of-range` and whose end before its start `re
 where both ends are literals (C8); `Add`, `AddRange`, `Insert`, `RemoveAt` and `Clear`, and the write of an item, `xs[i] = v`,
 through a `mut` variable that holds the list, `mut-required` and `assign-immutable` through another variable or a parameter (M4,
 M5, M7); `Contains` (X9); `==` and `!=`, item by item; `for x in xs` (C6), over the list as it was when the loop started; and the
-print of a list, `[1, 2]` (A4). It reads `byte` (T23, T28), which widens to an `int` and a `long` and is an `int` in an
-operation, an `int` where a `byte` stands `narrowing-conversion` (T7); a string's `Bytes` and `string.FromUtf8Lossy` (T15); and
-the conversions `int(x)`, `long(x)` and `byte(x)` of an integer (T10, T20), a literal folded in the target and `constant-overflow`
-where it does not fit, and a value a narrower target does not hold `overflow` in a test build and wrapped in a release build, as
-an overflow is (T4, T5). It reads `data` types and named unions that hold a value of their own type (D10, D22, R6), directly,
+print of a list, `[1, 2]` (A4). It reads the integer types `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` and
+`ulong` (T2, T3): each widens into a wider type of its signedness and an unsigned one into a wider signed one, by its sign (T8,
+T23); two operands take their common type, an `int` for two narrower than an `int` (T28), `sign-mix` where neither widens into the
+other (T9); a value where a narrower type stands is `narrowing-conversion` (T7) and where one of the other signedness stands
+`sign-mix`; an unsigned type adds, divides, orders and is printed without a sign, and `-` on a `uint` or a `ulong` is `not
+supported`, as the C# compiler says it; and `T.MaxValue` and `T.MinValue` are constants, which an operator and a conversion fold
+(T3, T6). It reads a string's `Bytes` and `string.FromUtf8Lossy` (T15); and the conversions to each integer type, `int(x)`
+among them (T10, T20), a constant folded in the target and `constant-overflow` where it does not fit, and a value the target
+does not hold `overflow` in a test build and wrapped in a release build, as an overflow is (T4, T5), tested as the C# emitter
+tests it. It reads `data` types and named unions that hold a value of their own type (D10, D22, R6), directly,
 through a union, through another `data` type of the file or through a list: their values made, their fields read and assigned
 into through a `mut` variable, compared, printed and matched, and held by a variable, a parameter, a field, a case and a list's
 item, as the C# compiler reads them; a named union that lists itself, directly or through other named unions, is `union-cycle`
@@ -639,7 +644,7 @@ after a nullable value (N4); and a `mut` parameter of a list or a map, passed by
 is its statement or the value that declares a variable whole (M7). In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
 `break-outside-loop`, `enum-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
-`narrowing-conversion`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
+`narrowing-conversion`, `sign-mix`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
 `cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`
 and `equals-method`, as the
@@ -651,10 +656,16 @@ of case, and for `List<T>()`, `Bytes()` and a conversion given another count;
 `string.FromUtf8Lossy` given a value of another type and a conversion of a value that is no number, and for a map's key that is a
 map, `==` and `!=` of values that hold a map,
 `null` where a type that holds no `null` stands and `??` after a value that is not nullable; `constant-overflow` for a literal
-beside a `byte` that does not fit one;
+beside an integer whose type it does not fit;
 `syntax` for an index or an end of a part that is missing, the count and the types of a member's arguments read before the `mut`
 of its variable, as the C# checker reads them; and `redeclared` for a function or a type named as a name every file sees, which the
-`; names:` line of the runtime's IR lists (V9, W1). It reads a number literal of 19 digits that a `long` holds (L10); the types
+`; names:` line of the runtime's IR lists (V9, W1). It reads a number literal (L10, L11, L17) in decimal digits, or hexadecimal
+ones after `0x` and binary ones after `0b`, with `_` between digits and after the prefix and a leading zero, and the suffixes `U`,
+`L`, `UL` and `LU` in either case: a literal takes the integer type that reaches it, or with none, or with a suffix, the first
+type of its ladder that holds it, `constant-overflow` where it does not fit, an expression of literals folding in the type it
+takes, and a literal the C# lexer refuses is `syntax`. It reads the wrapping operators `+%`, `-%` and `*%`, which take the wider
+of two types of one signedness and check nothing in any build (T12), and `&`, `|`, `^`, `~`, `<<` and `>>` at the levels C#
+binds them, a shift taking its left operand's type and its count modulo that type's width (T22). It reads the types
 `instant` and `duration`, each the `i64` of its nanoseconds, a count with a unit of time from `ns` to `days` (L14), `instant.Now`,
 `t.Elapsed`, which raises `overflow` in every build (S25, T31), and the comparison of two durations or of two instants (T36); and
 functions of one name told apart by their parameters, two of the same types `duplicate-function` at the second one's line, a call
@@ -699,8 +710,12 @@ function whose type it does not find before it reads it, a `mut` parameter of an
 of a declaration whole or whose variable another argument of the call names, a change of case, `Substring` given a value that is no number, a list's other
 members, a change
 of a list or a map that no variable holds, a field's list or map among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
-of more than one type and all integers, or among which a union stands, a range of `byte`s and a `match` on one, a sum of literals where a `byte`
-stands or beside a `byte` that it does not fit, a conversion of a union, a call of a member of a value that is no string and no
+of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,
+a `match` on one and a literal arm over a case of one, a map of keys of one and the format of one in a hole but for a `byte`'s,
+a number literal
+with a fraction, an exponent, the suffix `f`, `d` or `m` or a unit of size, a literal arm with a suffix, a literal past a
+`long` and a constant of 64 bits past 2 to the 61st, the bound within which stage 1 folds constants in a `long` *(assumed:
+the bound)*, `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
 call on a type's name, two
 variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
