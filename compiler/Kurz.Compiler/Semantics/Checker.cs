@@ -326,7 +326,7 @@ public sealed partial class Checker
         /// <summary>
         /// O5 with C7: the <see cref="LoopDepth"/> at which the condition of a <c>while</c> this frame checks stands, -1 where it checks
         /// none; a <c>break</c> or a <c>continue</c> with no label at that depth, outside every loop inside the condition, which each
-        /// round reads, is <c>break-outside-loop</c>, as Rust refuses one (E0590) (§8, assumed).
+        /// round reads, is <c>break-outside-loop</c>, as Rust refuses one (E0590) (§5, assumed).
         /// </summary>
         public int ConditionLoops { get; set; } = -1;
 

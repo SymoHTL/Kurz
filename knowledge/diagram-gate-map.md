@@ -151,7 +151,8 @@ flowchart TD
         gives a corpus case it reads another verdict than this compiler's or the header's, reads fewer cases than its
         floor per system, fails its own test blocks, or builds a program whose run under the fenced allocator or
         behind the count of 64 mebibytes prints other lines than this compiler's program of it
-        (`A_program_stage_1_builds_lets_go_of_every_string_it_made_once`); TraceTests, red on a trace
+        (`A_program_stage_1_builds_lets_go_of_every_string_it_made_once` and
+        `A_program_stage_1_builds_lets_go_of_every_list_it_made_once`); TraceTests, red on a trace
         other than the one each Linux program pins: its frames, names and lines, the cut and its count, the
         switch KURZ_TRACE=0, the release build with and without --lines, an executable stripped of its symbols
         or of its line tables, and a stack overflow's error line, cut trace and exit code in a test build and a
@@ -211,10 +212,12 @@ flowchart TD
         BrokenPipe, on a write a deadline cut that lands in a file other than its own, and on a build for Windows that does not lay
         out each call on a file and on a socket through the calls of Windows and of Winsock, that links `ws2_32` or reaches a call
         of Winsock in a program that makes no socket, that waits on a socket otherwise than by a poll of the driver of Winsock,
-        that submits a poll of a socket to the driver with no call of `PollTaken` before it or gives the socket's slot up other
-        than at the poll's packet (the IR of `PollSubmit` and `Completed`, which no run of two threads polling one socket holds),
-        that leaves either the colon of a drive or -4099, `Other`, out of its creation of directories (the IR of
-        `CreateDirectories`, which no run on Windows holds),
+        that submits a poll of a socket to the driver with no call of `PollTaken` before it, gives the socket's slot up other
+        than at the poll's packet, or runs a turn of a worker with no look at its port while a poll of its own stands
+        (`PollsOut` before `Polled` in `WorkerTurn`), that looks a closed socket's slot up outside the lock of the table of the
+        sockets (`UnmarkSocket`), that ends its creation of directories other than at the root of the path's prefix
+        (`RootBytes` in `Created`) or with other than -4099, `Other` (the IR of `PollSubmit`, `Completed`, `WorkerTurn`,
+        `UnmarkSocket` and `Created`, which no run on Windows holds),
         that sets `IPV6_V6ONLY` on a listener, or that refuses a corpus case a build for Linux builds (`RunCase`, `NotEmitted`,
         one list on every system).
         IntrinsicTests and HashTests, which run SSE4.1, AES and SHA, the build for native AVX and the build for
@@ -367,7 +370,8 @@ flowchart TD
         R7["review rounds, the owner's cap of one (2026-10-22; three from 2026-10-21): a round is a run that labelled the pull request;
         a run with files to review, in CI or off the pipeline, puts review-round-n on before its first pass,
         a round whatever follows, but for a run the usage limit ends before any paid pass (the owner, 2026-11-02) and a run
-        that ends on budget, out of time (the owner, 2026-12-15), each of which takes its own label off again and is no round; the count is the highest n (kit.review_rounds); at one every run with a file
+        that is the first of its head to end on budget, out of time (the owner, 2026-12-15), each of which takes its own label off again and is no round,
+        while the second run of that head that ends on budget keeps its label and is the round (the owner, 2026-12-16), the head named in the state the reviewer stores; the count is the highest n (kit.review_rounds); at one every run with a file
         the replay cache does not answer ends
         before any pass as cap, in CI with the status review at error naming the cap, on the head the round at the cap
         reviewed too; a run there whose every file replays makes no pass, puts no label on and completes,
@@ -376,7 +380,7 @@ flowchart TD
         as a run off the pipeline does, and says NOT CHECKED, exit 1, never cap, where it reads a state of the CI account
         and the checkout's reviewer is not the default branch's, whatever key that state carries (issue 300).
         Red: self-tests (the count, the label before the first pass, the label taken off at a limit before any paid pass and at
-        a run out of time, and its refusal, the end and its status, the run that only replays, whose state a plan reads and its NOT CHECKED).
+        the first run out of time of a head, and kept at the second, and its refusal, the end and its status, the run that only replays, whose state a plan reads and its NOT CHECKED).
         A label taken off or put on by hand, a second issue with the collection label, two runs that start
         at the same moment, and a dry run, which puts on no label: HAZARD issue 41"]
     end

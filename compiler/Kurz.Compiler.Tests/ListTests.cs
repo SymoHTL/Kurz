@@ -4871,8 +4871,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [Fact]
     public void A_test_s_edit_of_the_runtime_builds_against_the_runtime_of_windows_on_every_system()
     {
-        // Each edit of the target's runtime that adds a name of its own, a `thread static mut` count, is checked against the runtime of
-        // Windows on every system, so that a local of `windows.kz` that takes such a name is red on Linux too and not first in the job
+        // Three edits of the target's runtime that add a name of their own, a `thread static mut` count, `BudgetIn`, `CountingIn` and
+        // `TakingIn`, are checked against the runtime of Windows on every system, so that a local of `windows.kz` that takes such a name is red on Linux too and not first in the job
         // `compiler-windows` (knowledge/a-local-of-the-runtime-takes-no-name-a-test-s-edit-adds.md); the positive control is the check
         // of each edit against this machine's own runtime, which the tests that use them run
         const string windows = "runtime/windows/windows.kz";

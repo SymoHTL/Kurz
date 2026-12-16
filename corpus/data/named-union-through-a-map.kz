@@ -1,0 +1,8 @@
+// expect: output
+// | 1
+// rules: D22
+
+union Json(int, string, Map<string, Json>)
+
+Json j = 1
+print(j)
