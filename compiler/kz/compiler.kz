@@ -3038,7 +3038,7 @@ class Emit(
     Runtime Rt,
     mut List<Function> Functions,
     mut List<Record> Records,
-    List<Enumeration> Enums,
+    mut List<Enumeration> Enums,
     List<Alias> Aliases,
     mut List<Shape> Unions,
     mut Map<string, int> UnionAt,
@@ -3392,6 +3392,7 @@ void | Fail Declarations(Emit e) {
         Values(x)
     }
 
+    BuiltIns(e)
     for a in e.Aliases {
         NewType(e, a.Id, a.Line)
         e.UnionAt[a.Id] = e.Unions.Count
@@ -3514,6 +3515,28 @@ void | Fail Declarations(Emit e) {
         }
     }
 }
+
+// S1, T15: the types every file sees, which no file declares (V9), read from their declarations as the C# checker's `BuiltInTypes`
+// declares them, after the file's own types: of those, stage 1 reads `InvalidUtf8`, `IoKind` and `IoError`.
+void | Fail BuiltIns(Emit e) {
+    tokens = Lex(BuiltInText().Bytes, 1)
+    program = ParseProgram(Cursor(tokens, 0, 1))
+    for x in program.Enums {
+        if !e.EnumAt.ContainsKey(x.Id) && !e.RecordAt.ContainsKey(x.Id) {
+            e.EnumAt[x.Id] = e.Enums.Count
+            e.Enums.Add(x)
+        }
+    }
+
+    for r in program.Records {
+        if !e.EnumAt.ContainsKey(r.Id) && !e.RecordAt.ContainsKey(r.Id) {
+            e.RecordAt[r.Id] = e.Records.Count
+            e.Records.Add(r)
+        }
+    }
+}
+
+string BuiltInText() => "data InvalidUtf8(int At)\nenum IoKind \{ NotFound, PermissionDenied, AlreadyExists, NotADirectory, IsADirectory, DirectoryNotEmpty, ReadOnlyFilesystem, FilesystemLoop, StaleNetworkFileHandle, InvalidInput, InvalidFilename, ArgumentListTooLong, StorageFull, FilesystemQuotaExceeded, FileTooLarge, NotSeekable, TooManyLinks, CrossesDevices, ResourceBusy, ExecutableFileBusy, Deadlock, Interrupted, WouldBlock, OutOfMemory, Unsupported, TimedOut, BrokenPipe, AddressInUse, AddressNotAvailable, NetworkDown, NetworkUnreachable, HostUnreachable, ConnectionRefused, ConnectionReset, ConnectionAborted, NotConnected, WriteZero, InvalidData, Other }\ndata IoError(IoKind Kind, int Code, string Path)\n"
 
 // F12: whether two functions take as many parameters of the same types, each at its place.
 bool SameParameters(Function a, Function b) {
@@ -5728,6 +5751,13 @@ Shown ShowOf(Emit e, Value v) {
         // A4: the text its class's `pub string Text()` gives (Showable), a string the call made
         text = Temp(e)
         Line(e, "  {text} = call %kz.str {Symbol(e.Functions[FindFunction(e, "{TypeName(v.Type)}.Text")])}(ptr {v.Ir})")
+        return Shown(text, true)
+    }
+
+    if TypeName(v.Type) == "IoError" {
+        // S1: the words of its kind and its path, by a function of the module (IoErrorText)
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {OtherHelper(e, "io.text", v.Type)}({Ir(v.Type)} {v.Ir})")
         return Shown(text, true)
     }
 
@@ -9943,7 +9973,7 @@ string OtherHelper(Emit e, string kind, Type type) {
 
 // The body of a function of OtherHelper, by the kind its key starts with.
 void OtherBody(Emit e, string key) {
-    for kind in ["release.ends", "release.listed", "equal", "text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "equal", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -9973,6 +10003,12 @@ void KindBody(Emit e, string kind, Type type) {
         // A3: the name of its type and its fields, as the C# emitter's `DerivedText` writes it
         shown = RecordText(e, TheRecord(e, TypeName(type)), "%a0")
         Line(e, "  ret %kz.str {shown.Ir}")
+        Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
+        return
+    }
+
+    if kind == "io.text" {
+        IoErrorText(e)
         Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
         return
     }
@@ -10480,6 +10516,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
 
     if named == "string" {
         return StringCall(e, m)
+    }
+
+    if named == "File" {
+        return FileCall(e, m)
     }
 
     if (named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type)) || ListOwner(e, m.Args[0]) != "" {
@@ -11680,6 +11720,167 @@ void TextBody(Emit e, Type type) {
     Line(e, "  ret %kz.str {joined}")
 }
 
+// ---- files (S1, S6) ------------------------------------------------------------------------------------------------------------
+
+// S6: `File.ReadAll(path)`, the bytes of the file at the path or the case `IoError` (S1), as the C# emitter's `EmitPathCall` reads it:
+// the path as C reads it (the runtime's `CPath`), a NUL byte in which ends the call with `InvalidInput` and the number 0; the file read
+// whole by the function the C# emitter writes for it, `file.read.all`, which stage 1 calls in the runtime's IR as it calls the
+// runtime's own; a result below 0 the case `IoError` of the kind and the number the runtime's `ErrorKind` and `ErrorCode` give, with
+// the path, and the bytes read let go of; then the runtime's `WaitCut`, which ends a call a deadline cut (issue 750). The path is
+// borrowed for the call. A path of another type and every other member of `File` are not read.
+Value | Fail FileCall(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    if id != "ReadAll" {
+        return Unsupported(m.Line, "the member `{id}` of `File`")
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`File.ReadAll` takes one argument, a path (S6, F13)")
+    }
+
+    path = Evaluate(e, m.Args[1], StringType())
+    if path.Type != StringType() {
+        return Unsupported(m.Line, "`File.ReadAll` of another value than a `string`")
+    }
+
+    mut cases = List<Type>()
+    cases.Add(BytesType())
+    cases.Add(RecordType("IoError"))
+    whole = UnionType(e, cases)
+    slot = NewSlot(e, Ir(whole))
+    cut = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {cut}")
+    copy = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {path.Ir})")
+    nul = Label(e)
+    named = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {copy}, null")}, label %{nul}, label %{named}")
+    Open(e, nul)
+    IoFailed(e, whole, slot, "{KindAt(e, "InvalidInput")}", "0", path.Ir, done)
+    Open(e, named)
+    list = NewSlot(e, "ptr")
+    Line(e, "  store ptr null, ptr {list}")
+    r = Got(e, "call i64 {Fn(e, "file.read.all")}(ptr {copy}, ptr {list})")
+    Line(e, "  call void {Fn(e, "rt.common.FreePath.")}(ptr {copy}, %kz.str {path.Ir})")
+    failed = Label(e)
+    read = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {r}, 0")}, label %{failed}, label %{read}")
+    Open(e, failed)
+    Line(e, "  store i64 {r}, ptr {cut}")
+    Released(e, Value(BytesType(), Got(e, "load ptr, ptr {list}"), false))
+    // the kind in the `i8` the C# emitter lays `IoKind` out in, its values all below 256 (Lower.EnumBits), widened to stage 1's `i32`
+    kind = Got(e, "zext i8 {Got(e, "call i8 {Fn(e, "rt.sys.ErrorKind.")}(i64 {r})")} to i32")
+    code = Got(e, "call i32 {Fn(e, "rt.sys.ErrorCode.")}(i64 {r})")
+    IoFailed(e, whole, slot, kind, code, path.Ir, done)
+    Open(e, read)
+    bytes = Got(e, "load ptr, ptr {list}")
+    Line(e, "  store {Ir(whole)} {MakeUnion(e, whole, BytesType(), bytes)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    failure = Got(e, "load i64, ptr {cut}")
+    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {failure}, %kz.str {e.FileText}, i32 {m.Line})")
+    return Value(whole, Got(e, "load {Ir(whole)}, ptr {slot}"), false)
+}
+
+// S1: the case `IoError` of the kind, the number and the path, which it holds a count of, as the C# emitter's `Fail` makes it.
+void IoFailed(Emit e, Type whole, string slot, string kind, string code, string path, string done) {
+    Retained(e, Value(StringType(), path, false))
+    error = Ir(RecordType("IoError"))
+    withKind = Got(e, "insertvalue {error} undef, i32 {kind}, 0")
+    withCode = Got(e, "insertvalue {error} {withKind}, i32 {code}, 1")
+    value = Got(e, "insertvalue {error} {withCode}, %kz.str {path}, 2")
+    Line(e, "  store {Ir(whole)} {MakeUnion(e, whole, RecordType("IoError"), value)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+}
+
+// The number of the kind of `IoKind` named, for an error that is not the system's (S1).
+long KindAt(Emit e, string name) {
+    x = TheEnum(e, "IoKind")
+    for i in 0..<x.Values.Count {
+        if x.Values[i].Id == name {
+            return Stored(x, i)
+        }
+    }
+
+    return 0
+}
+
+// S1: the text of the `IoError` in `%a0`, as the C# emitter's `IoErrorText` writes it: the words of its kind, its name's words in
+// lower case, a colon and its path, `not found: data/x.bin`, or the words alone where the path is empty; the words of `Other` with the
+// system's number after them, `other (os error 24)`.
+void IoErrorText(Emit e) {
+    x = TheEnum(e, "IoKind")
+    type = Ir(RecordType("IoError"))
+    value = Got(e, "extractvalue {type} %a0, 0")
+    path = Got(e, "extractvalue {type} %a0, 2")
+    count = Got(e, "and i64 {Got(e, "extractvalue %kz.str {path}, 1")}, 9223372036854775807")
+    empty = Got(e, "icmp eq i64 {count}, 0")
+    other = Label(e)
+    mut labels = List<string>()
+    mut arms = ""
+    for i in 0..<x.Values.Count {
+        label = Label(e)
+        labels.Add(label)
+        arms = "{arms} i32 {Stored(x, i)}, label %{label}"
+    }
+
+    Line(e, "  switch i32 {value}, label %{other} [{arms} ]")
+    for i in 0..<x.Values.Count {
+        Open(e, labels[i])
+        alone = Label(e)
+        joined = Label(e)
+        words = KindWords(x.Values[i].Id)
+        if x.Values[i].Id == "Other" {
+            // the system's number after the words, as Rust's text writes it (the owner, 2026-10-29, "Number for Other")
+            code = Got(e, "sext i32 {Got(e, "extractvalue {type} %a0, 1")} to i64")
+            Line(e, "  br i1 {empty}, label %{alone}, label %{joined}")
+            Open(e, alone)
+            mut bare = List<Piece>()
+            bare.Add(Piece(Constant(e, "other (os error "), false, false))
+            bare.Add(Piece(code, true, false))
+            bare.Add(Piece(Constant(e, ")"), false, false))
+            Line(e, "  ret %kz.str {Joined(e, bare)}")
+            Open(e, joined)
+            mut full = List<Piece>()
+            full.Add(Piece(Constant(e, "other (os error "), false, false))
+            full.Add(Piece(code, true, false))
+            full.Add(Piece(Constant(e, "): "), false, false))
+            full.Add(Piece(path, false, false))
+            Line(e, "  ret %kz.str {Joined(e, full)}")
+        } else {
+            Line(e, "  br i1 {empty}, label %{alone}, label %{joined}")
+            Open(e, alone)
+            Line(e, "  ret %kz.str {Constant(e, words)}")
+            Open(e, joined)
+            mut pieces = List<Piece>()
+            pieces.Add(Piece(Constant(e, "{words}: "), false, false))
+            pieces.Add(Piece(path, false, false))
+            Line(e, "  ret %kz.str {Joined(e, pieces)}")
+        }
+    }
+
+    Open(e, other)
+    Line(e, "  unreachable")
+}
+
+// The words of a name in lower case, split before each capital letter: `NotADirectory` is `not a directory`.
+string KindWords(string name) {
+    mut out = Bytes()
+    for b in name.Bytes {
+        if b >= 65 && b <= 90 {
+            if out.Count > 0 {
+                out.Add(byte(32))
+            }
+
+            out.Add(byte(b + 32))
+        } else {
+            out.Add(b)
+        }
+    }
+
+    return string.FromUtf8Lossy(out)
+}
+
 // ---- `null`, `??` and `mut` arguments (N1, N3, N4, N10, M7) -------------------------------------------------------------------
 
 // N6, N1: the literal `null`, a value of the nullable type that stands where it is given; where no type stands, or a type that holds
@@ -11999,7 +12200,9 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // freed (M3, M9, M11), its text (A4), the bytes of a string and the string of bytes (T15); the program's arguments and their refusal
 // (S13), the end of a top-level `return` with a value (F17); a map's block, made under the system's randomness, counted, copied,
 // probed, grown, rehashed, switched onto SipHash-1-3, changed, walked and freed, the hash of a key, and the end of a program whose
-// system gave no randomness (M9, M10); the reading of the monotonic clock (S25).
+// system gave no randomness (M9, M10); the reading of the monotonic clock (S25); and a file read whole (S6), the path as C reads it
+// and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
+// deadline cut (S1).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -12040,6 +12243,12 @@ List<string> Wanted() {
     keys.Add("rt.common.InvalidArgument.")
     keys.Add("rt.sys.Exit.")
     keys.Add("rt.sys.MonotonicNow.")
+    keys.Add("rt.common.CPath.")
+    keys.Add("rt.common.FreePath.")
+    keys.Add("file.read.all")
+    keys.Add("rt.sys.ErrorKind.")
+    keys.Add("rt.sys.ErrorCode.")
+    keys.Add("rt.common.WaitCut.")
     for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk"] {
         keys.Add("std.{name}.")
     }
@@ -13264,4 +13473,24 @@ test "where the runtime's IR names its object, stage 1 writes a module of its ow
         }
         Fail f => check(f.Text == "")
     }
+}
+
+test "File.ReadAll gives the bytes of a file or the case IoError, whose text names its kind and its path (S1, S6)" {
+    program = "match File.ReadAll(\"a.txt\") \{\n    Bytes b => print(b.Count)\n    IoError x => print(\"\{x}!\")\n}\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call ptr @\"rt.common.CPath.\"(%kz.str "))
+    check(Writes(program, " = insertvalue %\"stage1.d.IoError\" undef, i32 9, 0\n"))
+    check(Writes(program, " = call i64 @\"file.read.all\"(ptr "))
+    check(Writes(program, "  call void @\"rt.common.FreePath.\"(ptr "))
+    check(Writes(program, " = call i8 @\"rt.sys.ErrorKind.\"(i64 "))
+    check(Writes(program, " = call i32 @\"rt.sys.ErrorCode.\"(i64 "))
+    check(Writes(program, "  call void @\"rt.common.WaitCut.\"(i64 "))
+    check(Writes(program, " = call %kz.str @\"stage1.io.text.IoError\"(%\"stage1.d.IoError\" "))
+    check(Writes(program, "define internal %kz.str @\"stage1.io.text.IoError\"(%\"stage1.d.IoError\" %a0) \{\n"))
+    check(Writes(program, "\"not a directory\"") && Writes(program, "\"not a directory: \"") && Writes(program, "\"other (os error \""))
+    check(Writes(program, "%\"stage1.d.IoError\" = type \{ i32, i32, %kz.str }\n"))
+    check(KindWords("NotADirectory") == "not a directory" && KindWords("Other") == "other")
+    check(Verdict("match File.ReadAll() \{\n    Bytes b => print(b.Count)\n    IoError x => print(x)\n}\n") == "1 argument-mismatch")
+    check(Verdict("match File.ReadAll(1) \{\n    Bytes b => print(b.Count)\n    IoError x => print(x)\n}\n") == "1 not supported")
+    check(Verdict("match File.Open(\"a\") \{\n    IoError x => print(x)\n    else => print(1)\n}\n") == "1 not supported")
 }
