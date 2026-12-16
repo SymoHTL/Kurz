@@ -9927,14 +9927,21 @@ bool ListedIn(Emit e, Type type) {
 bool Chained(Emit e, Type type) {
     mut walked = Map<string, int>()
     if IsMap(type) {
-        return ReachesList(e, KeyOfMap(e, type), TypeName(type), mut walked) || ReachesList(e, ValueOfMap(e, type), TypeName(type), mut walked)
+        keys = ReachesList(e, KeyOfMap(e, type), TypeName(type), mut walked)
+        if keys {
+            return true
+        }
+
+        values = ReachesList(e, ValueOfMap(e, type), TypeName(type), mut walked)
+        return values
     }
 
     if !IsList(type) {
         return false
     }
 
-    return ReachesList(e, ItemType(e, type), TypeName(type), mut walked)
+    items = ReachesList(e, ItemType(e, type), TypeName(type), mut walked)
+    return items
 }
 
 // Whether a value of the type holds the list or the map type named `target` through plain `data` values, unions, lists and maps,
@@ -9952,7 +9959,8 @@ bool ReachesList(Emit e, Type type, string target, mut Map<string, int> walked) 
                 found = true
             } else if !walked.ContainsKey(key) {
                 walked[key] = 1
-                found = ReachesList(e, ItemOf(e, l), target, mut walked)
+                items = ReachesList(e, ItemOf(e, l), target, mut walked)
+                found = items
             }
         }
         MapOf m => {
@@ -9961,23 +9969,30 @@ bool ReachesList(Emit e, Type type, string target, mut Map<string, int> walked) 
                 found = true
             } else if !walked.ContainsKey(key) {
                 walked[key] = 1
-                found = ReachesList(e, KeyType(e, m.Key), target, mut walked) || ReachesList(e, KeyType(e, m.Value), target, mut walked)
+                keys = ReachesList(e, KeyType(e, m.Key), target, mut walked)
+                found = keys
+                if !found {
+                    values = ReachesList(e, KeyType(e, m.Value), target, mut walked)
+                    found = values
+                }
             }
         }
         DataOf d => {
             if !walked.ContainsKey(d.Name) {
                 walked[d.Name] = 1
                 for f in TheRecord(e, d.Name).Fields {
-                    if !found && ReachesList(e, f.Type, target, mut walked) {
-                        found = true
+                    if !found {
+                        reached = ReachesList(e, f.Type, target, mut walked)
+                        found = reached
                     }
                 }
             }
         }
         UnionOf => {
             for c in CasesOf(e, type) {
-                if !found && ReachesList(e, c, target, mut walked) {
-                    found = true
+                if !found {
+                    reached = ReachesList(e, c, target, mut walked)
+                    found = reached
                 }
             }
         }
