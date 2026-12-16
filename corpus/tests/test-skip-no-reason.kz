@@ -1,0 +1,7 @@
+// expect: error syntax at 5
+// rules: Y27
+
+// `skip` takes its reason, a string literal of one line with no hole and at least one character, as a test's name is (Y1)
+test "adds" skip {
+    check 1 + 1 == 2
+}

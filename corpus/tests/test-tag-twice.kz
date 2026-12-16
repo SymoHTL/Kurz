@@ -1,0 +1,7 @@
+// expect: error syntax at 5
+// rules: Y27
+
+// a tag stands once among a test's tags
+test "adds" tags fast, unit, fast {
+    check 1 + 1 == 2
+}

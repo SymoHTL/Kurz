@@ -288,8 +288,10 @@ words (the owner, 2026-10-29, "Keep these words"), the first on Linux and the se
 no child inherits the lock file, they check on Linux alone, reading `/proc`: on Windows nothing
 checks either.
 
-`kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] <file.kz>` builds the file's tests in
-place of its top-level code, which does not run, once, in a place of its own, and starts the built program once for each test,
+`kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] [--filter <part>] [--only <tag>]...
+[--exclude <tag>]... [--allow-skips] [--format text|json] <file.kz>` builds the file's tests in
+place of its top-level code, which does not run, once, in a place of its own, and starts the built program once for each test
+the options pick that writes no `skip` (Y18),
 at most `--jobs` at a time, by default the logical CPUs .NET reports (`Environment.ProcessorCount`), with no word for the program:
 `--`, an argument and an option after the file are the usage's, since a test reads no `args` (Y2, F17, Y11, Y12). The runner,
 `TestRunner` in `Build/`, names the test a process runs by `KURZ_TEST`, the test's index in the order of the file, and runs each
@@ -303,8 +305,27 @@ writes `test "name" ... ok` or `test "name" ... FAILED (seed 1234)`, the seed of
 what its process wrote on standard output and then on standard error, each line indented by four spaces, on the command's
 standard output as UTF-8 whatever the locale or the console's code page names (`Program.cs`), and then the counts,
 `2 tests: 1 passed, 1 failed, 0 not run`, `1 test:` for one (Y3), and ends with 0 where every test passed and 1 where one failed
-(Q4). The corpus runner runs a case of `// command: test` through the same runner, with the seed 0. A program the checker accepts with no test gets
+(Q4). The corpus runner runs a case of `// command: test` through the same runner, with the seed 0 and no option (`TestRunner.Write`). A program the checker accepts with no test gets
 `error: no test in <file>` and a `help:` line naming the form, and the exit code 1 (Y4, Q6).
+The parser reads a test's words after its name in any order, each once, `tags` with its names, `skip` with its reason and
+`within` with its bound, and the emitter's table of tests (`TestEntry`) carries the value of each test's name, its tags and its
+skip; a word given twice, `tags` with no name, a tag named twice and `skip` with no reason, a string literal of one line with no
+hole and at least one character, are `syntax` at the line of the `test` (Y27). `--filter <part>` picks the tests whose name's
+value holds the part, in its case, `--only <tag>` those that carry one of its tags and `--exclude <tag>` those that carry none of
+its tags, each of the two given as often as wanted, and the three join as an and (`TestOptions.Picks`); a run that picks no test,
+or names a tag no test carries, gets `error: no test matches the filter (<part>)`, `error: no test matches the tags (--only a
+--exclude b)` or both joined by `and`, and the exit code 1, before clang builds anything (`TestRunner.Unmatched`). A test left
+out writes no line, a skipped one starts no process and writes `test "name" ... skipped (<reason>)` in its place, both count as
+not run, and a skip ends the run with 1 unless `--allow-skips` is given (Y3, Y18). `--format json` writes, in place of the text,
+one line of JSON for each test that ran or was skipped and one for the summary, `{"type":"test","name":"adds","result":"passed",
+"ms":3,"seed":"7","output":"..."}`, the fields in that order, the seed a string of its decimal digits, which a number beyond 2^53
+would not keep in JavaScript (RFC 8259, section 6), `result` `passed`, `failed` or `skipped`, a test's `output` the lines
+its text form writes under its line, unindented, or its reason, and the summary's `name` the file as given, its `ms` the run's,
+its `result` `passed` where the exit code is 0, else `failed`, and its `output` the summary line; `Utf8JsonWriter` writes the
+object, and the strings are written by `TestRunner.Quoted`, which escapes `"`, `\` and the control characters alone, since the
+writer's encoders escape U+2028 and every character outside the BMP too. `--format text` is the default, another value gets
+`error: format (<value>)` and the exit code 1 before the build, and a second `--filter`, `--format` or `--allow-skips`, or an
+option with no value, gets the usage (Y18). `CommandTests`, `TestRunnerTests` and `ParserTests` hold each of these.
 The run takes the seed `--seed` gives, a `ulong` in digits alone, the word after the flag whatever it is,
 or a new one that the command draws from the system's randomness with .NET's `RandomNumberGenerator`
 before the build, and a failed test's line names it; a value that is no `ulong` gets `error: seed (<the
@@ -409,7 +430,7 @@ Any other command line gets the usage on standard error and the exit code 1:
            kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]
            kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
            kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
-           kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] <file.kz>
+           kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--format text|json] <file.kz>
            kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]
            run and exec pass the words after -- to the program
 
