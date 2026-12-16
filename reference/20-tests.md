@@ -1261,7 +1261,8 @@ processes of `--jobs` put on the system: a cost of a bound of real time (§13, a
 with TF2's and TF18's, which none of them states).
 
 The bound a test writes is a number literal of a duration, its sign included, as a declaration's clause takes its
-bound (U41), so that the runner reads it from the build: another expression there is `syntax`, a number of another
+bound (U41), so that the runner reads it from the build: another expression there is `syntax` alone, with no error of
+its type, a `duration?` variable's `nullable-unchecked` among them, a number of another
 type `type-mismatch`, and a duration of 0 ns or less `bound-not-positive`, each at the line of the bound
 (§13, assumed there: a literal alone, the reading of the build). At the bound the runner ends the test's process with every
 process it started, on Linux its process group and on Windows its job object, ended whole, as cargo-nextest ends a

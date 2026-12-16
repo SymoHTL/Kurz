@@ -7706,7 +7706,7 @@ test's name and its block `within` is the word too, before the test's own bound 
 §13, the owner, 2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own bound"); this build reads it there,
 right after the test's name (Y16). A test's own bound is a number literal of a duration, its
 sign included, which `kurz test` reads from the build before it starts the test's process (Y12), another expression there
-being `syntax` at its line (Y16) *(§13, assumed there: question 2 of the reading of the round of pull request 837, at its
+being `syntax` at its line alone, with no error of its type, a `duration?` variable's `nullable-unchecked` among them (Y16) *(§13, assumed there: question 2 of the reading of the round of pull request 837, at its
 default, a constant as T25 reads one, narrowed to the literal alone the build reads)*. The bound is a
 `duration`, read as a condition is (C3): a value of another type there is
 `type-mismatch`, a `duration?` is `nullable-unchecked` (N2), and a call with a `void` success is `syntax` (O10); and a `{`
