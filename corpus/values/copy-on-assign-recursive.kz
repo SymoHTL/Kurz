@@ -1,0 +1,15 @@
+// expect: output
+// | [Node { Value = 9, Rest = Node { Value = 2, Rest = End } }, Node { Value = 2, Rest = End }]
+// | [Node { Value = 1, Rest = End }, Node { Value = 2, Rest = End }]
+// | false
+// rules: M3
+
+data End
+data Node(int Value, Node | End Rest)
+
+mut xs = [Node(1, End), Node(2, End)]
+ys = xs
+xs[0] = Node(9, xs[1])
+print(xs)
+print(ys)
+print(xs == ys)
