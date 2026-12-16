@@ -4224,6 +4224,390 @@ Main() else {
 }
 ```
 
+Case: [system/read-all-crash.kz](../corpus/system/read-all-crash.kz)
+```kurz
+// `Boom`, a call `Helper` makes in the chain of `Outer`'s message (U17), is let in while `Outer`'s `File.ReadAll` waits on the pool
+// of threads for blocking calls for its read of a FIFO, and its crash closes the descriptor that call opened, which no `File`
+// holds, as it closes a handle of its heap: at the end of the read the pool still makes, once the top-level code wrote a byte to
+// the FIFO and closed it (issue 808). The count of the descriptors of the process in `/proc/self/fd` while the read runs holds
+// that descriptor and the FIFO's writer, and after it is read again while there are more than before the crash, 100 ms apart, at
+// most 100 times, since no event of the program follows the end of a read whose caller fell. `Reader`'s whole read of a file
+// before the count makes the pool's threads. Each count leaves out every descriptor whose fdinfo gives the flags `02000002`, a
+// poller's (`parallel-file-crash`). S10 alone is the subject, the descriptor of a call whose actor fell closed; S6, U17, U20 and
+// U25 it passes through
+actor Helper {
+    pub void Poke(Napper n) {
+        Environment.Sleep(500ms)
+        print(n.Boom())
+    }
+}
+
+actor Napper {
+    pub int Outer(Helper helper) {
+        send helper.Poke(this)
+        bytes = File.ReadAll("read-all-crash") else {
+            IoError e => return -1
+        }
+
+        return bytes.Count
+    }
+
+    pub int Boom() {
+        throw "boom"
+    }
+}
+
+actor Caller(Napper N, Helper H) {
+    pub void Go() {
+        print(N.Outer(H))
+    }
+
+    pub string Done() => "done"
+}
+
+actor Reader {
+    pub int Size() {
+        bytes = File.ReadAll("read-all-crash.txt") else {
+            IoError e => return -1
+        }
+
+        return bytes.Count
+    }
+}
+
+// whether the descriptor `name` counts: an fdinfo that can be read and gives no flags `02000002`, an `epoll`'s
+bool Counted(string name) {
+    info = File.ReadAll("/proc/self/fdinfo/{name}") else {
+        IoError => return false
+    }
+
+    text = string.FromUtf8(info) else {
+        InvalidUtf8 => ""
+    }
+
+    return !text.Contains("flags:\t02000002\n")
+}
+
+// the descriptors of the process but each `epoll`
+int | IoError Count() {
+    mut count = 0
+    for name in Directory.List("/proc/self/fd") {
+        if Counted(name) {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
+// the descriptors more than `before`, read again 100 ms apart while there are more, at most 100 times
+int | IoError Settled(int before) {
+    mut more = Count() - before
+    mut tries = 0
+    while more > 0 && tries < 100 {
+        Environment.Sleep(100ms)
+        more = Count() - before
+        tries = tries + 1
+    }
+
+    return more
+}
+
+void | IoError | ExitError Main() {
+    File.WriteAll("read-all-crash.txt", "k".Bytes)
+    Command.New("mkfifo").Arg("read-all-crash").Status()
+    reader = spawn Reader()
+    print(reader.Size())
+    poker = spawn Helper() on crash stop
+    napper = spawn Napper()
+    c = spawn Caller(napper, poker) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    before = Count()
+    send c.Go()
+    w = File.Create("read-all-crash")
+    print(c.Done())
+    print("read running: {Count() - before} descriptors more")
+    w.Write("x".Bytes)
+    w.Close()
+    print("read ended: {Settled(before)} descriptors more")
+    File.Delete("read-all-crash")
+    File.Delete("read-all-crash.txt")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
+Case: [system/write-all-crash.kz](../corpus/system/write-all-crash.kz)
+```kurz
+// `Boom`, a call `Helper` makes in the chain of `Outer`'s message (U17), is let in while `Outer`'s `File.WriteAll` of 1 MiB waits
+// on the pool of threads for blocking calls for its write to a FIFO, and its crash closes the descriptor that call opened, which
+// no `File` holds, as it closes a handle of its heap: at the end of the write the pool still makes, once the top-level code read
+// the whole MiB from the FIFO, and no further, since the reader's end of the input comes only with that close (issue 808). The
+// count of the descriptors of the process in `/proc/self/fd` while the write runs holds that descriptor and the FIFO's reader,
+// and after it is read again while there are more than before the crash, 100 ms apart, at most 100 times, since no event of the
+// program follows the end of a write whose caller fell. `Reader`'s whole read of a file before the count makes the pool's threads.
+// Each count leaves out every descriptor whose fdinfo gives the flags `02000002`, a poller's (`parallel-file-crash`). S10 alone
+// is the subject, the descriptor of a call whose actor fell closed; S6, U17, U20 and U25 it passes through
+actor Helper {
+    pub void Poke(Napper n) {
+        Environment.Sleep(500ms)
+        print(n.Boom())
+    }
+}
+
+actor Napper {
+    pub int Outer(Helper helper) {
+        mut big = Bytes()
+        while big.Count < 1048576 {
+            big.Add(byte(120))
+        }
+
+        send helper.Poke(this)
+        File.WriteAll("write-all-crash", big) else {
+            IoError e => return -1
+        }
+
+        return big.Count
+    }
+
+    pub int Boom() {
+        throw "boom"
+    }
+}
+
+actor Caller(Napper N, Helper H) {
+    pub void Go() {
+        print(N.Outer(H))
+    }
+
+    pub string Done() => "done"
+}
+
+actor Reader {
+    pub int Size() {
+        bytes = File.ReadAll("write-all-crash.txt") else {
+            IoError e => return -1
+        }
+
+        return bytes.Count
+    }
+}
+
+// whether the descriptor `name` counts: an fdinfo that can be read and gives no flags `02000002`, an `epoll`'s
+bool Counted(string name) {
+    info = File.ReadAll("/proc/self/fdinfo/{name}") else {
+        IoError => return false
+    }
+
+    text = string.FromUtf8(info) else {
+        InvalidUtf8 => ""
+    }
+
+    return !text.Contains("flags:\t02000002\n")
+}
+
+// the descriptors of the process but each `epoll`
+int | IoError Count() {
+    mut count = 0
+    for name in Directory.List("/proc/self/fd") {
+        if Counted(name) {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
+// the descriptors more than `before`, read again 100 ms apart while there are more, at most 100 times
+int | IoError Settled(int before) {
+    mut more = Count() - before
+    mut tries = 0
+    while more > 0 && tries < 100 {
+        Environment.Sleep(100ms)
+        more = Count() - before
+        tries = tries + 1
+    }
+
+    return more
+}
+
+void | IoError | ExitError Main() {
+    File.WriteAll("write-all-crash.txt", "k".Bytes)
+    Command.New("mkfifo").Arg("write-all-crash").Status()
+    reader = spawn Reader()
+    print(reader.Size())
+    poker = spawn Helper() on crash stop
+    napper = spawn Napper()
+    c = spawn Caller(napper, poker) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    before = Count()
+    send c.Go()
+    r = File.Open("write-all-crash")
+    print(c.Done())
+    print("write running: {Count() - before} descriptors more")
+    mut drained = 0
+    mut bytes = Bytes()
+    mut n = 1
+    while drained < 1048576 && n > 0 {
+        bytes.Clear()
+        n = r.Read(mut bytes, 65536)
+        drained = drained + n
+    }
+
+    r.Close()
+    print("drained {drained}, write ended: {Settled(before)} descriptors more")
+    File.Delete("write-all-crash")
+    File.Delete("write-all-crash.txt")
+}
+
+Main() else {
+    IoError e => print(e)
+    ExitError e => print(e)
+}
+```
+
+Case: [system/connect-crash.kz](../corpus/system/connect-crash.kz)
+```kurz
+// `Boom`, a call `Helper` makes in the chain of `Outer`'s message (U17), is let in while `Outer`'s `TcpStream.Connect` waits in
+// the poller for its connection, and its crash closes the socket that call opened, which no `TcpStream` holds, as it closes
+// a handle of its heap. The connection waits since the listener accepts nothing and its queue of connections that wait is full,
+// which the top-level code finds by connecting with the second form of `Connect` while none gives `TimedOut`, as
+// `connect-timeout` fills it. The count of the descriptors of the process in `/proc/self/fd` while the connection waits holds
+// its socket, and after the crash it is the count before. `Reader`'s whole read of a file before the count makes the pool's
+// threads and the descriptor that wakes them. Each count leaves out every descriptor whose fdinfo gives the flags `02000002`, a
+// poller's (`parallel-file-crash`). S10 alone is the subject, the socket of a call whose actor fell closed; S9,
+// U17, U20 and U25 it passes through
+actor Helper {
+    pub void Poke(Napper n, int before) {
+        Environment.Sleep(300ms)
+        print("connect running: {More(before)} descriptors more")
+        print(n.Boom())
+    }
+}
+
+actor Napper {
+    pub int Outer(Helper helper, int port, int before) {
+        send helper.Poke(this, before)
+        stream = TcpStream.Connect("127.0.0.1:{port}") else {
+            IoError e => return -1
+        }
+
+        stream.Close() else {
+            IoError e => return -2
+        }
+
+        return 1
+    }
+
+    pub int Boom() {
+        throw "boom"
+    }
+}
+
+actor Caller(Napper N, Helper H) {
+    pub void Go(int port, int before) {
+        print(N.Outer(H, port, before))
+    }
+
+    pub string Done() => "done"
+}
+
+actor Reader {
+    pub int Size() {
+        bytes = File.ReadAll("/proc/self/stat") else {
+            IoError e => return -1
+        }
+
+        return bytes.Count
+    }
+}
+
+// whether the descriptor `name` counts: an fdinfo that can be read and gives no flags `02000002`, an `epoll`'s
+bool Counted(string name) {
+    info = File.ReadAll("/proc/self/fdinfo/{name}") else {
+        IoError => return false
+    }
+
+    text = string.FromUtf8(info) else {
+        InvalidUtf8 => ""
+    }
+
+    return !text.Contains("flags:\t02000002\n")
+}
+
+// the descriptors of the process but each `epoll`
+int | IoError Count() {
+    mut count = 0
+    for name in Directory.List("/proc/self/fd") {
+        if Counted(name) {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
+// the descriptors more than `before`, -1 where the count fails
+int More(int before) {
+    count = Count() else {
+        IoError => return -1
+    }
+
+    return count - before
+}
+
+void | IoError Main() {
+    listener = TcpListener.Bind("127.0.0.1:0")
+    mut held = List<TcpStream>()
+    mut full = false
+    while !full && held.Count < 1000 {
+        match TcpStream.Connect("127.0.0.1:{listener.Port}", 100ms) {
+            TcpStream s => held.Add(s)
+            IoError e => {
+                print(e.Kind)
+                full = true
+            }
+        }
+    }
+
+    reader = spawn Reader()
+    print(reader.Size() > 0)
+    poker = spawn Helper() on crash stop
+    napper = spawn Napper()
+    c = spawn Caller(napper, poker) on crash (e) {
+        match e.Reason {
+            RuntimeError r => print(r.Kind)
+        }
+
+        restart
+    }
+
+    before = Count()
+    send c.Go(listener.Port, before)
+    print(c.Done())
+    print("{Count() - before} descriptors more")
+}
+
+Main() else {
+    IoError e => print(e)
+}
+```
+
 Case: [system/park-command-crash.kz](../corpus/system/park-command-crash.kz)
 ```kurz
 // `Boom`, a call `Helper` makes in the chain of `Outer`'s message (U17), is let in while `Outer` waits in the poller for a child,
