@@ -665,7 +665,17 @@ ones after `0x` and binary ones after `0b`, with `_` between digits and after th
 type of its ladder that holds it, `constant-overflow` where it does not fit, an expression of literals folding in the type it
 takes, and a literal the C# lexer refuses is `syntax`. It reads the wrapping operators `+%`, `-%` and `*%`, which take the wider
 of two types of one signedness and check nothing in any build (T12), and `&`, `|`, `^`, `~`, `<<` and `>>` at the levels C#
-binds them, a shift taking its left operand's type and its count modulo that type's width (T22). It reads the types
+binds them, a shift taking its left operand's type and its count modulo that type's width (T22). It reads the floating-point
+types `double` and `float` (T2): a real literal, digits with a fraction, an exponent or the suffix `f` or `d`, a `.` before its
+first digit among them, the nearest value to its digits, rounded once, a tie to the even one, and `constant-overflow` past the
+range of its type (L11, T6); a literal takes the floating-point type that reaches it, an integer literal among them, else its own
+(L17); `MaxValue` and `MinValue`, constants, and another member `unknown-name` (V10); an integer widens into either and a `float`
+into a `double`, as their nearest value (T23); `+`, `-`, `*`, `/`, `%` and the comparisons of a real and a number in their common
+type, IEEE 754's operations, which raise nothing (T18, T25); the conversions to and from them, the fraction dropped toward zero,
+a constant at the build and `constant-overflow` where it does not fit, a value at run time `overflow` in a test build and
+saturated in a release build, tested as the C# emitter tests it (T26); their print and their formats, by the runtime's functions
+of their bits, `D` and `X` `format-mismatch` (A8, A14, X13); and `==`, IEEE's at the top, in a list's items and in a union's
+case, and C#'s `Equals`, NaN equal to NaN, in a field of a `data` value (D3, M9). It reads the types
 `instant` and `duration`, each the `i64` of its nanoseconds, a count with a unit of time from `ns` to `days` (L14), `instant.Now`,
 `t.Elapsed`, which raises `overflow` in every build (S25, T31), and the comparison of two durations or of two instants (T36); and
 functions of one name told apart by their parameters, two of the same types `duplicate-function` at the second one's line, a call
@@ -712,10 +722,12 @@ members, a change
 of a list or a map that no variable holds, a field's list or map among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,
 a `match` on one and a literal arm over a case of one, a map of keys of one and the format of one in a hole but for a `byte`'s,
-a number literal
-with a fraction, an exponent, the suffix `f`, `d` or `m` or a unit of size, a literal arm with a suffix, a literal past a
+a `match` on a floating-point value, a number literal
+with the suffix `m`, a unit of size or a fraction and a unit, a literal arm with a suffix or of a real literal, a literal past a
 `long` and a constant of 64 bits past 2 to the 61st, the bound within which stage 1 folds constants in a `long` *(assumed:
-the bound)*, `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
+the bound)*, an operator of real constants converted to an integer, whose value stage 1 computes at run time *(assumed)*, a
+call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
+keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
 call on a type's name, two
 variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a

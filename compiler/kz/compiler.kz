@@ -781,10 +781,15 @@ bool IsKeyword(string word) => match word {
     "null" => true
     "instant" => true
     "duration" => true
+    "double" => true
+    "float" => true
     else => false
 }
 
-bool IsType(string word) => IsIntegerWord(word) || word == "bool" || word == "string" || IsTime(word)
+bool IsType(string word) => IsIntegerWord(word) || IsRealWord(word) || word == "bool" || word == "string" || IsTime(word)
+
+// T2, T26: the names of the floating-point types, `double` of 64 bits and `float` of 32, IEEE 754's binary64 and binary32.
+bool IsRealWord(string word) => word == "double" || word == "float"
 
 // T2: the names of the integer types.
 bool IsIntegerWord(string word) => word == "int" || word == "long" || word == "byte" || word == "sbyte" || word == "short" || word == "ushort" || word == "uint" || word == "ulong"
@@ -834,8 +839,6 @@ bool IsRefused(string word) => match word {
     "raw" => true
     "use" => true
     "throw" => true
-    "float" => true
-    "double" => true
     "decimal" => true
     "char" => true
     "timestamp" => true
@@ -878,8 +881,10 @@ data Lexed(Token Token, int End)
 // after a prefix, a `_` at the end, a unit after a prefix, an integer suffix holding a lower-case `l`, a suffix `f`, `d` or `m`
 // after a prefix and a tail that is neither a suffix nor a unit are `syntax` (E4). The token holds the value's decimal digits and
 // the suffix `U`, `L` or `UL`, which `UL` and `LU` in either case write (NumberOf); digits followed by a unit of time are a
-// `duration` (L14). A fraction, an exponent, the suffixes `f`, `d` and `m`, a unit of size and a value past the range of a `long`
-// are not read.
+// `duration` (L14). A real literal, decimal digits with a fraction (a `.` and a digit), an exponent (`e` or `E`, a sign or none and a
+// digit) or the suffix `f` or `d` in either case, holds its digits and its suffix in lower case (RealDigits); a `_` before the `.` or
+// the exponent, an integer suffix after a fraction or an exponent and a unit after an exponent are `syntax`. The suffix `m`, a unit
+// of size, a fraction with a unit and an integer past the range of a `long` are not read.
 Lexed | Fail LexNumber(Bytes source, int start, int line) {
     n = source.Count
     mut at = start
@@ -911,20 +916,38 @@ Lexed | Fail LexNumber(Bytes source, int start, int line) {
         at = at + 1
     }
 
-    if count == 0 {
+    if count == 0 && radix != 10 {
         return Fail(line, "syntax", "a number needs digits after its prefix (L11)")
+    }
+
+    mut fraction = false
+    mut exponent = false
+    if radix == 10 && at + 1 < n && source[at] == 46 && IsDigit(source[at + 1]) {
+        if at > start && source[at - 1] == 95 {
+            return Fail(line, "syntax", "a `_` stands between digits (L11), not before the `.` of a fraction")
+        }
+
+        fraction = true
+        at = at + 1
+        while at < n && (source[at] == 95 || IsDigit(source[at])) {
+            at = at + 1
+        }
+    }
+
+    if radix == 10 && at + 1 < n && (source[at] == 101 || source[at] == 69) && (IsDigit(source[at + 1]) || (at + 2 < n && (source[at + 1] == 43 || source[at + 1] == 45) && IsDigit(source[at + 2]))) {
+        if source[at - 1] == 95 {
+            return Fail(line, "syntax", "a `_` stands between digits (L11), not before the exponent")
+        }
+
+        exponent = true
+        at = at + 2
+        while at < n && (source[at] == 95 || IsDigit(source[at])) {
+            at = at + 1
+        }
     }
 
     if source[at - 1] == 95 {
         return Fail(line, "syntax", "a `_` stands between digits (L11), not at the end of a number")
-    }
-
-    if radix == 10 && at + 1 < n && source[at] == 46 && IsDigit(source[at + 1]) {
-        return Unsupported(line, "a number literal with a fraction")
-    }
-
-    if radix == 10 && at + 1 < n && (source[at] == 101 || source[at] == 69) && (IsDigit(source[at + 1]) || source[at + 1] == 43 || source[at + 1] == 45) {
-        return Unsupported(line, "a number literal with an exponent")
     }
 
     mut stop = at
@@ -939,8 +962,20 @@ Lexed | Fail LexNumber(Bytes source, int start, int line) {
         return Fail(line, "syntax", "a number with a unit is written in decimal digits (L14)")
     }
 
+    if (UnitFactor(tail) != 0 || size) && exponent {
+        return Fail(line, "syntax", "a number with a unit is a decimal integer or a decimal fraction, without an exponent (L14)")
+    }
+
     if size {
         return Unsupported(line, "a number literal with a unit of size (L14)")
+    }
+
+    if UnitFactor(tail) != 0 && fraction {
+        return Unsupported(line, "a number literal with a fraction and a unit (L14)")
+    }
+
+    if suffix != "" && (fraction || exponent) {
+        return Fail(line, "syntax", "the integer suffix `{tail}` does not apply to a fraction or an exponent (L11)")
     }
 
     if suffix != "" && tail.Contains("l") {
@@ -952,11 +987,16 @@ Lexed | Fail LexNumber(Bytes source, int start, int line) {
             return Fail(line, "syntax", "the suffix `{tail}` does not apply to a hexadecimal or binary literal (L11)")
         }
 
-        return Unsupported(line, "a number literal with the suffix `{tail}`")
+        if tail == "m" || tail == "M" {
+            return Unsupported(line, "a number literal with the suffix `{tail}`")
+        }
+    } else if tail != "" && suffix == "" && UnitFactor(tail) == 0 {
+        return Fail(line, "syntax", "`{tail}` is neither a suffix nor a unit of a number (L11)")
     }
 
-    if tail != "" && suffix == "" && UnitFactor(tail) == 0 {
-        return Fail(line, "syntax", "`{tail}` is neither a suffix nor a unit of a number (L11)")
+    if fraction || exponent || tail == "f" || tail == "F" || tail == "d" || tail == "D" {
+        // L11: a real literal, its digits as written without `_`, with `e` for the exponent's letter, and a suffix `f` or `d` after them
+        return Lexed(Token(Tk.Number, "{RealDigits(source, start, at)}{RealSuffix(tail)}", line), stop)
     }
 
     if past {
@@ -986,6 +1026,27 @@ long DigitOf(byte b, long radix) {
     }
 
     return digit
+}
+
+// L11: the digits of a real literal as the C# lexer keeps them: the bytes written, without `_`, with `e` for `E`.
+string RealDigits(Bytes source, int from, int to) {
+    mut kept = Bytes()
+    for i in from..<to {
+        if source[i] == 69 {
+            kept.Add(byte(101))
+        } else if source[i] != 95 {
+            kept.Add(source[i])
+        }
+    }
+
+    return string.FromUtf8Lossy(kept)
+}
+
+// L11: a suffix `f` or `d` in lower case, as the C# lexer keeps it; "" for no suffix.
+string RealSuffix(string tail) => match tail {
+    "F" => "f"
+    "D" => "d"
+    else => tail
 }
 
 // L11: the integer suffix a tail writes, `U`, `L` or `UL` (for `UL` and `LU`), each letter in either case; "" for any other tail.
@@ -1034,7 +1095,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
             while at < n && source[at] != 10 {
                 at = at + 1
             }
-        } else if IsDigit(c) {
+        } else if IsDigit(c) || (c == 46 && at + 1 < n && IsDigit(source[at + 1])) {
             number = LexNumber(source, at, line)
             tokens.Add(number.Token)
             at = number.End
@@ -1319,8 +1380,8 @@ HoleAt | Fail HoleEnd(Bytes source, int at, int line) {
 // of a block (C1); the operators `+ - * / %`, `== != < <= > >=` and `&& || !` (T18); the `=` of a declaration or an assignment
 // (V1, V8); the `=>` of a function's body (F2) and of an arm (C4); the `|` between the cases of a union (D9); the ranges `..` and
 // `..<` (C8); the `.` of a member (D1, D12); the brackets of a list and of an index (M9, M11); the wrapping operators `+% -% *%`
-// (T12); and the operators of an integer's bits, `& | ^ ~` and `<<` (T22). A compound assignment, a `.` before a digit and every
-// other sign are `not supported`; `>>` is two signs `>`, which close two lists of a type, `List<List<int>>`, and which the parser
+// (T12); and the operators of an integer's bits, `& | ^ ~` and `<<` (T22). A `.` before a digit opens a fraction (LexNumber). A
+// compound assignment and every other sign are `not supported`; `>>` is two signs `>`, which close two lists of a type, `List<List<int>>`, and which the parser
 // reads as a shift where an operator stands and the first is `Glued` to the second (Lex).
 string | Fail LexSign(Bytes source, int at, int line) {
     n = source.Count
@@ -1399,10 +1460,6 @@ string | Fail LexSign(Bytes source, int at, int line) {
     }
 
     if c == 46 {
-        if IsDigit(d) {
-            return Unsupported(line, "a `.` before a digit")
-        }
-
         return "."
     }
 
@@ -1462,6 +1519,22 @@ Type InstantType() => Prim("instant")
 
 Type DurationType() => Prim("duration")
 
+Type DoubleType() => Prim("double")
+
+Type FloatType() => Prim("float")
+
+// T2, T26: a floating-point type, `double` or `float`.
+bool IsReal(Type type) => type == DoubleType() || type == FloatType()
+
+// L11: the type of a real literal no type reaches, `float` for the suffix `f` and `double` for the others.
+Type OwnRealType(Num n) {
+    if n.Suffix == "f" {
+        return FloatType()
+    }
+
+    return DoubleType()
+}
+
 // M9: `Bytes`, a second name of `List<byte>`.
 Type BytesType() => ListOf("byte")
 
@@ -1499,7 +1572,9 @@ string ListName(string item) {
     return "List<{item}>"
 }
 
-data Num(int Line, long Value, string Suffix)
+// A number literal: an integer's value and its suffix, or a real's digits as written, a `-` before them where one stood directly
+// before the literal, and its suffix, `f`, `d` or none (RealDigits); an integer's digits are "".
+data Num(int Line, long Value, string Suffix, string Digits)
 data Str(int Line, string Value)
 data Truth(int Line, bool Value)
 data Name(int Line, string Id)
@@ -2165,6 +2240,12 @@ Enumeration | Fail ParseEnum(Cursor c) {
             numbered = true
             literal = NumberOf(digits, negative)
             number = literal.Value
+            if literal.Digits != "" {
+                // D20, T1: a real literal, read as its type reads it (RealBits), where the enum's `int` number stands
+                RealBits(literal.Digits, literal.Suffix == "f", digits.Line)
+                return Fail(digits.Line, "type-mismatch", "{Article(OwnRealType(literal))} where an `int` is required (D20, T1)")
+            }
+
             if literal.Suffix != "" {
                 // L10, D20: a literal with an integer suffix is of the type its suffix gives it, which an enum's `int` number takes as
                 // `Coerce` takes a value of that type: `constant-overflow` where it fits none of the suffix's types, `narrowing-conversion`
@@ -2335,7 +2416,7 @@ Stmt | Fail ParseStatement(Cursor c) {
     if word == "return" {
         Take(c)
         if Ends(Peek(c)) || IsSign(Peek(c), "}") || IsSign(Peek(c), ";") {
-            return Return(t.Line, false, Num(t.Line, 0, ""))
+            return Return(t.Line, false, Num(t.Line, 0, "", ""))
         }
 
         value = ParseExpr(c)
@@ -2592,7 +2673,7 @@ Stmt | Fail ParseFor(Cursor c) {
     range = Peek(c)
     if !IsSign(range, "..") && !IsSign(range, "..<") {
         body = ParseBlockAfter(c, c.Last)
-        return For(word.Line, name.Text, second, from, Num(0, 0, ""), false, 0, body)
+        return For(word.Line, name.Text, second, from, Num(0, 0, "", ""), false, 0, body)
     }
 
     Take(c)
@@ -2685,7 +2766,7 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
     t = Peek(c)
     mut kind = 0
     mut type = NoType()
-    mut Expr value = Num(0, 0, "")
+    mut Expr value = Num(0, 0, "", "")
     mut bind = ""
     if IsWord(t, "else") {
         Take(c)
@@ -2703,8 +2784,8 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
             }
 
             literal = NumberOf(digits, IsSign(first, "-"))
-            if literal.Suffix != "" {
-                return Unsupported(digits.Line, "a literal arm with an integer suffix")
+            if literal.Suffix != "" || literal.Digits != "" {
+                return Unsupported(digits.Line, "a literal arm with a suffix or of a real literal")
             }
 
             value = literal
@@ -2747,7 +2828,7 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
 
     SkipNewlines(c)
     mut body = Block(List<Stmt>())
-    mut Expr result = Num(0, 0, "")
+    mut Expr result = Num(0, 0, "", "")
     mut braced = false
     if IsSign(Peek(c), "\{") {
         Take(c)
@@ -3158,11 +3239,11 @@ Expr | Fail ParseAtom(Cursor c) {
     }
 
     t = Take(c)
-    if t.Kind == Tk.Word && IsIntegerWord(t.Text) && IsSign(Peek(c), "(") {
+    if t.Kind == Tk.Word && (IsIntegerWord(t.Text) || IsRealWord(t.Text)) && IsSign(Peek(c), "(") {
         return Call(t.Line, t.Text, ParseArguments(c))
     }
 
-    if (IsWord(t, "string") || IsWord(t, "instant") || (t.Kind == Tk.Word && IsIntegerWord(t.Text)) || IsWord(t, "bool")) && IsSign(Peek(c), ".") {
+    if (IsWord(t, "string") || IsWord(t, "instant") || (t.Kind == Tk.Word && (IsIntegerWord(t.Text) || IsRealWord(t.Text))) || IsWord(t, "bool")) && IsSign(Peek(c), ".") {
         return Name(t.Line, t.Text)
     }
 
@@ -3297,14 +3378,31 @@ Expr | Fail UnitLiteral(Token t, bool negative) {
     }
 
     mut args = List<Expr>()
-    args.Add(Num(t.Line, value, ""))
+    args.Add(Num(t.Line, value, "", ""))
     return Call(t.Line, "duration", args)
 }
 
 // L10, L17: the literal of a number token, its value and its suffix, which the lexer wrote after the value's digits (LexNumber), the
-// value negative where a `-` stands directly before it.
+// value negative where a `-` stands directly before it; a real literal's digits and its suffix, `f` or `d`, which no integer's
+// token holds, as its fraction's `.` and its exponent's `e` are not.
 Num NumberOf(Token t, bool negative) {
     bytes = t.Text.Bytes
+    last = bytes[bytes.Count - 1]
+    if t.Text.Contains(".") || t.Text.Contains("e") || last == 102 || last == 100 {
+        mut digits = t.Text
+        mut suffix = ""
+        if last == 102 || last == 100 {
+            digits = t.Text.Substring(0, bytes.Count - 1)
+            suffix = After(t.Text, bytes.Count - 1)
+        }
+
+        if negative {
+            digits = "-{digits}"
+        }
+
+        return Num(t.Line, 0, suffix, digits)
+    }
+
     mut at = 0
     while at < bytes.Count && IsDigit(bytes[at]) {
         at = at + 1
@@ -3315,7 +3413,7 @@ Num NumberOf(Token t, bool negative) {
         value = 0 - value
     }
 
-    return Num(t.Line, value, t.Text.Substring(at, bytes.Count - at))
+    return Num(t.Line, value, t.Text.Substring(at, bytes.Count - at), "")
 }
 
 // L10: the type of an integer literal that no type reaches: the first type of its suffix's ladder that holds its value, `int` and
@@ -4836,6 +4934,8 @@ string PrimIr(string name) => match name {
     "ulong" => "i64"
     "instant" => "i64"
     "duration" => "i64"
+    "double" => "double"
+    "float" => "float"
     else => "void"
 }
 
@@ -5020,9 +5120,13 @@ bool Assignable(Emit e, Type from, Type to) {
         return CasesFor(e, from, CasesOf(e, to)).Count == 1
     }
 
-    // T8, T23: an integer widens into a wider one (Widens)
-    return Widens(from, to)
+    // T8, T23: an integer widens into a wider one (Widens), and an integer and a `float` into a floating-point type (RealWidens)
+    return Widens(from, to) || RealWidens(from, to)
 }
+
+// T23, T26: whether a number widens into a floating-point type without a word, as the C# compiler's `Types.Widens` reads it: every
+// integer into either, the nearest value, and a `float` into a `double`.
+bool RealWidens(Type from, Type to) => from != to && ((IsReal(to) && IsInteger(from)) || (from == FloatType() && to == DoubleType()))
 
 // The cases of a union a value of a type goes to, as the C# compiler's `Types.CasesFor` finds them: the case of its own type where
 // there is one, else every case it is assignable to.
@@ -5084,6 +5188,8 @@ Size Measure(Emit e, Type type) {
             "ulong" => Size(8, 8)
             "instant" => Size(8, 8)
             "duration" => Size(8, 8)
+            "double" => Size(8, 8)
+            "float" => Size(4, 4)
             else => Size(0, 1)
         }
         EnumOf => size = Size(4, 4)
@@ -6125,6 +6231,20 @@ Shown ShowOf(Emit e, Value v) {
         return Shown(text, true)
     }
 
+    if v.Type == DoubleType() {
+        // A14: a `double` by the runtime's `TextOfDouble`, from its bits
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfDouble.")}(i64 {Got(e, "bitcast double {v.Ir} to i64")})")
+        return Shown(text, true)
+    }
+
+    if v.Type == FloatType() {
+        // A8, A11: a `float` by the runtime's `TextOfFloat`, from its bits
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfFloat.")}(i32 {Got(e, "bitcast float {v.Ir} to i32")})")
+        return Shown(text, true)
+    }
+
     if IsInteger(v.Type) {
         wide = Widen(e, v, LongType())
         text = Temp(e)
@@ -6662,6 +6782,13 @@ void | Fail EmitFor(Emit e, For f) {
 
     mut from = Value(IntType(), "0", true)
     mut to = Value(IntType(), "0", true)
+    if (Literal(f.From) && HasReal(f.From)) || (Literal(f.To) && HasReal(f.To)) {
+        // C8: an end of a floating-point type, a real literal in it, which the ends' types refuse once both are read
+        Evaluate(e, f.From, NoType())
+        Evaluate(e, f.To, NoType())
+        return Fail(f.RangeLine, "type-mismatch", "an end of a range is an integer (C8)")
+    }
+
     if Literal(f.From) && Literal(f.To) {
         start = FoldIn(f.From, NoType())
         end = FoldIn(f.To, NoType())
@@ -6848,6 +6975,10 @@ string Written(Type type) => string.Join(" | ", TypeName(type).Split("|"))
 // T8, T23: an integer as a value of a type it widens into, extended by its own sign (the C# emitter's `Resize`); a constant keeps its
 // value, which a constant's IR writes, so that it is the type's whatever its width.
 Value Widen(Emit e, Value v, Type type) {
+    if RealWidens(v.Type, type) {
+        return ToReal(e, v, type)
+    }
+
     if v.Type == type || !IsInteger(v.Type) || !Widens(v.Type, type) {
         return v
     }
@@ -6950,13 +7081,13 @@ Type CommonWrapping(Type a, Type b) {
 }
 
 // T6: an expression the C# checker gives a constant, which an operator folds: an expression of literals (Literal), a limit of an
-// integer type, `int.MaxValue` (Limit), a conversion of a constant to an integer type, and `-`, `~` and the operators of T18, T12
-// and T22 on constants; the number of a value of an enum is none.
+// integer or a floating-point type, `int.MaxValue` (Limit), a conversion of a constant to an integer or a floating-point type, and
+// `-`, `~` and the operators of T18, T12 and T22 on constants; the number of a value of an enum is none.
 bool IsConstant(Expr x) {
     mut found = false
     match x {
         Member m => found = (m.Id == "MaxValue" || m.Id == "MinValue") && IsTypeWord(m.Target)
-        Call c => found = IsIntegerWord(c.Callee) && c.Args.Count == 1 && IsConstant(c.Args[0])
+        Call c => found = (IsIntegerWord(c.Callee) || IsRealWord(c.Callee)) && c.Args.Count == 1 && IsConstant(c.Args[0])
         Unary u => found = (u.Op == "-" || u.Op == "~") && IsConstant(u.Operand)
         Binary b => found = (IsArithmetic(b.Op) || IsBits(b.Op)) && IsConstant(b.Left) && IsConstant(b.Right)
         else => found = Literal(x)
@@ -6971,11 +7102,11 @@ bool IsArithmetic(string op) => op == "+" || op == "-" || op == "*" || op == "/"
 // T12, T22: the wrapping operators `+% -% *%`, the operators of an integer's bits `& | ^` and the shifts `<< >>` (EmitBits).
 bool IsBits(string op) => op == "+%" || op == "-%" || op == "*%" || op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>"
 
-// Whether an expression is the name of an integer type, as a limit's target is (IsConstant).
+// Whether an expression is the name of an integer or a floating-point type, as a limit's target is (IsConstant).
 bool IsTypeWord(Expr x) {
     mut found = false
     match x {
-        Name n => found = IsIntegerWord(n.Id)
+        Name n => found = IsIntegerWord(n.Id) || IsRealWord(n.Id)
         else => found = false
     }
 
@@ -7105,6 +7236,10 @@ Folded | Fail FoldIn(Expr x, Type reach) {
     mut int line = LineOf(x)
     match x {
         Num n => {
+            if n.Digits != "" {
+                return Unsupported(n.Line, "a real literal in a constant of integers")
+            }
+
             value = n.Value
             if n.Suffix != "" {
                 type = LadderType(value, n.Suffix)
@@ -7292,9 +7427,9 @@ long | Fail Flipped(long value, Type type, int line) {
 }
 
 // L10, L17: the number type an expected type reaches a literal with, as the C# checker's `Reach` takes it: the type itself, or the one
-// case of a union that is a number type; none for another.
+// case of a union that is a number type, an integer or a floating-point one; none for another.
 Type Reach(Emit e, Type want) {
-    if IsInteger(want) {
+    if IsInteger(want) || IsReal(want) {
         return want
     }
 
@@ -7302,7 +7437,7 @@ Type Reach(Emit e, Type want) {
     if IsUnion(want) {
         mut count = 0
         for c in CasesOf(e, want) {
-            if IsInteger(c) {
+            if IsInteger(c) || IsReal(c) {
                 found = c
                 count = count + 1
             }
@@ -7324,9 +7459,549 @@ long Magnitude(long value) {
     return value
 }
 
+// ---- real constants: the value of a literal's digits, rounded once ----------------------------------------------------------
+
+// L11, T6: the bits of the `double` that holds the value a real literal's digits write (RealDigits), or an integer's decimal digits
+// that a floating-point type reaches (L17), rounded once to the nearest `double`, or with `single` to the nearest `float`, a tie to
+// the even one, as the C# checker's `double.TryParse` and `FloatOf` round them: a `float` is rounded from the digits, never through a
+// `double`, and its bits are those of the `double` that holds it, as the C# emitter writes a constant of either type. A value
+// beyond the range of a `double` is `constant-overflow` (T6, L11), and one within it beyond the range of a `float`, where a `float`
+// is asked, too; a value smaller than the least of the type rounds to a zero of its sign. The digits are read in integers of any size
+// (BigMulAdd), so that this compiler, which reads no `double` of its own, rounds them exactly.
+long | Fail RealBits(string digits, bool single, int line) {
+    r = RealOf(digits, single)
+    if r.Over != "" {
+        return Fail(line, "constant-overflow", "the literal lies outside the range of `{r.Over}` (T6, L11)")
+    }
+
+    return r.Bits
+}
+
+// The bits of a real constant (RealBits), and the type whose range it lies beyond, `double` or `float`, or "".
+data Real(long Bits, string Over)
+
+Real RealOf(string digits, bool single) {
+    b = digits.Bytes
+    mut at = 0
+    mut negative = false
+    if b[0] == 45 {
+        negative = true
+        at = 1
+    }
+
+    mut List<long> whole = List<long>()
+    mut scale = 0
+    mut count = 0
+    mut fraction = false
+    while at < b.Count && b[at] != 101 {
+        if b[at] == 46 {
+            fraction = true
+        } else {
+            whole = BigMulAdd(whole, 10, long(b[at]) - 48)
+            if whole.Count > 0 {
+                count = count + 1
+            }
+
+            if fraction {
+                scale = scale - 1
+            }
+        }
+
+        at = at + 1
+    }
+
+    if at < b.Count {
+        at = at + 1
+        mut minus = false
+        if b[at] == 45 || b[at] == 43 {
+            minus = b[at] == 45
+            at = at + 1
+        }
+
+        mut exponent = 0
+        while at < b.Count {
+            if exponent < 100000 {
+                exponent = exponent * 10 + (int(b[at]) - 48)
+            }
+
+            at = at + 1
+        }
+
+        if minus {
+            exponent = 0 - exponent
+        }
+
+        scale = scale + exponent
+    }
+
+    // the value lies in [10^(scale + count - 1), 10^(scale + count)): past 10^309 it is beyond every `double`, under 10^-340 it
+    // rounds to zero
+    if whole.Count == 0 || scale + count < -340 {
+        return Real(SignedBits(0, negative), "")
+    }
+
+    if scale + count - 1 > 309 {
+        return Real(0, "double")
+    }
+
+    mut num = whole
+    mut den = BigMulAdd(List<long>(), 1, 1)
+    if scale >= 0 {
+        for i in 0..<scale {
+            num = BigMulAdd(num, 10, 0)
+        }
+    } else {
+        for i in 0..<(0 - scale) {
+            den = BigMulAdd(den, 10, 0)
+        }
+    }
+
+    wide = Rounded(num, den, 53, -1074, 1023)
+    if wide.Over {
+        return Real(0, "double")
+    }
+
+    if !single {
+        return Real(SignedBits(DoubleBits(wide.Mantissa, wide.Low), negative), "")
+    }
+
+    narrow = Rounded(num, den, 24, -149, 127)
+    if narrow.Over {
+        return Real(0, "float")
+    }
+
+    return Real(SignedBits(DoubleBits(narrow.Mantissa, narrow.Low), negative), "")
+}
+
+// A value rounded to a binary floating-point type: the mantissa, an integer less than 2 to the type's precision, and the power of 2
+// it is multiplied by; `Over` where the value lies beyond the type's range.
+data Rounding(long Mantissa, int Low, bool Over)
+
+// The quotient of two integers of any size rounded to the nearest value of a binary floating-point type of `precision` bits, whose
+// smallest gap is 2 to `least` and whose greatest power of 2 is 2 to `most`, a tie to the even mantissa, as IEEE 754 rounds.
+Rounding Rounded(List<long> num, List<long> den, int precision, int least, int most) {
+    // the greatest power of 2 that is at most the value
+    mut top = BigBits(num) - BigBits(den)
+    if top >= 0 {
+        if BigCompare(num, BigShift(den, top)) < 0 {
+            top = top - 1
+        }
+    } else if BigCompare(BigShift(num, 0 - top), den) < 0 {
+        top = top - 1
+    }
+
+    if top > most {
+        return Rounding(0, 0, true)
+    }
+
+    mut low = top - (precision - 1)
+    if low < least {
+        low = least
+    }
+
+    mut rest = num
+    mut divisor = den
+    if low <= 0 {
+        rest = BigShift(num, 0 - low)
+    } else {
+        divisor = BigShift(den, low)
+    }
+
+    mut long mantissa = 0
+    mut long bit = 1
+    for k in 0..<(precision + 1) {
+        bit = bit * 2
+    }
+
+    mut place = precision + 1
+    while place >= 0 {
+        part = BigShift(divisor, place)
+        if BigCompare(rest, part) >= 0 {
+            rest = BigSub(rest, part)
+            mantissa = mantissa + bit
+        }
+
+        bit = bit / 2
+        place = place - 1
+    }
+
+    half = BigCompare(BigShift(rest, 1), divisor)
+    if half > 0 || (half == 0 && mantissa % 2 == 1) {
+        mantissa = mantissa + 1
+    }
+
+    mut long full = 1
+    for j in 0..<precision {
+        full = full * 2
+    }
+
+    if mantissa == full {
+        mantissa = mantissa / 2
+        low = low + 1
+    }
+
+    if low + precision - 1 > most {
+        return Rounding(0, 0, true)
+    }
+
+    return Rounding(mantissa, low, false)
+}
+
+// The bits of the `double` that is a mantissa less than 2 to the 53rd times 2 to `low`, a value a `double` holds exactly: a normal
+// one with the mantissa's highest bit implied, else a subnormal one, whose smallest gap is 2 to the -1074th.
+long DoubleBits(long mantissa, int low) {
+    if mantissa == 0 {
+        return 0
+    }
+
+    mut size = 0
+    mut long reach = 1
+    while reach <= mantissa {
+        reach = reach * 2
+        size = size + 1
+    }
+
+    top = low + size - 1
+    if top < -1022 {
+        return mantissa
+    }
+
+    mut long normal = mantissa
+    for i in size..<53 {
+        normal = normal * 2
+    }
+
+    return long(top + 1023) * 4503599627370496 + (normal - 4503599627370496)
+}
+
+// The bits with the sign bit set where the value is negative.
+long SignedBits(long bits, bool negative) {
+    if negative {
+        sign = long.MinValue
+        return bits | sign
+    }
+
+    return bits
+}
+
+// A real constant's IR, its bits as a `double`'s hexadecimal digits, which LLVM reads for a `float` too where the value is one.
+string RealIr(long bits) => "0x{bits:X16}"
+
+// An integer of any size as its limbs of 32 bits, the least first, with no 0 at the top; 0 is no limb. `BigMulAdd` gives `big *
+// times + plus` for `times` and `plus` less than 2 to the 31st.
+List<long> BigMulAdd(List<long> big, long times, long plus) {
+    mut out = List<long>()
+    mut long carry = plus
+    for limb in big {
+        x = limb * times + carry
+        out.Add(x & 4294967295)
+        carry = x / 4294967296
+    }
+
+    while carry > 0 {
+        out.Add(carry & 4294967295)
+        carry = carry / 4294967296
+    }
+
+    return out
+}
+
+// An integer of any size times 2 to `bits`.
+List<long> BigShift(List<long> big, int bits) {
+    mut out = List<long>()
+    if big.Count == 0 {
+        return out
+    }
+
+    for i in 0..<bits / 32 {
+        out.Add(0)
+    }
+
+    mut long factor = 1
+    for i in 0..<bits % 32 {
+        factor = factor * 2
+    }
+
+    mut long carry = 0
+    for limb in big {
+        x = limb * factor + carry
+        out.Add(x & 4294967295)
+        carry = x / 4294967296
+    }
+
+    if carry > 0 {
+        out.Add(carry)
+    }
+
+    return out
+}
+
+// -1, 0 or 1 as an integer of any size is less than, equal to or greater than another.
+int BigCompare(List<long> a, List<long> b) {
+    if a.Count != b.Count {
+        if a.Count < b.Count {
+            return -1
+        }
+
+        return 1
+    }
+
+    mut i = a.Count - 1
+    while i >= 0 {
+        if a[i] != b[i] {
+            if a[i] < b[i] {
+                return -1
+            }
+
+            return 1
+        }
+
+        i = i - 1
+    }
+
+    return 0
+}
+
+// An integer of any size less one no greater than it.
+List<long> BigSub(List<long> a, List<long> b) {
+    mut out = List<long>()
+    mut long borrow = 0
+    for i in 0..<a.Count {
+        mut long x = a[i] - borrow
+        if i < b.Count {
+            x = x - b[i]
+        }
+
+        borrow = 0
+        if x < 0 {
+            x = x + 4294967296
+            borrow = 1
+        }
+
+        out.Add(x)
+    }
+
+    while out.Count > 0 && out[out.Count - 1] == 0 {
+        out.RemoveAt(out.Count - 1)
+    }
+
+    return out
+}
+
+// Whether an expression of literals holds a real literal.
+bool HasReal(Expr x) {
+    mut found = false
+    match x {
+        Num n => found = n.Digits != ""
+        Unary u => found = HasReal(u.Operand)
+        Binary b => found = HasReal(b.Left) || HasReal(b.Right)
+        else => found = false
+    }
+
+    return found
+}
+
+// L11, L17, T18: an expression of literals that holds a real literal or that a floating-point type reaches, as the C# checker types
+// it: a real literal takes the floating-point type that reaches it, else `float` for the suffix `f` and `double` for the others; an
+// integer literal without a suffix that a floating-point type reaches takes that type, rounded once from its digits (RealBits); `-`
+// turns the sign of a constant, `~` of a floating-point one is `type-mismatch`; both operands of an operator are reached by the type
+// that reaches the expression, and an operator of a floating-point operand is read as one of values (RealArithmetic). A part with
+// no real literal that no floating-point type reaches is folded (FoldIn), and an integer constant with a suffix beside a real one
+// is not read. With `own`, inside a conversion (T26), a real literal keeps its own type, so that `float(1e300)` converts a `double`.
+Value | Fail RealLiteral(Emit e, Expr x, Type reach, bool own) {
+    if !IsReal(reach) && !HasReal(x) {
+        f = FoldIn(x, reach)
+        return Value(f.Type, "{f.Value}", true)
+    }
+
+    mut Value v = Value(NoType(), "", false)
+    match x {
+        Num n => {
+            if n.Digits == "" {
+                if n.Suffix != "" {
+                    return Unsupported(n.Line, "an integer literal with a suffix where a floating-point type reaches it")
+                }
+
+                // L17, T23: an integer literal a floating-point type reaches, rounded once from its digits
+                return Value(reach, RealIr(RealBits("{n.Value}", reach == FloatType(), n.Line)), true)
+            }
+
+            mut type = OwnRealType(n)
+            if n.Suffix == "" && IsReal(reach) && !own {
+                type = reach
+            }
+
+            // L11, T6: the range of a `double` first, then that of a `float` where the literal is one
+            RealBits(n.Digits, false, n.Line)
+            v = Value(type, RealIr(RealBits(n.Digits, type == FloatType(), n.Line)), true)
+        }
+        Unary u => {
+            operand = RealLiteral(e, u.Operand, reach, own)
+            if !IsReal(operand.Type) {
+                return Unsupported(u.Line, "`{u.Op}` on an integer constant where a floating-point type reaches it")
+            }
+
+            if u.Op == "~" {
+                return Fail(u.Line, "type-mismatch", "`~` takes no `{TypeName(operand.Type)}` (T18, T22)")
+            }
+
+            v = NegatedReal(e, operand)
+        }
+        Binary b => {
+            left = RealLiteral(e, b.Left, reach, own)
+            mut Value right = Value(NoType(), "", false)
+            if b.Op == "<<" || b.Op == ">>" {
+                right = Evaluate(e, b.Right, IntType())
+            } else {
+                right = RealLiteral(e, b.Right, reach, own)
+            }
+
+            if IsBits(b.Op) {
+                // T12, T22: the wrapping operators, `& | ^` and the shifts take integers
+                return Fail(b.Line, "type-mismatch", "`{b.Op}` takes integer operands, not `{TypeName(left.Type)}` and `{TypeName(right.Type)}` (T12, T22)")
+            }
+
+            if !IsReal(left.Type) && !IsReal(right.Type) {
+                return Unsupported(b.Line, "an operator of integer constants with a suffix where a floating-point type reaches them")
+            }
+
+            v = RealArithmetic(e, b.Op, left, right, b.Line)
+        }
+        else => return Unsupported(LineOf(x), "a constant of another form")
+    }
+
+    return v
+}
+
+// T18, T26: `-` of a floating-point value, its sign turned, of a zero, an infinity and NaN too: a constant's sign bit, else `fneg`.
+Value NegatedReal(Emit e, Value v) {
+    if v.Fixed {
+        bits = HexValue(v.Ir)
+        sign = long.MinValue
+        return Value(v.Type, RealIr(bits ^ sign), true)
+    }
+
+    return Value(v.Type, Got(e, "fneg {Ir(v.Type)} {v.Ir}"), false)
+}
+
+// The value of a real constant's IR, the hexadecimal digits after `0x` (RealIr).
+long HexValue(string ir) {
+    mut long value = 0
+    for b in After(ir, 2).Bytes {
+        value = (value << 4) | DigitOf(b, 16)
+    }
+
+    return value
+}
+
+// T18, T23: the floating-point type of an operation on two numbers of which at least one is of a floating-point type, as the C#
+// checker's `Arithmetic` finds it: `double` where either is one, else `float`.
+Type CommonReal(Type a, Type b) {
+    if a == DoubleType() || b == DoubleType() {
+        return DoubleType()
+    }
+
+    return FloatType()
+}
+
+// T23, T26: a number as a value of a floating-point type, as the C# emitter's `ToFloating` makes it: an integer as the nearest value,
+// `sitofp` or `uitofp`, an integer constant rounded once from its digits (RealBits); a `float` as the `double` that holds it,
+// `fpext`, a constant's bits as they are; a `double` as the nearest `float`, `fptrunc`, a value at run time.
+Value ToReal(Emit e, Value v, Type type) {
+    if v.Type == type {
+        return v
+    }
+
+    if IsInteger(v.Type) {
+        if v.Fixed {
+            // an integer's value lies within the range of both
+            return Value(type, RealIr(RealOf(v.Ir, type == FloatType()).Bits), true)
+        }
+
+        mut instruction = "uitofp"
+        if IsSigned(v.Type) {
+            instruction = "sitofp"
+        }
+
+        return Value(type, Got(e, "{instruction} {Ir(v.Type)} {v.Ir} to {Ir(type)}"), false)
+    }
+
+    if type == DoubleType() {
+        if v.Fixed {
+            return Value(type, v.Ir, true)
+        }
+
+        return Value(type, Got(e, "fpext float {v.Ir} to double"), false)
+    }
+
+    return Value(type, Got(e, "fptrunc double {v.Ir} to float"), false)
+}
+
+// T18, T25: `+ - * / %` and the comparisons of two numbers of which at least one is of a floating-point type, both as their common
+// type (CommonReal), as the C# emitter writes them: IEEE 754's operations, by zero `/` an infinity or NaN and `%` NaN, `%` the
+// remainder of the division toward zero, none of which raises; a comparison with NaN false but for `!=`, and 0 equal to -0. A value
+// of another type beside one is `type-mismatch`.
+Value | Fail RealArithmetic(Emit e, string op, Value left, Value right, int line) {
+    if !IsNumberType(left.Type) || !IsNumberType(right.Type) {
+        if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
+            return Fail(line, "type-mismatch", "`{op}` takes no {TypeName(left.Type)} and {TypeName(right.Type)} (T18, T13)")
+        }
+
+        return Fail(line, "type-mismatch", "`{op}` compares no {TypeName(left.Type)} and {TypeName(right.Type)} (T18, D3)")
+    }
+
+    type = CommonReal(left.Type, right.Type)
+    l = ToReal(e, left, type)
+    r = ToReal(e, right, type)
+    instruction = match op {
+        "+" => "fadd"
+        "-" => "fsub"
+        "*" => "fmul"
+        "/" => "fdiv"
+        "%" => "frem"
+        "==" => "fcmp oeq"
+        "!=" => "fcmp une"
+        "<" => "fcmp olt"
+        "<=" => "fcmp ole"
+        ">" => "fcmp ogt"
+        else => "fcmp oge"
+    }
+
+    result = Got(e, "{instruction} {Ir(type)} {l.Ir}, {r.Ir}")
+    if instruction.StartsWith("fcmp") {
+        return Value(BoolType(), result, false)
+    }
+
+    return Value(type, result, false)
+}
+
+// T2: an integer or a floating-point type, a number an operator of T18 takes beside a floating-point one.
+bool IsNumberType(Type type) => IsInteger(type) || IsReal(type)
+
+// The count of the bits of an integer of any size, 0 for 0.
+int BigBits(List<long> big) {
+    if big.Count == 0 {
+        return 0
+    }
+
+    mut bits = (big.Count - 1) * 32
+    mut long topLimb = big[big.Count - 1]
+    while topLimb > 0 {
+        topLimb = topLimb / 2
+        bits = bits + 1
+    }
+
+    return bits
+}
+
 Value | Fail Evaluate(Emit e, Expr x, Type want) {
     if Literal(x) {
-        f = FoldIn(x, Reach(e, want))
+        reach = Reach(e, want)
+        if IsReal(reach) || HasReal(x) {
+            return RealLiteral(e, x, reach, false)
+        }
+
+        f = FoldIn(x, reach)
         return Value(f.Type, "{f.Value}", true)
     }
 
@@ -7469,6 +8144,21 @@ Value | Fail EmitMember(Emit e, Member m) {
         return Fail(m.Line, "unknown-name", "`{type}` has no member `{m.Id}` (V10)")
     }
 
+    if IsRealWord(type) {
+        // T2: `MaxValue` and `MinValue` of a floating-point type, its greatest finite value and its negation, constants, as the C#
+        // checker's `Limit` gives them; any other member is `unknown-name` (V10), as for an integer type
+        if m.Id != "MaxValue" && m.Id != "MinValue" {
+            return Fail(m.Line, "unknown-name", "`{type}` has no member `{m.Id}` (V10)")
+        }
+
+        mut long bits = DoubleBits(9007199254740991, 971)
+        if type == "float" {
+            bits = DoubleBits(16777215, 104)
+        }
+
+        return Value(Prim(type), RealIr(SignedBits(bits, m.Id == "MinValue")), true)
+    }
+
     if type == "instant" {
         if m.Id != "Now" {
             return Unsupported(m.Line, "a member of `instant` other than `Now`")
@@ -7600,7 +8290,7 @@ Value | Fail EmitCall(Emit e, Call c) {
         return NewMap(e, c)
     }
 
-    if IsIntegerWord(c.Callee) {
+    if IsIntegerWord(c.Callee) || IsRealWord(c.Callee) {
         return Conversion(e, c)
     }
 
@@ -7649,6 +8339,18 @@ Function | Fail Overload(Emit e, Call c) {
     for a in c.Args {
         operand = Unmarked(a)
         type = ArgumentType(e, operand)
+        mut whole = false
+        match operand {
+            Call k => whole = FindFunction(e, k.Callee) >= 0 && IsUnnamed(e, e.Functions[FindFunction(e, k.Callee)].Type)
+            else => whole = false
+        }
+
+        if type == NoType() && whole {
+            // O4: a call whose result is an unnamed union, which a parameter may keep whole, so that the C# checker weighs the
+            // whole result against each function and reads no case of it as left unhandled
+            return Unsupported(c.Line, "a call of a name with more than one function, of an argument that is a call whose whole result a parameter may keep (O4)")
+        }
+
         if type == NoType() {
             Evaluate(e, operand, NoType())
             return Unsupported(c.Line, "a call of a name with more than one function, of an argument whose type stage 1 does not find before it reads it")
@@ -7726,7 +8428,13 @@ Expr Unmarked(Expr a) {
 Type ArgumentType(Emit e, Expr x) {
     mut type = NoType()
     match x {
-        Num n => type = LadderType(n.Value, n.Suffix)
+        Num n => {
+            if n.Digits != "" {
+                type = OwnRealType(n)
+            } else {
+                type = LadderType(n.Value, n.Suffix)
+            }
+        }
         Str => type = StringType()
         Interp => type = StringType()
         Truth => type = BoolType()
@@ -7791,7 +8499,7 @@ Type CallType(Emit e, Call c) {
         return DurationType()
     }
 
-    if IsIntegerWord(c.Callee) {
+    if IsIntegerWord(c.Callee) || IsRealWord(c.Callee) {
         // T10: a conversion's
         return Prim(c.Callee)
     }
@@ -8001,6 +8709,10 @@ Value | Fail EmitUnary(Emit e, Unary u) {
         return Unsupported(u.Line, "`-` on {Article(v.Type)}")
     }
 
+    if IsReal(v.Type) {
+        return NegatedReal(e, v)
+    }
+
     if !IsNumber(v.Type) {
         return Fail(u.Line, "type-mismatch", "`-` takes a number (T18)")
     }
@@ -8067,6 +8779,11 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
 
     if IsNullable(e, left.Type) || IsNullable(e, right.Type) {
         return NullableEqual(e, b, left, right)
+    }
+
+    if IsReal(left.Type) || IsReal(right.Type) {
+        // T18, T23: a floating-point operand, the other a number, both as their common floating-point type (RealArithmetic)
+        return RealArithmetic(e, op, left, right, b.Line)
     }
 
     if IsInteger(left.Type) && IsInteger(right.Type) {
@@ -8166,7 +8883,7 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         return Fail(b.Line, "type-mismatch", "`{op}` compares no values that hold a map, which takes no `==` (M9, T18)")
     }
 
-    same = Equal(e, left.Type, left.Ir, right.Ir)
+    same = EqualOf(e, left.Type, left.Ir, right.Ir, true)
     if op == "==" {
         return Value(BoolType(), same, same == "true")
     }
@@ -8306,8 +9023,8 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
         return Fail(LineOf(subject), "syntax", "a call with a `void` success as the subject of `match` (O10)")
     }
 
-    if (IsInteger(v.Type) && v.Type != IntType() && v.Type != LongType()) || IsList(v.Type) || IsMap(v.Type) || IsNullable(e, v.Type) {
-        return Unsupported(line, "a `match` on an integer other than an `int` and a `long`, a list, a map or a value that may be `null`")
+    if (IsInteger(v.Type) && v.Type != IntType() && v.Type != LongType()) || IsReal(v.Type) || IsList(v.Type) || IsMap(v.Type) || IsNullable(e, v.Type) {
+        return Unsupported(line, "a `match` on an integer other than an `int` and a `long`, a floating-point value, a list, a map or a value that may be `null`")
     }
 
     cases = CasesOf(e, v.Type)
@@ -8889,7 +9606,24 @@ string Predicate(string op) => match op {
 // D3, D12: whether two values of one type are equal: a string by the runtime's `Same`; a `data` value by its fields, each by its
 // own type's equality, every field equal, one without fields equal to itself, one that holds a value of its own type by a function
 // of the module (`equal`, OtherHelper), as the C# emitter's `EqualBody` compares; a value of every other type by its bits.
-string Equal(Emit e, Type type, string left, string right) {
+string Equal(Emit e, Type type, string left, string right) => EqualOf(e, type, left, right, false)
+
+// D3, M9: whether two values of one type are equal (Equal), where `ieee` holds as `==` finds them equal, as the C# emitter's `Equal`
+// with `ieee` compares: a `double` or a `float` by IEEE's `==`, NaN equal to nothing, in a list's items and in a union's case, and
+// so in the lists and the unions among them; without it, and in every field of a `data` value, by C#'s `Equals`, NaN equal to NaN,
+// so that a value equals itself (section 4, the owner, 2026-10-30, "Equals inside data/keys", "As plain double").
+string EqualOf(Emit e, Type type, string left, string right, bool ieee) {
+    if IsReal(type) {
+        t = Ir(type)
+        same = Got(e, "fcmp oeq {t} {left}, {right}")
+        if ieee {
+            return same
+        }
+
+        bothNaN = Got(e, "and i1 {Got(e, "fcmp uno {t} {left}, {left}")}, {Got(e, "fcmp uno {t} {right}, {right}")}")
+        return Got(e, "or i1 {same}, {bothNaN}")
+    }
+
     if type == StringType() {
         same = Temp(e)
         Line(e, "  {same} = call i1 {Callee(e, e.Rt.Same)}(%kz.str {left}, %kz.str {right})")
@@ -8897,11 +9631,11 @@ string Equal(Emit e, Type type, string left, string right) {
     }
 
     if IsUnion(type) {
-        return UnionEqual(e, type, left, right)
+        return UnionEqual(e, type, left, right, ieee)
     }
 
     if IsList(type) {
-        return ListEqual(e, type, left, right)
+        return ListEqual(e, type, left, right, ieee)
     }
 
     mut record = ""
@@ -8950,7 +9684,7 @@ string FieldsEqual(Emit e, Type type, string left, string right) {
 
 // D3: two values of one union are equal when they hold one case and that case's values are equal, as Rust compares an enum's
 // values (`UnionEqual`).
-string UnionEqual(Emit e, Type type, string left, string right) {
+string UnionEqual(Emit e, Type type, string left, string right, bool ieee) {
     l = Value(type, left, false)
     r = Value(type, right, false)
     lt = Tag(e, l)
@@ -8974,7 +9708,7 @@ string UnionEqual(Emit e, Type type, string left, string right) {
         } else {
             a = Payload(e, l, cases[i])
             b = Payload(e, r, cases[i])
-            same = Equal(e, cases[i], a.Ir, b.Ir)
+            same = EqualOf(e, cases[i], a.Ir, b.Ir, ieee)
             Line(e, "  store i1 {same}, ptr {slot}")
         }
 
@@ -9149,14 +9883,25 @@ Value | Fail Conversion(Emit e, Call c) {
     }
 
     x = c.Args[0]
-    if Literal(x) {
+    if Literal(x) && !HasReal(x) && IsInteger(target) {
         f = FoldIn(x, target)
         return Value(target, "{f.Value}", true)
     }
 
-    v = Evaluate(e, x, NoType())
+    mut v = Value(NoType(), "", false)
+    if Literal(x) {
+        // L17, T26: the conversion reaches the integer literals inside it, and a real literal keeps its own type
+        v = RealLiteral(e, x, target, true)
+    } else {
+        v = Evaluate(e, x, NoType())
+    }
+
     if v.Type == VoidType() || IsUnion(v.Type) {
         return Unsupported(c.Line, "a conversion of a call with no value or of a union")
+    }
+
+    if IsReal(target) || IsReal(v.Type) {
+        return RealConversion(e, c, x, v, target)
     }
 
     if !IsInteger(v.Type) {
@@ -9217,6 +9962,163 @@ Value | Fail Conversion(Emit e, Call c) {
     }
 
     return Value(target, Got(e, "trunc {from} {v.Ir} to {to}"), false)
+}
+
+// T10, T23, T26: a conversion to or from a floating-point type, as the C# checker's `ConvertNumber` and its emitter's `ToFloating`
+// and `FromFloating` make it. A value that is no number is `type-mismatch` (T10, T13). Into a floating-point type: an integer as the
+// nearest value, an integer constant rounded once (ToReal), a `float` as the `double` that holds it, a `double` as the nearest
+// `float`, an infinity beyond its range, which raises nothing. Into an integer type, the fraction dropped toward zero: a constant at
+// the build (TruncatedReal), `constant-overflow` where it is NaN, an infinity or does not fit; at run time a value outside the
+// type's range, NaN among them, raises `overflow` in a test build, and a release build gives the nearest limit, NaN 0, by LLVM's
+// saturating conversion. A constant this compiler keeps no value of, an operation on real constants, which the C# checker folds,
+// is not read where an integer type takes it.
+Value | Fail RealConversion(Emit e, Call c, Expr x, Value v, Type target) {
+    if !IsNumberType(v.Type) {
+        return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, T13)")
+    }
+
+    if IsReal(target) {
+        if v.Type == DoubleType() && target == FloatType() {
+            return Value(target, Got(e, "fptrunc double {v.Ir} to float"), false)
+        }
+
+        return ToReal(e, v, target)
+    }
+
+    if IsConstant(x) {
+        if !v.Fixed {
+            return Unsupported(c.Line, "a conversion to an integer of a real constant this compiler does not fold")
+        }
+
+        value = TruncatedReal(HexValue(v.Ir), target, c.Line)
+        return Value(target, "{value}", true)
+    }
+
+    t = Ir(v.Type)
+    mut instruction = "fptoui"
+    if IsSigned(target) {
+        instruction = "fptosi"
+    }
+
+    if e.Release {
+        mut size = "f64"
+        if v.Type == FloatType() {
+            size = "f32"
+        }
+
+        intrinsic = "llvm.{instruction}.sat.{Ir(target)}.{size}"
+        Use(e, intrinsic, "declare {Ir(target)} @{intrinsic}({t})")
+        return Value(target, Got(e, "call {Ir(target)} @{intrinsic}({t} {v.Ir})"), false)
+    }
+
+    // it fits where it is greater than the least value less one and less than the greatest plus one, which no NaN is; where the
+    // floating-point type does not hold the least less one, it holds nothing between that and the least
+    ends = RangeEnds(target, v.Type == FloatType())
+    low = Got(e, "fcmp {ends[0]} {t} {v.Ir}, {RealIr(RealOf(ends[1], false).Bits)}")
+    high = Got(e, "fcmp olt {t} {v.Ir}, {RealIr(RealOf(ends[2], false).Bits)}")
+    fail = Label(e)
+    ok = Label(e)
+    Line(e, "  br i1 {Got(e, "and i1 {low}, {high}")}, label %{ok}, label %{fail}")
+    Open(e, fail)
+    Raise(e, "overflow", c.Line)
+    Open(e, ok)
+    return Value(target, Got(e, "{instruction} {t} {v.Ir} to {Ir(target)}"), false)
+}
+
+// T26: the test of a floating-point value's fit into an integer type, as the C# emitter's `FromFloating` writes it: the comparison
+// with the least value less one, `ogt`, or where the floating-point type does not hold that value with the least itself, `oge`, the
+// digits of that end, and the digits of the greatest value plus one, which `olt` compares with.
+List<string> RangeEnds(Type target, bool single) {
+    mut ends = List<string>()
+    if !IsSigned(target) {
+        ends.Add("ogt")
+        ends.Add("-1")
+        ends.Add(match Width(target) {
+            8 => "256"
+            16 => "65536"
+            32 => "4294967296"
+            else => "18446744073709551616"
+        })
+        return ends
+    }
+
+    w = Width(target)
+    if w == 64 || (w == 32 && single) {
+        ends.Add("oge")
+    } else {
+        ends.Add("ogt")
+    }
+
+    match w {
+        8 => {
+            ends.Add("-129")
+            ends.Add("128")
+        }
+        16 => {
+            ends.Add("-32769")
+            ends.Add("32768")
+        }
+        32 => {
+            if single {
+                ends.Add("-2147483648")
+            } else {
+                ends.Add("-2147483649")
+            }
+
+            ends.Add("2147483648")
+        }
+        else => {
+            ends.Add("-9223372036854775808")
+            ends.Add("9223372036854775808")
+        }
+    }
+
+    return ends
+}
+
+// T6, T26: a real constant's value, its fraction dropped toward zero, as an integer of the type, as the C# checker's `ConvertNumber`
+// takes it: NaN and an infinity fit no integer type and a value outside the type's range does not fit it, `constant-overflow`; a
+// value past the bound this compiler folds a `long` in (Bound) is not read.
+long | Fail TruncatedReal(long bits, Type target, int line) {
+    field = int((bits >> 52) & 2047)
+    fraction = bits & 4503599627370495
+    if field == 2047 {
+        return Fail(line, "constant-overflow", "NaN or an infinity fits no integer type (T6)")
+    }
+
+    exponent = field - 1023
+    if exponent < 0 {
+        return 0
+    }
+
+    if exponent >= 61 {
+        if exponent >= 64 || Width(target) < 64 {
+            return Fail(line, "constant-overflow", "the value does not fit {Article(target)} (T6)")
+        }
+
+        return Unsupported(line, "a constant past the bound this compiler folds a `long` in")
+    }
+
+    mut long value = fraction + 4503599627370496
+    if exponent <= 52 {
+        for i in exponent..<52 {
+            value = value / 2
+        }
+    } else {
+        for i in 52..<exponent {
+            value = value * 2
+        }
+    }
+
+    if bits < 0 {
+        value = 0 - value
+    }
+
+    if !InRange(value, target) {
+        return Fail(line, "constant-overflow", "{value} does not fit {Article(target)} (T6)")
+    }
+
+    return value
 }
 
 // ---- the lists (M9, M11, C6) ----------------------------------------------------------------------------------------------
@@ -10069,7 +10971,7 @@ Value | Fail ListRead(Emit e, Call m, Value list) {
     onward = Label(e)
     done = Label(e)
     each = Items(e, list.Ir, item)
-    same = Equal(e, item, each.Item, wanted.Ir)
+    same = EqualOf(e, item, each.Item, wanted.Ir, true)
     Line(e, "  br i1 {same}, label %{found}, label %{onward}")
     Open(e, onward)
     NextItem(e, each)
@@ -10232,7 +11134,7 @@ Shown ListText(Emit e, Value v) {
 }
 
 // M9: two lists of one type are equal where their counts are equal and their items are equal in order, each pair by `==` (Equal).
-string ListEqual(Emit e, Type type, string left, string right) {
+string ListEqual(Emit e, Type type, string left, string right, bool ieee) {
     item = ItemType(e, type)
     e.Slots = e.Slots + 1
     slot = "%v{e.Slots}"
@@ -10253,7 +11155,7 @@ string ListEqual(Emit e, Type type, string left, string right) {
     b = Temp(e)
     Line(e, "  {at} = getelementptr {Ir(item)}, ptr {others}, i64 {each.Index}")
     Line(e, "  {b} = load {Ir(item)}, ptr {at}")
-    pair = Equal(e, item, each.Item, b)
+    pair = EqualOf(e, item, each.Item, b, ieee)
     onward = Label(e)
     Line(e, "  br i1 {pair}, label %{onward}, label %{unequal}")
     Open(e, onward)
@@ -11407,11 +12309,15 @@ string | Fail Formatted(Emit e, Value x, string format, int line) {
         return Fail(line, "unknown-format", "`{format}` is no format of a number (X13)")
     }
 
-    if !IsNumber(x.Type) {
+    if !IsNumber(x.Type) && !IsReal(x.Type) {
         return Fail(line, "format-mismatch", "a format takes a number, and {Article(x.Type)} is none (X13)")
     }
 
     letter = format.Bytes[0]
+    if IsReal(x.Type) && (letter == 68 || letter == 100 || letter == 88 || letter == 120) {
+        return Fail(line, "format-mismatch", "`{format.Substring(0, 1)}` takes an integer, and {Article(x.Type)} is none (X13)")
+    }
+
     mut long precision = -1
     if format.Bytes.Count > 1 {
         precision = Digits(After(format, 1))
@@ -11419,7 +12325,13 @@ string | Fail Formatted(Emit e, Value x, string format, int line) {
 
     tail = "i64 {letter}, i64 {precision}"
     text = Temp(e)
-    if letter == 88 || letter == 120 {
+    if x.Type == DoubleType() {
+        // X13: a `double` by the runtime's `FormatDouble`, from its bits
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.FormatDouble.")}(i64 {Got(e, "bitcast double {x.Ir} to i64")}, {tail})")
+    } else if x.Type == FloatType() {
+        // X13: a `float` by the runtime's `FormatFloat`, from its bits
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.FormatFloat.")}(i32 {Got(e, "bitcast float {x.Ir} to i32")}, {tail})")
+    } else if letter == 88 || letter == 120 {
         mut bits = x.Ir
         if x.Type == IntType() {
             bits = Temp(e)
@@ -11480,7 +12392,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         else => named = ""
     }
 
-    if named != "" && (e.EnumAt.ContainsKey(named) || e.RecordAt.ContainsKey(named) || IsIntegerWord(named) || named == "bool") {
+    if named != "" && (e.EnumAt.ContainsKey(named) || e.RecordAt.ContainsKey(named) || IsIntegerWord(named) || IsRealWord(named) || named == "bool") {
         return Unsupported(m.Line, "a call of a member of a type")
     }
 
@@ -13238,7 +14150,7 @@ Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right) {
         r = Payload(e, right, c)
     }
 
-    same = Equal(e, common, Widen(e, l, common).Ir, Widen(e, r, common).Ir)
+    same = EqualOf(e, common, Widen(e, l, common).Ir, Widen(e, r, common).Ir, true)
     Line(e, "  store i1 {same}, ptr {slot}")
     Line(e, "  br label %{done}")
     Open(e, done)
@@ -13451,6 +14363,10 @@ List<string> Wanted() {
     keys.Add("rt.common.FormatHex.")
     keys.Add("rt.common.FormatLong.")
     keys.Add("rt.common.TextOfULong.")
+    keys.Add("rt.common.TextOfDouble.")
+    keys.Add("rt.common.TextOfFloat.")
+    keys.Add("rt.common.FormatDouble.")
+    keys.Add("rt.common.FormatFloat.")
     keys.Add("rt.common.Order.")
     keys.Add("rt.common.NotCharBoundary.")
     keys.Add("std.Find.")
@@ -14676,7 +15592,7 @@ test "a number literal is written in decimal, hexadecimal or binary digits with 
     check(Verdict("print(0b1f)\n") == "1 syntax")
     check(Verdict("print(5q)\n") == "1 syntax")
     check(Verdict("print(5u_)\n") == "1 syntax")
-    check(Verdict("print(5f)\n") == "1 not supported")
+    check(Verdict("print(5f)\n") == "ok true")
     check(Verdict("x = 5u\nint i = x\nprint(i)\n") == "2 sign-mix")
     check(Verdict("x = 5L\nint i = x\nprint(i)\n") == "2 narrowing-conversion")
     check(Verdict("x = 5L\nlong l = x\nprint(l)\n") == "ok true")
@@ -14691,6 +15607,143 @@ test "a number literal is written in decimal, hexadecimal or binary digits with 
     check(Verdict("int F(int n) => n\nstring F(long n) => \"long\"\nstring s = F(4L)\nprint(s)\n") == "ok true")
     check(Verdict("x = 5u\nmatch x \{\n    5u => print(1)\n    else => print(2)\n}\n") == "3 not supported")
     check(Verdict("print(0x2kb)\n") == "1 syntax")
+}
+
+test "a real literal is digits with a fraction, an exponent or the suffix f or d, and the forms no rule gives a meaning are syntax" {
+    check(Verdict("print(1.5)\nprint(.5)\nprint(1e3)\nprint(2.5E-3)\nprint(1_000.5)\nprint(1e+2)\nprint(5d)\nprint(5F)\n") == "ok true")
+    check(Verdict("print(1_.5)\n") == "1 syntax")
+    check(Verdict("print(1_e5)\n") == "1 syntax")
+    check(Verdict("print(1.5_)\n") == "1 syntax")
+    check(Verdict("print(1.5U)\n") == "1 syntax")
+    check(Verdict("print(1e5L)\n") == "1 syntax")
+    check(Verdict("print(1e5ms)\n") == "1 syntax")
+    check(Verdict("print(1e)\n") == "1 syntax")
+    check(Verdict("print(0x1d)\nprint(0b1d)\n") == "2 syntax")
+    check(Verdict("print(1.5m)\n") == "1 not supported")
+    check(Verdict("print(1.5ms)\n") == "1 not supported")
+    check(Writes("x = .5\nprint(x)\n", "0x3FE0000000000000"))
+    check(Writes("x = 1e3\nprint(x)\n", "0x408F400000000000"))
+    check(Writes("x = 5d\nprint(x)\n", "0x4014000000000000"))
+}
+
+test "a real literal is the nearest double or float to its digits, rounded once, a tie to the even one, and one beyond the range is constant-overflow" {
+    check(Writes("x = 0.1\nprint(x)\n", "0x3FB999999999999A"))
+    check(Writes("x = 0.1f\nprint(x)\n", "0x3FB99999A0000000"))
+    check(Writes("x = 0.30000000000000004\nprint(x)\n", "0x3FD3333333333334"))
+    check(Writes("double d = 9007199254740993\nprint(d)\n", "0x4340000000000000"))
+    check(Writes("double d = 9007199254740995\nprint(d)\n", "0x4340000000000002"))
+    check(Writes("float f = 9007199791611905\nprint(f)\n", "0x4340000020000000"))
+    check(Writes("float f = 16777217\nprint(f)\n", "0x4170000000000000"))
+    check(Writes("x = 5e-324\nprint(x)\n", "0x0000000000000001"))
+    check(Writes("x = 2.4703282292062328e-324\nprint(x)\n", "0x0000000000000001"))
+    check(Writes("x = 2.4703282292062327e-324\nprint(x)\n", "0x0000000000000000"))
+    check(Writes("x = 1e-400\nprint(x)\n", "0x0000000000000000"))
+    check(Writes("x = -0.0\nprint(x)\n", "0x8000000000000000"))
+    check(Writes("x = 1.7976931348623157e308\nprint(x)\n", "0x7FEFFFFFFFFFFFFF"))
+    check(Writes("x = 1.4e-45f\nprint(x)\n", "0x36A0000000000000"))
+    check(Writes("x = 3.4028235e38f\nprint(x)\n", "0x47EFFFFFE0000000"))
+    check(Verdict("print(1.7976931348623159e308)\n") == "1 constant-overflow")
+    check(Verdict("print(1e309)\n") == "1 constant-overflow")
+    check(Verdict("print(1e99999999999999999999)\n") == "1 constant-overflow")
+    check(Verdict("print(3.4028236e38f)\n") == "1 constant-overflow")
+    check(Verdict("float f = 1e39\nprint(f)\n") == "1 constant-overflow")
+    check(Verdict("print(1e39)\n") == "ok true")
+    check(Writes("print(double.MaxValue)\n", "0x7FEFFFFFFFFFFFFF"))
+    check(Writes("print(float.MinValue)\n", "0xC7EFFFFFE0000000"))
+    check(Verdict("print(double.Epsilon)\n") == "1 unknown-name")
+}
+
+test "a literal takes the floating-point type that reaches it, a real literal else its own, and an operator of a real is one of values" {
+    check(Writes("double d = 1 / 2\nprint(d)\n", "fdiv double 0x3FF0000000000000, 0x4000000000000000"))
+    check(Writes("print(10 / 4.0)\n", "fdiv double 0x4024000000000000, 0x4010000000000000"))
+    check(Writes("float f = 1.5\nprint(f)\n", "TextOfFloat"))
+    check(Writes("x = 2.5f\nprint(x * 2)\n", "fmul float"))
+    check(Writes("x = 2.5f\ny = 2.5\nprint(x + y)\n", "fpext float"))
+    check(Verdict("int i = 2.5\nprint(i)\n") == "1 type-mismatch")
+    check(Verdict("double d = 1.5\nfloat f = d\nprint(f)\n") == "2 type-mismatch")
+    check(Verdict("long | double u = 5\nprint(u)\n") == "1 type-mismatch")
+    check(Verdict("int | double u = 5\nprint(u)\n") == "ok true")
+    check(Verdict("x = 2.5\nprint(x & 1)\n") == "2 type-mismatch")
+    check(Verdict("print(1.5 << 2)\n") == "1 type-mismatch")
+    check(Verdict("print(~1.5)\n") == "1 type-mismatch")
+    check(Verdict("x = 2.5\nprint(x + \"a\")\n") == "2 type-mismatch")
+    check(Verdict("x = 2.5\nprint(x / 0)\nprint(x % 0)\n") == "ok true")
+    check(Writes("x = 2.5\nprint(x % 0.0)\n", "frem double"))
+    check(Writes("x = 2.5\nprint(-x)\n", "fneg double"))
+    check(Writes("print(-1.5)\n", "0xBFF8000000000000"))
+    check(Writes("print(-(1.5))\n", "0xBFF8000000000000"))
+    check(Writes("x = 2.5\nprint(x < 3)\n", "fcmp olt double"))
+    check(Writes("x = 2.5\nprint(x != x)\n", "fcmp une double"))
+    check(Verdict("for i in 0..<1.5 \{\n    print(i)\n}\n") == "1 type-mismatch")
+    check(Verdict("x = 1.5\nmatch x \{\n    else => print(1)\n}\n") == "2 not supported")
+    check(Verdict("x = 1\nmatch x \{\n    1.5 => print(1)\n    else => print(2)\n}\n") == "3 not supported")
+    check(Verdict("enum Plan \{ Free = 1, Pro = 1.5 }\nprint(Plan.Pro)\n") == "1 type-mismatch")
+    check(Verdict("enum Plan \{ Free = 1, Pro = 1e999 }\nprint(Plan.Pro)\n") == "1 constant-overflow")
+}
+
+test "an integer widens into a floating-point type and a float into a double, as their nearest value" {
+    check(Writes("long l = 5\ndouble d = l\nprint(d)\n", "sitofp i64"))
+    check(Writes("uint u = 5\nfloat f = u\nprint(f)\n", "uitofp i32"))
+    check(Writes("float f = 1.5\ndouble d = f\nprint(d)\n", "fpext float"))
+    check(Writes("double F(double x) => x\nprint(F(3))\n", "0x4008000000000000"))
+    check(Verdict("string F(int x) => \"int\"\nstring F(double x) => \"double\"\nprint(F(1.5))\nprint(F(1))\n") == "ok true")
+    check(Verdict("string F(long x) => \"long\"\nstring F(double x) => \"double\"\nprint(F(5))\n") == "3 ambiguous-call")
+    check(Verdict("data NotFound\nint | NotFound Find() => 10\nvoid Show(long | NotFound x) \{\n    print(1)\n}\nvoid Show(double | NotFound x) \{\n    print(2)\n}\nShow(Find())\n") == "9 not supported")
+}
+
+test "a conversion to or from a floating-point type drops the fraction toward zero, a constant at the build, and raises overflow in a test build" {
+    check(Writes("print(int(2.5))\n", "i64 2"))
+    check(Writes("print(int(-2.5))\n", "i64 -2"))
+    check(Writes("print(ulong(-0.5))\n", "i64 0"))
+    check(Writes("print(long(1e15))\n", "i64 1000000000000000"))
+    check(Verdict("print(int(1e10))\n") == "1 constant-overflow")
+    check(Verdict("print(byte(-1.5))\n") == "1 constant-overflow")
+    check(Verdict("print(long(1e300))\n") == "1 constant-overflow")
+    check(Verdict("print(long(4e18))\n") == "1 not supported")
+    check(Verdict("print(int(4e18))\n") == "1 constant-overflow")
+    check(Verdict("print(int(double.MaxValue))\n") == "1 constant-overflow")
+    check(Verdict("print(int(double.MaxValue * 2))\n") == "1 not supported")
+    check(Verdict("print(int(true))\nprint(double(\"1\"))\n") == "1 type-mismatch")
+    check(Verdict("print(double(\"1\"))\n") == "1 type-mismatch")
+    check(Writes("print(double(7) / 2)\n", "0x401C000000000000"))
+    check(Writes("print(float(1e300))\n", "fptrunc double 0x7E37E43C8800759C to float"))
+    check(Writes("x = 2.5\nprint(int(x))\n", "fcmp ogt double %t"))
+    check(Writes("x = 2.5\nprint(int(x))\n", "0xC1E0000000200000"))
+    check(Writes("x = 2.5f\nprint(int(x))\n", "fcmp oge float %t"))
+    check(Writes("x = 2.5\nprint(long(x))\n", "0x43E0000000000000"))
+    check(Writes("x = 2.5\nprint(ulong(x))\n", "0x43F0000000000000"))
+    check(Writes("x = 2.5\nprint(byte(x))\n", "fptoui double"))
+    check(WritesIn("x = 2.5\nprint(int(x))\n", "@llvm.fptosi.sat.i32.f64(double", true))
+    check(WritesIn("x = 2.5f\nprint(uint(x))\n", "@llvm.fptoui.sat.i32.f32(float", true))
+    check(Writes("x = 5\nprint(double(x))\n", "sitofp i32"))
+    check(Writes("x = 2.5\nprint(float(x))\n", "fptrunc double"))
+}
+
+test "the text of a double and a float is the runtime's, from their bits, and a format of one its FormatDouble and FormatFloat, D and X format-mismatch" {
+    check(Writes("x = 1.5\nprint(x)\n", "rt.common.TextOfDouble."))
+    check(Writes("x = 1.5\nprint(x)\n", "bitcast double"))
+    check(Writes("x = 1.5f\nprint(x)\n", "rt.common.TextOfFloat."))
+    check(Writes("x = 1.5f\nprint(\"\{x}\")\n", "bitcast float"))
+    check(Writes("x = 1.5\nprint(\"\{x:F2}\")\n", "rt.common.FormatDouble."))
+    check(Writes("x = 1.5f\nprint(\"\{x:E1}\")\n", "rt.common.FormatFloat."))
+    check(Verdict("d = 2.5\nprint(\"\{d:D}\")\n") == "2 format-mismatch")
+    check(Verdict("d = 2.5f\nprint(\"\{d:x2}\")\n") == "2 format-mismatch")
+    check(Verdict("d = 2.5\nprint(\"\{d:Q}\")\n") == "2 unknown-format")
+}
+
+test "== of reals is IEEE's at the top, in a list's items and a union's case, and C#'s Equals, NaN equal to NaN, in a field of a data value" {
+    check(Writes("x = 1.5\nprint(x == x)\n", "fcmp oeq double"))
+    check(!Writes("x = 1.5\nprint(x == x)\n", "fcmp uno"))
+    check(Writes("data P(double X)\np = P(1.5)\nprint(p == p)\n", "fcmp uno double"))
+    check(!Writes("x = [1.5]\nprint(x == x)\n", "fcmp uno"))
+    check(Writes("x = [1.5]\nprint(x == x)\n", "fcmp oeq double"))
+    check(!Writes("double | string u = 1.5\nprint(u == u)\n", "fcmp uno"))
+    check(Writes("double | string u = 1.5\nprint(u == u)\n", "fcmp oeq double"))
+    check(Writes("data P(double X)\nx = [P(1.5)]\nprint(x == x)\n", "fcmp uno double"))
+    check(!Writes("x = [1.5]\nprint(x.Contains(1.5))\n", "fcmp uno"))
+    check(Writes("x = [1.5]\nprint(x.Contains(1.5))\n", "fcmp oeq double"))
+    check(Writes("mut xs = List<double?>()\nxs.Add(1.5)\nprint(xs[0] == xs[0])\n", "fcmp oeq double"))
+    check(!Writes("mut xs = List<double?>()\nxs.Add(1.5)\nprint(xs[0] == xs[0])\n", "fcmp uno"))
 }
 
 test "a wrapping operator wraps in its type, `& | ^ ~` work on the bits of an integer, and a shift takes its count modulo the width" {
