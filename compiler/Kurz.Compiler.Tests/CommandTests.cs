@@ -927,6 +927,19 @@ public sealed class CommandTests : IDisposable
         // other ends the command with its line, before the file is read, as a refused seed does (Y11)
         Assert.Equal((1, "", $"error: format ({value})\n"), Kurz("test", "--format", value, "missing.kz"));
 
+    [Theory]
+    [InlineData("--only", "a", "--only", "b")]
+    [InlineData("--exclude", "a", "--exclude", "b")]
+    [InlineData("--allow-skips", "--filter", "a", "--format", "text", "--only", "a", "--exclude", "a")]
+    public void Only_and_exclude_stand_as_often_as_given_and_each_option_of_a_test_once_before_the_file(params string[] options)
+    {
+        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults): the command line is read, and the command ends
+        // on the file it cannot read, where a second `--filter`, `--format` or `--allow-skips` gets the usage
+        var (code, output, error) = Kurz(["test", .. options, "missing.kz"]);
+        Assert.Equal((1, ""), (code, output));
+        Assert.Matches(@"^error: the source cannot be read\n  note: .+\n  help: name a Kurz source file that can be read\n$", error);
+    }
+
     [Fact]
     public void A_command_line_ends_at_the_first_word_that_breaks_a_rule() =>
         // Y11: the words are read left to right, and the first that breaks a rule ends the command with that rule's error, so that a

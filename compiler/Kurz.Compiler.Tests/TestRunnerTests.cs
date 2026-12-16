@@ -179,6 +179,9 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
             return (code, output.ToString());
         }
 
+        var (refused, events) = Ran(new TestOptions("twice", [], [], false, true)); // the summary's result follows the exit code, not the count of failed tests
+        Assert.Equal(1, refused);
+        Assert.Contains("{\"type\":\"summary\",\"name\":\"f.kz\",\"result\":\"failed\",", events, StringComparison.Ordinal);
         const string text = "test \"Renames twice\" ... skipped (flaky)\n2 tests: 0 passed, 0 failed, 2 not run\n";
         Assert.Equal((1, text), Ran(new TestOptions("twice", [], [], false, false)));
         Assert.Equal((0, text), Ran(new TestOptions("twice", [], [], true, false)));
