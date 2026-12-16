@@ -42,8 +42,8 @@ posts (in CI or with --local) labels the pull request kit.ROUND_LABEL plus its r
 its first pass, so a run that fails or is cancelled after it counts too, and a run with nothing to
 review counts none; `--dry-run` and `--plan` post nothing, that label included. A run that ends with
 `usage-limit` before any paid pass, no pass done and no call billed, takes its own label off again and
-counts none (the owner, 2026-11-02, issue 156), and so does a run that ends with `budget`, out of time,
-paid passes or not (the owner, 2026-12-15), since the run after it replays what converged and continues;
+counts none (the owner, 2026-11-02, issue 156), and so does the first run of a head that ends with `budget`,
+out of time, paid passes or not (the owner, 2026-12-15), since the run after it replays what converged and continues;
 a refused removal ends the run as `failed`. A second run of one head that ends with `budget` keeps its
 label and is the round (the owner, 2026-12-16, issue 39, comment 7768164197): the state a run stores names
 the head a run of it ran out of time on, and a run of that head carries it on. On a pull request whose
@@ -1328,7 +1328,7 @@ def review(argv):
                                   f"again. Found: {summary}.{also}")
         if incomplete:
             # A run the usage limit ended before any paid pass, no pass done and no call billed, is no round (the owner,
-            # 2026-11-02, issue 156), and so is a run that ran out of time, `budget`, paid passes or not (the owner,
+            # 2026-11-02, issue 156), and so is the first run of a head that ran out of time, `budget`, paid passes or not (the owner,
             # 2026-12-15: "a run that used up the budget doesnt count"): what converged is replayed, so the run after it
             # continues. Such a run takes its own label off again, before its note and its status say so. A second run of one
             # head that runs out of time is the round (the owner, 2026-12-16, issue 39, comment 7768164197): a batch that cannot

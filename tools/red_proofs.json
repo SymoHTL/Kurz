@@ -1400,5 +1400,6 @@
   {"tool": "tools/review/review.py", "anchor": "if ran_out or (incomplete and", "replacement": "if (incomplete and", "expect": "run: a run of the head that ends another way between two runs out of time leaves the second the round"},
   {"tool": "tools/review/review.py", "anchor": "status=\"review did not complete: budget, the second run of this head out of time: the round\"", "replacement": "status=None", "expect": "run: a second run of one head that runs out of time says in its status"},
   {"tool": "tools/review/review.py", "anchor": "the rest; a second run of this head that runs \"", "replacement": "the rest; \"", "expect": "run: a run that ran out of time warns in its note"},
-  {"tool": "tools/review/review.py", "anchor": "f\"a run of this head ran out of time before, so this run is the review round, and its label \"", "replacement": "f\"its label \"", "expect": "run: a second run of one head that runs out of time says in its detail"}
+  {"tool": "tools/review/review.py", "anchor": "f\"a run of this head ran out of time before, so this run is the review round, and its label \"", "replacement": "f\"its label \"", "expect": "run: a second run of one head that runs out of time says in its detail"},
+  {"tool": "tools/review/review.py", "anchor": "incomplete[0] == \"budget\") else {}", "replacement": "incomplete[0] == \"budget\") else {\"budget\": state[\"budget\"]} if isinstance(state, dict) and \"budget\" in state else {}", "expect": "run: a run of another head that ends another way drops the mark"}
 ]

@@ -1141,6 +1141,13 @@ def suite(case):
          (code, forge.labels, out[-300:]))
     forge = MemoryForge()
     run_review(forge, limited(1, out_of_time), ["--pr", "1"], ci=True, credential="x")
+    marked_first = (forge.marks(rv.STATE_MARK) or [{}])[-1].get("budget")
+    forge.heads = ["d" * 40]  # edited: a push after the run out of time
+    run_review(forge, limited(0), ["--pr", "1"], ci=True, credential="x")  # that head's run, ended by the usage limit before any paid pass
+    case("run: a run of another head that ends another way drops the mark of the head a run before it ran out of time on",
+         marked_first == HEAD and "budget" not in (forge.marks(rv.STATE_MARK) or [{}])[-1], (marked_first, forge.marks(rv.STATE_MARK)[-1:]))
+    forge = MemoryForge()
+    run_review(forge, limited(1, out_of_time), ["--pr", "1"], ci=True, credential="x")
     run_review(forge, limited(0), ["--pr", "1"], ci=True, credential="x")  # the usage limit before any paid pass, between the two
     code, out = run_review(forge, limited(1, out_of_time), ["--pr", "1"], ci=True, credential="x")
     case("run: a run of the head that ends another way between two runs out of time leaves the second the round",
