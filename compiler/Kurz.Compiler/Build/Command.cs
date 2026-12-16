@@ -699,7 +699,8 @@ public static partial class Command
     /// the runtime a program of the compiler written in Kurz calls, each called by <c>kz.main</c> itself or by a helper of the emitter's that
     /// <c>kz.main</c> reaches, the release of a list, its text and the room of an item added among them, as <c>CommandTests</c> holds them,
     /// so that the emitter writes them into the module: <c>rt.common.Print.</c>, the print of a text that every print ends in,
-    /// <c>rt.common.TextOfLong.</c>, the text of a number, <c>rt.common.Raise.</c>, the raise of an exception, <c>rt.common.Same.</c>, the
+    /// <c>rt.common.TextOfLong.</c>, the text of a number, and <c>rt.common.TextOfULong.</c>, of a <c>ulong</c> (T3),
+    /// <c>rt.common.Raise.</c>, the raise of an exception, <c>rt.common.Same.</c>, the
     /// comparison of two strings, and the four that write an interpolation's pieces in one block, <c>rt.common.AllocateString.</c>, the
     /// room of a string, <c>rt.common.DigitCount.</c> and <c>rt.common.WriteDigits.</c>, the digits of a number counted and written, and
     /// <c>std.StringTakeOver.</c>, the block taken over as a string's; <c>retain.string</c> and <c>release.string</c>, the count of a
@@ -734,7 +735,7 @@ public static partial class Command
     /// and the strings of a list joined (X6), <c>std.Join.</c>; a string split (X5), <c>std.Split.</c>;
     /// and a part of a string replaced (X5), <c>std.Replace.</c>.
     /// </summary>
-    internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
+    internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(ulong(n))\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
         + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n"
         + "mut xs = [n]\nxs.Add(n)\nxs[0] = n\nxs.Insert(0, n)\nprint(xs.RemoveAt(0))\nprint(xs[0..<1])\nprint(xs.Contains(n))\nzs = xs\n"
         + "xs.Clear()\nprint(zs)\nys = [s]\nprint(ys)\nb = s.Bytes\nprint(string.FromUtf8Lossy(b))\n"

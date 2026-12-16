@@ -766,6 +766,11 @@ bool IsKeyword(string word) => match word {
     "bool" => true
     "string" => true
     "byte" => true
+    "sbyte" => true
+    "short" => true
+    "ushort" => true
+    "uint" => true
+    "ulong" => true
     "print" => true
     "data" => true
     "enum" => true
@@ -777,7 +782,10 @@ bool IsKeyword(string word) => match word {
     else => false
 }
 
-bool IsType(string word) => word == "int" || word == "long" || word == "bool" || word == "string" || word == "byte" || IsTime(word)
+bool IsType(string word) => IsIntegerWord(word) || word == "bool" || word == "string" || IsTime(word)
+
+// T2: the names of the integer types.
+bool IsIntegerWord(string word) => word == "int" || word == "long" || word == "byte" || word == "sbyte" || word == "short" || word == "ushort" || word == "uint" || word == "ulong"
 
 // T36, S25: `duration`, a span of time, and `instant`, a reading of the monotonic clock, each the `i64` of its nanoseconds; the
 // other time types (T29) are not read.
@@ -824,11 +832,6 @@ bool IsRefused(string word) => match word {
     "raw" => true
     "use" => true
     "throw" => true
-    "sbyte" => true
-    "short" => true
-    "ushort" => true
-    "uint" => true
-    "ulong" => true
     "float" => true
     "double" => true
     "decimal" => true
@@ -1319,6 +1322,8 @@ Type StringType() => Prim("string")
 Type VoidType() => Prim("void")
 
 Type ByteType() => Prim("byte")
+
+Type ULongType() => Prim("ulong")
 
 Type InstantType() => Prim("instant")
 
@@ -2937,8 +2942,9 @@ Expr | Fail ParseList(Cursor c) {
 // A number literal (L11), a string literal (L7), `true` or `false` (L8); an expression in parentheses, which is an expression
 // like any other (C1), with the precedence of C# (T18), and inside which a line's end ends nothing (L4); a name of a variable
 // in sight (L9, V10), or of a `data` type without fields (D8); a call of a function, which may stand before its declaration
-// (F6), or of a `data` type's constructor (D2); a list (ParseList) and a new list, `List<T>()` and `Bytes()` (M9); a conversion,
-// `int(x)`, `long(x)` or `byte(x)` (T10); and `string` before a member, `string.FromUtf8Lossy(b)` (T15).
+// (F6), or of a `data` type's constructor (D2); a list (ParseList) and a new list, `List<T>()` and `Bytes()` (M9); a conversion to
+// an integer type, `int(x)` (T10); and `string` before a member, `string.FromUtf8Lossy(b)` (T15), and the name of an integer type or
+// `bool` before one, `int.MaxValue` (T2).
 Expr | Fail ParseAtom(Cursor c) {
     if IsSign(Peek(c), "[") {
         return ParseList(c)
@@ -2955,11 +2961,11 @@ Expr | Fail ParseAtom(Cursor c) {
     }
 
     t = Take(c)
-    if (IsWord(t, "int") || IsWord(t, "long") || IsWord(t, "byte")) && IsSign(Peek(c), "(") {
+    if t.Kind == Tk.Word && IsIntegerWord(t.Text) && IsSign(Peek(c), "(") {
         return Call(t.Line, t.Text, ParseArguments(c))
     }
 
-    if (IsWord(t, "string") || IsWord(t, "instant")) && IsSign(Peek(c), ".") {
+    if (IsWord(t, "string") || IsWord(t, "instant") || (t.Kind == Tk.Word && IsIntegerWord(t.Text)) || IsWord(t, "bool")) && IsSign(Peek(c), ".") {
         return Name(t.Line, t.Text)
     }
 
@@ -4584,6 +4590,11 @@ string PrimIr(string name) => match name {
     "bool" => "i1"
     "string" => "%kz.str"
     "byte" => "i8"
+    "sbyte" => "i8"
+    "short" => "i16"
+    "ushort" => "i16"
+    "uint" => "i32"
+    "ulong" => "i64"
     "instant" => "i64"
     "duration" => "i64"
     else => "void"
@@ -4770,8 +4781,8 @@ bool Assignable(Emit e, Type from, Type to) {
         return CasesFor(e, from, CasesOf(e, to)).Count == 1
     }
 
-    // T23: a `byte` widens into `int` and `long`
-    return (from == IntType() && to == LongType()) || (from == ByteType() && (to == IntType() || to == LongType()))
+    // T8, T23: an integer widens into a wider one (Widens)
+    return Widens(from, to)
 }
 
 // The cases of a union a value of a type goes to, as the C# compiler's `Types.CasesFor` finds them: the case of its own type where
@@ -4827,6 +4838,11 @@ Size Measure(Emit e, Type type) {
             "bool" => Size(1, 1)
             "string" => Size(16, 8)
             "byte" => Size(1, 1)
+            "sbyte" => Size(1, 1)
+            "short" => Size(2, 2)
+            "ushort" => Size(2, 2)
+            "uint" => Size(4, 4)
+            "ulong" => Size(8, 8)
             "instant" => Size(8, 8)
             "duration" => Size(8, 8)
             else => Size(0, 1)
@@ -5863,6 +5879,13 @@ Shown ShowOf(Emit e, Value v) {
         return Shown(text, true)
     }
 
+    if v.Type == ULongType() {
+        // T3: a `ulong` by the runtime's `TextOfULong`, which reads its 64 bits without a sign
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfULong.")}(i64 {v.Ir})")
+        return Shown(text, true)
+    }
+
     if IsInteger(v.Type) {
         wide = Widen(e, v, LongType())
         text = Temp(e)
@@ -5984,7 +6007,7 @@ Shown RecordText(Emit e, Record r, string value) {
 
         pieces.Add(Piece(Constant(e, "{before}{f.Id} = "), false, false))
         field = FieldOf(e, type, value, i)
-        if IsInteger(f.Type) {
+        if IsInteger(f.Type) && f.Type != ULongType() {
             wide = Widen(e, Value(f.Type, field, false), LongType())
             pieces.Add(Piece(wide.Ir, true, false))
         } else {
@@ -6356,58 +6379,11 @@ void | Fail EmitReturn(Emit e, Return r) {
 }
 
 // The value of an expression where a written or expected type stands (a declaration's, an assignment's, a field's, a result's, a
-// parameter's): an expression of literals folded in the type that reaches it (L17, Fold), and a call whose cases the type keeps
+// parameter's): an expression of literals folded in the type that reaches it (L17, FoldIn), and a call whose cases the type keeps
 // (Kept).
 Value | Fail Given(Emit e, Expr x, Type want) {
-    if Literal(x) {
-        // L10, T6: the type that reaches the literal, as the C# checker's `Reach` takes it: `want` where it is `int` or `long`, the
-        // one of `int` and `long` among a union's cases where it holds one of them alone, else none; where none does and a type
-        // stands there, a literal of digits alone past an `int` is a `long`, as the checker's ladder takes it, which `Coerce` gives
-        // `type-mismatch` where the type holds no `long` and the `long` case of `int | long`
-        mut Type reach = NoType()
-        if want == IntType() || want == LongType() {
-            reach = want
-        } else if IsUnion(want) {
-            ints = HasType(CasesOf(e, want), IntType())
-            longs = HasType(CasesOf(e, want), LongType())
-            if ints && !longs {
-                reach = IntType()
-            } else if longs && !ints {
-                reach = LongType()
-            }
-        }
-
-        mut past = false
-        match x {
-            Num m => past = !Fits(m.Value, IntType())
-            else => past = false
-        }
-
-        // L17: a `byte` that stands there is tried before the widening to a `long`, so that a literal past an `int` where a `byte`
-        // stands is `constant-overflow`, as the C# checker gives it
-        mut type = IntType()
-        if reach == LongType() {
-            type = LongType()
-        } else if want == ByteType() || (IsUnion(want) && !HasType(CasesOf(e, want), IntType()) && HasType(CasesOf(e, want), ByteType())) {
-            type = ByteType()
-        } else if reach == NoType() && want != NoType() && past {
-            type = LongType()
-        }
-
-        if type == ByteType() {
-            // L17, M11, T8: a literal where a `byte` stands, or a union whose number case is a `byte`, takes it, `constant-overflow`
-            // where it does not fit; the operators of literals
-            // there, whose sum T28 promotes to an `int`, are not read
-            match x {
-                Num => type = ByteType()
-                else => return Unsupported(LineOf(x), "an expression of literals where a `byte` stands")
-            }
-        }
-
-        n = Fold(x, type, reach == IntType() || type == ByteType())
-        return Value(type, "{n}", true)
-    }
-
+    // L10, L17, T6: an expression of literals is folded in the type that reaches it (Reach, FoldIn), or with none in L10's ladder,
+    // whose `long` past an `int` `Coerce` gives `type-mismatch` where the type holds no `long`
     return Kept(e, x, want)
 }
 
@@ -6448,23 +6424,23 @@ void | Fail EmitFor(Emit e, For f) {
     mut from = Value(IntType(), "0", true)
     mut to = Value(IntType(), "0", true)
     if Literal(f.From) && Literal(f.To) {
-        start = Fold(f.From, IntType(), false)
-        end = Fold(f.To, IntType(), false)
-        if end < start {
-            return Fail(f.RangeLine, "reversed-range", "the range ends at {end}, less than its start {start} (C8)")
+        start = FoldIn(f.From, NoType())
+        end = FoldIn(f.To, NoType())
+        if end.Value < start.Value {
+            return Fail(f.RangeLine, "reversed-range", "the range ends at {end.Value}, less than its start {start.Value} (C8)")
         }
 
-        from = Value(IntType(), "{start}", true)
-        to = Value(IntType(), "{end}", true)
+        from = Value(start.Type, "{start.Value}", true)
+        to = Value(end.Type, "{end.Value}", true)
     } else if Literal(f.From) {
         to = Number(e, f.To, f.RangeLine)
-        start = Fold(f.From, to.Type, false)
-        from = Value(to.Type, "{start}", true)
+        start = FoldIn(f.From, to.Type)
+        from = Value(to.Type, "{start.Value}", true)
     } else {
         from = Number(e, f.From, f.RangeLine)
         if Literal(f.To) {
-            end = Fold(f.To, from.Type, false)
-            to = Value(from.Type, "{end}", true)
+            end = FoldIn(f.To, from.Type)
+            to = Value(from.Type, "{end.Value}", true)
         } else {
             to = Number(e, f.To, f.RangeLine)
         }
@@ -6550,8 +6526,8 @@ void | Fail EmitFor(Emit e, For f) {
 // An end of a range: `int` or `long`, else `type-mismatch` (C8).
 Value | Fail Number(Emit e, Expr x, int line) {
     v = Evaluate(e, x, NoType())
-    if v.Type == ByteType() || IsNullable(e, v.Type) {
-        return Unsupported(line, "a range of a `byte` or of a value that may be `null`")
+    if (IsInteger(v.Type) && v.Type != IntType() && v.Type != LongType()) || IsNullable(e, v.Type) {
+        return Unsupported(line, "a range of an integer other than an `int` and a `long`, or of a value that may be `null`")
     }
 
     if !IsNumber(v.Type) {
@@ -6580,19 +6556,25 @@ void Raise(Emit e, string id, int line) {
     Line(e, "  unreachable")
 }
 
-// A value given where a type stands: an `int` where a `long` is, widened (T8); a value of a type assignable to it (Assignable),
-// given as a value of it (Convert); a `long` where an `int` is, `narrowing-conversion` (T7); any other `type-mismatch` (T1).
+// A value given where a type stands: an integer where a type it widens into is, widened (T8, T23); a value of a type assignable to
+// it (Assignable), given as a value of it (Convert); an integer where a narrower one is, `narrowing-conversion` (T7), and where one of
+// the other signedness and at least its width is, `sign-mix` (T23), as the C# compiler's `Types.MismatchId` gives them; any other
+// `type-mismatch` (T1).
 Value | Fail Coerce(Emit e, Value v, Type type, int line) {
     if v.Type == type {
         return v
     }
 
-    if v.Type == IntType() && type == LongType() {
-        return Widen(e, v, type)
-    }
+    if IsInteger(v.Type) && IsInteger(type) {
+        if Widens(v.Type, type) {
+            return Widen(e, v, type)
+        }
 
-    if IsInteger(v.Type) && IsInteger(type) && !Assignable(e, v.Type, type) {
-        return Fail(line, "narrowing-conversion", "{Article(v.Type)} where {Article(type)} is required (T7)")
+        if Width(type) < Width(v.Type) {
+            return Fail(line, "narrowing-conversion", "{Article(v.Type)} where {Article(type)} is required (T7)")
+        }
+
+        return Fail(line, "sign-mix", "{Article(v.Type)} where {Article(type)} is required (T23)")
     }
 
     if v.Type == VoidType() {
@@ -6613,7 +6595,8 @@ Value | Fail Coerce(Emit e, Value v, Type type, int line) {
 
 string Article(Type type) {
     w = Written(type)
-    if "AEIOUaeiou".Contains(w.Substring(0, 1)) {
+    // a `u` said as a consonant, "a `uint`", as the C# compiler's `Types.A` writes it
+    if "AEIOaeio".Contains(w.Substring(0, 1)) {
         return "an `{w}`"
     }
 
@@ -6623,8 +6606,10 @@ string Article(Type type) {
 // The name of a type as the C# compiler writes it in a message: an unnamed union's cases joined by ` | `.
 string Written(Type type) => string.Join(" | ", TypeName(type).Split("|"))
 
+// T8, T23: an integer as a value of a type it widens into, extended by its own sign (the C# emitter's `Resize`); a constant keeps its
+// value, which a constant's IR writes, so that it is the type's whatever its width.
 Value Widen(Emit e, Value v, Type type) {
-    if !(v.Type == IntType() && type == LongType()) && !(v.Type == ByteType() && (type == IntType() || type == LongType())) {
+    if v.Type == type || !IsInteger(v.Type) || !Widens(v.Type, type) {
         return v
     }
 
@@ -6632,41 +6617,110 @@ Value Widen(Emit e, Value v, Type type) {
         return Value(type, v.Ir, true)
     }
 
-    t = Temp(e)
-    if v.Type == ByteType() {
-        Line(e, "  {t} = zext i8 {v.Ir} to {Ir(type)}")
-    } else {
-        Line(e, "  {t} = sext i32 {v.Ir} to i64")
+    mut extend = "zext"
+    if IsSigned(v.Type) {
+        extend = "sext"
     }
 
+    t = Temp(e)
+    Line(e, "  {t} = {extend} {Ir(v.Type)} {v.Ir} to {Ir(type)}")
     return Value(type, t, false)
 }
 
-// T28: a `byte` in an operation, the `int` it is promoted to; any other value as it is.
+// T28: a value of a type narrower than `int` in an operation, the `int` it is promoted to; any other value as it is.
 Value Promoted(Emit e, Value v) {
-    if v.Type != ByteType() {
+    if !IsNarrow(v.Type) {
         return v
     }
 
     return Widen(e, v, IntType())
 }
 
-bool IsInteger(Type type) => type == IntType() || type == LongType() || type == ByteType()
+// T2, T3: the integer types, by their width in bits, 0 for another type, and their sign.
+bool IsInteger(Type type) => Width(type) > 0
 
-// L17, T6: a literal beside a `byte` takes its type, `constant-overflow` where it does not fit; an expression of literals there is
-// not read.
-Fail Unfit(Expr x, long value) {
-    mut single = false
+int Width(Type type) {
+    mut bits = 0
+    match type {
+        Prim p => bits = match p.Name {
+            "sbyte" => 8
+            "byte" => 8
+            "short" => 16
+            "ushort" => 16
+            "int" => 32
+            "uint" => 32
+            "long" => 64
+            "ulong" => 64
+            else => 0
+        }
+        else => bits = 0
+    }
+
+    return bits
+}
+
+bool IsSigned(Type type) => IsInteger(type) && (type == IntType() || type == LongType() || TypeName(type) == "sbyte" || TypeName(type) == "short")
+
+// T28: an integer type narrower than `int`.
+bool IsNarrow(Type type) => IsInteger(type) && Width(type) < 32
+
+// T8, T23: whether an integer type widens into another without a word, as the C# compiler's `Types.Widens` reads it: into a wider
+// type of its own signedness, and an unsigned one into a wider signed one.
+bool Widens(Type from, Type to) {
+    if from == to {
+        return true
+    }
+
+    if !IsInteger(from) || !IsInteger(to) || Width(to) <= Width(from) {
+        return false
+    }
+
+    return IsSigned(to) || !IsSigned(from)
+}
+
+// T9, T28: the common type of two integer operands, as the C# compiler's `Types.CommonInteger` finds it: `int` for two narrower than
+// `int`, else the one the other widens into, and none, `sign-mix`, where neither widens into the other.
+Type CommonInteger(Type a, Type b) {
+    if IsNarrow(a) && IsNarrow(b) {
+        return IntType()
+    }
+
+    if Widens(a, b) {
+        return b
+    }
+
+    if Widens(b, a) {
+        return a
+    }
+
+    return NoType()
+}
+
+// T6: an expression the C# checker gives a constant, which an operator folds: an expression of literals (Literal), a limit of an
+// integer type, `int.MaxValue` (Limit), a conversion of a constant to an integer type, and `-` and the operators of T18 on
+// constants; the number of a value of an enum is none.
+bool Constant(Expr x) {
+    mut found = false
     match x {
-        Num => single = true
-        else => single = false
+        Member m => found = (m.Id == "MaxValue" || m.Id == "MinValue") && IsTypeWord(m.Target)
+        Call c => found = IsIntegerWord(c.Callee) && c.Args.Count == 1 && Constant(c.Args[0])
+        Unary u => found = u.Op == "-" && Constant(u.Operand)
+        Binary b => found = (b.Op == "+" || b.Op == "-" || b.Op == "*" || b.Op == "/" || b.Op == "%") && Constant(b.Left) && Constant(b.Right)
+        else => found = Literal(x)
     }
 
-    if !single {
-        return Unsupported(LineOf(x), "an expression of literals beside a `byte` that does not fit one")
+    return found
+}
+
+// Whether an expression is the name of an integer type, as a limit's target is (Constant).
+bool IsTypeWord(Expr x) {
+    mut found = false
+    match x {
+        Name n => found = IsIntegerWord(n.Id)
+        else => found = false
     }
 
-    return Fail(LineOf(x), "constant-overflow", "{value} does not fit a `byte` (L10, T6)")
+    return found
 }
 
 // L17: an expression of literals alone and the operators of T18, folded in the type it takes.
@@ -6685,16 +6739,219 @@ bool Literal(Expr x) {
 // The bounds this compiler folds a `long` in, so that its own arithmetic stays inside a `long`.
 long Bound() => 2305843009213693952
 
+// Whether a constant lies in the range of an integer type (T3), within the bound this compiler folds in for one of 64 bits (Bound).
 bool Fits(long value, Type type) {
-    if type == LongType() {
-        return value >= 0 - Bound() && value <= Bound()
+    if Width(type) == 64 {
+        return value <= Bound() && ((value >= 0 - Bound() && IsSigned(type)) || value >= 0)
     }
 
-    if type == ByteType() {
-        return value >= 0 && value <= 255
+    return InRange(value, type)
+}
+
+// Whether a value lies in the range of an integer type of at most 32 bits, or of one of 64 bits as a `long` holds it (T3).
+bool InRange(long value, Type type) {
+    if !IsSigned(type) {
+        return value >= 0 && (Width(type) == 64 || value < Span(type))
     }
 
-    return value >= -2147483648 && value <= 2147483647
+    if Width(type) == 64 {
+        return true
+    }
+
+    half = Span(type) / 2
+    return value >= 0 - half && value < half
+}
+
+// The count of the values of an integer type of at most 32 bits, 2 to the power of its width.
+long Span(Type type) {
+    mut long span = 1
+    for i in 0..<Width(type) {
+        span = span * 2
+    }
+
+    return span
+}
+
+// T3: the greatest or the least value of an integer type, as a constant's IR writes it.
+string Limit(Type type, bool most) {
+    if Width(type) == 64 {
+        if !IsSigned(type) {
+            if most {
+                return "18446744073709551615"
+            }
+
+            return "0"
+        }
+
+        if most {
+            return "9223372036854775807"
+        }
+
+        return "-9223372036854775808"
+    }
+
+    span = Span(type)
+    if !IsSigned(type) {
+        if most {
+            return "{span - 1}"
+        }
+
+        return "0"
+    }
+
+    if most {
+        return "{span / 2 - 1}"
+    }
+
+    return "{0 - span / 2}"
+}
+
+// The value of an integer constant, as its IR writes it (Limit, FoldIn), where it lies within the bound this compiler folds in
+// (Bound); past it, a constant is not read.
+long | Fail ConstantOf(Value v, int line) {
+    bytes = v.Ir.Bytes
+    mut negative = false
+    mut from = 0
+    if bytes.Count > 0 && bytes[0] == 45 {
+        negative = true
+        from = 1
+    }
+
+    if bytes.Count - from > 18 {
+        return Unsupported(line, "a constant past the bound this compiler folds a `long` in")
+    }
+
+    mut long value = Digits(After(v.Ir, from))
+    if negative {
+        value = 0 - value
+    }
+
+    return value
+}
+
+// A constant of an expression of literals: its type and its value (FoldIn).
+data Folded(Type Type, long Value)
+
+// L10, L17, T6, T9, T25: an expression of literals folded as the C# checker folds it. A literal takes the integer type that reaches it,
+// `constant-overflow` at its line where it does not fit, and with none the first of `int` and `long` that holds it (L10's ladder); `-`
+// of a constant gives the operand's type; an operator of two constants their common type (CommonInteger), or the type both took,
+// `sign-mix` where they have none, `constant-divide-by-zero` for `/` and `%` by zero and `constant-overflow` where the result leaves the
+// type, at the operator's line. A constant of 64 bits is folded within a bound of this compiler's own (Bound), past which it is not
+// read.
+Folded | Fail FoldIn(Expr x, Type reach) {
+    mut Type type = IntType()
+    mut long value = 0
+    mut int line = LineOf(x)
+    match x {
+        Num n => {
+            value = n.Value
+            if IsInteger(reach) {
+                if !InRange(value, reach) {
+                    return Fail(n.Line, "constant-overflow", "{value} does not fit {Article(reach)} (L10, T6)")
+                }
+
+                type = reach
+            } else if !InRange(value, IntType()) {
+                type = LongType()
+            }
+        }
+        Unary u => {
+            operand = FoldIn(u.Operand, reach)
+            type = operand.Type
+            if !IsSigned(type) && !IsNarrow(type) {
+                return Unsupported(u.Line, "`-` on {Article(type)}, which no rule gives a meaning")
+            }
+
+            value = 0 - operand.Value
+        }
+        Binary b => {
+            left = FoldIn(b.Left, reach)
+            right = FoldIn(b.Right, reach)
+            type = CommonInteger(left.Type, right.Type)
+            if type == NoType() {
+                return Fail(b.Line, "sign-mix", "`{b.Op}` between {Article(left.Type)} and {Article(right.Type)} mixes the signedness (T9)")
+            }
+
+            if left.Type == right.Type {
+                type = left.Type
+            }
+
+            folded = Fold(b.Op, left.Value, right.Value, type, b.Line)
+            return Folded(type, folded)
+        }
+        else => return Unsupported(line, "a constant of another form")
+    }
+
+    if !InRange(value, type) {
+        return Fail(line, "constant-overflow", "the result leaves the range of `{TypeName(type)}` (T6)")
+    }
+
+    if !Fits(value, type) {
+        return Unsupported(line, "a constant past the bound this compiler folds a `long` in")
+    }
+
+    return Folded(type, value)
+}
+
+// T6, T25: `+ - * / %` of two integer constants in their type, as the C# checker's `Arithmetic` folds them: `/` and `%` by zero
+// `constant-divide-by-zero`, and a result that leaves the type `constant-overflow`, at the operator's line; a product of factors
+// past 2 to the 31st and a result past the bound this compiler folds in (Bound) are not read.
+long | Fail Fold(string op, long left, long right, Type type, int line) {
+    if (op == "/" || op == "%") && right == 0 {
+        return Fail(line, "constant-divide-by-zero", "`{op}` by a constant zero can never succeed (T25)")
+    }
+
+    mut long value = 0
+    if op == "+" {
+        value = left + right
+    } else if op == "-" {
+        value = left - right
+    } else if op == "*" {
+        if Magnitude(left) > 2147483648 || Magnitude(right) > 2147483648 {
+            return Unsupported(line, "a product of constants this compiler does not fold")
+        }
+
+        value = left * right
+    } else if op == "/" {
+        value = left / right
+    } else {
+        value = left % right
+    }
+
+    if !InRange(value, type) {
+        return Fail(line, "constant-overflow", "the result leaves the range of `{TypeName(type)}` (T6)")
+    }
+
+    if !Fits(value, type) {
+        return Unsupported(line, "a constant past the bound this compiler folds a `long` in")
+    }
+
+    return value
+}
+
+// L10, L17: the number type an expected type reaches a literal with, as the C# checker's `Reach` takes it: the type itself, or the one
+// case of a union that is a number type; none for another.
+Type Reach(Emit e, Type want) {
+    if IsInteger(want) {
+        return want
+    }
+
+    mut Type found = NoType()
+    if IsUnion(want) {
+        mut count = 0
+        for c in CasesOf(e, want) {
+            if IsInteger(c) {
+                found = c
+                count = count + 1
+            }
+        }
+
+        if count != 1 {
+            found = NoType()
+        }
+    }
+
+    return found
 }
 
 long Magnitude(long value) {
@@ -6705,81 +6962,10 @@ long Magnitude(long value) {
     return value
 }
 
-// L10, L17, T6, T25: the value of an expression of literals in the type it takes, which a written or expected type reaches where
-// `reached` holds: a literal that does not fit an `int` reached is `constant-overflow` at its line, and one not reached is a `long`
-// in the C# checker, which this compiler does not fold; a division by a constant zero is `constant-divide-by-zero`, and a result
-// that leaves the range of an `int` `constant-overflow`, each at its operator's line. A `long` this compiler folds within a bound
-// of its own (Bound), past which it reads no constant.
-long | Fail Fold(Expr x, Type type, bool reached) {
-    mut long value = 0
-    match x {
-        Num n => {
-            value = n.Value
-            if !Fits(value, type) {
-                if reached && (type == IntType() || type == ByteType()) {
-                    return Fail(n.Line, "constant-overflow", "{value} does not fit {Article(type)} (L10, T6, M11)")
-                }
-
-                return Unsupported(n.Line, "a literal that does not fit `{TypeName(type)}` where no type reaches it")
-            }
-        }
-        Unary u => {
-            operand = Fold(u.Operand, type, reached)
-            value = 0 - operand
-            if !Fits(value, type) {
-                return Unsupported(u.Line, "a negated constant that does not fit `{TypeName(type)}`")
-            }
-        }
-        Binary b => {
-            left = Fold(b.Left, type, reached)
-            right = Fold(b.Right, type, reached)
-            if (b.Op == "/" || b.Op == "%") && right == 0 {
-                return Fail(b.Line, "constant-divide-by-zero", "`{b.Op}` by a constant zero can never succeed (T25)")
-            }
-
-            if b.Op == "+" {
-                value = left + right
-            } else if b.Op == "-" {
-                value = left - right
-            } else if b.Op == "*" {
-                if Magnitude(left) > 2147483648 || Magnitude(right) > 2147483648 {
-                    return Unsupported(b.Line, "a product of constants this compiler does not fold")
-                }
-
-                value = left * right
-            } else if b.Op == "/" {
-                value = left / right
-            } else {
-                value = left % right
-            }
-        }
-        else => return Unsupported(LineOf(x), "a constant of another form")
-    }
-
-    if !Fits(value, type) && type == IntType() {
-        return Fail(LineOf(x), "constant-overflow", "the result leaves the range of `int` (T6)")
-    }
-
-    if !Fits(value, type) && type == ByteType() {
-        return Unsupported(LineOf(x), "a constant of operators that leaves the range of `byte`")
-    }
-
-    if !Fits(value, type) {
-        return Unsupported(LineOf(x), "a constant past the bound this compiler folds a `long` in")
-    }
-
-    return value
-}
-
 Value | Fail Evaluate(Emit e, Expr x, Type want) {
     if Literal(x) {
-        mut type = IntType()
-        if want == LongType() {
-            type = LongType()
-        }
-
-        n = Fold(x, type, false)
-        return Value(type, "{n}", true)
+        f = FoldIn(x, Reach(e, want))
+        return Value(f.Type, "{f.Value}", true)
     }
 
     mut v = Value(NoType(), "", false)
@@ -6909,6 +7095,16 @@ Value | Fail EmitMember(Emit e, Member m) {
 
     if type == "string" {
         return Unsupported(m.Line, "a member of `string` that is no call")
+    }
+
+    if IsIntegerWord(type) || type == "bool" {
+        // T2: `MaxValue` and `MinValue` of an integer type, its limits, constants; any other member of a built-in type is
+        // `unknown-name` (V10), as the C# checker reads them
+        if type != "bool" && (m.Id == "MaxValue" || m.Id == "MinValue") {
+            return Value(Prim(type), Limit(Prim(type), m.Id == "MaxValue"), true)
+        }
+
+        return Fail(m.Line, "unknown-name", "`{type}` has no member `{m.Id}` (V10)")
     }
 
     if type == "instant" {
@@ -7042,7 +7238,7 @@ Value | Fail EmitCall(Emit e, Call c) {
         return NewMap(e, c)
     }
 
-    if c.Callee == "int" || c.Callee == "long" || c.Callee == "byte" {
+    if IsIntegerWord(c.Callee) {
         return Conversion(e, c)
     }
 
@@ -7205,16 +7401,20 @@ Type ArgumentType(Emit e, Expr x) {
             }
         }
         Binary b => {
-            l = ArgumentType(e, b.Left)
-            r = ArgumentType(e, b.Right)
+            mut l = ArgumentType(e, b.Left)
+            mut r = ArgumentType(e, b.Right)
+            if Literal(b.Left) && !Literal(b.Right) && IsInteger(r) {
+                // L17: a literal operand takes the other operand's type
+                l = r
+            } else if Literal(b.Right) && !Literal(b.Left) && IsInteger(l) {
+                r = l
+            }
+
             if b.Op == "==" || b.Op == "!=" || b.Op == "<" || b.Op == "<=" || b.Op == ">" || b.Op == ">=" || b.Op == "&&" || b.Op == "||" {
                 type = BoolType()
             } else if (b.Op == "+" || b.Op == "-" || b.Op == "*" || b.Op == "/" || b.Op == "%") && IsInteger(l) && IsInteger(r) {
-                // T8, T28: an `int`, a `byte` promoted to one, or a `long` where either operand is one
-                type = IntType()
-                if l == LongType() || r == LongType() {
-                    type = LongType()
-                }
+                // T9, T28: the operands' common type (CommonInteger), none where they mix the signedness
+                type = CommonInteger(l, r)
             }
         }
         else => type = NoType()
@@ -7235,7 +7435,7 @@ Type CallType(Emit e, Call c) {
         return DurationType()
     }
 
-    if c.Callee == "int" || c.Callee == "long" || c.Callee == "byte" {
+    if IsIntegerWord(c.Callee) {
         // T10: a conversion's
         return Prim(c.Callee)
     }
@@ -7409,7 +7609,8 @@ Value | Fail EmitUnary(Emit e, Unary u) {
         return Unsupported(u.Line, "`mut` before an argument of a parameter that is not `mut`")
     }
 
-    v = Promoted(e, Evaluate(e, u.Operand, NoType()))
+    written = Evaluate(e, u.Operand, NoType())
+    v = Promoted(e, written)
     if IsNullable(e, v.Type) {
         return Unsupported(u.Line, "`{u.Op}` on a value that may be `null`")
     }
@@ -7433,10 +7634,22 @@ Value | Fail EmitUnary(Emit e, Unary u) {
         return Fail(u.Line, "type-mismatch", "`-` takes a number (T18)")
     }
 
+    if !IsSigned(written.Type) && !IsNarrow(written.Type) {
+        return Unsupported(u.Line, "`-` on {Article(written.Type)}, which no rule gives a meaning")
+    }
+
+    if Constant(u.Operand) {
+        // T6: the negation of a constant, a limit among them, folded
+        value = ConstantOf(v, u.Line)
+        folded = Fold("-", 0, value, v.Type, u.Line)
+        return Value(v.Type, "{folded}", true)
+    }
+
     return Arithmetic(e, "sub", Value(v.Type, "0", true), v, v.Type, u.Line)
 }
 
-bool IsNumber(Type type) => type == IntType() || type == LongType()
+// T2: a number type of an operation, an integer type no narrower than `int` (T28).
+bool IsNumber(Type type) => IsInteger(type) && !IsNarrow(type)
 
 Value | Fail EmitBinary(Emit e, Binary b) {
     op = b.Op
@@ -7457,41 +7670,17 @@ Value | Fail EmitBinary(Emit e, Binary b) {
         return NullTest(e, b, b.Left)
     }
 
-    // L17: a literal operand takes the other operand's type, and two literal operands of a comparison take `int`
+    // L17: a literal operand takes the type of the other operand (Reach), and two literal operands of a comparison each their own
+    // (L10's ladder), as the C# checker's `Operands` gives them
     mut left = Value(IntType(), "0", true)
     mut right = Value(IntType(), "0", true)
-    if Literal(b.Left) && Literal(b.Right) {
-        l = Fold(b.Left, IntType(), false)
-        r = Fold(b.Right, IntType(), false)
-        left = Value(IntType(), "{l}", true)
-        right = Value(IntType(), "{r}", true)
-    } else if Literal(b.Left) {
+    if Literal(b.Left) && !Literal(b.Right) {
         right = Evaluate(e, b.Right, NoType())
-        mut type = IntType()
-        if right.Type == LongType() {
-            type = LongType()
-        }
-
-        l = Fold(b.Left, type, false)
-        if right.Type == ByteType() && !Fits(l, ByteType()) {
-            return Unfit(b.Left, l)
-        }
-
-        left = Value(type, "{l}", true)
+        left = Evaluate(e, b.Left, right.Type)
     } else {
         left = Evaluate(e, b.Left, NoType())
-        if Literal(b.Right) {
-            mut type = IntType()
-            if left.Type == LongType() {
-                type = LongType()
-            }
-
-            r = Fold(b.Right, type, false)
-            if left.Type == ByteType() && !Fits(r, ByteType()) {
-                return Unfit(b.Right, r)
-            }
-
-            right = Value(type, "{r}", true)
+        if Literal(b.Right) && !Literal(b.Left) {
+            right = Evaluate(e, b.Right, left.Type)
         } else {
             right = Evaluate(e, b.Right, NoType())
         }
@@ -7505,7 +7694,18 @@ Value | Fail EmitBinary(Emit e, Binary b) {
         return NullableEqual(e, b, left, right)
     }
 
-    // T28: a `byte` operand is promoted to an `int`
+    if IsInteger(left.Type) && IsInteger(right.Type) {
+        // T9, T28, T23: two integers in their common type (CommonInteger), judged on the types as written, `sign-mix` where none
+        type = CommonInteger(left.Type, right.Type)
+        if type == NoType() {
+            return Fail(b.Line, "sign-mix", "`{op}` between {Article(left.Type)} and {Article(right.Type)} mixes the signedness (T9)")
+        }
+
+        left = Widen(e, left, type)
+        right = Widen(e, right, type)
+    }
+
+    // T28: an operand narrower than `int` is promoted to an `int`
     left = Promoted(e, left)
     right = Promoted(e, right)
 
@@ -7520,13 +7720,21 @@ Value | Fail EmitBinary(Emit e, Binary b) {
     }
 
     if IsNumber(left.Type) && IsNumber(right.Type) {
-        mut type = IntType()
-        if left.Type == LongType() || right.Type == LongType() {
-            type = LongType()
+        type = left.Type
+        l = left
+        r = right
+        if (op == "/" || op == "%") && Constant(b.Right) && r.Ir == "0" {
+            return Fail(b.Line, "constant-divide-by-zero", "`{op}` by a constant zero can never succeed (T25)")
         }
 
-        l = Widen(e, left, type)
-        r = Widen(e, right, type)
+        if Constant(b.Left) && Constant(b.Right) && (op == "+" || op == "-" || op == "*" || op == "/" || op == "%") {
+            // T6: two constants, a limit or a conversion of a literal among them, folded as the C# checker's `Arithmetic` folds them
+            lv = ConstantOf(l, b.Line)
+            rv = ConstantOf(r, b.Line)
+            folded = Fold(op, lv, rv, type, b.Line)
+            return Value(type, "{folded}", true)
+        }
+
         if op == "+" {
             return Arithmetic(e, "add", l, r, type, b.Line)
         }
@@ -7537,10 +7745,6 @@ Value | Fail EmitBinary(Emit e, Binary b) {
 
         if op == "*" {
             return Arithmetic(e, "mul", l, r, type, b.Line)
-        }
-
-        if (op == "/" || op == "%") && Literal(b.Right) && r.Ir == "0" {
-            return Fail(b.Line, "constant-divide-by-zero", "`{op}` by a constant zero can never succeed (T25)")
         }
 
         if op == "/" || op == "%" {
@@ -8293,13 +8497,18 @@ string UnionEqual(Emit e, Type type, string left, string right) {
 }
 
 Value Compare(Emit e, string op, Value l, Value r, Type type) {
-    condition = match op {
+    mut condition = match op {
         "==" => "eq"
         "!=" => "ne"
         "<" => "slt"
         "<=" => "sle"
         ">" => "sgt"
         else => "sge"
+    }
+
+    // T3: an unsigned type in the order of its values without a sign
+    if IsInteger(type) && !IsSigned(type) && condition.StartsWith("s") {
+        condition = "u{After(condition, 1)}"
     }
 
     t = Temp(e)
@@ -8357,7 +8566,12 @@ Value Arithmetic(Emit e, string instruction, Value l, Value r, Type type, int li
 // time values.
 Value Checked(Emit e, string instruction, Value l, Value r, Type type, int line) {
     t = Ir(type)
-    intrinsic = "llvm.s{instruction}.with.overflow.{t}"
+    mut sign = "s"
+    if IsInteger(type) && !IsSigned(type) {
+        sign = "u"
+    }
+
+    intrinsic = "llvm.{sign}{instruction}.with.overflow.{t}"
     Use(e, intrinsic, "declare \{ {t}, i1 } @{intrinsic}({t}, {t})")
     pair = Temp(e)
     overflow = Temp(e)
@@ -8375,7 +8589,7 @@ Value Checked(Emit e, string instruction, Value l, Value r, Type type, int line)
 }
 
 // T14, T25: toward zero; by zero `divide-by-zero`; the smallest value by -1 raises `overflow` for `/` in a test build and gives
-// what wrapping gives otherwise, the divisor taken as 1, since the machine traps on it.
+// what wrapping gives otherwise, the divisor taken as 1, since the machine traps on it; an unsigned type has no such pair.
 Value Divide(Emit e, bool quotient, Value l, Value r, Type type, int line) {
     t = Ir(type)
     zero = Temp(e)
@@ -8386,6 +8600,17 @@ Value Divide(Emit e, bool quotient, Value l, Value r, Type type, int line) {
     Open(e, fail)
     Raise(e, "divide-by-zero", line)
     Open(e, ok)
+    if !IsSigned(type) {
+        result = Temp(e)
+        mut instruction = "urem"
+        if quotient {
+            instruction = "udiv"
+        }
+
+        Line(e, "  {result} = {instruction} {t} {l.Ir}, {r.Ir}")
+        return Value(type, result, false)
+    }
+
     mut least = "-2147483648"
     if type == LongType() {
         least = "-9223372036854775808"
@@ -8418,11 +8643,14 @@ Value Divide(Emit e, bool quotient, Value l, Value r, Type type, int line) {
     return Value(type, result, false)
 }
 
-// T10, T20: `int(x)`, `long(x)` and `byte(x)` of an integer: a literal folded in the target, which reaches the literals inside the
-// conversion (L17), `constant-overflow` where it does not fit; a wider target widens the value (T23); a narrower one keeps it where it
-// fits, and where it does not a test build raises `overflow` and a release build wraps it, as an overflow does (T4, T5). Another
-// count of arguments is `argument-mismatch` (T10), and a value that is no integer, a `bool`, a string, a list or a value of a `data`
-// type or an enum, `type-mismatch` (T10, T13); an expression of literals in a `byte`, a call with no value and a union are not read.
+// T10, T20: a conversion to an integer type, `int(x)`, of an integer: an expression of literals folded in the target, which reaches
+// the literals inside the conversion (L17, FoldIn); a type the value widens into widens it (T23); any other keeps the value where it
+// fits, and where it does not a test build raises `overflow` and a release build wraps it, as an overflow does (T4, T5), as the C#
+// emitter's `EmitConversion` makes it: a negative value fits no unsigned type, an unsigned one with its high bit set no signed one of
+// its width, and a value cut to a narrower type fits where the cut, extended by the target's sign, gives it back, of the other
+// signedness only where it is not negative. Another count of arguments is `argument-mismatch` (T10), and a value that is no
+// integer, a `bool`, a string, a list or a value of a `data` type or an enum, `type-mismatch` (T10, T13); a call with no value and a
+// union are not read.
 Value | Fail Conversion(Emit e, Call c) {
     Type target = Prim(c.Callee)
     if c.Args.Count != 1 {
@@ -8431,18 +8659,8 @@ Value | Fail Conversion(Emit e, Call c) {
 
     x = c.Args[0]
     if Literal(x) {
-        mut single = false
-        match x {
-            Num => single = true
-            else => single = false
-        }
-
-        if target == ByteType() && !single {
-            return Unsupported(c.Line, "a conversion into a `byte` of an expression of literals")
-        }
-
-        n = Fold(x, target, true)
-        return Value(target, "{n}", true)
+        f = FoldIn(x, target)
+        return Value(target, "{f.Value}", true)
     }
 
     v = Evaluate(e, x, NoType())
@@ -8455,36 +8673,59 @@ Value | Fail Conversion(Emit e, Call c) {
         return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, T13)")
     }
 
-    if v.Type == target || Assignable(e, v.Type, target) {
+    if Constant(x) {
+        // T6: a constant, a limit among them, converted at the build, `constant-overflow` where it does not fit (`ConvertNumber`)
+        value = ConstantOf(v, c.Line)
+        if !InRange(value, target) {
+            return Fail(c.Line, "constant-overflow", "{value} does not fit {Article(target)} (T6)")
+        }
+
+        return Value(target, "{value}", true)
+    }
+
+    if Widens(v.Type, target) {
         return Widen(e, v, target)
     }
 
     from = Ir(v.Type)
+    to = Ir(target)
     if !e.Release {
-        mut low = "-2147483648"
-        mut high = "2147483647"
-        if target == ByteType() {
-            low = "0"
-            high = "255"
+        mut misfit = ""
+        if Width(target) >= Width(v.Type) {
+            // a signed value into an unsigned type no narrower, or an unsigned one into a signed type of its width
+            misfit = Got(e, "icmp slt {from} {v.Ir}, 0")
+        } else {
+            mut back = "zext"
+            if IsSigned(target) {
+                back = "sext"
+            }
+
+            cut = Got(e, "trunc {from} {v.Ir} to {to}")
+            same = Got(e, "icmp eq {from} {Got(e, "{back} {to} {cut} to {from}")}, {v.Ir}")
+            misfit = Got(e, "xor i1 {same}, true")
+            if IsSigned(target) != IsSigned(v.Type) {
+                misfit = Got(e, "or i1 {misfit}, {Got(e, "icmp slt {from} {v.Ir}, 0")}")
+            }
         }
 
-        atLeast = Temp(e)
-        atMost = Temp(e)
-        fits = Temp(e)
         fail = Label(e)
         ok = Label(e)
-        Line(e, "  {atLeast} = icmp sge {from} {v.Ir}, {low}")
-        Line(e, "  {atMost} = icmp sle {from} {v.Ir}, {high}")
-        Line(e, "  {fits} = and i1 {atLeast}, {atMost}")
-        Line(e, "  br i1 {fits}, label %{ok}, label %{fail}")
+        Line(e, "  br i1 {misfit}, label %{fail}, label %{ok}")
         Open(e, fail)
         Raise(e, "overflow", c.Line)
         Open(e, ok)
     }
 
-    t = Temp(e)
-    Line(e, "  {t} = trunc {from} {v.Ir} to {Ir(target)}")
-    return Value(target, t, false)
+    if Width(target) == Width(v.Type) {
+        return Value(target, v.Ir, false)
+    }
+
+    if Width(target) > Width(v.Type) {
+        // a signed value into a wider unsigned type, which only an unsigned one widens into
+        return Value(target, Got(e, "sext {from} {v.Ir} to {to}"), false)
+    }
+
+    return Value(target, Got(e, "trunc {from} {v.Ir} to {to}"), false)
 }
 
 // ---- the lists (M9, M11, C6) ----------------------------------------------------------------------------------------------
@@ -8597,19 +8838,20 @@ void Outside(Emit e, string outside, string id, int line) {
     Open(e, ok)
 }
 
-// A position, an integer, as the `i64` a list's items are found by: a `byte` without a sign, an `int` with its sign.
+// A position, an integer, as the `i64` a list's items are found by: an unsigned one without a sign, a signed one with its sign, as
+// the C# emitter's `ItemPosition` resizes it.
 string Position(Emit e, Value at) {
-    if at.Type == LongType() || at.Fixed {
+    if Width(at.Type) == 64 || at.Fixed {
         return at.Ir
     }
 
-    t = Temp(e)
-    if at.Type == ByteType() {
-        Line(e, "  {t} = zext i8 {at.Ir} to i64")
-    } else {
-        Line(e, "  {t} = sext i32 {at.Ir} to i64")
+    mut extend = "zext"
+    if IsSigned(at.Type) {
+        extend = "sext"
     }
 
+    t = Temp(e)
+    Line(e, "  {t} = {extend} {Ir(at.Type)} {at.Ir} to i64")
     return t
 }
 
@@ -8894,23 +9136,23 @@ Value | Fail ListPart(Emit e, Call c, Value list) {
     mut from = Value(IntType(), "0", true)
     mut to = Value(IntType(), "0", true)
     if Literal(a) && Literal(b) {
-        start = Fold(a, IntType(), false)
-        end = Fold(b, IntType(), false)
-        if end < start {
-            return Fail(c.Line, "reversed-range", "the range ends at {end}, less than its start {start} (C8, M9)")
+        start = FoldIn(a, NoType())
+        end = FoldIn(b, NoType())
+        if end.Value < start.Value {
+            return Fail(c.Line, "reversed-range", "the range ends at {end.Value}, less than its start {start.Value} (C8, M9)")
         }
 
-        from = Value(IntType(), "{start}", true)
-        to = Value(IntType(), "{end}", true)
+        from = Value(start.Type, "{start.Value}", true)
+        to = Value(end.Type, "{end.Value}", true)
     } else if Literal(a) {
         to = Number(e, b, c.Line)
-        start = Fold(a, to.Type, false)
-        from = Value(to.Type, "{start}", true)
+        start = FoldIn(a, to.Type)
+        from = Value(to.Type, "{start.Value}", true)
     } else {
         from = Number(e, a, c.Line)
         if Literal(b) {
-            end = Fold(b, from.Type, false)
-            to = Value(from.Type, "{end}", true)
+            end = FoldIn(b, from.Type)
+            to = Value(from.Type, "{end.Value}", true)
         } else {
             to = Number(e, b, c.Line)
         }
@@ -10599,17 +10841,22 @@ Value | Fail EmitInterp(Emit e, Interp s) {
 
         hole = ParseHole(p, s.Line)
         line = LineOf(hole)
-        x = Promoted(e, Evaluate(e, hole, NoType()))
+        written = Evaluate(e, hole, NoType())
+        x = Promoted(e, written)
         if x.Type == VoidType() {
             return Fail(line, "syntax", "a call with a `void` success used as a value (O10)")
         }
 
         if p.Formatted {
+            if IsInteger(written.Type) && written.Type != IntType() && written.Type != LongType() && written.Type != ByteType() {
+                return Unsupported(line, "a format of {Article(written.Type)}")
+            }
+
             text = Formatted(e, x, p.Format, line)
             Loose(e, Value(StringType(), text, false))
             pieces.Add(Piece(text, false, false))
             bytes = true
-        } else if IsNumber(x.Type) {
+        } else if IsNumber(x.Type) && x.Type != ULongType() {
             wide = Widen(e, x, LongType())
             pieces.Add(Piece(wide.Ir, true, false))
             bytes = true
@@ -10742,7 +10989,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         else => named = ""
     }
 
-    if named != "" && (e.EnumAt.ContainsKey(named) || e.RecordAt.ContainsKey(named)) {
+    if named != "" && (e.EnumAt.ContainsKey(named) || e.RecordAt.ContainsKey(named) || IsIntegerWord(named) || named == "bool") {
         return Unsupported(m.Line, "a call of a member of a type")
     }
 
@@ -10868,8 +11115,8 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
             return Fail(m.Line, "argument-mismatch", "`Substring` takes two arguments (D11)")
         }
 
-        if !IsNumber(args[0].Type) || !IsNumber(args[1].Type) {
-            return Unsupported(m.Line, "`Substring` of other than two numbers")
+        if !IsNumber(args[0].Type) || !IsNumber(args[1].Type) || !IsSigned(args[0].Type) || !IsSigned(args[1].Type) {
+            return Unsupported(m.Line, "`Substring` of other than two signed numbers")
         }
 
         start = Coerce(e, args[0], IntType(), m.Line)
@@ -11942,7 +12189,7 @@ void EntryParts(Emit e, Type type, string slot, int walk) {
 
 // A3, A4: a piece of a text for a value (Joined): an integer's digits written in place, or the text of any other value (ShowOf).
 Piece ValuePiece(Emit e, Value v) {
-    if IsInteger(v.Type) {
+    if IsInteger(v.Type) && v.Type != ULongType() {
         wide = Widen(e, v, LongType())
         return Piece(wide.Ir, true, false)
     }
@@ -12696,9 +12943,9 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 }
 
 // The functions of the runtime's IR stage 1 calls beside those `Runtime` names, by their names or the start of their names: the count
-// of a string's block raised (R1), the text of an integer with its format (X13), the order of two strings (T32), a string's search
-// (X1), its part checked, refused and made (X2) and the ends of its trim (X4); a list's block, counted, copied, grown, changed and
-// freed (M3, M9, M11), its text (A4), the bytes of a string and the string of bytes (T15); the program's arguments and their refusal
+// of a string's block raised (R1), the text of an integer with its format (X13), the text of a `ulong` (T3), the order of two
+// strings (T32), a string's search (X1), its part checked, refused and made (X2) and the ends of its trim (X4); a list's block,
+// counted, copied, grown, changed and freed (M3, M9, M11), its text (A4), the bytes of a string and the string of bytes (T15); the program's arguments and their refusal
 // (S13), the end of a top-level `return` with a value (F17); a map's block, made under the system's randomness, counted, copied,
 // probed, grown, rehashed, switched onto SipHash-1-3, changed, walked and freed, the hash of a key, and the end of a program whose
 // system gave no randomness (M9, M10); the reading of the monotonic clock (S25); and a file read whole (S6), the path as C reads it
@@ -12712,6 +12959,7 @@ List<string> Wanted() {
     keys.Add("piece.string")
     keys.Add("rt.common.FormatHex.")
     keys.Add("rt.common.FormatLong.")
+    keys.Add("rt.common.TextOfULong.")
     keys.Add("rt.common.Order.")
     keys.Add("rt.common.NotCharBoundary.")
     keys.Add("std.Find.")
@@ -13076,7 +13324,7 @@ test "a condition of another type than bool is type-mismatch" {
 test "constructs outside the subset are not supported" {
     check(Verdict("x = [1]\nprint(x.IndexOf(1))\n") == "2 not supported")
     check(Verdict("print(\"a,b\".Split(\",\"))\n") == "ok true")
-    check(Verdict("x = 3000000000\nprint(x)\n") == "1 not supported")
+    check(Verdict("x = 9223372036854775808\nprint(x)\n") == "1 not supported")
 }
 
 test "a variable nothing reads is unused-variable, two of one scope not supported" {
@@ -13853,6 +14101,70 @@ test "a conversion folds a literal, constant-overflow where it does not fit, and
     check(Writes("long l = 5\nprint(int(l))\n", "c\"overflow\""))
     check(!WritesIn("long l = 5\nprint(int(l))\n", "c\"overflow\"", true))
     check(WritesIn("long l = 5\nprint(int(l))\n", " = trunc i64 ", true))
+}
+
+test "an integer widens by its sign into a wider type, and where a narrower or one of the other signedness stands it is narrowing-conversion or sign-mix" {
+    check(Verdict("uint u = 5\nlong l = u\nulong w = u\nprint(l + 1)\nprint(w)\n") == "ok true")
+    check(Verdict("int i = 5\nuint u = i\nprint(u)\n") == "2 sign-mix")
+    check(Verdict("sbyte s = 5\nbyte b = s\nprint(b)\n") == "2 sign-mix")
+    check(Verdict("ulong w = 5\nuint u = w\nprint(u)\n") == "2 narrowing-conversion")
+    check(Writes("ushort s = 5\nlong l = s\nprint(l)\n", " = zext i16 "))
+    check(Writes("short s = 5\nlong l = s\nprint(l)\n", " = sext i16 "))
+    check(Writes("xs = [1]\nushort i = 0\nprint(xs[i])\n", " = zext i16 "))
+    check(Writes("xs = [1]\nshort i = 0\nprint(xs[i])\n", " = sext i16 "))
+}
+
+test "two integers take their common type, and two that neither widens into are sign-mix" {
+    check(Verdict("uint u = 5\nint i = 1\nprint(u + i)\n") == "3 sign-mix")
+    check(Verdict("uint u = 5\nint i = 1\nprint(u < i)\n") == "3 sign-mix")
+    check(Verdict("uint u = 5\nlong l = 1\nprint(u + l)\nprint(u + 1)\n") == "ok true")
+    check(Verdict("ushort a = 5\nshort b = 1\nprint(a + b)\n") == "ok true")
+    check(Writes("uint u = 5\nlong l = 1\nprint(u + l)\n", " = zext i32 "))
+}
+
+test "an unsigned type adds, divides and orders by the instructions without a sign" {
+    check(Writes("uint u = 5\nprint(u + u)\n", "llvm.uadd.with.overflow.i32"))
+    check(Writes("ulong u = 5\nprint(u * u)\n", "llvm.umul.with.overflow.i64"))
+    check(Writes("uint u = 5\nprint(u / u)\n", " = udiv i32 "))
+    check(Writes("uint u = 5\nprint(u % u)\n", " = urem i32 "))
+    check(Writes("uint u = 5\nprint(u < u)\n", " = icmp ult i32 "))
+    check(!Writes("uint u = 5\nprint(u < u)\n", " = icmp slt i32 "))
+    check(Writes("int i = 5\nprint(i < i)\n", " = icmp slt i32 "))
+}
+
+test "a literal takes the integer type that reaches it, constant-overflow where it does not fit, and `-` on a uint or a ulong is not supported" {
+    check(Verdict("uint u = 4000000000\nsbyte s = -128\nprint(u)\nprint(s)\n") == "ok true")
+    check(Verdict("uint u = -1\nprint(u)\n") == "1 constant-overflow")
+    check(Verdict("sbyte s = 128\nprint(s)\n") == "1 constant-overflow")
+    check(Verdict("byte b = 200 + 100\nprint(b)\n") == "1 constant-overflow")
+    check(Verdict("uint u = 5\nprint(-u)\n") == "2 not supported")
+    check(Verdict("ushort u = 5\nprint(-u)\n") == "ok true")
+}
+
+test "a conversion between integer types raises overflow where the value does not fit, as the C# emitter tests it" {
+    check(Writes("int i = -1\nprint(uint(i))\n", " = icmp slt i32 "))
+    check(Writes("uint u = 5\nprint(int(u))\n", " = icmp slt i32 "))
+    check(Writes("int i = 5\nprint(ushort(i))\n", " = zext i16 "))
+    check(Writes("int i = 5\nprint(ushort(i))\n", " = or i1 "))
+    check(!Writes("int i = 5\nprint(ushort(i))\n", " = sext i16 "))
+    check(Writes("int i = 5\nprint(short(i))\n", " = sext i16 "))
+    check(!Writes("int i = 5\nprint(short(i))\n", " = or i1 "))
+    check(Writes("int i = 5\nprint(ulong(i))\n", " = sext i32 "))
+    check(Writes("int i = 5\nprint(uint(i))\n", "c\"overflow\""))
+    check(!WritesIn("int i = 5\nprint(uint(i))\n", "c\"overflow\"", true))
+    check(Verdict("print(uint(-1))\n") == "1 constant-overflow")
+}
+
+test "the limits of an integer type are constants, which an operator and a conversion fold, and a member of bool is unknown-name" {
+    check(Verdict("print(int.MinValue)\nprint(uint.MaxValue)\nprint(ulong.MaxValue)\n") == "ok true")
+    check(Verdict("print(int.MaxValue + 1)\n") == "1 constant-overflow")
+    check(Verdict("print(-int.MinValue)\n") == "1 constant-overflow")
+    check(Verdict("print(byte(int.MaxValue))\n") == "1 constant-overflow")
+    check(Verdict("uint x = 5\nprint(x / uint.MinValue)\n") == "2 constant-divide-by-zero")
+    check(Verdict("print(bool.MaxValue)\n") == "1 unknown-name")
+    check(Verdict("print(int.Size)\n") == "1 unknown-name")
+    check(Writes("print(ulong.MaxValue)\n", "18446744073709551615"))
+    check(Writes("ulong w = 5\nprint(w)\n", "rt.common.TextOfULong."))
 }
 
 test "the bytes of a string are the standard library's list of them, and a string of bytes the runtime's check of UTF-8" {
