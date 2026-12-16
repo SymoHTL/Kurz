@@ -1129,6 +1129,9 @@ def suite(case):
          and f"kept the label {kit.ROUND_LABEL}1: a run of this head ran out of time before" in out, (code, forge.labels, out[-300:]))
     case("run: a second run of one head that runs out of time says in its status that it is the round",
          forge.said[-1:] == ["review did not complete: budget, the second run of this head out of time: the round"], forge.said)
+    case("run: a second run of one head that runs out of time says in its detail that it is the round, and posts no second note",
+         f"a run of this head ran out of time before, so this run is the review round, and its label `{kit.ROUND_LABEL}1` stays" in out
+         and len([n for n in forge.notes if "did not complete" in n["body"]]) == 1, (out[-400:], [n["body"][:200] for n in forge.notes]))
     forge = MemoryForge()
     run_review(forge, limited(1, out_of_time), ["--pr", "1"], ci=True, credential="x")
     forge.heads = ["d" * 40]  # edited: a push after the run out of time

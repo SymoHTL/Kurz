@@ -138,7 +138,8 @@ the head that will be reviewed is a `judgment step`.
    `gh api graphql --paginate -f owner=<owner> -f name=<name> -F pr=<N> -f query='query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { reviewThreads(first: 50, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { isResolved path comments(first: 1) { nodes { body } } } } } } }'`
    What is still unanswered: `py -3 tools/pr_gates.py findings --pr <N>`. Gate: `pr-findings`.
 5. The one round is the round at the cap, so no edit follows it: each finding moves to the
-   collection ticket (item 8). The findings a run that ended on `budget` posted come before the
+   collection ticket (item 8), those of a second run of a head that ended on `budget` among them,
+   since that run is the round. The findings the first run of a head that ended on `budget` posted come before the
    round: either they wait for the run after it, on the same head, and go with the round's, or a
    fix push answers them before that run, by the walk of
    `knowledge/resolve-what-the-edit-answered.md`, and that run reviews every file the push changed
@@ -147,7 +148,7 @@ the head that will be reviewed is a `judgment step`.
    `review-lows`; they hold no merge and are fixed together, or with a push that is needed
    anyway. Gate: `self-tests` for where the reviewer puts them; fixing them is a `judgment step`.
 7. Never push to cancel a running review: a push to a Ready pull request does cancel it, and a run
-   that started is a bill. After a run that ended on `budget`, a push before the run after it makes
+   that started is a bill. After the first run of a head that ended on `budget`, a push before the run after it makes
    that run review every file the push changed again. After the round at the cap no push follows:
    item 8. `judgment step`
 8. The cap: a pull request gets one review round, the rounds before the cap counted (the

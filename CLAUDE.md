@@ -676,9 +676,10 @@ Gate: review rule "rules for sessions".
   HAZARD (#3): the session holds the owner's token, so the permission classifier and this rule
   are the only guards on the approval.
 - **Never push to cancel a running review**: a push to a Ready pull request does cancel it, and a
-  run that started is a bill. A run that ended on `budget` is continued on the same head (the cap
+  run that started is a bill. The first run of a head that ended on `budget` is continued on the same head (the cap
   below): a push before the run after it makes that run review every file the push changed again.
-  No fix push follows the round at the cap: the cap below. `judgment step`
+  No fix push follows the round at the cap, the second run of a head that ended on `budget` among
+  such rounds: the cap below. `judgment step`
 - **A pull request gets at most one review round** (the owner, 2026-10-22;
   [knowledge/rounds-do-not-converge.md](knowledge/rounds-do-not-converge.md)). A round is a
   review run that labelled the pull request: a run with files to review, in CI or off the
@@ -749,7 +750,7 @@ Gate: review rule "rules for sessions".
   collection ticket, a reply from someone who may write here that links the open issue labelled
   `review-leftovers`, as `#N` or by its address; below the cap such a reply is a written reply like
   any other, which answers a finding on tool, workflow and hook code and nothing on the other files.
-  After a fix push before the round (to the threads of a run that ended on `budget`),
+  After a fix push before the round (to the threads of the first run of a head that ended on `budget`),
   `py -3 tools/pr_gates.py resolve --pr N --head <sha> --go`, with the pushed commit,
   resolves the reviewer's threads whose files all changed since the finding's commit and leaves
   the rest open with the reason (a thread in which a person wrote among them); right after the
