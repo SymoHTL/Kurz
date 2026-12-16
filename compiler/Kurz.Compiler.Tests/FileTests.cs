@@ -799,10 +799,13 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         data Fns(() => bool F, () => bool G, Fns? Next)
         data Branch(File H, List<Branch> Kids)
         data Grove(Map<int, Grove> Kids, File H)
+        data Hooks(List<() => bool> Fs)
 
         () => bool Make(A x, A y) => () => x.Inner == null && y.Inner == null
 
         () => bool Keep(Pair p) => () => p.X.Inner == null
+
+        () => bool Hook(Pair p, () => bool g) => () => p.X.Inner == null && g()
 
         Map<string, Pair> Table(Pair p) {
             mut m = Map<string, Pair>()
@@ -827,6 +830,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         void EndFns(Fns f) {}
         void EndBranch(Branch b) {}
         void EndGrove(Grove g) {}
+        void EndHooks(Hooks h) {}
 
         Map<int, Grove> | IoError Plot() {
             mut m = Map<int, Grove>()
@@ -889,6 +893,11 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             EndGrove(Grove(Plot(), File.Create("2.txt")))
         }
 
+        void | IoError Hooked() {
+            h = Hooks([Hook(Pair(File.Create("1.txt"), A(File.Create("2.txt"), null)), () => true), Hook(Pair(File.Create("3.txt"), A(File.Create("4.txt"), null)), () => true)])
+            EndHooks(h)
+        }
+
         void | IoError All() {
             Fields()
             Blocks()
@@ -903,6 +912,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Twice()
             Branches()
             Groves()
+            Hooked()
         }
 
         All() else {
@@ -958,12 +968,14 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // does (issue 824): its items' handles close when the list ends, in their order, and then the items' nested lists end in the
         // items' order, depth-first, `3, 4, 6, 5, 7`, where the release that called itself for each item closed them depth-first,
         // `3, 4, 5, 6, 7`; and a map of a chain in a field before a handle ends after that handle, `4, 3`, as a block in that field
-        // does, where its entries' handles closed first, `3, 4`. The text the edit searches for is the start of `CloseFile` as
-        // `runtime/linux/linux.kz` writes it, its lines `Mark(fd, false)` and `CutDropped(fd)` among it, and the write of the
-        // descriptor goes at the start of its `raw` block
+        // does, where its entries' handles closed first, `3, 4`. A list of two closures whose captures can hold a function value
+        // waits on the work list of closures (issue 829): their handles close when the drain reaches them, the last closure's first,
+        // `5, 3`, then the instances they held end, `4, 6`, where the split release closed the first one's handle first, `3, 5, 4, 6`.
+        // The text the edit searches for is the start of `CloseFile` as `runtime/linux/linux.kz` writes it, its lines
+        // `Mark(fd, false)` and `CutDropped(fd)` among it, and the write of the descriptor goes at the start of its `raw` block
         (string, string, string) close = ("runtime/linux/linux.kz", "pub long CloseFile(int fd) {\n    Mark(fd, false)\n    if CutDropped(fd) {\n        return 0\n    }\n\n    mut long result = 0\n    raw {\n", "pub long CloseFile(int fd) {\n    Mark(fd, false)\n    if CutDropped(fd) {\n        return 0\n    }\n\n    mut long result = 0\n    raw {\n        mut byte mark = byte(fd + 48)\n        Write(1, &mark, 1)\n        mark = byte(10)\n        Write(1, &mark, 1)\n");
         var closes = ListTests.Edited(close);
-        Ran(Ends, "ends-in-order", ["3", "4", "5", "6", "3", "4", "5", "6", "3", "4", "5", "3", "4", "5", "3", "5", "4", "6", "4", "3", "3", "4", "5", "3", "5", "7", "4", "6", "8", "3", "5", "4", "6", "3", "5", "4", "6", "3", "4", "3", "4", "6", "5", "7", "4", "3"], runtimes: [closes, ListTests.Edited([.. ListTests.Fence, close])]);
+        Ran(Ends, "ends-in-order", ["3", "4", "5", "6", "3", "4", "5", "6", "3", "4", "5", "3", "4", "5", "3", "5", "4", "6", "4", "3", "3", "4", "5", "3", "5", "7", "4", "6", "8", "3", "5", "4", "6", "3", "5", "4", "6", "3", "4", "3", "4", "6", "5", "7", "4", "3", "5", "3", "4", "6"], runtimes: [closes, ListTests.Edited([.. ListTests.Fence, close])]);
 
         // a map's entries end in the map's order, the order a `for` over it gives, which no test may expect (M10): the keys a `for`
         // prints, each the descriptor of its value's file, are the descriptors closed after them, in the same order, where the

@@ -45,12 +45,23 @@ public sealed partial class Checker
         }
     }
 
-    /// <summary>Y1, Y8: a test at the top level is no code of the top-level code; the cluster test of section 13 is <c>not supported</c>.</summary>
+    /// <summary>
+    /// Y1, Y8: a test at the top level is no code of the top-level code; the cluster test of section 13 is <c>not supported</c>. Y16: a test's
+    /// own bound, a number literal the parser read, is a <c>duration</c> as the bound of <c>within</c> is (U40), another type
+    /// <c>type-mismatch</c> at its line, and one of 0 ns or less <c>bound-not-positive</c> there, as the declaration's clause of U41 is, so
+    /// that the runner reads a bound of more than 0 ns from the build (assumed: the reading of the build).
+    /// </summary>
     private void CheckTestDeclaration(TestDeclaration t)
     {
         if (t.Cluster)
         {
             NotSupported(t.Line, "`test cluster N seed S { ... }`, the cluster test of section 13 (Y8)");
+        }
+
+        if (t.Bound is { } bound)
+        {
+            CheckBound(bound, "the bound of a test", "Y16");
+            Positive(bound, "the bound of a test", "Y16, U40");
         }
     }
 

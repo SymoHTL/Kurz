@@ -723,7 +723,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         var lines = Toolchain.Lines(written);
         Assert.Equal("", error);
         Assert.NotEmpty(lines);
-        Assert.Matches("^([1-9][0-9]*) tests: \\1 passed, 0 failed$", lines[^1]);
+        Assert.Matches("^([1-9][0-9]*) tests: \\1 passed, 0 failed, 0 not run$", lines[^1]);
         Assert.Equal(0, code);
     }
 

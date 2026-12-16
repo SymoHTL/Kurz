@@ -288,13 +288,22 @@ words (the owner, 2026-10-29, "Keep these words"), the first on Linux and the se
 no child inherits the lock file, they check on Linux alone, reading `/proc`: on Windows nothing
 checks either.
 
-`kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>` builds the file's tests in place of its
-top-level code, which does not run, and runs them in a place of its own as `kurz run` runs a program,
-with no word for the program: `--`, an argument and an option after the file are the usage's, since a test reads no
-`args` (Y2, F17, Y11). It writes `test "name" ... ok` or `test "name" ... FAILED (seed 1234)`, the seed of the run, for each test, in the order of
-the file, after the lines the test printed, the words of a failed test's crash indented under its
-`FAILED` line, and then the counts, `2 tests: 1 passed, 1 failed`, `1 test:` for one (Y3), and ends with
-0 where every test passed and 1 where one failed (Q4). A program the checker accepts with no test gets
+`kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] <file.kz>` builds the file's tests in
+place of its top-level code, which does not run, once, in a place of its own, and starts the built program once for each test,
+at most `--jobs` at a time, by default the logical CPUs .NET reports (`Environment.ProcessorCount`), with no word for the program:
+`--`, an argument and an option after the file are the usage's, since a test reads no `args` (Y2, F17, Y11, Y12). The runner,
+`TestRunner` in `Build/`, names the test a process runs by `KURZ_TEST`, the test's index in the order of the file, and runs each
+process through `Processes.Bounded`, with the command's environment, its directory and an empty standard input, held to the
+test's bound of time, 60 s or the one it writes after `within`, at which the process ends with its whole tree
+(`Process.Kill(true)`) and the test fails with `call-timeout "timed out after <bound>"` at its line (Y16). A process that wrote
+its result line last and ended with 0 passed, one that wrote its `FAILED` line and its words and ended with 1 failed with those
+words, and any other end, an error that ends the process among them, fails with `callee-crashed "the test's process ended with
+exit code <code>"` at the test's line (Y12). For each test, in the order of the file whatever order the processes end in, it
+writes `test "name" ... ok` or `test "name" ... FAILED (seed 1234)`, the seed of the run, then the words of a failed test, then
+what its process wrote on standard output and then on standard error, each line indented by four spaces, on the command's
+standard output as UTF-8 whatever the locale or the console's code page names (`Program.cs`), and then the counts,
+`2 tests: 1 passed, 1 failed, 0 not run`, `1 test:` for one (Y3), and ends with 0 where every test passed and 1 where one failed
+(Q4). The corpus runner runs a case of `// command: test` through the same runner, with the seed 0. A program the checker accepts with no test gets
 `error: no test in <file>` and a `help:` line naming the form, and the exit code 1 (Y4, Q6).
 The run takes the seed `--seed` gives, a `ulong` in digits alone, the word after the flag whatever it is,
 or a new one that the command draws from the system's randomness with .NET's `RandomNumberGenerator`
@@ -400,7 +409,7 @@ Any other command line gets the usage on standard error and the exit code 1:
            kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]
            kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
            kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
-           kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] <file.kz>
+           kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] <file.kz>
            kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]
            run and exec pass the words after -- to the program
 
@@ -2553,7 +2562,24 @@ fields' order, raises it again and frees the block when it is back at 0, after t
 items where they hold such containers themselves. One value may hold one block in two fields, so a
 walk that freed the block the first time it met it would read it again; the count below 0 counts
 those meetings, and no memory is taken. A closure's environment takes the walk as an argument of the
-function that lets go of it, 0 for all three. No count of an
+function that lets go of it, 0 for all three. A closure whose captures can hold a function value,
+directly or through a field of a data value, a case of a union, an item of a list or a key or a
+value of a map, which the checker marks (`LambdaInfo.CapturesFunction`), is the one kind through which
+a chain of closures can form, and its environment is let go of from the work list of closures, one
+list for all of them, linked through its count (section 3: the owner, 2026-12-15, issue 829, comment
+7734561806, "(c) A work list only where it is needed"): its function puts it on the list at 0 and at
+3, where the third walk of a split release meets it the last time, does nothing at 1 and 2, and at 4,
+which the drain gives it, lets go of the captures in the three walks and frees it. So a chain of a
+million such closures is freed with no stack deeper than the nesting of its types, and every other
+closure is let go of as before: a program with none builds to the same IR. A type parameter counts as
+a capture that can hold a function value, since a call can make it one, and an instance ends the
+search, since its release has a work list of its own; such a closure's captures end when the drain
+reaches it, after the value that held it, and of several that one value holds, which the third walk
+puts on the list in their order, the last ends first *(assumed, section 3: the build's reading of the
+answer, issue 829)*; pinned by the cases `memory/closure-chain-freed.kz`,
+`memory/closure-field-chain-freed.kz`, `memory/closure-chain-short-freed.kz` and
+`memory/closure-field-chain-short-freed.kz`, by `EmitterTests`' test of the closures that take the list
+and by `FileTests`' order of such closures' handles. No count of an
 instance is elided. Pinned by `ListTests`: the classes' program under the allocator that makes every
 freed block inaccessible, twenty rounds of instances through every way out of a block there and 3000
 within the sixteen pieces, the same instances all kept not, the same for instances of derived classes
@@ -2919,8 +2945,10 @@ text on the line after it. That path takes a count of each counted side before i
 the `Text()` of one side may assign the place the other was read through, a `mut` parameter's, whose read
 takes no count, and lets go of them once the text is joined (`ListTests`, the line `check-operands-fenced`). A `test` block emits nothing in the build of
 `kurz build`, `kurz run` and `kurz exec` (Q5). In the build of `kurz test` the top-level code is the
-table of the tests, each test's function, its name as written and its line, and a call of the runtime's
-`RunTests`, which runs each test in an actor of its own, a child of the top-level code with the policy
+table of the tests, each test's function, its name as written, its line and its seed, the run's seed made exclusive-or with
+the FNV-1a hash of the test's name (`TestRunner.SeedOf`, Y11), the read of `KURZ_TEST`, and a call of the runtime's
+`RunTests`, which runs the one test `KURZ_TEST` names, its generators started from its seed, and writes its line and its words
+and no counts, or, where the variable is not set, every test under the run's seed with the counts (Y12); it runs each test in an actor of its own, a child of the top-level code with the policy
 `stop`, by one message with no deadline (D6), and waits for it as the top-level code waits for a call
 (`RootWait`, the loop `Wait` runs). The test passes where the actor answered, and fails where it crashed,
 the words of its crash kept for the line under `FAILED` and no log line written for it (F1, F3), or where
@@ -2931,11 +2959,13 @@ does (`Kept`, U22, U52) and `RunTests` names (Y5), and where more than one close
 test made ends at once, parked ones too (F6): the records of the run queue, each activation's stack back
 in the pool with its open copy sessions ended, the stack a pending block keeps, every heap, the heaps of
 messages, the timers, the pauses and the deadline of the top-level code's `within`, so that no timer and
-no message heap names a heap freed; the numbers of actors go on counting (U2). A socket or a file a
+no message heap names a heap freed; in a run of every test the numbers of actors go on counting (U2), and a test's own process
+numbers them from 1 (Y12). A socket or a file a
 test's actors hold at that end stays open, as nothing of an actor's end closes one (F22). The test's own
 actor is named `test` (F2), a name no log line shows, since its crash writes none (F3). `ActorTests`
-holds the end of a test's actors and the bound of a test's message, `CommandTests` what the command
-writes, and the corpus's `tests/` cases what a case of `kurz test` shows (E3).
+holds the end of a test's actors and the bound of a test's message, `TestRunnerTests` the runner's order, its count of
+processes, its reading of a process, a test's seed and bound, and the run of the test `KURZ_TEST` names, `CommandTests` what the
+command writes, and the corpus's `tests/` cases what a case of `kurz test` shows (E3).
 
 ### Contracts
 

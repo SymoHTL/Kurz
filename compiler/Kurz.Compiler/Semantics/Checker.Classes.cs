@@ -2995,18 +2995,39 @@ public sealed partial class Checker
     /// <summary>Whether a value of the type holds a function value, outside the instances of classes, whose own fields are judged as theirs.</summary>
     private static bool HoldsFunctionValue(KurzType type, HashSet<DataSymbol> path) => HoldsFunctionValue(type, path, []);
 
-    /// <summary>The walk of <see cref="HoldsFunctionValue(KurzType, HashSet{DataSymbol})"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
-    private static bool HoldsFunctionValue(KurzType type, HashSet<DataSymbol> path, HashSet<UnionSymbol> entered) => type switch
+    /// <summary>
+    /// The walk of <see cref="HoldsFunctionValue(KurzType, HashSet{DataSymbol})"/>: a named union entered already adds nothing, so one that
+    /// holds itself through a list or a map ends (D22); a type parameter holds one where <paramref name="open"/> says that a call can make
+    /// it a function type (<see cref="Lambda"/>).
+    /// </summary>
+    private static bool HoldsFunctionValue(KurzType type, HashSet<DataSymbol> path, HashSet<UnionSymbol> entered, bool open = false) => type switch
     {
         FunctionType => true,
-        ListType l => HoldsFunctionValue(l.Element, path, entered),
-        MapType m => HoldsFunctionValue(m.Key, path, entered) || HoldsFunctionValue(m.Value, path, entered),
+        TypeParameterType => open,
+        ListType l => HoldsFunctionValue(l.Element, path, entered, open),
+        MapType m => HoldsFunctionValue(m.Key, path, entered, open) || HoldsFunctionValue(m.Value, path, entered, open),
         UnionType { Named: { } n } when !entered.Add(n) => false,
-        UnionType u => u.Cases.Any(c => HoldsFunctionValue(c, path, entered)),
-        DataType d when path.Add(d.Symbol) => d.Symbol.Fields.Any(f => HoldsFunctionValue(SubstituteData(d, f.Type), path, entered)),
-        DataType d => HeldArguments(d).Any(a => HoldsFunctionValue(a, path, entered)),
+        UnionType u => u.Cases.Any(c => HoldsFunctionValue(c, path, entered, open)),
+        DataType d when path.Add(d.Symbol) => d.Symbol.Fields.Any(f => HoldsFunctionValue(SubstituteData(d, f.Type), path, entered, open)),
+        DataType d => HeldArguments(d).Any(a => HoldsFunctionValue(a, path, entered, open)),
         _ => false,
     };
+
+    /// <summary>
+    /// A lambda as the checker read it (<see cref="LambdaInfo"/>), with whether a variable it captures can hold a function value: a
+    /// function value, or a type parameter, which a call can make a function type *(assumed)*, held directly or through a field of a
+    /// <c>data</c> value, a case of a union, an item of a list or a key or a value of a map (R1; section 3, "A long chain": the owner,
+    /// 2026-12-15, issue 829, comment 7734561806, "(c) A work list only where it is needed", which names such a closure the only kind
+    /// through which a chain of closures can form). An instance of a class ends the walk, as its release puts it on a work list of its
+    /// own *(assumed)*. One question for all the captures: a data type and a named union met once add nothing when met again, so each
+    /// is read once, as rustc's query cache answers <c>needs_drop</c> once per type (issue 821).
+    /// </summary>
+    private static LambdaInfo Lambda(IReadOnlyList<VariableSymbol> parameters, IReadOnlyList<VariableSymbol> captures, FunctionType type)
+    {
+        HashSet<DataSymbol> path = [];
+        HashSet<UnionSymbol> entered = [];
+        return new LambdaInfo(parameters, captures, type, captures.Any(v => HoldsFunctionValue(v.Type, path, entered, open: true)));
+    }
 
     // ---- what the checker does not read of instances ------------------------------------------------
 
