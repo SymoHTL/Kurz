@@ -696,7 +696,8 @@ public static partial class Command
     /// and <c>rt.common.FreePath.</c>, its path as C reads it, the emitter's <c>file.read.all</c>, the read, <c>rt.sys.ErrorKind.</c> and
     /// <c>rt.sys.ErrorCode.</c>, the kind and the number of its failure (S1), and <c>rt.common.WaitCut.</c>, a call a deadline cut; and the
     /// SHA-256 of bytes and their hexadecimal digits (H1, H2), <c>std.Sha256Hash.</c> and <c>std.HexEncode.</c>;
-    /// and the strings of a list joined (X6), <c>std.Join.</c>; a string split (X5), <c>std.Split.</c>.
+    /// and the strings of a list joined (X6), <c>std.Join.</c>; a string split (X5), <c>std.Split.</c>;
+    /// and a part of a string replaced (X5), <c>std.Replace.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
         + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n"
@@ -709,6 +710,7 @@ public static partial class Command
         + "print(Hex.Encode(Sha256.Hash(b)))\n"
         + "print(string.Join(s, ys))\n"
         + "print(u.Split(s))\n"
+        + "print(u.Replace(s, t))\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n";
 
     /// <summary>

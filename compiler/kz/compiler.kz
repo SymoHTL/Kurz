@@ -10708,6 +10708,18 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return Unsupported(m.Line, "a change of case (X3)")
     }
 
+    if id == "Replace" {
+        if args.Count != 2 {
+            return Fail(m.Line, "argument-mismatch", "`Replace` takes two arguments (X5, D11)")
+        }
+
+        if args[0].Type != StringType() || args[1].Type != StringType() {
+            return Unsupported(m.Line, "`Replace` of other than two strings")
+        }
+
+        return Replaced(e, target, args[0], args[1])
+    }
+
     if id == "Substring" {
         if args.Count != 2 {
             return Fail(m.Line, "argument-mismatch", "`Substring` takes two arguments (D11)")
@@ -10778,6 +10790,16 @@ Value Split(Emit e, Value text, Value separator) {
     list = Got(e, "call ptr {Fn(e, "std.Split.")}(ptr {bytes}, i64 {n}, i1 {block}, ptr {pin}, i64 {m}, ptr {asked})")
     Refused(e, Got(e, "icmp eq ptr {list}, null"), asked)
     return Value(ListOf("string"), list, false)
+}
+
+// X5: `s.Replace(old, new)`, the string the standard library's `Replace` makes, the string itself where nothing changes (MadeText),
+// as the C# emitter's `EmitStringReplace` makes it; a block the system refuses ends the program (M9).
+Value Replaced(Emit e, Value text, Value old, Value replacement) {
+    made = NewSlot(e, "i64")
+    asked = Asked(e)
+    result = Got(e, "call ptr {Fn(e, "std.Replace.")}(ptr {TextBytes(e, text)}, i64 {TextCount(e, text)}, ptr {TextBytes(e, old)}, i64 {TextCount(e, old)}, ptr {TextBytes(e, replacement)}, i64 {TextCount(e, replacement)}, ptr {made}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    return MadeText(e, result, Got(e, "load i64, ptr {made}"), text)
 }
 
 // X2: `s.Substring(start, length)`, the part of the string from the byte at `start`, `length` bytes of it, as the C# emitter's
@@ -12356,7 +12378,7 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // system gave no randomness (M9, M10); the reading of the monotonic clock (S25); and a file read whole (S6), the path as C reads it
 // and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
 // deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2); the strings of a list joined (X6);
-// a string split (X5).
+// a string split (X5); a part of a string replaced (X5).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -12407,6 +12429,7 @@ List<string> Wanted() {
     keys.Add("std.HexEncode.")
     keys.Add("std.Join.")
     keys.Add("std.Split.")
+    keys.Add("std.Replace.")
     for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk"] {
         keys.Add("std.{name}.")
     }
@@ -13612,7 +13635,7 @@ test "where the runtime's IR names its object, stage 1 writes a module of its ow
 
     // a line `; object:` that names the path alone, a digest that is not 64 lowercase hexadecimal digits, or no space or no path after
     // it, is refused
-    for line in ["; object: /o/rt.o", "; object: {LinkedDigest().ToUpper()} /o/rt.o", "; object: {LinkedDigest()}/o/rt.o", "; object: {LinkedDigest()} "] {
+    for line in ["; object: /o/rt.o", "; object: BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD /o/rt.o", "; object: {LinkedDigest()}/o/rt.o", "; object: {LinkedDigest()} "] {
         match ReadRuntime(LinkedRuntime().Replace("; object: {LinkedDigest()} /o/rt.o", line).Bytes) {
             Runtime => check(false)
             Fail f => check(f.Line == 1 && f.Text == "its line `; object:` names no SHA-256 of the object, 64 hexadecimal digits, and its path")
@@ -13687,4 +13710,13 @@ test "Split gives the list of the parts of a string between its separators, by a
     check(Verdict(program) == "ok true")
     check(Writes(program, " = call ptr @\"std.Split.\"(ptr "))
     check(Writes(program, " = icmp slt i64 ") && Writes(program, "  call void @\"rt.common.AllocationFailed.\"(i64 "))
+}
+
+test "Replace gives the string with each part that is the first argument replaced by the second, or the string itself (X5)" {
+    program = "s = \"a,b\"\nprint(s.Replace(\",\", \";\"))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call ptr @\"std.Replace.\"(ptr "))
+    check(Writes(program, " = icmp eq i64 ") && Writes(program, ", -1\n") && Writes(program, "  call void @\"retain.string\"(%kz.str "))
+    check(Verdict("s = \"ab\"\nprint(s.Replace(\"a\"))\n") == "2 argument-mismatch")
+    check(Verdict("s = \"ab\"\nprint(s.Replace(1, 2))\n") == "2 not supported")
 }
