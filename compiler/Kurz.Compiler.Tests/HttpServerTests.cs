@@ -352,28 +352,34 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
     {
         // W11 (assumed, section 12): a write over 64 KiB goes out on its own after its chunk's size line, and it is given the longer of
         // the grace and its own length at the `MinResponseDataRate` (W10), not the time of the size line before it, which is the grace
-        // alone; a client that reads at 2 MB a second, faster than the rate of 500 KB a second, holds each write of 512 KiB about 260 ms
-        // once the buffers of the connection are full, within the 1 second its length gives and past the 100 ms of the grace. The grace
+        // alone; a client that reads at 2 MB a second, faster than the rate of 500 KB a second, holds each write of 2 MiB about 1 second
+        // once the buffers of the connection are full, within the 4.2 seconds its length gives and past the 400 ms of the grace. The grace
         // is the size line's own time, which waits on Windows for room in the buffers the write before it filled, room a client that
         // reads 64 KiB at a time makes there every 32 ms, and a wait there ends on the system's tick of about 16 ms: with a grace of
         // 20 ms and a client at 4 MB a second, one write ran out of its time there (run 49184669383 of `compiler-windows`), read as the
-        // size line's, the one bound shorter than the client's pace, where Linux's runs of the same case took the line at once
+        // size line's, the one bound shorter than the client's pace, where Linux's runs of the same case took the line at once; with a
+        // grace of 100 ms, twice the 48 ms of a read and a tick, and writes of 512 KiB, held 260 ms of their 1 second, a write ran out
+        // of its time on the runner in runs 49588278401, 49597867736 and 49637818756 on 2026-12-15 (issue 842). A grace of 400 ms is
+        // eight times that wait, and a write of 2 MiB, held 1 second of its 4.2, leaves 3.2 seconds to a stall of the client, where
+        // the write of 512 KiB left 0.8; its 1 second is still 2.6 times the grace, so that a write given the grace alone ends with
+        // `TimedOut`. The program makes its 2 MiB before it binds its listener, so that the client's clock, which starts at its request,
+        // does not run while the program makes them
         const string text = """
             void | IoError Main(string address) {
-                listener = TcpListener.Bind(address)
-                File.WriteAll("port", "{listener.Port}\n".Bytes)
-                server = listener.Accept()
                 mut piece = Bytes()
-                while piece.Count < 524288 {
+                while piece.Count < 2097152 {
                     piece.Add(122)
                 }
 
+                listener = TcpListener.Bind(address)
+                File.WriteAll("port", "{listener.Port}\n".Bytes)
+                server = listener.Accept()
                 streamed = HttpResponse.Stream(200, (HttpWriter w) => {
-                    for i in 0..<32 {
+                    for i in 0..<8 {
                         w.Write(piece)
                     }
                 })
-                HttpServer.ServeConnection(server, (HttpRequest r) => streamed, HttpLimits(MinResponseDataRate: HttpRate(500_000, 100ms))) else {
+                HttpServer.ServeConnection(server, (HttpRequest r) => streamed, HttpLimits(MinResponseDataRate: HttpRate(500_000, 400ms))) else {
                     IoError e => print(e.Kind)
                     HttpError e => print(e.Detail)
                 }
@@ -425,7 +431,7 @@ public sealed class HttpServerTests(Toolchain toolchain) : IClassFixture<Toolcha
         }
 
         var (code, output, error) = await run;
-        Assert.Equal((0, "", "served\n", true), (code, error, output, read > 32 * 524288));
+        Assert.Equal((0, "", "served\n", true), (code, error, output, read > 8 * 2097152));
     }
 
     [Fact]

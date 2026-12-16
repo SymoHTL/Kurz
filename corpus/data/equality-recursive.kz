@@ -1,0 +1,13 @@
+// expect: output
+// | true
+// | false
+// | Tree { Value = 1, Kids = [Tree { Value = 2, Kids = [] }, Tree { Value = 3, Kids = [Tree { Value = 4, Kids = [] }] }] }
+// rules: D3
+
+data Tree(int Value, List<Tree> Kids)
+
+a = Tree(1, [Tree(2, List<Tree>()), Tree(3, [Tree(4, List<Tree>())])])
+b = Tree(1, [Tree(2, List<Tree>()), Tree(3, [Tree(4, List<Tree>())])])
+print(a == b)
+print(a == Tree(1, [Tree(2, List<Tree>())]))
+print(a)
