@@ -381,8 +381,9 @@ flowchart TD
         and the checkout's reviewer is not the default branch's, whatever key that state carries (issue 300).
         Red: self-tests (the count, the label before the first pass, the label taken off at a limit before any paid pass and at
         the first run out of time of a head, and kept at the second, and its refusal, the end and its status, the run that only replays, whose state a plan reads and its NOT CHECKED).
-        A label taken off or put on by hand, a second issue with the collection label, two runs that start
-        at the same moment, and a dry run, which puts on no label: HAZARD issue 41"]
+        A label taken off or put on by hand, the reviewer's state comment edited or deleted by hand, the mark of a run
+        out of time that one account stored, which a run of the other account does not see, a second issue with the
+        collection label, two runs that start at the same moment, and a dry run, which puts on no label: HAZARD issue 41"]
     end
     subgraph M["Merge: server side and the merge tool"]
         M1["ruleset on main: pull request required, squash only, every thread resolved,
