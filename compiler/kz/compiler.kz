@@ -868,9 +868,150 @@ bool IsRefused(string word) => match word {
 
 string Cut(Bytes source, int from, int to) => string.FromUtf8Lossy(source[from..<to])
 
+// A number literal's token and the position after it (LexNumber).
+data Lexed(Token Token, int End)
+
+// L11: a number literal as the C# lexer's `LexNumber` reads it: decimal digits, or hexadecimal ones after `0x` or `0X` and binary
+// ones after `0b` or `0B`, where `_` may stand directly after the prefix, with `_` between digits, which changes nothing. No digit
+// after a prefix, a `_` at the end, a unit after a prefix, an integer suffix holding a lower-case `l`, a suffix `f`, `d` or `m`
+// after a prefix and a tail that is neither a suffix nor a unit are `syntax` (E4). The token holds the value's decimal digits and
+// the suffix `U`, `L` or `UL`, which `UL` and `LU` in either case write (NumberOf); digits followed by a unit of time are a
+// `duration` (L14). A fraction, an exponent, the suffixes `f`, `d` and `m`, a unit of size and a value past the range of a `long`
+// are not read.
+Lexed | Fail LexNumber(Bytes source, int start, int line) {
+    n = source.Count
+    mut at = start
+    mut long radix = 10
+    if source[at] == 48 && at + 1 < n && (source[at + 1] == 120 || source[at + 1] == 88 || source[at + 1] == 98 || source[at + 1] == 66) {
+        radix = 2
+        if source[at + 1] == 120 || source[at + 1] == 88 {
+            radix = 16
+        }
+
+        at = at + 2
+    }
+
+    mut long value = 0
+    mut count = 0
+    mut past = false
+    while at < n && (source[at] == 95 || DigitOf(source[at], radix) >= 0) {
+        if source[at] != 95 {
+            digit = DigitOf(source[at], radix)
+            if value > (long.MaxValue - digit) / radix {
+                past = true
+            } else {
+                value = value * radix + digit
+            }
+
+            count = count + 1
+        }
+
+        at = at + 1
+    }
+
+    if count == 0 {
+        return Fail(line, "syntax", "a number needs digits after its prefix (L11)")
+    }
+
+    if source[at - 1] == 95 {
+        return Fail(line, "syntax", "a `_` stands between digits (L11), not at the end of a number")
+    }
+
+    if radix == 10 && at + 1 < n && source[at] == 46 && IsDigit(source[at + 1]) {
+        return Unsupported(line, "a number literal with a fraction")
+    }
+
+    if radix == 10 && at + 1 < n && (source[at] == 101 || source[at] == 69) && (IsDigit(source[at + 1]) || source[at + 1] == 43 || source[at + 1] == 45) {
+        return Unsupported(line, "a number literal with an exponent")
+    }
+
+    mut stop = at
+    while stop < n && (IsLetter(source[stop]) || IsDigit(source[stop])) {
+        stop = stop + 1
+    }
+
+    tail = Cut(source, at, stop)
+    suffix = SuffixOf(tail)
+    size = tail == "kb" || tail == "mb" || tail == "gb"
+    if (UnitFactor(tail) != 0 || size) && radix != 10 {
+        return Fail(line, "syntax", "a number with a unit is written in decimal digits (L14)")
+    }
+
+    if size {
+        return Unsupported(line, "a number literal with a unit of size (L14)")
+    }
+
+    if suffix != "" && tail.Contains("l") {
+        return Fail(line, "syntax", "the suffix `L` is written in upper case: `1l` reads as `11` (L11)")
+    }
+
+    if tail == "f" || tail == "F" || tail == "d" || tail == "D" || tail == "m" || tail == "M" {
+        if radix != 10 {
+            return Fail(line, "syntax", "the suffix `{tail}` does not apply to a hexadecimal or binary literal (L11)")
+        }
+
+        return Unsupported(line, "a number literal with the suffix `{tail}`")
+    }
+
+    if tail != "" && suffix == "" && UnitFactor(tail) == 0 {
+        return Fail(line, "syntax", "`{tail}` is neither a suffix nor a unit of a number (L11)")
+    }
+
+    if past {
+        return Unsupported(line, "a number literal past the range of a `long` (L10)")
+    }
+
+    if tail != "" && suffix == "" {
+        return Lexed(Token(Tk.Unit, "{value}{tail}", line), stop)
+    }
+
+    return Lexed(Token(Tk.Number, "{value}{suffix}", line), stop)
+}
+
+// The value of a digit of the radix, -1 for a byte that is none.
+long DigitOf(byte b, long radix) {
+    mut long digit = -1
+    if b >= 48 && b <= 57 {
+        digit = long(b) - 48
+    } else if b >= 97 && b <= 102 {
+        digit = long(b) - 87
+    } else if b >= 65 && b <= 70 {
+        digit = long(b) - 55
+    }
+
+    if digit >= radix {
+        return -1
+    }
+
+    return digit
+}
+
+// L11: the integer suffix a tail writes, `U`, `L` or `UL` (for `UL` and `LU`), each letter in either case; "" for any other tail.
+string SuffixOf(string tail) {
+    mut written = ""
+    for b in tail.Bytes {
+        if b == 85 || b == 117 {
+            written = "{written}U"
+        } else if b == 76 || b == 108 {
+            written = "{written}L"
+        } else {
+            return ""
+        }
+    }
+
+    if written == "U" || written == "L" || written == "UL" {
+        return written
+    }
+
+    if written == "LU" {
+        return "UL"
+    }
+
+    return ""
+}
+
 // The tokens of the file: the line's end, which ends a statement (L2); a comment, `//` to the end of its line, skipped (L3); a
-// number literal in decimal digits (L11), whose suffix, prefix and fraction are `not supported`, as is a literal past the range of
-// a `long` (L10) or with a leading zero, a limit of this compiler's own; a name of ASCII letters, digits and `_` (L9), one that starts
+// number literal (LexNumber); a name of ASCII letters, digits and `_` (L9), one that starts
 // with `_` not read; a word of the subset or one this compiler refuses (IsKeyword, IsRefused); a string literal (LexString); and
 // a sign (LexSign). A string literal with holes is one token of its source, from its `"` to its `"`, which the parser reads again
 // (ParseTemplate); the lines start at `first`.
@@ -892,41 +1033,9 @@ List<Token> | Fail Lex(Bytes source, int first) {
                 at = at + 1
             }
         } else if IsDigit(c) {
-            start = at
-            while at < n && IsDigit(source[at]) {
-                at = at + 1
-            }
-
-            // L14: digits directly followed by a unit of time are one literal, a `duration`; another suffix is not read
-            mut stop = at
-            while stop < n && (IsLetter(source[stop]) || IsDigit(source[stop])) {
-                stop = stop + 1
-            }
-
-            if stop > at && UnitFactor(Cut(source, at, stop)) == 0 {
-                return Unsupported(line, "a number literal with a suffix or a prefix")
-            }
-
-            if at + 1 < n && source[at] == 46 && IsDigit(source[at + 1]) {
-                return Unsupported(line, "a number literal with a fraction")
-            }
-
-            if at - start > 1 && c == 48 {
-                return Unsupported(line, "a number literal with a leading zero")
-            }
-
-            // L10: a literal past a `long` is a `ulong` in the C# checker, or past that `constant-overflow`, neither of which this
-            // compiler reads; 19 digits of the same count compare as their values
-            if at - start > 19 || (at - start == 19 && Cut(source, start, at) > "9223372036854775807") {
-                return Unsupported(line, "a number literal past the range of a `long` (L10)")
-            }
-
-            if stop > at {
-                tokens.Add(Token(Tk.Unit, Cut(source, start, stop), line))
-                at = stop
-            } else {
-                tokens.Add(Token(Tk.Number, Cut(source, start, at), line))
-            }
+            number = LexNumber(source, at, line)
+            tokens.Add(number.Token)
+            at = number.End
         } else if IsLetter(c) {
             start = at
             while at < n && (IsLetter(source[at]) || IsDigit(source[at])) {
@@ -1366,7 +1475,7 @@ string ListName(string item) {
     return "List<{item}>"
 }
 
-data Num(int Line, long Value)
+data Num(int Line, long Value, string Suffix)
 data Str(int Line, string Value)
 data Truth(int Line, bool Value)
 data Name(int Line, string Id)
@@ -2030,9 +2139,22 @@ Enumeration | Fail ParseEnum(Cursor c) {
             }
 
             numbered = true
-            number = Digits(digits.Text)
-            if negative {
-                number = 0 - number
+            literal = NumberOf(digits, negative)
+            number = literal.Value
+            if literal.Suffix != "" {
+                // L10, D20: a literal with an integer suffix is of the type its suffix gives it, which an enum's `int` number takes as
+                // `Coerce` takes a value of that type: `constant-overflow` where it fits none of the suffix's types, `narrowing-conversion`
+                // for one of 64 bits and `sign-mix` for a `uint`
+                suffixed = LadderType(number, literal.Suffix)
+                if suffixed == NoType() {
+                    return Fail(digits.Line, "constant-overflow", "{number} fits none of the types the suffix `{literal.Suffix}` names (L10, T6)")
+                }
+
+                if Width(suffixed) == 64 {
+                    return Fail(digits.Line, "narrowing-conversion", "{Article(suffixed)} where an `int` is required (D20, T7)")
+                }
+
+                return Fail(digits.Line, "sign-mix", "a `uint` where an `int` is required (D20, T23)")
             }
         }
 
@@ -2189,7 +2311,7 @@ Stmt | Fail ParseStatement(Cursor c) {
     if word == "return" {
         Take(c)
         if Ends(Peek(c)) || IsSign(Peek(c), "}") || IsSign(Peek(c), ";") {
-            return Return(t.Line, false, Num(t.Line, 0))
+            return Return(t.Line, false, Num(t.Line, 0, ""))
         }
 
         value = ParseExpr(c)
@@ -2446,7 +2568,7 @@ Stmt | Fail ParseFor(Cursor c) {
     range = Peek(c)
     if !IsSign(range, "..") && !IsSign(range, "..<") {
         body = ParseBlockAfter(c, c.Last)
-        return For(word.Line, name.Text, second, from, Num(0, 0), false, 0, body)
+        return For(word.Line, name.Text, second, from, Num(0, 0, ""), false, 0, body)
     }
 
     Take(c)
@@ -2539,7 +2661,7 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
     t = Peek(c)
     mut kind = 0
     mut type = NoType()
-    mut Expr value = Num(0, 0)
+    mut Expr value = Num(0, 0, "")
     mut bind = ""
     if IsWord(t, "else") {
         Take(c)
@@ -2550,11 +2672,18 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
     } else if t.Kind == Tk.Number || t.Kind == Tk.Text || IsWord(t, "true") || IsWord(t, "false") || (IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Number) {
         kind = 1
         first = Take(c)
-        if IsSign(first, "-") {
-            digits = Take(c)
-            value = Num(digits.Line, 0 - Digits(digits.Text))
-        } else if first.Kind == Tk.Number {
-            value = Num(first.Line, Digits(first.Text))
+        if IsSign(first, "-") || first.Kind == Tk.Number {
+            mut digits = first
+            if IsSign(first, "-") {
+                digits = Take(c)
+            }
+
+            literal = NumberOf(digits, IsSign(first, "-"))
+            if literal.Suffix != "" {
+                return Unsupported(digits.Line, "a literal arm with an integer suffix")
+            }
+
+            value = literal
         } else if first.Kind == Tk.Text {
             value = Str(first.Line, first.Text)
         } else {
@@ -2594,7 +2723,7 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
 
     SkipNewlines(c)
     mut body = Block(List<Stmt>())
-    mut Expr result = Num(0, 0)
+    mut Expr result = Num(0, 0, "")
     mut braced = false
     if IsSign(Peek(c), "\{") {
         Take(c)
@@ -2824,8 +2953,7 @@ Expr | Fail ParseUnary(Cursor c) {
     if IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Number && !IsSign(PeekAt(c, 2), ".") {
         // L17: a `-` written directly before a literal belongs to the literal, which takes the line of its digits
         Take(c)
-        digits = Take(c)
-        return Num(digits.Line, 0 - Digits(digits.Text))
+        return NumberOf(Take(c), true)
     }
 
     if IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Unit && !IsSign(PeekAt(c, 2), ".") {
@@ -2970,7 +3098,7 @@ Expr | Fail ParseAtom(Cursor c) {
     }
 
     if t.Kind == Tk.Number {
-        return Num(t.Line, Digits(t.Text))
+        return NumberOf(t, false)
     }
 
     if t.Kind == Tk.Unit {
@@ -3100,14 +3228,56 @@ Expr | Fail UnitLiteral(Token t, bool negative) {
     }
 
     mut args = List<Expr>()
-    args.Add(Num(t.Line, value))
+    args.Add(Num(t.Line, value, ""))
     return Call(t.Line, "duration", args)
 }
 
-// The value of a number literal's text, read digit by digit with no check of a bound or of a byte: it rests on the lexer's
-// guards (Lex), which say `not supported` to a literal past the range of a `long`, to one with a leading zero, and to one with a
-// suffix, a prefix or a fraction before this reads the token, so that the text is 1 to 19 decimal digits, whose value a `long`
-// holds.
+// L10, L17: the literal of a number token, its value and its suffix, which the lexer wrote after the value's digits (LexNumber), the
+// value negative where a `-` stands directly before it.
+Num NumberOf(Token t, bool negative) {
+    bytes = t.Text.Bytes
+    mut at = 0
+    while at < bytes.Count && IsDigit(bytes[at]) {
+        at = at + 1
+    }
+
+    mut long value = Digits(t.Text.Substring(0, at))
+    if negative {
+        value = 0 - value
+    }
+
+    return Num(t.Line, value, t.Text.Substring(at, bytes.Count - at))
+}
+
+// L10: the type of an integer literal that no type reaches: the first type of its suffix's ladder that holds its value, `int` and
+// `long` for none, `uint` and `ulong` for `U`, `long` and `ulong` for `L`, `ulong` for `UL`; `NoType()` where none holds it.
+Type LadderType(long value, string suffix) {
+    if suffix == "" {
+        if InRange(value, IntType()) {
+            return IntType()
+        }
+
+        return LongType()
+    }
+
+    if suffix == "U" && InRange(value, Prim("uint")) {
+        return Prim("uint")
+    }
+
+    if suffix == "L" {
+        return LongType()
+    }
+
+    if value >= 0 {
+        return ULongType()
+    }
+
+    return NoType()
+}
+
+// The value of a number literal's text, read digit by digit with no check of a bound or of a byte: it rests on the lexer
+// (LexNumber), which writes a literal's value in its decimal digits and says `not supported` to one past the range of a `long`, so
+// that the text is 1 to 19 decimal digits, whose value a `long` holds.
 long Digits(string text) {
     mut long value = 0
     for b in text.Bytes {
@@ -6833,7 +7003,8 @@ long | Fail ConstantOf(Value v, int line) {
 data Folded(Type Type, long Value)
 
 // L10, L17, T6, T9, T25: an expression of literals folded as the C# checker folds it. A literal takes the integer type that reaches it,
-// `constant-overflow` at its line where it does not fit, and with none the first of `int` and `long` that holds it (L10's ladder); `-`
+// `constant-overflow` at its line where it does not fit, and with none, or with a suffix, the first type of its ladder that holds it
+// (LadderType), `constant-overflow` where none does; `-`
 // of a constant gives the operand's type; an operator of two constants their common type (CommonInteger), or the type both took,
 // `sign-mix` where they have none, `constant-divide-by-zero` for `/` and `%` by zero and `constant-overflow` where the result leaves the
 // type, at the operator's line. A constant of 64 bits is folded within a bound of this compiler's own (Bound), past which it is not
@@ -6845,7 +7016,12 @@ Folded | Fail FoldIn(Expr x, Type reach) {
     match x {
         Num n => {
             value = n.Value
-            if IsInteger(reach) {
+            if n.Suffix != "" {
+                type = LadderType(value, n.Suffix)
+                if type == NoType() {
+                    return Fail(n.Line, "constant-overflow", "{value} fits none of the types the suffix `{n.Suffix}` names (L10, T6)")
+                }
+            } else if IsInteger(reach) {
                 if !InRange(value, reach) {
                     return Fail(n.Line, "constant-overflow", "{value} does not fit {Article(reach)} (L10, T6)")
                 }
@@ -7357,20 +7533,14 @@ Expr Unmarked(Expr a) {
 }
 
 // F13: the type of an argument as the C# checker weighs it against each function of a name, found before stage 1 reads it: a
-// literal's own, an `int` where it fits one and a `long` else (L10), a string's, a `bool`'s, a duration's, a variable's in sight, a
-// field's of a `data` value or an instance, `!`'s and a comparison's, integer arithmetic's (T8, T28), and the result of a call of a
-// name with one function of the file or of a `data` type's constructor; `NoType()` for every other argument, a value that may be
-// `null` and a call's whole result among them (O4).
+// literal's own, the first type of its ladder that holds it (L10, LadderType), a string's, a `bool`'s, a duration's, a variable's
+// in sight, a field's of a `data` value or an instance, `!`'s and a comparison's, integer arithmetic's (T8, T28), and the result of
+// a call of a name with one function of the file or of a `data` type's constructor; `NoType()` for every other argument, a value
+// that may be `null` and a call's whole result among them (O4).
 Type ArgumentType(Emit e, Expr x) {
     mut type = NoType()
     match x {
-        Num n => {
-            if n.Value >= -2147483648 && n.Value <= 2147483647 {
-                type = IntType()
-            } else {
-                type = LongType()
-            }
-        }
+        Num n => type = LadderType(n.Value, n.Suffix)
         Str => type = StringType()
         Interp => type = StringType()
         Truth => type = BoolType()
@@ -13371,7 +13541,7 @@ test "a literal of 19 digits a long holds is read, and one past a long is not su
     check(Verdict("long Big() => 9223372036854775807\nprint(Big())\n") == "1 not supported")
     check(Verdict("print(9223372036854775808)\n") == "1 not supported")
     check(Verdict("print(99999999999999999999)\n") == "1 not supported")
-    check(Verdict("print(007)\n") == "1 not supported")
+    check(Verdict("print(007)\n") == "ok true")
 }
 
 test "a count with a unit of time is a duration, and two durations compare as their nanoseconds" {
@@ -13382,7 +13552,7 @@ test "a count with a unit of time is a duration, and two durations compare as th
     check(Verdict("print(9223372036854775807ns > 9223372036854ms)\n") == "ok true")
     check(Verdict("print(9223372036855ms > 1s)\n") == "1 not supported")
     check(Verdict("print(5kb)\n") == "1 not supported")
-    check(Verdict("print(5sec)\n") == "1 not supported")
+    check(Verdict("print(5sec)\n") == "1 syntax")
     check(Verdict("print(1.5s)\n") == "1 not supported")
     check(Verdict("print(2s + 1s < 4s)\n") == "1 not supported")
     check(Verdict("d = 2s - 1s\nprint(d == 1s)\n") == "1 not supported")
@@ -14165,6 +14335,35 @@ test "the limits of an integer type are constants, which an operator and a conve
     check(Verdict("print(int.Size)\n") == "1 unknown-name")
     check(Writes("print(ulong.MaxValue)\n", "18446744073709551615"))
     check(Writes("ulong w = 5\nprint(w)\n", "rt.common.TextOfULong."))
+}
+
+test "a number literal is written in decimal, hexadecimal or binary digits with `_` between them, and its suffix gives it its type" {
+    check(Verdict("byte b = 0xFF\nbyte c = 0b1111_1111\nbyte d = 0x_f_f\nint i = 007\nprint(b + c + d + i)\n") == "ok true")
+    check(Verdict("byte b = 0x100\nprint(b)\n") == "1 constant-overflow")
+    check(Verdict("byte b = 0b1_0000_0000\nprint(b)\n") == "1 constant-overflow")
+    check(Verdict("print(0x)\n") == "1 syntax")
+    check(Verdict("print(1_)\n") == "1 syntax")
+    check(Verdict("print(0b12)\n") == "1 syntax")
+    check(Verdict("print(0x10ms)\n") == "1 syntax")
+    check(Verdict("print(5l)\n") == "1 syntax")
+    check(Verdict("print(0b1f)\n") == "1 syntax")
+    check(Verdict("print(5q)\n") == "1 syntax")
+    check(Verdict("print(5u_)\n") == "1 syntax")
+    check(Verdict("print(5f)\n") == "1 not supported")
+    check(Verdict("x = 5u\nint i = x\nprint(i)\n") == "2 sign-mix")
+    check(Verdict("x = 5L\nint i = x\nprint(i)\n") == "2 narrowing-conversion")
+    check(Verdict("x = 5L\nlong l = x\nprint(l)\n") == "ok true")
+    check(Verdict("x = 4294967296U\nuint i = x\nprint(i)\n") == "2 narrowing-conversion")
+    check(Verdict("x = 5LU\nulong u = x\nprint(u)\n") == "ok true")
+    check(Verdict("print(-1u)\n") == "1 constant-overflow")
+    check(Verdict("print(1 + 5u)\n") == "1 sign-mix")
+    check(Verdict("uint u = 1 + 5u\nprint(u)\n") == "ok true")
+    check(Verdict("enum Plan \{ Free = 1, Pro = 5L }\nprint(Plan.Pro)\n") == "1 narrowing-conversion")
+    check(Verdict("enum Plan \{ Free = 1, Pro = 2u }\nprint(Plan.Pro)\n") == "1 sign-mix")
+    check(Verdict("enum Plan \{ Free = 1, Pro = -2u }\nprint(Plan.Pro)\n") == "1 constant-overflow")
+    check(Verdict("int F(int n) => n\nstring F(long n) => \"long\"\nstring s = F(4L)\nprint(s)\n") == "ok true")
+    check(Verdict("x = 5u\nmatch x \{\n    5u => print(1)\n    else => print(2)\n}\n") == "3 not supported")
+    check(Verdict("print(0x2kb)\n") == "1 syntax")
 }
 
 test "the bytes of a string are the standard library's list of them, and a string of bytes the runtime's check of UTF-8" {
