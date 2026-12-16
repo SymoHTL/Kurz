@@ -210,8 +210,9 @@ output by four spaces *(assumed: the order and the indent, the reading of the bu
 summary, `3 tests: 1 passed, 0 failed, 2 not run` (Y18; §13, the owner, 2026-12-15, issue 833, TF9 of comment 7735492945, "Also
 tags and skip"). Narrowed on 2026-12-15, of the summary `<n> tests: <p> passed, <f> failed`: a summary writes that
 count where it is 0 too, `<n> tests: <p> passed, <f> failed, <s> not run`
-(Y18; §13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its default). The command exits with 0 where every test it ran passed and neither a `skip` nor a filter failed the run, and
-with 1 where one failed, where a `skip` stands without `--allow-skips`, or where a filter picks no test (Y18),
+(Y18; §13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its default). The command exits with 0 where every test it ran passed and neither a `skip`, a filter nor a tag failed the run, and
+with 1 where one failed, where a `skip` stands without `--allow-skips`, where the filter or the tags leave every test
+out, or where a tag of `--only` or `--exclude` is one no test of the file carries (Y18),
 the code of a refused program (§2, the owner, 2026-11-20, comment 7051499099, Q4 of comment 6992687784
 at its lean). A skipped test's line is `test "name" ... skipped (<reason>)`, in its place in the order of the file,
 with nothing under it, a test left out writes no line, and a skipped test fails the run as a failed one does, with
@@ -235,6 +236,26 @@ Case: [tests/one-test.kz](../corpus/tests/one-test.kz)
 ```kurz
 test "adds" {
     check 1 + 1 == 2
+}
+```
+
+Case: [tests/test-skip.kz](../corpus/tests/test-skip.kz)
+```kurz
+// a skipped test does not run, its line names its reason in the order of the file, and it counts as not run; the skip is the run's
+// one failure, which fails it where `--allow-skips` is not given, which a case cannot give, since its header names no option of its
+// command (chapter 0)
+test "adds" {
+    check 1 + 1 == 2
+}
+
+test "needs a server" skip "no server here" tags net {
+    n = 2
+    check n == 3
+}
+
+test "counts" {
+    names = ["a", "b", "c"]
+    check names.Count == 3
 }
 ```
 
@@ -648,25 +669,6 @@ Positive(-1)
 ```
 
 Case: [tests/check-fails-in-test.kz](../corpus/tests/check-fails-in-test.kz)
-
-Case: [tests/test-skip.kz](../corpus/tests/test-skip.kz)
-```kurz
-// a skipped test does not run, its line names its reason in the order of the file, and it counts as not run; a skip fails the run
-// where `--allow-skips` is not given, which a case cannot give, since its header names no option of its command (chapter 0)
-test "adds" {
-    check 1 + 1 == 2
-}
-
-test "needs a server" skip "no server here" tags net {
-    n = 2
-    check n == 3
-}
-
-test "counts" {
-    names = ["a", "b", "c"]
-    check names.Count == 2
-}
-```
 
 ### Y7 (decided, §11) `build`, `run` and `exec` check every test
 
@@ -1332,7 +1334,10 @@ assumed there: points of round 3 of issue 833, comment 7738928179, taken at thei
 `test` for each test that ran or was skipped, in the order of the file, and `summary` for the one event after them,
 and its `result` is `passed`, `failed` or `skipped`; a skipped test's `output` is its reason and its `ms` 0, and a
 test left out writes no event (§13, the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped
-(Recommended)").
+(Recommended)"). Narrowed on 2026-12-16 by that comment, of TF9's sentence: `--format json` writes an object for each
+test that ran or was skipped and none for a test left out, by the owner's answer, and a filter that matches no test
+ends the command with Y4's exit code and the line of its own that this rule gives, not with Y4's words, by the
+defaults the comment lists *(assumed)*.
 
 The filter is a part of the value of a test's name (Y1), compared character by character in its case, and of the
 name alone; `--only` and `--exclude` may each be given more than once, each the union of its tags; and a test runs
@@ -1341,26 +1346,33 @@ filter *(assumed: issue 833, comment 7772341891, the product pass's defaults)*. 
 every test out, or that names a tag no test of the file carries, ends once the source is compiled, whose table of
 tests it reads, and before clang builds anything, with one line on standard
 error and the exit code 1, `error: no test matches the filter (<part>)`, `error: no test matches the tags (--only
-<tag> --exclude <tag>)`, the tags of `--only` first, each in the order given, or `error: no test matches the filter
-(<part>) and the tags (...)` where both are given, and a file with no test keeps Y4's words *(assumed: the product
-pass's defaults, Q11 of comment 7772358161 for a tag no test carries, a tag of `--exclude` among them the session's
-default, and the words of the tags and of both, the reading of the build)*. A skipped test does not run,
+<tag> --exclude <tag>)`, each tag after the option that gave it, the tags of `--only` first, each in the order given,
+and no word for an option not given, `error: no test matches the tags (--exclude nosuch)`, or `error: no test matches
+the filter (<part>) and the tags (...)` where both are given, and a file with no test keeps Y4's words *(assumed:
+issue 833, comment 7772341891, the product pass's defaults, a tag nobody wrote among them, of `--only` or of
+`--exclude`, and the words of the tags and of both, the reading of the build)*. The line names every tag given, those
+that pick a test too, where one of them is a tag no test carries: `--only fast --exclude nosuch` writes `error: no
+test matches the tags (--only fast --exclude nosuch)` where a test carries `fast` *(assumed: the reading of the
+build)*. A skipped test does not run,
 and its line and the exit code stand in Y3 *(assumed: the product pass's defaults)*. Of the events, the summary's
-`name` is the file as the command line gave it, its `ms` the whole run of the tests, its `seed` the run's seed, its
-`result` `passed` where the exit code is 0, else `failed`, and its `output` the summary line without its line feed;
-a test's `name` is the value of its name, and a failed test's `output` the words and the lines its text form writes
-under its line, unindented, each ended by a line feed; `ms` is a number; bytes of a test's output that
-are no UTF-8 are read as U+FFFD, as Rust's `from_utf8_lossy` reads them; and a string escapes `"`, `\` and the
-control characters alone, U+0000 to U+001F and U+007F to U+009F, as System.Text.Json writes them, every other
-character standing as it is *(assumed: issue 833, comment 7772341891, the product pass's defaults, and a test's
-name, the number of `ms` and the range of the control characters, the reading of the build)*. `seed` is a string of
+`name` is the file as the command line gave it, its `ms` the whole milliseconds of the run of the tests, its `seed`
+the run's seed, its `result` `passed` where the exit code is 0, else `failed`, and its `output` the summary line
+without its line feed; a test's `name` is the value of its name, its `seed` the run's seed, and the `output` of a
+test that ran, passed or failed, the words and the lines its text form writes under its line, unindented, each ended
+by a line feed; a test's `ms` is the milliseconds from the start of its process to its end, cut to a whole number;
+bytes of a test's output that are no UTF-8 are read as U+FFFD, as Rust's `from_utf8_lossy` reads them; and a string
+writes `"` as `\"`, `\` as `\\`, U+0008 as `\b`, U+0009 as `\t`, U+000A as `\n`, U+000C as `\f` and U+000D as `\r`,
+every other control character, U+0000 to U+001F and U+007F to U+009F, as `\u` and four upper-case hexadecimal digits,
+and every other character as it is, U+2028 and a character past the first plane among them *(assumed: the reading
+of the build, which neither comment 7772341891 nor the product pass of comment 7772358161 holds)*. `seed` is a string of
 its decimal digits, `"seed":"14451782620453091832"`, since RFC 8259 (section 6) names integers beyond 2^53 as not
 interoperable, JavaScript's `JSON.parse` rounds such a seed, and a seed is given back to `--seed` *(assumed: the
 session's default, for RFC 8259 section 6)*. `--format text` is the form
 without the option, and another value ends the command before its build with `error: format (<the value>)` on
 standard error and the exit code 1, as Y11 reads `--seed`; every option stands before the file, and `--filter` or
 `--format` given twice, `--allow-skips` given twice, or an option with no value, writes the usage on standard error
-and exits with 1 *(assumed: the product pass's defaults)*.
+and exits with 1 (§13, assumed there: item 5 of the product pass, comment 7772358161, for the refusal of a format's
+value and for an option with no value, and the usage of an option given twice, the reading of the build).
 
 The options have no case, since a case's header names no option of its command (chapter 0), and the compiler's tests
 of the command and of its runner hold them; a case under `// command: test` shows a test's tags and its skip, which
@@ -1511,16 +1523,19 @@ default). The words after a test's name stand in any order, each at most once (�
 833, comment 7772341891, "Any order, once each"); where they stand against the test's parameters and its `rows`
 (Y17) stands open (§14). A tag is a name, as a variable's is, and the tags are names with a comma between each
 two, the list ending at the first word that follows a name with no comma, so that a name after a comma is a tag
-whatever word it is, and `skip`, `within` or `rows` with no comma before it ends the list (§13, assumed there: the
-sample of TF20 of comment 7738928179). A declaration of one of these names in scope does not take the word back
+whatever word it is, and `skip`, `within` or `rows` after a tag's name with no comma between ends the list (§13,
+assumed there: the sample of TF20 of comment 7738928179). What a word of a test, `within`, `skip`, `tags` or `rows`,
+is where it stands right after `tags`, a tag's name or the end of a list that holds no name, and whether such a word
+may be a tag at all, stand open (§14; issue 833, comment 7788039600). A declaration of one of these names in scope does not take the word back
 from its form, where C# lets one take `var` and `nameof` back for code written before them (§13, assumed there:
 the default of question B4 of the reading of the round of pull request 837, issue 39). After `tags` come the names of the test's tags, separated by
 commas, and a word after its last name starts a word of its own; after `skip` comes its reason, a string literal of one
 line, plain or raw, with no hole and at least one character, as a test's name is (Y1); a word given twice, `tags`
-with no name, a tag named twice in one list and `skip` with no reason are `syntax` at the line of the `test` (E4),
-and another word after the name is `braces-required` there (C1) *(assumed: issue 833, comment 7772341891, the
-product pass's defaults, and the forms of the reason's literal, a hole, a `"""` block and an empty literal being no
-reason, the session's default)*.
+with no name, a tag named twice in one list and `skip` with no reason are `syntax` at the line of the `test` (E4)
+*(assumed: issue 833, comment 7772341891, the product pass's defaults, and the forms of the reason's literal, a
+hole, a `"""` block and an empty literal being no reason, the session's default)*. This build reads `tags`, `skip`
+and `within` alone after a test's name, and another word there, after the name or after one of those words and
+what it takes, is `braces-required` at the line of the `test` (C1) *(assumed: the reading of the build)*.
 
 Case: [tests/test-tags.kz](../corpus/tests/test-tags.kz)
 
@@ -1568,7 +1583,7 @@ print(tags + skip)
 
 Case: [tests/test-word-unknown.kz](../corpus/tests/test-word-unknown.kz)
 ```kurz
-// after a test's name stand `tags`, `skip` and `within` alone, and another word stands where the block's `{` opens
+// this build reads `tags`, `skip` and `within` alone after a test's name, and another word stands where the block's `{` opens
 test "adds" tags fast slow {
     check 1 + 1 == 2
 }
