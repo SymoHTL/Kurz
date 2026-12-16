@@ -260,8 +260,12 @@ public sealed partial class Emitter
 
             case CallKind.TcpConnect:
                 {
-                    // the second form takes its time (S9), the first the runtime's default bound
-                    var r = arguments.Count == 2 ? SysCall("ConnectWithin", $"ptr {c}, i64 {arguments[1]}") : SysCall("Connect", $"ptr {c}");
+                    // the second form takes its time (S9), the first the runtime's default bound; the socket of a connection in
+                    // progress stands on the list of the handles of the code's heap while the connection waits, written there by the
+                    // runtime (its `Attempt`) once it opens it, the block holding the mark 1 before, so that a fall closes it (issue 808's like)
+                    var unheld = Listed("-1", shut: true);
+                    var r = arguments.Count == 2 ? SysCall("ConnectWithin", $"ptr {c}, i64 {arguments[1]}, ptr {unheld}") : SysCall("Connect", $"ptr {c}, ptr {unheld}");
+                    Unlisted(unheld);
                     FreePath(c, path);
                     FailBelowZero(o, r, path);
                     Succeed(o, NewHandle(fn.Value($"trunc i64 {r} to i32"), path));
@@ -1394,18 +1398,20 @@ public sealed partial class Emitter
     /// unwinds past their <c>File</c>. The list takes a block of a handle's size (<see cref="HandleSize"/>), whose links stand at its
     /// 64th and 72nd bytes, and reads of it the descriptor and the word of the calls in flight, 0 here, beside them
     /// (<c>std.HandlesShut</c>, <c>std.HandlesClosed</c>, <c>std.HandleHolds</c>), so that a block with those two words is listed as
-    /// a handle is; the block, which <see cref="Unlisted"/> takes off the list and frees before the call closes the descriptor.
+    /// a handle is; the block, which <see cref="Unlisted"/> takes off the list and frees before the call closes the descriptor. With
+    /// <paramref name="shut"/>, the word holds 1, the mark the walks leave, for a descriptor the runtime opens and writes into the
+    /// block during the call, a connection's socket (S9, the runtime's <c>Attempt</c>).
     /// </summary>
-    private string Listed(string fd)
+    private string Listed(string fd, bool shut = false)
     {
         var entry = fn.Value($"call ptr {RuntimeFunction("Allocate")}(i64 {HandleSize})");
         fn.Emit($"store i32 {fd}, ptr {HandleField(entry, 8)}");
-        fn.Emit($"store i32 0, ptr {HandleField(entry, InFlightAt)}");
+        fn.Emit($"store i32 {(shut ? 1 : 0)}, ptr {HandleField(entry, InFlightAt)}");
         fn.Emit($"call void {RuntimeFunction("HandleListed")}(ptr {entry})");
         return entry;
     }
 
-    /// <summary>S6, S5: the block <see cref="Listed"/> made taken off the list of its heap and freed, before the call closes its descriptor, so that no free of the heap closes the descriptor again.</summary>
+    /// <summary>S6, S5, S9: the block <see cref="Listed"/> made taken off the list of its heap and freed, before the call closes its descriptor or a handle takes it, so that no free of the heap closes the descriptor again.</summary>
     private void Unlisted(string entry)
     {
         fn.Emit($"call void {StdFunction("HandleUnlisted")}(ptr {entry}, i64 {HandleSize})");
