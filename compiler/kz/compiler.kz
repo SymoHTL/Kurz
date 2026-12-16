@@ -737,7 +737,9 @@ Fail Unsupported(int line, string text) => Fail(line, "", text)
 
 // ---- the tokens -----------------------------------------------------------------------------------------------------------
 
-enum Tk { Word, Number, Unit, Text, Template, Sign, Newline, End }
+// A sign is `Glued` where it is a `>` written directly before another `>`, the first half of the shift `>>` where an operator
+// stands (T22, ParseShift), which closes a list of a type elsewhere, as a `Sign` does (IsSign).
+enum Tk { Word, Number, Unit, Text, Template, Sign, Glued, Newline, End }
 
 data Token(Tk Kind, string Text, int Line)
 
@@ -1073,7 +1075,12 @@ List<Token> | Fail Lex(Bytes source, int first) {
             at = quoted.End + 1
         } else {
             sign = LexSign(source, at, line)
-            tokens.Add(Token(Tk.Sign, sign, line))
+            mut kind = Tk.Sign
+            if sign == ">" && at + 1 < n && source[at + 1] == 62 {
+                kind = Tk.Glued
+            }
+
+            tokens.Add(Token(kind, sign, line))
             at = at + sign.Bytes.Count
         }
     }
@@ -1311,9 +1318,10 @@ HoleAt | Fail HoleEnd(Bytes source, int at, int line) {
 // The sign at `at`: `;`, which ends no statement (L5); the parentheses and the comma of a call and of parameters (F1); the braces
 // of a block (C1); the operators `+ - * / %`, `== != < <= > >=` and `&& || !` (T18); the `=` of a declaration or an assignment
 // (V1, V8); the `=>` of a function's body (F2) and of an arm (C4); the `|` between the cases of a union (D9); the ranges `..` and
-// `..<` (C8); the `.` of a member (D1, D12); and the brackets of a list and of an index (M9, M11). The wrapping operators (T12),
-// the shifts (T22), a compound assignment, a `.` before a digit and every other sign are `not supported`; `>>` is two signs `>`,
-// which close two lists of a type, `List<List<int>>`, and which the parser reads as a shift where an operator stands.
+// `..<` (C8); the `.` of a member (D1, D12); the brackets of a list and of an index (M9, M11); the wrapping operators `+% -% *%`
+// (T12); and the operators of an integer's bits, `& | ^ ~` and `<<` (T22). A compound assignment, a `.` before a digit and every
+// other sign are `not supported`; `>>` is two signs `>`, which close two lists of a type, `List<List<int>>`, and which the parser
+// reads as a shift where an operator stands and the first is `Glued` to the second (Lex).
 string | Fail LexSign(Bytes source, int at, int line) {
     n = source.Count
     c = source[at]
@@ -1327,6 +1335,10 @@ string | Fail LexSign(Bytes source, int at, int line) {
     }
 
     if c == 43 || c == 45 || c == 42 || c == 47 || c == 37 {
+        if d == 37 && (c == 43 || c == 45 || c == 42) {
+            return Cut(source, at, at + 2)
+        }
+
         if d == 37 || d == 61 || d == c || d == 62 || (c == 42 && d == 47) || (c == 47 && d == 42) {
             return Unsupported(line, "the operator `{Cut(source, at, at + 2)}`")
         }
@@ -1348,7 +1360,11 @@ string | Fail LexSign(Bytes source, int at, int line) {
         }
 
         if c == 60 && d == 60 {
-            return Unsupported(line, "a shift")
+            if at + 2 < n && source[at + 2] == 61 {
+                return Unsupported(line, "the operator `<<=`")
+            }
+
+            return "<<"
         }
 
         return Cut(source, at, at + 1)
@@ -1360,6 +1376,14 @@ string | Fail LexSign(Bytes source, int at, int line) {
 
     if c == 124 && d != 61 {
         return "|"
+    }
+
+    if (c == 38 || c == 94) && d != 61 {
+        return Cut(source, at, at + 1)
+    }
+
+    if c == 126 {
+        return "~"
     }
 
     if c == 46 && d == 46 {
@@ -1606,7 +1630,7 @@ Token Take(Cursor c) {
     return t
 }
 
-bool IsSign(Token t, string sign) => t.Kind == Tk.Sign && t.Text == sign
+bool IsSign(Token t, string sign) => (t.Kind == Tk.Sign || t.Kind == Tk.Glued) && t.Text == sign
 
 bool IsWord(Token t, string word) => t.Kind == Tk.Word && t.Text == word
 
@@ -1646,7 +1670,7 @@ Fail Unexpected(Token t) {
 
 // What a token is, in the words of a construct, with no name of the program in them.
 string Describe(Token t) {
-    if t.Kind == Tk.Sign {
+    if t.Kind == Tk.Sign || t.Kind == Tk.Glued {
         return "the sign `{t.Text}`"
     }
 
@@ -2883,11 +2907,35 @@ Expr | Fail ParseOr(Cursor c) {
 }
 
 Expr | Fail ParseAnd(Cursor c) {
-    mut left = ParseEquality(c)
+    mut left = ParseBits(c, 0)
     while IsSign(Peek(c), "&&") {
         op = Take(c)
         SkipNewlines(c)
-        right = ParseEquality(c)
+        right = ParseBits(c, 0)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+// T22: the levels of `|`, `^` and `&`, lowest first, between `&&` and the equality, as C# binds them.
+Expr | Fail ParseBits(Cursor c, int level) {
+    if level == 3 {
+        return ParseEquality(c)
+    }
+
+    mut sign = "&"
+    if level == 0 {
+        sign = "|"
+    } else if level == 1 {
+        sign = "^"
+    }
+
+    mut left = ParseBits(c, level + 1)
+    while IsSign(Peek(c), sign) {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseBits(c, level + 1)
         left = Binary(op.Line, op.Text, left, right)
     }
 
@@ -2907,7 +2955,7 @@ Expr | Fail ParseEquality(Cursor c) {
 }
 
 Expr | Fail ParseComparison(Cursor c) {
-    mut left = ParseAdditive(c)
+    mut left = ParseShift(c)
     while IsSign(Peek(c), "<") || IsSign(Peek(c), "<=") || IsSign(Peek(c), ">") || IsSign(Peek(c), ">=") {
         op = Take(c)
         if op.Text == ">" && (IsSign(Peek(c), ">") || IsSign(Peek(c), ">=")) {
@@ -2915,16 +2963,37 @@ Expr | Fail ParseComparison(Cursor c) {
         }
 
         SkipNewlines(c)
-        right = ParseAdditive(c)
+        right = ParseShift(c)
         left = Binary(op.Line, op.Text, left, right)
     }
 
     return left
 }
 
+// T22: `<<`, and `>>`, a `>` glued to a `>` (Lex), between the comparisons and `+ -`, as C# binds them; two `>` with a space between
+// them, which the C# lexer reads as two signs, and `>>=` stay with the comparisons, which do not read them.
+Expr | Fail ParseShift(Cursor c) {
+    mut left = ParseAdditive(c)
+    while IsSign(Peek(c), "<<") || (Peek(c).Kind == Tk.Glued && IsSign(PeekAt(c, 1), ">")) {
+        op = Take(c)
+        mut text = op.Text
+        if op.Kind == Tk.Glued {
+            Take(c)
+            text = ">>"
+        }
+
+        SkipNewlines(c)
+        right = ParseAdditive(c)
+        left = Binary(op.Line, text, left, right)
+    }
+
+    return left
+}
+
+// T12: `+ -` and the wrapping `+% -%`, then `* / %` and `*%`.
 Expr | Fail ParseAdditive(Cursor c) {
     mut left = ParseMultiplicative(c)
-    while IsSign(Peek(c), "+") || IsSign(Peek(c), "-") {
+    while IsSign(Peek(c), "+") || IsSign(Peek(c), "-") || IsSign(Peek(c), "+%") || IsSign(Peek(c), "-%") {
         op = Take(c)
         SkipNewlines(c)
         right = ParseMultiplicative(c)
@@ -2936,7 +3005,7 @@ Expr | Fail ParseAdditive(Cursor c) {
 
 Expr | Fail ParseMultiplicative(Cursor c) {
     mut left = ParseUnary(c)
-    while IsSign(Peek(c), "*") || IsSign(Peek(c), "/") || IsSign(Peek(c), "%") {
+    while IsSign(Peek(c), "*") || IsSign(Peek(c), "/") || IsSign(Peek(c), "%") || IsSign(Peek(c), "*%") {
         op = Take(c)
         SkipNewlines(c)
         right = ParseUnary(c)
@@ -2946,8 +3015,8 @@ Expr | Fail ParseMultiplicative(Cursor c) {
     return left
 }
 
-// The unary `!` and `-`, with the meanings they have in C# (T18), the unary `-` for the types narrower than `int` among them
-// (T28).
+// The unary `!`, `-` and `~`, with the meanings they have in C# (T18, T22), the unary `-` for the types narrower than `int` among
+// them (T28).
 Expr | Fail ParseUnary(Cursor c) {
     t = Peek(c)
     if IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Number && !IsSign(PeekAt(c, 2), ".") {
@@ -2962,7 +3031,7 @@ Expr | Fail ParseUnary(Cursor c) {
         return UnitLiteral(Take(c), true)
     }
 
-    if IsSign(t, "-") || IsSign(t, "!") {
+    if IsSign(t, "-") || IsSign(t, "!") || IsSign(t, "~") {
         Take(c)
         operand = ParseUnary(c)
         return Unary(t.Line, t.Text, operand)
@@ -6866,21 +6935,41 @@ Type CommonInteger(Type a, Type b) {
     return NoType()
 }
 
+// T12: the type of a wrapping operator's two integer operands, as the C# compiler's `Types.CommonWrapping` finds it: the wider of
+// two of one signedness, and none, `sign-mix`, for two of both.
+Type CommonWrapping(Type a, Type b) {
+    if IsSigned(a) != IsSigned(b) {
+        return NoType()
+    }
+
+    if Width(a) >= Width(b) {
+        return a
+    }
+
+    return b
+}
+
 // T6: an expression the C# checker gives a constant, which an operator folds: an expression of literals (Literal), a limit of an
-// integer type, `int.MaxValue` (Limit), a conversion of a constant to an integer type, and `-` and the operators of T18 on
-// constants; the number of a value of an enum is none.
+// integer type, `int.MaxValue` (Limit), a conversion of a constant to an integer type, and `-`, `~` and the operators of T18, T12
+// and T22 on constants; the number of a value of an enum is none.
 bool Constant(Expr x) {
     mut found = false
     match x {
         Member m => found = (m.Id == "MaxValue" || m.Id == "MinValue") && IsTypeWord(m.Target)
         Call c => found = IsIntegerWord(c.Callee) && c.Args.Count == 1 && Constant(c.Args[0])
-        Unary u => found = u.Op == "-" && Constant(u.Operand)
-        Binary b => found = (b.Op == "+" || b.Op == "-" || b.Op == "*" || b.Op == "/" || b.Op == "%") && Constant(b.Left) && Constant(b.Right)
+        Unary u => found = (u.Op == "-" || u.Op == "~") && Constant(u.Operand)
+        Binary b => found = (IsArithmetic(b.Op) || IsBits(b.Op)) && Constant(b.Left) && Constant(b.Right)
         else => found = Literal(x)
     }
 
     return found
 }
+
+// T18: the operators `+ - * / %`.
+bool IsArithmetic(string op) => op == "+" || op == "-" || op == "*" || op == "/" || op == "%"
+
+// T12, T22: the wrapping operators `+% -% *%`, the operators of an integer's bits `& | ^` and the shifts `<< >>` (EmitBits).
+bool IsBits(string op) => op == "+%" || op == "-%" || op == "*%" || op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>"
 
 // Whether an expression is the name of an integer type, as a limit's target is (Constant).
 bool IsTypeWord(Expr x) {
@@ -6893,13 +6982,13 @@ bool IsTypeWord(Expr x) {
     return found
 }
 
-// L17: an expression of literals alone and the operators of T18, folded in the type it takes.
+// L17: an expression of literals alone and the operators of T18, T12 and T22, folded in the type it takes.
 bool Literal(Expr x) {
     mut only = false
     match x {
         Num n => only = n.Line > 0
-        Unary u => only = u.Op == "-" && Literal(u.Operand)
-        Binary b => only = (b.Op == "+" || b.Op == "-" || b.Op == "*" || b.Op == "/" || b.Op == "%") && Literal(b.Left) && Literal(b.Right)
+        Unary u => only = (u.Op == "-" || u.Op == "~") && Literal(u.Operand)
+        Binary b => only = (IsArithmetic(b.Op) || IsBits(b.Op)) && Literal(b.Left) && Literal(b.Right)
         else => only = false
     }
 
@@ -7004,11 +7093,12 @@ data Folded(Type Type, long Value)
 
 // L10, L17, T6, T9, T25: an expression of literals folded as the C# checker folds it. A literal takes the integer type that reaches it,
 // `constant-overflow` at its line where it does not fit, and with none, or with a suffix, the first type of its ladder that holds it
-// (LadderType), `constant-overflow` where none does; `-`
-// of a constant gives the operand's type; an operator of two constants their common type (CommonInteger), or the type both took,
-// `sign-mix` where they have none, `constant-divide-by-zero` for `/` and `%` by zero and `constant-overflow` where the result leaves the
-// type, at the operator's line. A constant of 64 bits is folded within a bound of this compiler's own (Bound), past which it is not
-// read.
+// (LadderType), `constant-overflow` where none does; `-` and `~`
+// of a constant give the operand's type; an operator of two constants their common type (CommonInteger, for a wrapping one
+// CommonWrapping), or the type both took, a shift the left one's, by a count that is an `int`, `sign-mix` where they have none,
+// `constant-divide-by-zero` for `/` and `%` by zero and `constant-overflow` where the result of `+ - * / %` leaves the type, at the
+// operator's line (FoldBits for the others). A constant of 64 bits is folded within a bound of this compiler's own (Bound), past
+// which it is not read.
 Folded | Fail FoldIn(Expr x, Type reach) {
     mut Type type = IntType()
     mut long value = 0
@@ -7034,6 +7124,11 @@ Folded | Fail FoldIn(Expr x, Type reach) {
         Unary u => {
             operand = FoldIn(u.Operand, reach)
             type = operand.Type
+            if u.Op == "~" {
+                flipped = Flipped(operand.Value, type, u.Line)
+                return Folded(type, flipped)
+            }
+
             if !IsSigned(type) && !IsNarrow(type) {
                 return Unsupported(u.Line, "`-` on {Article(type)}, which no rule gives a meaning")
             }
@@ -7042,8 +7137,19 @@ Folded | Fail FoldIn(Expr x, Type reach) {
         }
         Binary b => {
             left = FoldIn(b.Left, reach)
+            if b.Op == "<<" || b.Op == ">>" {
+                // T22: the count of a shift is an `int`, and two operands made of literals shift in the type the left one took
+                count = FoldIn(b.Right, IntType())
+                shifted = FoldBits(b.Op, left.Value, count.Value, left.Type, b.Line)
+                return Folded(left.Type, shifted)
+            }
+
             right = FoldIn(b.Right, reach)
             type = CommonInteger(left.Type, right.Type)
+            if b.Op == "+%" || b.Op == "-%" || b.Op == "*%" {
+                type = CommonWrapping(left.Type, right.Type)
+            }
+
             if type == NoType() {
                 return Fail(b.Line, "sign-mix", "`{b.Op}` between {Article(left.Type)} and {Article(right.Type)} mixes the signedness (T9)")
             }
@@ -7073,6 +7179,10 @@ Folded | Fail FoldIn(Expr x, Type reach) {
 // `constant-divide-by-zero`, and a result that leaves the type `constant-overflow`, at the operator's line; a product of factors
 // past 2 to the 31st and a result past the bound this compiler folds in (Bound) are not read.
 long | Fail Fold(string op, long left, long right, Type type, int line) {
+    if IsBits(op) {
+        return FoldBits(op, left, right, type, line)
+    }
+
     if (op == "/" || op == "%") && right == 0 {
         return Fail(line, "constant-divide-by-zero", "`{op}` by a constant zero can never succeed (T25)")
     }
@@ -7103,6 +7213,82 @@ long | Fail Fold(string op, long left, long right, Type type, int line) {
     }
 
     return value
+}
+
+// T12, T22: the wrapping operators, `& | ^` and the shifts of two integer constants in their type, as the C# checker folds them: a
+// wrapping operator and `<<` wrap in the type, `& | ^` take the bits of both, `>>` keeps the sign, and a shift's count is taken
+// modulo the type's width, 32 for one narrower than an `int` (T28); no fold of one is `constant-overflow`. A product of factors past
+// 2 to the 31st and a result past the bound this compiler folds in (Bound) are not read.
+long | Fail FoldBits(string op, long left, long right, Type type, int line) {
+    mut long value = 0
+    if op == "&" {
+        value = left & right
+    } else if op == "|" {
+        value = left | right
+    } else if op == "^" {
+        value = left ^ right
+    } else if op == "<<" || op == ">>" {
+        mut long width = 32
+        if !IsNarrow(type) {
+            width = Width(type)
+        }
+
+        count = ((right % width) + width) % width
+        if op == "<<" {
+            value = left << count
+        } else {
+            value = left >> count
+        }
+    } else if op == "+%" {
+        value = left + right
+    } else if op == "-%" {
+        value = left - right
+    } else {
+        if Magnitude(left) > 2147483648 || Magnitude(right) > 2147483648 {
+            return Unsupported(line, "a product of constants this compiler does not fold")
+        }
+
+        value = left * right
+    }
+
+    if Width(type) < 64 {
+        value = Wrapped(value, type)
+    }
+
+    if !Fits(value, type) {
+        return Unsupported(line, "a constant past the bound this compiler folds a `long` in")
+    }
+
+    return value
+}
+
+// T12: a value wrapped into an integer type of at most 32 bits, taken modulo 2 to the type's width as the C# checker's `Wrap` takes it.
+long Wrapped(long value, Type type) {
+    span = Span(type)
+    mut long wrapped = value % span
+    if wrapped < 0 {
+        wrapped = wrapped + span
+    }
+
+    if IsSigned(type) && wrapped >= span / 2 {
+        wrapped = wrapped - span
+    }
+
+    return wrapped
+}
+
+// T22: `~` of an integer constant in its type, as the C# checker folds it: the greatest value less the constant for an unsigned type,
+// minus the constant less one for a signed one; of a `ulong`, past the bound this compiler folds in (Bound), not read.
+long | Fail Flipped(long value, Type type, int line) {
+    if IsSigned(type) {
+        return 0 - value - 1
+    }
+
+    if Width(type) == 64 {
+        return Unsupported(line, "a constant past the bound this compiler folds a `long` in")
+    }
+
+    return Span(type) - 1 - value
 }
 
 // L10, L17: the number type an expected type reaches a literal with, as the C# checker's `Reach` takes it: the type itself, or the one
@@ -7165,7 +7351,7 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
             }
         }
         Unary u => v = EmitUnary(e, u)
-        Binary b => v = EmitBinary(e, b)
+        Binary b => v = EmitBinary(e, b, want)
         Member m => v = EmitMember(e, m)
         MatchExpr m => v = Loose(e, EmitMatch(e, m.Line, m.Subject, m.Arms, true, want, "", ""))
         Rescue r => v = Loose(e, EmitRescue(e, r, false))
@@ -7795,6 +7981,21 @@ Value | Fail EmitUnary(Emit e, Unary u) {
         return Value(BoolType(), t, false)
     }
 
+    if u.Op == "~" {
+        // T22, T28: the bits of an integer turned, of the promoted operand, a constant folded (Flipped)
+        if !IsInteger(v.Type) {
+            return Fail(u.Line, "type-mismatch", "`~` takes no `{TypeName(v.Type)}` (T18, T22)")
+        }
+
+        if Constant(u.Operand) {
+            value = ConstantOf(v, u.Line)
+            flipped = Flipped(value, v.Type, u.Line)
+            return Value(v.Type, "{flipped}", true)
+        }
+
+        return Value(v.Type, Got(e, "xor {Ir(v.Type)} {v.Ir}, -1"), false)
+    }
+
     if IsTime(TypeName(v.Type)) {
         // T31: the negation of a time value is its arithmetic, which stage 1 does not read
         return Unsupported(u.Line, "`-` on {Article(v.Type)}")
@@ -7821,7 +8022,7 @@ Value | Fail EmitUnary(Emit e, Unary u) {
 // T2: a number type of an operation, an integer type no narrower than `int` (T28).
 bool IsNumber(Type type) => IsInteger(type) && !IsNarrow(type)
 
-Value | Fail EmitBinary(Emit e, Binary b) {
+Value | Fail EmitBinary(Emit e, Binary b, Type want) {
     op = b.Op
     if op == "&&" || op == "||" {
         return EmitLogic(e, b)
@@ -7829,6 +8030,10 @@ Value | Fail EmitBinary(Emit e, Binary b) {
 
     if op == "??" {
         return EmitCoalesce(e, b)
+    }
+
+    if IsBits(op) {
+        return EmitBits(e, b, want)
     }
 
     if (op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=") && IsNullName(b.Left) != IsNullName(b.Right) {
@@ -7969,6 +8174,116 @@ Value | Fail EmitBinary(Emit e, Binary b) {
     t = Temp(e)
     Line(e, "  {t} = xor i1 {same}, true")
     return Value(BoolType(), t, false)
+}
+
+// T12, T22: the wrapping operators `+% -% *%`, `& | ^` and the shifts `<< >>` on integers, as the C# checker's `CheckBinary` types
+// them and its emitter's `EmitBinary` writes them, of an expression not made of literals alone (FoldIn folds that one). A literal
+// operand takes the other operand's type, a shift's left one the type that stands there and its count an `int`; an operand that is
+// no integer is `type-mismatch`. A wrapping operator takes the wider of two types of one signedness (CommonWrapping), `& | ^` the
+// common type (CommonInteger), `sign-mix` where there is none, and a shift the type of its left operand, an `int` for a narrower one
+// (T28). Two constants fold (FoldBits); a wrapping operator checks nothing in any build, and a shift's count is taken modulo the
+// type's width, `>>` keeping the sign of a signed type.
+Value | Fail EmitBits(Emit e, Binary b, Type want) {
+    op = b.Op
+    shift = op == "<<" || op == ">>"
+    mut left = Value(IntType(), "0", true)
+    mut right = Value(IntType(), "0", true)
+    if shift {
+        mut reach = NoType()
+        if Literal(b.Left) {
+            reach = want
+        }
+
+        left = Evaluate(e, b.Left, reach)
+        right = Evaluate(e, b.Right, IntType())
+    } else if Literal(b.Left) {
+        right = Evaluate(e, b.Right, NoType())
+        left = Evaluate(e, b.Left, right.Type)
+    } else {
+        left = Evaluate(e, b.Left, NoType())
+        mut reach = NoType()
+        if Literal(b.Right) {
+            reach = left.Type
+        }
+
+        right = Evaluate(e, b.Right, reach)
+    }
+
+    if left.Type == VoidType() || right.Type == VoidType() {
+        return Unsupported(b.Line, "an operand that is a call with no value")
+    }
+
+    if IsNullable(e, left.Type) || IsNullable(e, right.Type) {
+        return Unsupported(b.Line, "`{op}` on a value that may be `null`")
+    }
+
+    if !IsInteger(left.Type) || !IsInteger(right.Type) {
+        return Fail(b.Line, "type-mismatch", "`{op}` takes integers, not `{TypeName(left.Type)}` and `{TypeName(right.Type)}` (T12, T22)")
+    }
+
+    mut type = left.Type
+    if shift && IsNarrow(type) {
+        type = IntType()
+    } else if op == "&" || op == "|" || op == "^" {
+        type = CommonInteger(left.Type, right.Type)
+    } else if !shift {
+        type = CommonWrapping(left.Type, right.Type)
+    }
+
+    if type == NoType() {
+        return Fail(b.Line, "sign-mix", "`{op}` between {Article(left.Type)} and {Article(right.Type)} mixes the signedness (T9)")
+    }
+
+    if Constant(b.Left) && Constant(b.Right) {
+        lv = ConstantOf(left, b.Line)
+        rv = ConstantOf(right, b.Line)
+        folded = FoldBits(op, lv, rv, type, b.Line)
+        return Value(type, "{folded}", true)
+    }
+
+    l = Widen(e, left, type)
+    ir = Ir(type)
+    if shift {
+        // T22: the count resized to the type by its sign and masked to the type's width
+        width = Width(type)
+        mut count = right.Ir
+        if Width(right.Type) < width {
+            mut extend = "zext"
+            if IsSigned(right.Type) {
+                extend = "sext"
+            }
+
+            count = Got(e, "{extend} {Ir(right.Type)} {right.Ir} to {ir}")
+        } else if Width(right.Type) > width {
+            count = Got(e, "trunc {Ir(right.Type)} {right.Ir} to {ir}")
+        }
+
+        masked = Got(e, "and {ir} {count}, {width - 1}")
+        mut shifter = "shl"
+        if op == ">>" && IsSigned(type) {
+            shifter = "ashr"
+        } else if op == ">>" {
+            shifter = "lshr"
+        }
+
+        return Value(type, Got(e, "{shifter} {ir} {l.Ir}, {masked}"), false)
+    }
+
+    r = Widen(e, right, type)
+    mut instruction = "xor"
+    if op == "+%" {
+        instruction = "add"
+    } else if op == "-%" {
+        instruction = "sub"
+    } else if op == "*%" {
+        instruction = "mul"
+    } else if op == "&" {
+        instruction = "and"
+    } else if op == "|" {
+        instruction = "or"
+    }
+
+    return Value(type, Got(e, "{instruction} {ir} {l.Ir}, {r.Ir}"), false)
 }
 
 // C4, C9, O8: a `match`, as a statement or as a value. Its subject, a call's whole result among them (O4), has cases, a union's or
@@ -14364,6 +14679,51 @@ test "a number literal is written in decimal, hexadecimal or binary digits with 
     check(Verdict("int F(int n) => n\nstring F(long n) => \"long\"\nstring s = F(4L)\nprint(s)\n") == "ok true")
     check(Verdict("x = 5u\nmatch x \{\n    5u => print(1)\n    else => print(2)\n}\n") == "3 not supported")
     check(Verdict("print(0x2kb)\n") == "1 syntax")
+}
+
+test "a wrapping operator wraps in its type, `& | ^ ~` work on the bits of an integer, and a shift takes its count modulo the width" {
+    check(Writes("x = 1\nprint(x + (0xF0F0 & 0x3F3F))\n", "i32 12336"))
+    check(Writes("x = 1\nprint(x + ~12345)\n", "i32 -12346"))
+    check(Writes("x = 1\nprint(x + (-12345 >> 3))\n", "i32 -1544"))
+    check(Writes("x = 1\nprint(x + (12345 << 33))\n", "i32 24690"))
+    check(Writes("x = 1\nprint(x + (2147483647 +% 1))\n", "i32 -2147483648"))
+    check(Writes("x = 1\nprint(x + (int.MinValue -% 1))\n", "i32 2147483647"))
+    check(Writes("x = 1\nprint(x + (0xF000 & 0x3F3F | 0x0ABC))\n", "i32 15036"))
+    check(Writes("x = 1\nprint(x + (0xF0F0 ^ 0x3F3F & 0x0FF0))\n", "i32 65472"))
+    check(Writes("x = 1\nprint(x + (0x0100 | 0xF0F0 ^ 0x3F3F))\n", "i32 53199"))
+    check(Writes("x = 1\nprint(x + (3 + 4 << 10))\n", "i32 7168"))
+    check(Verdict("byte b = (200 +% 100) + 211\nsbyte s = 127 +% 1\nprint(b + s)\n") == "ok true")
+    check(Verdict("byte b = (200 +% 100) + 212\nprint(b)\n") == "1 constant-overflow")
+    check(Verdict("byte b = (1 << 9) + 255\nprint(b)\n") == "ok true")
+    check(Verdict("uint u = ~0u\nprint(u)\n") == "ok true")
+    check(Verdict("uint u = ~5u + 5\nprint(u)\n") == "ok true")
+    check(Verdict("uint u = ~5u + 6\nprint(u)\n") == "1 constant-overflow")
+    check(!Writes("x = 1\nprint(x + ~int.MaxValue)\n", " = xor "))
+    check(Writes("mut x = 1\nlong l = 5\nprint(x << l)\n", " = trunc i64 "))
+    check(Writes("mut x = 1\nlong l = 5\nprint(x << l)\n", " = and i32 "))
+    check(Writes("long l = 5\nint n = 1\nprint(l << n)\n", " = sext i32 "))
+    check(Writes("uint u = 7\nprint(u >> 1)\n", " = lshr i32 "))
+    check(Writes("long l = 5\nprint(l >> 1)\n", " = ashr i64 "))
+    check(Writes("byte a = 200\nprint(a << 1)\n", " = shl i32 "))
+    check(Writes("mut n = 40\nlong l = 1 << n\nprint(l)\n", " = shl i64 "))
+    check(Writes("int i = 1\nlong l = 2\nprint(i +% l)\n", " = add i64 "))
+    check(!Writes("mut x = 1\nprint(x +% 2)\n", "with.overflow"))
+    check(Writes("mut x = 1\nprint(~x)\n", " = xor i32 "))
+    check(Writes("mut x = 1\nprint(x | 8)\n", " = or i32 "))
+    check(Verdict("int i = 5\nuint u = 5\nprint(i +% u)\n") == "3 sign-mix")
+    check(Verdict("int i = 5\nuint u = 5\nprint(i & u)\n") == "3 sign-mix")
+    check(Verdict("print(5u +% 1L)\n") == "1 sign-mix")
+    check(Verdict("b = true\nprint(b & 1)\n") == "2 type-mismatch")
+    check(Verdict("b = true\nprint(~b)\n") == "2 type-mismatch")
+    check(Verdict("s = \"a\"\nprint(s << 1)\n") == "2 type-mismatch")
+    check(Verdict("x = 3\nprint(x & 1 == 1)\n") == "2 type-mismatch")
+    check(Verdict("print(byte(int.MaxValue +% 1))\n") == "1 constant-overflow")
+    check(Verdict("print(byte(~int.MaxValue))\n") == "1 constant-overflow")
+    check(Verdict("print(1 << 3000000000)\n") == "1 constant-overflow")
+    check(Verdict("x = 1\nprint(x << 3000000000)\n") == "2 constant-overflow")
+    check(Verdict("mut x = 1\nx <<= 2\nprint(x)\n") == "2 not supported")
+    check(Verdict("x = 8\nprint(x > > 1)\n") == "2 not supported")
+    check(Verdict("xs = List<List<int>>()\nprint(xs.Count)\n") == "ok true")
 }
 
 test "the bytes of a string are the standard library's list of them, and a string of bytes the runtime's check of UTF-8" {
