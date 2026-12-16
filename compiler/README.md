@@ -608,7 +608,13 @@ given a value of another type and a conversion of a value that is no number, and
 beside a `byte` that does not fit one;
 `syntax` for an index or an end of a part that is missing, the count and the types of a member's arguments read before the `mut`
 of its variable, as the C# checker reads them; and `redeclared` for a function or a type named as a name every file sees, which the
-`; names:` line of the runtime's IR lists (V9, W1). To every other construct and every other error, a base, `with`, a body, generic parameters and a default among them, a class
+`; names:` line of the runtime's IR lists (V9, W1). It reads a number literal of 19 digits that a `long` holds (L10); the types
+`instant` and `duration`, each the `i64` of its nanoseconds, a count with a unit of time from `ns` to `days` (L14), `instant.Now`,
+`t.Elapsed`, which raises `overflow` in every build (S25, T31), and the comparison of two durations or of two instants (T36); and
+functions of one name told apart by their parameters, two of the same types `duplicate-function` at the second one's line, a call
+picking the one its arguments fit, each of its own type, the one alone or the one alone that fits exactly, `ambiguous-call` where
+more fit and `argument-mismatch` where none does, unless an argument has an error of its own (F12 to F14, E1). To every other
+construct and every other error, a base, `with`, a body, generic parameters and a default among them, a class
 without parentheses or with empty ones, a member of a class's body that is no method, `this`, a method as a value, a field of a
 class named as a name every file sees and named alone in a method, which the C# compiler reads as the field since issue 827, and a method so named
 (W1), an assignment through a field that holds an instance or into a member of a field of an instance, the text of a value
@@ -626,7 +632,9 @@ among its cases, a `char`, `Split` and `string.Join`, the `int?` of the `IndexOf
 string and of a list, a read of a variable or a field of a nullable type, whose type the C# checker narrows by the flow before
 it (N3, N7), the text of a value that may be `null`, `null` where no nullable type stands, a map of keys of another type or of
 values of an unnamed union, a map or a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
-whose value is an `Entry<K, V>`, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
+whose value is an `Entry<K, V>`, the text and the arithmetic of an `instant` or a `duration`, a duration of a fraction, past the
+range of a `duration` or of a unit of bytes, a second method of one name, an argument of a call of a name with more than one
+function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
 of a declaration whole or whose variable another argument of the call names, a change of case, `Substring` given a value that is no number, a list's other
 members, a change
 of a list or a map that no variable holds, a field's list or map among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
@@ -645,6 +653,7 @@ past them, to a literal past an `int`'s range that no type reaches, and to a con
 Its programs run on the runtime the C# compiler emits. The functions of the runtime it calls it finds in that IR by the start of
 their names, `rt.common.Print.` and the like, whose end is the line of their declaration, and never writes them in; it declares
 the overflow intrinsics, `llvm.memcpy` and `llvm.memmove` it calls where the IR declares none, and every one it calls where it links the object.
+Of the monotonic clock it calls the system's `MonotonicNow`, and the runtime's `AllocationFailed` where the system refuses it (S25).
 Of a map it calls the functions of the standard library the C# emitter calls, `MapNew`, `MapKeys`, `MapHash`, `MapFastHash`,
 `MapRoom`, `MapControl`, `MapSlots`, `MapLongLookup`, `MapRehashMark`, `MapRehashPlace`, `MapEmpty`, `MapAdded`, `MapTripped`,
 `MapSwitched`, `MapGrow`, `MapGrown`, `MapCount`, `MapRetain`, `MapRelease`, `MapFree`, `MapShared`, `MapCopy`, `MapErase`,
