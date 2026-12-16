@@ -6952,13 +6952,13 @@ Type CommonWrapping(Type a, Type b) {
 // T6: an expression the C# checker gives a constant, which an operator folds: an expression of literals (Literal), a limit of an
 // integer type, `int.MaxValue` (Limit), a conversion of a constant to an integer type, and `-`, `~` and the operators of T18, T12
 // and T22 on constants; the number of a value of an enum is none.
-bool Constant(Expr x) {
+bool IsConstant(Expr x) {
     mut found = false
     match x {
         Member m => found = (m.Id == "MaxValue" || m.Id == "MinValue") && IsTypeWord(m.Target)
-        Call c => found = IsIntegerWord(c.Callee) && c.Args.Count == 1 && Constant(c.Args[0])
-        Unary u => found = (u.Op == "-" || u.Op == "~") && Constant(u.Operand)
-        Binary b => found = (IsArithmetic(b.Op) || IsBits(b.Op)) && Constant(b.Left) && Constant(b.Right)
+        Call c => found = IsIntegerWord(c.Callee) && c.Args.Count == 1 && IsConstant(c.Args[0])
+        Unary u => found = (u.Op == "-" || u.Op == "~") && IsConstant(u.Operand)
+        Binary b => found = (IsArithmetic(b.Op) || IsBits(b.Op)) && IsConstant(b.Left) && IsConstant(b.Right)
         else => found = Literal(x)
     }
 
@@ -6971,7 +6971,7 @@ bool IsArithmetic(string op) => op == "+" || op == "-" || op == "*" || op == "/"
 // T12, T22: the wrapping operators `+% -% *%`, the operators of an integer's bits `& | ^` and the shifts `<< >>` (EmitBits).
 bool IsBits(string op) => op == "+%" || op == "-%" || op == "*%" || op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>"
 
-// Whether an expression is the name of an integer type, as a limit's target is (Constant).
+// Whether an expression is the name of an integer type, as a limit's target is (IsConstant).
 bool IsTypeWord(Expr x) {
     mut found = false
     match x {
@@ -7987,7 +7987,7 @@ Value | Fail EmitUnary(Emit e, Unary u) {
             return Fail(u.Line, "type-mismatch", "`~` takes no `{TypeName(v.Type)}` (T18, T22)")
         }
 
-        if Constant(u.Operand) {
+        if IsConstant(u.Operand) {
             value = ConstantOf(v, u.Line)
             flipped = Flipped(value, v.Type, u.Line)
             return Value(v.Type, "{flipped}", true)
@@ -8009,7 +8009,7 @@ Value | Fail EmitUnary(Emit e, Unary u) {
         return Unsupported(u.Line, "`-` on {Article(written.Type)}, which no rule gives a meaning")
     }
 
-    if Constant(u.Operand) {
+    if IsConstant(u.Operand) {
         // T6: the negation of a constant, a limit among them, folded
         value = ConstantOf(v, u.Line)
         folded = Fold("-", 0, value, v.Type, u.Line)
@@ -8098,11 +8098,11 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         type = left.Type
         l = left
         r = right
-        if (op == "/" || op == "%") && Constant(b.Right) && r.Ir == "0" {
+        if (op == "/" || op == "%") && IsConstant(b.Right) && r.Ir == "0" {
             return Fail(b.Line, "constant-divide-by-zero", "`{op}` by a constant zero can never succeed (T25)")
         }
 
-        if Constant(b.Left) && Constant(b.Right) && (op == "+" || op == "-" || op == "*" || op == "/" || op == "%") {
+        if IsConstant(b.Left) && IsConstant(b.Right) && (op == "+" || op == "-" || op == "*" || op == "/" || op == "%") {
             // T6: two constants, a limit or a conversion of a literal among them, folded as the C# checker's `Arithmetic` folds them
             lv = ConstantOf(l, b.Line)
             rv = ConstantOf(r, b.Line)
@@ -8234,7 +8234,7 @@ Value | Fail EmitBits(Emit e, Binary b, Type want) {
         return Fail(b.Line, "sign-mix", "`{op}` between {Article(left.Type)} and {Article(right.Type)} mixes the signedness (T9)")
     }
 
-    if Constant(b.Left) && Constant(b.Right) {
+    if IsConstant(b.Left) && IsConstant(b.Right) {
         lv = ConstantOf(left, b.Line)
         rv = ConstantOf(right, b.Line)
         folded = FoldBits(op, lv, rv, type, b.Line)
@@ -9164,7 +9164,7 @@ Value | Fail Conversion(Emit e, Call c) {
         return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, T13)")
     }
 
-    if Constant(x) {
+    if IsConstant(x) {
         // T6: a constant, a limit among them, converted at the build, `constant-overflow` where it does not fit (`ConvertNumber`)
         value = ConstantOf(v, c.Line)
         if !InRange(value, target) {
