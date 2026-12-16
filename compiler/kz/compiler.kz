@@ -636,7 +636,7 @@ Fail Unsupported(int line, string text) => Fail(line, "", text)
 
 // ---- the tokens -----------------------------------------------------------------------------------------------------------
 
-enum Tk { Word, Number, Text, Template, Sign, Newline, End }
+enum Tk { Word, Number, Unit, Text, Template, Sign, Newline, End }
 
 data Token(Tk Kind, string Text, int Line)
 
@@ -671,10 +671,28 @@ bool IsKeyword(string word) => match word {
     "match" => true
     "union" => true
     "null" => true
+    "instant" => true
+    "duration" => true
     else => false
 }
 
-bool IsType(string word) => word == "int" || word == "long" || word == "bool" || word == "string" || word == "byte"
+bool IsType(string word) => word == "int" || word == "long" || word == "bool" || word == "string" || word == "byte" || IsTime(word)
+
+// T36, S25: `duration`, a span of time, and `instant`, a reading of the monotonic clock, each the `i64` of its nanoseconds; the
+// other time types (T29) are not read.
+bool IsTime(string word) => word == "instant" || word == "duration"
+
+// L14: the nanoseconds of a unit of time, 0 for a word that is none; a unit of bytes is not read.
+long UnitFactor(string unit) => match unit {
+    "ns" => 1
+    "us" => 1000
+    "ms" => 1000000
+    "s" => 1000000000
+    "min" => 60000000000
+    "h" => 3600000000000
+    "days" => 86400000000000
+    else => 0
+}
 
 // The words this compiler does not read: the core words outside the subset (L18, L19), the words of forms (L18) and the words of
 // the keywords of std/ (J9).
@@ -703,11 +721,9 @@ bool IsRefused(string word) => match word {
     "double" => true
     "decimal" => true
     "char" => true
-    "duration" => true
     "timestamp" => true
     "longduration" => true
     "longtimestamp" => true
-    "instant" => true
     "asm" => true
     "naked" => true
     "extern" => true
@@ -766,7 +782,13 @@ List<Token> | Fail Lex(Bytes source, int first) {
                 at = at + 1
             }
 
-            if at < n && IsLetter(source[at]) {
+            // L14: digits directly followed by a unit of time are one literal, a `duration`; another suffix is not read
+            mut stop = at
+            while stop < n && (IsLetter(source[stop]) || IsDigit(source[stop])) {
+                stop = stop + 1
+            }
+
+            if stop > at && UnitFactor(Cut(source, at, stop)) == 0 {
                 return Unsupported(line, "a number literal with a suffix or a prefix")
             }
 
@@ -784,7 +806,12 @@ List<Token> | Fail Lex(Bytes source, int first) {
                 return Unsupported(line, "a number literal past the range of a `long` (L10)")
             }
 
-            tokens.Add(Token(Tk.Number, Cut(source, start, at), line))
+            if stop > at {
+                tokens.Add(Token(Tk.Unit, Cut(source, start, stop), line))
+                at = stop
+            } else {
+                tokens.Add(Token(Tk.Number, Cut(source, start, at), line))
+            }
         } else if IsLetter(c) {
             start = at
             while at < n && (IsLetter(source[at]) || IsDigit(source[at])) {
@@ -1181,6 +1208,10 @@ Type VoidType() => Prim("void")
 
 Type ByteType() => Prim("byte")
 
+Type InstantType() => Prim("instant")
+
+Type DurationType() => Prim("duration")
+
 // M9: `Bytes`, a second name of `List<byte>`.
 Type BytesType() => ListOf("byte")
 
@@ -1390,7 +1421,7 @@ string Describe(Token t) {
         return "the sign `{t.Text}`"
     }
 
-    if t.Kind == Tk.Number {
+    if t.Kind == Tk.Number || t.Kind == Tk.Unit {
         return "a number"
     }
 
@@ -1463,7 +1494,7 @@ bool IsString(Token t) => t.Kind == Tk.Text || t.Kind == Tk.Template
 
 // Y1: `check` starts its statement before a token that can start an expression and is no `[`; before `=`, `.` and `[` it is a name.
 bool StartsCheck(Token t) {
-    if t.Kind == Tk.Number || IsString(t) || IsSign(t, "(") || IsSign(t, "-") || IsSign(t, "!") {
+    if t.Kind == Tk.Number || t.Kind == Tk.Unit || IsString(t) || IsSign(t, "(") || IsSign(t, "-") || IsSign(t, "!") {
         return true
     }
 
@@ -2677,6 +2708,12 @@ Expr | Fail ParseUnary(Cursor c) {
         return Num(digits.Line, 0 - Digits(digits.Text))
     }
 
+    if IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Unit && !IsSign(PeekAt(c, 2), ".") {
+        // L14, L17: so a `-` before a count with a unit of time
+        Take(c)
+        return UnitLiteral(Take(c), true)
+    }
+
     if IsSign(t, "-") || IsSign(t, "!") {
         Take(c)
         operand = ParseUnary(c)
@@ -2807,12 +2844,16 @@ Expr | Fail ParseAtom(Cursor c) {
         return Call(t.Line, t.Text, ParseArguments(c))
     }
 
-    if IsWord(t, "string") && IsSign(Peek(c), ".") {
+    if (IsWord(t, "string") || IsWord(t, "instant")) && IsSign(Peek(c), ".") {
         return Name(t.Line, t.Text)
     }
 
     if t.Kind == Tk.Number {
         return Num(t.Line, Digits(t.Text))
+    }
+
+    if t.Kind == Tk.Unit {
+        return UnitLiteral(t, false)
     }
 
     if t.Kind == Tk.Text {
@@ -2914,6 +2955,32 @@ List<string> | Fail HoleWords(Token t) {
     }
 
     return words
+}
+
+// L14, T29: a count with a unit of time, a `duration` of its nanoseconds, read as the call of `duration` with them, a name no
+// function of a file takes (IsKeyword); one past the range of a `duration`, which the C# checker reads as a `longduration`, is not
+// read.
+Expr | Fail UnitLiteral(Token t, bool negative) {
+    bytes = t.Text.Bytes
+    mut at = 0
+    while IsDigit(bytes[at]) {
+        at = at + 1
+    }
+
+    count = Digits(t.Text.Substring(0, at))
+    factor = UnitFactor(t.Text.Substring(at, bytes.Count - at))
+    if count > 9223372036854775807 / factor {
+        return Unsupported(t.Line, "a duration past the range of a `duration` (L14, T29)")
+    }
+
+    mut value = count * factor
+    if negative {
+        value = 0 - value
+    }
+
+    mut args = List<Expr>()
+    args.Add(Num(t.Line, value))
+    return Call(t.Line, "duration", args)
 }
 
 // The value of a number literal's text, read digit by digit with no check of a bound or of a byte: it rests on the lexer's
@@ -3926,6 +3993,11 @@ void | Fail Showable(Emit e, Type type, int line) {
     if Holds(e, type, NullType()) {
         return Unsupported(line, "the text of a value that may be `null`")
     }
+
+    if Holds(e, type, InstantType()) || Holds(e, type, DurationType()) {
+        // T36, S25: the text of a duration, which the runtime makes, is not read
+        return Unsupported(line, "the text of an `instant` or a `duration`")
+    }
 }
 
 bool HoldsClass(Emit e, Type type) {
@@ -4337,6 +4409,8 @@ string PrimIr(string name) => match name {
     "bool" => "i1"
     "string" => "%kz.str"
     "byte" => "i8"
+    "instant" => "i64"
+    "duration" => "i64"
     else => "void"
 }
 
@@ -4578,6 +4652,8 @@ Size Measure(Emit e, Type type) {
             "bool" => Size(1, 1)
             "string" => Size(16, 8)
             "byte" => Size(1, 1)
+            "instant" => Size(8, 8)
+            "duration" => Size(8, 8)
             else => Size(0, 1)
         }
         EnumOf => size = Size(4, 4)
@@ -6625,7 +6701,24 @@ Value | Fail EmitMember(Emit e, Member m) {
         return Unsupported(m.Line, "a member of `string` that is no call")
     }
 
+    if type == "instant" {
+        if m.Id != "Now" {
+            return Unsupported(m.Line, "a member of `instant` other than `Now`")
+        }
+
+        return MonotonicNow(e)
+    }
+
     target = Evaluate(e, m.Target, NoType())
+    if target.Type == InstantType() {
+        if m.Id != "Elapsed" {
+            return Unsupported(m.Line, "a member of an `instant` other than `Elapsed`")
+        }
+
+        // S25, T31: `instant.Now - t`, the reading taken first and the clock read after it, `overflow` in every build
+        now = MonotonicNow(e)
+        return Checked(e, "sub", now, target, DurationType(), m.Line)
+    }
     if IsList(target.Type) {
         if m.Id != "Count" {
             return Unsupported(m.Line, "the member `{m.Id}` of a list")
@@ -6688,11 +6781,43 @@ Value | Fail EmitMember(Emit e, Member m) {
     return Fail(m.Line, "unknown-name", "{Article(target.Type)} has no member `{m.Id}` (V10)")
 }
 
+// S25: a reading of the monotonic clock, `instant.Now`, the `i64` of its nanoseconds the system's `MonotonicNow` writes into a slot;
+// where the system refuses it the process ends as an allocation the system refused does, with the bytes of a page (O11), as the C#
+// emitter's `EmitMonotonicNow` ends it. The offset `advance` adds (Y10) is a build of `kurz test`'s alone, which stage 1 does not make.
+Value MonotonicNow(Emit e) {
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca i64\n")
+    read = Temp(e)
+    ok = Label(e)
+    refused = Label(e)
+    Line(e, "  {read} = call i1 {Fn(e, "rt.sys.MonotonicNow.")}(ptr {slot})")
+    Line(e, "  br i1 {read}, label %{ok}, label %{refused}")
+    Open(e, refused)
+    Line(e, "  call void {Fn(e, "rt.common.AllocationFailed.")}(i64 4096)")
+    Line(e, "  unreachable")
+    Open(e, ok)
+    now = Temp(e)
+    Line(e, "  {now} = load i64, ptr {slot}")
+    return Value(InstantType(), now, false)
+}
+
 // A call of a function of the file (F1, F6), each argument of its parameter's type or an `int` widened to its `long` (T8); of a
 // `data` type, its constructor (EmitRecord). A call of an enum's name is `syntax` (D18).
 Value | Fail EmitCall(Emit e, Call c) {
     if c.Callee.StartsWith(".") {
         return EmitMemberCall(e, c)
+    }
+
+    if c.Callee == "duration" {
+        // L14: a count with a unit of time, its nanoseconds (UnitLiteral)
+        mut long value = 0
+        match c.Args[0] {
+            Num n => value = n.Value
+            else => value = 0
+        }
+
+        return Value(DurationType(), "{value}", true)
     }
 
     if c.Callee.StartsWith("[") {
@@ -6986,6 +7111,16 @@ Value | Fail EmitBinary(Emit e, Binary b) {
     // T28: a `byte` operand is promoted to an `int`
     left = Promoted(e, left)
     right = Promoted(e, right)
+
+    if IsTime(TypeName(left.Type)) || IsTime(TypeName(right.Type)) {
+        // T36, S25: two durations or two instants compare as their nanoseconds; the arithmetic of time values (T31) and an operand of
+        // another type, which a literal is (L17), are not read
+        if left.Type != right.Type || op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
+            return Unsupported(b.Line, "`{op}` on {Article(left.Type)} and {Article(right.Type)}")
+        }
+
+        return Compare(e, op, left, right, left.Type)
+    }
 
     if IsNumber(left.Type) && IsNumber(right.Type) {
         mut type = IntType()
@@ -7812,13 +7947,19 @@ Value | Fail EmitLogic(Emit e, Binary b) {
 
 // T4, T5: `add`, `sub` or `mul`, whose overflow a test build raises as `overflow` and a release build wraps.
 Value Arithmetic(Emit e, string instruction, Value l, Value r, Type type, int line) {
-    t = Ir(type)
     if e.Release {
         result = Temp(e)
-        Line(e, "  {result} = {instruction} {t} {l.Ir}, {r.Ir}")
+        Line(e, "  {result} = {instruction} {Ir(type)} {l.Ir}, {r.Ir}")
         return Value(type, result, false)
     }
 
+    return Checked(e, instruction, l, r, type, line)
+}
+
+// T5, T31: the arithmetic that raises `overflow` where the result leaves the type's range, in a test build, and in every build for
+// time values.
+Value Checked(Emit e, string instruction, Value l, Value r, Type type, int line) {
+    t = Ir(type)
     intrinsic = "llvm.s{instruction}.with.overflow.{t}"
     Use(e, intrinsic, "declare \{ {t}, i1 } @{intrinsic}({t}, {t})")
     pair = Temp(e)
@@ -11626,7 +11767,7 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // freed (M3, M9, M11), its text (A4), the bytes of a string and the string of bytes (T15); the program's arguments and their refusal
 // (S13), the end of a top-level `return` with a value (F17); a map's block, made under the system's randomness, counted, copied,
 // probed, grown, rehashed, switched onto SipHash-1-3, changed, walked and freed, the hash of a key, and the end of a program whose
-// system gave no randomness (M9, M10).
+// system gave no randomness (M9, M10); the reading of the monotonic clock (S25).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -11666,6 +11807,7 @@ List<string> Wanted() {
     keys.Add("rt.sys.Arguments.")
     keys.Add("rt.common.InvalidArgument.")
     keys.Add("rt.sys.Exit.")
+    keys.Add("rt.sys.MonotonicNow.")
     for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk"] {
         keys.Add("std.{name}.")
     }
@@ -12026,6 +12168,28 @@ test "a literal of 19 digits a long holds is read, and one past a long is not su
     check(Verdict("print(9223372036854775808)\n") == "1 not supported")
     check(Verdict("print(99999999999999999999)\n") == "1 not supported")
     check(Verdict("print(007)\n") == "1 not supported")
+}
+
+test "a count with a unit of time is a duration, and two durations compare as their nanoseconds" {
+    check(Verdict("d = 2s\nprint(d < 2001ms)\nprint(-1ns < 0ns)\nprint(1days == 24h)\nprint(106751days > 1us)\n") == "ok true")
+    check(Writes("print(3min > 2s)\n", "icmp sgt i64 180000000000, 2000000000"))
+    check(Writes("print(-1h < 0ns)\n", "icmp slt i64 -3600000000000, 0"))
+    check(Verdict("print(106752days > 1s)\n") == "1 not supported")
+    check(Verdict("print(5kb)\n") == "1 not supported")
+    check(Verdict("print(5sec)\n") == "1 not supported")
+    check(Verdict("print(1.5s)\n") == "1 not supported")
+    check(Verdict("print(2s + 1s < 4s)\n") == "1 not supported")
+    check(Verdict("print(2s < 1)\n") == "1 not supported")
+    check(Verdict("print(2s)\n") == "1 not supported")
+}
+
+test "instant.Now reads the monotonic clock, and Elapsed is the duration since a reading, checked in every build" {
+    check(Verdict("instant start = instant.Now\nprint(start.Elapsed < 10s)\n") == "ok true")
+    check(Writes("t = instant.Now\nprint(t.Elapsed >= 0ns)\n", "call i1 @\"rt.sys.MonotonicNow.\"(ptr %v"))
+    check(WritesIn("t = instant.Now\nprint(t.Elapsed >= 0ns)\n", "llvm.ssub.with.overflow.i64", true))
+    check(!WritesIn("x = args.Count\nprint(x - 1 > 0)\n", "llvm.ssub.with.overflow", true))
+    check(Verdict("print(instant.Later)\n") == "1 not supported")
+    check(Verdict("t = instant.Now\nprint(t.Since < 1s)\n") == "2 not supported")
 }
 
 test "a range of literals whose end lies before its start is reversed-range" {
