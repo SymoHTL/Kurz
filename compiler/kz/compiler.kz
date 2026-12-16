@@ -781,6 +781,7 @@ bool IsKeyword(string word) => match word {
     "null" => true
     "instant" => true
     "duration" => true
+    "timestamp" => true
     "double" => true
     "float" => true
     else => false
@@ -794,9 +795,9 @@ bool IsRealWord(string word) => word == "double" || word == "float"
 // T2: the names of the integer types.
 bool IsIntegerWord(string word) => word == "int" || word == "long" || word == "byte" || word == "sbyte" || word == "short" || word == "ushort" || word == "uint" || word == "ulong"
 
-// T36, S25: `duration`, a span of time, and `instant`, a reading of the monotonic clock, each the `i64` of its nanoseconds; the
-// other time types (T29) are not read.
-bool IsTime(string word) => word == "instant" || word == "duration"
+// T13, T24, T36, S25: `duration`, a span of time, `timestamp`, a time of the wall clock from 1970-01-01, and `instant`, a reading of
+// the monotonic clock, each the `i64` of its nanoseconds; the other time types (T29) are not read.
+bool IsTime(string word) => word == "instant" || word == "duration" || word == "timestamp"
 
 // L14: the nanoseconds of a unit of time, 0 for a word that is none; a unit of bytes is not read.
 long UnitFactor(string unit) => match unit {
@@ -841,7 +842,6 @@ bool IsRefused(string word) => match word {
     "throw" => true
     "decimal" => true
     "char" => true
-    "timestamp" => true
     "longduration" => true
     "longtimestamp" => true
     "asm" => true
@@ -1573,6 +1573,8 @@ Type ULongType() => Prim("ulong")
 Type InstantType() => Prim("instant")
 
 Type DurationType() => Prim("duration")
+
+Type TimestampType() => Prim("timestamp")
 
 Type DoubleType() => Prim("double")
 
@@ -3276,8 +3278,8 @@ Expr | Fail ParseList(Cursor c) {
 // like any other (C1), with the precedence of C# (T18), and inside which a line's end ends nothing (L4); a name of a variable
 // in sight (L9, V10), or of a `data` type without fields (D8); a call of a function, which may stand before its declaration
 // (F6), or of a `data` type's constructor (D2); a list (ParseList) and a new list, `List<T>()` and `Bytes()` (M9); a conversion to
-// an integer type, `int(x)` (T10); and `string` before a member, `string.FromUtf8Lossy(b)` (T15), and the name of an integer type or
-// `bool` before one, `int.MaxValue` (T2).
+// an integer type, `int(x)` (T10); and `string` before a member, `string.FromUtf8Lossy(b)` (T15), the name of an integer type or
+// `bool` before one, `int.MaxValue` (T2), and `instant` and `timestamp` before one, `timestamp.Now` (S15, S25).
 Expr | Fail ParseAtom(Cursor c) {
     if IsSign(Peek(c), "[") {
         return ParseList(c)
@@ -3298,7 +3300,7 @@ Expr | Fail ParseAtom(Cursor c) {
         return Call(t.Line, t.Text, ParseArguments(c))
     }
 
-    if (IsWord(t, "string") || IsWord(t, "instant") || (t.Kind == Tk.Word && (IsIntegerWord(t.Text) || IsRealWord(t.Text))) || IsWord(t, "bool")) && IsSign(Peek(c), ".") {
+    if (IsWord(t, "string") || IsWord(t, "instant") || IsWord(t, "timestamp") || (t.Kind == Tk.Word && (IsIntegerWord(t.Text) || IsRealWord(t.Text))) || IsWord(t, "bool")) && IsSign(Peek(c), ".") {
         return Name(t.Line, t.Text)
     }
 
@@ -4991,6 +4993,7 @@ string PrimIr(string name) => match name {
     "ulong" => "i64"
     "instant" => "i64"
     "duration" => "i64"
+    "timestamp" => "i64"
     "double" => "double"
     "float" => "float"
     else => "void"
@@ -5245,6 +5248,7 @@ Size Measure(Emit e, Type type) {
             "ulong" => Size(8, 8)
             "instant" => Size(8, 8)
             "duration" => Size(8, 8)
+            "timestamp" => Size(8, 8)
             "double" => Size(8, 8)
             "float" => Size(4, 4)
             else => Size(0, 1)
@@ -6307,6 +6311,14 @@ Shown ShowOf(Emit e, Value v) {
         // from the two words of its nanoseconds as 128 bits, the high one its sign
         text = Temp(e)
         Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfDuration.")}(i64 {v.Ir}, i64 {Got(e, "ashr i64 {v.Ir}, 63")})")
+        return Shown(text, true)
+    }
+
+    if v.Type == TimestampType() {
+        // A16: a timestamp by the runtime's `TextOfTimestamp`, RFC 3339's form in UTC, from the two words of its nanoseconds since
+        // 1970 as 128 bits, as the C# emitter's `TimeText` passes them
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfTimestamp.")}(i64 {v.Ir}, i64 {Got(e, "ashr i64 {v.Ir}, 63")})")
         return Shown(text, true)
     }
 
@@ -8045,9 +8057,10 @@ bool IsNumberType(Type type) => IsInteger(type) || IsReal(type)
 
 // T31, T36: `+` and `-` of time values, as the C# checker's `TimeArithmetic` types them: two durations give a duration, two instants
 // their difference, a duration, and an instant and a duration, in either order for `+` and the instant first for `-`, an instant;
-// each raises `overflow` in every build where the result leaves the range of 64 bits, as the C# emitter writes it, and two constant
-// durations are folded at the build, where stage 1 says `not supported` to one of 19 digits of nanoseconds (ConstantOf). Another
-// operator, and an operand of another type beside a time value, are `type-mismatch` (T13, T18).
+// two timestamps their difference, a duration, and a timestamp and a duration, in either order for `+` and the timestamp first for
+// `-`, a timestamp (T13, T24); each raises `overflow` in every build where the result leaves the range of 64 bits, as the C# emitter
+// writes it, and two constant durations are folded at the build, where stage 1 says `not supported` to one of 19 digits of
+// nanoseconds (ConstantOf). Another operator, and an operand of another type beside a time value, are `type-mismatch` (T13, T18).
 Value | Fail TimeArithmetic(Emit e, Binary b, string op, Value left, Value right) {
     mut type = NoType()
     if left.Type == DurationType() && right.Type == DurationType() && (op == "+" || op == "-") {
@@ -8058,6 +8071,12 @@ Value | Fail TimeArithmetic(Emit e, Binary b, string op, Value left, Value right
         type = InstantType()
     } else if left.Type == DurationType() && right.Type == InstantType() && op == "+" {
         type = InstantType()
+    } else if left.Type == TimestampType() && right.Type == TimestampType() && op == "-" {
+        type = DurationType()
+    } else if left.Type == TimestampType() && right.Type == DurationType() && (op == "+" || op == "-") {
+        type = TimestampType()
+    } else if left.Type == DurationType() && right.Type == TimestampType() && op == "+" {
+        type = TimestampType()
     }
 
     if type == NoType() {
@@ -8277,6 +8296,15 @@ Value | Fail EmitMember(Emit e, Member m) {
         return MonotonicNow(e)
     }
 
+    if type == "timestamp" {
+        // S15: `timestamp.Now`, the wall clock; any other member of the type is `unknown-name` (V10), as the C# checker reads it
+        if m.Id != "Now" {
+            return Fail(m.Line, "unknown-name", "`timestamp` has no member `{m.Id}` (V10)")
+        }
+
+        return WallNow(e)
+    }
+
     target = Evaluate(e, m.Target, NoType())
     if target.Type == InstantType() {
         if m.Id != "Elapsed" {
@@ -8352,14 +8380,21 @@ Value | Fail EmitMember(Emit e, Member m) {
 // S25: a reading of the monotonic clock, `instant.Now`, the `i64` of its nanoseconds the system's `MonotonicNow` writes into a slot;
 // where the system refuses it the process ends as an allocation the system refused does, with the bytes of a page (O11), as the C#
 // emitter's `EmitMonotonicNow` ends it. The offset `advance` adds (Y10) is a build of `kurz test`'s alone, which stage 1 does not make.
-Value MonotonicNow(Emit e) {
+Value MonotonicNow(Emit e) => ClockNow(e, "rt.sys.MonotonicNow.", InstantType())
+
+// S15: a reading of the wall clock, `timestamp.Now`, its nanoseconds since 1970-01-01 the system's `Now` writes into a slot, ended as
+// `instant.Now` is where the system refuses it, as the C# emitter's `EmitNow` makes it on each target.
+Value WallNow(Emit e) => ClockNow(e, "rt.sys.Now.", TimestampType())
+
+// A reading of a clock, of the type given, by the system's function named, which writes its nanoseconds into a slot or refuses.
+Value ClockNow(Emit e, string clock, Type type) {
     e.Slots = e.Slots + 1
     slot = "%v{e.Slots}"
     Alloca(e, "  {slot} = alloca i64\n")
     read = Temp(e)
     ok = Label(e)
     refused = Label(e)
-    Line(e, "  {read} = call i1 {Fn(e, "rt.sys.MonotonicNow.")}(ptr {slot})")
+    Line(e, "  {read} = call i1 {Fn(e, clock)}(ptr {slot})")
     Line(e, "  br i1 {read}, label %{ok}, label %{refused}")
     Open(e, refused)
     Line(e, "  call void {Fn(e, "rt.common.AllocationFailed.")}(i64 4096)")
@@ -8367,7 +8402,7 @@ Value MonotonicNow(Emit e) {
     Open(e, ok)
     now = Temp(e)
     Line(e, "  {now} = load i64, ptr {slot}")
-    return Value(InstantType(), now, false)
+    return Value(type, now, false)
 }
 
 // A call of a function of the file (F1, F6), each argument of its parameter's type or an `int` widened to its `long` (T8); of a
@@ -12527,6 +12562,16 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return StringCall(e, m)
     }
 
+    if named == "timestamp" {
+        // T38: a time of a count of seconds or milliseconds since 1970 is not read; another function of the type is `unknown-name`
+        // (V10), as the C# checker reads it
+        if m.Callee == ".FromUnixSeconds" || m.Callee == ".FromUnixMilliseconds" {
+            return Unsupported(m.Line, "`timestamp{m.Callee}` (T38)")
+        }
+
+        return Fail(m.Line, "unknown-name", "`timestamp` has no member `{After(m.Callee, 1)}` (V10)")
+    }
+
     if named == "File" {
         return FileCall(e, m)
     }
@@ -14478,7 +14523,8 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // counted, copied, grown, changed and freed (M3, M9, M11), its text (A4), the bytes of a string and the string of bytes (T15); the program's arguments and their refusal
 // (S13), the end of a top-level `return` with a value (F17); a map's block, made under the system's randomness, counted, copied,
 // probed, grown, rehashed, switched onto SipHash-1-3, changed, walked and freed, the hash of a key, and the end of a program whose
-// system gave no randomness (M9, M10); the reading of the monotonic clock (S25); and a file read whole (S6), the path as C reads it
+// system gave no randomness (M9, M10); the reading of the monotonic clock (S25) and of the wall clock (S15), the text of a timestamp
+// (A16); and a file read whole (S6), the path as C reads it
 // and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
 // deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2); the strings of a list joined (X6);
 // a string split (X5); a part of a string replaced (X5); a command made, its arguments and its input appended and its child run, its
@@ -14495,6 +14541,7 @@ List<string> Wanted() {
     keys.Add("rt.common.FormatDouble.")
     keys.Add("rt.common.FormatFloat.")
     keys.Add("rt.common.TextOfDuration.")
+    keys.Add("rt.common.TextOfTimestamp.")
     keys.Add("rt.common.Order.")
     keys.Add("rt.common.NotCharBoundary.")
     keys.Add("std.Find.")
@@ -14529,6 +14576,7 @@ List<string> Wanted() {
     keys.Add("rt.common.InvalidArgument.")
     keys.Add("rt.sys.Exit.")
     keys.Add("rt.sys.MonotonicNow.")
+    keys.Add("rt.sys.Now.")
     keys.Add("rt.common.CPath.")
     keys.Add("rt.common.FreePath.")
     keys.Add("file.read.all")
@@ -14967,6 +15015,21 @@ test "instant.Now reads the monotonic clock, and Elapsed is the duration since a
     check(!WritesIn("x = args.Count\nprint(x - 1 > 0)\n", "llvm.ssub.with.overflow", true))
     check(Verdict("print(instant.Soon)\n") == "1 not supported")
     check(Verdict("t = instant.Now\nprint(t.Since < 1s)\n") == "2 not supported")
+}
+
+test "timestamp.Now reads the wall clock, a timestamp and a duration add and subtract as T31 types them, and its text is the runtime's" {
+    check(Verdict("timestamp a = timestamp.Now\nb = timestamp.Now\nduration d = b - a\nprint(a + d == b)\nprint(1s + a > a)\nprint(a - 1s < a)\n") == "ok true")
+    check(Writes("t = timestamp.Now\nprint(t == t)\n", "call i1 @\"rt.sys.Now.\"(ptr %v"))
+    check(Writes("t = timestamp.Now\nprint(t)\n", "call %kz.str @\"rt.common.TextOfTimestamp."))
+    check(Writes("t = timestamp.Now\nprint(t + 1s > t)\n", "llvm.sadd.with.overflow.i64"))
+    check(WritesIn("t = timestamp.Now\nu = timestamp.Now\nprint(u - t >= 0ns)\n", "llvm.ssub.with.overflow.i64", true))
+    check(Verdict("t = timestamp.Now\nprint(t + t > t)\n") == "2 type-mismatch")
+    check(Verdict("t = timestamp.Now\nprint(1s - t > t)\n") == "2 type-mismatch")
+    check(Verdict("t = timestamp.Now\ni = instant.Now\nprint(t - i > 0ns)\n") == "3 type-mismatch")
+    check(Verdict("t = timestamp.Now\nprint(t * 2 > t)\n") == "2 type-mismatch")
+    check(Verdict("timestamp At(instant t) => t\nprint(At(instant.Now))\n") == "1 type-mismatch")
+    check(Verdict("print(timestamp.Then)\n") == "1 unknown-name")
+    check(Verdict("print(timestamp.FromSeconds(5))\n") == "1 unknown-name")
 }
 
 test "functions of one name are told apart by their parameters, and a call picks the one its arguments fit (F12 to F14)" {

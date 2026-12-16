@@ -434,6 +434,7 @@ public sealed class CommandTests : IDisposable
             "std.MapSwitched.", "std.MapGrow.", "std.MapGrown.", "std.MapCount.", "std.MapRetain.", "std.MapRelease.", "std.MapFree.",
             "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.",
             "rt.common.TextOfDouble.", "rt.common.TextOfFloat.", "rt.common.FormatDouble.", "rt.common.FormatFloat.", "rt.common.TextOfDuration.",
+            "rt.sys.Now.", "rt.common.TextOfTimestamp.",
         })
         {
             // a copy of a function for a set of features (R18), `.for.` in its name, which the hashes of H1 reach, is no second definition
@@ -571,6 +572,7 @@ public sealed class CommandTests : IDisposable
             "std.MapSwitched.", "std.MapGrow.", "std.MapGrown.", "std.MapCount.", "std.MapRetain.", "std.MapRelease.", "std.MapFree.",
             "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.",
             "rt.common.TextOfDouble.", "rt.common.TextOfFloat.", "rt.common.FormatDouble.", "rt.common.FormatFloat.", "rt.common.TextOfDuration.",
+            "rt.sys.Now.", "rt.common.TextOfTimestamp.",
         })
         {
             bool Defines(string l) => l.StartsWith("define ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal)
