@@ -136,8 +136,8 @@ public static class TestRunner
     /// <c>test "name" ... FAILED (seed N)</c> with its words under it, each indented by four spaces, and ends with 0 where the test passed
     /// and 1 where it failed (the runtime's <c>RunTests</c>): that line and its words are taken off the end of its output, wherever the line
     /// starts, so that output with no line feed at its end, which a program the test started or a write through <c>extern "C"</c> leaves
-    /// (S17, R16), stands before it as the test's own. A process past
-    /// the test's bound, which the run ended with its tree, fails it with <c>call-timeout</c> at the test's line and the words
+    /// (S17, R16), stands before it as the test's own. A process past the test's bound, which the run ended with every process it
+    /// started, fails it with <c>call-timeout</c> at the test's line and the words
     /// <c>timed out after</c> and the bound (Y16; §13, assumed there: the error of U40's bound read as that error, and the words in the
     /// shape of a crash's log line); any other end, a crash that ends the process, a stack overflow on Windows and
     /// <c>allocation-failed</c> among them, fails it with <c>callee-crashed</c> at the test's line, the runner's call of the test having
