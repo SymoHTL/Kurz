@@ -6724,8 +6724,10 @@ long ScopeOf(byte* text, long count) {
 // sets them on Windows, with no `SO_REUSEADDR`, which Rust sets on no socket of Windows, where it lets another socket take a port in
 // use; else connected to it by `deadline`, a time of `Clock`, a connection in progress (`WSAEWOULDBLOCK`, 10035) waited for by
 // `Connected` and a socket that is connected already (`WSAEISCONN`, 10056) taken, then the default bound set on its reads and writes
-// (`Bounded`): the descriptor, or the failure with the socket closed.
-long Attempt(byte* address, int length, bool listening, long deadline) {
+// (`Bounded`): the descriptor, or the failure with the socket closed. A connection's socket is written into `unheld` where it is not
+// null, with 0 in its word of the calls in flight while the socket is open and 1 there again before a failure closes it, as
+// `runtime/linux/`'s `Attempt` writes it, so that a fall while `Connected` waits closes it (S9, S10; issue 808's like).
+long Attempt(byte* address, int length, bool listening, long deadline, byte* unheld) {
     mut long made = -1
     raw {
         int family = int(address[0]) + int(address[1]) * 256
@@ -6736,6 +6738,13 @@ long Attempt(byte* address, int length, bool listening, long deadline) {
     }
 
     int fd = int(made)
+    if unheld != null {
+        raw {
+            *Ptr<int>(unheld + 8) = fd
+            *Ptr<int>(unheld + 52) = 0
+        }
+    }
+
     mut long failure = Opened(fd)
     if failure == 0 {
         raw {
@@ -6759,6 +6768,12 @@ long Attempt(byte* address, int length, bool listening, long deadline) {
     }
 
     if failure != 0 {
+        if unheld != null {
+            raw {
+                *Ptr<int>(unheld + 52) = 1
+            }
+        }
+
         CloseSocket(fd)
         return failure
     }
@@ -6869,8 +6884,9 @@ extern "C" long LookupCall(int call, byte* job) {
 // `sockaddr_in` or a `sockaddr_in6` at 2176 of the page, whose family of IPv6 is 23 on Windows, and any other host is looked up
 // (`Lookup`), each `struct addrinfo` of the list holding `ai_addrlen` at its byte 16, `ai_addr` at 32 and `ai_next` at 40 on 64-bit
 // Windows. A connection is bounded by `nanoseconds` from the moment its addresses are known, over every address tried; once it runs out,
-// -4100 ends the call, as the deadline of the code that connects does, `DeadlineCut`.
-long EachAddress(byte* text, bool listening, long nanoseconds) {
+// -4100 ends the call, as the deadline of the code that connects does, `DeadlineCut`. Each connection's socket is written into `unheld`
+// (`Attempt`).
+long EachAddress(byte* text, bool listening, long nanoseconds, byte* unheld) {
     long started = WinsockStarted()
     if started < 0 {
         return started
@@ -6951,7 +6967,7 @@ long EachAddress(byte* text, bool listening, long nanoseconds) {
         if length > 0 {
             address[2] = portHigh
             address[3] = portLow
-            result = Attempt(address, length, listening, Deadline(nanoseconds))
+            result = Attempt(address, length, listening, Deadline(nanoseconds), unheld)
         } else {
             result = Lookup(text, page)
             if result == 0 {
@@ -6963,7 +6979,7 @@ long EachAddress(byte* text, bool listening, long nanoseconds) {
                     byte* at = Ptr<byte>(*Ptr<long>(entry + 32))
                     at[2] = portHigh
                     at[3] = portLow
-                    result = Attempt(at, int(*Ptr<long>(entry + 16)), listening, deadline)
+                    result = Attempt(at, int(*Ptr<long>(entry + 16)), listening, deadline, unheld)
                     entry = Ptr<byte>(*Ptr<long>(entry + 40))
                 }
 
@@ -6980,7 +6996,7 @@ long EachAddress(byte* text, bool listening, long nanoseconds) {
 // A socket listening on the address `text` (S9): its descriptor, with the port it is bound to written to `port`, read by `getsockname`
 // into 2176 of the page as Rust's `local_addr` reads it, which the system picks for the port 0; or the failure, the socket closed.
 pub long Listen(byte* text, int* port) {
-    long fd = EachAddress(text, true, 0)
+    long fd = EachAddress(text, true, 0, null)
     if fd < 0 {
         return fd
     }
@@ -7003,17 +7019,19 @@ pub long Listen(byte* text, int* port) {
     return result
 }
 
-// A socket connected to the address `text` within the default bound (S9): its descriptor, or the failure.
-pub long Connect(byte* text) => EachAddress(text, false, DefaultBound())
+// A socket connected to the address `text` within the default bound (S9): its descriptor, or the failure; the socket of each connection
+// in progress written into `unheld`, the block the emitter listed for it (`Attempt`).
+pub long Connect(byte* text, byte* unheld) => EachAddress(text, false, DefaultBound(), unheld)
 
 // A socket connected to the address `text` within `nanoseconds`, the time of the second form of `Connect` (S9): its descriptor, or the
-// failure; a time of zero or below is -4097, `InvalidInput` with the number 0, as Rust's `connect_timeout` refuses a zero `Duration`.
-pub long ConnectWithin(byte* text, long nanoseconds) {
+// failure; a time of zero or below is -4097, `InvalidInput` with the number 0, as Rust's `connect_timeout` refuses a zero `Duration`;
+// the socket of each connection in progress written into `unheld` (`Attempt`).
+pub long ConnectWithin(byte* text, long nanoseconds, byte* unheld) {
     if nanoseconds <= 0 {
         return -4097
     }
 
-    return EachAddress(text, false, nanoseconds)
+    return EachAddress(text, false, nanoseconds, unheld)
 }
 
 // A connection that waits on the listening socket `fd`, taken by `accept`, as Rust's `accept` takes it on Windows, made non-blocking and
