@@ -7703,8 +7703,7 @@ line, the latter `braces-required`, a comment after the bound, a line of a comme
 otherwise it is a name, so that `within(3)` is a call, `within + 1` a sum and
 `within = 3` an assignment *(assumed in §6: the build's reading, proposed there and not put to the owner)*. Between a
 test's name and its block `within` is the word too, before the test's own bound of time, `test "x" within 10min { ... }`, before or after its tags and its skip, in any order (Y27), where it stands against the test's parameters and its `rows` (Y17) standing open (§14) (Y16;
-§13, the owner, 2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own bound"); this build refuses it there,
-`braces-required` at the line of the `test`: a limit of this build. A test's own bound is a constant, as T25 reads one, a
+§13, the owner, 2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own bound"); this build reads it there (Y16). A test's own bound is a constant, as T25 reads one, a
 literal or one folded from literals, which `kurz test` reads from the build before it starts the test's process (Y12); a bound
 there that is no constant is a compile error at the line where the bound starts, whose id stands open (§14) *(assumed: question
 2 of the reading of the round of pull request 837, at its default)*. The bound is a

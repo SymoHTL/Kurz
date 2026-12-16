@@ -1338,7 +1338,8 @@ The filter is a part of the value of a test's name (Y1), compared character by c
 name alone; `--only` and `--exclude` may each be given more than once, each the union of its tags; and a test runs
 where it carries a tag of `--only`, where that option is given, and none of `--exclude`, and its name holds the
 filter *(assumed: issue 833, comment 7772341891, the product pass's defaults)*. A run whose filter or tags leave
-every test out, or that names a tag no test of the file carries, ends before its build with one line on standard
+every test out, or that names a tag no test of the file carries, ends once the source is compiled, whose table of
+tests it reads, and before clang builds anything, with one line on standard
 error and the exit code 1, `error: no test matches the filter (<part>)`, `error: no test matches the tags (--only
 <tag> --exclude <tag>)`, the tags of `--only` first, each in the order given, or `error: no test matches the filter
 (<part>) and the tags (...)` where both are given, and a file with no test keeps Y4's words *(assumed: the product
