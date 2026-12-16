@@ -10522,6 +10522,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return FileCall(e, m)
     }
 
+    if named == "Sha256" || named == "Hex" {
+        return HashCall(e, m, named)
+    }
+
     if (named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type)) || ListOwner(e, m.Args[0]) != "" {
         return EmitListCall(e, m)
     }
@@ -11881,6 +11885,43 @@ string KindWords(string name) {
     return string.FromUtf8Lossy(out)
 }
 
+// ---- hashes (H1, H2) ----------------------------------------------------------------------------------------------------------
+
+// H1, H2: `Sha256.Hash(bytes)`, the digest, a new list the standard library's `Sha256Hash` makes, and `Hex.Encode(bytes)`, its
+// lowercase hexadecimal digits, a new string whose bytes its `HexEncode` makes, null for no bytes, which is the empty string, as the
+// C# emitter's `EmitHashCall` calls them; a block the system refuses ends the program with `allocation-failed` (M9). The bytes are
+// borrowed for the call. Bytes of another type and every other member of `Sha256` and `Hex` are not read.
+Value | Fail HashCall(Emit e, Call m, string named) {
+    id = After(m.Callee, 1)
+    if !(named == "Sha256" && id == "Hash") && !(named == "Hex" && id == "Encode") {
+        return Unsupported(m.Line, "the member `{id}` of `{named}`")
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`{named}.{id}` takes one argument, its bytes (H1, H2, F13)")
+    }
+
+    bytes = Evaluate(e, m.Args[1], BytesType())
+    if bytes.Type != BytesType() {
+        return Unsupported(m.Line, "`{named}.{id}` of another value than `Bytes`")
+    }
+
+    asked = Asked(e)
+    if named == "Sha256" {
+        made = Got(e, "call ptr {Fn(e, "std.Sha256Hash.")}(ptr {bytes.Ir}, ptr {asked})")
+        Refused(e, Got(e, "icmp eq ptr {made}, null"), asked)
+        return Value(BytesType(), made, false)
+    }
+
+    text = Got(e, "call ptr {Fn(e, "std.HexEncode.")}(ptr {bytes.Ir}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    count = Got(e, "shl i64 {Got(e, "zext i32 {ListCount(e, bytes.Ir)} to i64")}, 1")
+    marked = Got(e, "or i64 {count}, -9223372036854775808")
+    made = Got(e, "insertvalue %kz.str {Got(e, "insertvalue %kz.str undef, ptr {text}, 0")}, i64 {marked}, 1")
+    none = Got(e, "icmp eq ptr {text}, null")
+    return Value(StringType(), Got(e, "select i1 {none}, %kz.str {Constant(e, "")}, %kz.str {made}"), false)
+}
+
 // ---- `null`, `??` and `mut` arguments (N1, N3, N4, N10, M7) -------------------------------------------------------------------
 
 // N6, N1: the literal `null`, a value of the nullable type that stands where it is given; where no type stands, or a type that holds
@@ -12202,7 +12243,7 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // probed, grown, rehashed, switched onto SipHash-1-3, changed, walked and freed, the hash of a key, and the end of a program whose
 // system gave no randomness (M9, M10); the reading of the monotonic clock (S25); and a file read whole (S6), the path as C reads it
 // and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
-// deadline cut (S1).
+// deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -12249,6 +12290,8 @@ List<string> Wanted() {
     keys.Add("rt.sys.ErrorKind.")
     keys.Add("rt.sys.ErrorCode.")
     keys.Add("rt.common.WaitCut.")
+    keys.Add("std.Sha256Hash.")
+    keys.Add("std.HexEncode.")
     for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk"] {
         keys.Add("std.{name}.")
     }
@@ -13493,4 +13536,15 @@ test "File.ReadAll gives the bytes of a file or the case IoError, whose text nam
     check(Verdict("match File.ReadAll() \{\n    Bytes b => print(b.Count)\n    IoError x => print(x)\n}\n") == "1 argument-mismatch")
     check(Verdict("match File.ReadAll(1) \{\n    Bytes b => print(b.Count)\n    IoError x => print(x)\n}\n") == "1 not supported")
     check(Verdict("match File.Open(\"a\") \{\n    IoError x => print(x)\n    else => print(1)\n}\n") == "1 not supported")
+}
+
+test "Sha256.Hash gives the digest of bytes and Hex.Encode their hexadecimal digits, each by a function of the standard library (H1, H2)" {
+    program = "print(Hex.Encode(Sha256.Hash(\"abc\".Bytes)))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call ptr @\"std.Sha256Hash.\"(ptr "))
+    check(Writes(program, " = call ptr @\"std.HexEncode.\"(ptr "))
+    check(Writes(program, " = or i64 ") && Writes(program, ", -9223372036854775808\n"))
+    check(Verdict("print(Hex.Encode())\n") == "1 argument-mismatch")
+    check(Verdict("print(Sha256.Hash(1))\n") == "1 not supported")
+    check(Verdict("print(Hex.Decode(\"a\"))\n") == "1 not supported")
 }

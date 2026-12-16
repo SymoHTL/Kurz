@@ -694,7 +694,8 @@ public static partial class Command
     /// <c>std.MapErase.</c> and <c>std.MapClear.</c>, its entries taken, and <c>std.MapWalk.</c>, the hold of a loop over it and of its text
     /// (M10, A6); and the reading of the monotonic clock (S25), <c>rt.sys.MonotonicNow.</c>; and a file read whole (S6), <c>rt.common.CPath.</c>
     /// and <c>rt.common.FreePath.</c>, its path as C reads it, the emitter's <c>file.read.all</c>, the read, <c>rt.sys.ErrorKind.</c> and
-    /// <c>rt.sys.ErrorCode.</c>, the kind and the number of its failure (S1), and <c>rt.common.WaitCut.</c>, a call a deadline cut.
+    /// <c>rt.sys.ErrorCode.</c>, the kind and the number of its failure (S1), and <c>rt.common.WaitCut.</c>, a call a deadline cut; and the
+    /// SHA-256 of bytes and their hexadecimal digits (H1, H2), <c>std.Sha256Hash.</c> and <c>std.HexEncode.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
         + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n"
@@ -704,6 +705,7 @@ public static partial class Command
         + "print(m)\nw = m\nprint(m.Remove(s) ?? n)\nm.Clear()\nprint(w.Count)\nmut q = Map<int, int>()\nq[n] = n\nprint(q.Count)\n"
         + "i = instant.Now\nprint(i.Elapsed < 1s)\n"
         + "match File.ReadAll(s) {\n    Bytes r => print(r.Count)\n    IoError x => print(x.Code)\n}\n"
+        + "print(Hex.Encode(Sha256.Hash(b)))\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n";
 
     /// <summary>
