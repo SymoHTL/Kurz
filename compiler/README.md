@@ -600,10 +600,11 @@ is its statement or the value that declares a variable whole (M7). In that subse
 and `equals-method`, as the
 rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
-change of case given an argument that none of their forms takes, which it reads before it says `not supported` to the list
-`Split` gives and to a change of case, and for `List<T>()`, `Bytes()` and a conversion given another count;
-`type-mismatch` for a `for` over a value that is no list, an index that is no integer, a list's member and `string.FromUtf8Lossy`
-given a value of another type and a conversion of a value that is no number, and for a map's key that is a map, `==` and `!=` of values that hold a map,
+change of case given an argument that none of their forms takes, which it reads before it says `not supported` to a change
+of case, and for `List<T>()`, `Bytes()` and a conversion given another count;
+`type-mismatch` for a `for` over a value that is no list, an index that is no integer, a list's member, `string.FromUtf8` and
+`string.FromUtf8Lossy` given a value of another type and a conversion of a value that is no number, and for a map's key that is a
+map, `==` and `!=` of values that hold a map,
 `null` where a type that holds no `null` stands and `??` after a value that is not nullable; `constant-overflow` for a literal
 beside a `byte` that does not fit one;
 `syntax` for an index or an end of a part that is missing, the count and the types of a member's arguments read before the `mut`
@@ -613,7 +614,14 @@ of its variable, as the C# checker reads them; and `redeclared` for a function o
 `t.Elapsed`, which raises `overflow` in every build (S25, T31), and the comparison of two durations or of two instants (T36); and
 functions of one name told apart by their parameters, two of the same types `duplicate-function` at the second one's line, a call
 picking the one its arguments fit, each of its own type, the one alone or the one alone that fits exactly, `ambiguous-call` where
-more fit and `argument-mismatch` where none does, unless an argument has an error of its own (F12 to F14, E1). To every other
+more fit and `argument-mismatch` where none does, unless an argument has an error of its own (F12 to F14, E1). It reads
+`File.ReadAll(path)`, the file's bytes or the case `IoError` of its kind, the system's number and the path, a path with a NUL byte
+`InvalidInput` with the number 0, and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
+words alone where the path is empty, and `Other`'s with the system's number after them (S1, S6); `Sha256.Hash` and `Hex.Encode`
+of bytes (H1, H2); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
+that is not UTF-8 (T15); `string.Join` of a string and a list of strings (X6); and a string's `Split` of a string and `Replace` of
+two (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; `InvalidUtf8`, `IoKind` and
+`IoError` are declared as the C# checker declares the types every file sees, after the file's own. To every other
 construct and every other error, a base, `with`, a body, generic parameters and a default among them, a class
 without parentheses or with empty ones, a member of a class's body that is no method, `this`, a method as a value, a field of a
 class named as a name every file sees and named alone in a method, which the C# compiler reads as the field since issue 827, and a method so named
@@ -628,7 +636,7 @@ a union with generic parameters, one that holds itself through lists alone, with
 reads since issue 823, a file whose unions have more than one error among
 them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
-among its cases, a `char`, `Split` and `string.Join`, the `int?` of the `IndexOf` of a
+among its cases, a `char`, `string.Join` of other than a string and a list of strings, the `int?` of the `IndexOf` of a
 string and of a list, a read of a variable or a field of a nullable type, whose type the C# checker narrows by the flow before
 it (N3, N7), the text of a value that may be `null`, `null` where no nullable type stands, a map of keys of another type or of
 values of an unnamed union, a map or a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
@@ -654,6 +662,9 @@ Its programs run on the runtime the C# compiler emits. The functions of the runt
 their names, `rt.common.Print.` and the like, whose end is the line of their declaration, and never writes them in; it declares
 the overflow intrinsics, `llvm.memcpy` and `llvm.memmove` it calls where the IR declares none, and every one it calls where it links the object.
 Of the monotonic clock it calls the system's `MonotonicNow`, and the runtime's `AllocationFailed` where the system refuses it (S25).
+Of a file read whole it calls the runtime's `CPath` and `FreePath`, the system's `ErrorKind` and `ErrorCode`, the runtime's
+`WaitCut` and `file.read.all`, the function the C# emitter writes for the read, which the runtime's IR holds (S1, S6); of a hash,
+a join, a split and a replace the standard library's `Sha256Hash`, `HexEncode`, `Join`, `Split` and `Replace` (H1, H2, X5, X6).
 Of a map it calls the functions of the standard library the C# emitter calls, `MapNew`, `MapKeys`, `MapHash`, `MapFastHash`,
 `MapRoom`, `MapControl`, `MapSlots`, `MapLongLookup`, `MapRehashMark`, `MapRehashPlace`, `MapEmpty`, `MapAdded`, `MapTripped`,
 `MapSwitched`, `MapGrow`, `MapGrown`, `MapCount`, `MapRetain`, `MapRelease`, `MapFree`, `MapShared`, `MapCopy`, `MapErase`,
