@@ -1165,8 +1165,15 @@ public sealed class CommandTests : IDisposable
             Directory.Delete(other);
         });
         ends.Start();
-        Assert.Empty(PlacesLeft(places, new HashSet<string> { before }, TimeSpan.FromSeconds(10)));
-        ends.Join();
+        try
+        {
+            Assert.Empty(PlacesLeft(places, new HashSet<string> { before }, TimeSpan.FromSeconds(10)));
+        }
+        finally
+        {
+            ends.Join(); // a thread that outlived the test would delete in a place its end removed, and end the run with it
+        }
+
         Directory.CreateDirectory(left);
         Assert.Equal([left], PlacesLeft(places, new HashSet<string> { before }, TimeSpan.FromMilliseconds(500)));
         Assert.Empty(PlacesLeft(Path.Combine(root, "none"), new HashSet<string>(), TimeSpan.FromSeconds(10)));
