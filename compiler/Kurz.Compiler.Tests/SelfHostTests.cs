@@ -319,7 +319,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     public void A_program_stage_1_builds_lets_go_of_every_list_it_made_once()
     {
         List<string> printed = ["exit 0", "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]",
-            "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: 9002100", "out: 3000"];
+            "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: 9002100", "out: 4500"];
         foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
         {
             Assert.Equal(printed, BuiltByStage1(Lists, name, runtime));
@@ -370,7 +370,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             b.Items = ys[1..<30000]
             sum = sum + xs[0] + ys[0] + b.Items.Count + b.Items[0]
             mut ss = [Grown("a", 18), Grown("b", 18)]
+            pair = ss
             ss.Insert(1, Grown("c", 18))
+            trio = ss
             first = ss.RemoveAt(0)
             Held h = ss
             ts = ss
@@ -392,7 +394,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             mut vs = [Grown("e", 18), first]
             vs.Clear()
             vs.Add("v")
-            kept = kept + Size(h) + ss.Count + us.Count + tail.Count + vs.Count
+            kept = kept + Size(h) + ss.Count + us.Count + tail.Count + vs.Count + pair.Count + trio.Count
             mut zs = [1, 2]
             for z in zs {
                 zs.Add(z)

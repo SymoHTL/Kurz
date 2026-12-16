@@ -151,7 +151,8 @@ flowchart TD
         gives a corpus case it reads another verdict than this compiler's or the header's, reads fewer cases than its
         floor per system, fails its own test blocks, or builds a program whose run under the fenced allocator or
         behind the count of 64 mebibytes prints other lines than this compiler's program of it
-        (`A_program_stage_1_builds_lets_go_of_every_string_it_made_once`); TraceTests, red on a trace
+        (`A_program_stage_1_builds_lets_go_of_every_string_it_made_once` and
+        `A_program_stage_1_builds_lets_go_of_every_list_it_made_once`); TraceTests, red on a trace
         other than the one each Linux program pins: its frames, names and lines, the cut and its count, the
         switch KURZ_TRACE=0, the release build with and without --lines, an executable stripped of its symbols
         or of its line tables, and a stack overflow's error line, cut trace and exit code in a test build and a
@@ -211,10 +212,12 @@ flowchart TD
         BrokenPipe, on a write a deadline cut that lands in a file other than its own, and on a build for Windows that does not lay
         out each call on a file and on a socket through the calls of Windows and of Winsock, that links `ws2_32` or reaches a call
         of Winsock in a program that makes no socket, that waits on a socket otherwise than by a poll of the driver of Winsock,
-        that submits a poll of a socket to the driver with no call of `PollTaken` before it or gives the socket's slot up other
-        than at the poll's packet (the IR of `PollSubmit` and `Completed`, which no run of two threads polling one socket holds),
-        that leaves either the colon of a drive or -4099, `Other`, out of its creation of directories (the IR of
-        `CreateDirectories`, which no run on Windows holds),
+        that submits a poll of a socket to the driver with no call of `PollTaken` before it, gives the socket's slot up other
+        than at the poll's packet, or runs a turn of a worker with no look at its port while a poll of its own stands
+        (`PollsOut` before `Polled` in `WorkerTurn`), that looks a closed socket's slot up outside the lock of the table of the
+        sockets (`UnmarkSocket`), that ends its creation of directories other than at the root of the path's prefix
+        (`RootBytes` in `Created`) or with other than -4099, `Other` (the IR of `PollSubmit`, `Completed`, `WorkerTurn`,
+        `UnmarkSocket` and `Created`, which no run on Windows holds),
         that sets `IPV6_V6ONLY` on a listener, or that refuses a corpus case a build for Linux builds (`RunCase`, `NotEmitted`,
         one list on every system).
         IntrinsicTests and HashTests, which run SSE4.1, AES and SHA, the build for native AVX and the build for

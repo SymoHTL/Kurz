@@ -15,7 +15,7 @@ types whose cases reach one union by many fields multiplies the paths: issue 821
 
 Stage 1's own tree, `compiler/kz/compiler.kz`, is such a tree: its expressions are a union, `Expr`, whose cases hold `Expr` in
 their fields. A member's call that held a list of expressions and a string whose parts held an expression each added paths into
-`Expr`, and the C# compiler's check of `compiler.kz` grew many times slower with them (issue 821). The build of pull request 831
+`Expr`, and the C# compiler's check of `compiler.kz` grew slower with them, from 7.1 s to 86.2 s (issue 821). The build of pull request 831
 keeps a hole of a string as its source text and a member's call as a call of `.`, which add no path.
 
 Pull request 826 fixed the C# checker's walk: it keeps every data type and class it met for the whole question, as rustc answers

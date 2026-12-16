@@ -1,6 +1,6 @@
 ---
 name: a-count-of-the-descriptors-holds-the-pollers-of-the-workers
-description: The case system/parallel-file-crash.kz counted every entry of /proc/self/fd before and after a run whose crash closes two files, and the gates job read two fewer on pull requests 814, 819 and 816 and a local run of the gates one more (2026-12-14), none of which touches the runtime, and a load of four programs at once read from two fewer to five more in 31 of 50 rounds. Each worker thread of the scheduler opens its poller, an epoll, at its own start, which can come after any count, and on `main` of that day a crash answered the attempt before its heap's files closed; a count of a process's descriptors in a case leaves out each `epoll` (the flags `02000002` in its fdinfo) and is read where nothing it counts can still close
+description: The case system/parallel-file-crash.kz counted every entry of /proc/self/fd before and after a run whose crash closes two files, and the gates job read two fewer on pull requests 814, 819 and 816 and a local run of the gates one more (2026-12-14), none of which touches the runtime, and a load of four programs at once read from two fewer to five more in 31 of 50 rounds. Each worker thread of the scheduler opens its poller, an epoll, at its own start, which can come after any count, and on `main` of that day a crash answered the attempt before its heap's files closed; a count of a process's descriptors in a case leaves out each descriptor whose fdinfo gives the flags `02000002`, read and write and close-on-exec with no `O_NONBLOCK`, which each `epoll` of the runtime gives from its creation and no other descriptor of the runtime gives, its `eventfd`s being non-blocking (`02004002`), and which a blocking socket or `eventfd` made close-on-exec gives too, and is read where nothing it counts can still close
 metadata:
   type: feedback
 ---
@@ -37,10 +37,12 @@ Under that load, on 2026-12-14, the case as it was failed 31 of 50 rounds, from 
 
 ## What to do
 
-- A count of a process's descriptors in a case leaves out the pollers of the worker threads: each descriptor whose fdinfo gives the
-  flags `02000002`, an `epoll`'s, whoever opened it and whether or not it waits on something, so that a poller counts in no count
-  whenever its worker starts; the files a case is about have `O_LARGEFILE` among their flags, `02100001` for a file made to write
-  on Linux x86-64, and are counted (a probe, 2026-12-15).
+- A count of a process's descriptors in a case leaves out the pollers of the worker threads: it leaves out each descriptor whose
+  fdinfo gives the flags `02000002`, read and write and close-on-exec with no `O_NONBLOCK`, which each `epoll` of the runtime gives
+  from its creation and no other descriptor of the runtime gives, its `eventfd`s being non-blocking (`02004002`), so that a poller
+  counts in no count whenever its worker starts; a blocking socket or `eventfd` made close-on-exec gives those flags too and is left
+  out with them; the files a case is about have `O_LARGEFILE` among their flags, `02100001` for a file made to write on Linux x86-64
+  and `02400001` on AArch64, and are counted (a probe, 2026-12-15).
 - The read of the fdinfo of the listing's own number, closed by then, fails with `NotFound` (a probe on Linux x86-64, 2026-12-14):
   the read takes that number, the lowest free one, for a descriptor of its own while the system looks its path up. So the listing's
   own entry counts in no count.

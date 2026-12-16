@@ -444,10 +444,14 @@ Gate: review rule "rules for sessions".
   line `text-hole-kinds-fenced` holds them), and, in the compiler written in Kurz, a string borrowed as a
   member's target, a call's argument or an operand across an assignment in an arm of a postfix `else`
   inside the expression, which the C# checker refuses (M7) and stage 1 built, found on 2026-12-15 in the
-  reading of the round of pull request 831 (stage 1's test block of its refusal, `ArmAssigns`, holds it)
+  reading of the round of pull request 831 (stage 1's test block of its refusal, `ArmAssigns`, holds it),
+  and a list a variable holds, read as an item, a part, `Contains` or a call's argument across a change
+  of it by `Add`, `AddRange`, `Insert`, `RemoveAt`, `Clear` or a write of an item in such an arm, found on
+  2026-12-15 in the readings of the rounds of pull requests 836 and 839 (the same test block holds it)
   ([knowledge/a-borrow-outlives-its-source.md](knowledge/a-borrow-outlives-its-source.md)). Each
-  such construct has a line in a fenced program of `ListTests`, and a refusal counts every form that
-  changes a place. Gate: `compiler-tests`
+  such construct of the C# compiler has a line in a fenced program of `ListTests`, and each of stage 1
+  a check in its test block of the refusal (`ArmAssigns`), and a refusal counts every form that changes
+  a place. Gate: `compiler-tests`
   (`ListTests.No_block_is_read_or_written_after_it_is_freed`, and `CheckerTests` for the changes
   the walk counts, `SelfHostTests.Stage_1_s_own_tests_pass_under_kurz_test` for stage 1's refusal) for the shapes those tests hold; a borrowing construct no program reaches, and a
   change the walk does not count: review rule "compiler".
@@ -624,7 +628,7 @@ Gate: review rule "rules for sessions".
     - the floor of `RunTests` (`RunFloor`), held on each system to a bound: `main`'s floor plus the
       pull request's own change to it, its floor less the merge base's, so that a merge that lost the
       cases either side added is caught. On Linux the floor is the count of cases measured on the
-      merged tree in the image the `gates` job runs in (the floor set to 999 for that one run only,
+      merged tree in the image the `gates` job runs in (the floor set to 9999 for that one run only,
       so that the test fails and names the count), and a Linux count below its bound needs the
       owner. On Windows, where nothing here measures a count, the floor is its bound, which the
       `compiler-windows` run holds. The bound is this rule's reading of the owner's approval of the

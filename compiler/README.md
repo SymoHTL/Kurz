@@ -526,9 +526,11 @@ name (A3, A4); the text it makes of a number or of a `data` value to print it is
 go of once printed. It reads unions, written
 `A | B` and named, `union Pet(Cat, Dog)`, of those types and of other unions, a `void` case in a function's result alone (D9,
 D22, D23, O10): a value of a case where its union stands, `==` and `!=` on two values of one union (D3) and on two unions
-whose first cases are the same and one of which holds every case of the other, in either order, a pair whose first cases differ
+written with `|` whose first cases are the same and one of which holds every case of the other, in either order, a pair whose first cases differ
 being `type-mismatch` (D3; design record, section 4: the owner, 2026-12-14, issue 817, comment 7690978582, "Keep the widening"),
-a case read as the other's case where it widens into it, `int | string` beside `long | string` compared as `long | string`, as
+a named union beside another union being `type-mismatch` (D3, D23),
+a case read as the other's case where it widens into it, `int | string` beside `long | string` compared as `long | string`, its
+first case read as `long` before the first cases are compared, as
 the C# checker reads it *(assumed: the record's reading of a case that widens, which the answer's words do not name)*, and
 the print of a union, the text of its case; `match` as a statement and as a value (C4,
 C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with arms of a type, with a name or none, of a literal,
@@ -547,7 +549,8 @@ part past the string raises
 (X4); and `<`, `<=`, `>` and `>=` on two strings, by their bytes (T32). It reads lists (M9, M11): `List<T>` and `Bytes`, a
 `List<byte>`, of every type it reads, lists among them, made by `List<T>()` and `Bytes()` and by a literal `[a, b]`, which takes
 the list type that stands there or the one list type among the cases of a union there, and else the type of its items, `[]` and
-items of no one type `cannot-infer` (T27), a `..` before an item `syntax` and an item past a `byte` `constant-overflow`; a list's
+items of no one type `cannot-infer` (T27), but items of more than one type that are all integers, a `byte` among them, or among
+which a union stands, which it says `not supported` to, a `..` before an item `syntax` and an item past a `byte` `constant-overflow`; a list's
 `Count`, its item `xs[i]` and its part `xs[a..<b]` and `xs[a..b]`, at positions of an `int`, a `long` or a `byte`, whose position
 outside the items raises `index-out-of-range` and whose end before its start `reversed-range-at-run-time`, or `reversed-range`
 where both ends are literals (C8); `Add`, `AddRange`, `Insert`, `RemoveAt` and `Clear`, and the write of an item, `xs[i] = v`,
@@ -571,13 +574,14 @@ rules it reads raise them, among them `syntax` for a hole that holds no expressi
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
 change of case given an argument that none of their forms takes, which it reads before it says `not supported` to the list
 `Split` gives and to a change of case, and for `List<T>()`, `Bytes()` and a conversion given another count;
-`type-mismatch` for a `for` over a value that is no list, an index that is no integer, a list's member given a value of another
-type and a conversion of a value that is no number; `constant-overflow` for a literal beside a `byte` that does not fit one;
+`type-mismatch` for a `for` over a value that is no list, an index that is no integer, a list's member and `string.FromUtf8Lossy`
+given a value of another type and a conversion of a value that is no number; `constant-overflow` for a literal beside a `byte` that does not fit one;
 `syntax` for an index or an end of a part that is missing, the count and the types of a member's arguments read before the `mut`
 of its variable, as the C# checker reads them; and `redeclared` for a function or a type named as a name every file sees, which the
 `; names:` line of the runtime's IR lists (V9, W1). To every other construct and every other error, a base, `with`, a body, generic parameters and a default among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member, a
 write of an item through a variable without `mut` whose value or position is an error too, where the C# compiler gives two errors,
+a type that is none of the file's types, in `List<T>()` among them, to which the C# compiler gives `unknown-name` (V10),
 a member of a value that is no `data` value and no value of an enum, read or assigned, which the C# compiler reads or refuses
 with `unknown-name` (V10), but a list's `Count` and a string's `Bytes`, which this section names,
 a union with generic parameters, one that holds itself through lists alone, with no `data` type between, which the C# compiler
@@ -587,8 +591,8 @@ fields, an arm of a value after a postfix `else`, a valued `match` with two or m
 among its cases, a `char`, `Map`, `Split` and `string.Join`, the `int?` of the `IndexOf` of a
 string and of a list, which it reads with no `null`, a change of case, `Substring` given a value that is no number, a list's other
 members, a change of a list that no variable
-holds, a field's list among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list of items of more than one type where no
-list type stands, numbers of two types among them, a range of `byte`s and a `match` on one, a sum of literals where a `byte`
+holds, a field's list among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
+of more than one type and all integers, or among which a union stands, a range of `byte`s and a `match` on one, a sum of literals where a `byte`
 stands or beside a `byte` that it does not fit, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
 call on a type's name, two
@@ -631,9 +635,9 @@ lets go of the values made in it that nothing took, the last made first, the end
 of those its variables hold, and an assignment of the value its place held, after it stores the new one. A parameter, a field read and
 a loop's variable borrow their value, as nothing changes their place while it is in use: a function reaches no variable of the code
 that calls it (F16) and takes no `mut` parameter, and an arm of a postfix `else` inside an expression assigns no place of a counted
-type, and no field on a path through a block, declared before the arm, both of which stage 1 says `not supported` to; an item read
-takes a count of its own; and a literal
-holds no block. The runtime's
+type, and no field on a path through a block, declared before the arm and changes no list a variable declared before it holds, by a method or a write of an item, all of
+which stage 1 says `not supported` to (M7); an item read
+takes a count of its own; and a literal holds no block. The runtime's
 `retain.string` and `release.string` count a string's block, the standard library's `ListRetain` and `ListRelease` a list's, and
 functions of the module, `stage1.retain.` and `stage1.release.` with the name of the type, the strings and lists a `data`
 value's fields, a union's case and a list's items hold, field by field, by the case's tag and item by item, the last holder of a
@@ -667,7 +671,7 @@ A hole is kept as the source of its expression, which the parser reads once wher
 not parse is `syntax` before any check, as the C# parser finds it, and the emitter reads again where it makes the hole, and a call
 of a member is the
 call of `.` and the member's name with the value as its first argument, as Rust reads a method's call, so that the tree's types
-reach `Expr` in no more ways than the constructs stage 1 read without them: the C# compiler's check of `compiler.kz` grew with the ways its types reach `Expr`, from 7 to 86 seconds for a list
+reach `Expr` in no more ways than the constructs stage 1 read without them: the C# compiler's check of `compiler.kz` grew with the ways its types reach `Expr`, from 7.1 to 86.2 seconds, as issue 821 gives them, for a list
 of them in `Member` and parts that hold one in `Str`, before pull request 826 (issue 821,
 `knowledge/a-tree-whose-types-reach-a-union-by-many-paths-slows-the-checker.md`).
 

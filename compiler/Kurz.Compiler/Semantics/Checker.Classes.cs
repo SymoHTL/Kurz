@@ -1529,6 +1529,17 @@ public sealed partial class Checker
     private FieldSymbol? ImplicitField(string name) =>
         !InStaticMember() && CurrentClass() is { } c && c.Field(name) is { } field && (Initializing() is not { } being || c.Fields.IndexOf(field) < c.Fields.IndexOf(being)) ? field : null;
 
+    /// <summary>
+    /// K7: whether a name before a member reads a member of the class around the place rather than a name every file sees, as C#'s
+    /// lookup of a simple name finds a member of the enclosing type first: a field the place reaches (§4, the owner, 2026-12-15, issue
+    /// 827, comment 7731847147, "The field, always"), and, for a name every file sees, <c>Log</c> among them, a property of the class, or
+    /// in a field's default a field declared after it, which is <c>unknown-name</c> there as the name alone is (assumed: question 4
+    /// of the reading of pull request 839's round, at its default).
+    /// </summary>
+    private bool MemberBeforeName(string name) =>
+        ImplicitField(name) is not null
+        || (IsBuiltInName(name) && (ImplicitPropertyOf(name) is not null || (Initializing() is not null && CurrentClass()?.Field(name) is not null)));
+
     /// <summary>K7, K19: inside a <c>static</c> member, a name that is a field of an instance of its class, which is <c>static-mismatch</c>.</summary>
     private bool InstanceFieldInStatic(string name, int line)
     {
