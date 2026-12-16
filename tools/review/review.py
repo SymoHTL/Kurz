@@ -44,7 +44,9 @@ review counts none; `--dry-run` and `--plan` post nothing, that label included. 
 `usage-limit` before any paid pass, no pass done and no call billed, takes its own label off again and
 counts none (the owner, 2026-11-02, issue 156), and so does a run that ends with `budget`, out of time,
 paid passes or not (the owner, 2026-12-15), since the run after it replays what converged and continues;
-a refused removal ends the run as `failed`. On a pull request whose
+a refused removal ends the run as `failed`. A second run of one head that ends with `budget` keeps its
+label and is the round (the owner, 2026-12-16, issue 39, comment 7768164197): the state a run stores names
+the head a run of it ran out of time on, and a run of that head carries it on. On a pull request whose
 labels count kit.ROUND_CAP rounds (kit.review_rounds) every run with a file the replay cache does not
 answer ends before its first pass as `REVIEW DID NOT COMPLETE (cap)`, in CI with the status `error`
 that names the cap: the refusal is inside the job, since a job its `if` skips reports success
@@ -1082,7 +1084,8 @@ def review(argv):
         to report a failure must not start the reporting again. An oversized diff gets no note
         here: the skip note, posted once per reason, says it. `status` is the description of the
         error status where the kind alone does not say enough. `uncounted` is the round's label
-        this run took off again, because it paid no pass before the usage limit or ran out of time: its note and
+        this run took off again, because it paid no pass before the usage limit or was the first run of its head
+        to run out of time: its note and
         its status say so."""
         detail = harmless(public(detail))
         print(f"REVIEW DID NOT COMPLETE ({kind}): {detail}")
@@ -1092,7 +1095,8 @@ def review(argv):
             key = note_wanted(notes, "cap" if kind == "cap" else "failed", sha=head) if kind != "oversized" else None  # the cap's own note, past any failure
             why = "no pass was paid" if kind == "usage-limit" else "it ran out of time"
             again = "after the reset the message names" if kind == "usage-limit" else \
-                "now: what converged is replayed, and the run continues with the rest"
+                "now: what converged is replayed, and the run continues with the rest; a second run of this head that runs " \
+                "out of time is the review round"
             # a run the usage limit ended that posted something keeps the tail it had before a run out of time was no round
             tail = (f"{'What it posted stands, but' if told_any else 'This pull request is not reviewed:'} {why}, so this run "
                     f"is no review round, and its label `{uncounted}` was taken off again. Run it again {again}.") \
@@ -1311,9 +1315,12 @@ def review(argv):
                            f"the next round.\n\n{marker('note', wanted)}")
         cached = {f["path"]: block_hash(f["block"]) for f in files if f["path"] in replay}
         cached.update({f["path"]: block_hash(f["block"]) for f in todo if f["path"] not in unconverged and f["path"] not in unposted})
+        # the head a run of it ran out of time on, carried on by every run of that head: the second such run is the round
+        ran_out = isinstance(state, dict) and state.get("budget") == head
+        mark = {"budget": head} if ran_out or (incomplete and incomplete[0] == "budget") else {}
         forge.save_state(state_comment and state_comment["id"],
                          f"Automated review state for `{head[:8]}`: {summary}. {len(replay)} files replayed; {cut}.\n\n"
-                         f"{marker('state', {'v': 1, 'key': key, 'head': head, 'files': cached})}")
+                         f"{marker('state', {'v': 1, 'key': key, 'head': head, 'files': cached, **mark})}")
         also = f" The review did not complete either ({incomplete[0]}): {incomplete[1]}." if incomplete else ""
         if unposted:
             return stop("failed", f"{lost} findings on {', '.join(sorted(unposted))} could not be posted, as threads or as parts on the lows issue. Their text is in "
@@ -1323,9 +1330,11 @@ def review(argv):
             # A run the usage limit ended before any paid pass, no pass done and no call billed, is no round (the owner,
             # 2026-11-02, issue 156), and so is a run that ran out of time, `budget`, paid passes or not (the owner,
             # 2026-12-15: "a run that used up the budget doesnt count"): what converged is replayed, so the run after it
-            # continues. Such a run takes its own label off again, before its note and its status say so.
+            # continues. Such a run takes its own label off again, before its note and its status say so. A second run of one
+            # head that runs out of time is the round (the owner, 2026-12-16, issue 39, comment 7768164197): a batch that cannot
+            # converge in the job's time would end every run on `budget`, each paid and none a round.
             free = incomplete[0] == "usage-limit" and not passes and not cost and not any(r["error"] and r["error"].cost for r in results)
-            if counted and (free or incomplete[0] == "budget"):
+            if counted and (free or (incomplete[0] == "budget" and not ran_out)):
                 try:
                     forge.unlabel(counted)
                 except kit.Refused as refusal:  # a name of one letter before the colon reads as a drive in the ledger's anchor
@@ -1336,6 +1345,11 @@ def review(argv):
                                           f"{label_unknown(counted, 'taken off again', 'it was taken off', refusal)}")
                 print(f"  took the label {counted} off again: {'no pass was paid' if free else 'the run ran out of time'}, so this run is no review round")
                 return stop(incomplete[0], f"{incomplete[1]}. Posted so far: {summary}", uncounted=counted)
+            if counted and incomplete[0] == "budget":
+                print(f"  kept the label {counted}: a run of this head ran out of time before, so this run is the review round")
+                return stop("budget", f"a run of this head ran out of time before, so this run is the review round, and its label "
+                                      f"`{counted}` stays. {incomplete[1]}. Posted so far: {summary}",
+                            status="review did not complete: budget, the second run of this head out of time: the round")
             return stop(incomplete[0], f"{incomplete[1]}. Posted so far: {summary}")
         if in_ci and not local:
             # A review at the pass cap completed: its findings are threads, and it says what it is.

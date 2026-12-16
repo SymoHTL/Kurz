@@ -190,8 +190,9 @@ Each line names a trap; its evidence is in the entry it links.
    PARTLY, never PASS. Gate: `self-tests` (each tool has its floor and refusal cases).
 4. **No retry of a failure.** A red gate is fixed, not re-run; a retry is for infrastructure,
    after you know why it failed. One case is no retry: a review that stopped on `budget` is
-   continued by running it again, because what converged is replayed and the run that stopped took
-   its round's label off again (the rule "A pull request gets at most one review round").
+   continued by running it again, because what converged is replayed and the first run of a head
+   that stopped so took its round's label off again; a second run of that head that stops on
+   `budget` is the round (the rule "A pull request gets at most one review round").
    `judgment step`
 5. **A paid result is in the log before it is posted.** A tool whose result cost money or time
    prints it in full, in an encoding that cannot fail on a character, before the first write that
@@ -285,8 +286,10 @@ Each line names a trap; its evidence is in the entry it links.
   pins the clause; asking the approval is a `judgment step`.
 - A review run that failed (the status says `error`): read the run's last line,
   `REVIEW DID NOT COMPLETE (kind)`. `usage-limit`: wait for the reset, do not run it again now.
-  `credential`: the owner fixes the secret. `budget`: run it again; what the run found is posted,
-  what converged is replayed, and the run took its round's label off again, so the next run continues. `base`: the pull request does not
+  `credential`: the owner fixes the secret. `budget`: run it again on the same head; what the run found is posted,
+  what converged is replayed, and the first such run of a head took its round's label off again, so the next run continues;
+  the second run of that head that ends on `budget` keeps its label and is the round, a round at the cap that did not
+  complete, whose merge needs the owner's approval for that head (the over-red rule). `base`: the pull request does not
   target `main`, so a status on its head would vouch for a diff nobody reviewed; retarget it, or
   review it off the pipeline. `cap`: the pull request had its one review round, and this head has a
   file the cache does not answer; no run follows, and the rule "A pull request gets at most one
@@ -295,7 +298,7 @@ Each line names a trap; its evidence is in the entry it links.
   request is a round whatever kind it ends with (that rule), so running it again after any of
   them, `usage-limit`, `head-moved` and the reviewer's own defects among them, takes the
   one round, and after it no run follows; but a run that `usage-limit` ended before any paid pass,
-  and a run that ended on `budget`, took its label off again, says so in its note and its status,
+  and the first run of a head that ended on `budget`, took its label off again, says so in its note and its status,
   and is no round, so the run after it is the round, after the reset for the limit.
   `judgment step`
 - A branch behind `main` fails what `main` already fixed: update the branch before debugging. At
@@ -681,10 +684,14 @@ Gate: review rule "rules for sessions".
   review run that labelled the pull request: a run with files to review, in CI or off the
   pipeline, puts the label `review-round-<n>` on before its first pass, and it is a round whatever
   follows (a pass, a failure, a limit after a paid pass), but for a run that the usage limit ends
-  before any paid pass, no pass done and no call billed (the owner, 2026-11-02, issue 156), and a run
-  that ends on `budget`, out of time, paid passes or not (the owner, 2026-12-15: "a run that used up
-  the budget doesnt count"), since the run after it replays what converged and continues: such a run
-  takes its own label off again and is no round, and a refused removal ends it as `failed`
+  before any paid pass, no pass done and no call billed (the owner, 2026-11-02, issue 156), and the
+  first run of a head that ends on `budget`, out of time, paid passes or not (the owner, 2026-12-15: "a
+  run that used up the budget doesnt count"), since the run after it replays what converged and
+  continues: such a run takes its own label off again and is no round, and a refused removal ends it
+  as `failed`; the second run of that head that ends on `budget` keeps its label and is the round (the
+  owner, 2026-12-16, issue 39, comment 7768164197), since a batch that cannot converge in the job's time
+  would otherwise end every run on `budget`, each paid and none a round: the state the reviewer stores
+  names the head a run of it ran out of time on, and every run of that head carries it on
   ([knowledge/a-limit-before-any-paid-pass-is-no-round.md](knowledge/a-limit-before-any-paid-pass-is-no-round.md));
   a dry run, `--plan` and a run that ends before
   the label (closed, the secret missing, nothing to review, the cap) put none on. The count is the
@@ -725,13 +732,14 @@ Gate: review rule "rules for sessions".
   every file of the head, from the head's `review` status. Where it did not, or where the status does
   not show it, the refusal says that taking `main` makes the review of the new head end as `cap`
   before any pass and that the merge needs the owner's choice. Gate: `self-tests` (the count, the label before
-  the first pass, the label taken off again at a limit before any paid pass and at a run out of time, and kept after a paid pass before a limit, after another failure
+  the first pass, the label taken off again at a limit before any paid pass and at the first run out of time of a head, and kept at the second run out of time of that head, after a paid pass before a limit, after another failure
   and on a cancel, a refused removal, the end at the cap and its status, the run at the cap that only replays; the move to the collection ticket in
   `pr-findings`, in the resolve command, in the cap command and in the merge tool, whose wiring of it is
   `merge_pr.held_by`; a section posted with no reading, which the cap command refuses; the merge tool's refusal of a
   branch behind `main` at the cap, `merge_pr.taking_main`); what the reading says,
   starting no run at the cap and the rest of the check that a head replays (what `main` changed, and whether the title and the description are as the round read them) are a `judgment step`; a
-  label taken off or put on by hand, a second open issue that carries the label, two runs of one
+  label taken off or put on by hand, the reviewer's state comment edited or deleted by hand, which
+  holds the head a run ran out of time on, a second open issue that carries the label, two runs of one
   pull request that start at the same moment, and a dry run, which puts on no label: HAZARD (#41).
   The gates job lists the ticket with `issues: read`, which `ci-config` pins.
 - **A finding above low is a thread, and a thread is answered by an edit.** On the design
@@ -821,7 +829,8 @@ force, so none names a gate.
   once, resolve, mark it Ready. Retired on 2026-12-15 by the owner's answer to an audit of these
   rules: at the cap of one no round follows a round, so the walk had no round to push for.
 - `budget` and "a cut-off" among the ends after which a review run is a round: retired by the owner
-  on 2026-12-15 ("a run that used up the budget doesnt count").
+  on 2026-12-15 ("a run that used up the budget doesnt count"), and narrowed on 2026-12-16 to the
+  first run of a head that ends on `budget` (issue 39, comment 7768164197): the second is the round.
 
 ## Reference Docs
 
@@ -845,7 +854,7 @@ force, so none names a gate.
 | title, description and commit messages of a pull request; breadth; answered findings (`pr-*`) | record samples, and the expectations of the corpus cases the compiler does not emit, being right: nothing runs them (#1) |
 | the reviewer's pinned model, the environment of its call, what a failed run keeps, and the merge tool's read of a status from the endpoint that names its creator (`self-tests`) | that the `review` status came from a completed review (#11), and that the ruleset still accepts the status: seen once on 2026-10-07, re-checked by nothing, failing closed (#24) |
 | low findings collected on one issue instead of threads (`self-tests`) | that GitHub starts the review workflow: the event policy for `pull_request_target` (#10) |
-| at most one review round per pull request, and at the cap a finding moved to the collection ticket (`self-tests`) | the round labels, which anyone who may triage can change, a second issue with the collection label, two runs that start at the same moment, and a dry run, which no label counts (#41) |
+| at most one review round per pull request, and at the cap a finding moved to the collection ticket (`self-tests`) | the round labels, which anyone who may triage can change, the reviewer's state comment, which holds the head a run ran out of time on, a second issue with the collection label, two runs that start at the same moment, and a dry run, which no label counts (#41) |
 | | the author and committer address a push publishes (#12) |
 | | a title or description edited after the review (#13) |
 | | a merge by the button, which skips what only the merge tool does (#14) |
