@@ -738,8 +738,8 @@ bool IsRefused(string word) => match word {
 string Cut(Bytes source, int from, int to) => string.FromUtf8Lossy(source[from..<to])
 
 // The tokens of the file: the line's end, which ends a statement (L2); a comment, `//` to the end of its line, skipped (L3); a
-// number literal in decimal digits (L11), whose suffix, prefix and fraction are `not supported`, as is a literal of more than 18
-// digits or with a leading zero, a limit of this compiler's own; a name of ASCII letters, digits and `_` (L9), one that starts
+// number literal in decimal digits (L11), whose suffix, prefix and fraction are `not supported`, as is a literal past the range of
+// a `long` (L10) or with a leading zero, a limit of this compiler's own; a name of ASCII letters, digits and `_` (L9), one that starts
 // with `_` not read; a word of the subset or one this compiler refuses (IsKeyword, IsRefused); a string literal (LexString); and
 // a sign (LexSign). A string literal with holes is one token of its source, from its `"` to its `"`, which the parser reads again
 // (ParseTemplate); the lines start at `first`.
@@ -774,8 +774,14 @@ List<Token> | Fail Lex(Bytes source, int first) {
                 return Unsupported(line, "a number literal with a fraction")
             }
 
-            if at - start > 18 || (at - start > 1 && c == 48) {
-                return Unsupported(line, "a number literal of more than 18 digits or with a leading zero")
+            if at - start > 1 && c == 48 {
+                return Unsupported(line, "a number literal with a leading zero")
+            }
+
+            // L10: a literal past a `long` is a `ulong` in the C# checker, or past that `constant-overflow`, neither of which this
+            // compiler reads; 19 digits of the same count compare as their values
+            if at - start > 19 || (at - start == 19 && Cut(source, start, at) > "9223372036854775807") {
+                return Unsupported(line, "a number literal past the range of a `long` (L10)")
             }
 
             tokens.Add(Token(Tk.Number, Cut(source, start, at), line))
@@ -2911,13 +2917,13 @@ List<string> | Fail HoleWords(Token t) {
 }
 
 // The value of a number literal's text, read digit by digit with no check of a bound or of a byte: it rests on the lexer's
-// guards (Lex), which say `not supported` to a literal of more than 18 digits, to one with a leading zero, and to one with a
-// suffix, a prefix or a fraction before this reads the token, so that the text is 1 to 18 decimal digits, whose value a `long`
+// guards (Lex), which say `not supported` to a literal past the range of a `long`, to one with a leading zero, and to one with a
+// suffix, a prefix or a fraction before this reads the token, so that the text is 1 to 19 decimal digits, whose value a `long`
 // holds.
 long Digits(string text) {
     mut long value = 0
     for b in text.Bytes {
-        value = value * 10 + long(b) - 48
+        value = value * 10 + (long(b) - 48)
     }
 
     return value
@@ -12011,6 +12017,15 @@ test "a constant past an int is constant-overflow, a division by a constant zero
     check(Verdict("x = 5\nprint(x / 0)\n") == "2 constant-divide-by-zero")
     check(Verdict("print(1 % (2 - 2))\n") == "1 constant-divide-by-zero")
     check(Verdict("enum Plan \{ Free = 0 }\nx = 5\nprint(x / Plan.Free.Number)\n") == "ok true")
+}
+
+test "a literal of 19 digits a long holds is read, and one past a long is not supported" {
+    check(Verdict("long Big() => 2305843009213693952\nprint(Big())\n") == "ok true")
+    check(Verdict("long Big() => -2305843009213693952\nprint(Big())\n") == "ok true")
+    check(Verdict("long Big() => 9223372036854775807\nprint(Big())\n") == "1 not supported")
+    check(Verdict("print(9223372036854775808)\n") == "1 not supported")
+    check(Verdict("print(99999999999999999999)\n") == "1 not supported")
+    check(Verdict("print(007)\n") == "1 not supported")
 }
 
 test "a range of literals whose end lies before its start is reversed-range" {
