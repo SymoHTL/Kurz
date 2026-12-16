@@ -36,6 +36,19 @@ until one side writes.
 
 Case: [values/copy-on-assign.kz](../corpus/values/copy-on-assign.kz)
 
+Case: [values/copy-on-assign-recursive.kz](../corpus/values/copy-on-assign-recursive.kz)
+```kurz
+data End
+data Node(int Value, Node | End Rest)
+
+mut xs = [Node(1, End), Node(2, End)]
+ys = xs
+xs[0] = Node(9, xs[1])
+print(xs)
+print(ys)
+print(xs == ys)
+```
+
 ### M4 (decided, §4) Assigning into a path
 
 Assigning to a field at the end of a path that starts at a `mut` variable changes that variable's
