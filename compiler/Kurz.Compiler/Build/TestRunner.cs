@@ -133,7 +133,9 @@ public static class TestRunner
     /// <summary>
     /// Y3, Y12, Y16: the result of a test's process. The process writes its result line last, <c>test "name" ... ok</c> or
     /// <c>test "name" ... FAILED (seed N)</c> with its words under it, each indented by four spaces, and ends with 0 where the test passed
-    /// and 1 where it failed (the runtime's <c>RunTests</c>): that line and its words are taken off the end of its output. A process past
+    /// and 1 where it failed (the runtime's <c>RunTests</c>): that line and its words are taken off the end of its output, wherever the line
+    /// starts, so that output with no line feed at its end, which a program the test started or a write through <c>extern "C"</c> leaves
+    /// (S17, R16), stands before it as the test's own. A process past
     /// the test's bound, which the run ended with its tree, fails it with <c>call-timeout</c> at the test's line and the words
     /// <c>timed out after</c> and the bound (Y16; §13, assumed there: the error of U40's bound read as that error, and the words in the
     /// shape of a crash's log line); any other end, a crash that ends the process, a stack overflow on Windows and
@@ -150,7 +152,7 @@ public static class TestRunner
         var failed = string.Create(CultureInfo.InvariantCulture, $"test {test.Written} ... FAILED (seed {seed})\n");
         bool? passed = null;
         List<string> words = [];
-        if (output.EndsWith(ok, StringComparison.Ordinal) && AtLineStart(output, output.Length - ok.Length))
+        if (output.EndsWith(ok, StringComparison.Ordinal))
         {
             passed = true;
             output = output[..^ok.Length];
@@ -176,13 +178,13 @@ public static class TestRunner
     }
 
     /// <summary>
-    /// Where the line <paramref name="failed"/> starts the last block of <paramref name="output"/>: at the start of a line, with nothing
-    /// after it but lines indented by four spaces, each ended; -1 where it stands nowhere so.
+    /// Where the line <paramref name="failed"/> starts the last block of <paramref name="output"/>, wherever it starts, after output with
+    /// no line feed at its end among it, with nothing after it but lines indented by four spaces, each ended; -1 where it stands nowhere so.
     /// </summary>
     private static int FailedAt(string output, string failed)
     {
         var at = output.LastIndexOf(failed, StringComparison.Ordinal);
-        if (at < 0 || !AtLineStart(output, at))
+        if (at < 0)
         {
             return -1;
         }
@@ -190,8 +192,6 @@ public static class TestRunner
         var rest = output[(at + failed.Length)..];
         return (rest.Length == 0 || rest.EndsWith('\n')) && Lines(rest).All(l => l.StartsWith("    ", StringComparison.Ordinal)) ? at : -1;
     }
-
-    private static bool AtLineStart(string text, int at) => at == 0 || (at > 0 && text[at - 1] == '\n');
 
     /// <summary>
     /// Y3: the block of a test: its result line, <c>test "name" ... ok</c> or <c>test "name" ... FAILED (seed N)</c>, and under it the

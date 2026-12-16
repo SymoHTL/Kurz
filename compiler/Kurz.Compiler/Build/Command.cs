@@ -487,7 +487,7 @@ public static partial class Command
                 return 1;
             }
 
-            return runner is { } r ? Tested(emitted.Tests, executable, source.Name, seed, r.Jobs, r.Output) : RunProgram(executable, program, root, error);
+            return runner is { } r ? Tested(emitted.Tests, executable, source.Name, seed, r.Jobs, r.Output, error) : RunProgram(executable, program, root, error);
         }
     }
 
@@ -495,17 +495,31 @@ public static partial class Command
     /// <c>kurz test</c>'s run of the built program (Y2, Y3, Y12, Y16): the program once for each test, in the caller's directory, with the
     /// command's environment and an empty standard input, as chapter 0 runs a case, at most <paramref name="jobs"/> at a time
     /// (<see cref="TestRunner"/>); each test's block on <paramref name="output"/> in the order of the file, then the counts; the exit code
-    /// 0 where every test passed, else 1 (Y3, Q4).
+    /// 0 where every test passed, else 1 (Y3, Q4). A failure of the run itself, which ends its schedule, is the command's own: its error
+    /// on <paramref name="error"/> in the form the command writes its own failures in, the counts of the tests whose blocks stand, none of
+    /// them not run (Y3, Y18), and the exit code 1 (the reading of issue 39, comment 7762969548; assumed: the words).
     /// </summary>
-    private static int Tested(IReadOnlyList<TestEntry> tests, string executable, string file, ulong seed, int jobs, TextWriter output)
+    internal static int Tested(IReadOnlyList<TestEntry> tests, string executable, string file, ulong seed, int jobs, TextWriter output, TextWriter error)
     {
         var passed = 0;
-        TestRunner.Run(executable, tests, file, seed, jobs, null, new Dictionary<string, string?>(), (i, result) =>
+        var reached = 0;
+        try
         {
-            output.Write(TestRunner.Block(tests[i], result, seed));
-            output.Flush();
-            passed += result.Passed ? 1 : 0;
-        });
+            TestRunner.Run(executable, tests, file, seed, jobs, null, new Dictionary<string, string?>(), (i, result) =>
+            {
+                output.Write(TestRunner.Block(tests[i], result, seed));
+                output.Flush();
+                passed += result.Passed ? 1 : 0;
+                reached++;
+            });
+        }
+        catch (Exception e)
+        {
+            error.Write($"error: the run of the tests ended before its last test\n  note: {e.Message.Replace("\n", "\n    ", StringComparison.Ordinal)}\n  help: the counts are those of the tests run before it\n");
+            output.Write(TestRunner.Summary(reached, passed));
+            return 1;
+        }
+
         output.Write(TestRunner.Summary(tests.Count, passed));
         return passed == tests.Count ? 0 : 1;
     }

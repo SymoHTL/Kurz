@@ -7,7 +7,8 @@ namespace Kurz.Compiler.Tests;
 /// <summary>
 /// Y3, Y11, Y12, Y16: the runner of <c>kurz test</c> (<see cref="TestRunner"/>): the order its results reach their reader in, the count
 /// of runs at once, its reading of a test's process, its block and counts, the seed a test's process starts from, a test's bound of time,
-/// and the built program's run of the one test <c>KURZ_TEST</c> names. <c>CommandTests</c> holds the command's run of them.
+/// the built program's run of the one test <c>KURZ_TEST</c> names, and the command's end where the run itself throws. <c>CommandTests</c>
+/// holds the command's run of them.
 /// </summary>
 public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -66,6 +67,38 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
         Assert.Equal("run 1", thrown.Message);
     }
 
+    [Fact]
+    public void A_run_that_throws_ends_the_command_with_its_own_error_the_counts_of_the_tests_it_reached_and_1()
+    {
+        // Y3 (the reading of issue 39, comment 7762969548; assumed: the words): the write of the second test's block throws, which ends the
+        // schedule; the command writes its own error, the counts of the one test whose block stands with none not run, and ends with 1
+        var compilation = Builder.Compile(SourceText.FromString("program.kz", "test \"a\" {\n}\n\ntest \"b\" {\n}\n\ntest \"c\" {\n}\n"), [], toolchain.Runtime, testBuild: true, tests: true);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var executable = toolchain.Build(compilation.Program, "run-throws");
+        using var output = new ThrowsOnce(1);
+        using var error = new StringWriter();
+        var code = Command.Tested(compilation.Program.Tests, executable, "program.kz", 5, 1, output, error);
+        Assert.Equal(
+            (1, "test \"a\" ... ok\n1 test: 1 passed, 0 failed, 0 not run\n", "error: the run of the tests ended before its last test\n  note: the output is closed\n  help: the counts are those of the tests run before it\n"),
+            (code, output.ToString(), error.ToString()));
+    }
+
+    /// <summary>A writer whose write after the first <c>kept</c> throws, as a write to a closed output does, and whose writes after it go on.</summary>
+    private sealed class ThrowsOnce(int kept) : StringWriter
+    {
+        private int left = kept;
+
+        public override void Write(string? value)
+        {
+            if (left-- == 0)
+            {
+                throw new IOException("the output is closed");
+            }
+
+            base.Write(value);
+        }
+    }
+
     private static readonly TestEntry Seventh = new("\"a\"", 7, TestRunner.DefaultBound);
 
     [Fact]
@@ -83,6 +116,17 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
         var result = TestRunner.Read(new Processes.BoundedRun(1, "x\ntest \"a\" ... FAILED (seed 5)\n    thrown \"down\" at f.kz:8\n    kept out at f.kz:9\n", "", true, ""), Seventh, "f.kz", 5);
         Assert.Equal((false, "x\n", ""), (result.Passed, result.Output, result.Error));
         Assert.Equal(["thrown \"down\" at f.kz:8", "kept out at f.kz:9"], result.Words);
+    }
+
+    [Theory]
+    [InlineData(0, "test \"a\" ... ok\n", "")]
+    [InlineData(1, "test \"a\" ... FAILED (seed 5)\n    thrown \"down\" at f.kz:8\n", "thrown \"down\" at f.kz:8")]
+    public void A_result_line_after_output_with_no_line_feed_at_its_end_is_taken_where_it_starts(int code, string line, string words)
+    {
+        // Y3, Y12: a program the test started with `Stdout(Stdio.Inherit)` (S17), or a write through `extern "C"` (R16), leaves `abc` with
+        // no line feed before the line the runtime writes; the test passed or failed as that line says, and `abc` is its output
+        var result = TestRunner.Read(new Processes.BoundedRun(code, "abc" + line, "", true, ""), Seventh, "f.kz", 5);
+        Assert.Equal((code == 0, "abc", words), (result.Passed, result.Output, string.Join('\n', result.Words)));
     }
 
     [Fact]
