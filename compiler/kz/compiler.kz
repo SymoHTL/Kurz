@@ -247,6 +247,17 @@ int Build(string file, Runtime runtime, string output, bool release) {
     return code
 }
 
+// Whether the function of the runtime's IR is the one a key of Wanted names: the key itself, or a name that starts with a key that
+// ends in a dot; the write of a descriptor, `rt.sys.WriteFile.`, is `rt.sys.WriteHandle.` in the runtime of Windows, since kernel32's
+// `WriteFile` takes that name there, as the C# emitter's `SysFunction` reads it (R16).
+bool Names(string key, string name) {
+    if key == "rt.sys.WriteFile." && name.StartsWith("rt.sys.WriteHandle.") {
+        return true
+    }
+
+    return name == key || (key.EndsWith(".") && name.StartsWith(key))
+}
+
 // The note of a runtime's object that is not the one its IR names, "" where it is: the SHA-256 of the object's bytes is the one its
 // line `; object:` names, so that no object other than the one the text names is linked, one another build, target or release wrote
 // to that path among them, as rustc refuses a crate another release of it built (E0514), a text and its object written together by
@@ -481,7 +492,7 @@ Runtime | Fail ReadRuntime(Bytes text) {
             } else {
                 called = false
                 for key in wanted {
-                    if !calls.ContainsKey(key) && (name == key || (key.EndsWith(".") && name.StartsWith(key))) {
+                    if !calls.ContainsKey(key) && Names(key, name) {
                         calls[key] = callee
                         called = true
                     }
@@ -14103,4 +14114,9 @@ test "File.WriteAll creates or empties a file and writes its bytes, or gives the
     check(Writes(program, " = insertvalue %\"stage1.d.IoError\" undef, i32 36, 0\n"))
     check(Verdict("match File.WriteAll(\"a\") \{\n    IoError x => print(x)\n    else => print(0)\n}\n") == "1 argument-mismatch")
     check(Verdict("match File.WriteAll(\"a\", \"x\") \{\n    IoError x => print(x)\n    else => print(0)\n}\n") == "1 not supported")
+    // the runtime of Windows names the write of a descriptor `WriteHandle`, which stage 1 calls there
+    match ReadRuntime(TestRuntime("List").Replace("@\"rt.sys.WriteFile.12\"", "@\"rt.sys.WriteHandle.12\"").Bytes) {
+        Runtime r => check((r.Calls["rt.sys.WriteFile."] ?? "") == "@\"rt.sys.WriteHandle.12\"" && WritesOn(program, r, " = call i64 @\"rt.sys.WriteHandle.12\"(i32 "))
+        Fail f => check(f.Text == "")
+    }
 }

@@ -383,7 +383,8 @@ holds for it, in the order of the numbers (design record, section 5, round 19, "
 each of those types the number the runtime's unions hold (section 2, issue 763; the line, its place and its spelling
 *(assumed)*). The harness also runs a command, `Command.New(s).Args(ys).Input(b).Output()`, so that the module holds
 `rt.common.CommandNew.`, `rt.common.CommandArgs.`, `rt.common.CommandInput.` and `rt.sys.CommandOutput.`, and writes a file,
-`File.WriteAll(s, b)`, so that it holds `rt.sys.OpenFile.`, `rt.sys.WriteFile.` and `rt.sys.CloseFile.`. The runtime's functions keep their names, which carry
+`File.WriteAll(s, b)`, so that it holds `rt.sys.OpenFile.`, `rt.sys.WriteFile.`, `rt.sys.WriteHandle.` on Windows, where
+kernel32's `WriteFile` takes that name (R16), and `rt.sys.CloseFile.`. The runtime's functions keep their names, which carry
 the line of their declaration (`rt.common.Print.292`), and stage 1 reads them from the text. The command fails as `build` does
 where it finds no clang of the pinned major and where the runtime has no directory for the machine, with `error: the output is
 a directory` where the output is a directory, and with `error: the IR cannot be written` where the file cannot be written; each
@@ -691,7 +692,7 @@ the overflow intrinsics, `llvm.memcpy` and `llvm.memmove` it calls where the IR 
 Of the monotonic clock it calls the system's `MonotonicNow`, and the runtime's `AllocationFailed` where the system refuses it (S25).
 Of a file read whole it calls the runtime's `CPath` and `FreePath`, the system's `ErrorKind` and `ErrorCode`, the runtime's
 `WaitCut` and `file.read.all`, the function the C# emitter writes for the read, which the runtime's IR holds, and of a file written
-whole the system's `OpenFile`, `WriteFile` and `CloseFile` (S1, S6); of a hash,
+whole the system's `OpenFile`, `WriteFile`, `WriteHandle` on Windows, and `CloseFile` (S1, S6); of a hash,
 a join, a split and a replace the standard library's `Sha256Hash`, `HexEncode`, `Join`, `Split` and `Replace` (H1, H2, X5, X6).
 Of a command it calls the runtime's `CommandNew`, `CommandArgs` and `CommandInput`, the system's `CommandOutput`, whose union holds
 the tags the line `; types:` names, and the runtime's `WaitCut`; the kind of an `IoError` that union holds, an `i8` where the C#
