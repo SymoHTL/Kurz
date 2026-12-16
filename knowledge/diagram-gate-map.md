@@ -353,7 +353,8 @@ flowchart TD
         call's number or a byte of a struct the kernel fills, of one architecture, written in runtime/linux/linux.kz, and
         a queued function emitted at another line than the statement that queued it, and a read of a block an actor's
         end frees, after a wait, a call or a turn of the scheduler, whose comment names nothing that keeps it, on one
-        thread too,
+        thread too, and memory or a descriptor of a handle of the process made in, or missing from, the heap of the
+        code that used it first,
         the section design record, which reads a change to the record whose description neither names the research
         finding it meets nor says it meets none (node B4 of the design playbook; the citations are G3's).
         Red: a finding above low that is left unresolved, or resolved without its edit (G8, pr-findings).
