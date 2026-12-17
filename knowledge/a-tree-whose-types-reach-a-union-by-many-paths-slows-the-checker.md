@@ -21,7 +21,7 @@ keeps a hole of a string as its source text and a member's call as a call of `.`
 Pull request 826 fixed the C# checker's walk: it keeps every data type and class it met for the whole question, as rustc answers
 `needs_drop` once per type through its query cache, and issue 821 is closed. Stage 1's `Measure`, which sizes a data type by
 its fields for the room of a union, had the same shape (issue 838): a tree of 27 data types that each hold two of the one after
-it took 13.6 s of stage 1's check, and each type more doubled it, where the C# compiler's check of it ends in about a second. The
+it took 13.7 s of stage 1's check, and each type more doubled it, where the C# compiler's check of it ends in about a second. The
 fix of issue 838 keeps the size of each `data` type and union for the build, as rustc's `layout_of` answers each type once
 through its query cache, and stage 1's check of 24 to 40 such types took 22 to 27 ms with it (2026-12-17).
 
