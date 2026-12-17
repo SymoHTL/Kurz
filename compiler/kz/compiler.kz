@@ -778,6 +778,7 @@ bool IsKeyword(string word) => match word {
     "data" => true
     "enum" => true
     "flags" => true
+    "with" => true
     "match" => true
     "union" => true
     "null" => true
@@ -896,7 +897,6 @@ long UnitMost(string unit) => match unit {
 // the keywords of std/ (J9).
 bool IsRefused(string word) => match word {
     "interface" => true
-    "with" => true
     "equal" => true
     "by" => true
     "pub" => true
@@ -3504,7 +3504,12 @@ Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
     mut x = first
     // whether `x` is still the value in the parentheses, the atom alone: a link read after it, `(p)?.Xs`, stands in no parentheses
     mut wrapped = parenthesized
-    while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) {
+    while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) || IsWord(Peek(c), "with") {
+        if IsWord(Peek(c), "with") {
+            x = ParseWith(c, x)
+            continue
+        }
+
         if wrapped && InChain(x) {
             // N5: a parenthesis ends a chain of `?.`, so a member after it is read from the chain's nullable value, a reading stage 1
             // does not keep apart from a member in the chain
@@ -3554,6 +3559,59 @@ Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
     }
 
     return x
+}
+
+// D5: `value with { Field = value, ... }`, read as the call of `with` and the names of the fields, each after a space, with the value
+// and the fields' values as its arguments, in the order written; inside the braces a line's end ends nothing, and a comma after the
+// last field is `syntax` at the `}` (L4), as the C# parser reads it. Braces that open on another line than `with` are not read.
+bool IsWith(string callee) => callee == "with" || callee.StartsWith("with ")
+
+Expr | Fail ParseWith(Cursor c, Expr target) {
+    word = Take(c)
+    open = Take(c)
+    if !IsSign(open, "\{") {
+        return Unsupported(open.Line, "{Describe(open)} after `with`")
+    }
+
+    mut callee = "with"
+    mut args = List<Expr>()
+    args.Add(target)
+    SkipNewlines(c)
+    if IsSign(Peek(c), "}") {
+        Take(c)
+        return Call(word.Line, callee, args)
+    }
+
+    mut more = true
+    while more {
+        SkipNewlines(c)
+        field = Take(c)
+        if !IsName(field) {
+            return Fail(field.Line, "syntax", "a field's name stands here (D5, L4)")
+        }
+
+        equals = Take(c)
+        if !IsSign(equals, "=") {
+            return Unexpected(equals)
+        }
+
+        SkipNewlines(c)
+        if Peek(c).Line != field.Line {
+            return Unsupported(Peek(c).Line, "a value of `with` on a line after its field's name")
+        }
+
+        args.Add(ParseExpr(c))
+        callee = "{callee} {field.Text}"
+        SkipNewlines(c)
+        t = Take(c)
+        if IsSign(t, "}") {
+            more = false
+        } else if !IsSign(t, ",") {
+            return Unexpected(t)
+        }
+    }
+
+    return Call(word.Line, callee, args)
 }
 
 // T14, M9: `x[i]`, an item, read as the call of `[]` with the list and the position; `x[a..<b]` and `x[a..b]`, a part, the call of
@@ -10244,7 +10302,7 @@ Type SpanReach(Emit e, Type want) {
 // reads every call; an item, a part, a list literal and a time of a unit are no call.
 Value | Fail EmitCall(Emit e, Call c) {
     v = CallOf(e, c)
-    if c.Callee != "duration" && !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?[") {
+    if c.Callee != "duration" && !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?[") && !IsWith(c.Callee) {
         Unchangeable(e)
     }
 
@@ -10272,6 +10330,10 @@ Value | Fail CallOf(Emit e, Call c) {
 
     if c.Callee == "duration" {
         return UnitValue(e, c, NoType())
+    }
+
+    if IsWith(c.Callee) {
+        return EmitWith(e, c)
     }
 
     if c.Callee.StartsWith("[") {
@@ -10653,6 +10715,104 @@ Value | Fail EmitRecord(Emit e, Call c) {
     }
 
     return Value(type, made, false)
+}
+
+// D5: a copy of a `data` value with the fields it names set to new values, as the C# emitter's `EmitWith` makes it: the value read,
+// then each field's value in the order written, given as its field's type takes it (Coerce) and taken over or counted once more as an
+// argument of EmitRecord is; then the copy holds those values and a count of each counted value of a field it keeps. A value of
+// another type is `type-mismatch` and a nullable one `nullable-unchecked` (D5, N2), a field the type does not have `unknown-name`
+// (V10), as the C# checker's `CheckWith` reads them; a type laid out as a block (IsBlock) and a field given twice are not read. The
+// value read is
+// borrowed while the fields' values run, as a field read is, and the copy counts the fields it keeps after them: nothing changes the
+// variable it is read from in the statement, since a function reaches no variable of its caller (F16), a `mut` argument stands only
+// at a call that is its statement whole or the value that declares a variable whole, a method changes the fields of its instance,
+// read with a count of their own (InstanceField), and no variable, and an arm of a postfix `else` inside the expression assigns no
+// counted place declared before it (ArmAssigns, M7); a value that changes the list or the map the value is read from through its
+// `mut` variable, `xs[1] with { Key = xs.RemoveAt(0).Key }`, which the C# checker refuses as `changed-while-held` (M7), is not read.
+Value | Fail EmitWith(Emit e, Call w) {
+    names = w.Callee.Split(" ")
+    root = ChainRoot(w.Args[0])
+    held = Find(e, root)
+    if root != "" && held >= 0 && e.Vars[held].Mut {
+        for k in 1..<w.Args.Count {
+            if ChangesHeld(w.Args[k], root) {
+                return Unsupported(LineOf(w.Args[k]), "a value of `with` that changes the list or the map whose `mut` variable the copied value is read from, which the C# checker reads by M7")
+            }
+        }
+    }
+
+    target = Evaluate(e, w.Args[0], NoType())
+    if IsNullable(e, target.Type) {
+        return Fail(w.Line, "nullable-unchecked", "{Article(target.Type)} copied by `with` without a check (N2)")
+    }
+
+    mut owner = ""
+    match target.Type {
+        DataOf d => owner = d.Name
+        else => owner = ""
+    }
+
+    if owner == "" || IsClass(e, target.Type) {
+        return Fail(w.Line, "type-mismatch", "`with` copies a data value, not {Article(target.Type)} (D5)")
+    }
+
+    type = target.Type
+    if IsBlock(e, type) {
+        return Unsupported(w.Line, "`with` on a value of a `data` type laid out as a block")
+    }
+
+    r = TheRecord(e, owner)
+    mut indexes = List<int>()
+    mut taken = List<string>()
+    mut values = List<string>()
+    for k in 1..<w.Args.Count {
+        i = FieldIndex(r, names[k])
+        if i < 0 {
+            return Fail(LineOf(w.Args[k]), "unknown-name", "`{r.Id}` has no field `{names[k]}` (D5)")
+        }
+
+        if indexes.Contains(i) {
+            return Unsupported(LineOf(w.Args[k]), "a field given twice in `with`")
+        }
+
+        f = r.Fields[i]
+        value = Given(e, w.Args[k], f.Type)
+        if Counted(e, value.Type) && !IsLiteral(value.Ir) && !IsHeld(e, value.Ir) {
+            Retained(e, value)
+            e.Held.Add(value)
+        }
+
+        taken.Add(value.Ir)
+        given = Coerce(e, value, f.Type, LineOf(w.Args[k]))
+        indexes.Add(i)
+        values.Add(given.Ir)
+    }
+
+    mut copy = target.Ir
+    for i in 0..<r.Fields.Count {
+        if !indexes.Contains(i) && Counted(e, r.Fields[i].Type) {
+            Retained(e, Value(r.Fields[i].Type, FieldOf(e, type, target.Ir, i), false))
+        }
+    }
+
+    for k in 0..<indexes.Count {
+        t = Temp(e)
+        Line(e, "  {t} = insertvalue {Ir(type)} {copy}, {Ir(r.Fields[indexes[k]].Type)} {values[k]}, {indexes[k]}")
+        copy = t
+    }
+
+    for ir in taken {
+        mut i = e.Held.Count - 1
+        while i >= 0 && e.Held[i].Ir != ir {
+            i = i - 1
+        }
+
+        if i >= 0 {
+            e.Held.RemoveAt(i)
+        }
+    }
+
+    return Value(type, copy, false)
 }
 
 // D10, R1: a block of the `data` type from the runtime's `Allocate`, which holds one count, the caller's, the number of its type
@@ -18382,6 +18542,40 @@ test "a field is assigned through a mut variable and is assign-immutable through
     check(Verdict("data A(string City)\ndata C(A Home)\nmut c = C(A(\"Graz\"))\nc.Home.City = \"Wien\"\nprint(c.Home.City)\n") == "ok true")
     check(Verdict("data Point(int X)\nvoid Move(Point p) \{\n    p.X = 1\n}\nMove(Point(0))\n") == "3 assign-immutable")
     check(Verdict("data Point(int X)\np = Point(1)\np.Y = 3\nprint(p.X)\n") == "3 not supported")
+}
+
+test "with copies a data value with the fields it names set in the order written, the copy counting each counted field it keeps (D5)" {
+    program = "data U(int Id, string Name, string Note)\na = U(1, \"x\", \"y\")\nb = a with \{ Note = \"z\", Id = 2 }\nprint(b.Name)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "  %t5 = extractvalue %\"stage1.d.U\" %t4, 1\n  call void @\"retain.string\"(%kz.str %t5)\n  %t6 = insertvalue %\"stage1.d.U\" %t4, %kz.str "))
+    check(!Writes(program, " %t4, 2\n  call void @\"retain.string\""))
+    check(Writes(program, ", 2\n  %t7 = insertvalue %\"stage1.d.U\" %t6, i32 2, 0\n  store %\"stage1.d.U\" %t7, ptr "))
+    check(Verdict("data U(int Id, string Name)\na = U(1, \"x\")\nc = a with \{ }\nprint(c)\n") == "ok true")
+    // R1: a value read from another variable's field is counted once more where the copy takes it
+    borrowed = "data U(int Id, string Name)\nu = U(1, \"x\")\nc = U(2, \"y\")\nb = u with \{ Name = c.Name }\nprint(b)\n"
+    check(Writes(borrowed, "  call void @\"retain.string\"(%kz.str %t7)\n  %t8 = insertvalue %\"stage1.d.U\" %t5, %kz.str %t7, 1\n"))
+    // N3: `with` is no call, so a path through a `mut` field of an instance stays shown not null across it
+    check(Verdict("class B(mut string? S)\ndata P(int X)\nb = B(\"x\")\np = P(1)\nif b.S != null \{\n    q = p with \{ X = 2 }\n    n = b.S.Bytes\n    print(q.X)\n    print(n)\n}\n") == "ok true")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{\n    X = 2\n}\nprint(q)\n") == "ok true")
+}
+
+test "with of a value that is no data value is type-mismatch, of a nullable one nullable-unchecked, a field it lacks unknown-name, a comma after the last field syntax (D5, L4)" {
+    check(Verdict("x = 1\ny = x with \{ Id = 2 }\nprint(y)\n") == "2 type-mismatch")
+    check(Verdict("class C(int X)\nc = C(1)\nd = c with \{ X = 2 }\nprint(d.X)\n") == "3 type-mismatch")
+    check(Verdict("data P(int X)\nP? F() => null\nq = F() with \{ X = 2 }\nprint(q)\n") == "3 nullable-unchecked")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ Y = 2 }\nprint(q)\n") == "3 unknown-name")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X = \"a\" }\nprint(q)\n") == "3 type-mismatch")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X = 2, }\nprint(q)\n") == "3 syntax")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{\n    X = 2,\n}\nprint(q)\n") == "5 syntax")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X = 1, X = 2 }\nprint(q)\n") == "3 not supported")
+    check(Verdict("data L(int V, L? Tail)\na = L(1, null)\nb = a with \{ V = 2 }\nprint(b.V)\n") == "3 not supported")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X =\n    2 }\nprint(q)\n") == "4 not supported")
+}
+
+test "a value of with that changes the list its copied value is read from is not read, one that reads it is (M7)" {
+    // M7: the C# checker refuses it as `changed-while-held`, where the copied item would be read across the change
+    check(Verdict("data R(string K)\nmut rows = [R(\"a\"), R(\"b\")]\nx = rows[1] with \{ K = rows.RemoveAt(0).K }\nprint(x)\n") == "3 not supported")
+    check(Verdict("data R(string K)\nmut rows = [R(\"a\"), R(\"b\")]\nx = rows[1] with \{ K = \"\{rows.Count}\" }\nprint(x)\nrows.Clear()\n") == "ok true")
 }
 
 test "a member that is no field, no value and no number is unknown-name" {

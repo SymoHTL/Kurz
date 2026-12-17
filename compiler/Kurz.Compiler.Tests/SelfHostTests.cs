@@ -213,7 +213,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// and not given back past 64 mebibytes, a string of 64 KiB or more that a round makes and nobody lets go of ends it with
     /// allocation-failed within its rounds, as such a block takes 128 KiB or more of the system's memory (<c>std.Allocate</c>); the part
     /// of three bytes <c>Shown</c> prints in 6 rounds is too small for the count to see. The program
-    /// makes strings and drops them in loops, assigns over them, holds them in a field of a data value and in a case of a union, returns
+    /// makes strings and drops them in loops, assigns over them, holds them in a field of a data value and in a case of a union, copies
+    /// a data value that holds one by <c>with</c>, which counts the field it keeps and takes over the value it puts in (D5), returns
     /// them, binds them in an arm, leaves a loop that holds one by `break`, and orders one it borrowed while an arm of a postfix `else`
     /// that assigns nothing runs (<c>Ordered</c>, beside stage 1's refusal of an assignment there); this compiler's program of it prints
     /// the same lines.
@@ -221,7 +222,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_string_it_made_once()
     {
-        List<string> printed = ["exit 0", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: arm", "out: new1", "out: true", "out: 600"];
+        List<string> printed = ["exit 0", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: zzz", "out: arm", "out: new1", "out: true", "out: 1200"];
         foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
         {
             Assert.Equal(printed, BuiltByStage1(Strings, name, runtime));
@@ -293,6 +294,12 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             s = Grown("x", 17)
             mut b = Box(s, round)
             b.Text = "{b.Text}y"
+            c = b with { N = round + 1 }
+            d = c with { Text = "{c.Text}w" }
+            if d.Text != c.Text && c.Text == b.Text && c.N == round + 1 {
+                kept = kept + 1
+            }
+
             mut Pet pet = Cat(b.Text)
             if Named(pet) == b.Text {
                 kept = kept + 1

@@ -581,7 +581,10 @@ names joined by ` | `, the empty set as `None` (D17, A13); `flags-number` for mo
 for a name without a number beside numbered ones, a number that is no constant, a call of a function of the file without
 parameters, or not one bit, a bit given twice and a name `None`, the error of a literal that no `int` takes, `type-mismatch` for
 an order of sets and for sets of two types, `syntax` for a `match` on a set and `unknown-name` for a call on the type by another
-name than `From` (D13, D19, V10). It prints a
+name than `From` (D13, D19, V10). It reads `with` on a `data` value its variable holds in its own place (D10), each field named
+once, its value on the line of its name, the values read in the order written and given as their fields' types take them, the copy
+counting each counted field it keeps (D5); `type-mismatch` for a value of another type, `nullable-unchecked` for a nullable one,
+`unknown-name` for a field the type lacks and `syntax` for a comma after the last field (D5, N2, L4). It prints a
 `data` value as `Name { Field = text, ... }`, written in one block as the C# emitter writes it, and a value of an enum by its
 name (A3, A4); the text it makes of a number or of a `data` value to print it is a block of its own, counted (R1) and let
 go of once printed. It reads unions, written
@@ -769,8 +772,10 @@ are declared as the C# checker declares the types every file sees, after the fil
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
-construct and every other error, a base, `with`, a body, generic parameters and a default among them, `From` of a `flags` type,
-a number of a `flags` name that is no literal and no call without arguments, a class
+construct and every other error, a base, a body, generic parameters and a default among them, `From` of a `flags` type, a
+number of a `flags` name that is no literal and no call without arguments, `with` on a value laid out as a block, with a field
+named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
+the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), a class
 without parentheses or with empty ones, a member of a class's body that is no method, `this`, a method as a value, a field of a
 class named as a name every file sees and named alone in a method, which the C# compiler reads as the field since issue 827, and a method so named
 (W1), an assignment through a field that holds an instance or into a member of a field of an instance, the text of a value
