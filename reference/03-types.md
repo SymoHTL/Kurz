@@ -4249,11 +4249,11 @@ An operand of type `sbyte`, `byte`, `short` or `ushort` is promoted to `int` bef
 unary `-`, `~`, `& | ^`, `<<`, `>>` and the comparisons, as in C#: `a + b` on two `byte`s is an
 `int`, `print(a + b)` prints `300` for 200 and 100, `a & b` is an `int`, and `byte c = a + b` is
 `narrowing-conversion` (T7). A shift on such an operand has the width 32, and a negative count is
-masked as in C#, so `1 << -1` is `1 << 31`. Where the other operand is a `uint`, a `long` or a
-`ulong`, the narrow operand takes that type instead of `int`, as C#'s binary numeric promotion does
-(T9). The owner chose this on 2026-10-03, against computing in the operands' type, under which a
-program ported from C# computes other values without a word; the cost is that `byte c = a + b` needs
-`byte(a + b)`, and that the wrap of T4 never happens at 8 or 16 bits, while `ushort * ushort` is
+masked as in C#, so `1 << -1` is `1 << 31`. Where the other operand, of an operator other than a
+shift, whose count takes no part in this (T22), is a `uint`, a `long` or a `ulong`, the narrow operand
+takes that type instead of `int`, as C#'s binary numeric promotion does (T9). The owner chose this on
+2026-10-03, against computing in the operands' type, under which a program ported from C# computes
+other values without a word; the cost is that `byte c = a + b` needs `byte(a + b)`, and that the wrap of T4 never happens at 8 or 16 bits, while `ushort * ushort` is
 computed in a signed `int` and can overflow it. The wrapping operators `+%`, `-%` and `*%` (T12) do
 not promote: they compute in the wider of their operand types and wrap there, so that an 8-bit
 checksum is `a +% b` on two `byte`s, where a promoted `+%` would need a mask on every narrow
@@ -4305,7 +4305,14 @@ in the sense of T4 to T6: bits that leave the type are dropped in every build, a
 a shift is taken modulo the width of the type, so `1 << 33` on an `int` is `1 << 1`. The count
 may be of any integer type, `1u << 3L` among them, as Rust's `Shl` and `Shr` take a count of every
 integer type, where C# takes an `int` or a type that widens into one (§4, the owner, 2026-12-17,
-issue 39, comment 7802945643, "Any integer type, as Rust (Recommended)"). `|` also
+issue 39, comment 7802945643, "Any integer type, as Rust (Recommended)"); the modulo is C#'s mask of
+the count, the meaning the operators have in C#, where Rust's `Shl` and `Shr` panic at a count at or
+past the width in a build that checks overflow. A literal count with no suffix is reached by `int`,
+as L10 reaches a literal where an integer type is expected, so that `1L << 5000000000` is
+`constant-overflow` (T6) and `1 << 3UL` is 8 (§4, assumed there: the reading both compilers build).
+The result has the type of the left operand after its promotion: the count's type joins no other and
+takes no part in T28's promotion, so that a `byte` 1 shifted by `40L` is the `int` 256 (§4, assumed
+there: C#'s shift operators type a shift by its left operand, as both compilers read it). `|` also
 separates the cases of a union type (D9). The two meanings never meet: one stands between types,
 the other between values. An operand narrower than `int` is promoted to `int` first, so its
 width is 32, and a negative count is masked (T28).

@@ -1122,8 +1122,9 @@ test "speaks" {
 
 ### Y12 (decided, §13) A process for each test
 
-`kurz test` starts the built program once for each test, and once for each row of a test with rows and for its
-generated inputs (Y17), at most N at a time, `--jobs N`, N by default the
+`kurz test` starts the built program once for each test without rows, and once for each row and for the
+generated inputs of a test with rows (Y17; §13, assumed there for the inputs: Y17's reading, the inputs run as
+one test more after the rows), at most N at a time, `--jobs N`, N by default the
 number of logical CPUs the system reports, as cargo-nextest's `test-threads` and `go test -p` default to it
 (§13, the owner, 2026-12-15, issue 833, TF18 of comment 7738928179, "Logical CPUs (Recommended)"), each test's
 standard output and standard error captured and written under its result line, on standard output, its standard
@@ -1157,8 +1158,8 @@ on standard error and the exit code 1 (§13, the owner, 2026-12-17, issue 39, co
 error (Recommended)"), a value that is no UTF-8 with `error: test-variable (not unicode)` (§13, assumed there: the
 reading of the build). This build reads the first form alone and gives `test-variable` to the second, since it
 refuses a test with parameters (Y17), a limit of this build. What names the process of the generated inputs of a
-test with rows stands open (§14), with the options an index after the test's rows, the inputs run as one row more, a
-mark of their own after the test's index, and the test's index alone. The program run without the variable runs
+test with rows stands open (§14), with the options (a) an index after the test's rows, the inputs run as one row
+more, and (b) a mark of their own after the test's index. The program run without the variable runs
 every test in one process, one after another, a skipped one among them, since the runner alone reads a skip and
 starts no process for it (Y18), numbering its actors on across the tests, and, where the tests ran to their end,
 writes the counts, with no count of tests not run, unlike Y3's summary, an error that ends the process ending the run
@@ -1314,14 +1315,19 @@ type `type-mismatch`, and a duration of 0 ns or less `bound-not-positive`, each 
 (§13, assumed there: a literal alone, the reading of the build). At the bound the runner ends the test's process with every
 process it started, on Linux its process group and on Windows its job object, ended whole, as cargo-nextest ends a
 test's, so that a process whose parent ended before the bound is ended too where the group or the job holds it, which a
-process outside them by their two limits is not, and what the process wrote before its end stands under the test's result line (Y3) (§13,
+process outside them by their two limits is not, and what the process wrote before its end stands under the test's result line (Y3),
+but where a process outside the job holds the output on Windows, as the two limits state (§13,
 assumed there: the reading of the build, and the mechanism, the standing answer of issue 39, comment 7543506745). The
 group and the job have two limits: a process that left the group, by `setsid` or `setpgid` on Linux, and one the
 program started before the program joined its job on Windows, are not reached at the bound and outlive the test as
 orphans, but on Linux one that holds the test's output, which the runner finds among the holders of the output's
 pipes and ends; the cost of a group or a job that a process can be outside of is that such a process outlives the
 test, and that on Windows one that holds the test's output holds the runner's read of it to the bound, the output
-lost (§13, assumed there: the reading of the build).
+lost: where the test's process ended within its bound, the test fails with `callee-crashed` at its line, its words
+naming the exit code -1, with no line of its output under it but the runner's line that names the program, says
+that it ended and that an orphan holds its output, and that no process that holds it was found, since the runner
+looks for such a process on Linux alone (§13, assumed there: the reading of the build, read from its code and not
+run on Windows).
 
 Case: [tests/test-past-bound.kz](../corpus/tests/test-past-bound.kz)
 ```kurz
@@ -1356,7 +1362,8 @@ generated inputs, and a generated input that fails is printed as a row to paste 
 and the row's values, `test "adds" (1, 2) ... ok`, and `rows` is a word only where its form stands (Y27; §13,
 assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its default), and right after `tags`,
 where it ends the list as the other words of a test do (Y27; §13, the owner, 2026-12-17, issue 833, comment
-7798503359), and after a comma, where it ends the list too (Y27; §13, assumed there: that answer's reason). Each row counts as a
+7798503359), and after a comma, where it ends the list too, the comma left with no name after it, `syntax` (Y27;
+§13, assumed there: that answer's reason). Each row counts as a
 test in the summary (Y3) and runs in a process of its own (Y12) within the test's bound (Y16), each row with the
 whole bound, and the generated inputs run after the rows as one test more, so that a row that ends its process
 fails that row alone and leaves the rows after it checked, at the cost of a start of the program for each row
@@ -1412,8 +1419,9 @@ matches the filter (adds) and the tags (--exclude nosuch)` where a test's name h
 the build)*. A skipped test does not run,
 and its line and the exit code stand in Y3 *(assumed: the defaults of the product pass of comment 7772358161,
 which issue 833, comment 7772341891, lists)*. Of the events, the summary's
-`name` is the file as the command line gave it, its `ms` the milliseconds of the run of the tests, from the start of the run
-of the tests, before any test's process, to after the last test's line is written, cut to a whole number as a test's is, its `seed`
+`name` is the file as the command line gave it, its `ms` the milliseconds of the run of the tests, from the moment
+the runner starts its clock, once clang built the program and before it starts any test's process, to after the
+last test's line is written, cut to a whole number as a test's is, its `seed`
 the run's seed, its `result` `passed` where the exit code is 0, else `failed`, and its `output` the summary line
 without its line feed; a test's `name` is the value of its name, its `seed` the run's seed, and the `output` of a
 test that ran, passed or failed, the words and the lines its text form writes under its line, unindented, each ended
@@ -1595,10 +1603,11 @@ comment 7798503359), and after a comma (§13, assumed there: that answer's reaso
 833, comment 7772341891, "Any order, once each"); where they stand against the test's parameters and its `rows`
 (Y17) stands open (§14). A tag is a name, as a variable's is, and the tags are names with a comma between each
 two, the list ending at the first word that follows a name with no comma, so that a name after a comma is a tag
-whatever name it is, and `skip`, `within` or `rows` after a tag's name with no comma between ends the list (§13,
-assumed there: the sample of TF20 of comment 7738928179). A word of a test right after `tags` ends the list, a word
-of a test being read as its word wherever the words after a test's name stand, as C# reads `var` as the keyword in
-a type's place, so that right after `tags` it starts its own form and names no tag: `tags skip` alone is `tags` with
+whatever name it is, but a word of a test, `within`, `skip`, `tags` or `rows`, and `skip`, `within` or `rows` after
+a tag's name with no comma between ends the list (§13, assumed there: the sample of TF20 of comment 7738928179). A
+word of a test right after `tags` ends the list, a word of a test being read as its word wherever the words after a
+test's name stand, as C# reads a reserved keyword, `class` among them, as its word in every place, so that right
+after `tags` it starts its own form and names no tag: `tags skip` alone is `tags` with
 no name, `syntax`, and, with the end after a tag's name, `tags slow skip "why"` is the tag `slow` and a skip (§13,
 the owner, 2026-12-17, issue 833, comment 7798503359, "Ends the tag list"); after a comma a word of a test is no
 tag's name either, so that the comma has no name after it, `syntax` (§13, assumed there: the answer's reason, a word
