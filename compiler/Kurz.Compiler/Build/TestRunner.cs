@@ -54,7 +54,8 @@ public sealed record TestOptions(string? Filter, IReadOnlyList<string> Only, IRe
 /// The runner of <c>kurz test</c> (chapter 20, Y2, Y3, Y12, Y16, Y18): it starts the built program once for each test the run picks
 /// (<see cref="TestOptions.Picks"/>) that writes no <c>skip</c>, at most
 /// <c>--jobs</c> at a time, the program running the test that <see cref="Variable"/> names by its index (the runtime's <c>RunTests</c>),
-/// each process held to the test's bound of time and ended at it with its whole tree (<see cref="Processes.Bounded"/>), and writes a
+/// each process held to the test's bound of time and ended at it with the processes it started, in its process group on Linux and its
+/// job object on Windows (<see cref="Processes.Bounded"/>), and writes a
 /// block for each picked test in the order of the file, whatever order the processes end in (<see cref="Block"/>), or an event of JSON,
 /// then the counts (<see cref="Summary"/>).
 /// </summary>
@@ -116,7 +117,7 @@ public static class TestRunner
             var variables = new Dictionary<string, string?>(environment, StringComparer.Ordinal) { [Variable] = i.ToString(CultureInfo.InvariantCulture) };
             var clock = Stopwatch.StartNew();
             // a wait for a process takes at most int.MaxValue milliseconds, some 24 days, which a longer bound waits
-            var run = Processes.Bounded(executable, [], workingDirectory, TimeSpan.FromTicks(Math.Min(tests[i].Bound / 100, int.MaxValue * TimeSpan.TicksPerMillisecond)), variables);
+            var run = Processes.Bounded(executable, [], workingDirectory, TimeSpan.FromTicks(Math.Min(tests[i].Bound / 100, int.MaxValue * TimeSpan.TicksPerMillisecond)), variables, whole: true);
             return Read(run, tests[i], file, seed) with { Ms = clock.ElapsedMilliseconds };
         }, (k, result) => ready(picked[k], result));
     }
@@ -127,10 +128,16 @@ public static class TestRunner
     /// then the counts (<see cref="Summary"/>) or the summary's event, which names <paramref name="file"/>, the whole milliseconds of the
     /// run and the counts' line; each result passes through <paramref name="shown"/> first where it is given, as the corpus's runner takes
     /// a crash's log line off. The exit code: 0 where no test failed and none was skipped, or <c>--allow-skips</c> is given, else 1 (Y3,
-    /// Q4; §13, assumed: issue 833, comment 7772341891, the product pass's default for a skip).
+    /// Q4; §13, assumed: issue 833, comment 7772341891, the product pass's default for a skip). Where <paramref name="error"/> is given, a
+    /// failure of the run itself, which ends its schedule, is the command's own: its error on <paramref name="error"/> in the form the
+    /// command writes its own failures in, the counts of the tests whose blocks stand, a test it did not reach counted in none of them, or
+    /// the summary's event of those counts with the result <c>failed</c>, and the exit code 1 (Y3, Y18; the reading of issue 39, comment
+    /// 7762969548; assumed: the words, and the event, the reading of the build); where it is null, the failure is thrown, as the corpus's
+    /// runner reads it.
     /// </summary>
     public static int Write(string executable, IReadOnlyList<TestEntry> tests, string file, ulong seed, int jobs, string? workingDirectory,
-        IReadOnlyDictionary<string, string?> environment, TestOptions options, TextWriter output, Func<TestResult, TestResult>? shown = null)
+        IReadOnlyDictionary<string, string?> environment, TestOptions options, TextWriter output, Func<TestResult, TestResult>? shown = null,
+        TextWriter? error = null)
     {
         ArgumentNullException.ThrowIfNull(tests);
         ArgumentNullException.ThrowIfNull(options);
@@ -139,15 +146,27 @@ public static class TestRunner
         var passed = 0;
         var failed = 0;
         var skipped = 0;
-        Run(executable, tests, file, seed, jobs, workingDirectory, environment, (i, result) =>
+        try
         {
-            var seen = shown is null ? result : shown(result);
-            output.Write(options.Json ? Event(tests[i], seen, seed) : Block(tests[i], seen, seed));
+            Run(executable, tests, file, seed, jobs, workingDirectory, environment, (i, result) =>
+            {
+                var seen = shown is null ? result : shown(result);
+                output.Write(options.Json ? Event(tests[i], seen, seed) : Block(tests[i], seen, seed));
+                output.Flush();
+                skipped += seen.Skip is null ? 0 : 1;
+                passed += seen.Passed ? 1 : 0;
+                failed += seen.Skip is null && !seen.Passed ? 1 : 0;
+            }, options.Picks);
+        }
+        catch (Exception e) when (error is not null)
+        {
+            error.Write($"error: the run of the tests ended before its last test\n  note: {e.Message.Replace("\n", "\n    ", StringComparison.Ordinal)}\n  help: the counts are those of the tests run before it\n");
+            var reached = Summary(passed + failed + skipped, passed, failed);
+            output.Write(options.Json ? Event("summary", file, "failed", clock.ElapsedMilliseconds, seed, reached[..^1]) : reached);
             output.Flush();
-            skipped += seen.Skip is null ? 0 : 1;
-            passed += seen.Passed ? 1 : 0;
-            failed += seen.Skip is null && !seen.Passed ? 1 : 0;
-        }, options.Picks);
+            return 1;
+        }
+
         var code = failed == 0 && (skipped == 0 || options.AllowSkips) ? 0 : 1;
         var summary = Summary(tests.Count, passed, failed);
         output.Write(options.Json ? Event("summary", file, code == 0 ? "passed" : "failed", clock.ElapsedMilliseconds, seed, summary[..^1]) : summary);
@@ -235,8 +254,10 @@ public static class TestRunner
     /// <summary>
     /// Y3, Y12, Y16: the result of a test's process. The process writes its result line last, <c>test "name" ... ok</c> or
     /// <c>test "name" ... FAILED (seed N)</c> with its words under it, each indented by four spaces, and ends with 0 where the test passed
-    /// and 1 where it failed (the runtime's <c>RunTests</c>): that line and its words are taken off the end of its output. A process past
-    /// the test's bound, which the run ended with its tree, fails it with <c>call-timeout</c> at the test's line and the words
+    /// and 1 where it failed (the runtime's <c>RunTests</c>): that line and its words are taken off the end of its output, wherever the line
+    /// starts, so that output with no line feed at its end, which a program the test started or a write through <c>extern "C"</c> leaves
+    /// (S17, R16), stands before it as the test's own. A process past the test's bound, which the run ended with every process it
+    /// started, fails it with <c>call-timeout</c> at the test's line and the words
     /// <c>timed out after</c> and the bound (Y16; §13, assumed there: the error of U40's bound read as that error, and the words in the
     /// shape of a crash's log line); any other end, a crash that ends the process, a stack overflow on Windows and
     /// <c>allocation-failed</c> among them, fails it with <c>callee-crashed</c> at the test's line, the runner's call of the test having
@@ -252,7 +273,7 @@ public static class TestRunner
         var failed = string.Create(CultureInfo.InvariantCulture, $"test {test.Written} ... FAILED (seed {seed})\n");
         bool? passed = null;
         List<string> words = [];
-        if (output.EndsWith(ok, StringComparison.Ordinal) && AtLineStart(output, output.Length - ok.Length))
+        if (output.EndsWith(ok, StringComparison.Ordinal))
         {
             passed = true;
             output = output[..^ok.Length];
@@ -278,13 +299,13 @@ public static class TestRunner
     }
 
     /// <summary>
-    /// Where the line <paramref name="failed"/> starts the last block of <paramref name="output"/>: at the start of a line, with nothing
-    /// after it but lines indented by four spaces, each ended; -1 where it stands nowhere so.
+    /// Where the line <paramref name="failed"/> starts the last block of <paramref name="output"/>, wherever it starts, after output with
+    /// no line feed at its end among it, with nothing after it but lines indented by four spaces, each ended; -1 where it stands nowhere so.
     /// </summary>
     private static int FailedAt(string output, string failed)
     {
         var at = output.LastIndexOf(failed, StringComparison.Ordinal);
-        if (at < 0 || !AtLineStart(output, at))
+        if (at < 0)
         {
             return -1;
         }
@@ -292,8 +313,6 @@ public static class TestRunner
         var rest = output[(at + failed.Length)..];
         return (rest.Length == 0 || rest.EndsWith('\n')) && Lines(rest).All(l => l.StartsWith("    ", StringComparison.Ordinal)) ? at : -1;
     }
-
-    private static bool AtLineStart(string text, int at) => at == 0 || (at > 0 && text[at - 1] == '\n');
 
     /// <summary>
     /// Y3: the block of a test: its result line, <c>test "name" ... ok</c> or <c>test "name" ... FAILED (seed N)</c>, and under it the

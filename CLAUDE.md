@@ -449,12 +449,15 @@ Gate: review rule "rules for sessions".
   of it by `Add`, `AddRange`, `Insert`, `RemoveAt`, `Clear` or a write of an item in such an arm, found on
   2026-12-15 in the readings of the rounds of pull requests 836 and 839 (the same test block holds it)
   ([knowledge/a-borrow-outlives-its-source.md](knowledge/a-borrow-outlives-its-source.md)). Each
-  such construct of the C# compiler has a line in a fenced program of `ListTests`, and each of stage 1
-  a check in its test block of the refusal (`ArmAssigns`), and a refusal counts every form that changes
-  a place. Gate: `compiler-tests`
+  such construct of the C# compiler has a line in a fenced program of `ListTests`, each of stage 1 that
+  takes a count a line in its fenced programs of strings and of lists that `SelfHostTests` runs, and
+  each of stage 1 that rests on its refusal a check in its test block of the refusal (`ArmAssigns`), and
+  a refusal counts every form that changes a place. A change of the list outside such an arm, which
+  stage 1 builds, stands open (issue 844). Gate: `compiler-tests`
   (`ListTests.No_block_is_read_or_written_after_it_is_freed`, and `CheckerTests` for the changes
-  the walk counts, `SelfHostTests.Stage_1_s_own_tests_pass_under_kurz_test` for stage 1's refusal) for the shapes those tests hold; a borrowing construct no program reaches, and a
-  change the walk does not count: review rule "compiler".
+  the walk counts, `SelfHostTests.Stage_1_s_own_tests_pass_under_kurz_test` for stage 1's refusal and
+  its fenced programs) for the shapes those tests hold; a borrowing construct no program reaches, and a
+  change the walk does not count: review rule "compiler"; the open shape of issue 844: HAZARD (#844).
 
 - **A module global the emitter declares is declared where its existence is decided once.** A
   helper builds the helpers it calls inside its own body (`Helper` in `Emit/Emitter.Data.cs`), so a
@@ -696,7 +699,8 @@ Gate: review rule "rules for sessions".
   as `failed`; the second run of that head that ends on `budget` keeps its label and is the round (the
   owner, 2026-12-16, issue 39, comment 7768164197), since a batch that cannot converge in the job's time
   would otherwise end every run on `budget`, each paid and none a round: the state the reviewer stores
-  names the head a run of it ran out of time on, and every run of that head carries it on
+  names the head a run of it ran out of time on, and every run of that head on the same account carries it on, since
+  each account reads the state it stored, so that a run off the pipeline and a run in CI do not see each other's mark
   ([knowledge/a-limit-before-any-paid-pass-is-no-round.md](knowledge/a-limit-before-any-paid-pass-is-no-round.md));
   a dry run, `--plan` and a run that ends before
   the label (closed, the secret missing, nothing to review, the cap) put none on. The count is the
@@ -744,7 +748,8 @@ Gate: review rule "rules for sessions".
   branch behind `main` at the cap, `merge_pr.taking_main`); what the reading says,
   starting no run at the cap and the rest of the check that a head replays (what `main` changed, and whether the title and the description are as the round read them) are a `judgment step`; a
   label taken off or put on by hand, the reviewer's state comment edited or deleted by hand, which
-  holds the head a run ran out of time on, a second open issue that carries the label, two runs of one
+  holds the head a run ran out of time on, the mark of a run out of time that one account stored and a run
+  of the other account does not see, a second open issue that carries the label, two runs of one
   pull request that start at the same moment, and a dry run, which puts on no label: HAZARD (#41).
   The gates job lists the ticket with `issues: read`, which `ci-config` pins.
 - **A finding above low is a thread, and a thread is answered by an edit.** On the design
@@ -859,7 +864,7 @@ force, so none names a gate.
 | title, description and commit messages of a pull request; breadth; answered findings (`pr-*`) | record samples, and the expectations of the corpus cases the compiler does not emit, being right: nothing runs them (#1) |
 | the reviewer's pinned model, the environment of its call, what a failed run keeps, and the merge tool's read of a status from the endpoint that names its creator (`self-tests`) | that the `review` status came from a completed review (#11), and that the ruleset still accepts the status: seen once on 2026-10-07, re-checked by nothing, failing closed (#24) |
 | low findings collected on one issue instead of threads (`self-tests`) | that GitHub starts the review workflow: the event policy for `pull_request_target` (#10) |
-| at most one review round per pull request, and at the cap a finding moved to the collection ticket (`self-tests`) | the round labels, which anyone who may triage can change, the reviewer's state comment, which holds the head a run ran out of time on, a second issue with the collection label, two runs that start at the same moment, and a dry run, which no label counts (#41) |
+| at most one review round per pull request, and at the cap a finding moved to the collection ticket (`self-tests`) | the round labels, which anyone who may triage can change, the reviewer's state comment, which holds the head a run ran out of time on, the mark of a run out of time one account stored, which a run of the other account does not see, a second issue with the collection label, two runs that start at the same moment, and a dry run, which no label counts (#41) |
 | | the author and committer address a push publishes (#12) |
 | | a title or description edited after the review (#13) |
 | | a merge by the button, which skips what only the merge tool does (#14) |

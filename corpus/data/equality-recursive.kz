@@ -2,7 +2,7 @@
 // | true
 // | false
 // | Tree { Value = 1, Kids = [Tree { Value = 2, Kids = [] }, Tree { Value = 3, Kids = [Tree { Value = 4, Kids = [] }] }] }
-// rules: D3
+// rules: D3, A3, A4
 
 data Tree(int Value, List<Tree> Kids)
 
