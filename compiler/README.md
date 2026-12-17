@@ -648,7 +648,14 @@ an instance, `ContainsKey`, `Count`, `Remove`, which gives the entry's value or 
 it in the order of its entries (C6, M10) and its text, as a variable's value, a field of a `data` value and of a class, a
 parameter, a result and an item of a list; a nullable type `T?` of a type it reads, as the result of a function and of a map's
 read, `null` where such a type stands (N6), `==` and `!=` with `null` and between nullable values, lifted (N3, N10), and `??`
-after a nullable value (N4); and a `mut` parameter of a list or a map, passed by a `mut` variable marked `mut` at a call that
+after a nullable value (N4); what the flow shows of a variable of a nullable type, which it reads as its type without `null` where
+the flow shows it not null, as the C# checker's analysis reads it (N3, N7): a test of `null` and `==` beside a value whose type has
+no `null` on the way where they hold, `&&`, `||` and `!` of them, an assignment and a declaration of a value whose type has no
+`null`, which narrow, and another assignment, which ends what was known, through the branches of an `if` and after it, a loop's
+head, which holds what every way into it keeps, and what its condition's end and its `break`s keep after it, and the arms of a `match` and
+of a postfix `else`, each from what held before them, whose ends a path reaches joined after them; a nullable value under an
+operator, as a condition, an index, the target of a member, the collection of a `for` and where the type it makes nullable
+stands, which is `nullable-unchecked` at that line (N2); and a `mut` parameter of a list or a map, passed by a `mut` variable marked `mut` at a call that
 is its statement or the value that declares a variable whole (M7). In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
 `break-outside-loop`, `enum-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
@@ -740,8 +747,10 @@ them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
 among its cases, a `char`, `string.Join` of other than a string and a list of strings, a `Command` other than one chain that
 `Output()` ends, `Input` of a string, a case of a union whose number is past 255, the `int?` of the `IndexOf` of a
-string and of a list, a read of a variable or a field of a nullable type, whose type the C# checker narrows by the flow before
-it (N3, N7), the text of a value that may be `null`, `null` where no type stands or where a type holds `null` in another form, a map of keys of another type or of
+string and of a list, a read of a field of a nullable type, whose type the C# checker narrows by the flow before it (N3, N7),
+what the flow shows where it rests on a condition of literals other than `true` and `false`, which the C# checker folds, or on a
+way whose end this compiler does not know to be reached, an error in a loop with something known before it, whose head the C#
+checker reads again from less, the text of a value that may be `null`, `null` where no type stands or where a type holds `null` in another form, a map of keys of another type or of
 values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
 whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a `longtimestamp`, a time of a
 count that is an operation of real constants,
