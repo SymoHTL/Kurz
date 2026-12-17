@@ -16023,6 +16023,7 @@ test "a `longduration` is the 128 bits of a span, which a count past a `duration
     check(Verdict("print(duration(longduration(200000days)))\n") == "1 constant-overflow")
     check(Verdict("print(duration(longduration(5s)))\n") == "ok true")
     check(Writes("d = 5s\nprint(longduration(d))\n", "sext i64 "))
+    check(Writes("d = 5s\nw = longduration(d)\nprint(w > 1s)\n", "icmp sgt i128") && !Writes("d = 5s\nw = longduration(d)\nprint(w > 1s)\n", "trunc i128"))
     check(Writes("longduration a = 100000days\nprint(duration(a + a))\n", "icmp eq i128 "))
     check(Verdict("longduration x = 100000days + 100000days\nprint(x)\n") == "ok true")
     check(Verdict("print(longduration(-(100000days + 100000days)))\n") == "ok true")
