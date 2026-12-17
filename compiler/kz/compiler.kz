@@ -939,6 +939,16 @@ bool IsRefused(string word) => match word {
 
 string Cut(Bytes source, int from, int to) => string.FromUtf8Lossy(source[from..<to])
 
+// Whether a `=` that is no `==` stands at a position, after spaces and tabs.
+bool Assigns(Bytes source, int from) {
+    mut at = from
+    while at < source.Count && (source[at] == 32 || source[at] == 9) {
+        at = at + 1
+    }
+
+    return at < source.Count && source[at] == 61 && (at + 1 >= source.Count || source[at + 1] != 61)
+}
+
 // A number literal's token and the position after it (LexNumber).
 data Lexed(Token Token, int End)
 
@@ -1256,8 +1266,10 @@ List<Token> | Fail Lex(Bytes source, int first) {
                 return Unsupported(line, "a raw string literal")
             }
 
-            // F9, K7: `pub` at the start of a statement, where the parser reads it before a method of a class's body alone
-            if IsRefused(word) && !(word == "pub" && tokens.Count > 0 && (tokens[tokens.Count - 1].Kind == Tk.Newline || IsSign(tokens[tokens.Count - 1], "\{"))) {
+            // F9, K7: `pub` at the start of a statement, where the parser reads it before a method of a class's body alone; L12: a core
+            // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`
+            named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
+            if IsRefused(word) && !named && !(word == "pub" && tokens.Count > 0 && (tokens[tokens.Count - 1].Kind == Tk.Newline || IsSign(tokens[tokens.Count - 1], "\{"))) {
                 return Unsupported(line, "the word `{word}`")
             }
 
@@ -8741,8 +8753,9 @@ Value | Fail EmitMember(Emit e, Member m) {
     }
 
     if type == "instant" {
+        // S25: `instant.Now`, the monotonic clock; any other member of the type is `unknown-name` (V10), as the C# checker reads it
         if m.Id != "Now" {
-            return Unsupported(m.Line, "a member of `instant` other than `Now`")
+            return Fail(m.Line, "unknown-name", "`instant` has no member `{m.Id}` (V10)")
         }
 
         return MonotonicNow(e)
@@ -8765,7 +8778,7 @@ Value | Fail EmitMember(Emit e, Member m) {
     target = Evaluate(e, m.Target, NoType())
     if target.Type == InstantType() {
         if m.Id != "Elapsed" {
-            return Unsupported(m.Line, "a member of an `instant` other than `Elapsed`")
+            return Fail(m.Line, "unknown-name", "an `instant` has no member `{m.Id}` (V10)")
         }
 
         // S25, T31: `instant.Now - t`, the reading taken first and the clock read after it, `overflow` in every build
@@ -8930,13 +8943,18 @@ long TotalScale(string member) {
 // reads them and its emitter's `EmitTimeFrom` writes them: the count's own type picks the form, an integer that widens to `long`
 // the `long` form, multiplied, and any other number the `double` form (TimeOfReal); both raise `overflow` where the time leaves 64
 // bits, in every build (T31). A count of another type is `type-mismatch` (T1), and a constant whose time does not fit
-// `constant-overflow` at the count's line (T6), a `ulong` one decided by the `double` it rounds to. Other than one count, a call
-// with no value, `null`, a value of a union, `null` among its cases, and a constant this compiler keeps no value of, an operation on
-// real constants, which the C# checker folds, are not read.
+// `constant-overflow` at the count's line (T6), a `ulong` one decided by the `double` it rounds to; none or more than one count
+// `argument-mismatch` (D11). A call with no value, `null`, a value of a union, `null` among its cases, and a constant this compiler
+// keeps no value of, an operation on real constants, which the C# checker folds, are not read.
 Value | Fail TimeFrom(Emit e, Call m, Type result, long scale) {
     form = "`{TypeName(result)}{m.Callee}`"
+    if m.Args.Count == 1 {
+        // D11: the one parameter `count`, as the C# checker's call of a function names it
+        return Fail(m.Line, "argument-mismatch", "the parameter `count` gets no argument and has no default (D11)")
+    }
+
     if m.Args.Count != 2 {
-        return Unsupported(m.Line, "{form} given other than one count")
+        return Fail(m.Line, "argument-mismatch", "the call passes {m.Args.Count - 1} arguments to 1 parameter (D11)")
     }
 
     x = m.Args[1]
@@ -15867,8 +15885,8 @@ test "instant.Now reads the monotonic clock, and Elapsed is the duration since a
     check(Writes("t = instant.Now\nprint(t.Elapsed >= 0ns)\n", "call i1 @\"rt.sys.MonotonicNow.\"(ptr %v"))
     check(WritesIn("t = instant.Now\nprint(t.Elapsed >= 0ns)\n", "llvm.ssub.with.overflow.i64", true))
     check(!WritesIn("x = args.Count\nprint(x - 1 > 0)\n", "llvm.ssub.with.overflow", true))
-    check(Verdict("print(instant.Soon)\n") == "1 not supported")
-    check(Verdict("t = instant.Now\nprint(t.Since < 1s)\n") == "2 not supported")
+    check(Verdict("print(instant.Soon)\n") == "1 unknown-name")
+    check(Verdict("t = instant.Now\nprint(t.Since < 1s)\n") == "2 unknown-name")
 }
 
 test "timestamp.Now reads the wall clock, a timestamp and a duration add and subtract as T31 types them, and its text is the runtime's" {
@@ -15917,7 +15935,8 @@ test "duration.FromSeconds and its siblings make a time of a count, whose own ty
     check(Verdict("print(duration.FromNanoseconds(-9223372036854775808.0))\n") == "ok true")
     check(Verdict("print(duration.FromSeconds(\n1e300))\n") == "2 constant-overflow")
     check(Verdict("print(duration.FromSeconds(0.0 / 0.0))\n") == "1 not supported")
-    check(Verdict("print(duration.FromSeconds(1, 2))\n") == "1 not supported")
+    check(Verdict("print(duration.FromSeconds(1, 2))\n") == "1 argument-mismatch")
+    check(Verdict("print(timestamp.FromUnixSeconds())\n") == "1 argument-mismatch")
     check(Verdict("print(duration.FromWeeks(1))\n") == "1 unknown-name")
     check(Verdict("print(timestamp.FromUnixDays(1))\n") == "1 unknown-name")
     check(Verdict("print(duration.FromSeconds)\n") == "1 unknown-name")
@@ -15959,6 +15978,10 @@ test "a core word where a variable's name stands is reserved-word, and a convers
     check(Verdict("mut int = 5\nprint(1)\n") == "1 reserved-word")
     check(Verdict("string timestamp = \"a\"\nprint(1)\n") == "1 reserved-word")
     check(Verdict("int void = 1\nprint(1)\n") == "1 reserved-word")
+    check(Verdict("int Ptr = 1\nprint(1)\n") == "1 reserved-word")
+    check(Verdict("mut string static=\"a\"\nprint(1)\n") == "1 reserved-word")
+    check(Verdict("int Ptr == 1\nprint(1)\n") == "1 not supported")
+    check(Verdict("void F(int Ptr) \{\n}\nF(1)\n") == "1 not supported")
     check(Verdict("int union = 1\nprint(union)\n") == "1 not supported")
     check(Verdict("print(instant(5s))\n") == "1 type-mismatch")
     check(Verdict("i = instant.Now\nprint(instant(i) == i)\n") == "ok true")
