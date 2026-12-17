@@ -373,7 +373,7 @@ public static class TestRunner
     /// System.Text.Json's <see cref="Utf8JsonWriter"/>, each string through <see cref="Quoted"/>, since the writer's encoders escape more
     /// than the control characters, a character outside the BMP and U+2028 among it (§13, assumed: the six fields as round 3 of
     /// issue 833 gives them, their values as issue 833, comment 7772341891, gives them, and the escapes of <see cref="Quoted"/>,
-    /// the reading of the build, which the fix of the bullet on chapter 20 1354 of the reading of issue 39, comment 7782813364, names). The seed is a string of its decimal digits, <c>"seed":"7"</c>, since
+    /// the reading of the build, which the fix of the bullet on the escapes of Y18's events of the reading of issue 39, comment 7782813364, names). The seed is a string of its decimal digits, <c>"seed":"7"</c>, since
     /// RFC 8259 (section 6) names integers beyond 2^53 as not interoperable, JavaScript's <c>JSON.parse</c> rounds such a seed, and a seed
     /// is given back to <c>--seed</c> (assumed: the default of pull request 859, in its description, for RFC 8259 section 6).
     /// </summary>

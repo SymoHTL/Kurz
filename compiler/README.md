@@ -611,8 +611,8 @@ M5, M7); `Contains` (X9); `==` and `!=`, item by item; `for x in xs` (C6), over 
 print of a list, `[1, 2]` (A4). It reads the integer types `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` and
 `ulong` (T2, T3): each widens into a wider type of its signedness and an unsigned one into a wider signed one, by its sign (T8,
 T23); two operands take their common type, an `int` for two narrower than an `int` (T28), `sign-mix` where neither widens into the
-other (T9); a value where a narrower type stands is `narrowing-conversion` (T7) and where one of the other signedness stands
-`sign-mix`; an unsigned type adds, divides, orders and is printed without a sign, and `-` on a `uint` or a `ulong` is `not
+other (T9); a value where a narrower type stands is `narrowing-conversion` (T7) and where one of the other signedness that it does
+not widen into stands `sign-mix`; an unsigned type adds, divides, orders and is printed without a sign, and `-` on a `uint` or a `ulong` is `not
 supported`, as the C# compiler says it; and `T.MaxValue` and `T.MinValue` are constants, which an operator and a conversion fold
 (T3, T6). It reads a string's `Bytes` and `string.FromUtf8Lossy` (T15); and the conversions to each integer type, `int(x)`
 among them (T10, T20), a constant folded in the target and `constant-overflow` where it does not fit, and a value the target
@@ -708,9 +708,9 @@ type picking the `long` form or the `double` form, whose nanoseconds are rounded
 every build where the time leaves 64 bits, `type-mismatch` for a count that is no number, `argument-mismatch` for none or more
 than one count (D11) and `constant-overflow` for a constant whose time does not fit, a `long` one scaled in integers of any
 size and a `ulong` one by the `double` it rounds to (T38); a duration's `TotalSeconds` and its siblings, a `double`, and a
-`duration`'s `WholeNanoseconds`, a `long`, any
+`duration`'s `WholeNanoseconds`, a `long` (T39), any
 other member of a duration or a timestamp and of the names `duration` and `timestamp` `unknown-name` (V10), and an assignment of
-a member of a time value `assign-immutable` (T39, M4); a conversion to a time type of a value of that type and between
+a member of a time value `assign-immutable` (V10, M4); a conversion to a time type of a value of that type and between
 `duration` and `longduration`, any other value, a number among them, `type-mismatch` (T13, T29, T36); `reserved-word` for a
 core word where a variable's name stands, a word stage 1 reads nowhere else, `Ptr` among them, only after a type and before a
 `=` (L12); and
@@ -762,14 +762,15 @@ of a list or a map that no variable holds, a field of a `data` value and a field
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,
 a `match` on one and a literal arm over a case of one, a map of keys of one and the format of one in a hole but for a `byte`'s,
 a `match` on a floating-point value, a number literal
-with the suffix `m`, a unit of size or a fraction and a unit, a literal arm with a suffix or of a real literal, an operation on a
+with the suffix `m` or a unit of size, with a fraction or none, a literal arm with a suffix or of a real literal, an operation on a
 literal past a `long`, an enum's number and a literal arm past one, and a constant of 64 bits past 2 to the 61st, the bound
 within which stage 1 folds constants in a `long` *(assumed: the bound)*, but for a literal alone, the count of
-`duration.FromSeconds(n)` and its siblings and a real constant converted to an integer, an operator of real constants converted to an integer, whose value stage 1 computes at run time *(assumed)*, a
+`duration.FromSeconds(n)` and its siblings and a real constant converted to an integer, an operation of real constants converted to an integer, whose value stage 1 computes at run time *(assumed)*, a
 call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
 keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
-call on a type's name other than `duration` and `timestamp`, two
+call on a type's name other than the calls this section names on `duration`, `timestamp`, `string`, `File`, `Sha256`, `Hex` and
+`Command`, two
 variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
 second one, a variable a function or the top-level code declares and names nowhere else in it or a function of a value whose end
 can be reached, since the C#
@@ -830,7 +831,7 @@ a loop's variable borrow their value, as nothing changes their place while it is
 that calls it (F16) and takes a `mut` parameter only at a call that is its statement whole or the value that declares a variable
 whole, a method changes the fields of its instance, whose read takes a count of its own, and no variable, and an arm of a postfix
 `else` inside an expression assigns no place of a counted type, and no field on a path through a block, declared before the arm, and
-passes no such variable as `mut`, and changes no list a variable declared before it holds, by a method or a write of an item, all of
+passes no such variable as `mut`, and changes no list or map a variable declared before it holds, by a method or a write of an item, all of
 which stage 1 says `not supported` to (M7), a change of the list outside such an arm standing open (issue 844) but for an argument
 of a member's call that changes the list or the map whose `mut` variable the call's target names, `xs.Contains(xs.RemoveAt(0))`,
 which stage 1 says `not supported` to at the call, where the C# checker says `changed-while-held` (M7, `HeldChange`); an item read takes a
@@ -2818,10 +2819,10 @@ order, with a runtime that writes the descriptor of each file it closes, of an i
 block's, a list's items in a field and in an argument, a closure's captures in a block, a map's entries
 in an instance, in the order a `for` over the map gives, two plain values' handles before the instances
 they hold, fields `(a: A, h: File)`, whose `h` closes first, two lists, two maps and two closures in
-two fields whose items each hold a handle and an instance, the first one's handles, then the second's,
+two fields whose items, or whose captures, each hold a handle and an instance, the first one's handles, then the second's,
 then the first one's instances, then the second's, a list of two closures that each capture a handle,
 an instance and a function value, whose handles close as the drain of the work list of closures
-reaches each closure, the last first, and whose instances go on the instances' own work list, which
+reaches each closure, the last first, and whose instances go on the thread's work list of the instances' class, which
 ends them after, and one list in two fields, ended once, each also
 under the allocator that makes every freed block inaccessible. A `throw`, which no `else` catches, since an `else` takes the cases a call returns (O5),
 and a raise end the process with their error line, and no count is lowered there.

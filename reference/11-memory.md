@@ -232,11 +232,12 @@ print("freed")
 ```
 
 A chain of closures through a case of a union, an item of a list, a value of a map and a capture of a type parameter's type is
-freed so too, and one through instances, which end the search, is freed through the instances' own work list. The chains through a
-list, a map and a type parameter end with `stack-overflow` without the work list only at a million links, which the plain allocator
-alone holds alive at once, so each of them has a case of that length too, and so do the chains through a union and through
-instances, whose cases of 100000 and 50000 links stand under the 150000 links at which a release that calls itself for each link of
-a chain of closures ended with `stack-overflow`.
+freed so too, and one through instances, which end the search, is freed through the thread's work list of the instances' class. The
+chains through a list, a map and a type parameter ended with `stack-overflow` without the work list at a million links, which the
+plain allocator alone holds alive at once, and not at the lengths of their fenced cases, so each of them has a case of
+that length too, and so do the chains through a union and through instances, whose cases of 100000 and 50000 links stand under the
+150000 links at which a release that calls itself for each link of the chain of plain closures, `memory/closure-chain-freed.kz`,
+ended with `stack-overflow` on 3eb2688, before the work list.
 
 Case: [memory/closure-union-chain-freed.kz](../corpus/memory/closure-union-chain-freed.kz)
 ```kurz
@@ -263,8 +264,8 @@ print("freed")
 Case: [memory/closure-union-chain-long-freed.kz](../corpus/memory/closure-union-chain-long-freed.kz)
 ```kurz
 // `memory/closure-union-chain-freed.kz` with a million links, run under the plain allocator alone: a release that calls itself for
-// each link of a chain of closures ended with `stack-overflow` at 150000 links and freed 100000, the length of that case, so that
-// only a longer chain shows that the release does not nest
+// each link of the chain of plain closures, `memory/closure-chain-freed.kz`, ended with `stack-overflow` at 150000 links on 3eb2688,
+// before the work list, and freed 100000, the length of that case, so that only a longer chain shows that the release does not nest
 data End
 data Hold(() => int G)
 
@@ -405,8 +406,9 @@ print("freed")
 Case: [memory/closure-instance-chain-long-freed.kz](../corpus/memory/closure-instance-chain-long-freed.kz)
 ```kurz
 // `memory/closure-instance-chain-freed.kz` with a million links, run under the plain allocator alone: a release that calls itself for
-// each link of a chain of closures ended with `stack-overflow` at 150000 links and freed 100000, more than the 50000 links of that
-// case, so that only a longer chain shows that the release through instances does not nest
+// each link of the chain of plain closures, `memory/closure-chain-freed.kz`, ended with `stack-overflow` at 150000 links on 3eb2688,
+// before the work list, and freed 100000, more than the 50000 links of that case, so that only a longer chain shows that the release
+// through instances does not nest
 class Box(int N, () => int G)
 
 mut () => int f = () => 0

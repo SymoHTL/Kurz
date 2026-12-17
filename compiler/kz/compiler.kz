@@ -781,6 +781,7 @@ bool IsKeyword(string word) => match word {
     "null" => true
     "instant" => true
     "duration" => true
+    "longduration" => true
     "timestamp" => true
     "double" => true
     "float" => true
@@ -956,12 +957,12 @@ data Lexed(Token Token, int End)
 // ones after `0b` or `0B`, where `_` may stand directly after the prefix, with `_` between digits, which changes nothing. No digit
 // after a prefix, a `_` at the end, a unit after a prefix, an integer suffix holding a lower-case `l`, a suffix `f`, `d` or `m`
 // after a prefix and a tail that is neither a suffix nor a unit are `syntax` (E4). The token holds the value's decimal digits and
-// the suffix `U`, `L` or `UL`, which `UL` and `LU` in either case write (NumberOf); digits followed by a unit of time are a
-// `duration` (L14). A real literal, decimal digits with a fraction (a `.` and a digit), an exponent (`e` or `E`, a sign or none and a
-// digit) or the suffix `f` or `d` in either case, holds its digits and its suffix in lower case (RealDigits); a `_` before the `.` or
-// the exponent, an integer suffix after a fraction or an exponent and a unit after an exponent are `syntax`. An integer past the range
-// of a `long` holds its value's decimal digits, with or without a unit. The suffix `m`, a unit of size and a fraction with a unit are
-// not read.
+// the suffix `U`, `L` or `UL`, which `UL` and `LU` write, the `U` in either case and the `L` in upper case (NumberOf); digits
+// followed by a unit of time are a `duration` (L14). A real literal, decimal digits with a fraction (a `.` and a digit), "a fraction
+// after a `.`, with or without digits before it (`.5`)" as L11 has it, an exponent (`e` or `E`, a sign or none and a digit) or the
+// suffix `f` or `d` in either case, holds its digits and its suffix in lower case (RealDigits); a `_` before the `.` or the exponent,
+// an integer suffix after a fraction or an exponent and a unit after an exponent are `syntax`. An integer past the range of a `long`
+// holds its value's decimal digits, with or without a unit. The suffix `m` and a unit of size, with a fraction or none, are not read.
 Lexed | Fail LexNumber(Bytes source, int start, int line) {
     n = source.Count
     mut at = start
@@ -1535,7 +1536,8 @@ HoleAt | Fail HoleEnd(Bytes source, int at, int line) {
 // (V1, V8); the `=>` of a function's body (F2) and of an arm (C4); the `|` between the cases of a union (D9); the ranges `..` and
 // `..<` (C8); the `.` of a member (D1, D12); the brackets of a list and of an index (M9, M11); the wrapping operators `+% -% *%`
 // (T12); and the operators of an integer's bits, `& | ^ ~` and `<<` (T22). A `.` before a digit opens a fraction (LexNumber). A
-// compound assignment and every other sign are `not supported`; `>>` is two signs `>`, which close two lists of a type, `List<List<int>>`, and which the parser
+// sign of `+ - * / %` before an `=`, `<<=` and every other sign are `not supported`, while `+%=`, `-%=` and `*%=` are a wrapping
+// operator and an `=`, as the C# lexer reads them; `>>` is two signs `>`, which close two lists of a type, `List<List<int>>`, and which the parser
 // reads as a shift where an operator stands and the first is `Glued` to the second (Lex).
 string | Fail LexSign(Bytes source, int at, int line) {
     n = source.Count
@@ -3400,8 +3402,9 @@ Expr | Fail ParseList(Cursor c) {
 // like any other (C1), with the precedence of C# (T18), and inside which a line's end ends nothing (L4); a name of a variable
 // in sight (L9, V10), or of a `data` type without fields (D8); a call of a function, which may stand before its declaration
 // (F6), or of a `data` type's constructor (D2); a list (ParseList) and a new list, `List<T>()` and `Bytes()` (M9); a conversion to
-// an integer type, `int(x)` (T10); and `string` before a member, `string.FromUtf8Lossy(b)` (T15), the name of an integer type or
-// `bool` before one, `int.MaxValue` (T2), and `instant` and `timestamp` before one, `timestamp.Now` (S15, S25), and `duration`,
+// an integer type, `int(x)` (T10), or to a floating-point type, `double(x)` (T26); and `string` before a member,
+// `string.FromUtf8Lossy(b)` (T15), the name of an integer type, of a floating-point type or `bool` before one, `int.MaxValue` and
+// `double.MaxValue` (T2), and `instant` and `timestamp` before one, `timestamp.Now` (S15, S25), and `duration`,
 // `duration.FromSeconds(n)` (T38); a conversion to a time type, `instant(x)` (T13, T36).
 Expr | Fail ParseAtom(Cursor c) {
     if IsSign(Peek(c), "[") {
@@ -3622,8 +3625,10 @@ Num NumberOf(Token t, bool negative) {
     return Num(t.Line, value, suffix, "", "")
 }
 
-// L10: the type of an integer literal that no type reaches: the first type of its suffix's ladder that holds its value, `int` and
-// `long` for none, `uint` and `ulong` for `U`, `long` and `ulong` for `L`, `ulong` for `UL`; `NoType()` where none holds it.
+// L10: the type of an integer literal that no type reaches: the first type of its suffix's ladder that holds its value, `int`,
+// `long` and `ulong` for none, `uint` and `ulong` for `U`, `long` and `ulong` for `L`, `ulong` for `UL`; `NoType()` where none holds
+// it. A value here is a `long`'s, so the ladder of no suffix ends at `long`: a literal past a `long`, which reaches its `ulong`, comes
+// as digits and is read by `PastValue`.
 Type LadderType(long value, string suffix) {
     if suffix == "" {
         if InRange(value, IntType()) {
@@ -7190,7 +7195,11 @@ void | Fail EmitSetField(Emit e, SetField s) {
         if IsTime(TypeName(type)) {
             // T39, S25: a member of a time value is read and never written, `assign-immutable` (M4), and one its type does not have
             // `unknown-name` (V10), as the C# checker's `MemberOf` gives them; through an immutable variable `assign-immutable` (D4)
-            if fixed || (IsSpan(type) && TotalScale(id) > 0) || (type == DurationType() && id == "WholeNanoseconds") || (type == InstantType() && id == "Elapsed") {
+            if fixed {
+                return Fail(s.Line, "assign-immutable", "`{s.Root}` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+            }
+
+            if (IsSpan(type) && TotalScale(id) > 0) || (type == DurationType() && id == "WholeNanoseconds") || (type == InstantType() && id == "Elapsed") {
                 return Fail(s.Line, "assign-immutable", "`{id}` is no field of a data value and cannot be assigned (M4)")
             }
 
@@ -7425,6 +7434,11 @@ void | Fail EmitFor(Emit e, For f) {
     if Literal(f.From) && Literal(f.To) {
         start = FoldIn(f.From, NoType())
         end = FoldIn(f.To, NoType())
+        if (start.Type != IntType() && start.Type != LongType()) || (end.Type != IntType() && end.Type != LongType()) {
+            // two literal ends keep the types their suffixes give, which this function's loop does not join as the C# checker does
+            return Unsupported(f.RangeLine, "a range of an integer other than an `int` and a `long`, or of a value that may be `null`")
+        }
+
         if end.Value < start.Value {
             return Fail(f.RangeLine, "reversed-range", "the range ends at {end.Value}, less than its start {start.Value} (C8)")
         }
@@ -7869,11 +7883,13 @@ long | Fail ConstantOf(Value v, int line) {
         from = 1
     }
 
-    if bytes.Count - from > 18 {
+    digits = After(v.Ir, from)
+    if bytes.Count - from > 19 || (bytes.Count - from == 19 && digits > "{Bound()}") {
+        // a constant of 19 digits, as many as the bound's, is read up to the bound, their digits compared in order
         return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
     }
 
-    mut long value = Digits(After(v.Ir, from))
+    mut long value = Digits(digits)
     if negative {
         value = 0 - value
     }
@@ -7888,7 +7904,7 @@ data Folded(Type Type, long Value)
 // `constant-overflow` at its line where it does not fit, and with none, or with a suffix, the first type of its ladder that holds it
 // (LadderType), `constant-overflow` where none does; `-` and `~`
 // of a constant give the operand's type; an operator of two constants their common type (CommonInteger, for a wrapping one
-// CommonWrapping), or the type both took, a shift the left one's, by a count that is an `int`, `sign-mix` where they have none,
+// CommonWrapping), or the type both took, a shift the left one's, by a count of any integer type, `sign-mix` where they have none,
 // `constant-divide-by-zero` for `/` and `%` by zero and `constant-overflow` where the result of `+ - * / %` leaves the type, at the
 // operator's line (FoldBits for the others). A constant of 64 bits is folded within a bound of this compiler's own (Bound), past
 // which it is not read.
@@ -7923,7 +7939,8 @@ Folded | Fail FoldIn(Expr x, Type reach) {
         Binary b => {
             left = FoldIn(b.Left, reach)
             if b.Op == "<<" || b.Op == ">>" {
-                // T22: the count of a shift is an `int`, and two operands made of literals shift in the type the left one took
+                // T22: the count of a shift is of any integer type, taken modulo the width of the left one's type, as Rust's `Shl` and
+                // `Shr` take it, and two operands made of literals shift in the type the left one took
                 count = FoldIn(b.Right, IntType())
                 shifted = FoldBits(b.Op, left.Value, count.Value, left.Type, b.Line)
                 return Folded(left.Type, shifted)
@@ -8188,7 +8205,8 @@ long Magnitude(long value) {
 // the even one, as the C# checker's `double.TryParse` and `FloatOf` round them: a `float` is rounded from the digits, never through a
 // `double`, and its bits are those of the `double` that holds it, as the C# emitter writes a constant of either type. A value
 // beyond the range of a `double` is `constant-overflow` (T6, L11), and one within it beyond the range of a `float`, where a `float`
-// is asked, too; a value smaller than the least of the type rounds to a zero of its sign. The digits are read in integers of any size
+// is asked, too; a value up to half the least of the type rounds to a zero of its sign, a tie to the even zero, and one past half
+// the least to the least. The digits are read in integers of any size
 // (BigMulAdd), so that this compiler, which reads no `double` of its own, rounds them exactly.
 long | Fail RealBits(string digits, bool single, int line) {
     r = RealOf(digits, single)
@@ -8528,8 +8546,8 @@ bool HasReal(Expr x) {
 // integer literal without a suffix that a floating-point type reaches takes that type, rounded once from its digits (RealBits); `-`
 // turns the sign of a constant, `~` of a floating-point one is `type-mismatch`; both operands of an operator are reached by the type
 // that reaches the expression, and an operator of a floating-point operand is read as one of values (RealArithmetic). A part with
-// no real literal that no floating-point type reaches is folded (FoldIn), and an integer constant with a suffix beside a real one
-// is not read. With `own`, inside a conversion (T26), a real literal keeps its own type, so that `float(1e300)` converts a `double`.
+// no real literal that no floating-point type reaches is folded (FoldIn), and an integer literal with a suffix that a floating-point
+// type reaches is not read. With `own`, inside a conversion (T26), a real literal keeps its own type, so that `float(1e300)` converts a `double`.
 Value | Fail RealLiteral(Emit e, Expr x, Type reach, bool own) {
     if !IsReal(reach) && !HasReal(x) {
         f = FoldIn(x, reach)
@@ -8553,8 +8571,7 @@ Value | Fail RealLiteral(Emit e, Expr x, Type reach, bool own) {
                 type = reach
             }
 
-            // L11, T6: the range of a `double` first, then that of a `float` where the literal is one
-            RealBits(n.Digits, false, n.Line)
+            // L11, T6: the range of a `double` first, then that of a `float` where the literal is one, both read by one call (RealOf)
             v = Value(type, RealIr(RealBits(n.Digits, type == FloatType(), n.Line)), true)
         }
         Unary u => {
@@ -8581,10 +8598,6 @@ Value | Fail RealLiteral(Emit e, Expr x, Type reach, bool own) {
             if IsBits(b.Op) {
                 // T12, T22: the wrapping operators, `& | ^` and the shifts take integers
                 return Fail(b.Line, "type-mismatch", "`{b.Op}` takes integer operands, not `{TypeName(left.Type)}` and `{TypeName(right.Type)}` (T12, T22)")
-            }
-
-            if !IsReal(left.Type) && !IsReal(right.Type) {
-                return Unsupported(b.Line, "an operator of integer constants with a suffix where a floating-point type reaches them")
             }
 
             v = RealArithmetic(e, b.Op, left, right, b.Line)
@@ -8686,7 +8699,12 @@ Value | Fail RealArithmetic(Emit e, string op, Value left, Value right, int line
         "<" => "fcmp olt"
         "<=" => "fcmp ole"
         ">" => "fcmp ogt"
-        else => "fcmp oge"
+        ">=" => "fcmp oge"
+        else => ""
+    }
+
+    if instruction == "" {
+        return Unsupported(line, "the operator `{op}` on a floating-point value")
     }
 
     result = Got(e, "{instruction} {Ir(type)} {l.Ir}, {r.Ir}")
@@ -10180,7 +10198,8 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
     right = Promoted(e, right)
 
     if IsTime(TypeName(left.Type)) || IsTime(TypeName(right.Type)) {
-        // T36, S25: two durations or two instants compare as their nanoseconds; a comparison of other operands is not read
+        // T36, S25: `+ - * / %` go to TimeArithmetic; two values of one time type compare as their nanoseconds, a `duration` beside a
+        // `longduration` as two `longduration`s (T29); a comparison of other operands is not read
         if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
             return TimeArithmetic(e, b, op, left, right)
         }
@@ -12640,7 +12659,8 @@ Shown ListText(Emit e, Value v) {
     return Shown(r, true)
 }
 
-// M9: two lists of one type are equal where their counts are equal and their items are equal in order, each pair by `==` (Equal).
+// M9: two lists of one type are equal where their counts are equal and their items are equal in order, each pair by EqualOf, with
+// `ieee` IEEE's `==` and else NaN equal to NaN (D3).
 string ListEqual(Emit e, Type type, string left, string right, bool ieee) {
     item = ItemType(e, type)
     e.Slots = e.Slots + 1
@@ -13890,10 +13910,10 @@ bool IsFormat(string format) {
 // `narrowing-conversion` (T7). A `char`, a list a member gives (`Split`), a value that may be `null` (`IndexOf`), a change of case, a member of
 // a value that is no string, `Substring` given a value that is no number, which the C# checker refuses as `type-mismatch` (T1), and
 // every other member are not read. Its target is borrowed while its arguments run, which change no counted place: stage 1 reads no
-// `mut` argument, and says `not supported` to an assignment of a counted place and to a change of a list in an arm of `else` inside
-// an expression (ArmAssigns). A list's target is read before the arguments, with no count of its own: an item's read counts its
-// block (`ListItem`), a loose value its region holds, and an arm of a postfix `else` assigns no counted place and changes no list
-// declared before it (`ArmAssigns`, M7); a function reads no variable of its caller (F16), and stage 1 reads no `mut` parameter
+// `mut` argument, and says `not supported` to an assignment of a counted place and to a change of a list or a map in an arm of
+// `else` inside an expression (ArmAssigns). A list's target is read before the arguments, with no count of its own: an item's read
+// counts its block (`ListItem`), a loose value its region holds, and an arm of a postfix `else` assigns no counted place and changes
+// no list or map declared before it (`ArmAssigns`, M7); a function reads no variable of its caller (F16), and stage 1 reads no `mut` parameter
 // (`knowledge/a-borrow-outlives-its-source.md`). Outside such an arm an argument still changes the list the target read, a
 // `RemoveAt` of it among them, which the C# checker refuses as `changed-while-held` (M7): where the argument is one of a member's
 // call whose target is that list, or a map, a `mut` variable holds, `xs.Contains(xs.RemoveAt(0))`, stage 1 says `not supported` at
@@ -15895,12 +15915,12 @@ bool Mentions(Expr x, string id) {
 // call's target names (EmitMemberCall), which the C# checker refuses as `changed-while-held`: the target is read before the
 // arguments with no count of its own, and the change would leave it reading the list as it was, or as the change left it, by whether
 // another value holds the list (issue 844).
-string HeldChange() => "an argument of a member's call that changes the list or the map the call's target reads, which the C# checker reads by M7"
+string HeldChange() => "an argument of a member's call that changes the list or the map whose `mut` variable the call's target names, which the C# checker reads by M7"
 
 // M7: whether an expression changes the list or the map the variable `id` holds by a member of its own, `Add`, `AddRange`,
 // `Insert`, `RemoveAt`, `Clear` or `Remove` called on the variable's name: a call's arguments, an operand, a member's target, a
 // valued `match`'s subject and values, the call a postfix `else` follows and a string's holes are walked, as HeldBreaks walks them;
-// the arms of a postfix `else` are not, where ArmAssigns refuses such a change.
+// the arms of a postfix `else` are not, where ArmAssigns refuses a change of a list or a map declared before the arm.
 bool ChangesHeld(Expr x, string id) {
     mut found = false
     match x {
@@ -16021,7 +16041,8 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 }
 
 // The functions of the runtime's IR stage 1 calls beside those `Runtime` names, by their names or the start of their names: the count
-// of a string's block raised (R1), the text of an integer with its format (X13), the text of a `ulong` (T3), the order of two
+// of a string's block raised (R1), the text of an integer with its format (X13), the text of a `ulong` (T3), the text of a `double`
+// and of a `float` and their formats (A14, X13), the text of a duration (A12), the order of two
 // strings (T32), a string's search (X1), its part checked, refused and made (X2) and the ends of its trim (X4); a list's block,
 // counted, copied, grown, changed and freed (M3, M9, M11), its text (A4), the bytes of a string and the string of bytes (T15); the program's arguments and their refusal
 // (S13), the end of a top-level `return` with a value (F17); a map's block, made under the system's randomness, counted, copied,
@@ -16454,8 +16475,10 @@ test "a constant past an int is constant-overflow, a division by a constant zero
     check(Verdict("enum Plan \{ Free = 0 }\nx = 5\nprint(x / Plan.Free.Number)\n") == "ok true")
 }
 
-test "a literal up to 2305843009213693952, the bound stage 1 folds a long in, is read, one past it is not supported but alone, and one alone past a long is a ulong or constant-overflow" {
+test "a constant up to 2305843009213693952, the bound stage 1 folds a long in, is read, of 19 digits too, one past it that a type reaches or an operator takes is not supported, and a literal past a long that no type reaches is a ulong or constant-overflow" {
     check(Verdict("long Big() => 2305843009213693952\nprint(Big())\n") == "ok true")
+    check(Verdict("print(long(1000000000000000000) + 1)\n") == "ok true")
+    check(Verdict("print(long(2305843009213693952) - 1)\n") == "ok true")
     check(Verdict("long Big() => -2305843009213693952\nprint(Big())\n") == "ok true")
     check(Verdict("long Big() => 9223372036854775807\nprint(Big())\n") == "1 not supported")
     check(ErrorText("long Big() => 2305843009213693953\nprint(Big())\n") == "a constant past 2305843009213693952, the bound this compiler folds a `long` in")
@@ -16579,7 +16602,7 @@ test "duration.FromSeconds and its siblings make a time of a count, whose own ty
     check(Verdict("print(duration.FromSeconds)\n") == "1 unknown-name")
 }
 
-test "a count of nanoseconds is the double's exact value rounded to the nearest, ties to even, and fits 64 bits or not at all (T38)" {
+test "a count of nanoseconds is the magnitude of the double's exact value rounded to the nearest, ties to even, and fits 64 bits or not at all (T38)" {
     check(Nanoseconds(RealOf("2.5", false).Bits, 1) == BigOf(2))
     check(Nanoseconds(RealOf("3.5", false).Bits, 1) == BigOf(4))
     check(Nanoseconds(RealOf("2.6", false).Bits, 1) == BigOf(3))
@@ -16671,6 +16694,9 @@ test "a `longduration` is the 128 bits of a span, which a count past a `duration
     check(Verdict("w = 110000days\nprint(instant.Now + w)\n") == "2 type-mismatch")
     check(Verdict("w = 110000days\nprint(timestamp.Now + w)\n") == "2 not supported")
     check(Verdict("t = timestamp.Now\nprint(longduration(t))\n") == "2 type-mismatch")
+    // `longduration` is a word, as `duration` is, and no name: alone in a value's place it is no variable, which the C# checker reads as `syntax` (T10, E4)
+    check(Verdict("print(longduration)\n") == "1 not supported")
+    check(Verdict("print(duration)\n") == "1 not supported")
     check(WideText(WideOf("-170141183460469231731687303715884105728")) == "-170141183460469231731687303715884105728")
     check(WideText(WideOf("1000000000")) == "1000000000" && WideText(WideOf("-0")) == "0" && WideText(WideOf("000")) == "0")
     check(WideText(WideSum(WideOf("5"), WideOf("-7"))) == "-2" && WideText(WideSum(WideOf("-5"), WideOf("7"))) == "2")
@@ -16719,6 +16745,14 @@ test "a range of literals whose end lies before its start is reversed-range" {
     check(Verdict("for i in 1..5 \{\n    print(i)\n}\n") == "ok true")
 }
 
+test "a range of two literal ends of an integer type other than an int and a long is not supported, where the C# checker gives the range their common type" {
+    // C8: a loop of an `int` over `0U..3000000000U` writes its end as an `i32`, a negative number, and raises reversed-range-at-run-time
+    check(Verdict("for i in 0U..5U \{\n    print(i)\n}\n") == "1 not supported")
+    check(Verdict("for i in 0..5UL \{\n    print(i)\n}\n") == "1 not supported")
+    check(Verdict("for i in 0U..3000000000U \{\n    print(i)\n    break\n}\n") == "1 not supported")
+    check(Verdict("for i in 0..5L \{\n    print(i)\n}\n") == "ok true")
+}
+
 test "a union is written, given a value of a case, compared and printed" {
     check(Verdict("int | string a = 1\nint | string b = \"x\"\nprint(a == b)\nprint(a)\nprint(b)\n") == "ok true")
     check(Verdict("long | string a = 1\nprint(a)\n") == "ok true")
@@ -16735,7 +16769,7 @@ test "a union's room is its largest case in words of its largest alignment, afte
     check(Writes("data P(int X, long Y)\nint | P a = 1\nprint(a)\n", " = type \{ i8, [2 x i64] }"))
 }
 
-test "a data type and a union are sized once for the build, so a union of 40 data types that each hold two of the one after it is read at once" {
+test "a data type and a union are sized once for the build, so 40 data types in a chain, each holding two of the one after it, and a union of the first are read at once" {
     // issue 838: 40 types, each with two fields of the type after it, and a union of the first, checked within 10 s: with the sizes
     // kept for the build it took 1.9 to 5.5 ms in `kurz test` on Linux (2026-12-17); a walk that keeps none sizes the last type 2^39
     // times, and stage 1's check took 13.7 s at 27 types and 27.3 s at 28, twice as long for each type more, about 31 hours at 40,
@@ -16755,7 +16789,7 @@ test "a data type and a union are sized once for the build, so a union of 40 dat
 }
 
 test "a test's function is written into an empty text, so 3000 test blocks after a module of 40 MB are read at once" {
-    // issue 866: a data type of a name of 8000 letters, 2500 assignments of its value, whose IR names the type twice each, and
+    // issue 866: a data type of a name of 8001 letters, 2500 assignments of its value, whose IR names the type twice each, and
     // 3000 test blocks, checked within 5 s: with the loop over the tests giving the module's text to its local the block took 183
     // and 200 ms in `kurz test` on Linux (2026-12-17); where each test's `Close` copies the module's text, 40 MB once for each
     // test, it took 37.1 s, and stage 1's check of the program 43.1 s against 188 ms
@@ -16859,6 +16893,9 @@ test "an assignment of a counted place declared before an arm of else inside an 
     check(Verdict("{find}mut xs = [\"\{n}a\"]\nfound = Has(xs[0], Find(2) else \{\n    NotFound => \{\n        xs.Clear()\n        Same(\"c\")\n    }\n})\nprint(found)\n") == "21 not supported")
     check(Verdict("{find}mut xs = [\"\{n}a\"]\nfound = Has(xs[0], Find(2) else \{\n    NotFound => \{\n        xs[0] = \"\{n}zz\"\n        Same(\"c\")\n    }\n})\nprint(found)\n") == "21 not supported")
     check(Verdict("{find}found = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        mut ys = [\"\{n}a\"]\n        ys.Add(\"b\")\n        Same(ys[1])\n    }\n})\nprint(found)\n") == "ok true")
+    // a map's `Remove` changes it as a list's `Clear` does; one declared in the arm is the arm's own
+    check(Verdict("{find}mut m = Map<string, int>()\nm[\"a\"] = n\nfound = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        r = m.Remove(\"a\") ?? 0\n        Same(\"\{r}\")\n    }\n})\nprint(found)\nprint(m.Count)\n") == "22 not supported")
+    check(Verdict("{find}found = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        mut k = Map<string, int>()\n        k[\"a\"] = n\n        r = k.Remove(\"a\") ?? 0\n        Same(\"\{r}\")\n    }\n})\nprint(found)\n") == "ok true")
     check(Verdict("{find}found = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        mut t = \"\{n}x\"\n        t = \"\{n}zz\"\n        Same(t)\n    }\n})\nprint(found)\n") == "ok true")
     check(Verdict("{find}mut s = \"\{n}abc\"\nCheck(2) else \{\n    NotFound => \{\n        s = \"\{n}zz\"\n    }\n}\nprint(s)\n") == "ok true")
     check(Verdict("{find}mut s = \"old\{n}\"\nless = s < (Find(2) else \{\n    NotFound => \{\n        print(\"arm\")\n        Same(\"zzz\")\n    }\n})\ns = \"new\{n}\"\nprint(s)\nprint(less)\n") == "ok true")

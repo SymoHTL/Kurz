@@ -1,6 +1,6 @@
 ---
 name: a-fenced-case-holds-fewer-blocks-in-the-gates-job
-description: The fenced twin of `memory/closure-chain-freed.kz` freed 300000 lambdas under the fence in a local run and printed nothing under the fence in the gates job, at 300000 and again at 150000 lambdas (pull request 846, runs 49669757698 and 49683450007, 2026-12-16); at 100000 lambdas, one block each and two mappings each under the fence, it passed there (run 49694556362). A fenced case holds at most 100000 live blocks in the gates job, the most seen to pass, while a local run holds far more
+description: The fenced twin of `memory/closure-chain-freed.kz` freed 300000 lambdas under the fence in a local run and printed nothing under the fence in the gates job, at 300000 and again at 150000 lambdas (pull request 846, runs 49669757698 and 49683450007, 2026-12-16); at 100000 lambdas, one block each and two mappings each under the fence, it passed there (run 49694556362). A fenced case passed in the gates job with 100000 live blocks and printed nothing with 150000: keep one at 100000 at most, while a local run holds far more
 metadata:
   type: feedback
 ---
@@ -36,7 +36,8 @@ a green local run, in a local build of that image too, shows nothing of the runn
 
 ## What to do
 
-- A case that runs under the fence holds at most 100000 live blocks at once, the most seen to pass there: count each
+- A fenced case passed there with 100000 live blocks and printed nothing with 150000: keep a case that runs under the fence at
+  100000 live blocks at once at most, and count each
   environment of a closure, each block of a list or a map, each instance and each data type laid out as a block in a link.
 - A chain that must be longer to show its point runs plain alone, in `RunTests.NotFenced` with its reason, beside a fenced twin
   of at most that many blocks, as `memory/closure-chain-freed.kz` and `memory/closure-chain-short-freed.kz` are.

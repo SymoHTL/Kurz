@@ -19,7 +19,7 @@ allocator keeps for each thread, a copy finds no kept block that holds it, takes
 its whole length, so the time jumped with the size of the module's text and not with any count of names or functions: the
 check took 599 ms for the source of stage 1's time types and 342 ms for `main`'s, and 281 ms and 228 ms with the loop's local
 holding the block alone (issue 866, comment 7795101850); the IR was the same byte for byte. A program of a data type whose
-name is 8000 letters, 2500 assignments of its value, whose IR names the type twice each, and 3000 test blocks makes a module
+name is 8001 letters, 2500 assignments of its value, whose IR names the type twice each, and 3000 test blocks makes a module
 of 40 MB: stage 1's check of it took 43.1 s with the copies and 188 ms without them, and its test block in `kurz test` 37.1 s
 and 183 to 200 ms (2026-12-17).
 
@@ -33,4 +33,4 @@ and 183 to 200 ms (2026-12-17).
 
 Gate: `compiler-tests` (`SelfHostTests.Stage_1_s_own_tests_pass_under_kurz_test`, stage 1's test block of 3000 test blocks
 after a module of 40 MB, checked within 5 s) for the loop over the tests; another local that keeps a field's string across
-an append to the field: review rule "compiler".
+an append to the field: `judgment step`, since no review rule names that shape.

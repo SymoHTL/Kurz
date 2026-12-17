@@ -80,7 +80,8 @@ run of it ran out of time on, and every run of that head on the same account car
 between the two too, so the second such run keeps its label: its log says it kept the label, its
 note, where one is posted (the note of a failure is posted once per head), says it is the round, and
 its status reads "review did not complete: budget, the second run of this head out of time: the
-round". That round did not complete, so its merge needs the owner's approval for that head. A push
+round". The note's and the status's words are the reviewer's, and their "this head" is read on the
+account that ran them, as the state they come from is. That round did not complete, so its merge needs the owner's approval for that head. A push
 makes a new head, whose first run out of time is no round again: the owner's words name the same
 head.
 

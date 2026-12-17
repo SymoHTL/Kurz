@@ -4302,7 +4302,10 @@ print(c)
 `&`, `|`, `^`, `~`, `<<` and `>>` work on the bits of integers, with the meaning and the
 precedence they have in C#. `>>` on a signed integer keeps the sign. A shift is not arithmetic
 in the sense of T4 to T6: bits that leave the type are dropped in every build, and the count of
-a shift is taken modulo the width of the type, so `1 << 33` on an `int` is `1 << 1`. `|` also
+a shift is taken modulo the width of the type, so `1 << 33` on an `int` is `1 << 1`. The count
+may be of any integer type, `1u << 3L` among them, as Rust's `Shl` and `Shr` take a count of every
+integer type, where C# takes an `int` or a type that widens into one (§4, the owner, 2026-12-17,
+issue 39, comment 7802945643, "Any integer type, as Rust (Recommended)"). `|` also
 separates the cases of a union type (D9). The two meanings never meet: one stands between types,
 the other between values. An operand narrower than `int` is promoted to `int` first, so its
 width is 32, and a negative count is masked (T28).
