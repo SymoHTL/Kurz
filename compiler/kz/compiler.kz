@@ -10751,13 +10751,24 @@ bool IsFormat(string format) {
 // block (`ListItem`), a loose value its region holds, and an arm of a postfix `else` assigns no counted place and changes no list
 // declared before it (`ArmAssigns`, M7); a function reads no variable of its caller (F16), and stage 1 reads no `mut` parameter
 // (`knowledge/a-borrow-outlives-its-source.md`). Outside such an arm an argument still changes the list the target read, a
-// `RemoveAt` of it among them, `xs.Contains(xs.RemoveAt(0))`, which the C# checker refuses as `changed-while-held` (M7) and stage 1
-// builds, its answer standing on whether another value holds the list: an open shape (issue 844).
+// `RemoveAt` of it among them, which the C# checker refuses as `changed-while-held` (M7): where the argument is one of a member's
+// call whose target is that list, or a map, a `mut` variable holds, `xs.Contains(xs.RemoveAt(0))`, stage 1 says `not supported` at
+// the call (HeldChange); in another position, `Two(xs, xs.RemoveAt(0))` among them, it builds, its answer standing on whether
+// another value holds the list: an open shape (issue 844).
 Value | Fail EmitMemberCall(Emit e, Call m) {
     mut named = ""
     match m.Args[0] {
         Name n => named = n.Id
         else => named = ""
+    }
+
+    held = Find(e, named)
+    if named != "" && held >= 0 && e.Vars[held].Mut && (IsList(e.Vars[held].Type) || IsMap(e.Vars[held].Type)) {
+        for k in 1..<m.Args.Count {
+            if ChangesHeld(m.Args[k], named) {
+                return Unsupported(m.Line, HeldChange())
+            }
+        }
     }
 
     if named != "" && (e.EnumAt.ContainsKey(named) || e.RecordAt.ContainsKey(named)) {
@@ -12645,6 +12656,65 @@ bool Mentions(Expr x, string id) {
     return found
 }
 
+// M7: what stage 1 says `not supported` to where an argument of a member's call changes the list or the map whose variable the
+// call's target names (EmitMemberCall), which the C# checker refuses as `changed-while-held`: the target is read before the
+// arguments with no count of its own, and the change would leave it reading the list as it was, or as the change left it, by whether
+// another value holds the list (issue 844).
+string HeldChange() => "an argument of a member's call that changes the list or the map the call's target reads, which the C# checker reads by M7"
+
+// M7: whether an expression changes the list or the map the variable `id` holds by a member of its own, `Add`, `AddRange`,
+// `Insert`, `RemoveAt`, `Clear` or `Remove` called on the variable's name: a call's arguments, an operand, a member's target, a
+// valued `match`'s subject and values, the call a postfix `else` follows and a string's holes are walked, as HeldBreaks walks them;
+// the arms of a postfix `else` are not, where ArmAssigns refuses such a change.
+bool ChangesHeld(Expr x, string id) {
+    mut found = false
+    match x {
+        Call c => {
+            if c.Callee.StartsWith(".") && c.Args.Count > 0 && Root(c.Args[0]) == id {
+                member = After(c.Callee, 1)
+                found = IsChange(member) || member == "Remove"
+            }
+
+            for a in c.Args {
+                if !found && ChangesHeld(a, id) {
+                    found = true
+                }
+            }
+        }
+        Rescue r => found = ChangesHeld(r.Target, id)
+        Unary u => found = ChangesHeld(u.Operand, id)
+        Binary b => found = ChangesHeld(b.Left, id) || ChangesHeld(b.Right, id)
+        Member m => found = ChangesHeld(m.Target, id)
+        MatchExpr m => {
+            found = ChangesHeld(m.Subject, id)
+            for arm in m.Arms {
+                if !found && ChangesHeld(arm.Result, id) {
+                    found = true
+                }
+            }
+        }
+        Interp s => {
+            for p in s.Parts {
+                if !found && p.Hole && HoleChanges(p, s.Line, id) {
+                    found = true
+                }
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+// The ChangesHeld of a hole's expression, parsed again as the emitter parses it (`ParseHole`), as HoleBreaks reads one.
+bool HoleChanges(Part p, int line, string id) {
+    hole = ParseHole(p, line) else {
+        Fail => return false
+    }
+
+    return ChangesHeld(hole, id)
+}
+
 // M7: whether an argument is `mut` before the variable's name alone, which its own turn refuses as passed twice (MutArgument).
 bool MutOf(Expr x, string id) {
     mut marked = false
@@ -13294,6 +13364,20 @@ test "an assignment of a counted place declared before an arm of else inside an 
     check(Verdict("{find}found = Has(\"ab\", Find(2) else \{\n    NotFound => \{\n        mut t = \"\{n}x\"\n        t = \"\{n}zz\"\n        Same(t)\n    }\n})\nprint(found)\n") == "ok true")
     check(Verdict("{find}mut s = \"\{n}abc\"\nCheck(2) else \{\n    NotFound => \{\n        s = \"\{n}zz\"\n    }\n}\nprint(s)\n") == "ok true")
     check(Verdict("{find}mut s = \"old\{n}\"\nless = s < (Find(2) else \{\n    NotFound => \{\n        print(\"arm\")\n        Same(\"zzz\")\n    }\n})\ns = \"new\{n}\"\nprint(s)\nprint(less)\n") == "ok true")
+}
+
+test "an argument of a member's call that changes the list or the map its target's variable holds is not supported at the call" {
+    // M7, HeldChange: the C# checker refuses each with `changed-while-held`; an argument, a call's argument in it and a hole
+    check(Verdict("mut xs = [1, 2, 3]\nprint(xs.Contains(xs.RemoveAt(0)))\nprint(xs)\n") == "2 not supported")
+    check(Verdict("int Id(int n) => n\nmut xs = [1, 2, 3]\nprint(xs.Contains(Id(xs.RemoveAt(0))))\nprint(xs)\n") == "3 not supported")
+    check(Verdict("mut xs = [\"a\", \"b\"]\nprint(xs.Contains(\"\{xs.RemoveAt(0)}\"))\nprint(xs)\n") == "2 not supported")
+    check(Verdict("mut xs = [1, 2, 3]\nxs.Add(xs.RemoveAt(0))\nprint(xs)\n") == "2 not supported")
+    check(Verdict("mut m = Map<int, int>()\nm[1] = 1\nprint(m.ContainsKey(m.Remove(1) ?? 0))\nprint(m.Count)\n") == "3 not supported")
+    // another variable's list, a read that changes nothing and a change in a statement of its own are read; a variable without `mut`
+    // keeps the C# checker's `mut-required` of the change
+    check(Verdict("mut xs = [1, 2, 3]\nmut ys = [1, 2, 3]\nprint(xs.Contains(ys.RemoveAt(0)))\nprint(ys)\n") == "ok true")
+    check(Verdict("mut xs = [1, 2, 3]\nprint(xs.Contains(xs.Count))\nx = xs.RemoveAt(0)\nprint(xs.Contains(x))\n") == "ok true")
+    check(Verdict("xs = [1, 2, 3]\nprint(xs.Contains(xs.RemoveAt(0)))\n") == "2 mut-required")
 }
 
 test "an error is not supported where a scan of the file finds a second, a variable named once or a function whose end is reached" {
