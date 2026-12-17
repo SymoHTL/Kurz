@@ -18779,6 +18779,7 @@ test "a set of flags is the bits of its names, combined, turned, tested by Has, 
     check(Writes(program, "c\"Run\""))
     check(Writes("flags Access \{\n    Read = 4,\n    Write = 1,\n}\nprint(Access.Read | Access.Write)\n", " = or i32 4, 1\n"))
     check(Verdict("flags Empty \{ }\nprint(Empty.None)\n") == "ok true")
+    check(Verdict("flags Empty \{ }\nprint(Empty.None.Number)\n") == "ok true")
     check(!Writes("flags Empty \{ }\nprint(Empty.None)\n", "icmp eq i32 0, 0"))
 }
 
