@@ -949,8 +949,9 @@ data Lexed(Token Token, int End)
 // the suffix `U`, `L` or `UL`, which `UL` and `LU` in either case write (NumberOf); digits followed by a unit of time are a
 // `duration` (L14). A real literal, decimal digits with a fraction (a `.` and a digit), an exponent (`e` or `E`, a sign or none and a
 // digit) or the suffix `f` or `d` in either case, holds its digits and its suffix in lower case (RealDigits); a `_` before the `.` or
-// the exponent, an integer suffix after a fraction or an exponent and a unit after an exponent are `syntax`. The suffix `m`, a unit
-// of size, a fraction with a unit and an integer past the range of a `long` are not read.
+// the exponent, an integer suffix after a fraction or an exponent and a unit after an exponent are `syntax`. An integer past the range
+// of a `long` holds its value's decimal digits, with or without a unit. The suffix `m`, a unit of size and a fraction with a unit are
+// not read.
 Lexed | Fail LexNumber(Bytes source, int start, int line) {
     n = source.Count
     mut at = start
@@ -964,6 +965,7 @@ Lexed | Fail LexNumber(Bytes source, int start, int line) {
         at = at + 2
     }
 
+    first = at
     mut long value = 0
     mut count = 0
     mut past = false
@@ -1072,7 +1074,8 @@ Lexed | Fail LexNumber(Bytes source, int start, int line) {
     }
 
     if past {
-        return Unsupported(line, "a number literal past the range of a `long` (L10)")
+        // L10: an integer past the range of a `long`, its value's decimal digits, which the read of the literal keeps (NumberOf)
+        return Lexed(Token(Tk.Number, "{WideText(Wide(false, BigOfDigits(source, first, at, radix)))}{suffix}", line), stop)
     }
 
     if tail != "" && suffix == "" {
@@ -1153,6 +1156,18 @@ long DigitOf(byte b, long radix) {
     }
 
     return digit
+}
+
+// L11: the value of an integer literal's digits in its radix, `_` skipped, as an integer of any size.
+List<long> BigOfDigits(Bytes source, int from, int to, long radix) {
+    mut List<long> big = List<long>()
+    for i in from..<to {
+        if source[i] != 95 {
+            big = BigMulAdd(big, radix, DigitOf(source[i], radix))
+        }
+    }
+
+    return big
 }
 
 // L11: the digits of a real literal as the C# lexer keeps them: the bytes written, without `_`, with `e` for `E`.
@@ -1707,8 +1722,9 @@ string ListName(string item) {
 }
 
 // A number literal: an integer's value and its suffix, or a real's digits as written, a `-` before them where one stood directly
-// before the literal, and its suffix, `f`, `d` or none (RealDigits); an integer's digits are "".
-data Num(int Line, long Value, string Suffix, string Digits)
+// before the literal, and its suffix, `f`, `d` or none (RealDigits); an integer's digits are "". `Past` holds the decimal digits of
+// an integer past the range of a `long`, a `-` before them where it is negative, whose `Value` is 0, and is "" for every other.
+data Num(int Line, long Value, string Suffix, string Digits, string Past)
 data Str(int Line, string Value)
 data Truth(int Line, bool Value)
 data Name(int Line, string Id)
@@ -2374,6 +2390,10 @@ Enumeration | Fail ParseEnum(Cursor c) {
             numbered = true
             literal = NumberOf(digits, negative)
             number = literal.Value
+            if literal.Past != "" {
+                return Unsupported(digits.Line, "a number of an enum's value past the range of a `long`")
+            }
+
             if literal.Digits != "" {
                 // D20, T1: a real literal, read as its type reads it (RealBits), where the enum's `int` number stands
                 RealBits(literal.Digits, literal.Suffix == "f", digits.Line)
@@ -2550,7 +2570,7 @@ Stmt | Fail ParseStatement(Cursor c) {
     if word == "return" {
         Take(c)
         if Ends(Peek(c)) || IsSign(Peek(c), "}") || IsSign(Peek(c), ";") {
-            return Return(t.Line, false, Num(t.Line, 0, "", ""))
+            return Return(t.Line, false, Num(t.Line, 0, "", "", ""))
         }
 
         value = ParseExpr(c)
@@ -2812,7 +2832,7 @@ Stmt | Fail ParseFor(Cursor c) {
     range = Peek(c)
     if !IsSign(range, "..") && !IsSign(range, "..<") {
         body = ParseBlockAfter(c, c.Last)
-        return For(word.Line, name.Text, second, from, Num(0, 0, "", ""), false, 0, body)
+        return For(word.Line, name.Text, second, from, Num(0, 0, "", "", ""), false, 0, body)
     }
 
     Take(c)
@@ -2905,7 +2925,7 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
     t = Peek(c)
     mut kind = 0
     mut type = NoType()
-    mut Expr value = Num(0, 0, "", "")
+    mut Expr value = Num(0, 0, "", "", "")
     mut bind = ""
     if IsWord(t, "else") {
         Take(c)
@@ -2925,6 +2945,10 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
             literal = NumberOf(digits, IsSign(first, "-"))
             if literal.Suffix != "" || literal.Digits != "" {
                 return Unsupported(digits.Line, "a literal arm with a suffix or of a real literal")
+            }
+
+            if literal.Past != "" {
+                return Unsupported(digits.Line, "a literal arm past the range of a `long`")
             }
 
             value = literal
@@ -2967,7 +2991,7 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
 
     SkipNewlines(c)
     mut body = Block(List<Stmt>())
-    mut Expr result = Num(0, 0, "", "")
+    mut Expr result = Num(0, 0, "", "", "")
     mut braced = false
     if IsSign(Peek(c), "\{") {
         Take(c)
@@ -3508,7 +3532,7 @@ Expr | Fail UnitLiteral(Token t, bool negative) {
     if t.Text == "inexact" {
         // L14: a fraction that falls on no whole nanosecond (UnitFraction), `inexact-literal` where the literal is read
         mut marked = List<Expr>()
-        marked.Add(Num(t.Line, 0, "", "inexact"))
+        marked.Add(Num(t.Line, 0, "", "inexact", ""))
         return Call(t.Line, "duration", marked)
     }
 
@@ -3522,7 +3546,7 @@ Expr | Fail UnitLiteral(Token t, bool negative) {
     unit = t.Text.Substring(at, bytes.Count - at)
     mut args = List<Expr>()
     if at > 18 || (unit != "ns" && Digits(digits) > UnitMost(unit)) {
-        args.Add(Num(t.Line, 0, "", WideText(Wide(negative, BigTimes(BigDigits(digits), UnitFactor(unit))))))
+        args.Add(Num(t.Line, 0, "", WideText(Wide(negative, BigTimes(BigDigits(digits), UnitFactor(unit)))), ""))
         return Call(t.Line, "duration", args)
     }
 
@@ -3531,7 +3555,7 @@ Expr | Fail UnitLiteral(Token t, bool negative) {
         value = 0 - value
     }
 
-    args.Add(Num(t.Line, value, "", ""))
+    args.Add(Num(t.Line, value, "", "", ""))
     return Call(t.Line, "duration", args)
 }
 
@@ -3553,7 +3577,7 @@ Num NumberOf(Token t, bool negative) {
             digits = "-{digits}"
         }
 
-        return Num(t.Line, 0, suffix, digits)
+        return Num(t.Line, 0, suffix, digits, "")
     }
 
     mut at = 0
@@ -3561,12 +3585,25 @@ Num NumberOf(Token t, bool negative) {
         at = at + 1
     }
 
+    suffix = t.Text.Substring(at, bytes.Count - at)
+    if at > 18 {
+        // L10: a value past the range of a `long` as its digits (Past), and the least `long` as its value
+        w = Wide(negative, BigDigits(t.Text.Substring(0, at)))
+        if !WideFits(w, 64) {
+            return Num(t.Line, 0, suffix, "", WideText(w))
+        }
+
+        if BigBits(w.Magnitude) == 64 {
+            return Num(t.Line, long.MinValue, suffix, "", "")
+        }
+    }
+
     mut long value = Digits(t.Text.Substring(0, at))
     if negative {
         value = 0 - value
     }
 
-    return Num(t.Line, value, t.Text.Substring(at, bytes.Count - at), "")
+    return Num(t.Line, value, suffix, "", "")
 }
 
 // L10: the type of an integer literal that no type reaches: the first type of its suffix's ladder that holds its value, `int` and
@@ -3596,8 +3633,8 @@ Type LadderType(long value, string suffix) {
 }
 
 // The value of a number literal's text, read digit by digit with no check of a bound or of a byte: it rests on the lexer
-// (LexNumber), which writes a literal's value in its decimal digits and says `not supported` to one past the range of a `long`, so
-// that the text is 1 to 19 decimal digits, whose value a `long` holds.
+// (LexNumber), which writes a literal's value in its decimal digits, and on its readers, which keep the digits of one past the range
+// of a `long` as digits (NumberOf, UnitLiteral), so that the text is 1 to 19 decimal digits, whose value a `long` holds.
 long Digits(string text) {
     mut long value = 0
     for b in text.Bytes {
@@ -7451,25 +7488,13 @@ Folded | Fail FoldIn(Expr x, Type reach) {
     mut int line = LineOf(x)
     match x {
         Num n => {
-            if n.Digits != "" {
-                return Unsupported(n.Line, "a real literal in a constant of integers")
+            if n.Past != "" {
+                return Unsupported(n.Line, "a constant past the bound this compiler folds a `long` in")
             }
 
-            value = n.Value
-            if n.Suffix != "" {
-                type = LadderType(value, n.Suffix)
-                if type == NoType() {
-                    return Fail(n.Line, "constant-overflow", "{value} fits none of the types the suffix `{n.Suffix}` names (L10, T6)")
-                }
-            } else if IsInteger(reach) {
-                if !InRange(value, reach) {
-                    return Fail(n.Line, "constant-overflow", "{value} does not fit {Article(reach)} (L10, T6)")
-                }
-
-                type = reach
-            } else if !InRange(value, IntType()) {
-                type = LongType()
-            }
+            f = IntegerLiteral(n, reach)
+            type = f.Type
+            value = f.Value
         }
         Unary u => {
             operand = FoldIn(u.Operand, reach)
@@ -7523,6 +7548,78 @@ Folded | Fail FoldIn(Expr x, Type reach) {
     }
 
     return Folded(type, value)
+}
+
+// L10, L17: an integer literal a `long` holds, typed as the C# checker's `IntegerValue` types it: with a suffix, the first type of its
+// ladder that holds it (LadderType), `constant-overflow` where none does; else the integer type that reaches it, `constant-overflow`
+// where it does not fit; else an `int`, or a `long` past one.
+Folded | Fail IntegerLiteral(Num n, Type reach) {
+    if n.Digits != "" {
+        return Unsupported(n.Line, "a real literal in a constant of integers")
+    }
+
+    value = n.Value
+    mut Type type = IntType()
+    if n.Suffix != "" {
+        type = LadderType(value, n.Suffix)
+        if type == NoType() {
+            return Fail(n.Line, "constant-overflow", "{value} fits none of the types the suffix `{n.Suffix}` names (L10, T6)")
+        }
+    } else if IsInteger(reach) {
+        if !InRange(value, reach) {
+            return Fail(n.Line, "constant-overflow", "{value} does not fit {Article(reach)} (L10, T6)")
+        }
+
+        type = reach
+    } else if !InRange(value, IntType()) {
+        type = LongType()
+    }
+
+    return Folded(type, value)
+}
+
+// L10: an integer literal past the range of a `long` (Num's `Past`), typed as the C# checker's `IntegerValue` types it: a `ulong`
+// where it lies in that type's range and a `ulong` reaches it, or no integer type and every ladder, which ends in `ulong`;
+// `constant-overflow` elsewhere. Its value is its decimal digits, which this compiler folds in no operation (ConstantOf, FoldIn).
+Value | Fail PastValue(Num n, Type reach) {
+    w = WideOf(n.Past)
+    unsigned = !w.Negative && BigBits(w.Magnitude) <= 64
+    if n.Suffix == "" && IsInteger(reach) {
+        if !unsigned || reach != ULongType() {
+            return Fail(n.Line, "constant-overflow", "{n.Past} does not fit {Article(reach)} (L10, T6)")
+        }
+
+        return Value(reach, n.Past, true)
+    }
+
+    if !unsigned {
+        if n.Suffix == "" {
+            return Fail(n.Line, "constant-overflow", "{n.Past} fits no integer type (L10, T6)")
+        }
+
+        return Fail(n.Line, "constant-overflow", "{n.Past} fits none of the types the suffix `{n.Suffix}` names (L10, T6)")
+    }
+
+    return Value(ULongType(), n.Past, true)
+}
+
+// L10: an integer literal alone, its value in its type (IntegerLiteral, PastValue).
+Value | Fail LoneValue(Num n, Type reach) {
+    if n.Past != "" {
+        return PastValue(n, reach)
+    }
+
+    f = IntegerLiteral(n, reach)
+    return Value(f.Type, "{f.Value}", true)
+}
+
+// The decimal digits of an integer literal's value, `Past` for one past the range of a `long`.
+string IntegerText(Num n) {
+    if n.Past != "" {
+        return n.Past
+    }
+
+    return "{n.Value}"
 }
 
 // T6, T25: `+ - * / %` of two integer constants in their type, as the C# checker's `Arithmetic` folds them: `/` and `%` by zero
@@ -8038,7 +8135,7 @@ Value | Fail RealLiteral(Emit e, Expr x, Type reach, bool own) {
                 }
 
                 // L17, T23: an integer literal a floating-point type reaches, rounded once from its digits
-                return Value(reach, RealIr(RealBits("{n.Value}", reach == FloatType(), n.Line)), true)
+                return Value(reach, RealIr(RealBits(IntegerText(n), reach == FloatType(), n.Line)), true)
             }
 
             mut type = OwnRealType(n)
@@ -8466,6 +8563,21 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
             return RealLiteral(e, x, reach, false)
         }
 
+        // L10: a literal alone past the range of a `long` (PastValue)
+        mut past = Value(NoType(), "", false)
+        match x {
+            Num n => {
+                if n.Past != "" {
+                    past = PastValue(n, reach)
+                }
+            }
+            else => past = Value(NoType(), "", false)
+        }
+
+        if past.Type != NoType() {
+            return past
+        }
+
         f = FoldIn(x, reach)
         return Value(f.Type, "{f.Value}", true)
     }
@@ -8829,7 +8941,19 @@ Value | Fail TimeFrom(Emit e, Call m, Type result, long scale) {
 
     x = m.Args[1]
     line = LineOf(x)
-    count = Evaluate(e, x, NoType())
+    mut count = Value(NoType(), "", false)
+    match x {
+        Num n => {
+            if n.Digits == "" {
+                // L10: an integer literal alone, in its type's range past the bound this compiler folds operations in (Bound)
+                count = LoneValue(n, NoType())
+            } else {
+                count = Evaluate(e, x, NoType())
+            }
+        }
+        else => count = Evaluate(e, x, NoType())
+    }
+
     if count.Type == VoidType() || count.Type == NullType() || IsUnion(count.Type) {
         return Unsupported(line, "{form} given a call with no value, `null` or a union")
     }
@@ -8848,11 +8972,12 @@ Value | Fail TimeFrom(Emit e, Call m, Type result, long scale) {
         if !IsInteger(count.Type) {
             fits = NanosecondsFit(HexValue(count.Ir), scale)
         } else {
-            k = ConstantOf(count, line)
+            // the constant's digits, of any size, so that a `long` or a `ulong` past the bound this compiler folds in is read too
             if real {
-                fits = NanosecondsFit(RealOf("{k}", false).Bits, scale)
+                fits = NanosecondsFit(RealOf(count.Ir, false).Bits, scale)
             } else {
-                fits = k <= long.MaxValue / scale && k >= long.MinValue / scale
+                k = WideOf(count.Ir)
+                fits = WideFits(Wide(k.Negative, BigTimes(k.Magnitude, scale)), 64)
             }
         }
 
@@ -9222,7 +9347,7 @@ Type ArgumentType(Emit e, Expr x) {
         Num n => {
             if n.Digits != "" {
                 type = OwnRealType(n)
-            } else {
+            } else if n.Past == "" {
                 type = LadderType(n.Value, n.Suffix)
             }
         }
@@ -10959,10 +11084,11 @@ List<string> RangeEnds(Type target, bool single) {
     return ends
 }
 
-// T6, T26: a real constant's value, its fraction dropped toward zero, as an integer of the type, as the C# checker's `ConvertNumber`
-// takes it: NaN and an infinity fit no integer type and a value outside the type's range does not fit it, `constant-overflow`; a
-// value past the bound this compiler folds a `long` in (Bound) is not read.
-long | Fail TruncatedReal(long bits, Type target, int line) {
+// T6, T26: a real constant's value, its fraction dropped toward zero, as the decimal digits of an integer of the type, as the C#
+// checker's `ConvertNumber` takes it: NaN and an infinity fit no integer type and a value outside the type's range does not fit it,
+// `constant-overflow`; a value of 2 to the 61st or more, past the bound this compiler folds a `long` in (Bound), as an integer of any
+// size (Wide).
+string | Fail TruncatedReal(long bits, Type target, int line) {
     field = int((bits >> 52) & 2047)
     fraction = bits & 4503599627370495
     if field == 2047 {
@@ -10971,7 +11097,7 @@ long | Fail TruncatedReal(long bits, Type target, int line) {
 
     exponent = field - 1023
     if exponent < 0 {
-        return 0
+        return "0"
     }
 
     if exponent >= 61 {
@@ -10979,7 +11105,12 @@ long | Fail TruncatedReal(long bits, Type target, int line) {
             return Fail(line, "constant-overflow", "the value does not fit {Article(target)} (T6)")
         }
 
-        return Unsupported(line, "a constant past the bound this compiler folds a `long` in")
+        w = Wide(bits < 0, BigShift(BigOf(fraction + 4503599627370496), exponent - 52))
+        if (IsSigned(target) && !WideFits(w, 64)) || (!IsSigned(target) && w.Negative) {
+            return Fail(line, "constant-overflow", "{WideText(w)} does not fit {Article(target)} (T6)")
+        }
+
+        return WideText(w)
     }
 
     mut long value = fraction + 4503599627370496
@@ -11001,7 +11132,7 @@ long | Fail TruncatedReal(long bits, Type target, int line) {
         return Fail(line, "constant-overflow", "{value} does not fit {Article(target)} (T6)")
     }
 
-    return value
+    return "{value}"
 }
 
 // ---- the lists (M9, M11, C6) ----------------------------------------------------------------------------------------------
@@ -15629,7 +15760,7 @@ test "a condition of another type than bool is type-mismatch" {
 test "constructs outside the subset are not supported" {
     check(Verdict("x = [1]\nprint(x.IndexOf(1))\n") == "2 not supported")
     check(Verdict("print(\"a,b\".Split(\",\"))\n") == "ok true")
-    check(Verdict("x = 9223372036854775808\nprint(x)\n") == "1 not supported")
+    check(Verdict("x = 5m\nprint(x)\n") == "1 not supported")
 }
 
 test "a variable nothing reads is unused-variable, two of one scope not supported" {
@@ -15670,12 +15801,12 @@ test "a constant past an int is constant-overflow, a division by a constant zero
     check(Verdict("enum Plan \{ Free = 0 }\nx = 5\nprint(x / Plan.Free.Number)\n") == "ok true")
 }
 
-test "a literal of 19 digits a long holds is read, and one past a long is not supported" {
+test "a literal of 19 digits a long holds is read, and one past a long is a ulong or constant-overflow" {
     check(Verdict("long Big() => 2305843009213693952\nprint(Big())\n") == "ok true")
     check(Verdict("long Big() => -2305843009213693952\nprint(Big())\n") == "ok true")
     check(Verdict("long Big() => 9223372036854775807\nprint(Big())\n") == "1 not supported")
-    check(Verdict("print(9223372036854775808)\n") == "1 not supported")
-    check(Verdict("print(99999999999999999999)\n") == "1 not supported")
+    check(Verdict("print(9223372036854775808)\n") == "ok true")
+    check(Verdict("print(99999999999999999999)\n") == "1 constant-overflow")
     check(Verdict("print(007)\n") == "ok true")
 }
 
@@ -15884,6 +16015,26 @@ test "a `longduration` is the 128 bits of a span, which a count past a `duration
     check(WideText(WideSum(WideOf("5"), WideOf("-7"))) == "-2" && WideText(WideSum(WideOf("-5"), WideOf("7"))) == "2")
     check(WideFits(WideOf("-9223372036854775808"), 64) && !WideFits(WideOf("9223372036854775808"), 64))
     check(WideFits(WideOf("9223372036854775807"), 64) && !WideFits(WideOf("-9223372036854775809"), 64))
+}
+
+test "an integer literal past a long is a ulong where it fits one, else constant-overflow, and a count of a time is read whole (L10, T38)" {
+    check(Verdict("ulong most = 18446744073709551615\nprint(most)\n") == "ok true")
+    check(Writes("print(9223372036854775808)\n", "9223372036854775808"))
+    check(Writes("print(0xFFFF_FFFF_FFFF_FFFF)\n", "18446744073709551615"))
+    check(Verdict("print(18446744073709551616)\n") == "1 constant-overflow")
+    check(Verdict("long big = 9223372036854775808\nprint(big)\n") == "1 constant-overflow")
+    check(Verdict("print(9223372036854775808L)\n") == "ok true")
+    check(Verdict("print(18446744073709551616UL)\n") == "1 constant-overflow")
+    check(Verdict("print(-9223372036854775809)\n") == "1 constant-overflow")
+    check(Verdict("print(9223372036854775808 + 1)\n") == "1 not supported")
+    check(Verdict("double d = 18446744073709551616\nprint(d)\n") == "ok true")
+    check(Writes("double d = 18446744073709551616\nprint(d)\n", "0x43F0000000000000"))
+    check(Verdict("enum E \{ A = 9223372036854775808 }\nprint(E.A)\n") == "1 not supported")
+    check(Verdict("print(duration.FromNanoseconds(9223372036854775295UL))\n") == "ok true")
+    check(Verdict("print(duration.FromNanoseconds(9223372036854775807UL))\n") == "1 constant-overflow")
+    check(Verdict("print(duration.FromNanoseconds(9223372036854775807))\n") == "ok true")
+    check(Verdict("print(duration.FromMicroseconds(9223372036854775807))\n") == "1 constant-overflow")
+    check(Verdict("print(duration.FromNanoseconds(-9223372036854775808))\n") == "ok true")
 }
 
 test "functions of one name are told apart by their parameters, and a call picks the one its arguments fit (F12 to F14)" {
@@ -16778,7 +16929,11 @@ test "a conversion to or from a floating-point type drops the fraction toward ze
     check(Verdict("print(int(1e10))\n") == "1 constant-overflow")
     check(Verdict("print(byte(-1.5))\n") == "1 constant-overflow")
     check(Verdict("print(long(1e300))\n") == "1 constant-overflow")
-    check(Verdict("print(long(4e18))\n") == "1 not supported")
+    check(Verdict("print(long(4e18))\n") == "ok true")
+    check(Writes("print(long(4e18))\n", "4000000000000000000"))
+    check(Verdict("print(ulong(1.8e19))\n") == "ok true")
+    check(Verdict("print(long(9.3e18))\n") == "1 constant-overflow")
+    check(Verdict("print(ulong(-4e18))\n") == "1 constant-overflow")
     check(Verdict("print(int(4e18))\n") == "1 constant-overflow")
     check(Verdict("print(int(double.MaxValue))\n") == "1 constant-overflow")
     check(Verdict("print(int(double.MaxValue * 2))\n") == "1 not supported")
