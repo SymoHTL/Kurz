@@ -657,7 +657,8 @@ map, `==` and `!=` of values that hold a map,
 beside a `byte` that does not fit one;
 `syntax` for an index or an end of a part that is missing, the count and the types of a member's arguments read before the `mut`
 of its variable, as the C# checker reads them; and `redeclared` for a function or a type named as a name every file sees, which the
-`; names:` line of the runtime's IR lists (V9, W1). It reads a number literal of 19 digits that a `long` holds (L10); the types
+`; names:` line of the runtime's IR lists (V9, W1). It reads a number literal up to 2305843009213693952, 2^61, the bound it folds a
+`long` in, and says `not supported` to one past it (L10); the types
 `instant` and `duration`, each the `i64` of its nanoseconds, a count with a unit of time from `ns` to `days` (L14), `instant.Now`,
 `t.Elapsed`, which raises `overflow` in every build (S25, T31), and the comparison of two durations or of two instants (T36); and
 functions of one name told apart by their parameters, two of the same types `duplicate-function` at the second one's line, a call
