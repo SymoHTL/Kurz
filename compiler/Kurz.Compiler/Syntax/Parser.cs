@@ -1164,9 +1164,9 @@ public sealed partial class Parser
     /// U41 takes one (<see cref="PolicyValue"/>), so that the runner reads the bound from the build (assumed: the literal alone, the reading
     /// of the build); <c>tags</c> and one name or more, separated by commas, none twice, a word of a test, <c>within</c>, <c>skip</c>,
     /// <c>tags</c> or <c>rows</c>, being no tag's name, since it is read as its word wherever the words after a test's name stand, as C#
-    /// reads <c>var</c> as the keyword in a type's place, so that one right after <c>tags</c> starts its own form and leaves <c>tags</c> with
-    /// no name (§13, the owner, 2026-12-17, issue 833, comment 7798503359, "Ends the tag list"), and one after a comma leaves the comma with
-    /// none (assumed: the answer's reason, read for a comma); and <c>skip</c> and its reason, a string literal of
+    /// reads a reserved keyword, <c>class</c> among them, as its word in every place, so that one right after <c>tags</c> starts its own
+    /// form and leaves <c>tags</c> with no name (§13, the owner, 2026-12-17, issue 833, comment 7798503359, "Ends the tag list"), and
+    /// one after a comma leaves the comma with none (assumed: the answer's reason, read for a comma); and <c>skip</c> and its reason, a string literal of
     /// one line, plain or raw, with no hole and at least one character, as a test's name is (Y1). A word written twice, <c>tags</c> with no
     /// name or a comma with none after it, a name written twice among the tags and a <c>skip</c> with no such literal after it are
     /// <c>syntax</c> at the line of the <c>test</c>, <paramref name="line"/>, the statement given up (E4; §13, assumed: issue 833, comment

@@ -779,8 +779,8 @@ a `match` on a floating-point value, a number literal
 with the suffix `m` or a unit of size, with a fraction or none, a literal arm with a suffix or of a real literal, an operation on a
 literal past a `long`, an enum's number and a literal arm past one, and a constant of 64 bits past 2 to the 61st, the bound
 within which stage 1 folds constants in a `long` *(assumed: the bound)*, but for a literal alone, the count of
-`duration.FromSeconds(n)` and its siblings and a real constant converted to an integer, an operation of real constants converted to an integer, whose value stage 1 computes at run time *(assumed)*, a
-call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
+`duration.FromSeconds(n)` and its siblings and a real constant converted to an integer, whose value stage 1 computes at run time *(assumed)*, a
+conversion to an integer of an operation of real constants, which the C# checker folds, a call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
 keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
 call on a type's name other than the calls this section names on `duration`, `timestamp`, `string`, `File`, `Sha256`, `Hex` and
@@ -849,7 +849,7 @@ that calls it (F16) and takes a `mut` parameter only at a call that is its state
 whole, a method changes the fields of its instance, whose read takes a count of its own, and no variable, and an arm of a postfix
 `else` inside an expression assigns no place of a counted type, and no field on a path through a block, declared before the arm, and
 passes no such variable as `mut`, and changes no list or map a variable declared before it holds, by a method or a write of an item, all of
-which stage 1 says `not supported` to (M7), a change of the list outside such an arm standing open (issue 844) but for an argument
+which stage 1 says `not supported` to (M7), a change of the list or the map outside such an arm standing open (issue 844) but for an argument
 of a member's call that changes the list or the map whose `mut` variable the call's target names, `xs.Contains(xs.RemoveAt(0))`,
 which stage 1 says `not supported` to at the call, where the C# checker says `changed-while-held` (M7, `HeldChange`); an item read takes a
 count of its own; and a literal holds no block. The runtime's
