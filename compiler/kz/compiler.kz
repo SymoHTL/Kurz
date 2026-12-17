@@ -7484,7 +7484,7 @@ long | Fail ConstantOf(Value v, int line) {
     }
 
     if bytes.Count - from > 18 {
-        return Unsupported(line, "a constant past the bound this compiler folds a `long` in")
+        return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
     }
 
     mut long value = Digits(After(v.Ir, from))
@@ -7568,7 +7568,7 @@ Folded | Fail FoldIn(Expr x, Type reach) {
     }
 
     if !Fits(value, type) {
-        return Unsupported(line, "a constant past the bound this compiler folds a `long` in")
+        return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
     }
 
     return Folded(type, value)
@@ -7680,7 +7680,7 @@ long | Fail Fold(string op, long left, long right, Type type, int line) {
     }
 
     if !Fits(value, type) {
-        return Unsupported(line, "a constant past the bound this compiler folds a `long` in")
+        return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
     }
 
     return value
@@ -7727,7 +7727,7 @@ long | Fail FoldBits(string op, long left, long right, Type type, int line) {
     }
 
     if !Fits(value, type) {
-        return Unsupported(line, "a constant past the bound this compiler folds a `long` in")
+        return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
     }
 
     return value
@@ -7756,7 +7756,7 @@ long | Fail Flipped(long value, Type type, int line) {
     }
 
     if Width(type) == 64 {
-        return Unsupported(line, "a constant past the bound this compiler folds a `long` in")
+        return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
     }
 
     return Span(type) - 1 - value
@@ -15840,7 +15840,8 @@ test "a literal up to 2305843009213693952, the bound stage 1 folds a long in, is
     check(Verdict("long Big() => 2305843009213693952\nprint(Big())\n") == "ok true")
     check(Verdict("long Big() => -2305843009213693952\nprint(Big())\n") == "ok true")
     check(Verdict("long Big() => 9223372036854775807\nprint(Big())\n") == "1 not supported")
-    check(ErrorText("long Big() => 2305843009213693953\nprint(Big())\n") == "a literal past 2305843009213693952, the bound this compiler folds a `long` in")
+    check(ErrorText("long Big() => 2305843009213693953\nprint(Big())\n") == "a constant past 2305843009213693952, the bound this compiler folds a `long` in")
+    check(ErrorText("print(9223372036854775808 + 1)\n") == "a literal past 2305843009213693952, the bound this compiler folds a `long` in")
     check(Verdict("print(9223372036854775808)\n") == "ok true")
     check(Verdict("print(99999999999999999999)\n") == "1 constant-overflow")
     check(Verdict("print(007)\n") == "ok true")
