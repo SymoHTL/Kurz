@@ -18,15 +18,18 @@ On 2026-12-17 the head 9d1b78c of pull request 869, on which stage 1 reads 420 c
 49999328679), while `compiler-windows`, whose budget is 360 s, and `compiler-arm`, which runs a few classes
 of the suite, passed. The same compare took 35.8 s alone in the image with the suite's lock held, and
 21.5 s with a stage 1 that reads 326 cases. In the job the test ran about 2.3 times as long as alone, so
-the budget's four times was less than twice there, and the growth of the compare by about 1.7 times
-crossed it.
+the budget's four times was about 1.76 times there, and the growth of the compare from the budget's own
+18.5 s to 35.8 s, about 1.9 times, crossed it.
 
 ## Why
 
 The `gates` job runs the whole suite, and the compare shares the machine with the suite's other tests,
 which xunit runs beside it, since the suite sets no limit of its own on that (no `CollectionBehavior`
-and no runner file under `compiler/`); a test that starts many short programs one after another, as the
-compare did, waits for the machine at each start. A run of one test alone, the way a budget is measured
+and no runner file under `compiler/`): the lock file pins xunit 2.9.3, whose documentation ("Running
+Tests in Parallel", read on 2026-12-17) gives v2 a test collection per test class, runs the collections
+in parallel by default and caps the threads at the number of the machine's CPU threads. That a test
+that starts many short programs one after another, as the compare did, waits for the machine at each
+start is a reading of that default, not measured. A run of one test alone, the way a budget is measured
 here, has the machine to itself.
 
 ## What to do

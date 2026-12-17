@@ -375,7 +375,7 @@ flowchart TD
         a run with files to review, in CI or off the pipeline, puts review-round-n on before its first pass,
         a round whatever follows, but for a run the usage limit ends before any paid pass (the owner, 2026-11-02) and a run
         that is the first of its head to end on budget, out of time (the owner, 2026-12-15), each of which takes its own label off again and is no round,
-        while the second run of that head that ends on budget keeps its label and is the round (the owner, 2026-12-16), the head named in the state the reviewer stores; the count is the highest n (kit.review_rounds); at one every run with a file
+        while the second run of that head on the same account that ends on budget keeps its label and is the round (the owner, 2026-12-16), the head named in the state the reviewer stores; the count is the highest n (kit.review_rounds); at one every run with a file
         the replay cache does not answer ends
         before any pass as cap, in CI with the status review at error naming the cap, on the head the round at the cap
         reviewed too; a run there whose every file replays makes no pass, puts no label on and completes,

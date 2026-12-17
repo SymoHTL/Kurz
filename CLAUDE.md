@@ -451,7 +451,7 @@ Gate: review rule "rules for sessions".
   ([knowledge/a-borrow-outlives-its-source.md](knowledge/a-borrow-outlives-its-source.md)). Each
   such construct of the C# compiler has a line in a fenced program of `ListTests`, each of stage 1 that
   takes a count a line in its fenced programs of strings and of lists that `SelfHostTests` runs, and
-  each of stage 1 that rests on its refusal a check in its test block of the refusal (`ArmAssigns`), and
+  each of stage 1 that rests on its refusal a check in its test block of the refusal (`ArmAssigns`, `HeldChange`), and
   a refusal counts every form that changes a place. A change of the list outside such an arm stands open
   (issue 844), but for an argument of a member's call that changes the list or the map whose variable
   the call's target names, `xs.Contains(xs.RemoveAt(0))`, found in the reading of the round of pull
@@ -623,7 +623,8 @@ Gate: review rule "rules for sessions".
   6680237539, for the floor comment 6680659012, and for an append at one end comment 6694541027) and on
   2026-11-07 (for lines, comment 6710283110, and for the floor's bound comment 6711916489) and on
   2026-11-09 (for the numbers the evidence guide's tool generates, pull request 385, comment
-  6735260898) and on 2026-11-11 (for the end mark of a chain, comment 6792362885), to merge over red
+  6735260898) and on 2026-11-11 (for the end mark of a chain, comment 6792362885) and on 2026-12-17
+  (for the floor of the cases stage 1 reads, pull request 869, comment 7802936977), to merge over red
   for the check `review` at that head, when all of these hold:
   - its round at the cap completed, as in the first case;
   - the merge of `main` was made with rerere off (comment 6680237539), since a conflict that rerere
@@ -654,12 +655,17 @@ Gate: review rule "rules for sessions".
       `compiler-windows` run holds. The bound is this rule's reading of the owner's approval of the
       floor (comment 6680659012), not the owner's own words, and the owner chose it on 2026-11-07
       (comment 6711916489): for a pull request that removes run cases, it lies below `main`'s floor;
+    - the floor of the cases stage 1 reads (`SelfHostTests.Floor`), one floor for every system, counted
+      on the merged tree as `RunFloor` is on Linux, in the image the `gates` job runs in with the floor
+      set to 9999 for that one run only, and held to the same bound, `main`'s floor plus the pull
+      request's own change to it, a count short of it needing the owner (pull request 869, comment
+      7802936977; the bound this rule's reading, as for `RunFloor`);
     - the numbers `tools/quality_evidence.py` generates in `guides/quality-bar-evidence.md`, and
       nothing else of that file, resolved by running that tool on the merged tree, with the gate
       `knowledge` green there (pull request 385, comment 6735260898);
   - the pull request's own diff is the one its round read, line for line, but for `main`'s words in
     the lines a conflict block joined, for the end mark the merge of such a chain moved (comment
-    6792362885), for the floor and for the numbers that tool generates (this rule's reading of
+    6792362885), for the two floors and for the numbers that tool generates (this rule's reading of
     comment 6735260898, which approved a take with the evidence guide generated again, not the
     owner's own words);
   - after a conflict, `tools/gates.py` passed on the merge commit in the image the `gates` job runs in,
@@ -690,7 +696,9 @@ Gate: review rule "rules for sessions".
   (comment 6694541027, of 2026-11-06) and the line verdicts (comment 6710283110), with the floor's
   bound that the owner chose that day (comment 6711916489); and on 2026-11-09 to the numbers the
   evidence guide's tool generates (pull request 385, comment 6735260898); and on 2026-11-11 to the
-  end mark of a chain (issue 39, comment 6792362885, on the take of pull request 460). The tool switches the whole ruleset off for the one merge and restores it; while it is off
+  end mark of a chain (issue 39, comment 6792362885, on the take of pull request 460); and on 2026-12-17
+  to the floor of the cases stage 1 reads (pull request 869, comment 7802936977, on its take of `main`
+  at dbe52bf). The tool switches the whole ruleset off for the one merge and restores it; while it is off
   nothing on the server holds any pull request or any push to `main`, so the tool reads the checks and the threads again once it
   is off and merges nothing when they changed (exit 1, the ruleset restored; the approval is
   given again for the new state, or not at all). What changes between that reading and the
@@ -710,7 +718,7 @@ Gate: review rule "rules for sessions".
   pipeline, puts the label `review-round-<n>` on before its first pass, and it is a round whatever
   follows (a pass, a failure, a limit after a paid pass), but for a run that the usage limit ends
   before any paid pass, no pass done and no call billed (the owner, 2026-11-02, issue 156), and the
-  first run of a head that ends on `budget`, out of time, paid passes or not (the owner, 2026-12-15: "a
+  first run of a head on each account that ends on `budget`, out of time, paid passes or not (the owner, 2026-12-15: "a
   run that used up the budget doesnt count"), since the run after it replays what converged and
   continues: such a run takes its own label off again and is no round, and a refused removal ends it
   as `failed`; the second run of that head on the same account that ends on `budget` keeps its label and is the round (the

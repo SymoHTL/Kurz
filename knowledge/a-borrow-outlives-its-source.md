@@ -149,7 +149,8 @@ expression read: `print(xs.Contains(xs.RemoveAt(0)))`, which the C# compiler ref
 since `RemoveAt` frees none. That shape stands open (issue 844), but for the form the reading of the
 round of pull request 861 named: an argument of a member's call that changes the list or the map whose
 `mut` variable the call's target names, `xs.Contains(xs.RemoveAt(0))` and `xs.Add(xs.RemoveAt(0))`
-among them, which stage 1 says `not supported` to at the call since (`HeldChange`, whose test block
+among them, which stage 1 says `not supported` to at the call since pull request 868, 2026-12-17, from the round of
+pull request 861 (`HeldChange`, whose test block
 "an argument of a member's call that changes the list or the map its target's variable holds is not
 supported at the call" holds it); `Two(xs, xs.RemoveAt(0))` and the other positions of issue 844 stay open.
 
@@ -160,7 +161,7 @@ defect; one whose freed blocks are given out again shows it as wrong output, not
 **How to apply:** every construct of the emitter that reads a place and keeps what it read past a
 call or a statement names what keeps the place unchanged: the checker's refusal within one
 expression (M7, `Semantics/Checker.Reads.cs`), an interpolation's holes among them, and in the compiler written in Kurz its
-refusal of an assignment and of a change of a list in an arm of a postfix `else` inside an expression (`ArmAssigns`), and of a change, in an argument of a member's call, of the list or the map its target reads (`HeldChange`), a change of the list elsewhere outside such an arm standing open (issue 844), no state outside a function that holds a
+refusal of an assignment and of a change of a list in an arm of a postfix `else` inside an expression (`ArmAssigns`), and of a change, in an argument of a member's call, of the list or the map whose `mut` variable the call's target names (`HeldChange`), a change of the list elsewhere outside such an arm standing open (issue 844), no state outside a function that holds a
 list or a string (R13),
 the count a loop holds of its collection (C6), the place of an `asm` output into a variable or a
 path of fields found after the call, when the output is stored (R11), the count the name an arm binds holds, the count
