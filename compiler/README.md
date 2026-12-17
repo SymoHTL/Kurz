@@ -766,7 +766,8 @@ fields, an arm of a value after a postfix `else`, a valued `match` with two or m
 among its cases, a `char`, `string.Join` of other than a string and a list of strings, a `Command` other than one chain that
 `Output()` ends, `Input` of a string, the text of an `ExitError` (S18), a case of a union whose number is past 255, a list's
 `IndexOf` of a run of items, a member that changes a list or a map after `?.` or in a chain on a `mut` variable or a path, which
-changes the place the chain names, an argument of a call after `?.` or in a chain that changes a list or a map on the chain's path,
+changes the place the chain names, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map
+on the chain's path or the list whose `mut` variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0))`,
 which the C# checker refuses as `changed-while-held` (M7), a statement of a chain that ends in no call, which the C# compiler
 refuses as `syntax`, a part after `?[`, `?[` on a map, which the C#
 compiler does not read either, a value of a union after `?.` or `?[` but a call's that the subject of `match` keeps, a member or an item after a chain in parentheses, which the C#
@@ -860,6 +861,8 @@ whole, a method changes the fields of its instance, whose read takes a count of 
 passes no such variable as `mut`, and changes no list or map a variable declared before it holds, by a method or a write of an item, all of
 which stage 1 says `not supported` to (M7), a change of the list or the map outside such an arm standing open (issue 844) but for an argument
 of a member's call that changes the list or the map whose `mut` variable the call's target names, `xs.Contains(xs.RemoveAt(0))`,
+or of a chain of `?.` or `?[`, an index after `?[` among them, that changes the list whose `mut` variable the chain starts at,
+`ls[0]?[ls.RemoveAt(1)]`,
 which stage 1 says `not supported` to at the call, where the C# checker says `changed-while-held` (M7, `HeldChange`); an item read takes a
 count of its own; and a literal holds no block. The runtime's
 `retain.string` and `release.string` count a string's block, the standard library's `ListRetain` and `ListRelease` a list's, and
