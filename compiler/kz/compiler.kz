@@ -6732,6 +6732,10 @@ long | Fail Fold(Expr x, Type type, bool reached) {
                     return Fail(n.Line, "constant-overflow", "{value} does not fit {Article(type)} (L10, T6, M11)")
                 }
 
+                if type == LongType() {
+                    return Unsupported(n.Line, "a literal past {Bound()}, the bound this compiler folds a `long` in")
+                }
+
                 return Unsupported(n.Line, "a literal that does not fit `{TypeName(type)}` where no type reaches it")
             }
         }
@@ -13134,10 +13138,12 @@ test "a constant past an int is constant-overflow, a division by a constant zero
     check(Verdict("enum Plan \{ Free = 0 }\nx = 5\nprint(x / Plan.Free.Number)\n") == "ok true")
 }
 
-test "a literal of 19 digits a long holds is read, and one past a long is not supported" {
+test "a literal up to 2305843009213693952, the bound stage 1 folds a long in, is read, and one past it is not supported" {
     check(Verdict("long Big() => 2305843009213693952\nprint(Big())\n") == "ok true")
     check(Verdict("long Big() => -2305843009213693952\nprint(Big())\n") == "ok true")
     check(Verdict("long Big() => 9223372036854775807\nprint(Big())\n") == "1 not supported")
+    check(ErrorText("long Big() => 2305843009213693953\nprint(Big())\n") == "a literal past 2305843009213693952, the bound this compiler folds a `long` in")
+    check(ErrorText("print(3000000000)\n") == "a literal that does not fit `int` where no type reaches it")
     check(Verdict("print(9223372036854775808)\n") == "1 not supported")
     check(Verdict("print(99999999999999999999)\n") == "1 not supported")
     check(Verdict("print(007)\n") == "1 not supported")
@@ -14116,7 +14122,7 @@ test "the line `; types:` gives each type it names the runtime's number, whereve
     for line in ["; types: IoError=\n", "; types: =3\n", "; types: IoError\n", "; types: Unused=200 \n"] {
         match ReadRuntime(TestRuntime("List").Replace("; types: Unused=200\n", line).Bytes) {
             Runtime => check(line == "; types: Unused=200 \n")
-            Fail f => check(f.Text == "its line `; types:` names a type without its number, as `Name=Number`")
+            Fail f => check(line != "; types: Unused=200 \n" && f.Text == "its line `; types:` names a type without its number, as `Name=Number`")
         }
     }
 

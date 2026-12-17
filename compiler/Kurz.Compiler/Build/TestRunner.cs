@@ -354,7 +354,9 @@ public static class TestRunner
     /// Y18: the event of a test under <c>--format json</c>: the type <c>test</c>, the value of its name, the result <c>passed</c>,
     /// <c>failed</c> or <c>skipped</c>, the whole milliseconds its process took, 0 for a skipped test, the run's seed as a string, and as its output the
     /// lines its block writes under its line, unindented, each ended by a line feed, or a skipped test's reason (§13, the owner, 2026-12-16,
-    /// issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed there: the name's value and the output's lines).
+    /// issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed: the name's value, the output's lines, a passed test's
+    /// among them, the run's seed on every event and the milliseconds cut to a whole number, the reading of the build, among the
+    /// defaults of issue 39, comment 7782813364).
     /// </summary>
     public static string Event(TestEntry test, TestResult result, ulong seed)
     {
@@ -368,7 +370,8 @@ public static class TestRunner
     /// Y18: an event of <c>--format json</c>, one object on a line of its own, with the six fields in this order, written by
     /// System.Text.Json's <see cref="Utf8JsonWriter"/>, each string through <see cref="Quoted"/>, since the writer's encoders escape more
     /// than the control characters, a character outside the BMP and U+2028 among it (§13, assumed: issue 833, comment 7772341891, the
-    /// fields as decided and escapes for control characters alone). The seed is a string of its decimal digits, <c>"seed":"7"</c>, since
+    /// fields as decided, and the escapes of <see cref="Quoted"/>, the reading of the build, among the defaults of issue 39,
+    /// comment 7782813364). The seed is a string of its decimal digits, <c>"seed":"7"</c>, since
     /// RFC 8259 (section 6) names integers beyond 2^53 as not interoperable, JavaScript's <c>JSON.parse</c> rounds such a seed, and a seed
     /// is given back to <c>--seed</c> (assumed: the session's default, for RFC 8259 section 6).
     /// </summary>
@@ -398,7 +401,7 @@ public static class TestRunner
     /// <summary>
     /// Y18: a string as JSON writes it, between quotes, <c>"</c> and <c>\</c> after a backslash, each control character, Unicode's Cc,
     /// U+0000 to U+001F and U+007F to U+009F, as <c>\b</c>, <c>\t</c>, <c>\n</c>, <c>\f</c>, <c>\r</c> or <c>\u</c> and four hexadecimal
-    /// digits, as System.Text.Json writes them, and every other character as it is.
+    /// digits, upper-case, as System.Text.Json writes them, and every other character as it is.
     /// </summary>
     internal static string Quoted(string text)
     {

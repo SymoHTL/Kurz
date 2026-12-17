@@ -722,8 +722,9 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// process of its own, a skipped one in none (<see cref="TestRunner.Write"/>), with the seed 0 and the trace on, the case's count of
     /// threads given each process, in the directory of its build: the header's lines hold the blocks and the counts, with the log line of
     /// each crash that a case of a crash leaves out (<see cref="LeftOut"/>) taken out of the standard error each test's block shows, and the
-    /// run's exit code is 1 where a case throws, else 0; a case that throws names the id and the place of the words under the first
-    /// <c>FAILED</c> line.
+    /// run's exit code is 1 where a case throws or its header's output holds a skipped test's line, since a skip fails a run that has no
+    /// <c>--allow-skips</c>, which no header names (Y3; chapter 12, assumed there), else 0; a case that throws names the id and the place of
+    /// the words under the first <c>FAILED</c> line.
     /// </summary>
     private static void TestCase(string relativePath, CaseHeader header, EmittedProgram program, string executable, string? threads)
     {
@@ -744,7 +745,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
             Assert.EndsWith($" at {relativePath}:{header.ErrorLine}", output[failed + 1], StringComparison.Ordinal);
         }
 
-        Assert.Equal(header.Expectation == Expectation.Throws ? 1 : 0, code);
+        var skipped = header.OutputLines.Any(l => l.StartsWith("test ", StringComparison.Ordinal) && l.Contains(" ... skipped (", StringComparison.Ordinal));
+        Assert.Equal(header.Expectation == Expectation.Throws || skipped ? 1 : 0, code);
     }
 
     [Fact]

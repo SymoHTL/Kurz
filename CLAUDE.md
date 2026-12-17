@@ -554,6 +554,20 @@ Gate: review rule "rules for sessions".
   allocator, and `actors/attempt-move-retry-in-statement.kz` on one thread under both) for those reads;
   another read of such a block: review rule "compiler".
 
+- **What a handle of the process keeps stands in a heap that outlives the code that used it first.** A fall frees
+  the heaps of the code that fell and closes the handles they list (issue 799), while `Stdin`'s reader serves the
+  whole process and a call's descriptor that no `File` holds belongs to the call. `Stdin`'s buffer was made in the
+  heap of the code that filled it first, and a crash of that code left the reader a freed buffer (issue 771); the
+  descriptor of a `File.ReadAll` or a `File.WriteAll`, and the socket of a `TcpStream.Connect` that waits, stood on
+  no list, and an actor that fell while the call waited left it open (issue 808), found on 2026-12-16 in pull request
+  860 ([knowledge/a-handle-of-the-process-is-kept-by-no-heap-of-the-code-that-used-it-first.md](knowledge/a-handle-of-the-process-is-kept-by-no-heap-of-the-code-that-used-it-first.md)).
+  What serves the process is made in a heap of its own, and what a call opens across a wait stands on the list of
+  handles of the calling code's heap for the length of the call. Gate: `compiler-tests`
+  (`StdinTests.The_buffer_of_stdin_first_made_in_code_that_crashed_outlives_the_crash` and
+  `StdinTests.The_bytes_a_ReadAll_kept_in_code_that_crashed_outlive_the_crash`, and `RunTests` for
+  `system/read-all-crash.kz`, `system/write-all-crash.kz` and `system/connect-crash.kz`, on Linux, since no case
+  counts the handles of a Windows process, issue 858) for those sites; another handle: review rule "compiler".
+
 ### A public repository
 
 - **Future plans stay out**: what gets built when, steps, milestones, schedules, the order in

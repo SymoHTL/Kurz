@@ -453,6 +453,14 @@ public sealed class CommandTests : IDisposable
         // in the order of the numbers, each once, and no name with a space, which would split it
         Assert.Equal(Enumerable.Range(0, types.Length), numbered.Values);
         Assert.DoesNotContain(types, t => t.LastIndexOf('=') < 1);
+        // the number the line gives each case of the union `CommandOutput` gives is the tag the runtime's IR stores for that case: in
+        // the body of `rt.sys.CommandOutput.`, the `store i8` into a union's slot right before the case's value goes into its payload
+        var body = string.Join('\n', lines.SkipWhile(l => !(l.StartsWith("define internal ", StringComparison.Ordinal) && l.Contains("@\"rt.sys.CommandOutput.", StringComparison.Ordinal)))
+            .TakeWhile(l => l != "}"));
+        var tags = Regex.Matches(body, @"store i8 ([0-9]+), ptr (%[\w.]+)(?:, !dbg ![0-9]+)?\n\s+(%[\w.]+) = getelementptr \{ i8, [^}\n]+\}, ptr \2, i32 0, i32 1(?:, !dbg ![0-9]+)?\n\s+store %""d\.(\w+)"" %[\w.]+, ptr \3\b")
+            .Select(m => (Case: m.Groups[4].Value, Tag: int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))).Distinct().OrderBy(t => t.Case, StringComparer.Ordinal);
+        List<string> union = ["ExitError", "IoError", "ProcessOutput"];
+        Assert.Equal(union.Select(c => (c, numbered[c])), tags);
         // the runtime of Windows numbers function types, `Ptr<extern"C"()=>int>` among them, whose names hold `=`: each word still
         // gives its number after its last `=`, in the order of the numbers, which stage 1 reads so on Windows (ReadRuntime)
         var windows = Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], Builder.CheckRuntime(Target.Windows), testBuild: true).Program!.Types;
@@ -963,7 +971,7 @@ public sealed class CommandTests : IDisposable
     [InlineData("--release")]
     [InlineData("a.kz")]
     public void A_format_that_is_neither_text_nor_json_ends_the_command_before_its_build(string value) =>
-        // Y18 (§13, assumed: issue 833, comment 7772341891): the value of `--format` is the word after it, `text` or `json` as written; any
+        // Y18 (§13, assumed: item 5 of the product pass, comment 7772358161): the value of `--format` is the word after it, `text` or `json` as written; any
         // other ends the command with its line, before the file is read, as a refused seed does (Y11)
         Assert.Equal((1, "", $"error: format ({value})\n"), Kurz("test", "--format", value, "missing.kz"));
 
@@ -973,7 +981,8 @@ public sealed class CommandTests : IDisposable
     [InlineData("--allow-skips", "--filter", "a", "--format", "text", "--only", "a", "--exclude", "a")]
     public void Only_and_exclude_stand_as_often_as_given_and_each_option_of_a_test_once_before_the_file(params string[] options)
     {
-        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults): the command line is read, and the command ends
+        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults, for the union of `--only` and of `--exclude`; and the
+        // usage of a second `--filter`, `--format` or `--allow-skips`, the reading of the build): the command line is read, and the command ends
         // on the file it cannot read, where a second `--filter`, `--format` or `--allow-skips` gets the usage
         var (code, output, error) = Kurz(["test", .. options, "missing.kz"]);
         Assert.Equal((1, ""), (code, output));
@@ -1381,8 +1390,8 @@ public sealed class CommandTests : IDisposable
     [Fact]
     public void Test_writes_a_line_of_json_for_each_test_it_ran_or_skipped_and_one_for_the_summary_under_format_json()
     {
-        // Y18 (the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed there: the summary's
-        // fields, a test's output as the lines under its text line, unindented): the six fields in their order, the tests in the order of the
+        // Y18 (the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed: the summary's fields,
+        // a test's output as the lines under its text line, unindented, the reading of the build): the six fields in their order, the tests in the order of the
         // file, a test left out none; the milliseconds of each are what the clock gave, set to 0 here
         var source = Path.Combine(root, "events.kz");
         File.WriteAllText(source, Tagged);
@@ -1404,7 +1413,7 @@ public sealed class CommandTests : IDisposable
     }
 
     [Fact]
-    public void Test_whose_options_leave_every_test_out_or_name_a_tag_no_test_carries_ends_before_its_build_with_the_line_that_names_them()
+    public void Test_whose_options_leave_every_test_out_or_name_a_tag_no_test_carries_ends_once_its_source_is_compiled_with_the_line_that_names_them()
     {
         // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults): no test left, or a tag no test writes, is the
         // command's own failure, as a file with no test is (Y4); the program is not built and no place is made, under `--format json` too
