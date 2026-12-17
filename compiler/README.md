@@ -794,8 +794,9 @@ tables, so that a stack overflow names the line the C# compiler's program names.
 types, `%"stage1.d.Name"`, in its variable's own place, and a value of an enum the `i32` of its number, or of its place among the
 values of an enum that numbers none. A union is a named structure, `%"stage1.u.int|string"`, of a tag of one byte, the number
 of its case's type, and room for its largest case in words of its cases' largest alignment, as the C# emitter lays out a union
-whose cases' numbers stay under 256 (`Layout.cs`); stage 1 numbers the types in the order it meets them *(assumed: the width of
-the tag, the name of the structure and the order of the numbers)*. A list is the address of
+whose cases' numbers stay under 256 (`Layout.cs`), each `data` type and union sized once in a build and kept by its name, as
+rustc's `layout_of` answers each type once through its query cache (issue 838); stage 1 numbers the types in the order it meets
+them *(assumed: the width of the tag, the name of the structure and the order of the numbers)*. A list is the address of
 its block, `null` for a list without items, as the C# emitter lays it out and the standard library's `ListCount` and the functions
 after it read it: the count of its holders, the count of its items, the count it has room for and the items from its 16th byte.
 A `data` type that holds a value of its own type through its fields and the cases of the unions among them is a block with a

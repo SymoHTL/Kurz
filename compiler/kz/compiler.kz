@@ -3684,7 +3684,7 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // types read already, and `Whole` whether the call a statement runs is the statement whole (WholeCall). `Kept` is the depth of the
 // innermost arm of a postfix `else` inside an expression, 0 where none is open: a variable of a lower depth is one the expression
 // around that arm may have read (Recover). `Overloaded` holds the names more than one function of the file has (F12), whose first
-// function alone `FunctionAt` names.
+// function alone `FunctionAt` names. `Sizes` holds the size of each `data` type and union that Measure sized, by its name.
 class Emit(
     string File,
     bool Release,
@@ -3747,7 +3747,8 @@ class Emit(
     mut bool InTest,
     mut string Class,
     mut bool Whole,
-    mut Map<string, int> Overloaded)
+    mut Map<string, int> Overloaded,
+    mut Map<string, Size> Sizes)
 
 Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
     mut utf8 = false
@@ -3871,7 +3872,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>())
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -5383,7 +5384,28 @@ bool KeepsCases(Emit e, Type written, Type whole) {
 // fields, a block as its address, a union as its tag and its room (Room), `void` as nothing.
 data Size(long Bytes, long Align)
 
+// The size of a `data` type or a union is a function of the type alone, so Measure keeps it in `Sizes` by the type's name
+// (TypeName) and sizes each such type once for the build, as rustc's `layout_of` answers each type once through its query cache;
+// an alignment of 0, which no type has, is a type not sized. A walk of the fields and the cases that kept no size sized a type
+// once for every path to it, twice the work for each type more of a tree whose types each hold two of the one after it (issue 838).
 Size Measure(Emit e, Type type) {
+    if !IsData(type) && !IsUnion(type) {
+        return Sized(e, type)
+    }
+
+    key = TypeName(type)
+    known = e.Sizes[key] ?? Size(0, 0)
+    if known.Align > 0 {
+        return known
+    }
+
+    size = Sized(e, type)
+    e.Sizes[key] = size
+    return size
+}
+
+// The size of a type measured from its own form, a `data` type's from its fields' sizes and a union's from its cases' (Measure).
+Size Sized(Emit e, Type type) {
     mut size = Size(0, 1)
     match type {
         Prim p => size = match p.Name {
@@ -16115,6 +16137,25 @@ test "a union's room is its largest case in words of its largest alignment, afte
     check(Writes("int | string a = 1\nprint(a)\n", " = type \{ i8, [2 x i64] }"))
     check(Writes("int | bool a = 1\nprint(a)\n", " = type \{ i8, [1 x i32] }"))
     check(Writes("data P(int X, long Y)\nint | P a = 1\nprint(a)\n", " = type \{ i8, [2 x i64] }"))
+}
+
+test "a data type and a union are sized once for the build, so a union of 40 data types that each hold two of the one after it is read at once" {
+    // issue 838: 40 types, each with two fields of the type after it, and a union of the first, checked within 10 s: with the sizes
+    // kept for the build it took 1.9 to 5.5 ms in `kurz test` on Linux (2026-12-17); a walk that keeps none sizes the last type 2^39
+    // times, and stage 1's check took 13.7 s at 27 types and 27.3 s at 28, twice as long for each type more, about 31 hours at 40,
+    // where it did not end within 300 s, and `kurz test` ends it at the 60 s it gives a test with no `within` of its own
+    mut tree = ""
+    for i in 0..<39 {
+        tree = "{tree}data T{i}(T{i + 1} Left, T{i + 1} Right)\n"
+    }
+
+    tree = "{tree}data T39(int X)\nunion U(T0, int)\nprint(1)\n"
+    instant start = instant.Now
+    verdict = Verdict(tree)
+    check(start.Elapsed < 10s)
+    check(verdict == "ok true")
+    // the room of `U`: the first type's 2^39 values of `T39`, 4 bytes each, in words of 4 bytes
+    check(Writes(tree, "%\"stage1.u.U\" = type \{ i8, [549755813888 x i32] }\n"))
 }
 
 test "a named union holds its cases, and a case of a union of unions widens to it" {
