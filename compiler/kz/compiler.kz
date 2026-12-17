@@ -3697,9 +3697,9 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // function alone `FunctionAt` names. `Sizes` holds the size of each `data` type and union that Measure sized, by its name. `Known`
 // holds the variables the flow of the code knows not null where the emitter reads, by their slots (N3), `Gone` whether the C# checker
 // reads that point as one no path reaches (1), as one a path reaches (0), or this compiler does not decide it (2), `Breaks` and
-// `Continues` what held at each `break` and `continue` of the innermost loop but one no path reaches, with its way (Jump), `TestIr`,
-// `WhenTrue` and `WhenFalse` what the last test read shows where its value, of that IR, is true and where it is false (Shows), and
-// `Head`, `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head (Looped).
+// `Continues` what held at each `break` and `continue` of the innermost loop, but for one no path reaches, with its way (Jump),
+// `TestIr`, `WhenTrue` and `WhenFalse` what the last test read shows where its value, of that IR, is true and where it is false
+// (Shows), and `Head`, `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head (Looped).
 class Emit(
     string File,
     bool Release,
@@ -7287,7 +7287,9 @@ void | Fail EmitSetField(Emit e, SetField s) {
     given = Coerce(e, value, type, s.Line)
     StoreOver(e, given, WritablePath(e, v.Slot, owners, indexes))
     // N7, N9: after its value, the assignment ends what was known of every path a call can change, and of the path and every path
-    // through it, which it makes known not null where it is nullable and the value is not (Assigned)
+    // through it, which it makes known not null where it is nullable and the value is not (Assigned), as kind 1, which no call
+    // ends: a root that holds an instance goes to FieldWrite, and a path that passes a field that holds an instance is `not
+    // supported` ("an assignment through a field that holds an instance"), so the path runs through `data` values alone (PathKind)
     Unchangeable(e)
     Assigned(e, "{v.Slot}.{string.Join(".", s.Path)}", type, value.Type, 1)
 }
@@ -7965,8 +7967,8 @@ Folded | Fail FoldIn(Expr x, Type reach) {
             if b.Op == "<<" || b.Op == ">>" {
                 // T22: the count of a shift is of any integer type, as Rust's `Shl` and `Shr` take one, a literal count with no suffix
                 // reached by `int`, as L10 reaches a literal, `constant-overflow` past it, and it is taken modulo the width of the left
-                // one's type, as C# masks it (FoldBits); two operands made of literals shift in the type the left one took, the
-                // count's type joining no other
+                // one's type after its promotion (T28), as C# masks it (FoldBits); two operands made of literals shift in the type the
+                // left one took, the count's type joining no other
                 count = FoldIn(b.Right, IntType())
                 shifted = FoldBits(b.Op, left.Value, count.Value, left.Type, b.Line)
                 return Folded(left.Type, shifted)
@@ -15831,8 +15833,9 @@ int PathKind(Emit e, Expr x) {
     return 1
 }
 
-// N7: a change of the path, an assignment or a `mut` argument, ends what was known of it and of every path through it, as the C#
-// checker's `EndNarrowing` reads it.
+// N7: an assignment of the path ends what was known of it and of every path through it, as the C# checker's `EndNarrowing` reads
+// it; a `mut` argument, which ends it there too, reaches none here, since stage 1 says `not supported` to a `mut` parameter of any
+// type but a list or a map, which hold no path `e.Known` keeps.
 void EndNarrowing(Emit e, string path) {
     mut kept = Map<string, int>()
     for k, v in e.Known {
