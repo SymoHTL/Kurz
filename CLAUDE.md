@@ -451,7 +451,7 @@ Gate: review rule "rules for sessions".
   ([knowledge/a-borrow-outlives-its-source.md](knowledge/a-borrow-outlives-its-source.md)). Each
   such construct of the C# compiler has a line in a fenced program of `ListTests`, each of stage 1 that
   takes a count a line in its fenced programs of strings and of lists that `SelfHostTests` runs, and
-  each of stage 1 that rests on its refusal a check in its test block of the refusal (`ArmAssigns`, `HeldChange`), and
+  each of stage 1 that rests on its refusal a check in its test blocks of the refusal (`ArmAssigns`, `HeldChange`), and
   a refusal counts every form that changes a place. A change of the list outside such an arm stands open
   (issue 844), but for an argument of a member's call that changes the list or the map whose variable
   the call's target names, `xs.Contains(xs.RemoveAt(0))`, found in the reading of the round of pull
@@ -659,7 +659,7 @@ Gate: review rule "rules for sessions".
       on the merged tree as `RunFloor` is on Linux, in the image the `gates` job runs in with the floor
       set to 9999 for that one run only, and held to the same bound, `main`'s floor plus the pull
       request's own change to it, a count short of it needing the owner (pull request 869, comment
-      7802936977; the bound this rule's reading, as for `RunFloor`);
+      7802936977; the bound this rule's reading alone, which the owner has not chosen, unlike `RunFloor`'s);
     - the numbers `tools/quality_evidence.py` generates in `guides/quality-bar-evidence.md`, and
       nothing else of that file, resolved by running that tool on the merged tree, with the gate
       `knowledge` green there (pull request 385, comment 6735260898);
@@ -725,7 +725,8 @@ Gate: review rule "rules for sessions".
   owner, 2026-12-16, issue 39, comment 7768164197), since a batch that cannot converge in the job's time
   would otherwise end every run on `budget`, each paid and none a round: the state the reviewer stores
   names the head a run of it ran out of time on, and every run of that head on the same account carries it on, since
-  each account reads the state it stored, so that a run off the pipeline and a run in CI do not see each other's mark
+  each account reads the state it stored, so that a run off the pipeline and a run in CI do not see each other's mark, the
+  account in these clauses being what the reviewer does (HAZARD #41) and not the owner's words, which name none
   ([knowledge/a-limit-before-any-paid-pass-is-no-round.md](knowledge/a-limit-before-any-paid-pass-is-no-round.md));
   a dry run, `--plan` and a run that ends before
   the label (closed, the secret missing, nothing to review, the cap) put none on. The count is the

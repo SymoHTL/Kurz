@@ -1316,10 +1316,10 @@ public sealed class ParserTests
         // Y18, Y27, E4 (assumed: issue 833, comment 7772341891, which lists the defaults of the product pass of comment 7772358161; the
         // reason a literal of one line with no hole and at least one character, as a name is, Y1, the default of pull request 859, in its
         // description): one `syntax` at the line of the `test`, the statement given up, and the file read
-        // on after it; a word of a test, read as its word wherever the words after a test's name stand, as C# reads `var` as the keyword in
-        // a type's place, is no tag's name: right after `tags` it starts its own form and leaves `tags` with no name (§13, the owner,
-        // 2026-12-17, issue 833, comment 7798503359, "Ends the tag list"), and after a comma it leaves the comma with none (assumed: the
-        // answer's reason, read for a comma)
+        // on after it; a word of a test, read as its word wherever the words after a test's name stand, as C# reads a reserved keyword,
+        // `class` among them, as its word in every place, is no tag's name: right after `tags` it starts its own form and leaves `tags`
+        // with no name (§13, the owner, 2026-12-17, issue 833, comment 7798503359, "Ends the tag list"), and after a comma it leaves the
+        // comma with none (assumed: the answer's reason, read for a comma)
         var (tree, diagnostics) = Parse(program + "\nint x = 1");
         Assert.Equal([(ErrorIds.Syntax, 1)], diagnostics.Items.Select(d => (d.Id, d.Line)));
         Assert.Contains(text, diagnostics.Items.Single().Message, StringComparison.Ordinal);

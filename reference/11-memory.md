@@ -265,7 +265,8 @@ Case: [memory/closure-union-chain-long-freed.kz](../corpus/memory/closure-union-
 ```kurz
 // `memory/closure-union-chain-freed.kz` with a million links, run under the plain allocator alone: a release that calls itself for
 // each link of the chain of plain closures, `memory/closure-chain-freed.kz`, ended with `stack-overflow` at 150000 links on 3eb2688,
-// before the work list, and freed 100000, the length of that case, so that only a longer chain shows that the release does not nest
+// before the work list, and freed 100000, the length of `memory/closure-union-chain-freed.kz`, so that only a longer chain shows
+// that the release does not nest
 data End
 data Hold(() => int G)
 
@@ -407,8 +408,8 @@ Case: [memory/closure-instance-chain-long-freed.kz](../corpus/memory/closure-ins
 ```kurz
 // `memory/closure-instance-chain-freed.kz` with a million links, run under the plain allocator alone: a release that calls itself for
 // each link of the chain of plain closures, `memory/closure-chain-freed.kz`, ended with `stack-overflow` at 150000 links on 3eb2688,
-// before the work list, and freed 100000, more than the 50000 links of that case, so that only a longer chain shows that the release
-// through instances does not nest
+// before the work list, and freed 100000, more than the 50000 links of `memory/closure-instance-chain-freed.kz`, so that only a
+// longer chain shows that the release through instances does not nest
 class Box(int N, () => int G)
 
 mut () => int f = () => 0

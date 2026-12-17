@@ -1984,13 +1984,14 @@ Program | Fail ParseProgram(Cursor c) {
 // Whether a string literal stands here, with holes or without.
 bool IsString(Token t) => t.Kind == Tk.Text || t.Kind == Tk.Template
 
-// Y1: `check` starts its statement before a token that can start an expression and is no `[`; before `=`, `.` and `[` it is a name.
+// Y1: `check` starts its statement before a token that can start an expression and is no `[`, a word among them, a core word as a
+// name, as the C# parser's `CanStartExpression` takes a keyword's token or a name's; before `=`, `.` and `[` it is a name.
 bool StartsCheck(Token t) {
     if t.Kind == Tk.Number || t.Kind == Tk.Unit || IsString(t) || IsSign(t, "(") || IsSign(t, "-") || IsSign(t, "!") {
         return true
     }
 
-    return t.Kind == Tk.Word && !IsKeyword(t.Text) || IsWord(t, "true") || IsWord(t, "false")
+    return t.Kind == Tk.Word
 }
 
 // S13: whether the tokens of a top-level statement, from `start` to the cursor, name `args`, in a hole of a string too.
@@ -3696,9 +3697,9 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // function alone `FunctionAt` names. `Sizes` holds the size of each `data` type and union that Measure sized, by its name. `Known`
 // holds the variables the flow of the code knows not null where the emitter reads, by their slots (N3), `Gone` whether the C# checker
 // reads that point as one no path reaches (1), as one a path reaches (0), or this compiler does not decide it (2), `Breaks` and
-// `Continues` what held at each `break` and `continue` of the innermost loop that a path reaches, `TestIr`, `WhenTrue` and `WhenFalse`
-// what the last test read shows where its value, of that IR, is true and where it is false (Shows), and `Head`, `HeadAt`, `LoopNext`
-// the head given to the loop of that line, and what its reading leaves at its head (Looped).
+// `Continues` what held at each `break` and `continue` of the innermost loop but one no path reaches, with its way (Jump), `TestIr`,
+// `WhenTrue` and `WhenFalse` what the last test read shows where its value, of that IR, is true and where it is false (Shows), and
+// `Head`, `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head (Looped).
 class Emit(
     string File,
     bool Release,
@@ -3765,8 +3766,8 @@ class Emit(
     mut Map<string, Size> Sizes,
     mut Map<string, int> Known,
     mut int Gone,
-    mut List<Map<string, int>> Breaks,
-    mut List<Map<string, int>> Continues,
+    mut List<Jump> Breaks,
+    mut List<Jump> Continues,
     mut string TestIr,
     mut Map<string, int> WhenTrue,
     mut Map<string, int> WhenFalse,
@@ -3896,7 +3897,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, List<Map<string, int>>(), List<Map<string, int>>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>())
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -6398,13 +6399,10 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
 
             Leaving(e, e.LoopRegion, e.LoopDepth)
             Line(e, "  br label %{exit}")
-            // N3: what holds after the loop, from a `break` a path reaches
-            if e.Gone == 2 {
-                return Unsupported(b.Line, Undecided())
-            }
-
-            if e.Gone == 0 {
-                e.Breaks.Add(e.Known)
+            // N3: what holds after the loop, from a `break` a path reaches or one this compiler does not decide, its way kept for
+            // the loop's Meet, as EmitIf hands its branches' ways to it
+            if e.Gone != 1 {
+                e.Breaks.Add(Jump(e.Known, e.Gone))
             }
 
             Ended(e)
@@ -6420,13 +6418,10 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
 
             Leaving(e, e.LoopRegion, e.LoopDepth)
             Line(e, "  br label %{again}")
-            // N3: what holds at the loop's head, from a `continue` a path reaches
-            if e.Gone == 2 {
-                return Unsupported(k.Line, Undecided())
-            }
-
-            if e.Gone == 0 {
-                e.Continues.Add(e.Known)
+            // N3: what holds at the loop's head, from a `continue` a path reaches or one this compiler does not decide, its way kept
+            // for the loop's Meet
+            if e.Gone != 1 {
+                e.Continues.Add(Jump(e.Known, e.Gone))
             }
 
             Ended(e)
@@ -6513,7 +6508,7 @@ int Taken(Expr condition, int never) {
 string Undecided() => "a way this compiler does not know to be reached or not, on which what is known of a value that may be `null` rests"
 
 // N3: what holds where ways meet (`Met`): what every way of `flows` 0 keeps, and `otherwise` where no way is of 0; a way of 2, which
-// this compiler does not know to reach the point, leaves the result sure only where it keeps what the result holds without it.
+// this compiler does not know to reach the point, leaves the result sure only where what it keeps equals the result (Same).
 data Met(Map<string, int> Known, bool Sure)
 
 Met Meet(List<Map<string, int>> ways, List<int> flows, Map<string, int> otherwise) {
@@ -6612,9 +6607,12 @@ void | Fail EmitWhile(Emit e, While w, string exit, string again) {
     LoopEnded(e, round, tested, Both(tested, whenFalse), Taken(w.Condition, 1), Unreached(Flow(w.Body), way), w.Line)
 }
 
+// N3: what held at a `break` or a `continue`, and the way to it, one a path reaches (0) or one this compiler does not decide (2).
+data Jump(Map<string, int> Known, int Way)
+
 // N3: a loop's reading as it starts at its head: what held before it, or the head `Looped` gave the loop of this line, and the
 // `break`s and `continue`s of the loop around it, kept aside while its own are read.
-data Entered(Map<string, int> Head, List<Map<string, int>> Breaks, List<Map<string, int>> Continues)
+data Entered(Map<string, int> Head, List<Jump> Breaks, List<Jump> Continues)
 
 Entered Rounds(Emit e, int line) {
     if e.HeadAt == line {
@@ -6623,19 +6621,20 @@ Entered Rounds(Emit e, int line) {
     }
 
     round = Entered(e.Known, e.Breaks, e.Continues)
-    e.Breaks = List<Map<string, int>>()
-    e.Continues = List<Map<string, int>>()
+    e.Breaks = List<Jump>()
+    e.Continues = List<Jump>()
     return round
 }
 
 // C5, C6, C8, N3: a loop's reading as it ends, as the C# checker's `CheckLoop` reads it: `LoopNext`, its head less what a round leaves
 // nullable at a `continue` or at the end of its body, whose way is `end`; and after the loop `leaving`, what holds where its condition
-// ends it, which a way `ends` reaches, joined with what held at each `break`.
+// ends it, which a way `ends` reaches, joined with what held at each `break`; each `break` and `continue` joins by its own way (Meet).
 void | Fail LoopEnded(Emit e, Entered round, Map<string, int> tested, Map<string, int> leaving, int ends, int end, int line) {
-    mut rounds = e.Continues
+    mut rounds = List<Map<string, int>>()
     mut flows = List<int>()
-    for k in rounds {
-        flows.Add(0)
+    for k in e.Continues {
+        rounds.Add(k.Known)
+        flows.Add(k.Way)
     }
 
     rounds.Add(e.Known)
@@ -6644,8 +6643,8 @@ void | Fail LoopEnded(Emit e, Entered round, Map<string, int> tested, Map<string
     mut leaves = [leaving]
     mut ways = [ends]
     for b in e.Breaks {
-        leaves.Add(b)
-        ways.Add(0)
+        leaves.Add(b.Known)
+        ways.Add(b.Way)
     }
 
     after = Meet(leaves, ways, tested)
@@ -7118,7 +7117,7 @@ string Joined(Emit e, List<Piece> pieces) {
 // such a change too, since the expression may have read the list with no count of its own (an item, a part, `Contains`, an
 // argument) and `AddRange` or `Add` may free the block it read as the list grows: `ListPlace`, which every such change goes through,
 // says it.
-string ArmAssigns() => "an assignment of a counted place, or a change of a list, in an arm of `else` inside an expression, which the C# checker reads by M7"
+string ArmAssigns() => "an assignment of a counted place, or a change of a list or a map, in an arm of `else` inside an expression, which the C# checker reads by M7"
 
 void | Fail EmitAssign(Emit e, Assign a) {
     at = Find(e, a.Id)
@@ -7461,7 +7460,7 @@ void | Fail EmitFor(Emit e, For f) {
         end = FoldIn(f.To, NoType())
         if (start.Type != IntType() && start.Type != LongType()) || (end.Type != IntType() && end.Type != LongType()) {
             // two literal ends keep the types their suffixes give, which this function's loop does not join as the C# checker does
-            return Unsupported(f.RangeLine, "a range of an integer other than an `int` and a `long`, or of a value that may be `null`")
+            return Unsupported(f.RangeLine, "a range of two literal ends whose suffixes give a type other than an `int` and a `long`")
         }
 
         if end.Value < start.Value {
@@ -7964,8 +7963,10 @@ Folded | Fail FoldIn(Expr x, Type reach) {
         Binary b => {
             left = FoldIn(b.Left, reach)
             if b.Op == "<<" || b.Op == ">>" {
-                // T22: the count of a shift is of any integer type, taken modulo the width of the left one's type, as Rust's `Shl` and
-                // `Shr` take it, and two operands made of literals shift in the type the left one took
+                // T22: the count of a shift is of any integer type, as Rust's `Shl` and `Shr` take one, a literal count with no suffix
+                // reached by `int`, as L10 reaches a literal, `constant-overflow` past it, and it is taken modulo the width of the left
+                // one's type, as C# masks it (FoldBits); two operands made of literals shift in the type the left one took, the
+                // count's type joining no other
                 count = FoldIn(b.Right, IntType())
                 shifted = FoldBits(b.Op, left.Value, count.Value, left.Type, b.Line)
                 return Folded(left.Type, shifted)
@@ -8728,6 +8729,9 @@ Value | Fail RealArithmetic(Emit e, string op, Value left, Value right, int line
         else => ""
     }
 
+    // T18: an operator of a floating-point value this function names no instruction for is not read; every operator the parser gives
+    // that reaches it has one (EmitBinary and RealLiteral hand `&&`, `||`, `??` and IsBits elsewhere), so the checks of each comparison
+    // hold this list
     if instruction == "" {
         return Unsupported(line, "the operator `{op}` on a floating-point value")
     }
@@ -12169,9 +12173,10 @@ Value | Fail ListPart(Emit e, Call c, Value list) {
     return Value(list.Type, part, false)
 }
 
-// The slot of the list a change goes through: a `mut` local variable that holds a list; through another variable the error given
-// (`mut-required` for a member, M5, M7; `assign-immutable` for a write of an item, M4, D4), at the line. Another place, and a variable
-// declared before an arm of `else` inside an expression in which the change stands (ArmAssigns, M7), are not read.
+// The slot of the list or the map a change goes through: a `mut` local variable that holds one; through another variable the error
+// given (`mut-required` for a member, M5, M7; `assign-immutable` for a write of an item, D4, M4), at the line, its words naming the
+// list or the map. Another place, and a variable declared before an arm of `else` inside an expression in which the change stands
+// (ArmAssigns, M7), are not read.
 string | Fail ListPlace(Emit e, Expr target, string id, int line) {
     mut owner = ListOwner(e, target)
     if owner == "" {
@@ -12206,13 +12211,19 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
 
     if !v.Mut {
         if id == "assign-immutable" {
-            return Fail(line, id, "`{name}` was declared without `mut`: nothing reachable through it changes (M4, D4)")
+            // D4 first, as the C# checker cites the two rules
+            return Fail(line, id, "`{name}` was declared without `mut`: nothing reachable through it changes (D4, M4)")
         }
 
-        return Fail(line, id, "`{name}` was declared without `mut`, and the call changes its list (M5, M7)")
+        mut held = "list"
+        if IsMap(v.Type) {
+            held = "map"
+        }
+
+        return Fail(line, id, "`{name}` was declared without `mut`, and the call changes its {held} (M5, M7)")
     }
 
-    // M7: no change of a list declared before an arm of `else` inside an expression, in that arm (ArmAssigns)
+    // M7: no change of a list or a map declared before an arm of `else` inside an expression, in that arm (ArmAssigns)
     if v.Depth < e.Kept {
         return Unsupported(line, ArmAssigns())
     }
@@ -15858,7 +15869,10 @@ Value Narrowed(Emit e, Expr read, Value field) {
 }
 
 // N3: a value a test, a `match`, `??` or `?.` reads the case of: a variable or a path of fields known not null is read as the
-// nullable type it has, so that a second test reads as the first did, as the C# checker's `CheckNullable` reads it.
+// nullable type it has, so that a second test reads as the first did, as the C# checker's `CheckNullable` reads it. What was known
+// is put back whole after the read, which stands on two limits of this compiler: a `mut` parameter of a list or a map alone, and a
+// `mut` argument only at a call that is its statement whole or a declaration's value whole, so that no variable `Known` holds is
+// passed after `mut` inside the value tested; a change that widens either meets this restore.
 Value | Fail Tested(Emit e, Expr x) {
     known = e.Known
     path = PathOf(e, x)
@@ -16508,6 +16522,8 @@ test "check takes a bool in a test, is not read in other code, and is a name bef
     check(Verdict("test \"t\" \{\n    check 1\n}\n") == "2 type-mismatch")
     check(Verdict("check 1 == 1\n") == "1 not supported")
     check(Verdict("check = 1\nprint(check)\n") == "ok true")
+    check(Verdict("test \"t\" \{\n    check duration.FromSeconds(1) > duration.FromSeconds(0)\n}\n") == "ok true")
+    check(Verdict("test \"t\" \{\n    check int.MaxValue > 0\n}\n") == "ok true")
 }
 
 // A runtime's IR as `kurz runtime-ir` writes its lines for these tests: its head, with the names every file sees given, and a
@@ -16858,6 +16874,8 @@ test "a duration's TotalSeconds and its siblings are its count of a unit as a do
     check(Verdict("d = 1500ms\nd.Seconds = 1\nprint(d)\n") == "2 assign-immutable")
     check(Verdict("mut i = instant.Now\ni.Elapsed = 1s\nprint(i.Elapsed)\n") == "2 assign-immutable")
     check(Verdict("mut t = timestamp.Now\nt.Elapsed = 1s\nprint(t)\n") == "2 unknown-name")
+    check(Verdict("t = timestamp.Now\nt.Elapsed = 1s\nprint(t)\n") == "2 assign-immutable")
+    check(Said("t = timestamp.Now\nt.Elapsed = 1s\nprint(t)\n") == "`t` was declared without `mut`: nothing reachable through it changes (D4, M4)")
 }
 
 test "a core word where a variable's name stands is reserved-word, and a conversion to a time type takes a value of that type alone (L12, T36)" {
@@ -17564,6 +17582,8 @@ test "a change of a list through a variable without mut is mut-required, and a w
     check(Verdict("xs = [1]\nxs[0] = \"a\"\nprint(xs)\n") == "2 not supported")
     check(Verdict("xs = [1]\nxs.Add(\"a\")\nprint(xs)\n") == "2 type-mismatch")
     check(Verdict("mut xs = [1]\nxs[0] = 2\nprint(xs)\n") == "ok true")
+    check(Said("xs = [1]\nxs.Add(2)\nprint(xs)\n") == "`xs` was declared without `mut`, and the call changes its list (M5, M7)")
+    check(Said("xs = [1]\nxs[0] = 2\nprint(xs)\n") == "`xs` was declared without `mut`: nothing reachable through it changes (D4, M4)")
 }
 
 test "an item or a part outside the list raises index-out-of-range, a part whose end lies before its start reversed-range" {
@@ -17636,6 +17656,9 @@ test "a change of a map through a variable without mut is mut-required, and a wr
     check(Verdict("m = Map<string, int>()\nm.Clear()\nprint(m.Count)\n") == "2 mut-required")
     check(Verdict("m = Map<string, int>()\nm[\"a\"] = \"b\"\nprint(m.Count)\n") == "2 not supported")
     check(Verdict("mut m = Map<string, int>()\nm[\"a\"] = \"b\"\nprint(m.Count)\n") == "2 type-mismatch")
+    check(Said("m = Map<string, int>()\nprint(m.Remove(\"a\") ?? 0)\n") == "`m` was declared without `mut`, and the call changes its map (M5, M7)")
+    check(Said("m = Map<string, int>()\nm.Clear()\nprint(m.Count)\n") == "`m` was declared without `mut`, and the call changes its map (M5, M7)")
+    check(Said("m = Map<string, int>()\nm[\"a\"] = 1\nprint(m.Count)\n") == "`m` was declared without `mut`: nothing reachable through it changes (D4, M4)")
 }
 
 test "a map's text is its entries' between brackets, joined by the runtime, and the walk counts itself on the block" {
@@ -17763,6 +17786,15 @@ test "a loop's head holds what every way into it keeps, read again while a readi
     check(Verdict("m = Map<string, int>()\nmut x = m[\"a\"]\nwhile x != null \{\n    print(x + 1)\n    x = m[\"b\"]\n}\n") == "ok true")
     check(Verdict("{q}for i in 0..3 \{\n    print(x + i)\n    if i == 1 \{\n        x = m[\"a\"]\n        continue\n    }\n}\n") == "4 nullable-unchecked")
     check(Verdict("{q}for i in 0..3 \{\n    if i == 7 \{\n        x = m[\"a\"]\n        while true \{\n        }\n        continue\n    }\n    print(x + i)\n}\n") == "ok true")
+    check(Verdict("mut i = 0\nwhile 1 < 2 \{\n    i = i + 1\n    if i > 3 \{\n        break\n    }\n}\nprint(i)\n") == "ok true")
+    check(Verdict("mut n = 0\nfor k in 0..5 \{\n    n = n + k\n    if 1 == 1 \{\n        break\n    }\n}\nprint(n)\n") == "ok true")
+    check(Verdict("mut n = 0\nfor k in 0..5 \{\n    if 1 == 1 \{\n        continue\n    }\n    n = n + k\n}\nprint(n)\n") == "ok true")
+    h = "int F(Map<string, int> m) \{\n    mut x = m[\"a\"]\n    if x == null \{\n        return 0\n    }\n"
+    w = "{h}    mut i = 0\n    while 1 < 2 \{\n        i = i + 1\n        if i > 3 \{\n"
+    check(Verdict("{w}            break\n        }\n    }\n    return x + i\n}\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{w}            x = null\n            break\n        }\n    }\n    return x + i\n}\nprint(F(Map<string, int>()))\n") == "7 not supported")
+    check(Verdict("{h}    mut n = 0\n    for k in 0..3 \{\n        if 1 == 1 \{\n            continue\n        }\n        n = n + k\n    }\n    return x + n\n}\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{h}    for k in 0..3 \{\n        if 1 == 1 \{\n            x = null\n            continue\n        }\n    }\n    return x + 1\n}\nprint(F(Map<string, int>()))\n") == "6 not supported")
 }
 
 test "the arms of a match and of a postfix else each start with what held before them, and after them holds what every arm whose end is reached keeps (N3)" {
@@ -17869,7 +17901,7 @@ test "what is known of a path through a mut field of an instance ends at a call 
     check(Verdict("class Account(mut int? N) \{\n    pub int Set() \{\n        N = 5\n        return N + 1\n    }\n}\nprint(Account(null).Set())\n") == "ok true")
 }
 
-test "a nullable value where its type stands, under an operator, as a condition, an index or a walk, or with a member, is nullable-unchecked at its line, where another type stands type-mismatch (N2)" {
+test "a nullable value where its type stands, under an operator, as a condition, an index or a walk, or with a member, is nullable-unchecked at its line, where another type stands, or as an end of a range, type-mismatch (N2, C8)" {
     p = "m = Map<string, int>()\nx = m[\"a\"]\n"
     check(Verdict("{p}int n = x\nprint(n)\n") == "3 nullable-unchecked")
     check(Verdict("{p}string s = x\nprint(s)\n") == "3 type-mismatch")
@@ -18083,6 +18115,10 @@ test "a literal takes the floating-point type that reaches it, a real literal el
     check(Writes("print(-(1.5))\n", "0xBFF8000000000000"))
     check(Writes("x = 2.5\nprint(x < 3)\n", "fcmp olt double"))
     check(Writes("x = 2.5\nprint(x != x)\n", "fcmp une double"))
+    check(Writes("x = 2.5\nprint(x == x)\n", "fcmp oeq double"))
+    check(Writes("x = 2.5\nprint(x <= 3)\n", "fcmp ole double"))
+    check(Writes("x = 2.5\nprint(x > 3)\n", "fcmp ogt double"))
+    check(Writes("x = 2.5\nprint(x >= 3)\n", "fcmp oge double"))
     check(Verdict("for i in 0..<1.5 \{\n    print(i)\n}\n") == "1 type-mismatch")
     check(Verdict("x = 1.5\nmatch x \{\n    else => print(1)\n}\n") == "2 not supported")
     check(Verdict("x = 1\nmatch x \{\n    1.5 => print(1)\n    else => print(2)\n}\n") == "3 not supported")
@@ -18199,6 +18235,10 @@ test "a wrapping operator wraps in its type, `& | ^ ~` work on the bits of an in
     check(Verdict("print(byte(~int.MaxValue))\n") == "1 constant-overflow")
     check(Verdict("print(1 << 3000000000)\n") == "1 constant-overflow")
     check(Verdict("x = 1\nprint(x << 3000000000)\n") == "2 constant-overflow")
+    check(Verdict("print(1 << 3UL)\n") == "ok true")
+    check(Writes("x = 1\nprint(x + (3 << 4UL))\n", "i32 48"))
+    check(Verdict("print(1L << 5000000000)\n") == "1 constant-overflow")
+    check(Writes("byte b = 1\nprint(b << 40L)\n", " = shl i32 "))
     check(Verdict("mut x = 1\nx <<= 2\nprint(x)\n") == "2 not supported")
     check(Verdict("x = 8\nprint(x > > 1)\n") == "2 not supported")
     check(Verdict("xs = List<List<int>>()\nprint(xs.Count)\n") == "ok true")

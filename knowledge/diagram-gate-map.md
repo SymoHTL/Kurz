@@ -149,7 +149,7 @@ flowchart TD
         is not a frame, does not end at main or at the cut after a hundred frames, or, in a test build, does not start
         at the error line's place; SelfHostTests, red where stage 1 of the compiler written in Kurz (compiler/kz/)
         gives a corpus case it reads another verdict than this compiler's or the header's, reads fewer cases than its
-        floor per system, fails its own test blocks, or builds a program whose run under the fenced allocator or
+        one floor, held on every system, fails its own test blocks, or builds a program whose run under the fenced allocator or
         behind the count of 64 mebibytes prints other lines than this compiler's program of it
         (`A_program_stage_1_builds_lets_go_of_every_string_it_made_once` and
         `A_program_stage_1_builds_lets_go_of_every_list_it_made_once`), or where stage 2, which stage 1 builds of its own source,
@@ -316,7 +316,7 @@ flowchart TD
         A1["job compiler-arm: the compiler gate's Arm call on the versioned Arm runner label: the tests of the
         actors' stacks, the runtime's check for every target and architecture, the naked function and the switch
         of every pair, and the actors' corpus cases, held to their own floor, beside SelfHostTests with its
-        floor for Arm; a skipped test is red as in G10.
+        one floor, held on Arm as on every system; a skipped test is red as in G10.
         Not a required check of the ruleset: a red run holds no merge. HAZARD issue 30"]
     end
     subgraph R["CI: workflow review, pull_request_target and dispatch"]

@@ -83,15 +83,15 @@ public sealed class Stage1 : IDisposable
 /// <see cref="Budget"/> lets stage 1 build and run, each in the build its header names held to its header's output, exit code and error
 /// line, which <see cref="RunTests"/> holds this compiler's program to in the same suite, and in the other build held to this compiler's
 /// program of that build, built from the same file, their output, exit code and error line equal (Q8, <see cref="BothBuilds"/>). The count
-/// of the cases stage 1 reads has a floor per system, which only rises; the constructs it does not read go to the test's log by name, with
-/// their counts.
+/// of the cases stage 1 reads has one floor, held on every system, which only rises; the constructs it does not read go to the test's log by
+/// name, with their counts.
 /// </summary>
 public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : IClassFixture<Stage1>
 {
     /// <summary>
-    /// Q1: the floor of the cases stage 1 reads, per system, as <c>RunFloor</c> is <see cref="RunTests"/>'. Linux's is the count measured in
-    /// the image the <c>gates</c> job runs in, and 64-bit Arm's and Windows's are that count too, which the jobs <c>compiler-arm</c> and
-    /// <c>compiler-windows</c> hold, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
+    /// Q1: the floor of the cases stage 1 reads, one held on every system, where <c>RunFloor</c> is <see cref="RunTests"/>' per system: the
+    /// count measured in the image the <c>gates</c> job runs in, which the jobs <c>compiler-arm</c> and <c>compiler-windows</c> hold on
+    /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
     private static readonly int Floor = 454;
