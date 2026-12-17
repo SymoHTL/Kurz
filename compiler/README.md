@@ -825,7 +825,10 @@ count, as the C# emitter's `Layout` decides it (D10): its value is the address o
 and the block, `%"stage1.b.Name"`, holds the count of its holders, the number of its type and its fields, made by the runtime's
 `Allocate` with one count, the maker's; stage 1 numbers those types first, as the C# emitter does, and reads the number nowhere,
 since no type it reads derives from another. One that holds itself through a list alone is a plain value, whose list holds its
-values in a block of its own. The equality and the text of such a type are functions of the module, `stage1.equal.` and
+values in a block of its own. A `T?` of a list, of such a block or of an instance of a class is the address alone, a name of
+`ptr` whose line stands before every structure, its `null` an address no value of `T` has, 1 for a list and 0 for the others,
+whose case it reads by a comparison with that address, as the C# emitter's `Layout.Niche` lays it out (N1, section 4, the owner,
+2026-10-30, "Rust's niche"). The equality and the text of such a type are functions of the module, `stage1.equal.` and
 `stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
 Its programs count their strings, lists and maps as R1 decides and as the C# emitter emits them, so that both compilers give one program (design

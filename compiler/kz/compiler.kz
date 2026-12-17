@@ -4010,12 +4010,20 @@ Bytes | Fail Generated(Emit e, Program program) {
         }
     }
 
+    // N1: a union laid out as an address (Niche) is a name of `ptr`, whose line stands before every structure, as a block's does (D10)
+    mut addresses = ""
     for s in e.Unions {
-        Global(e, "{Ir(UnionOf(s.Key))} = type {UnionIr(e, s)}\n")
+        line = "{Ir(UnionOf(s.Key))} = type {UnionIr(e, s)}\n"
+        if Niche(e, UnionOf(s.Key)) != "" {
+            addresses = "{addresses}{line}"
+        } else {
+            Global(e, line)
+        }
     }
 
     mut out = e.Globals
     e.Globals = ""
+    out = "{addresses}{out}"
     if linked {
         // the runtime's types the module names: a string's, which its code writes, and those its declarations name
         mut texts = List<string>()
@@ -5097,6 +5105,27 @@ bool IsNullable(Emit e, Type type) => IsUnnamed(e, type) && CasesOf(e, type).Cou
 // N1: the type a nullable type makes nullable, its case that is not `null`.
 Type NonNull(Emit e, Type type) => CasesOf(e, type)[0]
 
+// N1: the `null` of a `T?` whose `T` is held through an address, an address no value of `T` has, as the C# emitter's `Layout.Niche`
+// gives it (section 4, the owner, 2026-10-30, "Rust's niche"): a list's the address 1, since a list without items is the address 0, and
+// a block's and an instance's the address 0; such a union is the address alone. The empty string for every other union, which keeps
+// its tag.
+string Niche(Emit e, Type type) {
+    if !IsNullable(e, type) {
+        return ""
+    }
+
+    inner = NonNull(e, type)
+    if IsList(inner) {
+        return "inttoptr (i64 1 to ptr)"
+    }
+
+    if IsBlock(e, inner) {
+        return "null"
+    }
+
+    return ""
+}
+
 // D9, N1: whether a case of a union holds no value, `void` and `null`, which a value of the union holds in its tag alone.
 bool IsEmpty(Type c) => c == VoidType() || c == NullType()
 
@@ -5481,6 +5510,11 @@ Size Sized(Emit e, Type type) {
             size = Size(Round(at, align), align)
         }
         UnionOf => {
+            if Niche(e, type) != "" {
+                // N1: an address alone (Niche)
+                return Size(8, 8)
+            }
+
             room = Room(e, type)
             size = Size(room.Align + room.Bytes, room.Align)
         }
@@ -5512,8 +5546,12 @@ Size Room(Emit e, Type type) {
     return Size(Round(most, align), align)
 }
 
-// A union's structure in the IR: its tag, an `i8`, and its room.
+// A union's structure in the IR: its tag, an `i8`, and its room; of a union laid out as an address (Niche), `ptr`.
 string UnionIr(Emit e, Shape s) {
+    if Niche(e, UnionOf(s.Key)) != "" {
+        return "ptr"
+    }
+
     room = Room(e, UnionOf(s.Key))
     return "\{ i8, [{room.Bytes / room.Align} x i{room.Align * 8}] }"
 }
@@ -5556,8 +5594,18 @@ bool Taken(Emit e, int number) {
     return found
 }
 
-// D9: a value of a union, made of its case's tag and the value in its room (`MakeUnion`); a `void` case puts nothing there.
+// D9: a value of a union, made of its case's tag and the value in its room (`MakeUnion`); a `void` case puts nothing there. N1: of a
+// union laid out as an address (Niche), the value's address, or the niche for its `null`.
 string MakeUnion(Emit e, Type whole, Type c, string payload) {
+    niche = Niche(e, whole)
+    if niche != "" {
+        if c == NullType() {
+            return niche
+        }
+
+        return payload
+    }
+
     u = Ir(whole)
     e.Slots = e.Slots + 1
     slot = "%v{e.Slots}"
@@ -5576,10 +5624,14 @@ string MakeUnion(Emit e, Type whole, Type c, string payload) {
     return made
 }
 
-// The value of a union's case, read from its room (`Payload`).
+// The value of a union's case, read from its room (`Payload`); N1: of a union laid out as an address (Niche), the address itself.
 Value Payload(Emit e, Value v, Type c) {
     if IsEmpty(c) {
         return Value(c, "", false)
+    }
+
+    if Niche(e, v.Type) != "" {
+        return Value(c, v.Ir, false)
     }
 
     u = Ir(v.Type)
@@ -5594,7 +5646,15 @@ Value Payload(Emit e, Value v, Type c) {
     return Value(c, value, false)
 }
 
+// The tag of a union value (`Tag`); N1: of a union laid out as an address (Niche), made from it, the number of `null` where the address
+// is the niche, else the number of the case it makes nullable.
 string Tag(Emit e, Value v) {
+    niche = Niche(e, v.Type)
+    if niche != "" {
+        none = Got(e, "icmp eq ptr {v.Ir}, {niche}")
+        return Got(e, "select i1 {none}, i8 {TagOf(e, NullType())}, i8 {TagOf(e, NonNull(e, v.Type))}")
+    }
+
     tag = Temp(e)
     Line(e, "  {tag} = extractvalue {Ir(v.Type)} {v.Ir}, 0")
     return tag
@@ -9114,9 +9174,13 @@ Value | Fail Load(Emit e, Name n) {
     v.Read = true
     if IsNullable(e, v.Type) && e.Known.ContainsKey(v.Slot) {
         // N3, N7: a variable the flow before it shows not null, read as its type without `null`, its case's value read from its place,
-        // as the C# checker's `Narrowed` types it
+        // as the C# checker's `Narrowed` types it; N1: of a union laid out as an address (Niche), the place itself
         inner = NonNull(e, v.Type)
-        room = Got(e, "getelementptr {Ir(v.Type)}, ptr {v.Slot}, i32 0, i32 1")
+        mut room = v.Slot
+        if Niche(e, v.Type) == "" {
+            room = Got(e, "getelementptr {Ir(v.Type)}, ptr {v.Slot}, i32 0, i32 1")
+        }
+
         return Value(inner, Got(e, "load {Ir(inner)}, ptr {room}"), false)
     }
 
@@ -12997,8 +13061,8 @@ bool Counted(Emit e, Type type) {
 }
 
 // Whether the IR of a value is a constant the module holds, a literal string's or a `data` value's of no fields, or a list's without
-// items, `null` (M11), which holds no block.
-bool IsLiteral(string ir) => ir.StartsWith("\{ ptr ") || ir == "zeroinitializer" || ir == "null"
+// items, `null` (M11), or the `null` of a nullable list (Niche), which holds no block.
+bool IsLiteral(string ir) => ir.StartsWith("\{ ptr ") || ir == "zeroinitializer" || ir == "null" || ir == "inttoptr (i64 1 to ptr)"
 
 // The name in the IR of a function of the runtime's IR that stage 1 calls (Wanted), as the runtime names it, and declared in the
 // module where the runtime's object is linked (Callee).
@@ -17838,6 +17902,33 @@ test "a field of a nullable type is read as the flow before it shows its path, a
     check(Verdict("data Inner(int? N)\ndata Outer(Inner? In)\no = Outer(Inner(2))\nif o.In != null \{\n    if o.In.N != null \{\n        print(o.In.N + 1)\n    }\n}\n") == "ok true")
     check(Verdict("int T(int n) => n\nstring T(string s) => s\n{d}u = User(\"a\", 3)\nif u.Age != null \{\n    print(T(u.Age))\n}\n") == "ok true")
     check(Writes("{d}u = User(\"a\", 3)\nif u.Age != null \{\n    print(u.Age + 1)\n}\n", "getelementptr %\"stage1.u.int|null\", ptr %v3, i32 0, i32 1"))
+}
+
+test "a T? of a list, of a block or of an instance is the address alone, its null the address 1 for a list and 0 for the others, as the C# emitter lays it out (N1)" {
+    n = "data Node(int Value, Node? Rest)\n"
+    check(Writes("{n}x = Node(1, null)\nprint(x.Rest == null)\n", "%\"stage1.u.Node|null\" = type ptr\n"))
+    check(Writes("{n}x = Node(1, null)\nprint(x.Rest == null)\n", "  store %\"stage1.u.Node|null\" null, ptr "))
+    check(Writes("{n}x = Node(1, null)\nprint(x.Rest == null)\n", " = icmp eq ptr %"))
+    check(Writes("{n}x = Node(1, null)\nprint(x.Rest == null)\n", ", i8 1, i8 "))
+    check(Writes("List<int>? xs = null\nprint(xs == null)\n", "%\"stage1.u.List<int>|null\" = type ptr\n"))
+    check(Writes("List<int>? xs = null\nprint(xs == null)\n", "  store %\"stage1.u.List<int>|null\" inttoptr (i64 1 to ptr), ptr "))
+    check(Writes("List<int>? xs = null\nprint(xs == null)\n", " = icmp eq ptr %t1, inttoptr (i64 1 to ptr)\n"))
+    // the null of a list holds no block, so nothing counts it
+    check(!Writes("List<int>? xs = null\nprint(xs == null)\n", "(%\"stage1.u.List<int>|null\" inttoptr (i64 1 to ptr))"))
+    // the value of `??` where it is not null is the address itself, and an item of a list of them a word
+    check(Writes("List<int>? xs = null\nprint(xs ?? [2])\n", " = icmp eq ptr %"))
+    check(!Writes("List<int>? xs = null\nprint(xs ?? [2])\n", "getelementptr %\"stage1.u.List<int>|null\""))
+    check(Writes("List<List<int>?> all = [null, [1]]\nprint(all)\n", "(i64 2, i64 8, ptr "))
+    check(Writes("class C(int N)\nC? c = null\nprint(c == null)\n", "%\"stage1.u.C|null\" = type ptr\n"))
+    // the line of the name stands before the structure that names it, which clang refuses before it
+    check(Writes("data Box(List<int>? Xs)\nb = Box([1])\nprint(b.Xs == null)\n", "%\"stage1.u.List<int>|null\" = type ptr\n%\"stage1.d.Box\" = type \{ %\"stage1.u.List<int>|null\" }\n"))
+    // a list held in a variable known not null is read from the place itself
+    check(Writes("List<int>? xs = [1]\nif xs != null \{\n    print(xs.Count)\n}\n", " = load ptr, ptr %v2\n"))
+    check(!Writes("List<int>? xs = [1]\nif xs != null \{\n    print(xs.Count)\n}\n", "getelementptr %\"stage1.u.List<int>|null\""))
+    // a union of an `int` keeps its tag and its room
+    check(Writes("m = Map<string, int>()\nx = m[\"a\"]\nprint(x)\n", "%\"stage1.u.int|null\" = type \{ i8, [1 x i32] }\n"))
+    check(Verdict("{n}x = Node(1, Node(2, null))\nr = x.Rest\nif r != null \{\n    print(r.Value)\n}\nprint(x.Rest ?? Node(0, null))\nprint(x)\n") == "ok true")
+    check(Verdict("List<int>? Make(bool some) \{\n    if some \{\n        return [1, 2]\n    }\n    return null\n}\nvoid Show(List<int>? xs) \{\n    print(xs ?? [])\n}\nShow(Make(true))\nList<List<int>?> all = [Make(false), Make(true)]\nprint(all)\n") == "ok true")
 }
 
 test "what is known of a path through a mut field of an instance ends at a call and after the value of an assignment, a field named alone in a method among them (N9)" {
