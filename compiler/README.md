@@ -662,7 +662,8 @@ of its variable, as the C# checker reads them; and `redeclared` for a function o
 `; names:` line of the runtime's IR lists (V9, W1). It reads a number literal (L10, L11, L17) in decimal digits, or hexadecimal
 ones after `0x` and binary ones after `0b`, with `_` between digits and after the prefix and a leading zero, and the suffixes `U`,
 `L`, `UL` and `LU` in either case: a literal takes the integer type that reaches it, or with none, or with a suffix, the first
-type of its ladder that holds it, `constant-overflow` where it does not fit, an expression of literals folding in the type it
+type of its ladder that holds it, a `ulong` past a `long` among them, `constant-overflow` where it does not fit, as the C#
+checker's text says, an expression of literals folding in the type it
 takes, and a literal the C# lexer refuses is `syntax`. It reads the wrapping operators `+%`, `-%` and `*%`, which take the wider
 of two types of one signedness and check nothing in any build (T12), and `&`, `|`, `^`, `~`, `<<` and `>>` at the levels C#
 binds them, a shift taking its left operand's type and its count modulo that type's width (T22). It reads the floating-point
@@ -676,9 +677,12 @@ a constant at the build and `constant-overflow` where it does not fit, a value a
 saturated in a release build, tested as the C# emitter tests it (T26); their print and their formats, by the runtime's functions
 of their bits, `D` and `X` `format-mismatch` (A8, A14, X13); and `==`, IEEE's at the top, in a list's items and in a union's
 case, and C#'s `Equals`, NaN equal to NaN, in a field of a `data` value (D3, M9). It reads the types
-`instant`, `duration` and `timestamp`, each the `i64` of its nanoseconds, a count with a unit of time from `ns` to `days`, with a fraction
+`instant`, `duration` and `timestamp`, each the `i64` of its nanoseconds, and `longduration`, the `i128` of its nanoseconds,
+the type of a count with a unit past a `duration` and of a sum or a difference with one, into which a `duration` widens and
+whose conversion to a `duration` raises `overflow` where it does not fit, its `TotalSeconds` and its siblings rounded from its
+128 bits and its text the runtime's `TextOfDuration` of its two words (T29), a count with a unit of time from `ns` to `days`, with a fraction
 that falls on a whole nanosecond, `inexact-literal` where it does not (L14), `instant.Now`, `t.Elapsed`, which raises
-`overflow` in every build (S25, T31), `timestamp.Now`, the wall clock (S15), `+` and `-` of two durations, a duration, the
+`overflow` in every build, another member of either `unknown-name` (S25, T31, V10), `timestamp.Now`, the wall clock (S15), `+` and `-` of two durations, a duration, the
 difference of two instants or of two timestamps, a duration, and an instant and a duration, an instant, and a timestamp and a
 duration, a timestamp, and `-` on a duration, each raising `overflow` in every build where it leaves the range
 of 64 bits, two constant durations folded at the build, and `type-mismatch` for another operator or operand (T18, T31, T36),
@@ -686,11 +690,15 @@ the comparison of two durations, of two instants or of two timestamps (T36), and
 time since the clock's zero, by the runtime's `TextOfDuration`, and of a timestamp by its `TextOfTimestamp` (A12, A16, S25);
 `duration.FromSeconds(n)` and its siblings and `timestamp.FromUnixSeconds(n)` and `FromUnixMilliseconds(n)`, the count's own
 type picking the `long` form or the `double` form, whose nanoseconds are rounded once, ties to even, either raising `overflow` in
-every build where the time leaves 64 bits, `type-mismatch` for a count that is no number and `constant-overflow` for a constant
-whose time does not fit (T38); a duration's `TotalSeconds` and its siblings, a `double`, and `WholeNanoseconds`, a `long`, any
+every build where the time leaves 64 bits, `type-mismatch` for a count that is no number, `argument-mismatch` for none or more
+than one count (D11) and `constant-overflow` for a constant whose time does not fit, a `long` one scaled in integers of any
+size and a `ulong` one by the `double` it rounds to (T38); a duration's `TotalSeconds` and its siblings, a `double`, and a
+`duration`'s `WholeNanoseconds`, a `long`, any
 other member of a duration or a timestamp and of the names `duration` and `timestamp` `unknown-name` (V10), and an assignment of
-a member of a time value `assign-immutable` (T39, M4); a conversion to a time type of a value of that type, any other value
-`type-mismatch` (T13, T36); `reserved-word` for a core word where a variable's name stands (L12); and
+a member of a time value `assign-immutable` (T39, M4); a conversion to a time type of a value of that type and between
+`duration` and `longduration`, any other value, a number among them, `type-mismatch` (T13, T29, T36); `reserved-word` for a
+core word where a variable's name stands, a word stage 1 reads nowhere else, `Ptr` among them, only after a type and before a
+`=` (L12); and
 functions of one name told apart by their parameters, two of the same types `duplicate-function` at the second one's line, a call
 picking the one its arguments fit, each of its own type, the one alone or the one alone that fits exactly, `ambiguous-call` where
 more fit and `argument-mismatch` where none does, unless an argument has an error of its own (F12 to F14, E1). It reads
@@ -727,11 +735,9 @@ among its cases, a `char`, `string.Join` of other than a string and a list of st
 string and of a list, a read of a variable or a field of a nullable type, whose type the C# checker narrows by the flow before
 it (N3, N7), the text of a value that may be `null`, `null` where no nullable type stands, a map of keys of another type or of
 values of an unnamed union, a map or a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
-whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a duration past the range of a
-`duration`, a time of a count that is an operation of real constants, a conversion to a time type of a number literal, a
-member of `instant` other than `Now`,
-a count of a unit of time of more than 18 digits or of a unit of bytes, an operator of two constant durations one
-of which has 19 digits of nanoseconds, a second method of one name, an argument of a call of a name with more than one
+whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a `longtimestamp`, a time of a
+count that is an operation of real constants,
+a count with a fraction of a unit of time of more than 18 digits, a count of a unit of bytes, a second method of one name, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
 of a declaration whole or whose variable another argument of the call names, a change of case, `Substring` given a value that is no number, a list's other
 members, a change
@@ -739,9 +745,10 @@ of a list or a map that no variable holds, a field's list or map among them, `<`
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,
 a `match` on one and a literal arm over a case of one, a map of keys of one and the format of one in a hole but for a `byte`'s,
 a `match` on a floating-point value, a number literal
-with the suffix `m`, a unit of size or a fraction and a unit, a literal arm with a suffix or of a real literal, a literal past a
-`long` and a constant of 64 bits past 2 to the 61st, the bound within which stage 1 folds constants in a `long` *(assumed:
-the bound)*, an operator of real constants converted to an integer, whose value stage 1 computes at run time *(assumed)*, a
+with the suffix `m`, a unit of size or a fraction and a unit, a literal arm with a suffix or of a real literal, an operation on a
+literal past a `long`, an enum's number and a literal arm past one, and a constant of 64 bits past 2 to the 61st, the bound
+within which stage 1 folds constants in a `long` *(assumed: the bound)*, but for a literal alone, the count of
+`duration.FromSeconds(n)` and its siblings and a real constant converted to an integer, an operator of real constants converted to an integer, whose value stage 1 computes at run time *(assumed)*, a
 call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
 keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
