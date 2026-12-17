@@ -107,6 +107,9 @@ internal sealed class Layout(IrModule module)
         return numbers.Count - 1;
     }
 
+    /// <summary>Each type numbered so far, with its number, in the order of the numbers (<see cref="EmittedProgram.Types"/>).</summary>
+    public IReadOnlyList<(KurzType Type, int Number)> Numbered => numbers;
+
     /// <summary>Whether a value of the data type is a pointer to a block: the type has a base or a type derived from it, or holds a value of its own type.</summary>
     public bool IsBlock(DataType type) => blocks.Contains(type.Symbol);
 

@@ -397,7 +397,19 @@ definition of `kz.main`, the function the module's `main` calls, which stage 1 w
 `; build: test` or `; build: release`, the path of the clang of the pinned major the command found, `; clang: <path>`, the
 options the command's own build gives that clang beside its input and its output, `; options: -O0 -g -lgcc_s -lm` for a test
 build on Linux, and the names every file sees, which a file's own function cannot take (V9, W1), `; names: Arm AtomicBool ...`,
-so that stage 1 builds with that clang and those options and finds a function of one of those names `redeclared`. The runtime's functions keep their names, which carry
+so that stage 1 builds with that clang and those options and finds a function of one of those names `redeclared`. Its fifth
+line, `; types: ProcessOutput=0 IoError=1 ...`, names each type the module numbered, the cases of the union the runtime's
+`CommandOutput` gives among them, as `Name=Number`: its name as the IR names it without its spaces, and the number a union's tag
+holds for it after the last `=` of the word, since a function type's name holds `=>`, as the runtime of Windows numbers one,
+in the order of the numbers (design record, section 5, round 19, "Program-wide type number"), so that stage 1 gives each of those
+types the number the runtime's unions hold (section 2, issue 763; the line, its place and its spelling
+*(assumed)*). Each function stage 1 writes carries the probe of the stack that the runtime's `define` of
+`rt.common.Print.` carries, `"probe-stack"="inline-asm"` on Linux and none on Windows, as the emitter gives every
+function of a module the same one: on Windows LLVM reads the attribute's value as the name of the function that probes a
+frame larger than a page. The harness also runs a command, `Command.New(s).Args(ys).Input(b).Output()`, so that the module holds
+`rt.common.CommandNew.`, `rt.common.CommandArgs.`, `rt.common.CommandInput.` and `rt.sys.CommandOutput.`, and writes a file,
+`File.WriteAll(s, b)`, so that it holds `rt.sys.OpenFile.`, `rt.sys.WriteFile.`, `rt.sys.WriteHandle.` on Windows, where
+kernel32's `WriteFile` takes that name (R16), and `rt.sys.CloseFile.`. The runtime's functions keep their names, which carry
 the line of their declaration (`rt.common.Print.292`), and stage 1 reads them from the text. The command fails as `build` does
 where it finds no clang of the pinned major and where the runtime has no directory for the machine, with `error: the output is
 a directory` where the output is a directory, and with `error: the IR cannot be written` where the file cannot be written; each
@@ -412,7 +424,7 @@ line that names the object, and no global made linkable *(assumed)*). Its text i
 SHA-256 of the object's bytes in 64 lowercase hexadecimal digits and the object's full path, which stage 1 compares with the
 object's bytes before each link, as rustc refuses a crate another release of it built (E0514; the digest and its check
 *(assumed)*: Q2 of the reading of pull request 816's round at its default, issue 39, comment 7689935930, which the owner's
-answer to its Q1, comment 7690979429, did not decide); each function the module's `kz.main` calls, the eight this section
+answer to its Q1, comment 7690979429, did not decide); after it the line `; types:`, as the first form writes it; each function the module's `kz.main` calls, the eight this section
 names among them, and each function
 that a helper of the emitter's, a function of none of the units a build compiles (`f.`, `rt.` and `std.`), calls where `kz.main`
 reaches it through such helpers, defined without
@@ -507,7 +519,19 @@ file, which this compiler builds (design record, section 2: the owner, 2026-12-0
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: stage1 build [--release] <file.kz> --runtime <runtime.ll> -o <output>
+           stage1 ir [--release] <file.kz> --runtime <runtime.ll> -o <file.ll>
            stage1 check --runtime <runtime.ll> <file.kz>...
+
+`ir`, a stable tool, takes the words of `build` and writes the IR of the module `build` makes of the file to the output, nothing
+joined or linked to it: where the runtime's IR names an object, the module `build` hands clang; where it names none, the IR
+`build` joins to the runtime's text. Stage 1 builds its own source into stage 2, which writes the same IR for a file as stage 1
+does: `SelfHostTests` holds that, byte for byte, with the exit codes and the lines on standard error, for stage 1's source and every
+corpus case stage 1 reads, within 75 s, about four times its time in the image the `gates` job runs in (section 2, issue 763; the
+command, its spelling, the compare and its budget *(assumed)*). It refuses a command line without the file, without
+`--runtime` or without `-o` with the usage, a runtime's IR that cannot be read, that is not in the form `kurz runtime-ir` writes
+or is of the other build with the lines `error:`, `note:` and `help:` that `build` writes, an output that is the source with
+`error: the IR would be written over its source`, and an output that cannot be written with `error: the IR cannot be written`;
+each exits with 1. `SelfHostTests` holds the IR it writes and its refusals.
 
 `build` reads the file, checks it and writes its IR. Where the IR of `--runtime`, which `kurz runtime-ir` wrote for the same
 build, `--release` for a release build, names an object in its `; object:` line, in a release build as in a test build (the
@@ -621,15 +645,36 @@ is its statement or the value that declares a variable whole (M7). In that subse
 and `equals-method`, as the
 rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
-change of case given an argument that none of their forms takes, which it reads before it says `not supported` to the list
-`Split` gives and to a change of case, and for `List<T>()`, `Bytes()` and a conversion given another count;
-`type-mismatch` for a `for` over a value that is no list, an index that is no integer, a list's member and `string.FromUtf8Lossy`
-given a value of another type and a conversion of a value that is no number, and for a map's key that is a map, `==` and `!=` of values that hold a map,
+change of case given an argument that none of their forms takes, which it reads before it says `not supported` to a change
+of case, and for `List<T>()`, `Bytes()` and a conversion given another count;
+`type-mismatch` for a `for` over a value that is no list, an index that is no integer, a list's member, `string.FromUtf8` and
+`string.FromUtf8Lossy` given a value of another type and a conversion of a value that is no number, and for a map's key that is a
+map, `==` and `!=` of values that hold a map,
 `null` where a type that holds no `null` stands and `??` after a value that is not nullable; `constant-overflow` for a literal
 beside a `byte` that does not fit one;
 `syntax` for an index or an end of a part that is missing, the count and the types of a member's arguments read before the `mut`
 of its variable, as the C# checker reads them; and `redeclared` for a function or a type named as a name every file sees, which the
-`; names:` line of the runtime's IR lists (V9, W1). To every other construct and every other error, a base, `with`, a body, generic parameters and a default among them, a class
+`; names:` line of the runtime's IR lists (V9, W1). It reads a number literal of 19 digits that a `long` holds (L10); the types
+`instant` and `duration`, each the `i64` of its nanoseconds, a count with a unit of time from `ns` to `days` (L14), `instant.Now`,
+`t.Elapsed`, which raises `overflow` in every build (S25, T31), and the comparison of two durations or of two instants (T36); and
+functions of one name told apart by their parameters, two of the same types `duplicate-function` at the second one's line, a call
+picking the one its arguments fit, each of its own type, the one alone or the one alone that fits exactly, `ambiguous-call` where
+more fit and `argument-mismatch` where none does, unless an argument has an error of its own (F12 to F14, E1). It reads
+`File.ReadAll(path)`, the file's bytes, and `File.WriteAll(path, bytes)`, `void`, with `WriteZero` and the number 0 where fewer
+bytes than the count were written (S4), or the case `IoError` of its kind, the system's number and the path, a path with a NUL byte
+`InvalidInput` with the number 0, and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
+words alone where the path is empty, and `Other`'s with the system's number after them (S1, S6); `Sha256.Hash` and `Hex.Encode`
+of bytes (H1, H2); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
+that is not UTF-8 (T15); `string.Join` of a string and a list of strings (X6); and a string's `Split` of a string and `Replace` of
+two (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
+in one chain, `Command.New(program)`, with `Args` of a list of strings and `Input` of bytes after it, in any number and order,
+which `Output()` ends, the union of `ProcessOutput`, `IoError` and `ExitError` the runtime gives (S17, S18), with
+`argument-mismatch` for an argument of `Output`; `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `ProcessOutput` and `ExitError`
+are declared as the C# checker declares the types every file sees, after the file's own. It reads the line `; types:` of the
+runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
+the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
+that names a type without its number, with a message that names the line. To every other
+construct and every other error, a base, `with`, a body, generic parameters and a default among them, a class
 without parentheses or with empty ones, a member of a class's body that is no method, `this`, a method as a value, a field of a
 class named as a name every file sees and named alone in a method, which the C# compiler reads as the field since issue 827, and a method so named
 (W1), an assignment through a field that holds an instance or into a member of a field of an instance, the text of a value
@@ -643,11 +688,14 @@ a union with generic parameters, one that holds itself through lists alone, with
 reads since issue 823, a file whose unions have more than one error among
 them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
-among its cases, a `char`, `Split` and `string.Join`, the `int?` of the `IndexOf` of a
+among its cases, a `char`, `string.Join` of other than a string and a list of strings, a `Command` other than one chain that
+`Output()` ends, `Input` of a string, a case of a union whose number is past 255, the `int?` of the `IndexOf` of a
 string and of a list, a read of a variable or a field of a nullable type, whose type the C# checker narrows by the flow before
 it (N3, N7), the text of a value that may be `null`, `null` where no nullable type stands, a map of keys of another type or of
 values of an unnamed union, a map or a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
-whose value is an `Entry<K, V>`, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
+whose value is an `Entry<K, V>`, the text and the arithmetic of an `instant` or a `duration`, a duration of a fraction, past the
+range of a `duration` or of a unit of bytes, a second method of one name, an argument of a call of a name with more than one
+function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
 of a declaration whole or whose variable another argument of the call names, a change of case, `Substring` given a value that is no number, a list's other
 members, a change
 of a list or a map that no variable holds, a field's list or map among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
@@ -666,6 +714,14 @@ past them, to a literal past an `int`'s range that no type reaches, and to a con
 Its programs run on the runtime the C# compiler emits. The functions of the runtime it calls it finds in that IR by the start of
 their names, `rt.common.Print.` and the like, whose end is the line of their declaration, and never writes them in; it declares
 the overflow intrinsics, `llvm.memcpy` and `llvm.memmove` it calls where the IR declares none, and every one it calls where it links the object.
+Of the monotonic clock it calls the system's `MonotonicNow`, and the runtime's `AllocationFailed` where the system refuses it (S25).
+Of a file read whole it calls the runtime's `CPath` and `FreePath`, the system's `ErrorKind` and `ErrorCode`, the runtime's
+`WaitCut` and `file.read.all`, the function the C# emitter writes for the read, which the runtime's IR holds, and of a file written
+whole the system's `OpenFile`, `WriteFile`, `WriteHandle` on Windows, and `CloseFile` (S1, S6); of a hash,
+a join, a split and a replace the standard library's `Sha256Hash`, `HexEncode`, `Join`, `Split` and `Replace` (H1, H2, X5, X6).
+Of a command it calls the runtime's `CommandNew`, `CommandArgs` and `CommandInput`, the system's `CommandOutput`, whose union holds
+the tags the line `; types:` names, and the runtime's `WaitCut`; the kind of an `IoError` that union holds, an `i8` where the C#
+emitter lays it out, it widens in place to its own `i32` (S17, S18).
 Of a map it calls the functions of the standard library the C# emitter calls, `MapNew`, `MapKeys`, `MapHash`, `MapFastHash`,
 `MapRoom`, `MapControl`, `MapSlots`, `MapLongLookup`, `MapRehashMark`, `MapRehashPlace`, `MapEmpty`, `MapAdded`, `MapTripped`,
 `MapSwitched`, `MapGrow`, `MapGrown`, `MapCount`, `MapRetain`, `MapRelease`, `MapFree`, `MapShared`, `MapCopy`, `MapErase`,
@@ -740,7 +796,8 @@ through a list and through another type, and makes twelve chains of 100,000 link
 fence, which reads the same frees in one), and one that makes
 instances of classes and changes them through a method, a function and a loop's variable over a list of them, replaces the
 string and the instance of their `mut` fields, adds to the list of a `mut` field, compares them and prints them through their
-classes' `Text()`, and makes twelve chains of 100,000 instances one after another, and one that writes over a map's entry, copies
+classes' `Text()`, and makes twelve chains of 100,000 instances one after another (one chain in its run under the fence, as the
+links), and one that writes over a map's entry, copies
 maps and changes the copy by a write, `Remove`, `Clear` and a `mut` parameter, holds a map in a field and in a list, returns one,
 clears one that holds lists, walks one and leaves the walk by `break` and `return`, and changes one inside its walk, and runs each
 under the

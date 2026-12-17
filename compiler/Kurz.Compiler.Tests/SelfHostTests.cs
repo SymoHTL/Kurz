@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <c>compiler-windows</c> hold, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 313;
+    private static readonly int Floor = 323;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -103,6 +103,13 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// the time is not spent (<see cref="BothBuilds"/>).
     /// </summary>
     internal static readonly TimeSpan Budget = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Section 2 (issue 763): the time the compare of <c>stage2 ir</c> with <c>stage1 ir</c> gets, in seconds, from the build of stage 2 to
+    /// the last case, every case compared whatever the clock says (assumed: its value, about four times what it took in the image the
+    /// <c>gates</c> job runs in).
+    /// </summary>
+    internal static readonly TimeSpan CompareBudget = TimeSpan.FromSeconds(75);
 
     /// <summary>How many paths one <c>stage1 check</c> gets, so that its command line stays short on every system.</summary>
     private const int Chunk = 100;
@@ -599,25 +606,26 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// holds it for the blocks of a `data` type, every instance of a round holding a string of 256 KiB whose loss over the rounds alone
     /// passes the count. The program makes instances and copies their references, changes them through a method, a function and a loop's
     /// variable over a list of them, replaces a `mut` field's string and instance, holds an instance in a field of a `data` value and in a
-    /// list whose item it writes, compares instances by identity, prints them through their classes' `Text()`, and makes twelve chains
-    /// of 100,000 instances one after another, each let go of with no deeper stack than one instance's; this compiler's program of it
-    /// prints the same lines.
+    /// list whose item it writes, compares instances by identity, prints them through their classes' `Text()`, and makes chains of
+    /// 100,000 instances one after another, each let go of with no deeper stack than one instance's: twelve behind the count and one under
+    /// the fence, as <see cref="A_program_stage_1_builds_lets_go_of_every_block_it_made_once"/> makes its chains (issue 851), where twelve
+    /// met the 30 s of a run under the fence in the <c>gates</c> job (run 49849236355); this compiler's program of it prints the same lines.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_instance_it_made_once()
     {
-        List<string> printed = ["exit 0", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 1200000", "out: 6000"];
-        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        List<string> Printed(int chains) => ["exit 0", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", $"out: {chains * 100000}", "out: 6000"];
+        foreach (var (name, runtime, chains) in new[] { ("fenced", ListTests.Fenced, 1), ("counted", ListTests.Bytes(), 12) })
         {
-            Assert.Equal(printed, BuiltByStage1(Instances, name, runtime));
+            Assert.Equal(Printed(chains), BuiltByStage1(Instances(chains), name, runtime));
         }
 
-        var compilation = Builder.Compile(SourceText.FromString("instances.kz", Instances), [], ListTests.Bytes(), testBuild: true);
-        Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-instances"))));
+        var compilation = Builder.Compile(SourceText.FromString("instances.kz", Instances(12)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(Printed(12), Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-instances"))));
     }
 
-    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_instance_it_made_once"/>.</summary>
-    private const string Instances = """
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_instance_it_made_once"/>, with its number of chains.</summary>
+    private static string Instances(int chains) => $$"""
         data End
 
         class Account(string Owner, mut int Balance, mut List<string> Notes) {
@@ -700,7 +708,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         }
 
         mut long links = 0
-        for chains in 0..<12 {
+        for chains in 0..<{{chains}} {
             mut Link | End deep = End
             for i in 0..<100000 {
                 deep = Link(i, "t", deep)
@@ -868,7 +876,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         {
             var harness = Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: true).Program!;
             var newline = harness.Ir.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-            var head = string.Concat(File.ReadAllLines(stage1.TestIr).Take(4).Select(l => l + newline));
+            var head = string.Concat(File.ReadAllLines(stage1.TestIr).Take(4).Select(l => l + newline)) + $"; types: {string.Join(' ', harness.Types)}{newline}";
             var runtimeIr = Path.Combine(directory, "runtime.ll");
             File.WriteAllText(runtimeIr, head + Command.WithoutMain(harness.Ir));
             File.WriteAllText(Path.Combine(directory, "program.kz"), text);
@@ -991,6 +999,63 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         Assert.Equal(0, code);
     }
 
+    /// <summary>
+    /// Section 2 (issue 763): <c>stage1 ir</c> writes the IR of the module stage 1 makes of a program, nothing joined or linked to it,
+    /// which is what <c>stage1 build</c> hands clang where the runtime's text names an object; it refuses a command line without a file,
+    /// without <c>--runtime</c> or without <c>-o</c> with its usage, and a text <c>kurz runtime-ir</c> did not write with the lines of
+    /// the failure, as <c>stage1 build</c> does (the command and its spelling <i>(assumed)</i>).
+    /// </summary>
+    [Fact]
+    public void Stage_1_ir_writes_the_ir_of_its_module_and_refuses_a_command_line_or_a_text_it_cannot_take()
+    {
+        var directory = Path.Combine(stage1.Toolchain.Directory, "stage1-ir");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "program.kz"), "print(1)\n");
+            var output = Path.Combine(directory, "program.ll");
+            Assert.Equal((0, "", ""), Processes.Capture(stage1.Executable, ["ir", "program.kz", "--runtime", stage1.TestIr, "-o", output], directory, CheckLimit));
+            var ir = Toolchain.Lines(File.ReadAllText(output));
+            Assert.Contains(ir, l => l.StartsWith("define void @kz.main() ", StringComparison.Ordinal));
+            Assert.Contains(ir, l => l.StartsWith("declare void @\"rt.common.Print.", StringComparison.Ordinal));
+            Assert.DoesNotContain(ir, l => l.StartsWith("; build: ", StringComparison.Ordinal) || l.StartsWith("define i32 @main(", StringComparison.Ordinal));
+            string[][] lacking = [["ir", "--runtime", stage1.TestIr, "-o", output], ["ir", "program.kz", "-o", output], ["ir", "program.kz", "--runtime", stage1.TestIr]];
+            foreach (var words in lacking)
+            {
+                var (code, written, error) = Processes.Capture(stage1.Executable, words, directory, CheckLimit);
+                Assert.Equal((1, ""), (code, written));
+                Assert.Contains(Toolchain.Lines(error), l => l.EndsWith("stage1 ir [--release] <file.kz> --runtime <runtime.ll> -o <file.ll>", StringComparison.Ordinal));
+            }
+
+            File.WriteAllText(Path.Combine(directory, "other.ll"), "define void @f() {\n}\n");
+            var (refusedCode, refusedOut, refused) = Processes.Capture(stage1.Executable, ["ir", "program.kz", "--runtime", "other.ll", "-o", output], directory, CheckLimit);
+            Assert.Equal((1, ""), (refusedCode, refusedOut));
+            Assert.Equal(
+                ["error: the runtime's IR is not what kurz runtime-ir writes", "  note: its first lines are not `; build:`, `; clang:`, `; options:` and `; names:`", "  help: write it with kurz runtime-ir"],
+                Toolchain.Lines(refused));
+            var (overCode, _, over) = Processes.Capture(stage1.Executable, ["ir", "program.kz", "--runtime", stage1.TestIr, "-o", "program.kz"], directory, CheckLimit);
+            Assert.Equal(1, overCode);
+            Assert.Equal("error: the IR would be written over its source", Toolchain.Lines(over)[0]);
+            Assert.Equal("print(1)\n", File.ReadAllText(Path.Combine(directory, "program.kz")));
+        }
+        finally
+        {
+            Toolchain.Remove([directory]);
+        }
+    }
+
+    /// <summary>
+    /// Section 2 (issue 763): stage 1 reads its own source whole, so that it can build itself; a construct its source takes up that
+    /// stage 1 does not read, or an error it finds there, fails this test with the line where stage 1 stopped.
+    /// </summary>
+    [Fact]
+    public void Stage_1_reads_its_own_source_whole()
+    {
+        var source = Path.Combine(CorpusTests.Root, Stage1.SourcePath);
+        var (code, written, error) = Processes.Capture(stage1.Executable, ["check", "--runtime", stage1.TestIr, source], CorpusDirectory, CheckLimit);
+        Assert.True((code, written, error) == (0, "", ""), $"stage 1 does not read its own source whole: exit {code}, {written}{error}");
+    }
+
     [Fact]
     public void This_compiler_builds_stage_1_for_windows_whose_runtime_runs_a_program_as_linux_s_does()
     {
@@ -1013,6 +1078,67 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             "a/b.kz: stage 1 says [exit 0] and this compiler says [exit 0 | out: 1]; the first line that differs is the 2nd, no line against `out: 1`; "
             + "1 lines against 2",
             Mismatch("a/b.kz", "this compiler", ["exit 0"], ["exit 0", "out: 1"]));
+    }
+
+    /// <summary>
+    /// Section 2 (issue 763): stage 1 builds its own source into stage 2, and for that source and for every corpus case stage 1 reads,
+    /// stage 2's <c>ir</c> gives what stage 1's gives, its exit code, its lines on standard error and the IR it wrote, byte for byte, as
+    /// Rust's build of itself compares the compiler its second stage builds with the one its first stage built; a difference names the
+    /// case and the first line that differs (<see cref="IrDifference"/>), and the compare ends within <see cref="CompareBudget"/>.
+    /// </summary>
+    [Fact]
+    public void Stage_2_writes_the_ir_stage_1_writes_for_its_own_source_and_every_case_stage_1_reads()
+    {
+        var cases = CorpusTests.CaseFiles();
+        var tests = cases.Where(c => CorpusTests.ReadCase(c).Header.Tests).ToHashSet(StringComparer.Ordinal);
+        var verdicts = Check(cases.Where(c => !tests.Contains(c)).ToList(), []);
+        var read = verdicts.Where(v => v.Value.Construct is null).Select(v => Path.Combine(CorpusDirectory, v.Key)).Order(StringComparer.Ordinal).ToList();
+        var directory = Path.Combine(stage1.Toolchain.Directory, "stage2");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var clock = Stopwatch.StartNew();
+            var stage2 = Path.Combine(directory, OperatingSystem.IsWindows() ? "stage2.exe" : "stage2");
+            var source = Path.Combine(CorpusTests.Root, Stage1.SourcePath);
+            var (built, _, refused) = Processes.Capture(stage1.Executable, ["build", source, "--runtime", stage1.TestIr, "-o", stage2], directory, BuildLimit);
+            Assert.True(built == 0, $"stage 1 did not build its own source into stage 2: exit {built}\n{refused}");
+            List<string> Ir(string compiler, string file, string name)
+            {
+                var written = Path.Combine(directory, name);
+                File.Delete(written);
+                var (code, _, error) = Processes.Capture(compiler, ["ir", file, "--runtime", stage1.TestIr, "-o", written], CorpusDirectory, CheckLimit);
+                return [$"exit {code}", .. Toolchain.Lines(error), .. File.Exists(written) ? Toolchain.Lines(File.ReadAllText(written)) : []];
+            }
+
+            var failures = new List<string>();
+            foreach (var file in (string[])[source, .. read])
+            {
+                if (IrDifference(file, Ir(stage1.Executable, file, "stage1.ll"), Ir(stage2, file, "stage2.ll")) is { } difference)
+                {
+                    failures.Add(difference);
+                }
+            }
+
+            clock.Stop();
+            output.WriteLine($"stage 2 built and its IR compared with stage 1's for its own source and {read.Count} corpus cases in {clock.Elapsed.TotalSeconds:F1} s");
+            Assert.True(failures.Count == 0, $"stage 2 writes other IR than stage 1 for {failures.Count} files:\n{string.Join("\n", failures.Take(10))}");
+            Assert.True(read.Count >= Floor, $"the compare read {read.Count} corpus cases, under the floor of {Floor}");
+            Assert.True(clock.Elapsed < CompareBudget, $"the compare took {clock.Elapsed.TotalSeconds:F1} s, past its budget of {CompareBudget.TotalSeconds:F0} s");
+        }
+        finally
+        {
+            Toolchain.Remove([directory]);
+        }
+    }
+
+    [Fact]
+    public void An_ir_that_differs_is_named_with_its_file_the_first_line_that_differs_and_the_counts()
+    {
+        Assert.Null(IrDifference("a.kz", ["exit 0", "define void @kz.main() {"], ["exit 0", "define void @kz.main() {"]));
+        Assert.Equal("a.kz: stage 2 writes other IR than stage 1; the first line that differs is the 2nd, `  ret void` against `  ret i32 0`; 3 lines against 3",
+            IrDifference("a.kz", ["exit 0", "  ret void", "}"], ["exit 0", "  ret i32 0", "}"]));
+        Assert.Equal("a.kz: stage 2 writes other IR than stage 1; the first line that differs is the 3rd, `}` against no line; 3 lines against 2",
+            IrDifference("a.kz", ["exit 0", "  ret void", "}"], ["exit 0", "  ret void"]));
     }
 
     [Fact]
@@ -1059,6 +1185,29 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// Q5: null where the two verdicts are one; else the case, both verdicts, the first line in which they differ and how many lines each
     /// has.
     /// </summary>
+    /// <summary>
+    /// What stage 1's <c>ir</c> and stage 2's give for a file, their exit codes, their lines on standard error and the lines of the IR they
+    /// wrote: null where they are the same, else the file, the first line that differs, each side's, and their counts, which stays short
+    /// where the IR is long.
+    /// </summary>
+    internal static string? IrDifference(string file, IReadOnlyList<string> first, IReadOnlyList<string> second)
+    {
+        var at = 0;
+        while (at < first.Count && at < second.Count && first[at] == second[at])
+        {
+            at++;
+        }
+
+        if (at == first.Count && at == second.Count)
+        {
+            return null;
+        }
+
+        string Line(IReadOnlyList<string> lines) => at < lines.Count ? $"`{lines[at]}`" : "no line";
+        return $"{file}: stage 2 writes other IR than stage 1; the first line that differs is the {Ordinal(at + 1)}, {Line(first)} against {Line(second)}; "
+            + $"{first.Count} lines against {second.Count}";
+    }
+
     internal static string? Mismatch(string relativePath, string side, IReadOnlyList<string> own, IReadOnlyList<string> other)
     {
         var at = 0;

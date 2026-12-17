@@ -32,6 +32,14 @@ public sealed record EmittedProgram(string Ir, IReadOnlyList<string> Libraries, 
     /// bound of time, which the runner starts a process for (<see cref="TestRunner"/>); none in any other build.
     /// </summary>
     public IReadOnlyList<TestEntry> Tests { get; init; } = [];
+
+    /// <summary>
+    /// Each type the module numbered, the runtime's among them, as <c>Name=Number</c>: its name as the IR names it
+    /// (<see cref="Lower.Mangle"/>) without its spaces, and the number a union's tag holds for it (section 5, round 19, "Program-wide type
+    /// number"), in the order of the numbers. <c>kurz runtime-ir</c> writes them in its line <c>; types:</c>, by which the compiler written
+    /// in Kurz gives a type the runtime's number, so that a union the runtime gives holds the tags it reads.
+    /// </summary>
+    public IReadOnlyList<string> Types { get; init; } = [];
 }
 
 /// <summary>
@@ -365,7 +373,7 @@ public sealed partial class Emitter
 
         EmitRegexTable(); // G4: the one global of the tables, once every pattern is emitted
         EmitAsmUsed(); // R12: once every `naked` body is emitted
-        return new EmittedProgram(module.Render(), libraries.ToList(), !test, lines, cpu.Name is null ? null : Clang.CpuFlag(cpu.Name, cpu.X86)) { Asms = AsmsInLlvmOrder(), Tests = testEntries };
+        return new EmittedProgram(module.Render(), libraries.ToList(), !test, lines, cpu.Name is null ? null : Clang.CpuFlag(cpu.Name, cpu.X86)) { Asms = AsmsInLlvmOrder(), Tests = testEntries, Types = layout.Numbered.Select(n => $"{Lower.Mangle(n.Type).Replace(" ", "", StringComparison.Ordinal)}={n.Number.ToString(CultureInfo.InvariantCulture)}").ToList() };
     }
 
     /// <summary>The functions, the C declarations, the data types and the state outside a function of a file (R13, R16), each by its symbol.</summary>
