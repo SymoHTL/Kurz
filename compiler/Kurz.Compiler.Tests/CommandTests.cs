@@ -427,17 +427,42 @@ public sealed class CommandTests : IDisposable
             "rt.common.Utf8Lossy.", "std.Free.", "std.ListCount.", "std.ListItems.", "std.ListRetain.", "std.ListRelease.", "std.ListFree.",
             "std.ListHasRoom.", "std.ListShared.", "std.ListGrow.", "std.ListCopy.", "std.ListPush.", "std.ListShorten.", "std.ListClear.",
             "std.ListOf.", "std.ListAllocate.", "std.ListTakeOver.", "std.ListString.", "std.StringList.", "rt.sys.Arguments.",
-            "rt.common.InvalidArgument.", "rt.sys.Exit.",
+            "rt.common.InvalidArgument.", "rt.sys.Exit.", "rt.sys.MonotonicNow.", "rt.common.CPath.", "rt.common.FreePath.", "file.read.all\"",
+            "rt.sys.ErrorKind.", "rt.sys.ErrorCode.", "rt.common.WaitCut.", "std.Sha256Hash.", "std.HexEncode.", "std.Join.", "std.Split.", "std.Replace.", "rt.common.CommandNew.", "rt.common.CommandArgs.", "rt.common.CommandInput.", "rt.sys.CommandOutput.", "rt.sys.OpenFile.", OperatingSystem.IsWindows() ? "rt.sys.WriteHandle." : "rt.sys.WriteFile.", "rt.sys.CloseFile.",
             "std.MapKeys.", "rt.common.RandomFailed.", "std.MapNew.", "std.MapHash.", "std.MapFastHash.", "std.MapRoom.", "std.MapControl.",
             "std.MapSlots.", "std.MapLongLookup.", "std.MapRehashMark.", "std.MapRehashPlace.", "std.MapEmpty.", "std.MapAdded.", "std.MapTripped.",
             "std.MapSwitched.", "std.MapGrow.", "std.MapGrown.", "std.MapCount.", "std.MapRetain.", "std.MapRelease.", "std.MapFree.",
             "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.",
         })
         {
-            Assert.Single(lines, l => l.StartsWith("define internal ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal));
+            // a copy of a function for a set of features (R18), `.for.` in its name, which the hashes of H1 reach, is no second definition
+            Assert.Single(lines, l => l.StartsWith("define internal ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal)
+                && !l.Contains(".for.", StringComparison.Ordinal));
         }
 
         Assert.Equal(!release, lines.Any(l => l.Contains("!dbg", StringComparison.Ordinal)));
+
+        // section 2 (issue 763): the fifth line names each type the module numbered with its number, the cases of the union the
+        // runtime's `CommandOutput` gives among them, each number once, as the build of the harness numbers them
+        Assert.StartsWith("; types: ", lines[4], StringComparison.Ordinal);
+        var types = lines[4]["; types: ".Length..].Split(' ');
+        Assert.Equal(Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: !release).Program!.Types, types);
+        // the number after the last `=` of each word, since a function type's name holds `=>`
+        var numbered = types.ToDictionary(t => t[..t.LastIndexOf('=')], t => int.Parse(t[(t.LastIndexOf('=') + 1)..], CultureInfo.InvariantCulture));
+        Assert.Subset(numbered.Keys.ToHashSet(), new HashSet<string> { "ProcessOutput", "IoError", "ExitError" });
+        // in the order of the numbers, each once, and no name with a space, which would split it
+        Assert.Equal(Enumerable.Range(0, types.Length), numbered.Values);
+        Assert.DoesNotContain(types, t => t.LastIndexOf('=') < 1);
+        // the runtime of Windows numbers function types, `Ptr<extern"C"()=>int>` among them, whose names hold `=`: each word still
+        // gives its number after its last `=`, in the order of the numbers, which stage 1 reads so on Windows (ReadRuntime)
+        var windows = Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], Builder.CheckRuntime(Target.Windows), testBuild: true).Program!.Types;
+        Assert.Contains(windows, t => t.Contains("=>", StringComparison.Ordinal));
+        Assert.Equal(Enumerable.Range(0, windows.Count), windows.Select(t => int.Parse(t[(t.LastIndexOf('=') + 1)..], CultureInfo.InvariantCulture)));
+        // a name the IR writes with a space, a map's type among a union's cases, is written without it
+        var spaced = Builder.Compile(SourceText.FromString("types", "Map<string, int> | IoError Made() => Map<string, int>()\nmatch Made() {\n"
+            + "    Map<string, int> m => print(m.Count)\n    IoError x => print(x)\n}\n"), [], runtime, testBuild: true);
+        Assert.True(spaced.Program is not null, string.Join(", ", spaced.Diagnostics.Sorted.Select(d => $"{d.Id} at {d.Line}")));
+        Assert.Contains(spaced.Program!.Types, t => t.StartsWith("Map<string,int>=", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -524,6 +549,9 @@ public sealed class CommandTests : IDisposable
         var first = Path.Combine(root, "first.ll");
         Assert.Equal((0, "", ""), Kurz(["runtime-ir", .. build, "-o", first]));
         var joined = File.ReadAllLines(first);
+        // section 2 (issue 763): the line `; types:` after the line `; object:`, as the first form writes it after `; names:`
+        Assert.StartsWith("; types: ", lines[5], StringComparison.Ordinal);
+        Assert.Equal(joined[4], lines[5]);
         var runtime = Builder.CheckRuntime(Builder.HostTarget ?? throw new InvalidOperationException("the runtime has no directory for this system"));
         var emitted = Toolchain.Lines(Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: !release).Program!.Ir);
         foreach (var name in new[]
@@ -534,14 +562,17 @@ public sealed class CommandTests : IDisposable
             "rt.common.Allocate.", "rt.common.AllocationFailed.", "rt.common.ListText.", "rt.common.Utf8Invalid.", "rt.common.Utf8Lossy.", "std.Free.",
             "std.ListCount.", "std.ListItems.", "std.ListRetain.", "std.ListRelease.", "std.ListFree.", "std.ListHasRoom.", "std.ListShared.",
             "std.ListGrow.", "std.ListCopy.", "std.ListPush.", "std.ListShorten.", "std.ListClear.", "std.ListOf.", "std.ListAllocate.",
-            "std.ListTakeOver.", "std.ListString.", "std.StringList.", "rt.sys.Arguments.", "rt.common.InvalidArgument.", "rt.sys.Exit.",
+            "std.ListTakeOver.", "std.ListString.", "std.StringList.", "rt.sys.Arguments.", "rt.common.InvalidArgument.", "rt.sys.Exit.", "rt.sys.MonotonicNow.",
+            "rt.common.CPath.", "rt.common.FreePath.", "file.read.all\"", "rt.sys.ErrorKind.", "rt.sys.ErrorCode.", "rt.common.WaitCut.",
+            "std.Sha256Hash.", "std.HexEncode.", "std.Join.", "std.Split.", "std.Replace.", "rt.common.CommandNew.", "rt.common.CommandArgs.", "rt.common.CommandInput.", "rt.sys.CommandOutput.", "rt.sys.OpenFile.", OperatingSystem.IsWindows() ? "rt.sys.WriteHandle." : "rt.sys.WriteFile.", "rt.sys.CloseFile.",
             "std.MapKeys.", "rt.common.RandomFailed.", "std.MapNew.", "std.MapHash.", "std.MapFastHash.", "std.MapRoom.", "std.MapControl.",
             "std.MapSlots.", "std.MapLongLookup.", "std.MapRehashMark.", "std.MapRehashPlace.", "std.MapEmpty.", "std.MapAdded.", "std.MapTripped.",
             "std.MapSwitched.", "std.MapGrow.", "std.MapGrown.", "std.MapCount.", "std.MapRetain.", "std.MapRelease.", "std.MapFree.",
             "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.",
         })
         {
-            bool Defines(string l) => l.StartsWith("define ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal);
+            bool Defines(string l) => l.StartsWith("define ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal)
+                && !l.Contains(".for.", StringComparison.Ordinal); // a copy for a set of features (R18) is no second definition
             Assert.DoesNotContain("define internal ", Assert.Single(lines, Defines), StringComparison.Ordinal);
             Assert.StartsWith("define internal ", Assert.Single(joined, Defines), StringComparison.Ordinal);
             Assert.StartsWith("define internal ", Assert.Single(emitted, Defines), StringComparison.Ordinal);

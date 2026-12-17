@@ -55,9 +55,12 @@ its count, printed at the program's end:
   run took 9.9 and 11.1 s alone, about 9 s of it the chains, and met the limit in the `gates` job on 2026-12-16 (run 49743630913,
   issue 851). The fence reads the frees of one chain as of twelve; the count does not: the twelve, kept, end the counted run with
   `allocation-failed` in the programs of both compilers, where one kept chain passes. The fenced run makes one chain since issue
-  851, 2.0 s alone, and the counted runs keep twelve.
+  851, 2.0 s alone, and the counted runs keep twelve. The program of
+  `SelfHostTests.A_program_stage_1_builds_lets_go_of_every_instance_it_made_once` made its twelve chains of 100,000 instances
+  under the fence too, and met the limit in the `gates` job of pull request 855 (run 49849236355); its fenced run makes one chain
+  as well.
 
 Gate: `compiler-tests` for the ranges (the two tests through `HoldToNet`, which a range that passes over a pattern, ends one
 pattern short or puts its lines before the earlier ranges' turns red, each seen red on 2026-11-19), and for the chains the test of
-issue 851, which expects one chain's count of its fenced run and twelve of its counted ones. That a program a test runs stays well
+issue 851 and the test of instances, which expect one chain's count of their fenced runs and twelve of their counted ones. That a program a test runs stays well
 within its limit is a `judgment step`: nothing measures a program's time against it.
