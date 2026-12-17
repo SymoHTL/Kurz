@@ -2989,6 +2989,10 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
         }
 
         value = Member(dot.Line, Name(t.Line, t.Text), member.Text)
+    } else if IsWord(t, "null") && mode != 2 {
+        // N1: the arm of `null`, read as an arm of the type `null` that binds no name
+        Take(c)
+        type = NullType()
     } else if IsTypeWord(t) || IsWord(t, "void") {
         type = ParseOneType(c)
         if IsSign(Peek(c), "|") {
@@ -4751,8 +4755,10 @@ void | Fail Showable(Emit e, Type type, int line) {
         return Unsupported(line, "the text of a value that holds an instance of a class")
     }
 
-    if Holds(e, type, NullType()) {
-        return Unsupported(line, "the text of a value that may be `null`")
+    if Holds(e, type, RecordType("ExitError")) {
+        // S18: the text of an `ExitError` is what ended the child and the program, the runtime's `ExitErrorText`, which the runtime's IR
+        // stage 1 reads does not hold
+        return Unsupported(line, "the text of an `ExitError`")
     }
 }
 
@@ -6888,6 +6894,11 @@ Shown ShowOf(Emit e, Value v) {
         text = Temp(e)
         Line(e, "  {text} = select i1 {v.Ir}, %kz.str {e.TrueText}, %kz.str {e.FalseText}")
         return Shown(text, false)
+    }
+
+    if v.Type == NullType() {
+        // A4: the case `null` of a union, a nullable value's among them (UnionText), shows `null`
+        return Shown(Constant(e, "null"), false)
     }
 
     if Recursive(e, v.Type) {
@@ -10449,9 +10460,17 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
         return Fail(LineOf(subject), "syntax", "a call with a `void` success as the subject of `match` (O10)")
     }
 
-    if (IsInteger(v.Type) && v.Type != IntType() && v.Type != LongType()) || IsReal(v.Type) || IsList(v.Type) || IsMap(v.Type) || IsNullable(e, v.Type) {
-        return Unsupported(line, "a `match` on an integer other than an `int` and a `long`, a floating-point value, a list, a map or a value that may be `null`")
+    if (IsInteger(v.Type) && v.Type != IntType() && v.Type != LongType()) || IsReal(v.Type) || IsList(v.Type) || IsMap(v.Type) {
+        return Unsupported(line, "a `match` on an integer other than an `int` and a `long`, a floating-point value, a list or a map")
     }
+
+    // N3: a nullable variable or path of fields the arms test, known not null in an arm no `null` reaches
+    mut path = ""
+    if IsNullable(e, v.Type) {
+        path = PathOf(e, subject)
+    }
+
+    mut nullNamed = false
 
     cases = CasesOf(e, v.Type)
     whole = IsUnion(v.Type)
@@ -10503,7 +10522,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
             Line(e, "  br label %{body}")
         } else if arm.Kind == 0 {
             type = Resolve(e, arm.Type, arm.Line, false)
-            if !HasType(cases, type) {
+            if !HasType(cases, type) && type != NullType() {
                 return Fail(arm.Line, "type-mismatch", "{Article(type)} is no case of the subject (C4)")
             }
 
@@ -10517,7 +10536,11 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
 
             covered.Add(type)
             bound = type
-            if whole {
+            if !HasType(cases, type) {
+                // N1: an arm of `null` over a subject whose type has no `null` is an arm no value reaches, with no diagnostic, as C#
+                // compiles `case null` on a `string`, and a second one `unreachable-arm` (Full), as the C# checker reads them
+                Line(e, "  br label %{skip}")
+            } else if whole {
                 hit = Temp(e)
                 Line(e, "  {hit} = icmp eq i8 {tag}, {TagOf(e, type)}")
                 Line(e, "  br i1 {hit}, label %{body}, label %{skip}")
@@ -10617,6 +10640,13 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
 
         Open(e, body)
         e.Known = start
+        // N3: in an arm no `null` reaches, a type's other than `null`, a literal's, or an `else` after the arm of `null`, the subject's
+        // path is known not null, as the C# checker's `CheckMatch` reads it
+        if path != "" && ((arm.Kind == 0 && bound != NullType()) || arm.Kind == 1 || (arm.Kind == 2 && nullNamed)) {
+            e.Known[path] = PathKind(e, subject)
+        }
+
+        nullNamed = nullNamed || (arm.Kind == 0 && bound == NullType())
         Push(e)
         if arm.Bind != "" {
             mut given = v
@@ -12485,15 +12515,15 @@ Type ItemList(Type item) => ListOf(TypeName(item))
 // The members of a list that change it (M5, M9, X9, X11).
 bool IsChange(string id) => id == "Add" || id == "AddRange" || id == "Insert" || id == "RemoveAt" || id == "Clear"
 
-// X9: a member of a list that reads it: `Contains(item)`, whether an item equals the one given by `==` (D3); `IndexOf`, an `int?`,
-// and every other member are not read, nor a change of a list no variable holds.
+// X9: a member of a list that reads it: `Contains(item)`, whether an item equals the one given by `==` (D3); `IndexOf(item)`, where
+// it is (ListIndexOf); every other member is not read, nor a change of a list no variable holds.
 Value | Fail ListRead(Emit e, Call m, Value list) {
     id = After(m.Callee, 1)
-    if id != "Contains" {
-        if id == "IndexOf" {
-            return Unsupported(m.Line, "the `int?` `IndexOf` gives (X9, N1)")
-        }
+    if id == "IndexOf" && m.Args.Count == 2 && !Holds(e, list.Type, MapOf("", "")) {
+        return ListIndexOf(e, m, list)
+    }
 
+    if id != "Contains" {
         return Unsupported(m.Line, "the member `{id}` of a list here")
     }
 
@@ -12527,6 +12557,44 @@ Value | Fail ListRead(Emit e, Call m, Value list) {
     r = Temp(e)
     Line(e, "  {r} = load i1, ptr {slot}")
     return Value(BoolType(), r, false)
+}
+
+// X9, N1: `list.IndexOf(item)`, the position of the first item equal to the one given by `==` (D3), an `int?`, `null` where there is
+// none (Found), as the C# emitter's `EmitListIndexOf` gives it. The member has a second form, which takes a run of items, so its
+// argument keeps its own type (F14): one the item's type takes is the item; a run is not read; an integer the item's type does not
+// take, a literal past a `byte` among them, is `argument-mismatch`, as the C# checker reads it.
+Value | Fail ListIndexOf(Emit e, Call m, Value list) {
+    item = ItemType(e, list.Type)
+    given = Evaluate(e, m.Args[1], NoType())
+    if given.Type != item && !Assignable(e, given.Type, item) {
+        if IsList(given.Type) {
+            return Unsupported(m.Line, "`IndexOf` of a run of items (X9)")
+        }
+
+        if IsInteger(given.Type) && IsInteger(item) {
+            return Fail(m.Line, "argument-mismatch", "`IndexOf` takes {Article(item)} or a run of them, and {Article(given.Type)} is neither (X9, F14)")
+        }
+
+        return Unsupported(m.Line, "`IndexOf` of a value of another type than the list's items")
+    }
+
+    wanted = Coerce(e, given, item, m.Line)
+    slot = NewSlot(e, "i32")
+    Line(e, "  store i32 -1, ptr {slot}")
+    found = Label(e)
+    onward = Label(e)
+    done = Label(e)
+    each = Items(e, list.Ir, item)
+    same = EqualOf(e, item, each.Item, wanted.Ir, true)
+    Line(e, "  br i1 {same}, label %{found}, label %{onward}")
+    Open(e, onward)
+    NextItem(e, each)
+    Line(e, "  br label %{done}")
+    Open(e, found)
+    Line(e, "  store i32 {Got(e, "trunc i64 {each.Index} to i32")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Found(e, Got(e, "load i32, ptr {slot}"))
 }
 
 // C6: `for x in xs`, its block for each item, in order, over the list as it was when the loop started: the statement holds the list's
@@ -13857,8 +13925,26 @@ string | Fail Formatted(Emit e, Value x, string format, int line) {
     }
 
     if IsNullable(e, x.Type) {
-        // X13: `null` where it is null, the format of its number otherwise, as the C# emitter writes it
-        return Unsupported(line, "the text of a value that may be `null`, with a format")
+        // X13: `null` where it is null, the format of its number otherwise, as the C# emitter's `FormattedPiece` writes it
+        inner = NonNull(e, x.Type)
+        if IsInteger(inner) && inner != IntType() && inner != LongType() && inner != ByteType() {
+            return Unsupported(line, "a format of {Article(x.Type)}")
+        }
+
+        slot = NewSlot(e, "%kz.str")
+        none = Label(e)
+        some = Label(e)
+        done = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp eq i8 {Tag(e, x)}, {TagOf(e, NullType())}")}, label %{none}, label %{some}")
+        Open(e, none)
+        Line(e, "  store %kz.str {Constant(e, "null")}, ptr {slot}")
+        Line(e, "  br label %{done}")
+        Open(e, some)
+        text = Formatted(e, Promoted(e, Payload(e, x, inner)), format, line)
+        Line(e, "  store %kz.str {text}, ptr {slot}")
+        Line(e, "  br label %{done}")
+        Open(e, done)
+        return Got(e, "load %kz.str, ptr {slot}")
     }
 
     if !IsNumber(x.Type) && !IsReal(x.Type) {
@@ -14049,10 +14135,6 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
             return Split(e, target, args[0])
         }
 
-        if id == "IndexOf" {
-            return Unsupported(m.Line, "the `int?` `IndexOf` gives (X1, N1)")
-        }
-
         return Search(e, id, target, args[0])
     }
 
@@ -14120,13 +14202,19 @@ string TextCount(Emit e, Value text) {
     return t
 }
 
-// X1: `Contains`, `StartsWith` and `EndsWith`, ordinal over the bytes (T32), as the C# emitter's `EmitStringSearch` makes them: the
-// standard library's `Find`, a position found or -1, and its `BytesAt`, which compares the bytes at the start or at the end.
+// X1: `Contains`, `StartsWith`, `EndsWith` and `IndexOf`, ordinal over the bytes (T32), as the C# emitter's `EmitStringSearch` makes
+// them: the standard library's `Find`, a position found or -1, and its `BytesAt`, which compares the bytes at the start or at the end.
 Value Search(Emit e, string id, Value text, Value needle) {
     hay = TextBytes(e, text)
     n = TextCount(e, text)
     pin = TextBytes(e, needle)
     m = TextCount(e, needle)
+    if id == "IndexOf" {
+        // N1: the position of the first part that is the needle, an `int?`, `null` where there is none (Found)
+        found = Got(e, "call i64 {Fn(e, "std.Find.")}(ptr {hay}, i64 {n}, ptr {pin}, i64 {m})")
+        return Found(e, Got(e, "trunc i64 {found} to i32"))
+    }
+
     t = Temp(e)
     if id == "Contains" {
         found = Temp(e)
@@ -14143,6 +14231,14 @@ Value Search(Emit e, string id, Value text, Value needle) {
     }
 
     return Value(BoolType(), t, false)
+}
+
+// X1, X9, N1: the `int?` of a position a search found, an `i32`, `null` where it is -1, as the C# emitter's `Position` makes it.
+Value Found(Emit e, string at) {
+    type = Nullable(e, IntType())
+    none = MakeUnion(e, type, NullType(), "")
+    some = MakeUnion(e, type, IntType(), at)
+    return Value(type, Got(e, "select i1 {Got(e, "icmp slt i32 {at}, 0")}, {Ir(type)} {none}, {Ir(type)} {some}"), false)
 }
 
 // X5: `s.Split(separator)`, the list of strings the standard library's `Split` makes, with a count of its own, as the C# emitter's
@@ -16563,7 +16659,7 @@ test "a condition of another type than bool is type-mismatch" {
 }
 
 test "constructs outside the subset are not supported" {
-    check(Verdict("x = [1]\nprint(x.IndexOf(1))\n") == "2 not supported")
+    check(Verdict("x = [1]\nprint(x.IndexOf([1]))\n") == "2 not supported")
     check(Verdict("print(\"a,b\".Split(\",\"))\n") == "ok true")
     check(Verdict("x = 5m\nprint(x)\n") == "1 not supported")
 }
@@ -17375,7 +17471,7 @@ test "a string's search, part and trim are the runtime's, and an argument none o
     check(Verdict("enum Plan \{ Free = 1 }\nprint(Plan.From(1) == Plan.Free)\n") == "2 not supported")
     check(Verdict("s = \"ab\"\nprint(s.Substring(1))\n") == "2 argument-mismatch")
     check(Verdict("s = \"ab\"\nlong a = 0\nprint(s.Substring(a, 1))\n") == "3 narrowing-conversion")
-    check(Verdict("s = \"ab\"\nprint(s.IndexOf(\"b\"))\n") == "2 not supported")
+    check(Verdict("s = \"ab\"\nprint(s.IndexOf(\"b\"))\n") == "ok true")
     check(Verdict("n = 1\nprint(n.Contains(\"b\"))\n") == "2 not supported")
     check(Verdict("s = \"ab\"\nprint(s.Substring(\"a\", 1))\n") == "2 not supported")
 }
@@ -17682,11 +17778,54 @@ test "the arms of a match and of a postfix else each start with what held before
     check(Verdict("{c}void Show(int n, Map<string, int> m) \{\n    mut int? x = 1\n    Check(n) else \{\n        Bad => \{\n            x = m[\"a\"]\n            return\n        }\n    }\n    print(x + 1)\n}\nShow(1, Map<string, int>())\n") == "ok true")
 }
 
-test "a test and ?? read a narrowed variable as its declared type, and a hole of a nullable value with a format is not supported (N3, X13)" {
+test "a test and ?? read a narrowed variable as its declared type (N3)" {
     p = "m = Map<string, int>()\nx = m[\"a\"]\n"
     check(Verdict("{p}if x != null \{\n    y = x ?? 0\n    print(y + 1)\n}\n") == "ok true")
     check(Verdict("{p}if x != null \{\n    if x != null \{\n        print(x + 1)\n    }\n}\n") == "ok true")
-    check(Verdict("{p}print(\"\{x:D3}\")\n") == "3 not supported")
+}
+
+test "a value that may be null shows null where it is, else its value's text, with a format too, in a list and in a field (A4, X13)" {
+    p = "m = Map<string, int>()\nx = m[\"a\"]\n"
+    check(Verdict("{p}print(x)\nprint(\"\{x}\")\nprint(\"\{x:D3}\")\n") == "ok true")
+    check(Writes("{p}print(x)\n", "x i8] c\"null\""))
+    check(Writes("{p}print(\"\{x:D3}\")\n", "x i8] c\"null\""))
+    check(Writes("mut m = Map<string, byte>()\nm[\"a\"] = byte(200)\nx = m[\"a\"]\nprint(\"\{x:X}\")\n", " = zext i32 "))
+    check(Verdict("data U(string N, int? A)\nprint(U(\"a\", null))\n") == "ok true")
+    check(Verdict("List<int?> xs = [1, null]\nprint(xs)\n") == "ok true")
+    check(Verdict("{p}print(\"\{x:Q}\")\n") == "3 unknown-format")
+    check(Verdict("m = Map<string, string>()\nx = m[\"a\"]\nprint(\"\{x:D3}\")\n") == "3 format-mismatch")
+    check(Verdict("m = Map<string, short>()\nx = m[\"a\"]\nprint(\"\{x:D3}\")\n") == "3 not supported")
+}
+
+test "an arm of null takes the case null of the subject and reaches nothing over a type without null, and an arm no null reaches knows the subject's path not null (N1, N3)" {
+    v = "void Show(int? x) \{\n    match x \{\n        null => "
+    check(Verdict("string? E(int id) \{\n    if id == 1 \{\n        return \"a\"\n    }\n    return null\n}\nmatch E(2) \{\n    null => print(\"none\")\n    string s => print(s.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("void Show(string s) \{\n    match s \{\n        null => print(\"none\")\n        string t => print(t.Bytes.Count)\n    }\n}\nShow(\"ab\")\n") == "ok true")
+    w = "void Show(string s) \{\n    match s \{\n        null => print(\"none\")\n        string t => print(t.Bytes.Count)\n    }\n}\nShow(\"ab\")\n"
+    check(Writes(w, "  br label %L3"))
+    check(!Writes(w, "  br label %L2"))
+    check(Verdict("void Show(string s) \{\n    match s \{\n        null => print(\"none\")\n        null => print(\"again\")\n        string t => print(t.Bytes.Count)\n    }\n}\nShow(\"ab\")\n") == "4 unreachable-arm")
+    check(Verdict("void Say(string t) \{\n    print(t)\n}\nvoid Show(string? s) \{\n    match s \{\n        null => print(\"none\")\n        else v => Say(v)\n    }\n}\nShow(null)\nShow(\"hello\")\n") == "ok true")
+    check(Verdict("void Show(string? s) \{\n    match s \{\n        string t => print(t)\n    }\n}\nShow(\"a\")\n") == "2 match-not-exhaustive")
+    check(Verdict("m = Map<string, int>()\nx = m[\"a\"]\nif x != null \{\n    match x \{\n        null => print(\"none\")\n        int n => print(n)\n    }\n}\nprint(0)\n") == "ok true")
+    check(Verdict("{v}print(\"none\")\n        int n => print(x + n)\n    }\n}\nShow(2)\nShow(null)\n") == "ok true")
+    check(Verdict("{v}print(\"none\")\n        else => print(x + 1)\n    }\n}\nShow(2)\nShow(null)\n") == "ok true")
+    check(Verdict("{v}print(x + 1)\n        else => print(0)\n    }\n}\nShow(2)\n") == "3 nullable-unchecked")
+    check(Verdict("void Show(int? x) \{\n    match x \{\n        3 => print(\"three\")\n        else => print(x + 1)\n    }\n}\nShow(3)\n") == "4 nullable-unchecked")
+    check(Verdict("void Show(int? x) \{\n    match x \{\n        int n => print(n)\n        else => print(x + 1)\n    }\n}\nShow(3)\n") == "4 nullable-unchecked")
+    check(Verdict("{v}print(\"none\")\n        3 => print(x + 1)\n        else => print(\"other\")\n    }\n}\nShow(3)\nShow(4)\nShow(null)\n") == "ok true")
+    check(Verdict("data User(string Name, int? Age)\nu = User(\"a\", 3)\nmatch u.Age \{\n    null => print(\"none\")\n    else => print(u.Age + 1)\n}\n") == "ok true")
+}
+
+test "IndexOf gives the position of the first part of a string or item of a list equal to its argument, an int? that is null where there is none (X1, X9, N1)" {
+    check(Writes("s = \"ab\"\nprint(s.IndexOf(\"b\"))\n", " = trunc i64 "))
+    check(Writes("s = \"ab\"\nprint(s.IndexOf(\"b\"))\n", " = icmp slt i32 "))
+    check(Writes("xs = [5, 6]\nprint(xs.IndexOf(6))\n", "  store i32 -1, ptr "))
+    check(Writes("xs = [5L, 6L]\nn = 6\nprint(xs.IndexOf(n) == null)\n", "  %t9 = sext i32 %t8 to i64"))
+    check(Verdict("xs = [5, 6]\nprint(xs.IndexOf(6) ?? -1)\nprint(xs.IndexOf(7) ?? -1)\n") == "ok true")
+    check(Verdict("b = \"ab\".Bytes\nprint(b.IndexOf(97))\n") == "2 argument-mismatch")
+    check(Verdict("xs = [5, 6]\nprint(xs.IndexOf(\"a\"))\n") == "2 not supported")
+    check(Verdict("xs = [5L, 6L]\nn = 6\nprint(xs.IndexOf(n))\n") == "ok true")
 }
 
 test "a field of a nullable type is read as the flow before it shows its path, and an assignment of the path or of its root ends that (N3, N7)" {
@@ -17715,6 +17854,7 @@ test "what is known of a path through a mut field of an instance ends at a call 
     check(Verdict("{c}xs = [1, 2, 3]\nif a.N != null \{\n    ys = xs[0..1]\n    n = a.N + ys.Count\n    print(n)\n}\n") == "ok true")
     check(Verdict("{c}if a.N != null \{\n    ys = [1, 2]\n    print(a.N + ys.Count)\n}\n") == "ok true")
     check(Verdict("{c}if a.N != null \{\n    d = 2s\n    n = a.N + 1\n    print(n)\n    print(d > 1s)\n}\n") == "ok true")
+    check(Verdict("{c}if a.N != null \{\n    match 2s \{\n        else => \{\n        }\n    }\n    n = a.N + 1\n    print(n)\n}\n") == "ok true")
     check(Verdict("{c}if a.N != null \{\n    s = \"x\{1}\"\n    print(a.N + s.Bytes.Count)\n}\n") == "ok true")
     check(Verdict("class Account(mut int? N)\nclass T(int K) \{\n    pub string Text() => \"t\"\n}\na = Account(3)\nt = T(1)\nif a.N != null \{\n    s = \"\{t}\"\n    print(a.N + s.Bytes.Count)\n}\n") == "9 nullable-unchecked")
     check(Verdict("{c}mut k = 1\nif a.N != null \{\n    k = 2\n    print(a.N + k)\n}\n") == "6 nullable-unchecked")
@@ -18316,6 +18456,8 @@ test "the line `; types:` gives each type it names the runtime's number, whereve
 test "Command.New with Args and Input, which Output ends, runs a program by the runtime's functions and gives its union (S17, S18)" {
     program = "match Command.New(\"cc\").Args([\"-v\"]).Input(\"x\".Bytes).Output() \{\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x)\n    ExitError x => print(x.Program)\n}\n"
     check(Verdict(program) == "ok true")
+    check(Verdict(program.Replace("print(x.Program)", "print(x)")) == "4 not supported")
+    check(Verdict(program.Replace("print(x.Program)", "print(x.Output)")) == "ok true")
     check(Writes(program, " = call ptr @\"rt.common.CommandNew.\"(%kz.str "))
     check(Writes(program, "  call void @\"rt.common.CommandArgs.\"(ptr "))
     check(Writes(program, "  call void @\"rt.common.CommandInput.\"(ptr "))
