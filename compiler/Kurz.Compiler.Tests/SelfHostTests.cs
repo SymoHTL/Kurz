@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <c>compiler-windows</c> hold, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 323;
+    private static readonly int Floor = 326;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -107,10 +107,11 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// Section 2 (issue 763): the time the compare of <c>stage2 ir</c> with <c>stage1 ir</c> gets, in seconds, from the build of stage 2 to
     /// the last case, every case compared whatever the clock says, per system, as the floor of <see cref="RunTests"/> is: 75 on Linux,
-    /// about four times its 18.5 s in the image the <c>gates</c> job runs in, 360 on Windows, about four times the 89.7 s of run
-    /// 49936539676 of <c>compiler-windows</c>, and 75 on Arm, within which runs 49929021331 and 49936539670 of <c>compiler-arm</c> passed,
-    /// whose time no run that passes prints (assumed: the budget of each system, about four times its measured time, the default of the
-    /// question on pull request 855, comment 7791130982).
+    /// about four times its 18.5 s in the image the <c>gates</c> job runs in, which pull request 855's description gives, 360 on Windows,
+    /// about four times the 89.7 s of run 49936539676 of <c>compiler-windows</c>, and on Arm Linux's 75, within which runs 49929021331 and
+    /// 49936539670 of <c>compiler-arm</c> passed, with no time measured on Arm, since no run that passes prints it, at the cost that a
+    /// compare near 75 s on Arm turns <c>compiler-arm</c> red, a job the ruleset does not require (HAZARD #30) (the owner, 2026-12-17,
+    /// pull request 855, comment 7798503066, on comment 7791130982, "Per system L75/W360/A75 (Recommended)").
     /// </summary>
     internal static readonly TimeSpan CompareBudget = TimeSpan.FromSeconds(OperatingSystem.IsWindows() ? 360 : 75);
 

@@ -605,8 +605,6 @@ int Sum(Tree tree) => match tree {
 
 t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
 print(Sum(t))
-print(t)
-print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))
 ```
 
 ### C5 (assumed, §8) `while`

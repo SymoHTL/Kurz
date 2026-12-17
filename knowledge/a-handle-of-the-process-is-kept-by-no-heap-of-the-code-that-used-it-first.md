@@ -1,6 +1,6 @@
 ---
 name: a-handle-of-the-process-is-kept-by-no-heap-of-the-code-that-used-it-first
-description: What a handle of the process keeps, a buffer of standard input or the descriptor of a call that no `File` holds, was made in, or listed by, the heap of the code that used it first, so a fall of that code took it along; pull request 860 met three such sites on 2026-12-16 (issues 771 and 808, and a socket of `TcpStream.Connect` that waits), each of which a run with no crash passes. What lives as long as the process is made in a heap of its own, and what a call opens while it waits stands on the list of handles of the heap of the code that makes the call
+description: What a handle of the process keeps, a buffer of standard input or the descriptor of a call that no `File` holds, was made in, or missing from the list of, the heap of the code that used it first, so a fall of that code freed it or left it open; pull request 860 met three such sites on 2026-12-16 (issues 771 and 808, and a socket of `TcpStream.Connect` that waits), each of which a run with no crash passes. What lives as long as the process is made in a heap of its own, and what a call opens while it waits stands on the list of handles of the heap of the code that makes the call
 metadata:
   type: feedback
 ---
@@ -17,7 +17,9 @@ each named in its description:
   reader kept the freed buffer: issue 771's program, `abcdefghij` on standard input, read `after 2 26` and `then 5
   -12-1`, bytes another allocation wrote, where `after 2 cd` and `then 5 efghi` are right. The buffers are made
   under the reader's lock in a heap of the reader's own, kept for the process (`StdinAllocate` in
-  `runtime/common/runtime.kz`), as Rust's `Stdin` keeps its `BufReader` in a static of the process.
+  `runtime/common/runtime.kz`), as Rust's `stdin()` keeps its `BufReader` in a `static` of the process, `INSTANCE`, a
+  `OnceLock<Mutex<BufReader<StdinRaw>>>` made at its first call (`library/std/src/io/stdio.rs` of the Rust repository,
+  read on 2026-12-17).
 - Issue 808: `File.ReadAll` and `File.WriteAll` opened a descriptor that no `File` holds and closed it when the
   call returned. Where the actor that made the call fell while the call waited on the pool of blocking calls, the
   code after the wait never ran and the descriptor stayed open: `system/read-all-crash.kz` and

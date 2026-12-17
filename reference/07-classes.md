@@ -853,7 +853,8 @@ member follows it and against such a field refused at its declaration; assumed, 
 "c# style this", `this.Log` the field; assumed, §4: question 1 of the reading of pull request 839's
 round at its default, a property and a field's default read as a method is, as C#'s lookup of a
 simple name finds a member of the enclosing type in each). So is a property of such a name before a
-member, and in the default of a field declared before a field of such a name the name before a member is
+member, but in a field's default; in the default of a field declared before a field of such a name, and in any
+field's default of a class with a property of such a name, the name before a member is
 `unknown-name`, as the name alone is there (assumed, §4: question 4 of the reading of pull request
 839's round at its default).
 

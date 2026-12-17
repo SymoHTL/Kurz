@@ -452,8 +452,11 @@ Gate: review rule "rules for sessions".
   such construct of the C# compiler has a line in a fenced program of `ListTests`, each of stage 1 that
   takes a count a line in its fenced programs of strings and of lists that `SelfHostTests` runs, and
   each of stage 1 that rests on its refusal a check in its test block of the refusal (`ArmAssigns`), and
-  a refusal counts every form that changes a place. A change of the list outside such an arm, which
-  stage 1 builds, stands open (issue 844). Gate: `compiler-tests`
+  a refusal counts every form that changes a place. A change of the list outside such an arm stands open
+  (issue 844), but for an argument of a member's call that changes the list or the map whose variable
+  the call's target names, `xs.Contains(xs.RemoveAt(0))`, found in the reading of the round of pull
+  request 861, which stage 1 says `not supported` to (`HeldChange`, whose test block holds it); in
+  another position, `Two(xs, xs.RemoveAt(0))` among them, stage 1 builds it. Gate: `compiler-tests`
   (`ListTests.No_block_is_read_or_written_after_it_is_freed`, and `CheckerTests` for the changes
   the walk counts, `SelfHostTests.Stage_1_s_own_tests_pass_under_kurz_test` for stage 1's refusal and
   its fenced programs) for the shapes those tests hold; a borrowing construct no program reaches, and a
@@ -710,7 +713,7 @@ Gate: review rule "rules for sessions".
   first run of a head that ends on `budget`, out of time, paid passes or not (the owner, 2026-12-15: "a
   run that used up the budget doesnt count"), since the run after it replays what converged and
   continues: such a run takes its own label off again and is no round, and a refused removal ends it
-  as `failed`; the second run of that head that ends on `budget` keeps its label and is the round (the
+  as `failed`; the second run of that head on the same account that ends on `budget` keeps its label and is the round (the
   owner, 2026-12-16, issue 39, comment 7768164197), since a batch that cannot converge in the job's time
   would otherwise end every run on `budget`, each paid and none a round: the state the reviewer stores
   names the head a run of it ran out of time on, and every run of that head on the same account carries it on, since
