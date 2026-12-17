@@ -652,7 +652,11 @@ after a nullable value (N4); `?.` with a member and `?[` with an item of a list,
 member or the item otherwise, the index run only there, and the members after them in the chain, each read from the link before it
 and `null` where that is, a value of its own that holds a count of its own, `type-mismatch` after a value whose type has no `null`, a
 member after them read from a nullable one `nullable-unchecked` unless the flow shows its path not null, and a test of the chain
-showing every path on its way not null (N5, N3), as the C# compiler reads and emits them; what the flow shows of a variable of a nullable type and of a path of fields from one, a field named
+showing every path on its way not null (N5, N3), and a call of a member after `?.` and in such a chain, `a?.M(x)`, `null` where the
+value before it is, its arguments run only where that is not, the same call on the value's case otherwise, its result made nullable,
+a `void` one as a statement, a test of it showing nothing of its way, `mut-required` for a member that changes a list or a map of a
+call's value or of a variable without `mut` (M5), and the call ending what was known of a path a call can change (N9), as the C#
+compiler reads and emits them; what the flow shows of a variable of a nullable type and of a path of fields from one, a field named
 alone in a method among them, which it reads as its type without `null` where
 the flow shows it not null, as the C# checker's analysis reads it (N3, N7): a test of `null` and `==` beside a value whose type has
 no `null` on the way where they hold, `&&`, `||` and `!` of them, an assignment and a declaration of a value whose type has no
@@ -759,7 +763,10 @@ them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
 among its cases, a `char`, `string.Join` of other than a string and a list of strings, a `Command` other than one chain that
 `Output()` ends, `Input` of a string, the text of an `ExitError` (S18), a case of a union whose number is past 255, a list's
-`IndexOf` of a run of items, a call after `?.` or in a chain of `?.` or `?[`, a part after `?[`, `?[` on a map, which the C#
+`IndexOf` of a run of items, a member that changes a list or a map after `?.` or in a chain on a `mut` variable or a path, which
+changes the place the chain names, an argument of a call after `?.` or in a chain that changes a list or a map on the chain's path,
+which the C# checker refuses as `changed-while-held` (M7), a statement of a chain that ends in no call, which the C# compiler
+refuses as `syntax`, a part after `?[`, `?[` on a map, which the C#
 compiler does not read either, a value of a union after `?.` or `?[`, a member or an item after a chain in parentheses, which the C#
 compiler reads from the chain's nullable value,
 what the flow shows where it rests on a condition of literals other than `true` and `false`, which the C# checker folds, or on a

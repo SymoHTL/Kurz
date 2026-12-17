@@ -2665,7 +2665,16 @@ Stmt | Fail ParseStatement(Cursor c) {
             return Handle(t.Line, ParseRescue(c, call))
         }
 
+        if IsSign(Peek(c), "?.") {
+            return ChainStatement(Postfix(c, call, false), t.Line)
+        }
+
         return Run(t.Line, call)
+    }
+
+    if IsSign(after, "?.") {
+        Take(c)
+        return ChainStatement(Postfix(c, Name(t.Line, word), false), t.Line)
     }
 
     if IsSign(after, ".") {
@@ -2737,6 +2746,10 @@ Stmt | Fail ParsePath(Cursor c) {
         target = Member(dot.Line, target, field.Text)
     }
 
+    if IsSign(Peek(c), "?.") {
+        return ChainStatement(Postfix(c, target, false), root.Line)
+    }
+
     if IsSign(Peek(c), "[") && path.Count == 1 {
         // K1, M4: `x.Field[i] = value`, the write of an item of the list a field of an instance holds, read as ParseItemWrite reads one
         Take(c)
@@ -2764,6 +2777,22 @@ Stmt | Fail ParsePath(Cursor c) {
     SkipNewlines(c)
     value = ParseExpr(c)
     return SetField(root.Line, root.Text, path, value)
+}
+
+// N5: a statement of a chain of `?.` that ends in a call, `a?.Say("one")` and `Make()?.Add(2)`, read as that call (ChainCall); a chain
+// that ends in a member or an item is not read.
+Stmt | Fail ChainStatement(Expr x, int line) {
+    mut call = Call(0, "", List<Expr>())
+    match x {
+        Call k => call = k
+        else => return Unsupported(line, "a statement of a chain of `?.` that ends in no call")
+    }
+
+    if !InChain(call) || call.Callee.StartsWith("?[") {
+        return Unsupported(line, "a statement of a chain of `?.` that ends in no call")
+    }
+
+    return Run(line, call)
 }
 
 // A declaration with `mut` (V2), a written type (V3) or both, `mut` first (V4), each of which declares (V9), and `=` with its
@@ -3317,7 +3346,14 @@ Expr | Fail ParseUnary(Cursor c) {
 // reads a method's call as the call of its path with the value first (X1 to X5).
 Expr | Fail ParsePrimary(Cursor c) {
     parenthesized = IsSign(Peek(c), "(")
-    mut x = ParseAtom(c)
+    atom = ParseAtom(c)
+    return Postfix(c, atom, parenthesized)
+}
+
+// The members, items and calls of members read after a value (ParsePrimary), and after the first name or call of a statement that
+// `?.` follows (ParseStatement, ParsePath).
+Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
+    mut x = first
     while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) {
         if parenthesized && InChain(x) {
             // N5: a parenthesis ends a chain of `?.`, so a member after it is read from the chain's nullable value, a reading stage 1
@@ -9771,7 +9807,9 @@ Value | Fail CallOf(Emit e, Call c) {
     }
 
     if c.Callee.StartsWith("?.") || (c.Callee.StartsWith(".") && c.Args.Count > 0 && InChain(c.Args[0])) {
-        return Unsupported(c.Line, "a call after `?.` or in a chain of `?.` or `?[` (N5)")
+        // N5: a call after `?.` or in a chain, a value of its own that the caller makes loose, none of a `void` call (ChainCall)
+        call = ChainCall(e, c)
+        return call.Value
     }
 
     if c.Callee.StartsWith(".") {
@@ -14213,6 +14251,13 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
     }
 
     target = Evaluate(e, m.Args[0], NoType())
+    return MemberCallOn(e, m, target)
+}
+
+// The call of a member `m` on the value `target` its first argument gave, a method of an instance, a member of a list, of a map or
+// of a string (EmitMemberCall), its other arguments read after the value; N5: on a link's case where the call stands after `?.` or
+// in a chain (ChainCall).
+Value | Fail MemberCallOn(Emit e, Call m, Value target) {
     if IsClass(e, target.Type) {
         mut rest = List<Expr>()
         for k in 1..<m.Args.Count {
@@ -15862,7 +15907,8 @@ bool IsNullName(Expr x) {
 // N3: the paths a test of an expression shows not null, as the C# checker's `NonNullPaths` gives them: its own path (PathOf), as
 // PathKind keeps it; none for an expression that reads no path. The value a member was read from is known not null where the member
 // is read, so the paths of the values on its way add nothing, but in a chain of `?.` or `?[` (InChain), where each value on its way is
-// not null where the chain's value is not, so that a test of `a?.b != null` or of `xs?[0] != null` shows `a` or `xs` too (N5).
+// not null where the chain's value is not, so that a test of `a?.b != null` or of `xs?[0] != null` shows `a` or `xs` too (N5); a call
+// of the chain ends the walk, as it ends the C# checker's.
 Map<string, int> TestPaths(Emit e, Expr x) {
     mut paths = Map<string, int>()
     mut Expr at = x
@@ -15877,7 +15923,7 @@ Map<string, int> TestPaths(Emit e, Expr x) {
         match at {
             Member m => at = m.Target
             Call c => {
-                if c.Args.Count > 0 {
+                if c.Callee.StartsWith("?[") && c.Args.Count > 0 {
                     at = c.Args[0]
                 } else {
                     going = false
@@ -16251,14 +16297,15 @@ Value | Fail EmitCoalesce(Emit e, Binary b) {
     return Loose(e, Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false))
 }
 
-// N5: whether an expression is a link of a chain of `?.` or `?[`, as the C# checker's `InChain` reads it: `a?.M` and `xs?[i]`, and a
-// member read from a link, so that the chain goes on through its members. A member after `?.` keeps the mark in its name, `?M`, and
-// an item after `?[` is the call of `?[]` (ParsePrimary).
+// N5: whether an expression is a link of a chain of `?.` or `?[`, as the C# checker's `InChain` reads it: `a?.M`, `a?.M(x)` and
+// `xs?[i]`, and a member or a call of a member read from a link, so that the chain goes on through its members and their calls. A
+// member after `?.` keeps the mark in its name, `?M`, a call after it is the call of `?.M`, and an item after `?[` is the call of `?[]`
+// (ParsePrimary).
 bool InChain(Expr x) {
     mut found = false
     match x {
         Member m => found = m.Id.StartsWith("?") || InChain(m.Target)
-        Call c => found = c.Callee.StartsWith("?[")
+        Call c => found = c.Callee.StartsWith("?[") || c.Callee.StartsWith("?.") || (c.Callee.StartsWith(".") && c.Args.Count > 0 && InChain(c.Args[0]))
         else => found = false
     }
 
@@ -16286,7 +16333,7 @@ data Link(Value Value, Type Own)
 // that changes what it was read from leaves it whole (`knowledge/a-borrow-outlives-its-source.md`). `?.` and `?[` after a value whose
 // type has no `null` are `type-mismatch`, a member after them read from a nullable one is `nullable-unchecked` (N2) unless the flow
 // shows its path not null (N3), and a part after `?[` and `?[` on a map are not supported, as the C# checker's `CheckChainMember` and
-// `CheckConditionalIndex` read them; a call after `?.` or in the chain is not read.
+// `CheckConditionalIndex` read them; a call after `?.` or in the chain is ChainCall's.
 Link | Fail ChainLink(Emit e, Expr x) {
     mut Expr target = x
     mut id = ""
@@ -16299,6 +16346,10 @@ Link | Fail ChainLink(Emit e, Expr x) {
             line = m.Line
         }
         Call k => {
+            if !k.Callee.StartsWith("?[") {
+                return ChainCall(e, k)
+            }
+
             target = k.Args[0]
             line = k.Line
             item = k
@@ -16388,6 +16439,152 @@ Link | Fail ChainLink(Emit e, Expr x) {
     Line(e, "  br label %{done}")
     Open(e, done)
     return Link(Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false), own)
+}
+
+// N5: `a?.M(x)` is `null` where `a` is, its arguments not run, and otherwise the call of `M` on `a`'s case, read as the same call of a
+// member (MemberCallOn), its result made nullable, a `T?` as it is, and a call in the chain, after a member, an item or a call of it,
+// is read from the link before it as a member is, `null` where that is, so that the rest of the chain is skipped, as the C# checker's
+// `CheckChainCall` and the C# emitter's `EmitChainCall` read and make them (section 4, the owner, 2026-11-24, #624, comment
+// 7130490403); a `void` call gives no value and stands as a statement (O10). The call ran, for what the flow knows of a path a call can
+// change (N9). The receiver is the link's case, borrowed as the target of any member's call is: a link after the first holds a count of
+// its own (ChainLink), a field of an instance is read with a count of its own to the statement's end (InstanceField), and no argument
+// changes a variable or a path of `data` fields from one, since stage 1 reads a `mut` argument only at a call that is its statement
+// whole (WholeCall), refuses an assignment in an arm of `else` inside an expression (ArmAssigns) and reads no change of a list or a
+// map by a member through a nullable variable or path, the root of every chain, which it says `not supported` to as a change of a
+// list or a map that no variable holds (MemberCallOn). A member that changes a list or a map is MutChainCall's; a result of a union
+// is not read.
+Link | Fail ChainCall(Emit e, Call c) {
+    target = c.Args[0]
+    conditional = c.Callee.StartsWith("?.")
+    mut id = After(c.Callee, 1)
+    mut whole = Value(NoType(), "", false)
+    mut from = NoType()
+    if conditional {
+        id = After(c.Callee, 2)
+        whole = Tested(e, target)
+        if !IsNullable(e, whole.Type) {
+            if whole.Type == VoidType() || whole.Type == NoType() || IsUnion(whole.Type) {
+                return Unsupported(c.Line, "`?.` after a value of a union or of a call with no value")
+            }
+
+            return Fail(c.Line, "type-mismatch", "`?.` needs a nullable left side; {Article(whole.Type)} is not one (N5)")
+        }
+
+        from = NonNull(e, whole.Type)
+    } else {
+        before = ChainLink(e, target)
+        whole = Loose(e, before.Value)
+        from = before.Own
+        // a member the flow shows not null was read as its type without `null` (Narrowed), so a nullable one here is unchecked
+        if IsNullable(e, from) {
+            return Fail(c.Line, "nullable-unchecked", "`{id}` is read from {Article(from)} without a check (N2)")
+        }
+    }
+
+    if (IsList(from) && IsChange(id)) || (IsMap(from) && (id == "Remove" || id == "Clear")) {
+        return MutChainCall(e, c, conditional, id, from)
+    }
+
+    stop = Label(e)
+    go = Label(e)
+    done = Label(e)
+    none = Got(e, "icmp eq i8 {Tag(e, whole)}, {TagOf(e, NullType())}")
+    Line(e, "  br i1 {none}, label %{stop}, label %{go}")
+    Open(e, go)
+    Enter(e)
+    made = MemberCallOn(e, Call(c.Line, ".{id}", c.Args), Payload(e, whole, from))
+    Unchangeable(e)
+    if made.Type == VoidType() {
+        Leave(e)
+        Line(e, "  br label %{done}")
+        Open(e, stop)
+        Line(e, "  br label %{done}")
+        Open(e, done)
+        return Link(made, VoidType())
+    }
+
+    called = made.Type
+    if IsUnion(called) && !IsNullable(e, called) {
+        return Unsupported(c.Line, "a value of a union after `?.` or in a chain of `?.` or `?[`")
+    }
+
+    mut result = called
+    if !IsNullable(e, called) {
+        result = Nullable(e, called)
+    }
+
+    slot = NewSlot(e, Ir(result))
+    kept = Owned(e, Loose(e, made))
+    Line(e, "  store {Ir(result)} {Convert(e, kept, result).Ir}, ptr {slot}")
+    Leave(e)
+    Line(e, "  br label %{done}")
+    Open(e, stop)
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, NullType(), "")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Link(Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false), called)
+}
+
+// N5, M5: a member that changes a list or a map after `?.` or in a chain, its count of arguments and their types read first, as
+// EmitListCall and EmitMapCall read them: after `?.` on a call's value or on a variable without `mut`, and after a call of the chain,
+// it is `mut-required`, since no `mut` variable reaches the value, as the C# checker's `ChainReceiver` and `MutPlace` read it; on a
+// place it changes the place the chain names, which stage 1 does not read.
+Link | Fail MutChainCall(Emit e, Call c, bool conditional, string id, Type from) {
+    count = c.Args.Count - 1
+    if IsList(from) {
+        item = ItemType(e, from)
+        if (id == "Clear" && count != 0) || ((id == "Add" || id == "AddRange" || id == "RemoveAt") && count != 1) || (id == "Insert" && count != 2) {
+            return Fail(c.Line, "argument-mismatch", "`{id}` is given another count of arguments than it takes (D11)")
+        }
+
+        if id == "Add" {
+            Coerce(e, Given(e, c.Args[1], item), item, c.Line)
+        } else if id == "AddRange" {
+            Coerce(e, Given(e, c.Args[1], ItemList(item)), ItemList(item), c.Line)
+        } else if id != "Clear" {
+            Coerce(e, Given(e, c.Args[1], IntType()), IntType(), c.Line)
+            if id == "Insert" {
+                Coerce(e, Given(e, c.Args[2], item), item, c.Line)
+            }
+        }
+    } else if id == "Clear" && count != 0 {
+        return Fail(c.Line, "argument-mismatch", "`Clear` takes no argument (M9)")
+    } else if id == "Remove" {
+        if count != 1 {
+            return Fail(c.Line, "argument-mismatch", "`Remove` takes the key alone (M9)")
+        }
+
+        key = KeyOfMap(e, from)
+        Coerce(e, Given(e, c.Args[1], key), key, c.Line)
+    }
+
+    mut kind = "map"
+    if IsList(from) {
+        kind = "list"
+    }
+
+    mut placeless = false
+    mut unchangeable = ""
+    match c.Args[0] {
+        Call k => placeless = !k.Callee.StartsWith("[") && !k.Callee.StartsWith("?[")
+        Name n => {
+            at = Find(e, n.Id)
+            if conditional && at >= 0 && !e.Vars[at].Mut {
+                unchangeable = n.Id
+            }
+        }
+        else => placeless = false
+    }
+
+    if placeless {
+        return Fail(c.Line, "mut-required", "`{id}` changes the {kind} it is called on, and only a value reachable through a `mut` variable changes (M5)")
+    }
+
+    if unchangeable != "" {
+        return Fail(c.Line, "mut-required", "`{id}` changes the {kind} it is called on, and `{unchangeable}` was declared without `mut` (M5)")
+    }
+
+    return Unsupported(c.Line, "a member that changes a list or a map after `?.` or in a chain of `?.` or `?[`, which changes the place the chain names (N5, M5)")
 }
 
 // M7: whether a statement's call is the whole statement, or the whole value a declaration gives its variable: a call of a function of
@@ -18187,12 +18384,54 @@ test "a?.M is null where a is and its member otherwise, xs?[i] null where the li
     check(Verdict("m = Map<string, Map<string, int>>()\nn = m[\"a\"]\nprint(n?[\"k\"])\n") == "3 not supported")
     check(Verdict("string? s = \"ab\"\nprint(s?[0])\n") == "2 string-index")
     check(Verdict("data P(string Name)\nP? p = P(\"a\")\nprint((p?.Name).Bytes.Count)\n") == "3 not supported")
-    check(Verdict("string? s = \"ab\"\nprint(s?.Contains(\"a\") ?? false)\n") == "2 not supported")
+    check(Verdict("string? s = \"ab\"\nprint(s?.Contains(\"a\") ?? false)\n") == "ok true")
     // an item after `?[` is no call, which would end what is known of a path through a mut field of an instance (N9)
     check(Verdict("class C(mut int? N)\nc = C(3)\nList<int>? xs = [1]\nif c.N != null \{\n    y = xs?[0]\n    print(c.N + 1)\n    print(y)\n}\n") == "ok true")
     // the test of `null` where the chain stops, and the member's string held with a count of its own
     check(Writes("data P(int N)\nP? p = P(1)\nx = p?.N\nprint(x != null)\n", " = icmp eq i8 %t"))
     check(Writes("data Box(string Text)\nBox? b = Box(\"x\")\nt = b?.Text\nprint(t != null)\n", "%\"stage1.d.Box\" %t9, 0\n  call void @\"retain.string\"(%kz.str %t10)\n"))
+}
+
+test "a?.M(x) is null where a is, its arguments not run, and the call of M on a's case otherwise, made nullable, and a call in a chain is read from the link before it, a void one as a statement (N5, M5, M7, N9)" {
+    n = "class Note(string Name) \{\n    pub void Say(string text) \{\n        print(text)\n    }\n\n    pub int Size() => 3\n}\n"
+    f = "List<int>? Make() \{\n    return [1]\n}\n"
+    // the statements of a chain that ends in a call, after a name, a call and a path of fields
+    check(Verdict("{n}Note? a = Note(\"a\")\na?.Say(\"one\")\n") == "ok true")
+    check(Verdict("{n}Note? Find() => Note(\"a\")\nFind()?.Say(\"one\")\n") == "ok true")
+    check(Verdict("{n}data Box(Note? N)\nb = Box(Note(\"a\"))\nb.N?.Say(\"one\")\n") == "ok true")
+    check(Verdict("data P(int N)\nP? p = P(1)\np?.N\n") == "3 not supported")
+    // its value, a `T?` as it is, and one read in the rest of the chain
+    check(Verdict("{n}Note? a = Note(\"a\")\nprint(a?.Size() ?? -1)\n") == "ok true")
+    check(Verdict("class F(int N) \{\n    pub string? Find(int k) => null\n}\nF? f = F(1)\nstring s = f?.Find(1) ?? \"-\"\nprint(s)\n") == "ok true")
+    check(Verdict("string? s = \" ab \"\nprint(s?.Trim().Bytes.Count ?? 0)\nprint(s?.Trim().Contains(\"a\") ?? false)\n") == "ok true")
+    check(Verdict("data User(string Name, string? Email)\nUser? u = User(\"a\", \"b\")\nprint(u?.Name.Contains(\"a\") ?? false)\n") == "ok true")
+    check(Verdict("List<int>? xs = [1]\nprint(xs?.Contains(1) ?? false)\nMap<string, int>? m = Map<string, int>()\nprint(m?.ContainsKey(\"a\") ?? false)\n") == "ok true")
+    // a call after a nullable member of the chain, on a value with no `null`, of a union's value and as a value of `void`
+    check(Verdict("data User(string Name, string? Email)\nUser? u = User(\"a\", \"b\")\nprint(u?.Email.Contains(\"@\") ?? false)\n") == "3 nullable-unchecked")
+    check(Verdict("s = \"ab\"\nprint(s?.Contains(\"a\"))\n") == "2 type-mismatch")
+    check(Verdict("data Failed(string Why)\nclass P(int N) \{\n    pub int | Failed Read(int n) => n\n}\nP? p = P(3)\nprint(p?.Read(1))\n") == "6 not supported")
+    check(Verdict("{n}Note? a = Note(\"a\")\nx = a?.Say(\"one\")\nprint(1)\nprint(x)\n") == "9 not supported")
+    // a member that changes a list or a map: no `mut` variable reaches a call's value or a variable without `mut`, a place is not read
+    check(Verdict("{f}Make()?.Add(2)\n") == "4 mut-required")
+    check(Verdict("Map<string, int>? Make() => Map<string, int>()\nMake()?.Remove(\"a\")\n") == "2 mut-required")
+    check(Verdict("List<int>? xs = [1]\nxs?.Add(2)\nprint(xs ?? [])\n") == "2 mut-required")
+    check(Verdict("Map<string, int>? q = Map<string, int>()\nq?.Clear()\n") == "2 mut-required")
+    check(Verdict("mut List<int>? xs = [1]\nxs?.Add(2)\nprint(xs ?? [])\n") == "2 not supported")
+    check(Verdict("string? s = \" a \"\ns?.Split(\" \").Add(\"b\")\n") == "2 mut-required")
+    check(Verdict("{f}Make()?.Add(2, 3)\n") == "4 argument-mismatch")
+    check(Verdict("{f}Make()?.Add(\"a\")\n") == "4 type-mismatch")
+    // an argument that changes a list or a map on the chain's path, from its variable or through a field, which the C# checker refuses
+    // as `changed-while-held` (M7): no change through a nullable variable or path is read
+    check(Verdict("mut Map<string, int>? m = Map<string, int>()\nif m != null \{\n    print(m?.ContainsKey(\"\{m.Remove(\"a\")}\"))\n}\n") == "3 not supported")
+    check(Verdict("data Bag(Map<string, int> M)\nmut Bag? b = Bag(Map<string, int>())\nif b != null \{\n    print(b?.M.ContainsKey(\"\{b.M.Remove(\"a\")}\"))\n}\n") == "4 not supported")
+    // a test of a chain's call shows nothing of its way, and the call ends what is known of a path through a mut field (N3, N9)
+    check(Verdict("string? Find() => \"ab\"\ns = Find()\nif s?.Contains(\"a\") != null \{\n    print(s.Bytes.Count)\n}\n") == "4 nullable-unchecked")
+    check(Verdict("class Account(mut int? N)\na = Account(3)\nstring? s = \"ab\"\nif a.N != null \{\n    b = s?.Trim().Bytes.Count\n    print(a.N + 1)\n    print(b)\n}\n") == "6 nullable-unchecked")
+    // the test of `null` that skips the call, its arguments with it, and the value where the chain did not stop
+    check(Writes("string? s = \"ab\"\nt = s?.Contains(\"a\")\nprint(t != null)\n", " = icmp eq i8 %t"))
+    check(Writes("string? s = \"ab\"\nt = s?.Contains(\"a\")\nprint(t != null)\n", "  store %\"stage1.u.bool|null\" "))
+    // the field of an instance a call after `?.` is made on is held with a count of its own while its argument sets the field
+    check(Verdict("class Box(mut string? Text) \{\n    pub string Drop() \{\n        Text = null\n        return \"y\"\n    }\n}\nb = Box(\"x\{1}y\")\nprint(b.Text?.Contains(b.Drop()) ?? false)\n") == "ok true")
 }
 
 test "a test of a chain of ?. shows every path on its way not null, read after a dot too, and one through a mut field of an instance ends at a call (N3, N5, N9)" {
