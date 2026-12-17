@@ -29,7 +29,8 @@ the line of the first *(assumed: D3 of issue 586, comment 6992687784, said back 
 compared by their value, so that `"A"` and `"\u0041"` are one name (§11, the owner, 2026-11-20, issue
 586, comment 7051499099, Q10 (a) of comment 6994632453 at its lean). A test's own bound of time stands between its name
 and its block, `test "x" within 10min { ... }` (Y16; §13, the owner, 2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own
-bound"). This build refuses it there, `braces-required` at the line of the `test` (C1): a limit of this build. A test's tags and
+bound"). This build reads it there, `within` and a number literal, in any order with the test's tags and its skip (Y27), as
+`ParserTests` holds, and ends the test's process at that bound (Y16). A test's tags and
 its skip stand there too (Y27), and a test with parameters takes its rows after its parameters (Y17).
 
 `test`, `check`, `mock` and `advance` are words only where their form stands (L18): `test` at the start
@@ -218,9 +219,9 @@ option outside its digits (Y12) (§13, assumed there: the reading of the round o
 the code of a refused program (§2, the owner, 2026-11-20, comment 7051499099, Q4 of comment 6992687784
 at its lean). A skipped test's line is `test "name" ... skipped (<reason>)`, in its place in the order of the file,
 with nothing under it, a test left out writes no line, and a skipped test fails the run as a failed one does, with
-the exit code 1, unless `--allow-skips` is given (Y18; §13, assumed there: issue 833, comment 7772341891, the
-product pass's defaults); under `--allow-skips` a run whose every picked test was skipped exits with 0 *(assumed:
-the session's default)*.
+the exit code 1, unless `--allow-skips` is given (Y18; §13, assumed there: issue 833, comment 7772341891, which
+lists the defaults of the product pass of comment 7772358161); under `--allow-skips` a run whose every picked test
+was skipped exits with 0 *(assumed: the default of pull request 859, in its description)*.
 
 Case: [tests/check-fails-in-test.kz](../corpus/tests/check-fails-in-test.kz)
 ```kurz
@@ -250,7 +251,7 @@ test "adds" {
     check 1 + 1 == 2
 }
 
-test "needs a server" skip "no server here" tags net {
+test "needs a server" skip "no server here" {
     n = 2
     check n == 3
 }
@@ -1377,20 +1378,25 @@ defaults the comment lists *(assumed)*.
 The filter is a part of the value of a test's name (Y1), compared character by character in its case, and of the
 name alone; `--only` and `--exclude` may each be given more than once, each the union of its tags; and a test runs
 where it carries a tag of `--only`, where that option is given, and none of `--exclude`, and its name holds the
-filter *(assumed: issue 833, comment 7772341891, the product pass's defaults)*. A run whose filter or tags leave
+filter *(assumed: issue 833, comment 7772341891, which lists the defaults of the product pass of comment
+7772358161)*. A run whose filter or tags leave
 every test out, or that names a tag no test of the file carries, ends once the source is compiled, whose table of
 tests it reads, and before clang builds anything, with one line on standard
 error and the exit code 1, `error: no test matches the filter (<part>)`, `error: no test matches the tags (--only
-<tag> --exclude <tag>)`, each tag after the option that gave it, the tags of `--only` first, each in the order given,
+<tag> --exclude <tag>)`, each tag right after its own option, an option given twice written twice, `(--only fast
+--only net)`, the tags of `--only` first, each in the order given,
 and no word for an option not given, `error: no test matches the tags (--exclude nosuch)`, or `error: no test matches
 the filter (<part>) and the tags (...)` where both are given, and a file with no test keeps Y4's words *(assumed:
-issue 833, comment 7772341891, the product pass's defaults, a tag nobody wrote among them, of `--only` or of
-`--exclude`, and the words of the tags and of both, the reading of the build)*. The line names every tag given, those
-that pick a test too, where one of them is a tag no test carries: `--only fast --exclude nosuch` writes `error: no
-test matches the tags (--only fast --exclude nosuch)` where a test carries `fast` *(assumed: the reading of the
-build)*. A skipped test does not run,
+issue 833, comment 7772341891, which lists the defaults of the product pass of comment 7772358161, a tag nobody wrote
+among them, of `--only` or of `--exclude`, and the words of the tags and of both, the reading of the build)*. The line
+names every tag given, those that pick a test too, where one of them is a tag no test carries, and the filter where
+both are given, though it picks a test: `--only fast --exclude nosuch` writes `error: no test matches the tags (--only
+fast --exclude nosuch)` where a test carries `fast`, and `--filter adds --exclude nosuch` writes `error: no test
+matches the filter (adds) and the tags (--exclude nosuch)` where a test's name holds `adds` *(assumed: the reading of
+the build)*. A skipped test does not run,
 and its line and the exit code stand in Y3 *(assumed: the product pass's defaults)*. Of the events, the summary's
-`name` is the file as the command line gave it, its `ms` the whole milliseconds of the run of the tests, its `seed`
+`name` is the file as the command line gave it, its `ms` the milliseconds of the run of the tests, from before the
+first test's process starts to after the last test's result is written, cut to a whole number as a test's is, its `seed`
 the run's seed, its `result` `passed` where the exit code is 0, else `failed`, and its `output` the summary line
 without its line feed; a test's `name` is the value of its name, its `seed` the run's seed, and the `output` of a
 test that ran, passed or failed, the words and the lines its text form writes under its line, unindented, each ended
@@ -1400,10 +1406,11 @@ writes `"` as `\"`, `\` as `\\`, U+0008 as `\b`, U+0009 as `\t`, U+000A as `\n`,
 every other control character, U+0000 to U+001F and U+007F to U+009F, as `\u` and four upper-case hexadecimal digits,
 and every other character as it is, U+2028 and a character past the first plane among them *(assumed: the reading
 of the build, which neither comment 7772341891 nor the product pass of comment 7772358161 holds, among the defaults of
-the reading of the round of pull request 859, issue 39, comment 7782813364)*. `seed` is a string of
+the reading of the round of pull request 859, issue 39, comment 7782813364, but for the escapes, which the fix of that
+reading's bullet on chapter 20 1354 names)*. `seed` is a string of
 its decimal digits, `"seed":"14451782620453091832"`, since RFC 8259 (section 6) names integers beyond 2^53 as not
 interoperable, JavaScript's `JSON.parse` rounds such a seed, and a seed is given back to `--seed` *(assumed: the
-session's default, for RFC 8259 section 6)*. `--format text` is the form
+default of pull request 859, in its description, for RFC 8259 section 6)*. `--format text` is the form
 without the option, and another value ends the command before its build with `error: format (<the value>)` on
 standard error and the exit code 1, as Y11 reads `--seed`; every option stands before the file, and `--filter` or
 `--format` given twice, `--allow-skips` given twice, or an option with no value, writes the usage on standard error
@@ -1571,20 +1578,25 @@ default). The words after a test's name stand in any order, each at most once (�
 833, comment 7772341891, "Any order, once each"); where they stand against the test's parameters and its `rows`
 (Y17) stands open (§14). A tag is a name, as a variable's is, and the tags are names with a comma between each
 two, the list ending at the first word that follows a name with no comma, so that a name after a comma is a tag
-whatever name it is, and `skip`, `within` or `rows` after a tag's name with no comma between ends the list (§13,
-assumed there: the sample of TF20 of comment 7738928179). What a word of a test, `within`, `skip`, `tags` or `rows`,
-is where it stands right after `tags`, a tag's name or the end of a list that holds no name, and whether such a word,
-or another reserved word, may be a tag at all, a tag whatever word it is, `syntax` at the line of the `test` or the
-end of the list, stand open (§14; issue 833, comment 7788039600). A declaration of `tags`, `skip`, `within`, `rows`, `snapshot`, `per` or `run` in scope does not take the word back
+whatever name it is but a word of a test, `within`, `skip`, `tags` or `rows`, and `skip`, `within` or `rows` after a
+tag's name with no comma between ends the list (§13, assumed there: the sample of TF20 of comment 7738928179), a word
+of a test after a comma being a tag by the reading of the build, an open point (§14). What a word of a test is right
+after `tags` stands open, with the options a tag's name, as this build reads it, the end of the list, `tags`
+with no name then being `syntax`, or the end of the list with a tag any name but a word of a test, the error naming
+the word; and so does whether a word of a test, or a reserved word, may be a tag at all, after a comma too, with the
+options a tag whatever word it is, `syntax` at the line of the `test`, which this build gives a reserved word, `tags a, if`, or the
+end of the list (§14; issue 833, comment 7788039600). A declaration of `tags`, `skip`, `within`, `rows`, `snapshot`, `per` or `run` in scope does not take the word back
 from its form, where C# lets one take `var` and `nameof` back for code written before them (§13, assumed there:
 the default of question B4 of the reading of the round of pull request 837, issue 39). After `tags` come the names of the test's tags, separated by
 commas, and a word after its last name starts a word of its own; after `skip` comes its reason, a string literal of one
 line, plain or raw, with no hole and at least one character, as a test's name is (Y1); a word given twice, `tags`
 with no name, a tag named twice in one list and `skip` with no reason are `syntax` at the line of the `test` (E4)
-*(assumed: issue 833, comment 7772341891, the product pass's defaults, and the forms of the reason's literal, a
-hole, a `"""` block and an empty literal being no reason, the session's default)*. This build reads `tags`, `skip`
-and `within` alone after a test's name, and another word there, after the name or after one of those words and
-what it takes, is `braces-required` at the line of the `test` (C1) *(assumed: the reading of the build)*.
+*(assumed: issue 833, comment 7772341891, which lists the defaults of the product pass of comment 7772358161, and the
+forms of the reason's literal, a hole, a `"""` block and an empty literal being no reason, the default of pull
+request 859, in its description)*. A word that is no word of a test, after the name or after one of those words and
+what it takes, stands where the block's `{` opens, `braces-required` at the line of the `test` (C1); and `rows`, a
+word of a test (Y17), this build refuses there with the same error, as it refuses every test with parameters (Y17):
+a limit of this build.
 
 Case: [tests/test-tags.kz](../corpus/tests/test-tags.kz)
 
@@ -1632,7 +1644,7 @@ print(tags + skip)
 
 Case: [tests/test-word-unknown.kz](../corpus/tests/test-word-unknown.kz)
 ```kurz
-// this build reads `tags`, `skip` and `within` alone after a test's name, and another word stands where the block's `{` opens
+// a word after a tag's name with no comma ends the list, and a word that is no word of a test stands where the block's `{` opens
 test "adds" tags fast slow {
     check 1 + 1 == 2
 }

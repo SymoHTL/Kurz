@@ -13,7 +13,7 @@ test "adds" {
     check 1 + 1 == 2
 }
 
-test "needs a server" skip "no server here" tags net {
+test "needs a server" skip "no server here" {
     n = 2
     check n == 3
 }
