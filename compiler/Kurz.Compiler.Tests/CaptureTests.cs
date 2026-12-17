@@ -260,7 +260,7 @@ public sealed class CaptureTests
     }
 
     /// <summary>Whether the process runs: it has an entry in /proc, and the entry is no zombie, which a first process of the system that reaps nothing keeps.</summary>
-    private static bool Lives(string pid)
+    internal static bool Lives(string pid)
     {
         var stat = $"/proc/{pid}/stat";
         try

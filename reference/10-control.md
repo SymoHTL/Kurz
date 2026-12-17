@@ -589,6 +589,26 @@ string Say(Stray | Gone v) => match v {
 print(Say(Gone))
 ```
 
+A `match` on a named union (D22) runs the arm of the case its value is, where a case holds the union through a field too.
+
+Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
+```kurz
+data Leaf(int Value)
+data Node(Tree Left, Tree Right)
+
+union Tree(Leaf, Node)
+
+int Sum(Tree tree) => match tree {
+    Leaf l => l.Value
+    Node n => Sum(n.Left) + Sum(n.Right)
+}
+
+t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
+print(Sum(t))
+print(t)
+print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))
+```
+
 ### C5 (assumed, §8) `while`
 
 `while condition { }` repeats its block as long as the condition holds, as in C# without the
@@ -1195,6 +1215,10 @@ match n {
     0 => print("zero")
 }
 ```
+
+A `match` on a named union is a value as a function's body, each arm's value of the type the function returns.
+
+Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
 
 ### C10 (decided, §4) `match` on a value of a type parameter
 

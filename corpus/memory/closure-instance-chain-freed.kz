@@ -1,0 +1,20 @@
+// expect: output
+// | built
+// | freed
+// rules: R1
+
+// each closure captures an instance whose field holds the closure before it: the instance ends the search, so the closure is released
+// as it is, and the release of the chain does not nest, since each instance's release has a work list of its own; a chain of 50000
+// links, an environment and an instance a link, 100000 blocks, as many as the fenced allocator holds alive at once on the runner of
+// the `gates` job
+class Box(int N, () => int G)
+
+mut () => int f = () => 0
+for i in 0..<50000 {
+    b = Box(i, f)
+    f = () => b.N
+}
+
+print("built")
+f = () => 0
+print("freed")

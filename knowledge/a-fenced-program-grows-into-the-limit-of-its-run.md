@@ -57,7 +57,7 @@ its count, printed at the program's end:
   `allocation-failed` in the programs of both compilers, where one kept chain passes. The fenced run makes one chain since issue
   851, 2.0 s alone, and the counted runs keep twelve. The program of
   `SelfHostTests.A_program_stage_1_builds_lets_go_of_every_instance_it_made_once` made its twelve chains of 100,000 instances
-  under the fence too, and met the limit in the `gates` job of pull request 855 (run 49849236355); its fenced run makes one chain
+  under the fence too, and met the limit in the `gates` job of pull request 855 on 2026-12-16 (run 49849236355); its fenced run makes one chain
   as well.
 
 Gate: `compiler-tests` for the ranges (the two tests through `HoldToNet`, which a range that passes over a pattern, ends one

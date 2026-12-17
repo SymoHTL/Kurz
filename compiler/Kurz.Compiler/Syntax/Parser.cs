@@ -1166,7 +1166,7 @@ public sealed partial class Parser
     /// one line, plain or raw, with no hole and at least one character, as a test's name is (Y1). A word written twice, <c>tags</c> with no
     /// name or a comma with none after it, a name written twice among the tags and a <c>skip</c> with no such literal after it are
     /// <c>syntax</c> at the line of the <c>test</c>, <paramref name="line"/>, the statement given up (E4; §13, assumed: issue 833, comment
-    /// 7772341891, the product pass's defaults, and for the reason the form of a name, Y1). The words are words only here, so that a
+    /// 7772341891, the product pass's defaults, and for the reason the form of a name, Y1, the session's default). The words are words only here, so that a
     /// variable may be named <c>tags</c> or <c>skip</c> (Y27), and a word that is none of them is no word, which the block's C1 reads.
     /// </summary>
     private (Expression? Bound, IReadOnlyList<string>? Tags, string? Skip) TestWords(int line)

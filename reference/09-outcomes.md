@@ -2090,6 +2090,26 @@ void Show(Shape s) {
 Show(Square(3))
 ```
 
+A `match` that lists every case of a named union (D22) covers it with no `else`.
+
+Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
+```kurz
+data Leaf(int Value)
+data Node(Tree Left, Tree Right)
+
+union Tree(Leaf, Node)
+
+int Sum(Tree tree) => match tree {
+    Leaf l => l.Value
+    Node n => Sum(n.Left) + Sum(n.Right)
+}
+
+t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
+print(Sum(t))
+print(t)
+print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))
+```
+
 ### O9 (decided, §5) Top-level code has no caller
 
 Top-level code has no signature to list a case in, so a call there has to handle every case that

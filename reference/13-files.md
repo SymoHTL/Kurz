@@ -1864,8 +1864,11 @@ Main() else {
 `File.ReadAll(path)` reads the whole file at `path` into a `Bytes`, `Bytes | IoError`, and
 `File.WriteAll(path, bytes)` creates or empties the file at `path` and writes `bytes` into it,
 `void | IoError`. A file of more bytes than a list holds raises `allocation-failed` (M9). Each closes
-the file it opened before it returns, the error of that close ignored, as Rust's `fs::read` and
-`fs::write` drop their `File`, and the descriptor stands on the list of the handles of the heap of the
+the file it opened before it returns, the error of that close ignored, so that a `File.WriteAll` whose
+close alone fails gives `void`, as Rust's `fs::read` and `fs::write` drop their `File` *(assumed, §12:
+the reading of "as Rust's `fs::read` and `fs::write`", the owner, 2026-10-29, "Rust's types, Kurz
+casing", a default of the reading of the round of pull request 860, issue 39, comment 7783930482)*.
+The descriptor of either call stands on the list of the handles of the heap of the
 code that makes the call while the call runs, so that where that code falls while its read or its write
 waits on the pool of threads for blocking calls, the fall closes it as it closes a `File` of that heap,
 at the end of the read or the write the pool still makes (S5, S10) *(assumed, §12: issue 808, the close
@@ -6513,7 +6516,11 @@ one a `ReadAll` whose read fails keeps its bytes in, is made under the lock in a
 own, which lives as long as the process, whichever code reads first, so that a crash of that code, an
 `attempt`'s or an actor's, leaves the buffer and its bytes to the reads after it, as Rust's `Stdin`
 keeps its `BufReader` in a static of the process *(assumed, §12: issue 771, the reading of "one buffer
-serves the whole process")*. The lines are read
+serves the whole process")*. The bytes a fill of the buffer takes while that code falls stay in the
+buffer for the reads after the fall *(assumed, §12: the reading of "one buffer serves the whole
+process", a default of the reading of the round of pull request 860, issue 39, comment 7783930482)*; this build keeps the reader's lock, which a
+fill holds across its wait (S3) and no fall gives back, so that a read after such a fall waits with no
+end and no read gets those bytes (issue 857). The lines are read
 as a file's are: `\n` and `\r\n` end a line and are taken off it, no empty line follows the last line
 break, a line that is not UTF-8 ends the read with `InvalidUtf8` (T15), `Stdin.Lines()` stands as a
 `for` loop's collection alone, a failure leaves the loop as a call's case leaves it, and the next read
@@ -6546,9 +6553,10 @@ its read at a Ctrl-Z where command extensions are enabled, the standard output h
 output handle and the input is Unicode, the conditions Microsoft's page of `ReadConsole` gives that
 wake, and where they do not hold a read in the console's line mode returns at the line's end alone,
 and a Ctrl-Z typed in that line stays in the text the read gives, as in Rust's read, so that the input
-does not end, where the build, as Rust's read, departs from the words of that answer *(assumed, §12:
-question 2 of the reading of pull request 839's round at its default, as Rust's read, which the
-owner's answer of comment 7650080158 does not settle; Microsoft's page, not run)*. Typed text that holds a surrogate that is not one of a pair
+does not end, the option's "Ctrl-Z ends the input" being read by its "as Rust" as Rust's read, where
+the console wakes at the Ctrl-Z *(assumed, §12: the reading of the owner's answer of comment 7650080158
+by its "as Rust", question 2 of the reading of pull request 839's round at its default; Microsoft's
+page, not run)*. Typed text that holds a surrogate that is not one of a pair
 is an `IoError` `InvalidData` with the number 0, a high surrogate that ends a read short of its bound,
 before a Ctrl-Z, among them, where Rust keeps it for the read after it, and a read the console ends
 at Ctrl-C with no text

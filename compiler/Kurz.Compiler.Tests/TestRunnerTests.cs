@@ -7,7 +7,8 @@ namespace Kurz.Compiler.Tests;
 /// <summary>
 /// Y3, Y11, Y12, Y16: the runner of <c>kurz test</c> (<see cref="TestRunner"/>): the order its results reach their reader in, the count
 /// of runs at once, its reading of a test's process, its block and counts, the seed a test's process starts from, a test's bound of time,
-/// and the built program's run of the one test <c>KURZ_TEST</c> names. <c>CommandTests</c> holds the command's run of them.
+/// the built program's run of the one test <c>KURZ_TEST</c> names, and the command's end where the run itself throws. <c>CommandTests</c>
+/// holds the command's run of them.
 /// </summary>
 public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolchain>
 {
@@ -66,6 +67,38 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
         Assert.Equal("run 1", thrown.Message);
     }
 
+    [Fact]
+    public void A_run_that_throws_ends_the_command_with_its_own_error_the_counts_of_the_tests_it_reached_and_1()
+    {
+        // Y3 (the reading of issue 39, comment 7762969548; assumed: the words): the write of the second test's block throws, which ends the
+        // schedule; the command writes its own error, the counts of the one test whose block stands with none not run, and ends with 1
+        var compilation = Builder.Compile(SourceText.FromString("program.kz", "test \"a\" {\n}\n\ntest \"b\" {\n}\n\ntest \"c\" {\n}\n"), [], toolchain.Runtime, testBuild: true, tests: true);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var executable = toolchain.Build(compilation.Program, "run-throws");
+        using var output = new ThrowsOnce(1);
+        using var error = new StringWriter();
+        var code = Command.Tested(compilation.Program.Tests, executable, "program.kz", 5, 1, TestOptions.None, output, error);
+        Assert.Equal(
+            (1, "test \"a\" ... ok\n1 test: 1 passed, 0 failed, 0 not run\n", "error: the run of the tests ended before its last test\n  note: the output is closed\n  help: the counts are those of the tests run before it\n"),
+            (code, output.ToString(), error.ToString()));
+    }
+
+    /// <summary>A writer whose write after the first <c>kept</c> throws, as a write to a closed output does, and whose writes after it go on.</summary>
+    private sealed class ThrowsOnce(int kept) : StringWriter
+    {
+        private int left = kept;
+
+        public override void Write(string? value)
+        {
+            if (left-- == 0)
+            {
+                throw new IOException("the output is closed");
+            }
+
+            base.Write(value);
+        }
+    }
+
     private static readonly TestEntry Seventh = new("\"a\"", 7, TestRunner.DefaultBound, "a", [], null);
 
     [Fact]
@@ -85,6 +118,17 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
         Assert.Equal(["thrown \"down\" at f.kz:8", "kept out at f.kz:9"], result.Words);
     }
 
+    [Theory]
+    [InlineData(0, "test \"a\" ... ok\n", "")]
+    [InlineData(1, "test \"a\" ... FAILED (seed 5)\n    thrown \"down\" at f.kz:8\n", "thrown \"down\" at f.kz:8")]
+    public void A_result_line_after_output_with_no_line_feed_at_its_end_is_taken_where_it_starts(int code, string line, string words)
+    {
+        // Y3, Y12: a program the test started with `Stdout(Stdio.Inherit)` (S17), or a write through `extern "C"` (R16), leaves `abc` with
+        // no line feed before the line the runtime writes; the test passed or failed as that line says, and `abc` is its output
+        var result = TestRunner.Read(new Processes.BoundedRun(code, "abc" + line, "", true, ""), Seventh, "f.kz", 5);
+        Assert.Equal((code == 0, "abc", words), (result.Passed, result.Output, string.Join('\n', result.Words)));
+    }
+
     [Fact]
     public void A_process_past_its_bound_fails_with_call_timeout_at_the_tests_line_and_its_bound_in_the_words()
     {
@@ -95,6 +139,106 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
         Assert.Equal(["call-timeout \"timed out after 1min\" at f.kz:7"], result.Words);
         var own = TestRunner.Read(new Processes.BoundedRun(-1, "", "", false, "\n`program` gave no answer"), Seventh with { Bound = 2_500_000_000 }, "f.kz", 5);
         Assert.Equal(["call-timeout \"timed out after 2s500ms\" at f.kz:7"], own.Words);
+    }
+
+    [Fact]
+    public void A_process_the_test_started_whose_parent_ended_first_ends_at_the_tests_bound()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return; // the job object of Windows is built there and run by no test here
+        }
+
+        // Y16: a test's program whose child starts `sleep` and ends at once, so that `sleep` outlives its parent, holds no pipe of the run
+        // and stands in no walk of the program's tree; the program then waits past its bound of 2 s, which ends its process group whole
+        var directory = Directory.CreateTempSubdirectory("kurz-group-").FullName;
+        var orphan = string.Empty;
+        try
+        {
+            var program = Path.Combine(directory, "program");
+            File.WriteAllText(program, "#!/bin/sh\n(sleep 300 </dev/null >/dev/null 2>&1 & echo $!)\nsleep 300\n");
+            File.SetUnixFileMode(program, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var result = Assert.Single(TestRunner.Run(program, [Seventh with { Bound = 2_000_000_000 }], "f.kz", 5, 1, null, new Dictionary<string, string?>(), (_, _) => { }));
+            orphan = result.Output.Trim();
+            Assert.True(orphan.Length > 0 && orphan.All(char.IsAsciiDigit), $"the program wrote no pid: [{result.Output}]");
+            Assert.Equal(["call-timeout \"timed out after 2s\" at f.kz:7"], result.Words);
+            var since = System.Diagnostics.Stopwatch.StartNew();
+            while (CaptureTests.Lives(orphan) && since.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                Thread.Sleep(50);
+            }
+
+            Assert.False(CaptureTests.Lives(orphan), $"the process {orphan}, whose parent ended first, still runs {since.Elapsed} after the bound");
+        }
+        finally
+        {
+            if (orphan.Length > 0 && CaptureTests.Lives(orphan))
+            {
+                using var left = System.Diagnostics.Process.GetProcessById(int.Parse(orphan, System.Globalization.CultureInfo.InvariantCulture));
+                left.Kill();
+            }
+
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_process_that_ended_before_its_job_took_it_runs_without_one_and_one_that_runs_ends_where_its_job_is_refused()
+    {
+        // Windows joins a test's process to its job only after the process started: a refusal of a process that has ended by then reads
+        // it as a run with no job, not as a program that did not start; a refusal of one that runs ends it and throws. The hold stands in
+        // for the job, so that every system runs the three ends
+        var windows = OperatingSystem.IsWindows();
+        System.Diagnostics.Process Started(string command)
+        {
+            // its streams are the test's own pipes, so that a process left running holds none of the suite's
+            var info = new System.Diagnostics.ProcessStartInfo(windows ? "cmd.exe" : "/bin/sh")
+            {
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            info.ArgumentList.Add(windows ? "/c" : "-c");
+            info.ArgumentList.Add(command);
+            return System.Diagnostics.Process.Start(info)!;
+        }
+
+        Func<System.Diagnostics.Process, object> refused = _ => throw new System.ComponentModel.Win32Exception(5);
+        var job = new object();
+
+        using var ended = Started("exit 0");
+        ended.WaitForExit();
+        Assert.Null(Processes.Joined(ended, refused));
+
+        using var held = Started(windows ? "ping -n 30 127.0.0.1" : "sleep 30");
+        Assert.Same(job, Processes.Joined(held, _ => job)); // a join that holds gives the job
+        Assert.Throws<System.ComponentModel.Win32Exception>(() => Processes.Joined(held, refused));
+        Assert.True(held.HasExited, "a process whose join was refused while it ran still runs");
+    }
+
+    [Fact]
+    public void A_signal_the_command_passes_on_reaches_the_process_group_of_a_run_under_way()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return; // a process group is Linux's: on Windows a test's process ends with the command, whose end closes its job
+        }
+
+        // the terminal's interrupt reaches the command's group alone, and the command passes it on to the group of each test's process;
+        // a continue signal, 18, which every other process takes as nothing, so that its passing to the groups of the other tests of the
+        // suite under way leaves them as they are, ends this program with 7
+        Processes.BoundedRun? run = null;
+        var waiting = new Thread(() => run = Processes.Bounded("/bin/sh", ["-c", "trap 'exit 7' CONT; while true; do sleep 0.1; done"], null, TimeSpan.FromSeconds(20), whole: true));
+        waiting.Start();
+        var since = System.Diagnostics.Stopwatch.StartNew();
+        while (!waiting.Join(TimeSpan.FromMilliseconds(200)) && since.Elapsed < TimeSpan.FromSeconds(15))
+        {
+            Processes.Group.Forward(18);
+        }
+
+        waiting.Join();
+        Assert.Equal((7, true), (run!.Code, run.Answered));
     }
 
     [Theory]
@@ -158,8 +302,8 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
     public void A_run_whose_options_leave_every_test_out_or_name_a_tag_no_test_carries_ends_with_the_line_that_names_what_was_given(string? filter, string[] only,
         string[] exclude, string? line)
     {
-        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults, Q1 and Q11, and the words of the tags and of both,
-        // the reading of the build): a tag nobody wrote ends the run though a test is left; a run that picks only a skipped test is no such
+        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults, which answer Q1 and Q11 of comment 7772358161,
+        // and the words of the tags and of both, the reading of the build): a tag nobody wrote ends the run though a test is left; a run that picks only a skipped test is no such
         // end; and a run with neither option never ends so
         Assert.Equal(line, TestRunner.Unmatched(Picked, new TestOptions(filter, only, exclude, false, false)));
     }
@@ -195,10 +339,10 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
     }
 
     [Fact]
-    public void An_event_is_a_line_of_json_with_six_fields_the_lines_under_a_tests_line_unindented_and_control_characters_alone_escaped()
+    public void An_event_is_a_line_of_json_with_six_fields_the_lines_under_a_tests_line_unindented_and_quotes_backslashes_and_control_characters_alone_escaped()
     {
-        // Y18 (the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed there: the output, and
-        // escapes for control characters alone, where System.Text.Json's encoders escape a character outside the BMP and U+2028 too; the seed
+        // Y18 (the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed: the output, and the
+        // escapes of `Quoted`, the reading of the build, where System.Text.Json's encoders escape a character outside the BMP and U+2028 too; the seed
         // a string of its decimal digits, the greatest `ulong` among them, which a number beyond 2^53 would not keep in JavaScript: assumed, the
         // session's default, for RFC 8259 section 6)
         Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"passed\",\"ms\":12,\"seed\":\"5\",\"output\":\"x\\n\\ny\\ne\\n\"}\n",

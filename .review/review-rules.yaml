@@ -144,6 +144,12 @@ sections:
         the hold of the actor, and on one thread, where the scheduler runs the actor to its end during the wait,
         a reply that has no answer yet
         (knowledge/a-block-another-thread-frees-is-read-under-what-keeps-it.md).
+      - >-
+        Where this batch shows a handle of the process making memory or opening a descriptor (standard input's
+        reader, or a call on a file or a socket that no `File` or `TcpStream` holds) - memory that serves the whole
+        process made in the heap of the code that uses it first, or a descriptor a call holds across a wait that the
+        list of handles of the calling code's heap does not hold, so that a fall of that code frees or leaks it
+        (knowledge/a-handle-of-the-process-is-kept-by-no-heap-of-the-code-that-used-it-first.md).
 
   - name: knowledge and guides
     files: ["knowledge/*", "guides/*", "INDEX.md"]

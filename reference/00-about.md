@@ -259,6 +259,38 @@ Show(Sub<Loud>(1, Loud(2)))
 print("after")
 ```
 
+A `data` value that holds values of its own type, through a list or through a named union (D22), shows each of them inside
+its braces as its own text, at every depth (A4).
+
+Case: [data/equality-recursive.kz](../corpus/data/equality-recursive.kz)
+```kurz
+data Tree(int Value, List<Tree> Kids)
+
+a = Tree(1, [Tree(2, List<Tree>()), Tree(3, [Tree(4, List<Tree>())])])
+b = Tree(1, [Tree(2, List<Tree>()), Tree(3, [Tree(4, List<Tree>())])])
+print(a == b)
+print(a == Tree(1, [Tree(2, List<Tree>())]))
+print(a)
+```
+
+Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
+```kurz
+data Leaf(int Value)
+data Node(Tree Left, Tree Right)
+
+union Tree(Leaf, Node)
+
+int Sum(Tree tree) => match tree {
+    Leaf l => l.Value
+    Node n => Sum(n.Left) + Sum(n.Right)
+}
+
+t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
+print(Sum(t))
+print(t)
+print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))
+```
+
 ### A4 (decided, §8) The text of the other values
 
 The other values have a text that is derived from their type, as a `data` value has (A3). A list
@@ -382,6 +414,10 @@ print(w)
 Case: [data/print-union-field.kz](../corpus/data/print-union-field.kz)
 
 Case: [data/print-fields.kz](../corpus/data/print-fields.kz)
+
+Case: [data/equality-recursive.kz](../corpus/data/equality-recursive.kz)
+
+Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
 
 ### A5 (decided, §8) How a class declares its text
 

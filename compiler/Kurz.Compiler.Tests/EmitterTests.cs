@@ -2174,28 +2174,29 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // R1, section 3, "A long chain" (the owner, 2026-12-15, issue 829, comment 7734561806, "(c) A work list only where it is
         // needed"): the function that lets go of the environment of a closure whose captures can hold a function value, directly, through
-        // a field of a data value, an item of a list or a value of a map, or through a type parameter (assumed), puts it on the work list
-        // of closures, which the drain gives back to that function at 4; a closure that captures no function value, and one whose capture
-        // holds one only inside an instance, whose release has a work list of its own (assumed), is let go of as before, with no call of
-        // the list
-        const string text = "data F(int V, () => int G)\nclass Box(int N, () => int G)\n\n() => int Plain(int x, List<int> xs) => () => x + xs.Count\n() => int Direct(() => int g) => () => g() + 1\n() => int Field(F p) => () => p.V\n() => int Item(List<() => int> fs) => () => fs.Count\n() => int Valued(Map<int, () => int> m) => () => m.Count\n() => int Held(Box b) => () => b.N\n() => T Keep<T>(T x) => () => x\n\nc1 = Plain(1, [2])\nc2 = Direct(() => 3)\nc3 = Field(F(4, () => 5))\nc4 = Item([() => 6])\nmut table = Map<int, () => int>()\ntable[1] = () => 7\nc5 = Valued(table)\nc6 = Held(Box(8, () => 9))\nc7 = Keep(10)\nprint(c1() + c2() + c3() + c4() + c5() + c6() + c7())\n";
+        // a field of a data value, an item of a list or a value of a map, or through a type parameter its instantiation makes a function
+        // type, puts it on the work list of closures, which the drain gives back to that function at 4; a closure that captures no function
+        // value, the instantiation `Keep<int>` among them, whose closure holds an int alone (the reading of issue 39, comment 7762636568),
+        // and one whose capture holds one only inside an instance, whose release has a work list of its own (assumed), is let go of as
+        // before, with no call of the list
+        const string text = "data F(int V, () => int G)\nclass Box(int N, () => int G)\n\n() => int Plain(int x, List<int> xs) => () => x + xs.Count\n() => int Direct(() => int g) => () => g() + 1\n() => int Field(F p) => () => p.V\n() => int Item(List<() => int> fs) => () => fs.Count\n() => int Valued(Map<int, () => int> m) => () => m.Count\n() => int Held(Box b) => () => b.N\n() => T Keep<T>(T x) => () => x\n\nc1 = Plain(1, [2])\nc2 = Direct(() => 3)\nc3 = Field(F(4, () => 5))\nc4 = Item([() => 6])\nmut table = Map<int, () => int>()\ntable[1] = () => 7\nc5 = Valued(table)\nc6 = Held(Box(8, () => 9))\nc7 = Keep(10)\nc8 = Keep<() => int>(() => 11)\nk = c8()\nprint(c1() + c2() + c3() + c4() + c5() + c6() + c7() + k())\n";
         const string enlist = "call void @\"enlist.fn\"(ptr %a0)";
         var compilation = Compile(text, Builder.CheckRuntime(Builder.HostTarget!.Value));
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var ir = compilation.Program.Ir.ReplaceLineEndings("\n");
         string Drop(string function)
         {
-            var match = Regex.Match(ir, $"^define internal void @\"drop\\.[^\"]*\\.{function}(<[^\"]*>)?\\.lambda\\.[0-9]+\\.[0-9]+\"\\(ptr %a0, i32 %a1\\)[^\\n]*\\n(.*?)\\n\\}}\\n", RegexOptions.Multiline | RegexOptions.Singleline);
+            var match = Regex.Match(ir, $"^define internal void @\"drop\\.[^\"]*\\.{Regex.Escape(function)}\\.lambda\\.[0-9]+\\.[0-9]+\"\\(ptr %a0, i32 %a1\\)[^\\n]*\\n(.*?)\\n\\}}\\n", RegexOptions.Multiline | RegexOptions.Singleline);
             Assert.True(match.Success, $"no function that lets go of the environment of the lambda of `{function}` in the IR");
-            return match.Groups[2].Value;
+            return match.Groups[1].Value;
         }
 
-        foreach (var function in new[] { "Direct", "Field", "Item", "Valued", "Keep" })
+        foreach (var function in new[] { "Direct", "Field", "Item", "Valued", "Keep<() => int>" })
         {
             Assert.True(Drop(function).Contains(enlist, StringComparison.Ordinal), $"the closure of `{function}` takes no work list");
         }
 
-        foreach (var function in new[] { "Plain", "Held" })
+        foreach (var function in new[] { "Plain", "Held", "Keep<int>" })
         {
             Assert.False(Drop(function).Contains(enlist, StringComparison.Ordinal), $"the closure of `{function}` takes the work list");
         }

@@ -367,7 +367,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     private static readonly HashSet<string> CutCallees = new(StringComparer.Ordinal) { "actors/sleep-within.kz", "actors/interface-within.kz" };
 
     /// <summary>The cases built and run: fewer means the emitter refuses what it built before; Windows does not run the cases whose <c>system:</c> line names Linux, the stack overflows', nor build the cases of Linux's C library (<see cref="LinuxCCases"/>); of the cases whose <c>system:</c> line names Linux, those of running a program start programs of Linux, such as <c>sh</c>, <c>printf</c> and <c>mkfifo</c>. The number for Linux is the count measured with no margin in an image built locally from <c>ci/Dockerfile</c>, whose clang is the point release of the day it was built and not always the one of the image the gates job pulls by its digest (knowledge/the-gates-job-runs-in-its-image.md), so that one case that stops being built there turns it red, and a change that adds a case to the run raises it (#156); a green gates job shows only that its own image counts at least this number, and a count in that image is one run of the job on a pushed head with the number at 9999, past any count. The number for Windows is measured by one run of the Windows job with the number set to 9999, which fails and prints the count; between such runs it is a bound, the last count plus the cases a change since adds that run there (knowledge/the-run-floor-is-measured-not-merged.md), so a case that stops being built there may leave it green until the next count: it is a weaker gate than the Linux number.</summary>
-    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1131 : 1183;
+    private static readonly int RunFloor = OperatingSystem.IsWindows() ? 1139 : 1191;
 
     /// <summary>The cases that call a function of Linux's C library through <c>extern "C"</c> (R16), which no library of Windows holds: built and run on Linux alone, the link of a build for Windows refusing the name. Each entry names the functions the link refuses.</summary>
     internal static readonly string[] LinuxCCases =
@@ -433,6 +433,12 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
             "of 100000 closures under the fence (issue 829)",
         ["memory/closure-field-chain-freed.kz"] = "a million environments of closures alive at once, each in pages of its own, as in " +
             "`memory/closure-chain-freed.kz`, seen ending with `allocation-failed (40 bytes)`; `memory/closure-field-chain-short-freed.kz` frees the same chain of 100000 under the fence",
+        ["memory/closure-list-chain-long-freed.kz"] = "a million environments of closures and a million lists alive at once, past the limit of " +
+            "mappings of `memory/closure-chain-freed.kz`; `memory/closure-list-chain-freed.kz` frees the same chain of 50000 under the fence",
+        ["memory/closure-map-chain-long-freed.kz"] = "a million environments of closures and the blocks of a million maps alive at once, past " +
+            "the limit of mappings of `memory/closure-chain-freed.kz`; `memory/closure-map-chain-freed.kz` frees the same chain of 25000 under the fence",
+        ["memory/closure-parameter-chain-long-freed.kz"] = "a million environments of closures alive at once, past the limit of mappings " +
+            "of `memory/closure-chain-freed.kz`; `memory/closure-parameter-chain-freed.kz` frees the same chain of 100000 under the fence",
     };
 
     /// <summary>
@@ -716,8 +722,9 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// process of its own, a skipped one in none (<see cref="TestRunner.Write"/>), with the seed 0 and the trace on, the case's count of
     /// threads given each process, in the directory of its build: the header's lines hold the blocks and the counts, with the log line of
     /// each crash that a case of a crash leaves out (<see cref="LeftOut"/>) taken out of the standard error each test's block shows, and the
-    /// run's exit code is 1 where a case throws, else 0; a case that throws names the id and the place of the words under the first
-    /// <c>FAILED</c> line.
+    /// run's exit code is 1 where a case throws or its header's output holds a skipped test's line, since a skip fails a run that has no
+    /// <c>--allow-skips</c>, which no header names (Y3; chapter 12, assumed there), else 0; a case that throws names the id and the place of
+    /// the words under the first <c>FAILED</c> line.
     /// </summary>
     private static void TestCase(string relativePath, CaseHeader header, EmittedProgram program, string executable, string? threads)
     {
@@ -738,7 +745,8 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
             Assert.EndsWith($" at {relativePath}:{header.ErrorLine}", output[failed + 1], StringComparison.Ordinal);
         }
 
-        Assert.Equal(header.Expectation == Expectation.Throws ? 1 : 0, code);
+        var skipped = header.OutputLines.Any(l => l.StartsWith("test ", StringComparison.Ordinal) && l.Contains(" ... skipped (", StringComparison.Ordinal));
+        Assert.Equal(header.Expectation == Expectation.Throws || skipped ? 1 : 0, code);
     }
 
     [Fact]

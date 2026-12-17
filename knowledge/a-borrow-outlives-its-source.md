@@ -142,7 +142,11 @@ gave `Sum` the block `AddRange` had freed as it grew the list, and an `Add` ther
 an item, a part and `Contains`; each ended with the exit code 139 under the fenced allocator, where the
 C# compiler refuses it with `changed-while-held`. Since then `ListPlace` says `not supported` to a
 change of a list a variable declared before such an arm holds, in that arm (`ArmAssigns`), which
-checks of the same test block hold.
+checks of the same test block hold. Outside such an arm stage 1 still builds a change of the list the
+expression read: `print(xs.Contains(xs.RemoveAt(0)))`, which the C# compiler refuses with
+`changed-while-held`, prints `false` and `[2, 3]`, and with `ys = xs` before it `true`, `[2, 3]` and
+`[1, 2, 3]`, one call with two answers by whether another value holds the list; no block is freed there,
+since `RemoveAt` frees none. That shape stands open (issue 844).
 
 **Why:** a borrow is a claim about every path from the read to the last use, and the claim was
 checked only for the paths the author thought of. A program that frees nothing never shows the
@@ -151,7 +155,7 @@ defect; one whose freed blocks are given out again shows it as wrong output, not
 **How to apply:** every construct of the emitter that reads a place and keeps what it read past a
 call or a statement names what keeps the place unchanged: the checker's refusal within one
 expression (M7, `Semantics/Checker.Reads.cs`), an interpolation's holes among them, and in the compiler written in Kurz its
-refusal of an assignment and of a change of a list in an arm of a postfix `else` inside an expression (`ArmAssigns`), no state outside a function that holds a
+refusal of an assignment and of a change of a list in an arm of a postfix `else` inside an expression (`ArmAssigns`), a change of the list outside such an arm standing open (issue 844), no state outside a function that holds a
 list or a string (R13),
 the count a loop holds of its collection (C6), the place of an `asm` output into a variable or a
 path of fields found after the call, when the output is stored (R11), the count the name an arm binds holds, the count
@@ -171,7 +175,9 @@ that has none takes a count of what it read. A promise of another rule that no c
 place, F11's for a lambda, is no such name: a later rule can open a way to it, as K2's methods did,
 so every member that runs a program's code while it holds a place is listed (`SortBy`, X8). Each such construct of the C# compiler has a line in a fenced program of `ListTests`
 (an allocator that makes every freed block inaccessible), where a read after the free ends the run
-with the system's signal, and each of stage 1 a check in its test block of the refusal (`ArmAssigns`). A refusal of the checker names every form that changes a place, a `mut`
+with the system's signal; stage 1's fenced programs are those of strings and of lists that `SelfHostTests` runs under
+that allocator, for a construct of stage 1 that takes a count, the count an item's read takes (`ListItem`) among them, and
+the checks of its test block of the refusal (`ArmAssigns`) hold the refusal alone. A refusal of the checker names every form that changes a place, a `mut`
 argument, a `mut` method on a variable or a path of fields, an assignment, in every place a statement can stand inside an expression,
 each with a refused case and an allowed one. Gate: `compiler-tests` for the shapes those programs
 and the checker's tests hold; a new borrowing construct that no program reaches, and a change the

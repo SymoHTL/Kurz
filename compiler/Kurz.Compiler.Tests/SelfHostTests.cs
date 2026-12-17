@@ -106,10 +106,13 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
     /// <summary>
     /// Section 2 (issue 763): the time the compare of <c>stage2 ir</c> with <c>stage1 ir</c> gets, in seconds, from the build of stage 2 to
-    /// the last case, every case compared whatever the clock says (assumed: its value, about four times what it took in the image the
-    /// <c>gates</c> job runs in).
+    /// the last case, every case compared whatever the clock says, per system, as the floor of <see cref="RunTests"/> is: 75 on Linux,
+    /// about four times its 18.5 s in the image the <c>gates</c> job runs in, 360 on Windows, about four times the 89.7 s of run
+    /// 49936539676 of <c>compiler-windows</c>, and 75 on Arm, within which runs 49929021331 and 49936539670 of <c>compiler-arm</c> passed,
+    /// whose time no run that passes prints (assumed: the budget of each system, about four times its measured time, the default of the
+    /// question on pull request 855, comment 7791130982).
     /// </summary>
-    internal static readonly TimeSpan CompareBudget = TimeSpan.FromSeconds(75);
+    internal static readonly TimeSpan CompareBudget = TimeSpan.FromSeconds(OperatingSystem.IsWindows() ? 360 : 75);
 
     /// <summary>How many paths one <c>stage1 check</c> gets, so that its command line stays short on every system.</summary>
     private const int Chunk = 100;
@@ -433,10 +436,11 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// D10, M3, M4, R1: a program stage 1 builds lets go of every block of a `data` type that holds a value of its own type, of every list
     /// and of every string they held, once, under the fenced allocator and behind the count, as
-    /// <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/> holds it for strings, every block of a round holding a
-    /// string whose loss over the rounds alone passes the count. The program makes a chain and drops it in a loop, holds a tree in a field
-    /// and in a case of a union, changes a copy through a path of fields after the copy, holds blocks in a list and writes an item of a copy
-    /// of it, holds itself through a list and through another type, prints a chain of a type whose only counted field holds itself, and
+    /// <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/> holds it for strings; the chains of links and of strings
+    /// below are what passes the count where a leak keeps them, and a leak of another block of a round alone may stay under it. The
+    /// program makes a chain and drops it in a loop, holds a tree in a field and in a case of a union, changes a copy through a path of
+    /// fields after the copy, holds blocks in a list and writes an item of a copy of it, holds itself through a list and through another
+    /// type, prints a chain of a type whose only counted field holds itself, and
     /// makes chains of 100,000 links one after another, each let go of with no deeper stack than one link's: twelve behind the count, whose
     /// blocks pass it where they are kept, and one under the fence, which reads the frees of one chain as of twelve, where twelve took 10 of
     /// the 30 s of a run alone and met that limit on a loaded runner (issue 851); then 64 chains of 250 pairs of links of two types in turn,
@@ -1083,7 +1087,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// Section 2 (issue 763): stage 1 builds its own source into stage 2, and for that source and for every corpus case stage 1 reads,
     /// stage 2's <c>ir</c> gives what stage 1's gives, its exit code, its lines on standard error and the IR it wrote, byte for byte, as
-    /// Rust's build of itself compares the compiler its second stage builds with the one its first stage built; a difference names the
+    /// GCC's bootstrap runs a comparison test of its stage 2 and stage 3 compilers, of their object files (GCC's installation manual,
+    /// "Building a native compiler"); a difference names the
     /// case and the first line that differs (<see cref="IrDifference"/>), and the compare ends within <see cref="CompareBudget"/>.
     /// </summary>
     [Fact]

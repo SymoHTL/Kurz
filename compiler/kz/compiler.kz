@@ -2526,10 +2526,14 @@ Function | Fail ParseFunction(Cursor c) {
     return Unsupported(t.Line, "{Describe(t)} after the parameters of a function")
 }
 
-// A call that stands as a statement: `print` or a function's.
+// A call that stands as a statement: `print`, `eprint` (A17), which writes on standard error, or a function's.
 Stmt CallStatement(Call call) {
     if call.Callee == "print" && call.Args.Count == 1 {
         return Print(call.Line, call.Args[0], 1)
+    }
+
+    if call.Callee == "eprint" && call.Args.Count == 1 {
+        return Print(call.Line, call.Args[0], 2)
     }
 
     return Run(call.Line, call)
@@ -3917,6 +3921,14 @@ Bytes | Fail Generated(Emit e, Program program) {
         }
     }
 
+    // D10: the value of a block's type is the address of its block, its `type ptr` line written before the first structure, since
+    // clang refuses a structure that names such a type before that line, one of a type declared before it among them
+    for r in e.Records {
+        if IsBlock(e, RecordType(r.Id)) {
+            Global(e, "{Ir(RecordType(r.Id))} = type ptr\n")
+        }
+    }
+
     for r in e.Records {
         mut fields = List<string>()
         for f in r.Fields {
@@ -3924,8 +3936,7 @@ Bytes | Fail Generated(Emit e, Program program) {
         }
 
         if IsBlock(e, RecordType(r.Id)) {
-            // D10: the value is the address of its block, which holds the count of its holders and its type's number before its fields
-            Global(e, "{Ir(RecordType(r.Id))} = type ptr\n")
+            // D10: the block holds the count of its holders and its type's number before its fields
             Global(e, "{BlockIr(r.Id)} = type \{ i64, i32, {string.Join(", ", fields)} }\n")
         } else {
             Global(e, "{Ir(RecordType(r.Id))} = type \{ {string.Join(", ", fields)} }\n")
@@ -4899,20 +4910,20 @@ List<string> Cases(string name) {
 // M9: the type of a list's items, found again from its name, as the type a written name names.
 Type ItemOf(Emit e, ListOf l) => KeyType(e, l.Key)
 
-// D9, M9: the key of a written union may start with a list case, `List<int>|string`, so it is looked up among the unions before it is
-// read as a list's.
+// D9, M9: the key of a written union may start with a list case, `List<int>|string`, or a map case, `Map<string, int>|string`, so it
+// is looked up among the unions before it is read as a list's or a map's.
 Type KeyType(Emit e, string key) {
     if key == "Bytes" {
         return BytesType()
     }
 
+    if e.UnionAt.ContainsKey(key) {
+        return UnionOf(key)
+    }
+
     if key.StartsWith("Map<") {
         parts = MapParts(key)
         return MapOf(parts[0], parts[1])
-    }
-
-    if e.UnionAt.ContainsKey(key) {
-        return UnionOf(key)
     }
 
     if key.StartsWith("List<") {
@@ -6739,7 +6750,8 @@ void | Fail EmitAssign(Emit e, Assign a) {
 
     v = e.Vars[at]
     if v.Kind == 3 {
-        // S13, V9: `args = value` declares the name the top-level code sees already, as the C# checker reads it
+        // S13, V9: `args = value` is `redeclared`, the C# checker's reading of the question S13 and section 14 of the record hold open,
+        // `assign-immutable` under V8 being the other; which reading the language takes is that open question, not stage 1's
         return Fail(a.Line, "redeclared", "`args` is the program's arguments, which the top-level code sees (S13, V9)")
     }
 
@@ -7501,7 +7513,7 @@ Folded | Fail FoldIn(Expr x, Type reach) {
     match x {
         Num n => {
             if n.Past != "" {
-                return Unsupported(n.Line, "a constant past the bound this compiler folds a `long` in")
+                return Unsupported(n.Line, "a literal past {Bound()}, the bound this compiler folds a `long` in")
             }
 
             f = IntegerLiteral(n, reach)
@@ -8693,10 +8705,12 @@ Value | Fail Load(Emit e, Name n) {
 // a member of a value of another type is not read. No count is taken of the field read, which borrows its value as a parameter and a loop's variable
 // do (R1): nothing changes the variable it is read from while the statement uses it, since stage 1 reads a `mut` argument only at a
 // call that is its statement whole or the value that declares a variable whole (WholeCall), a method changes the fields of its
-// instance and no variable, and stage 1 refuses an assignment of that variable, and a `mut` argument of it, and a change of a list it holds, in an arm of a postfix
-// `else` inside the expression that read it (ArmAssigns, M7); a `data` value is a structure in its variable's own place, no block, or where IsBlock reads its type as one a block
-// with a count, which a path copies before it writes into it (D10, WritablePath), and an assignment to a field lets go of what
-// the field held only after it stored the new value (`StoreOver`) (`knowledge/a-borrow-outlives-its-source.md`).
+// instance and no variable, a field of an instance being read by `InstanceField`, whose read takes a count that the statement's
+// region holds, and stage 1 refuses an assignment of that variable, and a `mut` argument of it, and a change of a list it holds,
+// in an arm of a postfix `else` inside the expression that read it (ArmAssigns, M7); a `data` value is a structure in its
+// variable's own place, no block, or where IsBlock reads its type as one a block with a count, which a path copies before it
+// writes into it (D10, WritablePath), and an assignment to a field lets go of what the field held only after it stored the new
+// value (`StoreOver`) (`knowledge/a-borrow-outlives-its-source.md`).
 Value | Fail EmitMember(Emit e, Member m) {
     mut type = ""
     match m.Target {
@@ -13251,9 +13265,8 @@ void Hold(Emit e, Value v, int line) {
 // `syntax` at its line (O10). A hole of a string a variable or a field holds is borrowed across the holes after it, which change no
 // place: a hole stands on its line (L6), where a block holds one statement (L5) and an arm of `else` that assigns recovers no value
 // (O5), stage 1 reads a `mut` argument only at a call that is its statement whole or the value that declares a variable whole
-// (WholeCall), which no hole is, and it says `not supported` to an assignment of a counted place, and to a `mut` argument, and to a change of a list
-// in an arm of
-// `else` inside an expression (ArmAssigns).
+// (WholeCall), which no hole is, and it says `not supported` to an assignment of a counted place, and to a `mut` argument, and to
+// a change of a list in an arm of `else` inside an expression (ArmAssigns).
 Value | Fail EmitInterp(Emit e, Interp s) {
     mut pieces = List<Piece>()
     mut bytes = false
@@ -13413,10 +13426,11 @@ bool IsFormat(string format) {
 // every other member are not read. Its target is borrowed while its arguments run, which change no counted place: stage 1 reads no
 // `mut` argument, and says `not supported` to an assignment of a counted place and to a change of a list in an arm of `else` inside
 // an expression (ArmAssigns). A list's target is read before the arguments, with no count of its own: an item's read counts its
-// block (`ListItem`), a loose value its region holds, and the place of a variable or of a field changes while an argument is
-// evaluated only in an arm of a postfix `else`, which assigns no counted place and changes no list declared before it (`ArmAssigns`,
-// M7); a function reads no variable of its caller (F16), and stage 1 reads no `mut` parameter
-// (`knowledge/a-borrow-outlives-its-source.md`).
+// block (`ListItem`), a loose value its region holds, and an arm of a postfix `else` assigns no counted place and changes no list
+// declared before it (`ArmAssigns`, M7); a function reads no variable of its caller (F16), and stage 1 reads no `mut` parameter
+// (`knowledge/a-borrow-outlives-its-source.md`). Outside such an arm an argument still changes the list the target read, a
+// `RemoveAt` of it among them, `xs.Contains(xs.RemoveAt(0))`, which the C# checker refuses as `changed-while-held` (M7) and stage 1
+// builds, its answer standing on whether another value holds the list: an open shape (issue 844).
 Value | Fail EmitMemberCall(Emit e, Call m) {
     mut named = ""
     match m.Args[0] {
@@ -15540,6 +15554,9 @@ test "args is declared without mut: a declaration of its name and an assignment 
 test "eprint writes the text of its value to standard error, and a declaration of its name is redeclared" {
     check(Writes("eprint(1)\n", "  call void @print(i32 2, %kz.str "))
     check(Writes("print(1)\n", "  call void @print(i32 1, %kz.str "))
+    // a `void` function's body after `=>` is a statement, `eprint` among its calls
+    check(Writes("void Warn(string s) => eprint(s)\nWarn(\"x\")\n", "  call void @print(i32 2, %kz.str "))
+    check(Verdict("void Warn(string s) => eprint(s)\nWarn(\"x\")\n") == "ok true")
     check(Verdict("void eprint(string text) \{\n    print(text)\n}\nprint(1)\n") == "1 redeclared")
     check(Verdict("eprint = 1\nprint(eprint)\n") == "1 redeclared")
 }
@@ -15819,10 +15836,11 @@ test "a constant past an int is constant-overflow, a division by a constant zero
     check(Verdict("enum Plan \{ Free = 0 }\nx = 5\nprint(x / Plan.Free.Number)\n") == "ok true")
 }
 
-test "a literal of 19 digits a long holds is read, and one past a long is a ulong or constant-overflow" {
+test "a literal up to 2305843009213693952, the bound stage 1 folds a long in, is read, one past it is not supported but alone, and one alone past a long is a ulong or constant-overflow" {
     check(Verdict("long Big() => 2305843009213693952\nprint(Big())\n") == "ok true")
     check(Verdict("long Big() => -2305843009213693952\nprint(Big())\n") == "ok true")
     check(Verdict("long Big() => 9223372036854775807\nprint(Big())\n") == "1 not supported")
+    check(ErrorText("long Big() => 2305843009213693953\nprint(Big())\n") == "a literal past 2305843009213693952, the bound this compiler folds a `long` in")
     check(Verdict("print(9223372036854775808)\n") == "ok true")
     check(Verdict("print(99999999999999999999)\n") == "1 constant-overflow")
     check(Verdict("print(007)\n") == "ok true")
@@ -16312,6 +16330,10 @@ test "a data type that holds itself through its fields and the cases of unions i
     outer = "data A(B Inner)\ndata B(B Next)\nprint(1)\n"
     check(Writes(outer, "%\"stage1.d.A\" = type \{ %\"stage1.d.B\" }\n"))
     check(Writes(outer, "%\"stage1.d.B\" = type ptr\n"))
+    // a block's `type ptr` line stands before every structure, one of a type declared before it among them, which clang refuses
+    // to read before that line ("forward references to non-struct type")
+    later = "data A(int X, B Inner)\ndata B(int V, B | Leaf Rest)\ndata Leaf\na = A(1, B(2, Leaf))\nprint(a.X)\n"
+    check(Writes(later, "%\"stage1.d.B\" = type ptr\n%\"stage1.d.A\" = type \{ i32, %\"stage1.d.B\" }\n"))
 }
 
 test "a block is made by the runtime's Allocate with one count and its type's number, and its fields are read from it" {
@@ -16381,8 +16403,11 @@ test "a list or a map that holds one of its own type goes on the work list of it
 test "a named union that lists itself is union-cycle at the union of the cycle read last, through the unions it passes" {
     cat = "data Cat\n\n"
     check(Verdict("{cat}union A(Cat, B)\nunion B(int, A)\nprint(1)\n") == "4 union-cycle")
-    check(ErrorText("{cat}union A(Cat, B)\nunion B(int, A)\nprint(1)\n") == "`B` lists itself as a case through `A`, and a value of it would hold itself in place (D22)")
-    check(ErrorText("{cat}union A(Cat, B)\nunion B(int, C)\nunion C(string, A)\nprint(1)\n") == "`C` lists itself as a case through `A` and `B`, and a value of it would hold itself in place (D22)")
+    // E2 pins the id and the line; the text is held only to name each union of the cycle, its way among them
+    two = ErrorText("{cat}union A(Cat, B)\nunion B(int, A)\nprint(1)\n")
+    check(two.StartsWith("`B` ") && two.Contains("`A`"))
+    three = ErrorText("{cat}union A(Cat, B)\nunion B(int, C)\nunion C(string, A)\nprint(1)\n")
+    check(three.StartsWith("`C` ") && three.Contains("`A`") && three.Contains("`B`"))
     check(Verdict("{cat}union A(Cat, B)\nunion B(int, A)\nunion C(string, A)\nprint(1)\n") == "4 union-cycle")
     check(Verdict("{cat}union Pet(Cat, Herd)\nunion Herd(Pet, Cat)\nprint(1)\n") == "4 union-cycle")
     check(Verdict("{cat}union A(Cat, B)\nunion B(int, A)\nunion C(string, D)\nunion D(bool, C)\nprint(1)\n") == "6 not supported")
@@ -16529,6 +16554,10 @@ test "a list is made, changed through a mut variable, read by its count, an item
     check(Verdict("mut ys = List<string>()\nys.Add(\"a\")\nfor y in ys \{\n    print(y)\n}\nprint(ys == [\"a\"])\nprint(ys)\n") == "ok true")
     check(Verdict("data P(List<int> Xs)\nunion U(int, List<long>)\nU u = [1]\nprint(P([1]))\nprint(u)\nList<List<int>> m = [[1], []]\nprint(m[0][0])\n") == "ok true")
     check(Verdict("mut xs = List<List<int> | string>()\nxs.Add(\"a\")\nxs.Add([1, 2])\nprint(xs)\n") == "ok true")
+    check(Verdict("List<int> | string a = [1]\nxs = [a]\nprint(xs)\n") == "ok true")
+    // a union whose key starts with a map case is read as the union, not as a map, which a `match` of its item would not take
+    // (KeyType)
+    check(Verdict("Map<string, int> | string a = \"s\"\nxs = [a]\nfor b in xs \{\n    match b \{\n        string s => print(s)\n        else => print(0)\n    }\n}\n") == "ok true")
     check(!Writes("List<int> | string a = [1]\nxs = [a]\nprint(xs)\n", "getelementptr void"))
     check(Writes("xs = [1, 2]\nprint(xs)\n", " = call ptr @\"std.ListAllocate.\"(i64 2, i64 4, ptr "))
     check(Writes("xs = [1, 2]\nprint(xs)\n", " = call %kz.str @\"rt.common.ListText.\"(ptr "))
@@ -17282,7 +17311,7 @@ test "the line `; types:` gives each type it names the runtime's number, whereve
     for line in ["; types: IoError=\n", "; types: =3\n", "; types: IoError\n", "; types: Unused=200 \n"] {
         match ReadRuntime(TestRuntime("List").Replace("; types: Unused=200\n", line).Bytes) {
             Runtime => check(line == "; types: Unused=200 \n")
-            Fail f => check(f.Text == "its line `; types:` names a type without its number, as `Name=Number`")
+            Fail f => check(line != "; types: Unused=200 \n" && f.Text == "its line `; types:` names a type without its number, as `Name=Number`")
         }
     }
 
