@@ -6143,7 +6143,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
     if v.Kind == 3 {
         // S13, V9: `args = value` is `redeclared`, the C# checker's reading of the question S13 and section 14 of the record hold open,
         // `assign-immutable` under V8 being the other; which reading the language takes is that open question, not stage 1's
-        return Fail(a.Line, "redeclared", "`args` is the program's arguments, which the top-level code sees (S13, V9)")
+        return Fail(a.Line, "redeclared", "`args` is the program's arguments, which the top-level code sees (S13: whether `args = value` is `redeclared` or `assign-immutable` stands open)")
     }
 
     if !v.Mut {
