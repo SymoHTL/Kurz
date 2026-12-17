@@ -1147,9 +1147,10 @@ block among the blocks of tests of the file, in their order, where Rust's libtes
 a test's process reads no argument, as a test reads no `args` (Y5); the index is written in decimal digits alone,
 leading zeros taken, from 0 to one less than the count of those blocks, and any other value, an empty one among them,
 ends the process before any test with `error: test-variable (<the value>)` on standard error and the exit code 1, a
-value that is no UTF-8 with `error: test-variable (not unicode)`; what names the process of a row of a test with
-rows, and of the generated inputs of such a test (Y17), stands open (§14), the test's index and the row's, `3.2`,
-or one index for each row in the order of the file; the program run without the variable runs every
+value that is no UTF-8 with `error: test-variable (not unicode)`; the process of a row of a test with rows (Y17) is
+named by the test's index and the row's, `3.2`, so that a row added moves no other test's index (§13, the owner,
+2026-12-17, issue 39, comment 7798504137, Q4, "Test + row index, 3.2 (Recommended)"), and what names the process
+of the generated inputs of such a test stands open (§14); the program run without the variable runs every
 test in one process, one after another, a skipped one among them, since the runner alone reads a skip and starts no
 process for it (Y18), numbering its actors on across the tests, and writes the counts, with no count of tests not
 run, unlike Y3's summary, where the tests ran to their end, an error that ends the process ending the run with no
@@ -1192,6 +1193,9 @@ test "after" {
     print("after")
 }
 ```
+
+No case: of a row's `KURZ_TEST`, since this build refuses a test with parameters with `braces-required` (Y17), so that
+no run meets a row.
 
 ### Y13 (decided, §13) Case files under `kurz test`
 
@@ -1349,7 +1353,7 @@ fails that row alone and leaves the rows after it checked, at the cost of a star
 TF8's answer names against a `for` over rows). The result line of the generated inputs stands open (§14).
 
 No case: the parameters of a test stand outside this reference (chapter 0), and this build refuses them with
-`braces-required` at the line of the `test` (C1).
+`braces-required` at the line of the `test` (C1), so that no run meets a row or the `KURZ_TEST` of its process (Y12).
 
 ### Y18 (decided, §13) `--filter`, `--format json`, tags and `skip`
 
@@ -1481,9 +1485,8 @@ its usage holds no `--accept`.
 runs the tests of each mutant in processes of their own and lists every mutant that no test caught, with its
 file and line, as cargo-mutants, Stryker.NET and PIT do (§13, the owner, 2026-12-15, issue 833, TF14 of comment
 7735493454, "Built into kurz test"); the answer's "the compiler's types keeping every mutant buildable" is
-narrowed to what holds: every mutant the checker takes is built and run, and the rest are refused (§13, assumed
-there: the reading of the round of pull request 848, issue 39, a narrowing of the answer's words put to the owner
-on issue 39, comment 7791378708). `--mutate` ends
+narrowed to what holds: every mutant the checker takes is built and run, and the rest are refused (§13, the owner,
+2026-12-17, issue 39, comment 7798504137, Q3, "Narrow it (Recommended)"). `--mutate` ends
 with 0 where every mutant is caught and with 1 where one survives, each named, as every other failure of
 `kurz test` ends (Y3; §13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its
 default). The engine checks the tree of each mutant before it builds it and builds none the checker refuses, a

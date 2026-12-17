@@ -110,9 +110,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// about four times its 18.5 s in the image the <c>gates</c> job runs in, which pull request 855's description gives, 360 on Windows,
     /// about four times the 89.7 s of run 49936539676 of <c>compiler-windows</c>, and on Arm Linux's 75, within which runs 49929021331 and
     /// 49936539670 of <c>compiler-arm</c> passed, with no time measured on Arm, since no run that passes prints it, at the cost that a
-    /// compare near 75 s on Arm turns <c>compiler-arm</c> red, a job the ruleset does not require (HAZARD #30) (assumed: the budget of
-    /// Linux and of Windows about four times its measured time, and Linux's budget for Arm, the default of the question on pull request
-    /// 855, comment 7791130982).
+    /// compare near 75 s on Arm turns <c>compiler-arm</c> red, a job the ruleset does not require (HAZARD #30) (the owner, 2026-12-17,
+    /// pull request 855, comment 7798503066, on comment 7791130982, "Per system L75/W360/A75 (Recommended)").
     /// </summary>
     internal static readonly TimeSpan CompareBudget = TimeSpan.FromSeconds(OperatingSystem.IsWindows() ? 360 : 75);
 

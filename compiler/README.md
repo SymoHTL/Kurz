@@ -531,10 +531,10 @@ corpus case stage 1 reads, within a budget per system, 75 s on Linux, about four
 in, which pull request 855's description gives, 360 s on Windows, about four times the 89.7 s of run 49936539676 of
 `compiler-windows`, and on Arm Linux's 75 s, within which runs 49929021331 and 49936539670 of `compiler-arm` passed, with no time
 measured on Arm, at the cost that a compare near 75 s on Arm turns `compiler-arm` red, a job the ruleset does not require
-(HAZARD #30) *(assumed: the budget of Linux and of Windows about four times its measured time, and Linux's budget for Arm, the default of
-the question on pull request 855, comment 7791130982)* (section 2, issue 763; the
-command, its spelling and the compare *(assumed)*, and the compare in `SelfHostTests` *(assumed: the default of pull request 855,
-comment 7790062233, which the owner is asked)*). It refuses a command line without the file, without
+(HAZARD #30) (the owner, 2026-12-17, pull request 855, comment 7798503066, on comment 7791130982, "Per system L75/W360/A75
+(Recommended)") (section 2, issue 763; the
+command, its spelling and the compare *(assumed)*, and the compare in `SelfHostTests`, in every run of the compiler's tests: the
+owner, 2026-12-17, pull request 855, comment 7798503066, on comment 7790062233, "In SelfHostTests (Recommended)"). It refuses a command line without the file, without
 `--runtime` or without `-o` with the usage, a runtime's IR that cannot be read, that is not in the form `kurz runtime-ir` writes
 or is of the other build with the lines `error:`, `note:` and `help:` that `build` writes, an output that is the source with
 `error: the IR would be written over its source`, and an output that cannot be written with `error: the IR cannot be written`;
@@ -857,7 +857,7 @@ read go to the test's log by name, each with the count of the cases that stop at
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
 construct they do not read in one form (Q2 (a)). Q4, "Stage 1 gate only", is an answer on the change it was asked for, which built
 stage 1 and this gate and left the comparison of the stages open; the gate holds that comparison too, through `stage1 ir`
-*(assumed: the default of pull request 855, comment 7790062233, which the owner is asked)*. A test of its own builds one
+(the owner, 2026-12-17, pull request 855, comment 7798503066, on comment 7790062233, "In SelfHostTests (Recommended)"). A test of its own builds one
 program with stage 1 both ways, joined to the text of the first form and linked to the object of the second, and holds both to this
 compiler's program of it, the trace of its calls included, which on Linux names the frames of the program's function and of `main`.
 

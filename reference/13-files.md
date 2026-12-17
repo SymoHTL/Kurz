@@ -6564,9 +6564,8 @@ output handle and the input is Unicode, the conditions Microsoft's page of `Read
 wake, and where they do not hold a read in the console's line mode returns at the line's end alone,
 and a Ctrl-Z typed in that line stays in the text the read gives, as in Rust's read, so that the input
 does not end, the option's "Ctrl-Z ends the input" being read by its "as Rust" as Rust's read, where
-the console wakes at the Ctrl-Z *(assumed, §12: the reading of the owner's answer of comment 7650080158
-by its "as Rust", question 2 of the reading of pull request 839's round at its default; Microsoft's
-page, not run)*. Typed text that holds a surrogate that is not one of a pair
+the console wakes at the Ctrl-Z *(decided, §12: the owner, 2026-12-17, issue 39, comment 7798504137,
+Q2, "As Rust (Recommended)"; Microsoft's page, not run)*. Typed text that holds a surrogate that is not one of a pair
 is an `IoError` `InvalidData` with the number 0, a high surrogate that ends a read short of its bound,
 before a Ctrl-Z, among them, where Rust keeps it for the read after it, and a read the console ends
 at Ctrl-C with no text
@@ -6587,6 +6586,8 @@ access is an `IoError` `PermissionDenied` with Windows's 5, not the end *(decide
 2026-12-12, comment 7650080158, "PermissionDenied, as Rust")*.
 
 Both cases read the standard input a case is given, which holds nothing (chapter 0).
+
+No case: of a console's Ctrl-Z on Windows, since the standard input a case is given holds nothing and is no console (chapter 0).
 
 Case: [system/stdin-empty.kz](../corpus/system/stdin-empty.kz)
 ```kurz
