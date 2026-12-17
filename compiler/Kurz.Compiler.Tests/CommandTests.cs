@@ -420,7 +420,7 @@ public sealed class CommandTests : IDisposable
         Assert.DoesNotContain(lines, l => l.StartsWith("define internal void @kz.main(", StringComparison.Ordinal));
         foreach (var name in new[]
         {
-            "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "rt.common.AllocateString.", "rt.common.DigitCount.",
+            "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.TextOfULong.", "rt.common.Raise.", "rt.common.Same.", "rt.common.AllocateString.", "rt.common.DigitCount.",
             "rt.common.WriteDigits.", "std.StringTakeOver.", "retain.string\"", "release.string\"", "rt.common.FormatHex.", "rt.common.FormatLong.",
             "rt.common.Order.", "std.Find.", "std.BytesAt.", "std.SubstringCut.", "rt.common.NotCharBoundary.", "piece.string\"", "std.TrimStart.",
             "std.TrimEnd.", "rt.common.Allocate.", "rt.common.AllocationFailed.", "rt.common.ListText.", "rt.common.Utf8Invalid.",
@@ -433,6 +433,8 @@ public sealed class CommandTests : IDisposable
             "std.MapSlots.", "std.MapLongLookup.", "std.MapRehashMark.", "std.MapRehashPlace.", "std.MapEmpty.", "std.MapAdded.", "std.MapTripped.",
             "std.MapSwitched.", "std.MapGrow.", "std.MapGrown.", "std.MapCount.", "std.MapRetain.", "std.MapRelease.", "std.MapFree.",
             "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.",
+            "rt.common.TextOfDouble.", "rt.common.TextOfFloat.", "rt.common.FormatDouble.", "rt.common.FormatFloat.", "rt.common.TextOfDuration.",
+            "rt.sys.Now.", "rt.common.TextOfTimestamp.",
         })
         {
             // a copy of a function for a set of features (R18), `.for.` in its name, which the hashes of H1 reach, is no second definition
@@ -564,7 +566,7 @@ public sealed class CommandTests : IDisposable
         var emitted = Toolchain.Lines(Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: !release).Program!.Ir);
         foreach (var name in new[]
         {
-            "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.Raise.", "rt.common.Same.", "rt.common.AllocateString.", "rt.common.DigitCount.", "rt.common.WriteDigits.",
+            "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.TextOfULong.", "rt.common.Raise.", "rt.common.Same.", "rt.common.AllocateString.", "rt.common.DigitCount.", "rt.common.WriteDigits.",
             "std.StringTakeOver.", "release.string\"", "retain.string\"", "rt.common.FormatHex.", "rt.common.FormatLong.", "rt.common.Order.", "std.Find.",
             "std.BytesAt.", "std.SubstringCut.", "rt.common.NotCharBoundary.", "piece.string\"", "std.TrimStart.", "std.TrimEnd.",
             "rt.common.Allocate.", "rt.common.AllocationFailed.", "rt.common.ListText.", "rt.common.Utf8Invalid.", "rt.common.Utf8Lossy.", "std.Free.",
@@ -577,6 +579,8 @@ public sealed class CommandTests : IDisposable
             "std.MapSlots.", "std.MapLongLookup.", "std.MapRehashMark.", "std.MapRehashPlace.", "std.MapEmpty.", "std.MapAdded.", "std.MapTripped.",
             "std.MapSwitched.", "std.MapGrow.", "std.MapGrown.", "std.MapCount.", "std.MapRetain.", "std.MapRelease.", "std.MapFree.",
             "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.",
+            "rt.common.TextOfDouble.", "rt.common.TextOfFloat.", "rt.common.FormatDouble.", "rt.common.FormatFloat.", "rt.common.TextOfDuration.",
+            "rt.sys.Now.", "rt.common.TextOfTimestamp.",
         })
         {
             bool Defines(string l) => l.StartsWith("define ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal)

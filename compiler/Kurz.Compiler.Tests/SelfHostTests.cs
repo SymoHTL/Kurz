@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <c>compiler-windows</c> hold, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 326;
+    private static readonly int Floor = 423;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -1090,7 +1090,10 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// stage 2's <c>ir</c> gives what stage 1's gives, its exit code, its lines on standard error and the IR it wrote, byte for byte, as
     /// GCC's bootstrap runs a comparison test of its stage 2 and stage 3 compilers, of their object files (GCC's installation manual,
     /// "Building a native compiler"); a difference names the
-    /// case and the first line that differs (<see cref="IrDifference"/>), and the compare ends within <see cref="CompareBudget"/>.
+    /// case and the first line that differs (<see cref="IrDifference"/>), and the compare ends within <see cref="CompareBudget"/>. The
+    /// files are compared on as many threads as the machine has processors, each writing its IR into files of its own, as Rust's
+    /// compiletest hands its tests to libtest, which runs them on one thread per processor (<c>std::thread::available_parallelism</c>,
+    /// unless <c>RUST_TEST_THREADS</c> names a count); the differences are listed in the order of the files.
     /// </summary>
     [Fact]
     public void Stage_2_writes_the_ir_stage_1_writes_for_its_own_source_and_every_case_stage_1_reads()
@@ -1113,18 +1116,16 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 var written = Path.Combine(directory, name);
                 File.Delete(written);
                 var (code, _, error) = Processes.Capture(compiler, ["ir", file, "--runtime", stage1.TestIr, "-o", written], CorpusDirectory, CheckLimit);
-                return [$"exit {code}", .. Toolchain.Lines(error), .. File.Exists(written) ? Toolchain.Lines(File.ReadAllText(written)) : []];
+                List<string> lines = [$"exit {code}", .. Toolchain.Lines(error), .. File.Exists(written) ? Toolchain.Lines(File.ReadAllText(written)) : []];
+                File.Delete(written);
+                return lines;
             }
 
-            var failures = new List<string>();
-            foreach (var file in (string[])[source, .. read])
-            {
-                if (IrDifference(file, Ir(stage1.Executable, file, "stage1.ll"), Ir(stage2, file, "stage2.ll")) is { } difference)
-                {
-                    failures.Add(difference);
-                }
-            }
-
+            string[] files = [source, .. read];
+            var differences = new string?[files.Length];
+            Parallel.For(0, files.Length, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, i =>
+                differences[i] = IrDifference(files[i], Ir(stage1.Executable, files[i], $"stage1-{i}.ll"), Ir(stage2, files[i], $"stage2-{i}.ll")));
+            var failures = differences.OfType<string>().ToList();
             clock.Stop();
             output.WriteLine($"stage 2 built and its IR compared with stage 1's for its own source and {read.Count} corpus cases in {clock.Elapsed.TotalSeconds:F1} s");
             Assert.True(failures.Count == 0, $"stage 2 writes other IR than stage 1 for {failures.Count} files:\n{string.Join("\n", failures.Take(10))}");

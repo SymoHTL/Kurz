@@ -702,7 +702,8 @@ public static partial class Command
     /// the runtime a program of the compiler written in Kurz calls, each called by <c>kz.main</c> itself or by a helper of the emitter's that
     /// <c>kz.main</c> reaches, the release of a list, its text and the room of an item added among them, as <c>CommandTests</c> holds them,
     /// so that the emitter writes them into the module: <c>rt.common.Print.</c>, the print of a text that every print ends in,
-    /// <c>rt.common.TextOfLong.</c>, the text of a number, <c>rt.common.Raise.</c>, the raise of an exception, <c>rt.common.Same.</c>, the
+    /// <c>rt.common.TextOfLong.</c>, the text of a number, and <c>rt.common.TextOfULong.</c>, of a <c>ulong</c> (T3),
+    /// <c>rt.common.Raise.</c>, the raise of an exception, <c>rt.common.Same.</c>, the
     /// comparison of two strings, and the four that write an interpolation's pieces in one block, <c>rt.common.AllocateString.</c>, the
     /// room of a string, <c>rt.common.DigitCount.</c> and <c>rt.common.WriteDigits.</c>, the digits of a number counted and written, and
     /// <c>std.StringTakeOver.</c>, the block taken over as a string's; <c>retain.string</c> and <c>release.string</c>, the count of a
@@ -735,20 +736,24 @@ public static partial class Command
     /// gives a union of the runtime's types; a file written whole (S6), <c>rt.sys.OpenFile.</c>, <c>rt.sys.WriteFile.</c>, on Windows <c>rt.sys.WriteHandle.</c>, and
     /// <c>rt.sys.CloseFile.</c>;
     /// and the strings of a list joined (X6), <c>std.Join.</c>; a string split (X5), <c>std.Split.</c>;
-    /// and a part of a string replaced (X5), <c>std.Replace.</c>.
+    /// and a part of a string replaced (X5), <c>std.Replace.</c>; and the text of a <c>double</c> and of a <c>float</c> (A8, A14),
+    /// <c>rt.common.TextOfDouble.</c> and <c>rt.common.TextOfFloat.</c>, and with a format (X13), <c>rt.common.FormatDouble.</c> and
+    /// <c>rt.common.FormatFloat.</c>; and the text of a duration (A12), <c>rt.common.TextOfDuration.</c>; and the reading of the wall clock
+    /// (S15), <c>rt.sys.Now.</c>, and the text of a timestamp (A16), <c>rt.common.TextOfTimestamp.</c>.
     /// </summary>
-    internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
+    internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(ulong(n))\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
         + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n"
         + "mut xs = [n]\nxs.Add(n)\nxs[0] = n\nxs.Insert(0, n)\nprint(xs.RemoveAt(0))\nprint(xs[0..<1])\nprint(xs.Contains(n))\nzs = xs\n"
         + "xs.Clear()\nprint(zs)\nys = [s]\nprint(ys)\nb = s.Bytes\nprint(string.FromUtf8Lossy(b))\n"
         + "mut m = Map<string, int>()\nm[s] = n\nprint(m[s] ?? n)\nprint(m.ContainsKey(s))\nfor k, v in m {\n    print(\"{k}{v}\")\n}\n"
         + "print(m)\nw = m\nprint(m.Remove(s) ?? n)\nm.Clear()\nprint(w.Count)\nmut q = Map<int, int>()\nq[n] = n\nprint(q.Count)\n"
-        + "i = instant.Now\nprint(i.Elapsed < 1s)\n"
+        + "i = instant.Now\nprint(i.Elapsed < 1s)\nprint(i.Elapsed)\nclock = timestamp.Now\nprint(clock)\n"
         + "match File.ReadAll(s) {\n    Bytes r => print(r.Count)\n    IoError x => print(x.Code)\n}\n"
         + "print(Hex.Encode(Sha256.Hash(b)))\n"
         + "print(string.Join(s, ys))\n"
         + "print(u.Split(s))\n"
         + "print(u.Replace(s, t))\n"
+        + "d = n / 2.0\nf = float(d)\nprint(d)\nprint(f)\nprint(\"{d:F1}{f:F1}\")\n"
         + "match File.WriteAll(s, b) {\n    IoError x => print(x.Code)\n    else => print(0)\n}\n"
         + "match Command.New(s).Args(ys).Input(b).Output() {\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x.Code)\n    ExitError x => print(x.Program)\n}\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n";
