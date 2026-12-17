@@ -453,6 +453,14 @@ public sealed class CommandTests : IDisposable
         // in the order of the numbers, each once, and no name with a space, which would split it
         Assert.Equal(Enumerable.Range(0, types.Length), numbered.Values);
         Assert.DoesNotContain(types, t => t.LastIndexOf('=') < 1);
+        // the number the line gives each case of the union `CommandOutput` gives is the tag the runtime's IR stores for that case: in
+        // the body of `rt.sys.CommandOutput.`, the `store i8` into a union's slot right before the case's value goes into its payload
+        var body = string.Join('\n', lines.SkipWhile(l => !(l.StartsWith("define internal ", StringComparison.Ordinal) && l.Contains("@\"rt.sys.CommandOutput.", StringComparison.Ordinal)))
+            .TakeWhile(l => l != "}"));
+        var tags = Regex.Matches(body, @"store i8 ([0-9]+), ptr (%[\w.]+)(?:, !dbg ![0-9]+)?\n\s+(%[\w.]+) = getelementptr \{ i8, [^}\n]+\}, ptr \2, i32 0, i32 1(?:, !dbg ![0-9]+)?\n\s+store %""d\.(\w+)"" %[\w.]+, ptr \3\b")
+            .Select(m => (Case: m.Groups[4].Value, Tag: int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))).Distinct().OrderBy(t => t.Case, StringComparer.Ordinal);
+        List<string> union = ["ExitError", "IoError", "ProcessOutput"];
+        Assert.Equal(union.Select(c => (c, numbered[c])), tags);
         // the runtime of Windows numbers function types, `Ptr<extern"C"()=>int>` among them, whose names hold `=`: each word still
         // gives its number after its last `=`, in the order of the numbers, which stage 1 reads so on Windows (ReadRuntime)
         var windows = Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], Builder.CheckRuntime(Target.Windows), testBuild: true).Program!.Types;
