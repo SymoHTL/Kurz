@@ -323,14 +323,16 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// The program makes lists and drops them in a loop, grows one in a function and returns it, holds one in a field of a data value and
     /// in a case of a union, copies one and changes the copy by an item's write, by <c>Add</c>, by <c>Insert</c>, by <c>RemoveAt</c> and by
     /// <c>Clear</c>, holds strings in a list, walks a list a loop changes and one whose variable takes another list in the loop, and
-    /// makes the bytes of a string and a string of them; this
+    /// makes the bytes of a string and a string of them; and it walks a list a field of an instance holds by <c>Contains</c> and
+    /// <c>IndexOf</c>, the field read through a variable and named alone in a method, while their argument, a method of the instance,
+    /// gives the field another list, which the count of the field's read keeps (<c>InstanceField</c>); this
     /// compiler's program of it prints the same lines.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_list_it_made_once()
     {
         List<string> printed = ["exit 0", "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]",
-            "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: 9002100", "out: 4500"];
+            "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: 9002100", "out: 4500", "out: true", "out: 1", "out: true", "out: [z]"];
         foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
         {
             Assert.Equal(printed, BuiltByStage1(Lists, name, runtime));
@@ -367,6 +369,17 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         int Size(Held h) => match h {
             int n => n
             List<string> l => l.Count
+        }
+
+        class Bag(mut List<string> Xs) {
+            pub string Drop() {
+                Xs = ["z"]
+                return "b"
+            }
+
+            pub bool Has() {
+                return Xs.Contains(Drop())
+            }
         }
 
         mut round = 0
@@ -431,6 +444,13 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
         print(sum)
         print(kept)
+        one = Bag(["a", "b"])
+        print(one.Xs.Contains(one.Drop()))
+        two = Bag(["a", "b"])
+        print(two.Xs.IndexOf(two.Drop()))
+        three = Bag(["a", "b"])
+        print(three.Has())
+        print(three.Xs)
 
         """;
 
