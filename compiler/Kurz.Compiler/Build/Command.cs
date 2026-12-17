@@ -739,7 +739,8 @@ public static partial class Command
     /// and a part of a string replaced (X5), <c>std.Replace.</c>; and the text of a <c>double</c> and of a <c>float</c> (A8, A14),
     /// <c>rt.common.TextOfDouble.</c> and <c>rt.common.TextOfFloat.</c>, and with a format (X13), <c>rt.common.FormatDouble.</c> and
     /// <c>rt.common.FormatFloat.</c>; and the text of a duration (A12), <c>rt.common.TextOfDuration.</c>; and the reading of the wall clock
-    /// (S15), <c>rt.sys.Now.</c>, and the text of a timestamp (A16), <c>rt.common.TextOfTimestamp.</c>.
+    /// (S15), <c>rt.sys.Now.</c>, and the text of a timestamp (A16), <c>rt.common.TextOfTimestamp.</c>; and the end of a <c>throw</c> (O6),
+    /// <c>rt.common.Throw.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(ulong(n))\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
         + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n"
@@ -756,7 +757,8 @@ public static partial class Command
         + "d = n / 2.0\nf = float(d)\nprint(d)\nprint(f)\nprint(\"{d:F1}{f:F1}\")\n"
         + "match File.WriteAll(s, b) {\n    IoError x => print(x.Code)\n    else => print(0)\n}\n"
         + "match Command.New(s).Args(ys).Input(b).Output() {\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x.Code)\n    ExitError x => print(x.Program)\n}\n"
-        + "if args.Count > n {\n    eprint(s)\n    return n\n}\n";
+        + "if args.Count > n {\n    eprint(s)\n    return n\n}\n"
+        + "if args.Count < n {\n    throw s\n}\n";
 
     /// <summary>
     /// <c>kurz runtime-ir [--release] -o file.ll</c>: writes to the file the IR of the runtime of the machine's target and of <c>std/</c>, as
