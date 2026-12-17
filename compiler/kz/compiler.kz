@@ -862,9 +862,9 @@ bool IsRealWord(string word) => word == "double" || word == "float"
 // T2: the names of the integer types.
 bool IsIntegerWord(string word) => word == "int" || word == "long" || word == "byte" || word == "sbyte" || word == "short" || word == "ushort" || word == "uint" || word == "ulong"
 
-// T13, T24, T36, S25: `duration`, a span of time, `timestamp`, a time of the wall clock from 1970-01-01, and `instant`, a reading of
-// the monotonic clock, each the `i64` of its nanoseconds; the other time types (T29) are not read.
-bool IsTime(string word) => word == "instant" || word == "duration" || word == "timestamp"
+// T13, T24, T29, T36, S25: `duration`, a span of time, `timestamp`, a time of the wall clock from 1970-01-01, and `instant`, a reading
+// of the monotonic clock, each the `i64` of its nanoseconds, and `longduration`, the `i128` of a span's; `longtimestamp` is not read.
+bool IsTime(string word) => word == "instant" || word == "duration" || word == "timestamp" || word == "longduration"
 
 // L14: the nanoseconds of a unit of time, 0 for a word that is none; a unit of bytes is not read.
 long UnitFactor(string unit) => match unit {
@@ -909,7 +909,6 @@ bool IsRefused(string word) => match word {
     "throw" => true
     "decimal" => true
     "char" => true
-    "longduration" => true
     "longtimestamp" => true
     "asm" => true
     "naked" => true
@@ -1064,6 +1063,12 @@ Lexed | Fail LexNumber(Bytes source, int start, int line) {
     if fraction || exponent || tail == "f" || tail == "F" || tail == "d" || tail == "D" {
         // L11: a real literal, its digits as written without `_`, with `e` for the exponent's letter, and a suffix `f` or `d` after them
         return Lexed(Token(Tk.Number, "{RealDigits(source, start, at)}{RealSuffix(tail)}", line), stop)
+    }
+
+    if past && tail != "" && suffix == "" {
+        // L14, T29: a count with a unit past the range of a `long`, its decimal digits, which the read of the literal scales
+        // (UnitLiteral)
+        return Lexed(Token(Tk.Unit, "{RealDigits(source, start, at)}{tail}", line), stop)
     }
 
     if past {
@@ -1640,6 +1645,11 @@ Type ULongType() => Prim("ulong")
 Type InstantType() => Prim("instant")
 
 Type DurationType() => Prim("duration")
+
+Type LongDurationType() => Prim("longduration")
+
+// T29: a span of time, a `duration` or a `longduration`.
+bool IsSpan(Type type) => type == DurationType() || type == LongDurationType()
 
 Type TimestampType() => Prim("timestamp")
 
@@ -3491,9 +3501,9 @@ List<string> | Fail HoleWords(Token t) {
     return words
 }
 
-// L14, T29: a count with a unit of time, a `duration` of its nanoseconds, read as the call of `duration` with them, a name no
-// function of a file takes (IsKeyword); one past the range of a `duration`, which the C# checker reads as a `longduration`, is not
-// read.
+// L14, T29: a count with a unit of time, its nanoseconds, read as the call of `duration` with them, a name no function of a file
+// takes (IsKeyword): as a `long` where its count is of at most 18 digits and its nanoseconds fit one, else as their decimal digits,
+// a `-` before them where the literal is negative, which the read of the literal types (UnitValue).
 Expr | Fail UnitLiteral(Token t, bool negative) {
     if t.Text == "inexact" {
         // L14: a fraction that falls on no whole nanosecond (UnitFraction), `inexact-literal` where the literal is read
@@ -3508,18 +3518,19 @@ Expr | Fail UnitLiteral(Token t, bool negative) {
         at = at + 1
     }
 
-    count = Digits(t.Text.Substring(0, at))
+    digits = t.Text.Substring(0, at)
     unit = t.Text.Substring(at, bytes.Count - at)
-    if unit != "ns" && count > UnitMost(unit) {
-        return Unsupported(t.Line, "a duration past the range of a `duration` (L14, T29)")
+    mut args = List<Expr>()
+    if at > 18 || (unit != "ns" && Digits(digits) > UnitMost(unit)) {
+        args.Add(Num(t.Line, 0, "", WideText(Wide(negative, BigTimes(BigDigits(digits), UnitFactor(unit))))))
+        return Call(t.Line, "duration", args)
     }
 
-    mut value = count * UnitFactor(unit)
+    mut value = Digits(digits) * UnitFactor(unit)
     if negative {
         value = 0 - value
     }
 
-    mut args = List<Expr>()
     args.Add(Num(t.Line, value, "", ""))
     return Call(t.Line, "duration", args)
 }
@@ -5072,6 +5083,7 @@ string PrimIr(string name) => match name {
     "instant" => "i64"
     "duration" => "i64"
     "timestamp" => "i64"
+    "longduration" => "i128"
     "double" => "double"
     "float" => "float"
     else => "void"
@@ -5258,8 +5270,9 @@ bool Assignable(Emit e, Type from, Type to) {
         return CasesFor(e, from, CasesOf(e, to)).Count == 1
     }
 
-    // T8, T23: an integer widens into a wider one (Widens), and an integer and a `float` into a floating-point type (RealWidens)
-    return Widens(from, to) || RealWidens(from, to)
+    // T8, T23, T29: an integer widens into a wider one (Widens), an integer and a `float` into a floating-point type (RealWidens), and
+    // a `duration` into a `longduration`
+    return Widens(from, to) || RealWidens(from, to) || (from == DurationType() && to == LongDurationType())
 }
 
 // T23, T26: whether a number widens into a floating-point type without a word, as the C# compiler's `Types.Widens` reads it: every
@@ -5327,6 +5340,7 @@ Size Measure(Emit e, Type type) {
             "instant" => Size(8, 8)
             "duration" => Size(8, 8)
             "timestamp" => Size(8, 8)
+            "longduration" => Size(16, 16)
             "double" => Size(8, 8)
             "float" => Size(4, 4)
             else => Size(0, 1)
@@ -6392,6 +6406,15 @@ Shown ShowOf(Emit e, Value v) {
         return Shown(text, true)
     }
 
+    if v.Type == LongDurationType() {
+        // A12, T29: a `longduration` by the same function, from the two words of its 128 bits (the C# emitter's `TimeText`)
+        low = Got(e, "trunc i128 {v.Ir} to i64")
+        high = Got(e, "trunc i128 {Got(e, "lshr i128 {v.Ir}, 64")} to i64")
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfDuration.")}(i64 {low}, i64 {high})")
+        return Shown(text, true)
+    }
+
     if v.Type == TimestampType() {
         // A16: a timestamp by the runtime's `TextOfTimestamp`, RFC 3339's form in UTC, from the two words of its nanoseconds since
         // 1970 as 128 bits, as the C# emitter's `TimeText` passes them
@@ -6724,7 +6747,7 @@ void | Fail EmitSetField(Emit e, SetField s) {
         if IsTime(TypeName(type)) {
             // T39, S25: a member of a time value is read and never written, `assign-immutable` (M4), and one its type does not have
             // `unknown-name` (V10), as the C# checker's `MemberOf` gives them; through an immutable variable `assign-immutable` (D4)
-            if fixed || (type == DurationType() && (TotalScale(id) > 0 || id == "WholeNanoseconds")) || (type == InstantType() && id == "Elapsed") {
+            if fixed || (IsSpan(type) && TotalScale(id) > 0) || (type == DurationType() && id == "WholeNanoseconds") || (type == InstantType() && id == "Elapsed") {
                 return Fail(s.Line, "assign-immutable", "`{id}` is no field of a data value and cannot be assigned (M4)")
             }
 
@@ -6917,7 +6940,7 @@ Value | Fail Kept(Emit e, Expr x, Type want) {
     mut v = Value(NoType(), "", false)
     match x {
         Call c => {
-            if c.Callee == "[" {
+            if c.Callee == "[" || c.Callee == "duration" {
                 return Evaluate(e, x, want)
             }
 
@@ -7108,6 +7131,10 @@ Value | Fail Coerce(Emit e, Value v, Type type, int line) {
         return Fail(line, "sign-mix", "{Article(v.Type)} where {Article(type)} is required (T23)")
     }
 
+    if v.Type == LongDurationType() && type == DurationType() {
+        return Fail(line, "narrowing-conversion", "{Article(v.Type)} where {Article(type)} is required (T29)")
+    }
+
     if v.Type == VoidType() {
         return Unsupported(line, "a call with no value where a value stands")
     }
@@ -7142,6 +7169,15 @@ string Written(Type type) => string.Join(" | ", TypeName(type).Split("|"))
 Value Widen(Emit e, Value v, Type type) {
     if RealWidens(v.Type, type) {
         return ToReal(e, v, type)
+    }
+
+    if v.Type == DurationType() && type == LongDurationType() {
+        // T29: a `duration` as a `longduration`, extended by its sign (the C# emitter's `TimeBits`)
+        if v.Fixed {
+            return Value(type, v.Ir, true)
+        }
+
+        return Value(type, Got(e, "sext i64 {v.Ir} to i128"), false)
     }
 
     if v.Type == type || !IsInteger(v.Type) || !Widens(v.Type, type) {
@@ -7285,6 +7321,20 @@ bool Literal(Expr x) {
         Num n => only = n.Line > 0
         Unary u => only = (u.Op == "-" || u.Op == "~") && Literal(u.Operand)
         Binary b => only = (IsArithmetic(b.Op) || IsBits(b.Op)) && Literal(b.Left) && Literal(b.Right)
+        else => only = false
+    }
+
+    return only
+}
+
+// L17, T29: an expression of literals, as the C# checker's `IsLiteralOnly` reads one, that holds a count with a unit of time
+// (UnitLiteral), which the type that reaches it reaches whole.
+bool UnitOnly(Expr x) {
+    mut only = false
+    match x {
+        Call c => only = c.Callee == "duration"
+        Unary u => only = u.Op == "-" && UnitOnly(u.Operand)
+        Binary b => only = IsArithmetic(b.Op) && (UnitOnly(b.Left) || Literal(b.Left)) && (UnitOnly(b.Right) || Literal(b.Right)) && (UnitOnly(b.Left) || UnitOnly(b.Right))
         else => only = false
     }
 
@@ -8146,13 +8196,23 @@ bool IsNumberType(Type type) => IsInteger(type) || IsReal(type)
 // T31, T36: `+` and `-` of time values, as the C# checker's `TimeArithmetic` types them: two durations give a duration, two instants
 // their difference, a duration, and an instant and a duration, in either order for `+` and the instant first for `-`, an instant;
 // two timestamps their difference, a duration, and a timestamp and a duration, in either order for `+` and the timestamp first for
-// `-`, a timestamp (T13, T24); each raises `overflow` in every build where the result leaves the range of 64 bits, as the C# emitter
-// writes it, and two constant durations are folded at the build, where stage 1 says `not supported` to one of 19 digits of
-// nanoseconds (ConstantOf). Another operator, and an operand of another type beside a time value, are `type-mismatch` (T13, T18).
+// `-`, a timestamp (T13, T24); two spans of which one is a `longduration` a `longduration`, the other its sign extended, and a
+// `longduration` beside an instant `type-mismatch` (T29, T36); each raises `overflow` in every build where the result leaves the range
+// of its type, as the C# emitter writes it, and two constants are folded at the build, `constant-overflow` where the result leaves
+// that range (T6). A `longduration` beside a timestamp, a `longtimestamp`, is not read. Another operator, and an operand of another
+// type beside a time value, are `type-mismatch` (T13, T18).
 Value | Fail TimeArithmetic(Emit e, Binary b, string op, Value left, Value right) {
+    wide = left.Type == LongDurationType() || right.Type == LongDurationType()
     mut type = NoType()
-    if left.Type == DurationType() && right.Type == DurationType() && (op == "+" || op == "-") {
+    if IsSpan(left.Type) && IsSpan(right.Type) && (op == "+" || op == "-") {
         type = DurationType()
+        if wide {
+            type = LongDurationType()
+        }
+    } else if wide {
+        if (left.Type == TimestampType() && (op == "+" || op == "-")) || (right.Type == TimestampType() && op == "+") {
+            return Unsupported(b.Line, "a `longtimestamp`")
+        }
     } else if left.Type == InstantType() && right.Type == InstantType() && op == "-" {
         type = DurationType()
     } else if left.Type == InstantType() && right.Type == DurationType() && (op == "+" || op == "-") {
@@ -8177,14 +8237,17 @@ Value | Fail TimeArithmetic(Emit e, Binary b, string op, Value left, Value right
     }
 
     if left.Fixed && right.Fixed {
-        // each of at most 18 digits (ConstantOf), so that their sum and their difference fit a `long`
-        l = ConstantOf(left, b.Line)
-        r = ConstantOf(right, b.Line)
-        if op == "+" {
-            return Value(type, "{l + r}", true)
+        mut r = WideOf(right.Ir)
+        if op == "-" {
+            r = Wide(!r.Negative, r.Magnitude)
         }
 
-        return Value(type, "{l - r}", true)
+        sum = WideSum(WideOf(left.Ir), r)
+        if !WideFits(sum, TimeWidth(type)) {
+            return Fail(b.Line, "constant-overflow", "the result leaves the range of `{TypeName(type)}` (T6)")
+        }
+
+        return Value(type, WideText(sum), true)
     }
 
     mut instruction = "add"
@@ -8192,7 +8255,16 @@ Value | Fail TimeArithmetic(Emit e, Binary b, string op, Value left, Value right
         instruction = "sub"
     }
 
-    return Checked(e, instruction, left, right, type, b.Line)
+    return Checked(e, instruction, Widen(e, left, type), Widen(e, right, type), type, b.Line)
+}
+
+// T29: the bits of a time type, 128 for a `longduration` and 64 for the others.
+int TimeWidth(Type type) {
+    if type == LongDurationType() {
+        return 128
+    }
+
+    return 64
 }
 
 // The count of the bits of an integer of any size, 0 for 0.
@@ -8262,6 +8334,131 @@ List<long> BigShiftRight(List<long> big, int bits) {
     return out
 }
 
+// The sum of two integers of any size.
+List<long> BigAdd(List<long> a, List<long> b) {
+    mut out = List<long>()
+    mut long carry = 0
+    mut i = 0
+    while i < a.Count || i < b.Count {
+        mut long x = carry
+        if i < a.Count {
+            x = x + a[i]
+        }
+
+        if i < b.Count {
+            x = x + b[i]
+        }
+
+        out.Add(x & 4294967295)
+        carry = x / 4294967296
+        i = i + 1
+    }
+
+    if carry > 0 {
+        out.Add(carry)
+    }
+
+    return out
+}
+
+// The integer a text of decimal digits writes, as an integer of any size.
+List<long> BigDigits(string digits) {
+    b = digits.Bytes
+    mut List<long> big = List<long>()
+    for i in 0..<b.Count {
+        big = BigMulAdd(big, 10, long(b[i]) - 48)
+    }
+
+    return big
+}
+
+// T29: an integer of any size with its sign, a constant of a span type, whose range is that of 128 bits.
+data Wide(bool Negative, List<long> Magnitude)
+
+// The integer a text of decimal digits writes, a `-` before them where it is negative.
+Wide WideOf(string text) {
+    if text.StartsWith("-") {
+        return Wide(true, BigDigits(text.Substring(1, text.Bytes.Count - 1)))
+    }
+
+    return Wide(false, BigDigits(text))
+}
+
+// The decimal digits of an integer of any size with its sign, a `-` before them where it is less than 0, as an integer constant of the
+// IR writes them: its groups of nine digits, the least first, each the rest of a division by 10 to the 9th, limb by limb from the top.
+string WideText(Wide w) {
+    if w.Magnitude.Count == 0 {
+        return "0"
+    }
+
+    mut groups = List<long>()
+    mut rest = w.Magnitude
+    while rest.Count > 0 {
+        mut top = List<long>()
+        mut long remainder = 0
+        mut i = rest.Count - 1
+        while i >= 0 {
+            x = remainder * 4294967296 + rest[i]
+            top.Add(x / 1000000000)
+            remainder = x % 1000000000
+            i = i - 1
+        }
+
+        groups.Add(remainder)
+        mut List<long> quotient = List<long>()
+        mut j = top.Count - 1
+        while j >= 0 {
+            quotient.Add(top[j])
+            j = j - 1
+        }
+
+        while quotient.Count > 0 && quotient[quotient.Count - 1] == 0 {
+            quotient.RemoveAt(quotient.Count - 1)
+        }
+
+        rest = quotient
+    }
+
+    mut text = "{groups[groups.Count - 1]}"
+    if w.Negative {
+        text = "-{text}"
+    }
+
+    zeros = "000000000"
+    mut g = groups.Count - 2
+    while g >= 0 {
+        part = "{groups[g]}"
+        text = "{text}{zeros.Substring(0, 9 - part.Bytes.Count)}{part}"
+        g = g - 1
+    }
+
+    return text
+}
+
+// The sum of two integers of any size with their signs.
+Wide WideSum(Wide a, Wide b) {
+    if a.Negative == b.Negative {
+        return Wide(a.Negative, BigAdd(a.Magnitude, b.Magnitude))
+    }
+
+    if BigCompare(a.Magnitude, b.Magnitude) >= 0 {
+        return Wide(a.Negative, BigSub(a.Magnitude, b.Magnitude))
+    }
+
+    return Wide(b.Negative, BigSub(b.Magnitude, a.Magnitude))
+}
+
+// Whether an integer of any size with its sign lies in the range of a signed integer of `width` bits: a magnitude less than 2 to the
+// `width - 1`st, or that power itself where it is negative.
+bool WideFits(Wide w, int width) {
+    bits = BigBits(w.Magnitude)
+    if bits < width {
+        return true
+    }
+
+    return w.Negative && bits == width && BigCompare(w.Magnitude, BigShift(BigOf(1), width - 1)) == 0
+}
+
 Value | Fail Evaluate(Emit e, Expr x, Type want) {
     if Literal(x) {
         reach = Reach(e, want)
@@ -8288,12 +8485,15 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
         Call c => {
             if c.Callee == "[" {
                 v = Loose(e, ListLiteral(e, c, want))
+            } else if c.Callee == "duration" {
+                // L17, T29: the type that reaches a count with a unit of time types it
+                v = UnitValue(e, c, want)
             } else {
                 whole = EmitCall(e, c)
                 v = Loose(e, Unwrap(e, whole, c.Line))
             }
         }
-        Unary u => v = EmitUnary(e, u)
+        Unary u => v = EmitUnary(e, u, want)
         Binary b => v = EmitBinary(e, b, want)
         Member m => v = EmitMember(e, m)
         MatchExpr m => v = Loose(e, EmitMatch(e, m.Line, m.Subject, m.Arms, true, want, "", ""))
@@ -8461,13 +8661,19 @@ Value | Fail EmitMember(Emit e, Member m) {
         return Checked(e, "sub", now, target, DurationType(), m.Line)
     }
 
-    if target.Type == DurationType() {
-        // T39: `d.TotalSeconds` and its siblings, the count of nanoseconds as the nearest `double` divided by the nanoseconds of the
-        // unit, as the C# emitter's `DurationTotal` writes it, and `WholeNanoseconds`, the exact `long`; any other member is
-        // `unknown-name` (V10), C#'s components, `Seconds`, among them
+    if IsSpan(target.Type) {
+        // T39: `d.TotalSeconds` and its siblings, the count of nanoseconds as the nearest `double` (WideToDouble for a `longduration`)
+        // divided by the nanoseconds of the unit, as the C# emitter's `DurationTotal` writes it, and a `duration`'s `WholeNanoseconds`,
+        // the exact `long`; any other member is `unknown-name` (V10), C#'s components, `Seconds`, among them
         scale = TotalScale(m.Id)
         if scale > 0 {
-            count = Got(e, "sitofp i64 {target.Ir} to double")
+            mut count = ""
+            if target.Type == LongDurationType() {
+                count = WideToDouble(e, target.Ir)
+            } else {
+                count = Got(e, "sitofp i64 {target.Ir} to double")
+            }
+
             if scale == 1 {
                 return Value(DoubleType(), count, false)
             }
@@ -8475,11 +8681,11 @@ Value | Fail EmitMember(Emit e, Member m) {
             return Value(DoubleType(), Got(e, "fdiv double {count}, {RealIr(RealOf("{scale}", false).Bits)}"), false)
         }
 
-        if m.Id == "WholeNanoseconds" {
+        if m.Id == "WholeNanoseconds" && target.Type == DurationType() {
             return Value(LongType(), target.Ir, false)
         }
 
-        return Fail(m.Line, "unknown-name", "a `duration` has no member `{m.Id}` (V10)")
+        return Fail(m.Line, "unknown-name", "{Article(target.Type)} has no member `{m.Id}` (V10)")
     }
 
     if target.Type == TimestampType() {
@@ -8711,6 +8917,27 @@ void RaiseUnless(Emit e, string holds, int line) {
     Open(e, ok)
 }
 
+// T39: the nearest `double` of the 128 bits of a `longduration`, ties to even, made of 64-bit conversions as the C# emitter's
+// `WideToDouble` makes it: a count that fits 64 bits converts as one; any other magnitude is shifted right so that its highest bit is
+// bit 63, with bit 0 set where the shift dropped a bit that is not zero, converted, and scaled back by the shift, which is exact.
+string WideToDouble(Emit e, string value) {
+    low = Got(e, "trunc i128 {value} to i64")
+    fits = Got(e, "icmp eq i128 {Got(e, "sext i64 {low} to i128")}, {value}")
+    negative = Got(e, "icmp slt i128 {value}, 0")
+    magnitude = Got(e, "select i1 {negative}, i128 {Got(e, "sub i128 0, {value}")}, i128 {value}")
+    Use(e, "llvm.ctlz.i128", "declare i128 @llvm.ctlz.i128(i128, i1)")
+    zeros = Got(e, "call i128 @llvm.ctlz.i128(i128 {magnitude}, i1 false)")
+    shift = Got(e, "select i1 {fits}, i128 0, i128 {Got(e, "sub i128 64, {zeros}")}")
+    top = Got(e, "trunc i128 {Got(e, "lshr i128 {magnitude}, {shift}")} to i64")
+    dropped = Got(e, "and i128 {magnitude}, {Got(e, "sub i128 {Got(e, "shl i128 1, {shift}")}, 1")}")
+    sticky = Got(e, "zext i1 {Got(e, "icmp ne i128 {dropped}, 0")} to i64")
+    rounded = Got(e, "uitofp i64 {Got(e, "or i64 {top}, {sticky}")} to double")
+    power = Got(e, "bitcast i64 {Got(e, "shl i64 {Got(e, "add i64 {Got(e, "trunc i128 {shift} to i64")}, 1023")}, 52")} to double")
+    scaled = Got(e, "fmul double {rounded}, {power}")
+    signed = Got(e, "select i1 {negative}, double {Got(e, "fneg double {scaled}")}, double {scaled}")
+    return Got(e, "select i1 {fits}, double {Got(e, "sitofp i64 {low} to double")}, double {signed}")
+}
+
 // T38: whether the nanoseconds of a count, a `double`'s bits, of units of `scale` nanoseconds each fit 64 bits (Nanoseconds), as
 // the C# checker's `NanosecondsOf` finds them: less than 2 to the 63rd, or 2 to the 63rd itself where the count is negative; NaN and
 // an infinity fit none.
@@ -8754,6 +8981,79 @@ List<long> Nanoseconds(long bits, long scale) {
     return nanoseconds
 }
 
+// L14, T29: a count with a unit of time (UnitLiteral), typed as the C# checker's `CheckUnit` types it: in the span type that reaches
+// it (SpanReach), `constant-overflow` where it does not fit that type; else a `duration` where it fits one and a `longduration` where
+// it fits that, `constant-overflow` where it fits neither. A fraction that falls on no whole nanosecond is `inexact-literal`.
+Value | Fail UnitValue(Emit e, Call c, Type want) {
+    mut long value = 0
+    mut text = ""
+    match c.Args[0] {
+        Num n => {
+            value = n.Value
+            text = n.Digits
+        }
+        else => value = 0
+    }
+
+    if text == "inexact" {
+        return Fail(c.Line, "inexact-literal", "the fraction does not fall on a whole nanosecond (L14)")
+    }
+
+    reach = SpanReach(e, want)
+    if text == "" {
+        // a `long`, which both span types hold
+        if reach == LongDurationType() {
+            return Value(reach, "{value}", true)
+        }
+
+        return Value(DurationType(), "{value}", true)
+    }
+
+    w = WideOf(text)
+    if reach == DurationType() || (reach == NoType() && WideFits(w, 64)) {
+        if !WideFits(w, 64) {
+            return Fail(c.Line, "constant-overflow", "the duration does not fit a `duration` (T6, T29)")
+        }
+
+        return Value(DurationType(), text, true)
+    }
+
+    if !WideFits(w, 128) {
+        if reach == LongDurationType() {
+            return Fail(c.Line, "constant-overflow", "the duration does not fit a `longduration` (T6, T29)")
+        }
+
+        return Fail(c.Line, "constant-overflow", "the duration fits neither `duration` nor `longduration` (T6, T29)")
+    }
+
+    return Value(LongDurationType(), text, true)
+}
+
+// L17, T29, D9: the span type an expected type reaches a count with a unit of time with, as the C# checker's `Reach` takes it for
+// one: the type itself, or the one case of a union that is a time type, where it is a span type; none for another.
+Type SpanReach(Emit e, Type want) {
+    if IsSpan(want) {
+        return want
+    }
+
+    mut Type found = NoType()
+    if IsUnion(want) {
+        mut count = 0
+        for c in CasesOf(e, want) {
+            if IsTime(TypeName(c)) {
+                found = c
+                count = count + 1
+            }
+        }
+
+        if count != 1 || !IsSpan(found) {
+            found = NoType()
+        }
+    }
+
+    return found
+}
+
 // A call of a function of the file (F1, F6), each argument of its parameter's type or an `int` widened to its `long` (T8); of a
 // `data` type, its constructor (EmitRecord). A call of an enum's name is `syntax` (D18).
 Value | Fail EmitCall(Emit e, Call c) {
@@ -8762,22 +9062,7 @@ Value | Fail EmitCall(Emit e, Call c) {
     }
 
     if c.Callee == "duration" {
-        // L14: a count with a unit of time, its nanoseconds (UnitLiteral)
-        mut long value = 0
-        mut inexact = false
-        match c.Args[0] {
-            Num n => {
-                value = n.Value
-                inexact = n.Digits == "inexact"
-            }
-            else => value = 0
-        }
-
-        if inexact {
-            return Fail(c.Line, "inexact-literal", "the fraction does not fall on a whole nanosecond (L14)")
-        }
-
-        return Value(DurationType(), "{value}", true)
+        return UnitValue(e, c, NoType())
     }
 
     if c.Callee.StartsWith("[") {
@@ -9174,12 +9459,18 @@ string MakeBlock(Emit e, Type type, List<string> values) {
     return p
 }
 
-Value | Fail EmitUnary(Emit e, Unary u) {
+Value | Fail EmitUnary(Emit e, Unary u, Type want) {
     if u.Op == "mut" {
         return Unsupported(u.Line, "`mut` before an argument of a parameter that is not `mut`")
     }
 
-    written = Evaluate(e, u.Operand, NoType())
+    // L17: an operand of literals with a count of a unit of time takes the type that reaches the operation (UnitOnly)
+    mut Type reach = NoType()
+    if u.Op == "-" && UnitOnly(u.Operand) {
+        reach = want
+    }
+
+    written = Evaluate(e, u.Operand, reach)
     v = Promoted(e, written)
     if IsNullable(e, v.Type) {
         return Unsupported(u.Line, "`{u.Op}` on a value that may be `null`")
@@ -9210,12 +9501,17 @@ Value | Fail EmitUnary(Emit e, Unary u) {
         return Value(v.Type, Got(e, "xor {Ir(v.Type)} {v.Ir}, -1"), false)
     }
 
-    if v.Type == DurationType() {
-        // T31: the negation of a duration, a constant's at the build, else raising `overflow` in every build where it leaves the
-        // range, as the C# checker folds and its emitter writes it
+    if IsSpan(v.Type) {
+        // T29, T31: the negation of a span, a constant's at the build, `constant-overflow` where it leaves the range (T6), else raising
+        // `overflow` in every build where it does, as the C# checker folds and its emitter writes it
         if v.Fixed {
-            value = ConstantOf(v, u.Line)
-            return Value(v.Type, "{0 - value}", true)
+            w = WideOf(v.Ir)
+            flipped = Wide(!w.Negative, w.Magnitude)
+            if !WideFits(flipped, TimeWidth(v.Type)) {
+                return Fail(u.Line, "constant-overflow", "the result leaves the range of `{TypeName(v.Type)}` (T6)")
+            }
+
+            return Value(v.Type, WideText(flipped), true)
         }
 
         return Checked(e, "sub", Value(v.Type, "0", true), v, v.Type, u.Line)
@@ -9269,20 +9565,30 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         return NullTest(e, b, b.Left)
     }
 
-    // L17: a literal operand takes the type of the other operand (Reach), and two literal operands of a comparison each their own
-    // (L10's ladder), as the C# checker's `Operands` gives them
+    // L17: a literal operand takes the type of the other operand (Reach), two literal operands of a comparison each their own (L10's
+    // ladder), and two of another operation, one with a count of a unit of time (UnitOnly), the type that reaches the operation, as
+    // the C# checker's `Operands` gives them
+    leftLiteral = Literal(b.Left) || UnitOnly(b.Left)
+    rightLiteral = Literal(b.Right) || UnitOnly(b.Right)
+    mut reach = want
+    if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" {
+        reach = NoType()
+    }
+
     mut left = Value(IntType(), "0", true)
     mut right = Value(IntType(), "0", true)
-    if Literal(b.Left) && !Literal(b.Right) {
+    if leftLiteral && !rightLiteral {
         right = Evaluate(e, b.Right, NoType())
         left = Evaluate(e, b.Left, right.Type)
+    } else if rightLiteral && !leftLiteral {
+        left = Evaluate(e, b.Left, NoType())
+        right = Evaluate(e, b.Right, left.Type)
+    } else if leftLiteral {
+        left = Evaluate(e, b.Left, reach)
+        right = Evaluate(e, b.Right, reach)
     } else {
         left = Evaluate(e, b.Left, NoType())
-        if Literal(b.Right) && !Literal(b.Left) {
-            right = Evaluate(e, b.Right, left.Type)
-        } else {
-            right = Evaluate(e, b.Right, NoType())
-        }
+        right = Evaluate(e, b.Right, NoType())
     }
 
     if left.Type == VoidType() || right.Type == VoidType() {
@@ -9317,6 +9623,11 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         // T36, S25: two durations or two instants compare as their nanoseconds; a comparison of other operands is not read
         if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
             return TimeArithmetic(e, b, op, left, right)
+        }
+
+        if IsSpan(left.Type) && IsSpan(right.Type) && left.Type != right.Type {
+            // T29: a `duration` beside a `longduration` compares as one, its sign extended
+            return Compare(e, op, Widen(e, left, LongDurationType()), Widen(e, right, LongDurationType()), LongDurationType())
         }
 
         if left.Type != right.Type {
@@ -10479,10 +10790,12 @@ Value | Fail Conversion(Emit e, Call c) {
     return Value(target, Got(e, "trunc {from} {v.Ir} to {to}"), false)
 }
 
-// T10, T13, T36: a conversion to a time type, `duration(d)`, as the C# checker's `ConvertKind` reads it: one value, else
-// `argument-mismatch` (T10), of the type itself, kept as it is; a value of any other type, a number or another time type,
-// `type-mismatch`. A literal of a number, which the C# checker types by the time type that reaches it, and a call with no value or
-// a value of a union are not read.
+// T10, T13, T29, T36: a conversion to a time type, `duration(d)`, as the C# checker's `ConvertKind` reads it: one value, else
+// `argument-mismatch` (T10), the type that is converted to reaching a count with a unit of time (UnitValue); of the type itself, kept
+// as it is; a `duration` into a `longduration`, its sign extended, and back, `overflow` in every build where it does not fit, as the C#
+// emitter's `TimeConversion` writes it, and `constant-overflow` for a constant (T6); a value of another time type `type-mismatch`, and
+// of any other type, a literal of a number in the type of its own (L10), `type-mismatch` too. A call with no value and a value of a
+// union are not read.
 Value | Fail TimeConversion(Emit e, Call c) {
     Type target = Prim(After(c.Callee, 3))
     if c.Args.Count != 1 {
@@ -10490,11 +10803,12 @@ Value | Fail TimeConversion(Emit e, Call c) {
     }
 
     x = c.Args[0]
-    if Literal(x) {
-        return Unsupported(c.Line, "a conversion to a time type of a literal of a number")
+    mut Type want = NoType()
+    if UnitOnly(x) {
+        want = target
     }
 
-    v = Evaluate(e, x, NoType())
+    v = Evaluate(e, x, want)
     if v.Type == target {
         return v
     }
@@ -10503,7 +10817,34 @@ Value | Fail TimeConversion(Emit e, Call c) {
         return Unsupported(c.Line, "a conversion to a time type of a call with no value or of a union")
     }
 
-    return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, T13, T36)")
+    mut rule = "T13"
+    if v.Type == InstantType() || target == InstantType() {
+        rule = "T36"
+    }
+
+    if !IsTime(TypeName(v.Type)) {
+        return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, {rule})")
+    }
+
+    if !IsSpan(v.Type) || !IsSpan(target) {
+        return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is no `{TypeName(target)}` ({rule})")
+    }
+
+    if target == LongDurationType() {
+        return Widen(e, v, target)
+    }
+
+    if v.Fixed {
+        if !WideFits(WideOf(v.Ir), 64) {
+            return Fail(c.Line, "constant-overflow", "the constant does not fit {Article(target)} (T6, T29)")
+        }
+
+        return Value(target, v.Ir, true)
+    }
+
+    cut = Got(e, "trunc i128 {v.Ir} to i64")
+    RaiseUnless(e, Got(e, "icmp eq i128 {Got(e, "sext i64 {cut} to i128")}, {v.Ir}"), c.Line)
+    return Value(target, cut, false)
 }
 
 // T10, T23, T26: a conversion to or from a floating-point type, as the C# checker's `ConvertNumber` and its emitter's `ToFloating`
@@ -15342,9 +15683,9 @@ test "a count with a unit of time is a duration, and two durations compare as th
     check(Verdict("d = 2s\nprint(d < 2001ms)\nprint(-1ns < 0ns)\nprint(1days == 24h)\nprint(106751days > 1us)\n") == "ok true")
     check(Writes("print(3min > 2s)\n", "icmp sgt i64 180000000000, 2000000000"))
     check(Writes("print(-1h < 0ns)\n", "icmp slt i64 -3600000000000, 0"))
-    check(Verdict("print(106752days > 1s)\n") == "1 not supported")
+    check(Verdict("print(106752days > 1s)\n") == "ok true")
     check(Verdict("print(9223372036854775807ns > 9223372036854ms)\n") == "ok true")
-    check(Verdict("print(9223372036855ms > 1s)\n") == "1 not supported")
+    check(Verdict("print(9223372036855ms > 1s)\n") == "ok true")
     check(Verdict("print(5kb)\n") == "1 not supported")
     check(Verdict("print(5sec)\n") == "1 syntax")
     check(Verdict("print(1.5s)\n") == "ok true")
@@ -15370,7 +15711,8 @@ test "time values add and subtract as T31 and T36 type them, raising overflow in
     check(Verdict("d = 2s\nprint(d / d > d)\n") == "2 type-mismatch")
     check(Verdict("d = 2s\nprint(d + 1 > d)\n") == "2 type-mismatch")
     check(Verdict("t = instant.Now\nprint(-t > t)\n") == "2 type-mismatch")
-    check(Verdict("print(106751days + 1s > 1s)\n") == "1 not supported")
+    check(Verdict("print(106751days + 1s > 1s)\n") == "ok true")
+    check(Verdict("print(106751days + 1days > 1s)\n") == "1 constant-overflow")
     check(Writes("print(1500ms)\n", "rt.common.TextOfDuration.\"(i64 1500000000, i64 %t"))
     check(Writes("d = 2s\nprint(\"\{d}\")\n", "ashr i64"))
     check(Writes("t = instant.Now\nprint(t)\n", "rt.common.TextOfDuration."))
@@ -15493,7 +15835,55 @@ test "a core word where a variable's name stands is reserved-word, and a convers
     check(Verdict("t = timestamp.Now\nprint(duration(t))\n") == "2 type-mismatch")
     check(Verdict("d = 5s\nprint(timestamp(d))\n") == "2 type-mismatch")
     check(Verdict("print(instant(5s, 1s))\n") == "1 argument-mismatch")
-    check(Verdict("print(duration(5))\n") == "1 not supported")
+    check(Verdict("print(duration(5))\n") == "1 type-mismatch")
+    check(Verdict("print(duration(5000000000))\n") == "1 type-mismatch")
+    check(Verdict("print(duration(1.5))\n") == "1 type-mismatch")
+    check(Verdict("print(timestamp(-5))\n") == "1 type-mismatch")
+}
+
+test "a `longduration` is the 128 bits of a span, which a count past a `duration` and a sum with one take (T29)" {
+    check(Verdict("w = 110000days\nprint(w)\nlongduration n = -1500ms\nprint(n + w > w)\nprint(-w < n)\nprint(w.TotalDays)\n") == "ok true")
+    check(Writes("w = 110000days\nprint(w)\n", "alloca i128"))
+    check(Writes("w = 110000days\nprint(w)\n", "i128 9504000000000000000"))
+    check(Writes("w = 110000days\nprint(w)\n", "lshr i128 "))
+    check(Writes("w = 110000days\nprint(w.TotalSeconds)\n", "@llvm.ctlz.i128(i128 "))
+    check(Writes("w = 110000days\nprint(w.TotalSeconds)\n", "icmp ne i128 "))
+    check(Writes("longduration Wide(longduration a) => a\nd = 5s\nprint(Wide(d))\n", "sext i64 "))
+    check(Writes("longduration a = 100000days\nprint(duration(a + a))\n", "trunc i128 "))
+    check(WritesIn("longduration a = 100000days\nprint(a + a)\n", "llvm.sadd.with.overflow.i128", true))
+    check(Verdict("print(200000days)\n") == "ok true")
+    check(Verdict("d = 1s\nw = 110000days\nprint(d < w)\nprint(w != d)\n") == "ok true")
+    check(Writes("d = 1s\nw = 110000days\nprint(d < w)\n", "icmp slt i128 "))
+    check(Verdict("print(-9223372036854775808ns)\n") == "ok true")
+    check(Verdict("print(9223372036854775808ns)\n") == "ok true")
+    check(Verdict("duration d = 9223372036854775808ns\nprint(d)\n") == "1 constant-overflow")
+    check(Verdict("int | duration d = 106752days\nprint(d)\n") == "1 constant-overflow")
+    check(Verdict("int | duration d = 106751days\nprint(d)\n") == "ok true")
+    check(Verdict("print(170141183460469231731687303715884105728ns)\n") == "1 constant-overflow")
+    check(Verdict("print(-170141183460469231731687303715884105728ns)\n") == "ok true")
+    check(Verdict("longduration d = 170141183460469231731687303715884105728ns\nprint(d)\n") == "1 constant-overflow")
+    check(Verdict("print(100000days + 100000days)\n") == "1 constant-overflow")
+    check(Verdict("print(200000days + 1ns)\n") == "ok true")
+    check(Verdict("print(-(-9223372036854775808ns))\n") == "1 constant-overflow")
+    check(Verdict("print(duration(200000days))\n") == "1 constant-overflow")
+    check(Verdict("print(duration(longduration(200000days)))\n") == "1 constant-overflow")
+    check(Verdict("print(duration(longduration(5s)))\n") == "ok true")
+    check(Writes("d = 5s\nprint(longduration(d))\n", "sext i64 "))
+    check(Writes("longduration a = 100000days\nprint(duration(a + a))\n", "icmp eq i128 "))
+    check(Verdict("longduration x = 100000days + 100000days\nprint(x)\n") == "ok true")
+    check(Verdict("print(longduration(-(100000days + 100000days)))\n") == "ok true")
+    check(Verdict("d = 1s\nprint(d + 200000days)\n") == "2 constant-overflow")
+    check(Verdict("d = 1s\nprint(200000days - d)\n") == "2 constant-overflow")
+    check(Verdict("w = 110000days\nprint(w.WholeNanoseconds)\n") == "2 unknown-name")
+    check(Verdict("w = 110000days\nduration d = w\nprint(d)\n") == "2 narrowing-conversion")
+    check(Verdict("w = 110000days\nprint(instant.Now + w)\n") == "2 type-mismatch")
+    check(Verdict("w = 110000days\nprint(timestamp.Now + w)\n") == "2 not supported")
+    check(Verdict("t = timestamp.Now\nprint(longduration(t))\n") == "2 type-mismatch")
+    check(WideText(WideOf("-170141183460469231731687303715884105728")) == "-170141183460469231731687303715884105728")
+    check(WideText(WideOf("1000000000")) == "1000000000" && WideText(WideOf("-0")) == "0" && WideText(WideOf("000")) == "0")
+    check(WideText(WideSum(WideOf("5"), WideOf("-7"))) == "-2" && WideText(WideSum(WideOf("-5"), WideOf("7"))) == "2")
+    check(WideFits(WideOf("-9223372036854775808"), 64) && !WideFits(WideOf("9223372036854775808"), 64))
+    check(WideFits(WideOf("9223372036854775807"), 64) && !WideFits(WideOf("-9223372036854775809"), 64))
 }
 
 test "functions of one name are told apart by their parameters, and a call picks the one its arguments fit (F12 to F14)" {
