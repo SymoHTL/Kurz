@@ -17919,6 +17919,8 @@ test "a bare throw stands in the last statement of an arm of else, and outside i
     check(Verdict("{bad}m = 1\nG(m) else \{\n    Bad => \{\n        if m > 0 \{\n            throw\n        }\n\n        print(\"after\")\n    }\n}\n") == "10 throw-needs-value")
     check(Verdict("{bad}m = 1\nG(m) else \{\n    Bad => \{\n        print(\"in\")\n        if m > 0 \{\n            throw\n        }\n    }\n}\n") == "ok true")
     check(Verdict("{bad}G(1) else \{\n    Bad => print(\"bad\")\n}\n\nthrow\n") == "10 throw-needs-value")
+    // the case an arm took ends with its `else`, inside the statement too
+    check(Verdict("data Other(int O)\nint | Other F(int i) => Other(i)\nif (F(1) else \{ Other => 0 }) == 0 \{\n    throw\n}\n") == "4 throw-needs-value")
     check(Verdict("data Bad(int B)\nint | Bad F(int i) => Bad(i)\nint Same(int v) => v\nm = 1\nx = F(m) else \{\n    Bad => \{\n        if m > 0 \{\n            throw\n        }\n\n        Same(0)\n    }\n}\n\nprint(x)\n") == "8 throw-needs-value")
     check(Verdict("data Bad(int B)\nint | Bad F(int i) => Bad(i)\nx = F(1) else \{ Bad => throw }\nprint(x)\n") == "ok true")
     // an arm of an `else` inside a statement before the last throws its own case
@@ -17942,6 +17944,9 @@ test "a bare throw throws the case its arm took: the arm's type, the cases else 
     check(Writes("data Bad(int B)\ndata Worse(string W)\nvoid | Bad | Worse G(int i) \{\n    return Bad(i)\n}\n\nG(1) else \{\n    else => throw\n}\n", "%\"stage1.u.Bad|Worse\" = type"))
     circle = "data Circle(int R)\ndata NotFound\nCircle | void | NotFound Find(int i) \{\n    return Circle(i)\n}\n\n"
     check(!Writes("{circle}Circle Get(int i) \{\n    return Find(i) else \{\n        void => Circle(7)\n        else => throw\n    }\n}\n\nprint(Get(1).R)\n", "c\"Circle \{ R = \""))
+    // an `else` inside the arm's last statement leaves the arm its own case
+    outer = "data Bad(int B)\ndata Other(int O)\nvoid | Bad G(int i) \{\n    return Bad(i)\n}\n\nint | Other F(int i) => Other(i)\nG(1) else \{\n    Bad => \{\n        print(\"in\")\n        if (F(2) else \{ Other => 0 }) == 0 \{\n            throw\n        }\n    }\n}\n"
+    check(Writes(outer, "c\"Bad \{ B = \"") && !Writes(outer, "c\"Other \{ O = \""))
 }
 
 test "an assignment of a counted place declared before an arm of else inside an expression is not supported in that arm" {
