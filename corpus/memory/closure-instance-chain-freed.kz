@@ -4,9 +4,9 @@
 // rules: R1
 
 // each closure captures an instance whose field holds the closure before it: the instance ends the search, so the closure is released
-// as it is, and the release of the chain does not nest, since each instance's release has a work list of its own; a chain of 50000
-// links, an environment and an instance a link, 100000 blocks, as many as the fenced allocator holds alive at once on the runner of
-// the `gates` job
+// as it is, and the release of the chain does not nest, since an instance's release puts it on the thread's work list of its class,
+// which a release under way adds to and works off; a chain of 50000 links, an environment and an instance a link, 100000 blocks, the
+// most seen to pass under the fenced allocator on the runner of the `gates` job
 class Box(int N, () => int G)
 
 mut () => int f = () => 0
