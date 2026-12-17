@@ -292,7 +292,8 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
     [Fact]
     public void A_run_picks_the_tests_whose_name_holds_the_filter_that_carry_a_tag_of_only_and_none_of_exclude()
     {
-        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults): the part of the name's value, case-sensitive; a
+        // Y18 (§13, assumed: issue 833, comment 7772341891, which lists the defaults of the product pass of comment 7772358161): the part
+        // of the name's value, case-sensitive; a
         // union of the tags of `--only` given more than once; `--exclude` wins over `--only`; and the three joined as an and
         Assert.Equal("adds, renames a user, Renames twice, counts", PickedBy(null, [], []));
         Assert.Equal("renames a user", PickedBy("rename", [], []));
@@ -316,7 +317,8 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
     public void A_run_whose_options_leave_every_test_out_or_name_a_tag_no_test_carries_ends_with_the_line_that_names_what_was_given(string? filter, string[] only,
         string[] exclude, string? line)
     {
-        // Y18 (§13, assumed: issue 833, comment 7772341891, the product pass's defaults, which answer Q1 and Q11 of comment 7772358161,
+        // Y18 (§13, assumed: issue 833, comment 7772341891, which lists the defaults of the product pass of comment 7772358161, its Q1
+        // and Q11 among them,
         // and the words of the tags and of both, the reading of the build): a tag nobody wrote ends the run though a test is left; a run that picks only a skipped test is no such
         // end; and a run with neither option never ends so
         Assert.Equal(line, TestRunner.Unmatched(Picked, new TestOptions(filter, only, exclude, false, false)));
@@ -358,7 +360,7 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
         // Y18 (the owner, 2026-12-16, issue 833, comment 7772341891, "passed/failed/skipped (Recommended)"; assumed: the output, and the
         // escapes of `Quoted`, the reading of the build, where System.Text.Json's encoders escape a character outside the BMP and U+2028 too; the seed
         // a string of its decimal digits, the greatest `ulong` among them, which a number beyond 2^53 would not keep in JavaScript: assumed, the
-        // session's default, for RFC 8259 section 6)
+        // default of pull request 859, in its description, for RFC 8259 section 6)
         Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"passed\",\"ms\":12,\"seed\":\"5\",\"output\":\"x\\n\\ny\\ne\\n\"}\n",
             TestRunner.Event(Seventh, new TestResult(true, [], "x\n\ny", "e\n", 12), 5));
         Assert.Equal("{\"type\":\"test\",\"name\":\"a\",\"result\":\"failed\",\"ms\":3,\"seed\":\"18446744073709551615\",\"output\":\"thrown \\\"down\\\" at f.kz:8\\nx\\n\"}\n",

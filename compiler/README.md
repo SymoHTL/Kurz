@@ -527,8 +527,10 @@ joined or linked to it: where the runtime's IR names an object, the module `buil
 `build` joins to the runtime's text. Stage 1 builds its own source into stage 2, which writes the same IR for a file as stage 1
 does: `SelfHostTests` holds that, byte for byte, with the exit codes and the lines on standard error, for stage 1's source and every
 corpus case stage 1 reads, within a budget per system, 75 s on Linux, about four times its 18.5 s in the image the `gates` job runs
-in, 360 s on Windows, about four times the 89.7 s of a run of `compiler-windows`, and 75 s on Arm, within which runs 49929021331
-and 49936539670 of `compiler-arm` passed *(assumed: the budget of each system, about four times its measured time, the default of
+in, which pull request 855's description gives, 360 s on Windows, about four times the 89.7 s of run 49936539676 of
+`compiler-windows`, and on Arm Linux's 75 s, within which runs 49929021331 and 49936539670 of `compiler-arm` passed, with no time
+measured on Arm, at the cost that a compare near 75 s on Arm turns `compiler-arm` red, a job the ruleset does not require
+(HAZARD #30) *(assumed: the budget of Linux and of Windows about four times its measured time, and Linux's budget for Arm, the default of
 the question on pull request 855, comment 7791130982)* (section 2, issue 763; the
 command, its spelling and the compare *(assumed)*, and the compare in `SelfHostTests` *(assumed: the default of pull request 855,
 comment 7790062233, which the owner is asked)*). It refuses a command line without the file, without

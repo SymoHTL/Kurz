@@ -1283,8 +1283,8 @@ public sealed class ParserTests
     {
         // Y16, Y18, Y27: `tags` and its names, in the order written, `skip` and its reason, the value of a plain or raw literal, and `within`
         // and its literal, in any order before the block (the owner, 2026-12-16, issue 833, comment 7772341891, "Any order, once each"); a
-        // name after `tags` is a tag, `skip` and `tags` among them, while a word after the list's last name starts a word of its own; right
-        // after `tags`, such a word is a tag by the reading of the build, a question that stands open (§14; issue 833, comment 7788039600)
+        // name after `tags` or after a comma is a tag, and a word of a test there, `skip` and `tags` among them, is a tag by the reading of
+        // the build, an open point (§14; issue 833, comment 7788039600), while a word after the list's last name starts a word of its own
         var (tree, diagnostics) = Parse(program);
         Assert.Empty(diagnostics.Items);
         var test = Assert.IsType<TestDeclaration>(tree.Statements.Single());
@@ -1307,8 +1307,9 @@ public sealed class ParserTests
     [InlineData("test \"a\" skip \"\"\"\n    why\n    \"\"\" {\n}", "`skip` takes its reason")]
     public void A_word_after_a_tests_name_given_twice_or_without_what_it_takes_is_syntax_at_the_line_of_its_test(string program, string text)
     {
-        // Y18, Y27, E4 (assumed: issue 833, comment 7772341891, the product pass's defaults; the reason a literal of one line with no hole
-        // and at least one character, as a name is, Y1, the session's default): one `syntax` at the line of the `test`, the statement given up, and the file read
+        // Y18, Y27, E4 (assumed: issue 833, comment 7772341891, which lists the defaults of the product pass of comment 7772358161; the
+        // reason a literal of one line with no hole and at least one character, as a name is, Y1, the default of pull request 859, in its
+        // description): one `syntax` at the line of the `test`, the statement given up, and the file read
         // on after it
         var (tree, diagnostics) = Parse(program + "\nint x = 1");
         Assert.Equal([(ErrorIds.Syntax, 1)], diagnostics.Items.Select(d => (d.Id, d.Line)));

@@ -41,7 +41,7 @@ public sealed record TestOptions(string? Filter, IReadOnlyList<string> Only, IRe
     /// <summary>
     /// Y18: whether the run picks <paramref name="test"/>: the value of its name holds the part of <c>--filter</c>, case-sensitive, it
     /// carries a tag of <c>--only</c> where one is given, each given once or more a union, and none of <c>--exclude</c>, which wins over
-    /// <c>--only</c> (§13, assumed: issue 833, comment 7772341891, the product pass's defaults).
+    /// <c>--only</c> (§13, assumed: issue 833, comment 7772341891, which lists the defaults of the product pass of comment 7772358161).
     /// </summary>
     public bool Picks(TestEntry test)
     {
@@ -128,7 +128,8 @@ public static class TestRunner
     /// then the counts (<see cref="Summary"/>) or the summary's event, which names <paramref name="file"/>, the whole milliseconds of the
     /// run and the counts' line; each result passes through <paramref name="shown"/> first where it is given, as the corpus's runner takes
     /// a crash's log line off. The exit code: 0 where no test failed and none was skipped, or <c>--allow-skips</c> is given, else 1 (Y3,
-    /// Q4; §13, assumed: issue 833, comment 7772341891, the product pass's default for a skip). Where <paramref name="error"/> is given, a
+    /// Q4; §13, assumed: issue 833, comment 7772341891, which lists the defaults of the product pass of comment 7772358161, that of a
+    /// skip among them). Where <paramref name="error"/> is given, a
     /// failure of the run itself, which ends its schedule, is the command's own: its error on <paramref name="error"/> in the form the
     /// command writes its own failures in, the counts of the tests whose blocks stand, a test it did not reach counted in none of them, or
     /// the summary's event of those counts with the result <c>failed</c>, and the exit code 1 (Y3, Y18; the reading of issue 39, comment
@@ -179,8 +180,8 @@ public static class TestRunner
     /// file carries, naming what the command line gave, with its line feed: <c>error: no test matches the filter (part)</c>,
     /// <c>error: no test matches the tags (--only a --exclude b)</c>, the tags of <c>--only</c> first, each in the order given, or
     /// <c>error: no test matches the filter (part) and the tags (...)</c> where both are given; null where the run picks a test and every
-    /// tag given is a test's, and where neither is given (§13, assumed: issue 833, comment 7772341891, the product pass's defaults, and the
-    /// words of both and of the tags, the reading of the build).
+    /// tag given is a test's, and where neither is given (§13, assumed: issue 833, comment 7772341891, which lists the defaults of the
+    /// product pass of comment 7772358161, and the words of both and of the tags, the reading of the build).
     /// </summary>
     public static string? Unmatched(IReadOnlyList<TestEntry> tests, TestOptions options)
     {
@@ -319,7 +320,8 @@ public static class TestRunner
     /// words of a failed test, then each line its process wrote on standard output and then on standard error, each indented by four
     /// spaces as the words are, an empty line left empty (Y12; assumed: the order, the indent and both streams under every test's line,
     /// as <c>go test</c> writes a test's log indented under its result). Y18: a skipped test's block is its line alone,
-    /// <c>test "name" ... skipped (reason)</c> (§13, assumed: issue 833, comment 7772341891, the product pass's default).
+    /// <c>test "name" ... skipped (reason)</c> (§13, assumed: issue 833, comment 7772341891, which lists the defaults of the product pass
+    /// of comment 7772358161).
     /// </summary>
     public static string Block(TestEntry test, TestResult result, ulong seed)
     {
@@ -370,10 +372,10 @@ public static class TestRunner
     /// Y18: an event of <c>--format json</c>, one object on a line of its own, with the six fields in this order, written by
     /// System.Text.Json's <see cref="Utf8JsonWriter"/>, each string through <see cref="Quoted"/>, since the writer's encoders escape more
     /// than the control characters, a character outside the BMP and U+2028 among it (§13, assumed: issue 833, comment 7772341891, the
-    /// fields as decided, and the escapes of <see cref="Quoted"/>, the reading of the build, among the defaults of issue 39,
-    /// comment 7782813364). The seed is a string of its decimal digits, <c>"seed":"7"</c>, since
+    /// fields as decided, and the escapes of <see cref="Quoted"/>, the reading of the build, which the fix of the bullet on chapter 20
+    /// 1354 of the reading of issue 39, comment 7782813364, names). The seed is a string of its decimal digits, <c>"seed":"7"</c>, since
     /// RFC 8259 (section 6) names integers beyond 2^53 as not interoperable, JavaScript's <c>JSON.parse</c> rounds such a seed, and a seed
-    /// is given back to <c>--seed</c> (assumed: the session's default, for RFC 8259 section 6).
+    /// is given back to <c>--seed</c> (assumed: the default of pull request 859, in its description, for RFC 8259 section 6).
     /// </summary>
     internal static string Event(string type, string name, string result, long ms, ulong seed, string output)
     {
