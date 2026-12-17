@@ -1,8 +1,6 @@
 // expect: output
 // | 6
-// | Node { Left = Leaf { Value = 1 }, Right = Node { Left = Leaf { Value = 2 }, Right = Leaf { Value = 3 } } }
-// | true
-// rules: D22, D3, A3, A4, C4, C9, O8
+// rules: D22, C4, C9, O8
 
 data Leaf(int Value)
 data Node(Tree Left, Tree Right)
@@ -16,5 +14,3 @@ int Sum(Tree tree) => match tree {
 
 t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
 print(Sum(t))
-print(t)
-print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))

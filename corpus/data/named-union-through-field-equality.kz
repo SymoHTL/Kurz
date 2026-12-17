@@ -1,0 +1,17 @@
+// expect: output
+// | true
+// | false
+// | false
+// rules: D3, D22
+
+// two values whose fields hold a named union are equal where each field holds the same case with the same content: another value in
+// a case, and another case in a field, are no match
+data Leaf(int Value)
+data Node(Tree Left, Tree Right)
+
+union Tree(Leaf, Node)
+
+t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
+print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))
+print(t == Node(Leaf(1), Node(Leaf(2), Leaf(4))))
+print(t == Node(Leaf(1), Leaf(5)))

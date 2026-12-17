@@ -309,8 +309,9 @@ standard output as UTF-8 whatever the locale or the console's code page names (`
 `error: no test in <file>` and a `help:` line naming the form, and the exit code 1 (Y4, Q6).
 The parser reads a test's words after its name in any order, each once, `tags` with its names, `skip` with its reason and
 `within` with its bound, and the emitter's table of tests (`TestEntry`) carries the value of each test's name, its tags and its
-skip; a word given twice, `tags` with no name, a tag named twice and `skip` with no reason, a string literal of one line with no
-hole and at least one character, are `syntax` at the line of the `test` (Y27). `--filter <part>` picks the tests whose name's
+skip; a word given twice, `tags` or a comma with no name after it, a word of a test there being no name, a tag named twice
+and `skip` with no reason, a string literal of one line with no hole and at least one character, are `syntax` at the line of the
+`test` (Y27). `--filter <part>` picks the tests whose name's
 value holds the part, in its case, `--only <tag>` those that carry one of its tags and `--exclude <tag>` those that carry none of
 its tags, each of the two given as often as wanted, and the three join as an and (`TestOptions.Picks`); a run that picks no test,
 or names a tag no test carries, gets `error: no test matches the filter (<part>)`, `error: no test matches the tags (--only a
@@ -527,11 +528,13 @@ joined or linked to it: where the runtime's IR names an object, the module `buil
 `build` joins to the runtime's text. Stage 1 builds its own source into stage 2, which writes the same IR for a file as stage 1
 does: `SelfHostTests` holds that, byte for byte, with the exit codes and the lines on standard error, for stage 1's source and every
 corpus case stage 1 reads, within a budget per system, 75 s on Linux, about four times its 18.5 s in the image the `gates` job runs
-in, 360 s on Windows, about four times the 89.7 s of a run of `compiler-windows`, and 75 s on Arm, within which runs 49929021331
-and 49936539670 of `compiler-arm` passed *(assumed: the budget of each system, about four times its measured time, the default of
-the question on pull request 855, comment 7791130982)* (section 2, issue 763; the
-command, its spelling and the compare *(assumed)*, and the compare in `SelfHostTests` *(assumed: the default of pull request 855,
-comment 7790062233, which the owner is asked)*). It refuses a command line without the file, without
+in, which pull request 855's description gives, 360 s on Windows, about four times the 89.7 s of run 49936539676 of
+`compiler-windows`, and on Arm Linux's 75 s, within which runs 49929021331 and 49936539670 of `compiler-arm` passed, with no time
+measured on Arm, at the cost that a compare near 75 s on Arm turns `compiler-arm` red, a job the ruleset does not require
+(HAZARD #30) (the owner, 2026-12-17, pull request 855, comment 7798503066, on comment 7791130982, "Per system L75/W360/A75
+(Recommended)") (section 2, issue 763; the
+command, its spelling and the compare *(assumed)*, and the compare in `SelfHostTests`, in every run of the compiler's tests: the
+owner, 2026-12-17, pull request 855, comment 7798503066, on comment 7790062233, "In SelfHostTests (Recommended)"). It refuses a command line without the file, without
 `--runtime` or without `-o` with the usage, a runtime's IR that cannot be read, that is not in the form `kurz runtime-ir` writes
 or is of the other build with the lines `error:`, `note:` and `help:` that `build` writes, an output that is the source with
 `error: the IR would be written over its source`, and an output that cannot be written with `error: the IR cannot be written`;
@@ -739,7 +742,7 @@ among its cases, a `char`, `string.Join` of other than a string and a list of st
 `Output()` ends, `Input` of a string, a case of a union whose number is past 255, the `int?` of the `IndexOf` of a
 string and of a list, a read of a variable or a field of a nullable type, whose type the C# checker narrows by the flow before
 it (N3, N7), the text of a value that may be `null`, `null` where no type stands or where a type holds `null` in another form, a map of keys of another type or of
-values of an unnamed union, a map or a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
+values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
 whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a `longtimestamp`, a time of a
 count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a count of a unit of bytes, a second method of one name, an argument of a call of a name with more than one
@@ -819,7 +822,9 @@ that calls it (F16) and takes a `mut` parameter only at a call that is its state
 whole, a method changes the fields of its instance, whose read takes a count of its own, and no variable, and an arm of a postfix
 `else` inside an expression assigns no place of a counted type, and no field on a path through a block, declared before the arm, and
 passes no such variable as `mut`, and changes no list a variable declared before it holds, by a method or a write of an item, all of
-which stage 1 says `not supported` to (M7), a change of the list outside such an arm standing open (issue 844); an item read takes a
+which stage 1 says `not supported` to (M7), a change of the list outside such an arm standing open (issue 844) but for an argument
+of a member's call that changes the list or the map whose `mut` variable the call's target names, `xs.Contains(xs.RemoveAt(0))`,
+which stage 1 says `not supported` to at the call, where the C# checker says `changed-while-held` (M7, `HeldChange`); an item read takes a
 count of its own; and a literal holds no block. The runtime's
 `retain.string` and `release.string` count a string's block, the standard library's `ListRetain` and `ListRelease` a list's, and
 functions of the module, `stage1.retain.` and `stage1.release.` with the name of the type, the strings and lists a `data`
@@ -904,7 +909,7 @@ read go to the test's log by name, each with the count of the cases that stop at
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
 construct they do not read in one form (Q2 (a)). Q4, "Stage 1 gate only", is an answer on the change it was asked for, which built
 stage 1 and this gate and left the comparison of the stages open; the gate holds that comparison too, through `stage1 ir`
-*(assumed: the default of pull request 855, comment 7790062233, which the owner is asked)*. A test of its own builds one
+(the owner, 2026-12-17, pull request 855, comment 7798503066, on comment 7790062233, "In SelfHostTests (Recommended)"). A test of its own builds one
 program with stage 1 both ways, joined to the text of the first form and linked to the object of the second, and holds both to this
 compiler's program of it, the trace of its calls included, which on Linux names the frames of the program's function and of `main`.
 
@@ -2772,8 +2777,9 @@ function that lets go of it, 0 for all three. A closure whose captures can hold 
 directly or through a field of a data value, a case of a union, an item of a list or a key or a
 value of a map, which the checker reads for each instantiation of a lambda from the types its type
 arguments give (`Checker.CapturesFunction`), is the one kind of closure through which a chain of
-closures forms outside instances, a chain through instances not nesting either, since each
-instance's release has a work list of its own, and its environment is let go of from the work list of closures, one
+closures forms outside instances, a chain through instances not nesting either, since an instance's
+release puts it on the thread's work list of its class, one list for each class, which a release under
+way adds to and the drain works off (`Enlist`, the flag `kz.releasing`), and its environment is let go of from the work list of closures, one
 list for all of them, linked through its count (section 3: the owner, 2026-12-15, issue 829, comment
 7734561806, "(c) A work list only where it is needed"): its function puts it on the list at 0 and at
 3, where the third walk of a split release meets it the last time, does nothing at 1 and 2, and at 4,
@@ -2783,7 +2789,7 @@ closure is let go of as before: a program with none builds to the same IR. A cap
 parameter's type counts by the type each instantiation gives it, so that the closure of `Keep<int>`,
 which holds an int alone, takes no list and that of `Keep<() => int>` does (the reading of issue 39,
 comment 7762636568), and an instance ends the
-search, since its release has a work list of its own; such a closure's captures end when the drain
+search, since its release goes through the work list of its class; such a closure's captures end when the drain
 reaches it, after the value that held it, and of several that one value holds, which the third walk
 puts on the list in their order, the last ends first (section 3: the owner, 2026-12-16, issue 39,
 comment 7762453925, "(a) Last ends first (Recommended)"); pinned by the cases `memory/closure-chain-freed.kz`,
@@ -2802,12 +2808,12 @@ the releases of its fields' classes before its class is among the released. Pinn
 order, with a runtime that writes the descriptor of each file it closes, of an instance's fields, a
 block's, a list's items in a field and in an argument, a closure's captures in a block, a map's entries
 in an instance, in the order a `for` over the map gives, two plain values' handles before the instances
-they hold, fields `(a: A, h: File)`, whose `h` closes first, two lists and two maps in two fields
-whose items each hold a handle and an instance, the first one's handles, then the second's, then the
-first one's instances, then the second's, two closures in two fields that each capture a handle and
-an instance, whose handles close as the drain of the work list of closures reaches each closure, the
-last first, and whose instances go on the instances' own work list, which ends them after, and one
-list in two fields, ended once, each also
+they hold, fields `(a: A, h: File)`, whose `h` closes first, two lists, two maps and two closures in
+two fields whose items each hold a handle and an instance, the first one's handles, then the second's,
+then the first one's instances, then the second's, a list of two closures that each capture a handle,
+an instance and a function value, whose handles close as the drain of the work list of closures
+reaches each closure, the last first, and whose instances go on the instances' own work list, which
+ends them after, and one list in two fields, ended once, each also
 under the allocator that makes every freed block inaccessible. A `throw`, which no `else` catches, since an `else` takes the cases a call returns (O5),
 and a raise end the process with their error line, and no count is lowered there.
 A value of a block type is counted as an instance is, by the count in front of its type's number, as
@@ -4870,9 +4876,6 @@ round can ask about it by the rule's id.
   another type. An argument with an error of its own fits every parameter (E1), so the call passes its
   cases on, an item of a list literal among them; so does a lambda whose parameter is written with
   another type than the one the call passes, which the lambda's own check reports (F11).
-- S13 with V9: `args = value` among the top-level statements is `redeclared`, with a text that cites
-  S13 and V9. It is one reading of the question S13 and section 14 of the record hold open, where V8's
-  reading is `assign-immutable`, and no corpus case stands on it.
 - T27 with M9 and T19: `List()` with no type argument and no argument to infer it from is
   `cannot-infer`, the id T27 gives a type argument nothing fixes, and so is a generic type written
   without its type arguments (`Pair p`): T19 lets a use name them or leave them to be inferred, and

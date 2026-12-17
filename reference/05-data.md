@@ -304,22 +304,19 @@ print(a)
 A `data` value that holds values of its own type through a named union (D22) is equal to another by the content of every
 value it holds, at every depth, as through a list.
 
-Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
+Case: [data/named-union-through-field-equality.kz](../corpus/data/named-union-through-field-equality.kz)
 ```kurz
+// two values whose fields hold a named union are equal where each field holds the same case with the same content: another value in
+// a case, and another case in a field, are no match
 data Leaf(int Value)
 data Node(Tree Left, Tree Right)
 
 union Tree(Leaf, Node)
 
-int Sum(Tree tree) => match tree {
-    Leaf l => l.Value
-    Node n => Sum(n.Left) + Sum(n.Right)
-}
-
 t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
-print(Sum(t))
-print(t)
 print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))
+print(t == Node(Leaf(1), Node(Leaf(2), Leaf(4))))
+print(t == Node(Leaf(1), Leaf(5)))
 ```
 
 ### D4 (decided, §4) Immutable
@@ -994,6 +991,34 @@ union Herd(Pet, Cat)
 ```
 
 Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
+```kurz
+data Leaf(int Value)
+data Node(Tree Left, Tree Right)
+
+union Tree(Leaf, Node)
+
+int Sum(Tree tree) => match tree {
+    Leaf l => l.Value
+    Node n => Sum(n.Left) + Sum(n.Right)
+}
+
+t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
+print(Sum(t))
+```
+
+Case: [data/named-union-through-field-text.kz](../corpus/data/named-union-through-field-text.kz)
+```kurz
+// a value of a named union in a field is written as the `data` value of the case it holds, a field of a case in its own text
+data Leaf(int Value)
+data Node(Tree Left, Tree Right)
+
+union Tree(Leaf, Node)
+
+t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
+print(t)
+```
+
+Case: [data/named-union-through-field-equality.kz](../corpus/data/named-union-through-field-equality.kz)
 
 Case: [data/named-union-through-a-list.kz](../corpus/data/named-union-through-a-list.kz)
 ```kurz

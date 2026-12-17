@@ -4,8 +4,8 @@
 // rules: R1
 
 // each closure captures a list whose item is the closure before it, a capture that can hold a function value through an item of a
-// list: a chain of 50000 links, an environment and a list a link, 100000 blocks, as many as the fenced allocator holds alive at once
-// on the runner of the `gates` job
+// list: a chain of 50000 links, an environment and a list a link, 100000 blocks, the most seen to pass under the fenced allocator on
+// the runner of the `gates` job
 mut () => int f = () => 0
 for i in 0..<50000 {
     List<() => int> g = [f]

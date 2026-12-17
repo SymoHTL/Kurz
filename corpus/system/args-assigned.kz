@@ -1,0 +1,5 @@
+// expect: error assign-immutable at 4
+// rules: S13
+
+args = ["a"]
+print(args)

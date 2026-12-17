@@ -1868,6 +1868,9 @@ the file it opened before it returns, the error of that close ignored, so that a
 close alone fails gives `void`, as Rust's `fs::read` and `fs::write` drop their `File` *(assumed, §12:
 the reading of "as Rust's `fs::read` and `fs::write`", the owner, 2026-10-29, "Rust's types, Kurz
 casing", a default of the reading of the round of pull request 860, issue 39, comment 7783930482)*.
+The cost: on a file system that reports a write's error at its close alone, a network file system or a full disk quota
+among them, a `File.WriteAll` gives `void` while its bytes did not reach the file; a caller that needs the result of
+the close opens the file, writes it and closes it itself, with `Close()`, which gives `void | IoError` (S5).
 The descriptor of either call stands on the list of the handles of the heap of the
 code that makes the call while the call runs, so that where that code falls while its read or its write
 waits on the pool of threads for blocking calls, the fall closes it as it closes a `File` of that heap,
@@ -5115,10 +5118,10 @@ Top-level code sees `args`, a `List<string>` of the program's arguments without 
 the top-level statements see `args`: in a function it is `unknown-name`, as a top-level variable is
 (V10), and a function may name a parameter or a variable of its own `args`, while a top-level `args` of
 the program's own, `List<string> args = ["a"]`, is `redeclared` (§12, the owner, 2026-10-30, "Top-level
-code only"). Whether `args = value` among the top-level statements assigns to the program's `args`, a
-variable without `mut`, and is `assign-immutable`, as V8 reads `name = value` where the name is visible
-(§8), or declares one and is `redeclared`, as the program's own `args` above is under "Top-level code
-only" (§12), stands open (§14). A lambda written among the top-level statements sees `args`, as it sees a top-level variable it
+code only"). `args = value` among the top-level statements assigns to the program's `args`, a variable
+without `mut`, and is `assign-immutable`, as V8 reads `name = value` where the name is visible (§8) and
+as an assignment of any parameter without `mut` is (§12, the owner, 2026-12-17, issue 39, comment
+7798504137, Q1, "assign-immutable (V8)"). A lambda written among the top-level statements sees `args`, as it sees a top-level variable it
 captures (V10), so that within the top-level code `args` is a visible name, and a lambda's parameter or a
 block's variable named `args` there is `redeclared` (V9). `args` is declared without `mut`, so that
 `args.Add("x")` is `mut-required` (M5), and each call of `Environment.Args()` makes a new list.
@@ -5220,6 +5223,12 @@ print(count())
 Case: [system/args-without-mut.kz](../corpus/system/args-without-mut.kz)
 ```kurz
 args.Add("x")
+print(args)
+```
+
+Case: [system/args-assigned.kz](../corpus/system/args-assigned.kz)
+```kurz
+args = ["a"]
 print(args)
 ```
 
@@ -6514,13 +6523,14 @@ IoError | InvalidUtf8`, `null` at the end; one buffer serves the whole process, 
 each pull (§12, the owner, 2026-11-01, "A type Stdin" and "Also Stdin.ReadLine()"). That buffer, and the
 one a `ReadAll` whose read fails keeps its bytes in, is made under the lock in a heap of the reader's
 own, which lives as long as the process, whichever code reads first, so that a crash of that code, an
-`attempt`'s or an actor's, leaves the buffer and its bytes to the reads after it, as Rust's `Stdin`
-keeps its `BufReader` in a static of the process *(assumed, §12: issue 771, the reading of "one buffer
+`attempt`'s or an actor's, leaves the buffer and its bytes to the reads after it, as Rust's `stdin()`
+keeps its `BufReader` in a `static` of the process, `INSTANCE`, a `OnceLock<Mutex<BufReader<StdinRaw>>>` made at
+its first call (`library/std/src/io/stdio.rs` of the Rust repository, read on 2026-12-17) *(assumed, §12: issue 771, the reading of "one buffer
 serves the whole process")*. The bytes a fill of the buffer takes while that code falls stay in the
 buffer for the reads after the fall *(assumed, §12: the reading of "one buffer serves the whole
-process", a default of the reading of the round of pull request 860, issue 39, comment 7783930482)*; this build keeps the reader's lock, which a
-fill holds across its wait (S3) and no fall gives back, so that a read after such a fall waits with no
-end and no read gets those bytes (issue 857). The lines are read
+process", a default of the reading of the round of pull request 860, issue 39, comment 7783930482)*; this build departs from it, a
+defect of this build (issue 857): it keeps the reader's lock, which a fill holds across its wait (S3) and no fall gives back, so that a
+read after such a fall waits with no end and no read gets those bytes. The lines are read
 as a file's are: `\n` and `\r\n` end a line and are taken off it, no empty line follows the last line
 break, a line that is not UTF-8 ends the read with `InvalidUtf8` (T15), `Stdin.Lines()` stands as a
 `for` loop's collection alone, a failure leaves the loop as a call's case leaves it, and the next read
@@ -6554,9 +6564,8 @@ output handle and the input is Unicode, the conditions Microsoft's page of `Read
 wake, and where they do not hold a read in the console's line mode returns at the line's end alone,
 and a Ctrl-Z typed in that line stays in the text the read gives, as in Rust's read, so that the input
 does not end, the option's "Ctrl-Z ends the input" being read by its "as Rust" as Rust's read, where
-the console wakes at the Ctrl-Z *(assumed, §12: the reading of the owner's answer of comment 7650080158
-by its "as Rust", question 2 of the reading of pull request 839's round at its default; Microsoft's
-page, not run)*. Typed text that holds a surrogate that is not one of a pair
+the console wakes at the Ctrl-Z *(decided, §12: the owner, 2026-12-17, issue 39, comment 7798504137,
+Q2, "As Rust (Recommended)"; Microsoft's page, not run)*. Typed text that holds a surrogate that is not one of a pair
 is an `IoError` `InvalidData` with the number 0, a high surrogate that ends a read short of its bound,
 before a Ctrl-Z, among them, where Rust keeps it for the read after it, and a read the console ends
 at Ctrl-C with no text
@@ -6577,6 +6586,8 @@ access is an `IoError` `PermissionDenied` with Windows's 5, not the end *(decide
 2026-12-12, comment 7650080158, "PermissionDenied, as Rust")*.
 
 Both cases read the standard input a case is given, which holds nothing (chapter 0).
+
+No case: of a console's Ctrl-Z on Windows, since the standard input a case is given holds nothing and is no console (chapter 0).
 
 Case: [system/stdin-empty.kz](../corpus/system/stdin-empty.kz)
 ```kurz

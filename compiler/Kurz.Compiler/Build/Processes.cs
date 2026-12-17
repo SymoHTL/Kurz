@@ -50,11 +50,18 @@ public static class Processes
     /// (assumed: issue 39, comment 7543506745): on Linux the program starts in a process group of its own, which the limit ends whole
     /// (<see cref="Group"/>), and on Windows it is put into a job object, which the limit ends whole and which ends what is left in it
     /// when the run ends (<see cref="Job"/>). A process that left the group, or that the program started before it joined its job,
-    /// is not reached, and a program that ended before it joined its job ran without one (<see cref="Joined"/>).
+    /// is not reached, and a program that ended before it joined its job ran without one (<see cref="Joined"/>). A run of the whole takes
+    /// no <paramref name="input"/>, which the group gives no pipe to write (<see cref="Group"/>): the two together are refused before any
+    /// start.
     /// </summary>
     public static BoundedRun Bounded(string file, IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan limit, IReadOnlyDictionary<string, string?>? environment = null, string? input = null, bool whole = false)
     {
         ArgumentNullException.ThrowIfNull(arguments);
+        if (whole && input is not null)
+        {
+            throw new ArgumentException("a run of the whole group or job takes no input", nameof(input));
+        }
+
         try
         {
             using IStarted? process = whole && OperatingSystem.IsLinux()

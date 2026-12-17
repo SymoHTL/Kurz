@@ -45,7 +45,8 @@ every other closure is released as it is, at no added cost (§3, the owner, 2026
 comment 7734561806, "(c) A work list only where it is needed"); the cost is an analysis of captures in
 the checker, which reads each lambda's captures, and the closures that take the work list are released
 in another order. A chain of closures forms through instances too, and its release does not nest
-either, since each instance's release has a work list of its own. A capture can hold a function value
+either, since an instance's release puts it on the thread's work list of its class, which a release under way
+adds to and works off. A capture can hold a function value
 directly or through a field of a data value, a case of a union, an item of a list or a key or a value of
 a map, a capture of a type parameter's type counts by the type each instantiation gives it, so that the
 closure of an instantiation that gives it `int` is released as it is (the reading of issue 39, comment
@@ -233,13 +234,15 @@ print("freed")
 A chain of closures through a case of a union, an item of a list, a value of a map and a capture of a type parameter's type is
 freed so too, and one through instances, which end the search, is freed through the instances' own work list. The chains through a
 list, a map and a type parameter end with `stack-overflow` without the work list only at a million links, which the plain allocator
-alone holds alive at once, so each of them has a case of that length too.
+alone holds alive at once, so each of them has a case of that length too, and so do the chains through a union and through
+instances, whose cases of 100000 and 50000 links stand under the 150000 links at which a release that calls itself for each link of
+a chain of closures ended with `stack-overflow`.
 
 Case: [memory/closure-union-chain-freed.kz](../corpus/memory/closure-union-chain-freed.kz)
 ```kurz
 // each closure captures a union whose case `Hold` holds the closure before it in a field, a capture that can hold a function value
-// through a case of a union: a chain of 100000 links, one environment a link, as many blocks as the fenced allocator holds alive at
-// once on the runner of the `gates` job
+// through a case of a union: a chain of 100000 links, one environment a link, 100000 blocks, the most seen to pass under the fenced
+// allocator on the runner of the `gates` job
 data End
 data Hold(() => int G)
 
@@ -257,11 +260,33 @@ f = () => 0
 print("freed")
 ```
 
+Case: [memory/closure-union-chain-long-freed.kz](../corpus/memory/closure-union-chain-long-freed.kz)
+```kurz
+// `memory/closure-union-chain-freed.kz` with a million links, run under the plain allocator alone: a release that calls itself for
+// each link of a chain of closures ended with `stack-overflow` at 150000 links and freed 100000, the length of that case, so that
+// only a longer chain shows that the release does not nest
+data End
+data Hold(() => int G)
+
+mut () => int f = () => 0
+for i in 0..<1000000 {
+    Hold | End g = Hold(f)
+    f = () => match g {
+        Hold => 1
+        End => 0
+    }
+}
+
+print("built")
+f = () => 0
+print("freed")
+```
+
 Case: [memory/closure-list-chain-freed.kz](../corpus/memory/closure-list-chain-freed.kz)
 ```kurz
 // each closure captures a list whose item is the closure before it, a capture that can hold a function value through an item of a
-// list: a chain of 50000 links, an environment and a list a link, 100000 blocks, as many as the fenced allocator holds alive at once
-// on the runner of the `gates` job
+// list: a chain of 50000 links, an environment and a list a link, 100000 blocks, the most seen to pass under the fenced allocator on
+// the runner of the `gates` job
 mut () => int f = () => 0
 for i in 0..<50000 {
     List<() => int> g = [f]
@@ -324,8 +349,8 @@ print("freed")
 Case: [memory/closure-parameter-chain-freed.kz](../corpus/memory/closure-parameter-chain-freed.kz)
 ```kurz
 // each closure is made by `Link<() => int>`, whose capture's type is the type parameter `T`, which this instantiation makes the type of
-// the closure before it: a chain of 100000 links, one environment a link, as many blocks as the fenced allocator holds alive at once
-// on the runner of the `gates` job
+// the closure before it: a chain of 100000 links, one environment a link, 100000 blocks, the most seen to pass under the fenced
+// allocator on the runner of the `gates` job
 () => int Link<T>(T held) => () => Size(held)
 
 int Size<T>(T value) => 1
@@ -361,13 +386,31 @@ print("freed")
 Case: [memory/closure-instance-chain-freed.kz](../corpus/memory/closure-instance-chain-freed.kz)
 ```kurz
 // each closure captures an instance whose field holds the closure before it: the instance ends the search, so the closure is released
-// as it is, and the release of the chain does not nest, since each instance's release has a work list of its own; a chain of 50000
-// links, an environment and an instance a link, 100000 blocks, as many as the fenced allocator holds alive at once on the runner of
-// the `gates` job
+// as it is, and the release of the chain does not nest, since an instance's release puts it on the thread's work list of its class,
+// which a release under way adds to and works off; a chain of 50000 links, an environment and an instance a link, 100000 blocks, the
+// most seen to pass under the fenced allocator on the runner of the `gates` job
 class Box(int N, () => int G)
 
 mut () => int f = () => 0
 for i in 0..<50000 {
+    b = Box(i, f)
+    f = () => b.N
+}
+
+print("built")
+f = () => 0
+print("freed")
+```
+
+Case: [memory/closure-instance-chain-long-freed.kz](../corpus/memory/closure-instance-chain-long-freed.kz)
+```kurz
+// `memory/closure-instance-chain-freed.kz` with a million links, run under the plain allocator alone: a release that calls itself for
+// each link of a chain of closures ended with `stack-overflow` at 150000 links and freed 100000, more than the 50000 links of that
+// case, so that only a longer chain shows that the release through instances does not nest
+class Box(int N, () => int G)
+
+mut () => int f = () => 0
+for i in 0..<1000000 {
     b = Box(i, f)
     f = () => b.N
 }

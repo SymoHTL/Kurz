@@ -29,7 +29,8 @@ the line of the first *(assumed: D3 of issue 586, comment 6992687784, said back 
 compared by their value, so that `"A"` and `"\u0041"` are one name (§11, the owner, 2026-11-20, issue
 586, comment 7051499099, Q10 (a) of comment 6994632453 at its lean). A test's own bound of time stands between its name
 and its block, `test "x" within 10min { ... }` (Y16; §13, the owner, 2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own
-bound"). This build refuses it there, `braces-required` at the line of the `test` (C1): a limit of this build. A test's tags and
+bound"). This build reads it there, `within` and a number literal, in any order with the test's tags and its skip (Y27), as
+`ParserTests` holds, and ends the test's process at that bound (Y16). A test's tags and
 its skip stand there too (Y27), and a test with parameters takes its rows after its parameters (Y17).
 
 `test`, `check`, `mock` and `advance` are words only where their form stands (L18): `test` at the start
@@ -218,9 +219,9 @@ option outside its digits (Y12) (§13, assumed there: the reading of the round o
 the code of a refused program (§2, the owner, 2026-11-20, comment 7051499099, Q4 of comment 6992687784
 at its lean). A skipped test's line is `test "name" ... skipped (<reason>)`, in its place in the order of the file,
 with nothing under it, a test left out writes no line, and a skipped test fails the run as a failed one does, with
-the exit code 1, unless `--allow-skips` is given (Y18; §13, assumed there: issue 833, comment 7772341891, the
-product pass's defaults); under `--allow-skips` a run whose every picked test was skipped exits with 0 *(assumed:
-the session's default)*.
+the exit code 1, unless `--allow-skips` is given (Y18; §13, assumed there: issue 833, comment 7772341891, which
+lists the defaults of the product pass of comment 7772358161); under `--allow-skips` a run whose every picked test
+was skipped exits with 0 *(assumed: the default of pull request 859, in its description)*.
 
 Case: [tests/check-fails-in-test.kz](../corpus/tests/check-fails-in-test.kz)
 ```kurz
@@ -250,7 +251,7 @@ test "adds" {
     check 1 + 1 == 2
 }
 
-test "needs a server" skip "no server here" tags net {
+test "needs a server" skip "no server here" {
     n = 2
     check n == 3
 }
@@ -286,13 +287,13 @@ one chain (U17), and the runner's wait meets `deadlock` where the test's actor w
 can run. *(assumed: a reading of U17 and U18, proposed with the reading of comment 6998754650 and not put to the owner)* Retired
 on 2026-11-28 by the owner's answer of issue 673, comment 7237520177, under which layer 3 raises a loop that a child's block
 closes (U61), of that reading: "a block of its child's policy among them". Layer 3 raises first where it sees the loop (U61, U62): at a crash of the test's child that closes a loop through the test's call, that call raises `deadlock` at its line, and the test fails with that crash of its actor, its words the crash's, as `tests/test-deadlock.kz` shows (§6, the owner, 2026-11-28, issue 673, comment 7237520177). The runner is the
-root actor of a test's process, which runs the one test of that process in place of the program's statements, and each test's actor is its child
+root actor, which runs the tests in place of the program's statements, and each test's actor is its child
 with the policy `stop` (U25), so that a crash of the test's actor fails that test and nothing restarts
 (§11, the owner, 2026-11-20, comment 7051499099, Q13 (a) of comment 6998786049 at its lean). Narrowed on 2026-12-15 by TF2 of
 issue 833, comment 7735492945 (§13, Y12; §11, assumed there: TF2's answer read for this rule): the runner of this rule, whose
 child a test's actor is and whose wait meets `deadlock`, is the root actor of a test's process, which runs the one test whose
 index the process takes; the command `kurz test` starts those processes and ends one at its bound, the runner of Y12 to Y23
-being that command; this build runs every test under one root actor: a limit of this build. A `deadlock` that a call an actor's start keeps out closes (U22) names that
+being that command; the program run without `KURZ_TEST` runs every test in one process, under one root actor (Y12). A `deadlock` that a call an actor's start keeps out closes (U22) names that
 call's line in place of the test's, the line the top-level code's error names for that loop (U18) (§11,
 the owner, 2026-11-21, #599, comment 7063693195, Y5's line 1), in any file, the test's or a file the
 test's file `use`s or the standard library (§11, the owner, 2026-11-21, #599, comment 7067131310, the
@@ -1123,14 +1124,14 @@ test "speaks" {
 `kurz test` starts the built program once for each test, at most N at a time, `--jobs N`, N by default the
 number of logical CPUs the system reports, as cargo-nextest's `test-threads` and `go test -p` default to it
 (§13, the owner, 2026-12-15, issue 833, TF18 of comment 7738928179, "Logical CPUs (Recommended)"), each test's
-standard output and standard error captured and written under its result line, on standard output (Y3), in an
-order of the two that stands open (§14), the lines in the order of
+standard output and standard error captured and written under its result line, on standard output, its standard
+output first and its standard error after it (Y3), the lines in the order of
 the file (Y2); a crash that ends a test's process, a stack overflow among them, fails that test alone, with the run's
 seed (Y11), and what the test's actors held closes with its process; each process runs a test's actors on one
 thread (U35), so that a seed still replays the order of a failed test (§13, the owner, 2026-12-15, issue 833,
 TF2 of comment 7735492945, "Process per test, parallel"). A test's process numbers its actors afresh, since each
-process has its own runtime, and starts its generators from the run's seed and the test's name, in a way that
-stands open (Y11, §14; §13, assumed there: points of round 3 of issue 833, comment 7738928179, taken at their
+process has its own runtime, and starts its generators from the run's seed and the test's name, as Y11 states
+(Y11; §13, assumed there: points of round 3 of issue 833, comment 7738928179, taken at their
 defaults). The words under the result line of a test whose process the system ended with no error line of its
 own, by a signal or a status, are those of `callee-crashed` with the process's exit code, as the paragraph of the
 variable `KURZ_TEST` states (§13, assumed there: the reading of the build of pull request 845). The values of `--jobs N`, of `--seeds N` and `--explore N` (Y22)
@@ -1141,20 +1142,26 @@ other value ends the command before its build with `error: jobs (<the value>)`, 
 `--limit` with no `--allocator counted` is an error of the command's usage (§13, assumed there: the shape Y11
 gives `--seed`, §2, the owner, 2026-11-27, issue 657, comment 7215317771).
 
-The runner names the test a process runs by the variable `KURZ_TEST` of its environment, the index of the test in
-the order of the file, where Rust's libtest and cargo-nextest name a test by its name on the command line, so that
+The runner names the test a process runs by the variable `KURZ_TEST` of its environment, the index of the test's
+block among the blocks of tests of the file, in their order, where Rust's libtest and cargo-nextest name a test by its name on the command line, so that
 a test's process reads no argument, as a test reads no `args` (Y5); the index is written in decimal digits alone,
-leading zeros taken, from 0 to one less than the count of the tests, and any other value, an empty one among them,
+leading zeros taken, from 0 to one less than the count of those blocks, and any other value, an empty one among them,
 ends the process before any test with `error: test-variable (<the value>)` on standard error and the exit code 1, a
-value that is no UTF-8 with `error: test-variable (not unicode)`; the program run without the variable runs every
+value that is no UTF-8 with `error: test-variable (not unicode)`; the process of a row of a test with rows (Y17) is
+named by the test's index and the row's, `3.2`, so that a row added moves no other test's index (§13, the owner,
+2026-12-17, issue 39, comment 7798504137, Q4, "Test + row index, 3.2 (Recommended)"), and what names the process
+of the generated inputs of such a test stands open (§14); the program run without the variable runs every
 test in one process, one after another, a skipped one among them, since the runner alone reads a skip and starts no
-process for it (Y18), numbering its actors on across the tests, ending the run at an error that
-ends the process, and writing the counts with no count of tests not run, unlike Y3's summary (§13, assumed there:
-the variable, its index, its error and the run without it, the reading of the build). `--jobs` stands before the
+process for it (Y18), numbering its actors on across the tests, and writes the counts, with no count of tests not
+run, unlike Y3's summary, where the tests ran to their end, an error that ends the process ending the run with no
+counts (§13, assumed there: the variable, its index, its error and the run without it, the reading of the build). `--jobs` stands before the
 file, once, a second one being an error of the command's usage, as Y11 makes a second `--seed`, and its value is
 the word after it, a whole number from 1 to 2147483647 in decimal digits alone; any other value ends the command
 before its build with `error: jobs (<the value>)` on standard error and the exit code 1, as Y11 reads `--seed`
-(§13, assumed there: the reading of the build). The runner takes a pass from an `ok` line and the exit code 0, and a
+(§13, assumed there: the reading of the build). The result line of a test's process is the last of its output,
+wherever that line starts: an `ok` line at the end, or a `FAILED` line followed by its words alone, each indented by
+four spaces, so that what the test wrote in the shape of a result line before it stays the test's own output (§13,
+assumed there: the reading of the build). The runner takes a pass from an `ok` line and the exit code 0, and a
 failure from a `FAILED` line and the exit code 1; any other pair, an `ok` line and then another code among them,
 and a process that ends with no line of its result, at an error that ends the process (U19), `allocation-failed`
 among them, or at a stack overflow on Windows, fails with `callee-crashed` at the line of its `test`, the runner's
@@ -1187,6 +1194,9 @@ test "after" {
 }
 ```
 
+No case: of a row's `KURZ_TEST`, since this build refuses a test with parameters with `braces-required` (Y17), so that
+no run meets a row.
+
 ### Y13 (decided, §13) Case files under `kurz test`
 
 `kurz test` also takes a folder of `.kz` case files whose header is the one chapter 0 gives the corpus, so that
@@ -1216,8 +1226,8 @@ allocator of section 3 gives on its own, outside a heap, takes pages of its own,
 message's heap stands in that heap's pages; a fenced block of its own ends where its size rounded up to 16 bytes
 ends, so that its address stays a multiple of 16, and the pages of a freed one are never used again, their memory
 given back to the system and their addresses left inaccessible, as the fence of the compiler's suite in C# does;
-so a read past a block's size within that rounding, a read before a block's start on its first page, and a read
-of a freed block in a heap's page, which the allocator's pool keeps mapped, are not seen, and the cost is a page
+so a read past a block's size within that rounding, a read before a block's start on its first page, a read past
+or before a live block of a heap within that heap's pages, and a read of a freed block in a heap's page, which the allocator's pool keeps mapped, are not seen, and the cost is a page
 and an inaccessible page for each block, two mappings while it lives, which bound the live blocks of a fenced
 test by the system's count of mappings, past which an allocation ends with `allocation-failed` (O11), and the
 addresses of every block kept to the process's end (§13, assumed there: the placement and the reuse, which the
@@ -1239,7 +1249,7 @@ class fixtures and ExUnit's `setup_all` share one (§13, the owner, 2026-12-15, 
 (Y12) as bytes, in a layout the build defines, each test reading its own copy, as nextest's setup scripts hand
 their output to every test's process, and a type that holds something with an identity, an actor or an open
 file, which cannot cross, is refused at compile time (§13, the owner, 2026-12-15, issue 833, TF17 of comment
-7738928179, "Runner hands bytes (Recommended)"). A value for the run of a type that is not immutable is the
+7738928179, "Runner hands bytes (Recommended)"). A value for the run of a `data` type that is not immutable is the
 compile error `per-run-mutable` (§13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken
 at its default). Whether a type that is immutable but holds an identity is `per-run-mutable` too, or an error of
 its own, stands open (§14). A value for the run of a type that is no `data` type, `int` and `string` among them,
@@ -1297,7 +1307,11 @@ type `type-mismatch`, and a duration of 0 ns or less `bound-not-positive`, each 
 process it started, on Linux its process group and on Windows its job object, ended whole, as cargo-nextest ends a
 test's, so that a process whose parent ended before the bound is ended too, and what the process wrote before its
 end stands under the test's result line (Y3) (§13, assumed there: the reading of the build, and the mechanism, the
-standing answer of issue 39, comment 7543506745).
+standing answer of issue 39, comment 7543506745). The group and the job have two limits: a process that left the
+group, by `setsid` or `setpgid` on Linux, and one the program started before the program joined its job on Windows,
+are not reached at the bound and outlive the test as orphans, but on Linux one that holds the test's output, which
+the runner finds among the holders of the output's pipes and ends; the cost of a group or a job that a process can
+be outside of (§13, assumed there: the reading of the build).
 
 Case: [tests/test-past-bound.kz](../corpus/tests/test-past-bound.kz)
 ```kurz
@@ -1339,7 +1353,7 @@ fails that row alone and leaves the rows after it checked, at the cost of a star
 TF8's answer names against a `for` over rows). The result line of the generated inputs stands open (§14).
 
 No case: the parameters of a test stand outside this reference (chapter 0), and this build refuses them with
-`braces-required` at the line of the `test` (C1).
+`braces-required` at the line of the `test` (C1), so that no run meets a row or the `KURZ_TEST` of its process (Y12).
 
 ### Y18 (decided, §13) `--filter`, `--format json`, tags and `skip`
 
@@ -1368,20 +1382,26 @@ defaults the comment lists *(assumed)*.
 The filter is a part of the value of a test's name (Y1), compared character by character in its case, and of the
 name alone; `--only` and `--exclude` may each be given more than once, each the union of its tags; and a test runs
 where it carries a tag of `--only`, where that option is given, and none of `--exclude`, and its name holds the
-filter *(assumed: issue 833, comment 7772341891, the product pass's defaults)*. A run whose filter or tags leave
+filter *(assumed: issue 833, comment 7772341891, which lists the defaults of the product pass of comment
+7772358161)*. A run whose filter or tags leave
 every test out, or that names a tag no test of the file carries, ends once the source is compiled, whose table of
 tests it reads, and before clang builds anything, with one line on standard
 error and the exit code 1, `error: no test matches the filter (<part>)`, `error: no test matches the tags (--only
-<tag> --exclude <tag>)`, each tag after the option that gave it, the tags of `--only` first, each in the order given,
+<tag> --exclude <tag>)`, each tag right after its own option, an option given twice written twice, `(--only fast
+--only net)`, the tags of `--only` first, each in the order given,
 and no word for an option not given, `error: no test matches the tags (--exclude nosuch)`, or `error: no test matches
 the filter (<part>) and the tags (...)` where both are given, and a file with no test keeps Y4's words *(assumed:
-issue 833, comment 7772341891, the product pass's defaults, a tag nobody wrote among them, of `--only` or of
-`--exclude`, and the words of the tags and of both, the reading of the build)*. The line names every tag given, those
-that pick a test too, where one of them is a tag no test carries: `--only fast --exclude nosuch` writes `error: no
-test matches the tags (--only fast --exclude nosuch)` where a test carries `fast` *(assumed: the reading of the
-build)*. A skipped test does not run,
-and its line and the exit code stand in Y3 *(assumed: the product pass's defaults)*. Of the events, the summary's
-`name` is the file as the command line gave it, its `ms` the whole milliseconds of the run of the tests, its `seed`
+issue 833, comment 7772341891, which lists the defaults of the product pass of comment 7772358161, a tag nobody wrote
+among them, of `--only` or of `--exclude`, and the words of the tags and of both, the reading of the build)*. The line
+names every tag given, those that pick a test too, where one of them is a tag no test carries, and the filter where
+both are given, though it picks a test: `--only fast --exclude nosuch` writes `error: no test matches the tags (--only
+fast --exclude nosuch)` where a test carries `fast`, and `--filter adds --exclude nosuch` writes `error: no test
+matches the filter (adds) and the tags (--exclude nosuch)` where a test's name holds `adds` *(assumed: the reading of
+the build)*. A skipped test does not run,
+and its line and the exit code stand in Y3 *(assumed: the defaults of the product pass of comment 7772358161,
+which issue 833, comment 7772341891, lists)*. Of the events, the summary's
+`name` is the file as the command line gave it, its `ms` the milliseconds of the run of the tests, from before the
+first test's process starts to after the last test's result is written, cut to a whole number as a test's is, its `seed`
 the run's seed, its `result` `passed` where the exit code is 0, else `failed`, and its `output` the summary line
 without its line feed; a test's `name` is the value of its name, its `seed` the run's seed, and the `output` of a
 test that ran, passed or failed, the words and the lines its text form writes under its line, unindented, each ended
@@ -1391,10 +1411,11 @@ writes `"` as `\"`, `\` as `\\`, U+0008 as `\b`, U+0009 as `\t`, U+000A as `\n`,
 every other control character, U+0000 to U+001F and U+007F to U+009F, as `\u` and four upper-case hexadecimal digits,
 and every other character as it is, U+2028 and a character past the first plane among them *(assumed: the reading
 of the build, which neither comment 7772341891 nor the product pass of comment 7772358161 holds, among the defaults of
-the reading of the round of pull request 859, issue 39, comment 7782813364)*. `seed` is a string of
+the reading of the round of pull request 859, issue 39, comment 7782813364, but for the escapes, which the fix of that
+reading's bullet on chapter 20 1354 names)*. `seed` is a string of
 its decimal digits, `"seed":"14451782620453091832"`, since RFC 8259 (section 6) names integers beyond 2^53 as not
 interoperable, JavaScript's `JSON.parse` rounds such a seed, and a seed is given back to `--seed` *(assumed: the
-session's default, for RFC 8259 section 6)*. `--format text` is the form
+default of pull request 859, in its description, for RFC 8259 section 6)*. `--format text` is the form
 without the option, and another value ends the command before its build with `error: format (<the value>)` on
 standard error and the exit code 1, as Y11 reads `--seed`; every option stands before the file, and `--filter` or
 `--format` given twice, `--allow-skips` given twice, or an option with no value, writes the usage on standard error
@@ -1464,8 +1485,8 @@ its usage holds no `--accept`.
 runs the tests of each mutant in processes of their own and lists every mutant that no test caught, with its
 file and line, as cargo-mutants, Stryker.NET and PIT do (§13, the owner, 2026-12-15, issue 833, TF14 of comment
 7735493454, "Built into kurz test"); the answer's "the compiler's types keeping every mutant buildable" is
-narrowed to what holds: every mutant the checker takes is built and run, and the rest are refused (§13, assumed
-there: the reading of the round of pull request 848, issue 39). `--mutate` ends
+narrowed to what holds: every mutant the checker takes is built and run, and the rest are refused (§13, the owner,
+2026-12-17, issue 39, comment 7798504137, Q3, "Narrow it (Recommended)"). `--mutate` ends
 with 0 where every mutant is caught and with 1 where one survives, each named, as every other failure of
 `kurz test` ends (Y3; §13, assumed there: a point of round 3 of issue 833, comment 7738928179, taken at its
 default). The engine checks the tree of each mutant before it builds it and builds none the checker refuses, a
@@ -1561,19 +1582,26 @@ default). The words after a test's name stand in any order, each at most once (�
 833, comment 7772341891, "Any order, once each"); where they stand against the test's parameters and its `rows`
 (Y17) stands open (§14). A tag is a name, as a variable's is, and the tags are names with a comma between each
 two, the list ending at the first word that follows a name with no comma, so that a name after a comma is a tag
-whatever word it is, and `skip`, `within` or `rows` after a tag's name with no comma between ends the list (§13,
-assumed there: the sample of TF20 of comment 7738928179). What a word of a test, `within`, `skip`, `tags` or `rows`,
-is where it stands right after `tags`, a tag's name or the end of a list that holds no name, and whether such a word,
-or another reserved word, may be a tag at all, stand open (§14; issue 833, comment 7788039600). A declaration of `tags`, `skip`, `within`, `rows`, `snapshot`, `per` or `run` in scope does not take the word back
+whatever name it is but a word of a test, `within`, `skip`, `tags` or `rows`, and `skip`, `within` or `rows` after a
+tag's name with no comma between ends the list (§13, assumed there: the sample of TF20 of comment 7738928179). A word
+of a test right after `tags` ends the list, as a keyword of C# is no name, so that `tags slow skip "why"` is the tag
+`slow` and a skip, and `tags skip` alone is `tags` with no name, `syntax` (§13, the owner, 2026-12-17, issue 833,
+comment 7798503359, "Ends the tag list"); after a comma a word of a test is no tag's name either, so that the comma
+has no name after it, `syntax` (§13, assumed there: the answer's reason, a keyword is no name). Whether a reserved
+word may be a tag at all, after `tags` or after a comma, stands open, with the options a tag whatever word it is,
+`syntax` at the line of the `test`, which this build gives a reserved word, `tags a, if`, or the end of the list
+(§14; issue 833, comment 7788039600). A declaration of `tags`, `skip`, `within`, `rows`, `snapshot`, `per` or `run` in scope does not take the word back
 from its form, where C# lets one take `var` and `nameof` back for code written before them (§13, assumed there:
 the default of question B4 of the reading of the round of pull request 837, issue 39). After `tags` come the names of the test's tags, separated by
 commas, and a word after its last name starts a word of its own; after `skip` comes its reason, a string literal of one
 line, plain or raw, with no hole and at least one character, as a test's name is (Y1); a word given twice, `tags`
 with no name, a tag named twice in one list and `skip` with no reason are `syntax` at the line of the `test` (E4)
-*(assumed: issue 833, comment 7772341891, the product pass's defaults, and the forms of the reason's literal, a
-hole, a `"""` block and an empty literal being no reason, the session's default)*. This build reads `tags`, `skip`
-and `within` alone after a test's name, and another word there, after the name or after one of those words and
-what it takes, is `braces-required` at the line of the `test` (C1) *(assumed: the reading of the build)*.
+*(assumed: issue 833, comment 7772341891, which lists the defaults of the product pass of comment 7772358161, and the
+forms of the reason's literal, a hole, a `"""` block and an empty literal being no reason, the default of pull
+request 859, in its description)*. A word that is no word of a test, after the name or after one of those words and
+what it takes, stands where the block's `{` opens, `braces-required` at the line of the `test` (C1); and `rows`, a
+word of a test (Y17), this build refuses there with the same error, as it refuses every test with parameters (Y17):
+a limit of this build.
 
 Case: [tests/test-tags.kz](../corpus/tests/test-tags.kz)
 
@@ -1591,6 +1619,14 @@ Case: [tests/test-tags-empty.kz](../corpus/tests/test-tags-empty.kz)
 ```kurz
 // `tags` takes the names of the test's tags, at least one
 test "adds" tags {
+    check 1 + 1 == 2
+}
+```
+
+Case: [tests/test-tags-word.kz](../corpus/tests/test-tags-word.kz)
+```kurz
+// a word of a test right after `tags` ends the list, as a keyword of C# is no name, so that `tags` has no name
+test "adds" tags skip "why" {
     check 1 + 1 == 2
 }
 ```
@@ -1621,7 +1657,7 @@ print(tags + skip)
 
 Case: [tests/test-word-unknown.kz](../corpus/tests/test-word-unknown.kz)
 ```kurz
-// this build reads `tags`, `skip` and `within` alone after a test's name, and another word stands where the block's `{` opens
+// a word after a tag's name with no comma ends the list, and a word that is no word of a test stands where the block's `{` opens
 test "adds" tags fast slow {
     check 1 + 1 == 2
 }

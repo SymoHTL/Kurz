@@ -8088,9 +8088,11 @@ otherwise it is a name, so that `within(3)` is a call, `within + 1` a sum and
 `within = 3` an assignment *(assumed in §6: the build's reading, proposed there and not put to the owner)*. Between a
 test's name and its block `within` is the word too, before the test's own bound of time, `test "x" within 10min { ... }`, before or after its tags and its skip, in any order (Y27), where it stands against the test's parameters and its `rows` (Y17) standing open (§14) (Y16;
 §13, the owner, 2026-12-15, issue 833, TF7 of comment 7735492945, "60 s default + own bound"); this build reads it there (Y16). A test's own bound is a number literal of a duration, its
-sign included, which `kurz test` reads from the build before it starts the test's process (Y12), another expression there
+sign included, which `kurz test` reads from the build before it starts the test's process (Y12), a number literal of
+another type there being `type-mismatch` and one of 0 ns or less `bound-not-positive` (Y16), and another expression there
 being `syntax` at its line alone, with no error of its type, a `duration?` variable's `nullable-unchecked` among them (Y16) *(§13, assumed there: question 2 of the reading of the round of pull request 837, at its
-default, a constant as T25 reads one, narrowed to the literal alone the build reads)*. The bound is a
+default, a constant as T25 reads one, narrowed to the literal alone the build reads, and another expression `syntax`, the
+build's reading)*. The bound of a `within` statement is a
 `duration`, read as a condition is (C3): a value of another type there is
 `type-mismatch`, a `duration?` is `nullable-unchecked` (N2), and a call with a `void` success is `syntax` (O10); and a `{`
 of the block on a line after the bound's is `braces-required` at the line where the bound ends, as C1 has it of an `if`

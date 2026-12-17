@@ -4,8 +4,8 @@
 // rules: R1
 
 // each closure captures a union whose case `Hold` holds the closure before it in a field, a capture that can hold a function value
-// through a case of a union: a chain of 100000 links, one environment a link, as many blocks as the fenced allocator holds alive at
-// once on the runner of the `gates` job
+// through a case of a union: a chain of 100000 links, one environment a link, 100000 blocks, the most seen to pass under the fenced
+// allocator on the runner of the `gates` job
 data End
 data Hold(() => int G)
 

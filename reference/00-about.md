@@ -115,7 +115,7 @@ runner holds beside the case, since the loop's lines stand under the error line,
 The ids of both kinds are listed in chapter 12. The compiler's test suite parses each file and checks the errors of its
 front end, `syntax`, `semicolon`, `reserved-word`, `braces-required`, `unknown-escape` and `block-indentation`, or the absence of any diagnostic, against the header,
 except for `data/flags-match.kz`, whose `syntax` depends on the type of the matched value (D13), whose front end the suite checks for no diagnostic, and which the checker holds to that `syntax` at the line of the `match`;
-it runs every case its front end reads clean through the checker, which must report exactly the errors the header expects, except that it reports no error for a case that expects `asm-refused`, which the build raises, or, for a case whose construct it does not read, `not supported` and no error, as `compiler/README.md` says; and it builds every case that expects a run and that the compiler emits, runs it, and compares what it prints, its exit code and its error line with the header; a case that expects output must end with 0, and a case that expects output or an exception writes nothing on standard error but the error line and the trace an exception case expects and, in a case whose `rules:` line names a rule of a crash, one of U19 to U34, the log line of an actor's crash (E3) *(assumed: as E3 marks it)*. A case that expects an error the build raises once clang refuses the program, `asm-refused` (R11, R12), must get no error from the checker, and the suite builds it and holds the build to that error alone, at the header's line. What the other cases print, and any other error that a part the checker does not read raises, are checked only by reading and by the review. `tools/lint_reference.py` keeps the
+it runs every case its front end reads clean through the checker, which must report exactly the errors the header expects, except that it reports no error for a case that expects `asm-refused`, which the build raises, or, for a case whose construct it does not read, `not supported` and no error, as `compiler/README.md` says; and it builds every case that expects a run and that the compiler emits, runs it, and compares what it prints, its exit code and its error line with the header; a case that expects output must end with 0, but a case under `// command: test` whose `// |` lines hold a skipped test's line, `test "name" ... skipped (<reason>)`, which ends with 1, its header's form unchanged (Y3; §2, assumed there: the default of the reading of the round of pull request 859, issue 39, comment 7782813364), and a case that expects output or an exception writes nothing on standard error but the error line and the trace an exception case expects and, in a case whose `rules:` line names a rule of a crash, one of U19 to U34, the log line of an actor's crash (E3) *(assumed: as E3 marks it)*. A case that expects an error the build raises once clang refuses the program, `asm-refused` (R11, R12), must get no error from the checker, and the suite builds it and holds the build to that error alone, at the header's line. What the other cases print, and any other error that a part the checker does not read raises, are checked only by reading and by the review. `tools/lint_reference.py` keeps the
 reference and the corpus consistent with each other; whether an expectation is right is decided
 by reading it against the rules, and by the review.
 
@@ -273,22 +273,16 @@ print(a == Tree(1, [Tree(2, List<Tree>())]))
 print(a)
 ```
 
-Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
+Case: [data/named-union-through-field-text.kz](../corpus/data/named-union-through-field-text.kz)
 ```kurz
+// a value of a named union in a field is written as the `data` value of the case it holds, a field of a case in its own text
 data Leaf(int Value)
 data Node(Tree Left, Tree Right)
 
 union Tree(Leaf, Node)
 
-int Sum(Tree tree) => match tree {
-    Leaf l => l.Value
-    Node n => Sum(n.Left) + Sum(n.Right)
-}
-
 t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
-print(Sum(t))
 print(t)
-print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))
 ```
 
 ### A4 (decided, §8) The text of the other values
@@ -417,7 +411,7 @@ Case: [data/print-fields.kz](../corpus/data/print-fields.kz)
 
 Case: [data/equality-recursive.kz](../corpus/data/equality-recursive.kz)
 
-Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
+Case: [data/named-union-through-field-text.kz](../corpus/data/named-union-through-field-text.kz)
 
 ### A5 (decided, §8) How a class declares its text
 
