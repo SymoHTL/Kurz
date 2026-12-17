@@ -877,7 +877,9 @@ variables in sight, each of which keeps the depth of its scope, whose end takes 
 strings grown in place (X16), as Rust's `String::push_str` grows its buffer: a measurement of one IR text found `Bytes`,
 `TextBuilder` (X15) and such a string within 5% of each other, and where two are so the reading takes the string that grows in
 place *(assumed: the reading of that comment's "the most performant and bug free one")*. A field of `Emit` that holds a text
-gives its block to a local while the local grows, and takes the text back, since a field's append makes a block of its own.
+gives its block to a local while the local grows, and takes the text back, since a field's append makes a block of its own;
+the loop over the tests so gives the module's text to a local while it emits each test, whose text leaves the module, so that
+the test's function is written into an empty text and no test copies the module's (issue 866).
 
 `SelfHostTests`, in `compiler-tests`, builds stage 1 once, writes the runtime's IR of both builds and their objects once with
 `kurz runtime-ir --object`, which stage 1 links every case it builds to, runs stage 1's own `test` blocks under `kurz test`, and reads every corpus case but those run as tests with stage 1's `check` and

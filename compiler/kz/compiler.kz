@@ -3970,6 +3970,9 @@ Bytes | Fail Generated(Emit e, Program program) {
     // Y7: every test is checked as a function is, and a build emits none, so its text leaves the module
     for test in program.Tests {
         code = e.Code
+        // the local alone holds the module's block while the test is emitted, so that `Close` appends to the empty string and copies
+        // none of the module's text for each test (X16, issue 866)
+        e.Code = ""
         e.InTest = true
         EmitFunction(e, test)
         e.InTest = false
@@ -16156,6 +16159,32 @@ test "a data type and a union are sized once for the build, so a union of 40 dat
     check(verdict == "ok true")
     // the room of `U`: the first type's 2^39 values of `T39`, 4 bytes each, in words of 4 bytes
     check(Writes(tree, "%\"stage1.u.U\" = type \{ i8, [549755813888 x i32] }\n"))
+}
+
+test "a test's function is written into an empty text, so 3000 test blocks after a module of 40 MB are read at once" {
+    // issue 866: a data type of a name of 8000 letters, 2500 assignments of its value, whose IR names the type twice each, and
+    // 3000 test blocks, checked within 5 s: with the loop over the tests giving the module's text to its local the block took 183
+    // and 200 ms in `kurz test` on Linux (2026-12-17); where each test's `Close` copies the module's text, 40 MB once for each
+    // test, it took 37.1 s, and stage 1's check of the program 43.1 s against 188 ms
+    mut name = "D"
+    for i in 0..<8000 {
+        name = "{name}x"
+    }
+
+    mut program = "data {name}(int A)\nd = {name}(1)\nmut x = d\n"
+    for i in 0..<2500 {
+        program = "{program}x = d\n"
+    }
+
+    program = "{program}print(x)\n"
+    for i in 0..<3000 {
+        program = "{program}test \"t{i}\" \{\n    check(true)\n}\n"
+    }
+
+    instant start = instant.Now
+    verdict = Verdict(program)
+    check(start.Elapsed < 5s)
+    check(verdict == "ok true")
 }
 
 test "a named union holds its cases, and a case of a union of unions widens to it" {
