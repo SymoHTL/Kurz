@@ -526,8 +526,11 @@ Any other command line gets the usage on standard error and the exit code 1:
 joined or linked to it: where the runtime's IR names an object, the module `build` hands clang; where it names none, the IR
 `build` joins to the runtime's text. Stage 1 builds its own source into stage 2, which writes the same IR for a file as stage 1
 does: `SelfHostTests` holds that, byte for byte, with the exit codes and the lines on standard error, for stage 1's source and every
-corpus case stage 1 reads, within 75 s, about four times its time in the image the `gates` job runs in (section 2, issue 763; the
-command, its spelling, the compare and its budget *(assumed)*). It refuses a command line without the file, without
+corpus case stage 1 reads, within a budget per system, 75 s on Linux, about four times its 18.5 s in the image the `gates` job runs
+in, 360 s on Windows, about four times the 89.7 s of a run of `compiler-windows`, and 75 s on Arm, within which two runs of
+`compiler-arm` passed *(assumed: the budget of each system, about four times its measured time)* (section 2, issue 763; the
+command, its spelling and the compare *(assumed)*, and the compare in `SelfHostTests` *(assumed: the default of pull request 855,
+comment 7790062233, which the owner is asked)*). It refuses a command line without the file, without
 `--runtime` or without `-o` with the usage, a runtime's IR that cannot be read, that is not in the form `kurz runtime-ir` writes
 or is of the other build with the lines `error:`, `note:` and `help:` that `build` writes, an output that is the source with
 `error: the IR would be written over its source`, and an output that cannot be written with `error: the IR cannot be written`;
@@ -843,7 +846,9 @@ which the job `compiler-windows` holds *(assumed: the floor on Windows, read as 
 machine and the corpus is checked out with LF line ends on every system)*. The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
-construct they do not read in one form (Q2 (a)). The gate holds stage 1 alone (Q4, "Stage 1 gate only"). A test of its own builds one
+construct they do not read in one form (Q2 (a)). Q4, "Stage 1 gate only", is an answer on the change it was asked for, which built
+stage 1 and this gate and left the comparison of the stages open; the gate holds that comparison too, through `stage1 ir`
+*(assumed: the default of pull request 855, comment 7790062233, which the owner is asked)*. A test of its own builds one
 program with stage 1 both ways, joined to the text of the first form and linked to the object of the second, and holds both to this
 compiler's program of it, the trace of its calls included, which on Linux names the frames of the program's function and of `main`.
 

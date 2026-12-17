@@ -152,7 +152,10 @@ flowchart TD
         floor per system, fails its own test blocks, or builds a program whose run under the fenced allocator or
         behind the count of 64 mebibytes prints other lines than this compiler's program of it
         (`A_program_stage_1_builds_lets_go_of_every_string_it_made_once` and
-        `A_program_stage_1_builds_lets_go_of_every_list_it_made_once`); TraceTests, red on a trace
+        `A_program_stage_1_builds_lets_go_of_every_list_it_made_once`), or where stage 2, which stage 1 builds of its own source,
+        writes other IR than stage 1 for that source or for a case stage 1 reads, or the compare ends past its budget per system,
+        75 s on Linux and on Arm and 360 s on Windows
+        (`Stage_2_writes_the_ir_stage_1_writes_for_its_own_source_and_every_case_stage_1_reads`); TraceTests, red on a trace
         other than the one each Linux program pins: its frames, names and lines, the cut and its count, the
         switch KURZ_TRACE=0, the release build with and without --lines, an executable stripped of its symbols
         or of its line tables, and a stack overflow's error line, cut trace and exit code in a test build and a

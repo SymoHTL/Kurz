@@ -106,10 +106,12 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
     /// <summary>
     /// Section 2 (issue 763): the time the compare of <c>stage2 ir</c> with <c>stage1 ir</c> gets, in seconds, from the build of stage 2 to
-    /// the last case, every case compared whatever the clock says (assumed: its value, about four times what it took in the image the
-    /// <c>gates</c> job runs in).
+    /// the last case, every case compared whatever the clock says, per system, as <c>RunFloor</c> is <see cref="RunTests"/>': 75 on Linux,
+    /// about four times its 18.5 s in the image the <c>gates</c> job runs in, 360 on Windows, about four times the 89.7 s of run
+    /// 49936539676 of <c>compiler-windows</c>, and 75 on Arm, within which two runs of <c>compiler-arm</c> passed, whose time no run that
+    /// passes prints (assumed: the budget of each system, about four times its measured time).
     /// </summary>
-    internal static readonly TimeSpan CompareBudget = TimeSpan.FromSeconds(75);
+    internal static readonly TimeSpan CompareBudget = TimeSpan.FromSeconds(OperatingSystem.IsWindows() ? 360 : 75);
 
     /// <summary>How many paths one <c>stage1 check</c> gets, so that its command line stays short on every system.</summary>
     private const int Chunk = 100;
@@ -1083,7 +1085,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// Section 2 (issue 763): stage 1 builds its own source into stage 2, and for that source and for every corpus case stage 1 reads,
     /// stage 2's <c>ir</c> gives what stage 1's gives, its exit code, its lines on standard error and the IR it wrote, byte for byte, as
-    /// Rust's build of itself compares the compiler its second stage builds with the one its first stage built; a difference names the
+    /// GCC's bootstrap runs a comparison test of its stage 2 and stage 3 compilers, of their object files (GCC's installation manual,
+    /// "Building a native compiler"); a difference names the
     /// case and the first line that differs (<see cref="IrDifference"/>), and the compare ends within <see cref="CompareBudget"/>.
     /// </summary>
     [Fact]
