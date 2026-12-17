@@ -573,7 +573,15 @@ those types, of other `data` types and of enums, and a type without fields, whos
 values, made by the type's name and an argument for each field, their fields, read with a dot (D14) and assigned through a `mut`
 variable that holds the value, through fields of fields too (D4), and `==` and `!=` on two values of one type, field by field
 (D3); and enums written on one line, their values numbered all or none by literals of an `int` (D12, D20), read as `Level.Low`,
-compared with `==` and `!=`, and, where numbered, ordered by their numbers and read as an `int` by `Number` (D18). It prints a
+compared with `==` and `!=`, and, where numbered, ordered by their numbers and read as an `int` by `Number` (D18). It reads
+`flags` types, their names on one line or more, numbered all or none by literals of an `int`, the names' bits 1, 2, 4 and so on
+where none is numbered (D13, D19): a set is an `i32` of its names' bits, made by `|`, `&`, `^` and `~` on sets of one type,
+tested by `Has`, compared with `==` and `!=`, read as an `int` by `Number`, empty as `None`, a key of a map, and printed as its
+names joined by ` | `, the empty set as `None` (D17, A13); `flags-number` for more than 31 names, at the 32nd, before any number,
+for a name without a number beside numbered ones, a number that is no constant, a call of a function of the file without
+parameters, or not one bit, a bit given twice and a name `None`, the error of a literal that no `int` takes, `type-mismatch` for
+an order of sets and for sets of two types, `syntax` for a `match` on a set and `unknown-name` for a call on the type by another
+name than `From` (D13, D19, V10). It prints a
 `data` value as `Name { Field = text, ... }`, written in one block as the C# emitter writes it, and a value of an enum by its
 name (A3, A4); the text it makes of a number or of a `data` value to print it is a block of its own, counted (R1) and let
 go of once printed. It reads unions, written
@@ -688,7 +696,7 @@ operator, as a condition, an index, the target of a member, the collection of a 
 stands, which is `nullable-unchecked` at that line (N2); and a `mut` parameter of a list or a map, passed by a `mut` variable marked `mut` at a call that
 is its statement or the value that declares a variable whole (M7). In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
-`break-outside-loop`, `enum-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
+`break-outside-loop`, `enum-number`, `flags-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
 `narrowing-conversion`, `sign-mix`, `inexact-literal`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
 `cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`,
@@ -761,7 +769,8 @@ are declared as the C# checker declares the types every file sees, after the fil
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
-construct and every other error, a base, `with`, a body, generic parameters and a default among them, a class
+construct and every other error, a base, `with`, a body, generic parameters and a default among them, `From` of a `flags` type,
+a number of a `flags` name that is no literal and no call without arguments, a class
 without parentheses or with empty ones, a member of a class's body that is no method, `this`, a method as a value, a field of a
 class named as a name every file sees and named alone in a method, which the C# compiler reads as the field since issue 827, and a method so named
 (W1), an assignment through a field that holds an instance or into a member of a field of an instance, the text of a value
