@@ -1183,16 +1183,26 @@ public sealed class CommandTests : IDisposable
         Processes.Capture(Host, [Dll, .. arguments], null, TimeSpan.FromMinutes(2), new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0" }); // the program run inherits the switch: these tests hold the error line, TraceTests the trace
 
     /// <summary>
+    /// The user's places on Windows before the test's first run, set aside by <see cref="NoPlaceLeft"/>: the places there are the user's,
+    /// which another class's runs of <c>kurz</c> share (issue 850).
+    /// </summary>
+    private readonly HashSet<string> placesBefore = OperatingSystem.IsWindows() ? [.. PlacesIn(Place.Root()!)] : [];
+
+    /// <summary>The places under <paramref name="places"/>, none where it is not there.</summary>
+    private static IEnumerable<string> PlacesIn(string places) =>
+        Directory.Exists(places) ? Directory.EnumerateFileSystemEntries(places, Place.Prefix + "*") : [];
+
+    /// <summary>
     /// No place left once the runs ended: on Linux the directory of the places under the test's directory is the user's alone and
-    /// empty, or not there where no run <paramref name="made"/> a place; on Windows the user's holds no place, which another
-    /// <c>kurz run</c> of the user's at the same moment would hold.
+    /// empty, or not there where no run <paramref name="made"/> a place; on Windows the user's holds no place of this test's runs
+    /// (<see cref="PlacesLeft"/>), where another class's run of <c>kurz</c> at the same moment holds one of its own (issue 850).
     /// </summary>
     private void NoPlaceLeft(bool made)
     {
         var places = OperatingSystem.IsWindows() ? Place.Root()! : Path.Combine(root, "cache", "kurz");
         if (OperatingSystem.IsWindows())
         {
-            Assert.Empty(Directory.Exists(places) ? Directory.EnumerateFileSystemEntries(places, Place.Prefix + "*") : []);
+            Assert.Empty(PlacesLeft(places, placesBefore, TimeSpan.FromMinutes(2)));
             return;
         }
 
@@ -1204,6 +1214,59 @@ public sealed class CommandTests : IDisposable
 
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(places));
         Assert.Empty(Directory.EnumerateFileSystemEntries(places));
+    }
+
+    /// <summary>
+    /// The places under <paramref name="places"/> that a test's runs left, once they ended: each place but the ones
+    /// <paramref name="before"/> holds, present before the test's first run, that is still there once <paramref name="wait"/> passed. A
+    /// place of another class's run that started after the test's first one goes at that run's end, within the limit of a run of
+    /// <c>kurz</c>, and one a run of the test left stays (issue 850).
+    /// </summary>
+    internal static List<string> PlacesLeft(string places, IReadOnlySet<string> before, TimeSpan wait)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            var left = PlacesIn(places).Where(p => !before.Contains(p)).ToList();
+            if (left.Count == 0 || clock.Elapsed >= wait)
+            {
+                return left;
+            }
+
+            Thread.Sleep(100);
+        }
+    }
+
+    [Fact]
+    public void A_place_present_before_the_first_run_or_gone_within_the_wait_is_no_place_a_test_left()
+    {
+        // issue 850: on Windows the places are the user's, which another class's runs share; the check of a test's places sets aside
+        // the ones present before its first run and waits for the others to go, so that a place of a run of another class at the same
+        // moment is not read as one the test left, while one it left stays and is named
+        var places = Path.Combine(root, "places");
+        var before = Path.Combine(places, Place.Prefix + "before");
+        var other = Path.Combine(places, Place.Prefix + "other");
+        var left = Path.Combine(places, Place.Prefix + "left");
+        Directory.CreateDirectory(before);
+        Directory.CreateDirectory(other);
+        var ends = new Thread(() =>
+        {
+            Thread.Sleep(300);
+            Directory.Delete(other);
+        });
+        ends.Start();
+        try
+        {
+            Assert.Empty(PlacesLeft(places, new HashSet<string> { before }, TimeSpan.FromSeconds(10)));
+        }
+        finally
+        {
+            ends.Join(); // a thread that outlived the test would delete in a place its end removed, and end the run with it
+        }
+
+        Directory.CreateDirectory(left);
+        Assert.Equal([left], PlacesLeft(places, new HashSet<string> { before }, TimeSpan.FromMilliseconds(500)));
+        Assert.Empty(PlacesLeft(Path.Combine(root, "none"), new HashSet<string>(), TimeSpan.FromSeconds(10)));
     }
 
     [Fact]

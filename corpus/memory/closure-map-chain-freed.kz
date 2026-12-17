@@ -1,0 +1,18 @@
+// expect: output
+// | built
+// | freed
+// rules: R1
+
+// each closure captures a map whose value is the closure before it, a capture that can hold a function value through a value of a
+// map: a chain of 25000 links, an environment and the blocks of a map a link, well within what the fenced allocator holds alive at
+// once on the runner of the `gates` job
+mut () => int f = () => 0
+for i in 0..<25000 {
+    mut g = Map<int, () => int>()
+    g[i] = f
+    f = () => g.Count
+}
+
+print("built")
+f = () => 0
+print("freed")

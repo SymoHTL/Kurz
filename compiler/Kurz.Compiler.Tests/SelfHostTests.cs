@@ -436,10 +436,11 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// D10, M3, M4, R1: a program stage 1 builds lets go of every block of a `data` type that holds a value of its own type, of every list
     /// and of every string they held, once, under the fenced allocator and behind the count, as
-    /// <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/> holds it for strings, every block of a round holding a
-    /// string whose loss over the rounds alone passes the count. The program makes a chain and drops it in a loop, holds a tree in a field
-    /// and in a case of a union, changes a copy through a path of fields after the copy, holds blocks in a list and writes an item of a copy
-    /// of it, holds itself through a list and through another type, prints a chain of a type whose only counted field holds itself, and
+    /// <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/> holds it for strings; the chains of links and of strings
+    /// below are what passes the count where a leak keeps them, and a leak of another block of a round alone may stay under it. The
+    /// program makes a chain and drops it in a loop, holds a tree in a field and in a case of a union, changes a copy through a path of
+    /// fields after the copy, holds blocks in a list and writes an item of a copy of it, holds itself through a list and through another
+    /// type, prints a chain of a type whose only counted field holds itself, and
     /// makes chains of 100,000 links one after another, each let go of with no deeper stack than one link's: twelve behind the count, whose
     /// blocks pass it where they are kept, and one under the fence, which reads the frees of one chain as of twelve, where twelve took 10 of
     /// the 30 s of a run alone and met that limit on a loaded runner (issue 851); then 64 chains of 250 pairs of links of two types in turn,

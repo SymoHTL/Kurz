@@ -530,7 +530,7 @@ public static partial class Command
                 return 1;
             }
 
-            return runner is { } r ? Tested(emitted.Tests, executable, source.Name, seed, r.Jobs, r.Options, r.Output) : RunProgram(executable, program, root, error);
+            return runner is { } r ? Tested(emitted.Tests, executable, source.Name, seed, r.Jobs, r.Options, r.Output, error) : RunProgram(executable, program, root, error);
         }
     }
 
@@ -539,10 +539,11 @@ public static partial class Command
     /// that writes no <c>skip</c>, in the caller's directory, with the command's environment and an empty standard input, as chapter 0 runs
     /// a case, at most <paramref name="jobs"/> at a time; each picked test's block or event on <paramref name="output"/> in the order of the
     /// file, then the counts or the summary's event, named by <paramref name="file"/> as the command line gave it; the exit code
-    /// <see cref="TestRunner.Write"/> gives.
+    /// <see cref="TestRunner.Write"/> gives. A failure of the run itself, which ends its schedule, is the command's own, its error on
+    /// <paramref name="error"/> (<see cref="TestRunner.Write"/>).
     /// </summary>
-    private static int Tested(IReadOnlyList<TestEntry> tests, string executable, string file, ulong seed, int jobs, TestOptions options, TextWriter output) =>
-        TestRunner.Write(executable, tests, file, seed, jobs, null, new Dictionary<string, string?>(), options, output);
+    internal static int Tested(IReadOnlyList<TestEntry> tests, string executable, string file, ulong seed, int jobs, TestOptions options, TextWriter output, TextWriter error) =>
+        TestRunner.Write(executable, tests, file, seed, jobs, null, new Dictionary<string, string?>(), options, output, error: error);
 
     /// <summary>
     /// Has clang build the program (<see cref="Builder.Build"/>); false with the failure written where it does not: each <c>asm</c> the

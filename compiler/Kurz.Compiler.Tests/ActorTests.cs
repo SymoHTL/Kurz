@@ -7707,7 +7707,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
-    public void A_test_has_no_bound_of_time_so_that_it_calls_on_past_the_default_bound_of_a_call()
+    public void A_tests_message_carries_no_deadline_so_that_it_calls_on_past_the_default_bound_of_a_call()
     {
         // D6, Y5: the test's message carries no deadline, so a test that holds its thread past the default bound of a call, here 10 ms
         // for the run, calls on and its call is answered, on the runtime of this machine's target
