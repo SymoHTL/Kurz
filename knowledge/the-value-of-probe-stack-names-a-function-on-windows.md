@@ -25,7 +25,7 @@ its `Probe`), so that its functions carry what the runtime's carry on each syste
 
 The runtime of Windows numbers function types, whose names the IR writes with `=>`, as `Ptr<extern"C"()=>int>`. Stage 1 read the
 line `; types:` of `kurz runtime-ir`'s text by splitting a word at its first `=`, and refused the runtime's IR in the tests of
-`compiler-windows` that run stage 1, with `its line ; types: names a type without its number` (run 49849236299, on a2157fb of pull
+`compiler-windows` that run stage 1, with ``note: its line `; types:` names a type without its number, as `Name=Number` `` (run 49849236299, on a2157fb of pull
 request 855, 2026-12-16), where the Linux runtime numbers no function type. Stage 1 and `CommandTests` read the number after the
 last `=` of a word, as `compiler/README.md` says of that line.
 
