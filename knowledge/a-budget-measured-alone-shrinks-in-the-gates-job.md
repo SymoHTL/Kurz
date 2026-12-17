@@ -1,0 +1,37 @@
+---
+name: a-budget-measured-alone-shrinks-in-the-gates-job
+description: The compare of the stages in `SelfHostTests` got 75 s on Linux, about four times the 18.5 s it took alone in the image the `gates` job runs in. On 2026-12-17 the `gates` job ran it in 80.8 s on a head where it took 35.8 s alone (run 49999328679), about 2.3 times as long, since the job runs the suite's classes of tests at once. A budget of time a test holds is sized against the time of the job that holds it, not against a run of the test alone
+metadata:
+  type: feedback
+---
+
+## What happened
+
+The compare of stage 2 with stage 1 (`SelfHostTests.Stage_2_writes_the_ir_stage_1_writes_for_its_own_source_and_every_case_stage_1_reads`)
+holds its time to a budget per system, `CompareBudget`. Linux's 75 s was set at about four times the
+18.5 s the compare took in a run of the suite in the image the `gates` job runs in, on a machine of six
+processors; no run of the job that passes prints the test's time, so the job's own time was never read.
+
+On 2026-12-17 the head 9d1b78c of pull request 869, on which stage 1 reads 420 corpus cases in place of
+323, failed the `gates` job on that budget alone: "the compare took 80.8 s, past its budget of 75 s" (run
+49999328679), while the jobs `compiler-windows` and `compiler-arm`, which run fewer tests at once beside
+it, passed. The same compare took 35.8 s alone in the image with the suite's lock held, and 21.5 s on
+`main`'s stage 1. In the job the test ran about 2.3 times as long as alone, so the budget's four times
+was less than twice there, and the growth of the compare by about 1.7 times crossed it.
+
+## Why
+
+xunit runs the classes of tests of the suite at once, as many as the machine has processors, and the
+`gates` job runs every class; a test that starts many short programs one after another, as the compare
+did, waits behind the other classes' programs at each start. A run of one test alone, the way a budget
+is measured here, has the machine to itself.
+
+## What to do
+
+- Size a budget of time a test holds against the time of the job that runs it, about 2.3 times its
+  time alone for the compare in the `gates` job, and name that factor beside the number.
+- A test that starts many independent programs runs them on as many threads as the machine has
+  processors, as Rust's compiletest hands its tests to libtest; the compare took 8.3 s so in place of
+  31.6 s alone (pull request 869).
+- A budget that fails in one job is read against the test's time alone before and after the change, so
+  that a growth of the work is told from a slower machine.
