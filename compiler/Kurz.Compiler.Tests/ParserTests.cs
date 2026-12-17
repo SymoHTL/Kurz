@@ -1283,8 +1283,9 @@ public sealed class ParserTests
     {
         // Y16, Y18, Y27: `tags` and its names, in the order written, `skip` and its reason, the value of a plain or raw literal, and `within`
         // and its literal, in any order before the block (the owner, 2026-12-16, issue 833, comment 7772341891, "Any order, once each"); a
-        // word after the list's last name starts a word of its own, `tags slow skip "why"` the tag `slow` and a skip (the owner, 2026-12-17,
-        // issue 833, comment 7798503359, "Ends the tag list")
+        // word of a test right after `tags` ends the list, so that `tags skip` alone is `tags` with no name (the owner, 2026-12-17, issue
+        // 833, comment 7798503359, "Ends the tag list"), and, with the end after a tag's name, `tags slow skip "why"` is the tag `slow` and a
+        // skip (assumed: the end of the list after a tag's name)
         var (tree, diagnostics) = Parse(program);
         Assert.Empty(diagnostics.Items);
         var test = Assert.IsType<TestDeclaration>(tree.Statements.Single());
@@ -1315,9 +1316,10 @@ public sealed class ParserTests
         // Y18, Y27, E4 (assumed: issue 833, comment 7772341891, which lists the defaults of the product pass of comment 7772358161; the
         // reason a literal of one line with no hole and at least one character, as a name is, Y1, the default of pull request 859, in its
         // description): one `syntax` at the line of the `test`, the statement given up, and the file read
-        // on after it; a word of a test right after `tags` is no tag's name and leaves `tags` with no name (§13, the owner, 2026-12-17,
-        // issue 833, comment 7798503359, "Ends the tag list"), and after a comma leaves the comma with none (assumed: the answer's reason,
-        // a keyword is no name)
+        // on after it; a word of a test, read as its word wherever the words after a test's name stand, as C# reads `var` as the keyword in
+        // a type's place, is no tag's name: right after `tags` it starts its own form and leaves `tags` with no name (§13, the owner,
+        // 2026-12-17, issue 833, comment 7798503359, "Ends the tag list"), and after a comma it leaves the comma with none (assumed: the
+        // answer's reason, read for a comma)
         var (tree, diagnostics) = Parse(program + "\nint x = 1");
         Assert.Equal([(ErrorIds.Syntax, 1)], diagnostics.Items.Select(d => (d.Id, d.Line)));
         Assert.Contains(text, diagnostics.Items.Single().Message, StringComparison.Ordinal);

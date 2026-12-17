@@ -386,7 +386,8 @@ public sealed class CheckerTests
         // S13 with V8: an assignment of the program's `args`, a variable without `mut`, as of any parameter without `mut` (section 12, the
         // owner, 2026-12-17, issue 39, comment 7798504137, Q1, "assign-immutable (V8)"); the corpus case system/args-assigned.kz
         Assert.Equal([(ErrorIds.AssignImmutable, 1)], Errors("args = [\"a\"]\nprint(args)"));
-        Assert.Equal("`args` is the program's arguments, which the top-level code sees, declared without `mut` (S13, V8)", Check("args = [\"a\"]\nprint(args)").Diagnostics.Sorted.Single().Message);
+        // the rules the words cite, the wording left free, as the corpus holds the id and the line
+        Assert.EndsWith("(S13, V8)", Check("args = [\"a\"]\nprint(args)").Diagnostics.Sorted.Single().Message, StringComparison.Ordinal);
     }
 
     // ---- literals and their reach (L10, L11, L14, L17) -------------------------------------------
