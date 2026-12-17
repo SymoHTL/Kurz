@@ -1364,7 +1364,8 @@ bytes of a test's output that are no UTF-8 are read as U+FFFD, as Rust's `from_u
 writes `"` as `\"`, `\` as `\\`, U+0008 as `\b`, U+0009 as `\t`, U+000A as `\n`, U+000C as `\f` and U+000D as `\r`,
 every other control character, U+0000 to U+001F and U+007F to U+009F, as `\u` and four upper-case hexadecimal digits,
 and every other character as it is, U+2028 and a character past the first plane among them *(assumed: the reading
-of the build, which neither comment 7772341891 nor the product pass of comment 7772358161 holds)*. `seed` is a string of
+of the build, which neither comment 7772341891 nor the product pass of comment 7772358161 holds, among the defaults of
+the reading of the round of pull request 859, issue 39, comment 7782813364)*. `seed` is a string of
 its decimal digits, `"seed":"14451782620453091832"`, since RFC 8259 (section 6) names integers beyond 2^53 as not
 interoperable, JavaScript's `JSON.parse` rounds such a seed, and a seed is given back to `--seed` *(assumed: the
 session's default, for RFC 8259 section 6)*. `--format text` is the form

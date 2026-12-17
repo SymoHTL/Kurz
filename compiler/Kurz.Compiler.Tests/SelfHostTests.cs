@@ -106,10 +106,11 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
     /// <summary>
     /// Section 2 (issue 763): the time the compare of <c>stage2 ir</c> with <c>stage1 ir</c> gets, in seconds, from the build of stage 2 to
-    /// the last case, every case compared whatever the clock says, per system, as <c>RunFloor</c> is <see cref="RunTests"/>': 75 on Linux,
+    /// the last case, every case compared whatever the clock says, per system, as the floor of <see cref="RunTests"/> is: 75 on Linux,
     /// about four times its 18.5 s in the image the <c>gates</c> job runs in, 360 on Windows, about four times the 89.7 s of run
-    /// 49936539676 of <c>compiler-windows</c>, and 75 on Arm, within which two runs of <c>compiler-arm</c> passed, whose time no run that
-    /// passes prints (assumed: the budget of each system, about four times its measured time).
+    /// 49936539676 of <c>compiler-windows</c>, and 75 on Arm, within which runs 49929021331 and 49936539670 of <c>compiler-arm</c> passed,
+    /// whose time no run that passes prints (assumed: the budget of each system, about four times its measured time, the default of the
+    /// question on pull request 855, comment 7791130982).
     /// </summary>
     internal static readonly TimeSpan CompareBudget = TimeSpan.FromSeconds(OperatingSystem.IsWindows() ? 360 : 75);
 
