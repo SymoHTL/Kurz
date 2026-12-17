@@ -26,7 +26,8 @@ type in each)*; `Log` before a member reaches a property named `Log` where `Log`
 too, and in the default of a field
 declared before a field named `Log`, and in any field's default of a type with a property named
 `Log`, where `Log` alone is `unknown-name`, `Log` before a member is `unknown-name` too, as C#'s
-CS0236 refuses an instance member in a field's initializer *(assumed: question 4 of the reading
+CS0236 refuses an instance member in a field's initializer, where C# refuses more, a field declared before the
+default among them, which K7 lets a default read *(assumed: question 4 of the reading
 of pull request 839's round, at its default)*, while beside a method named `Log` it stays a log call. In the type's methods and its
 properties, `Log` alone, `Log()` and `this.Log` reach the member, as K7 reads a member's name; in a
 field's default, where K7 reads no `this` and no method or property of the instance, `Log` alone

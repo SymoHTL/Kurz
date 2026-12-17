@@ -222,7 +222,8 @@ public sealed partial class LogTests(Toolchain toolchain) : IClassFixture<Toolch
         // P1, K7: `Log` before a member reads a property named `Log`, and in the default of a field declared before a field named `Log`, or
         // in a field's default of a class with a property named `Log`, it is `unknown-name` at that line, as `Log` alone is there, as C#'s
         // lookup of a simple name finds a member of the enclosing type first and C#'s CS0236 refuses an instance member in a field's
-        // initializer (assumed: question 4 of the reading of pull request 839's round, at its default)
+        // initializer, where C# refuses more, a field declared before the default among them, which K7 lets a default read (assumed:
+        // question 4 of the reading of pull request 839's round, at its default)
         if (line > 0)
         {
             var refused = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: true);

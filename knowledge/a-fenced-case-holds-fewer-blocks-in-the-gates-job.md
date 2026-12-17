@@ -1,6 +1,6 @@
 ---
 name: a-fenced-case-holds-fewer-blocks-in-the-gates-job
-description: The fenced twin of `memory/closure-chain-freed.kz` freed 300000 lambdas under the fence in a local run and printed nothing under the fence in the gates job, at 300000 and again at 150000 lambdas (pull request 846, runs 49669757698 and 49683450007, 2026-12-16); at 100000 lambdas, one block each and two mappings each under the fence, it passed there (run 49694556362). A fenced case holds at most about 100000 live blocks in the gates job, while a local run holds far more
+description: The fenced twin of `memory/closure-chain-freed.kz` freed 300000 lambdas under the fence in a local run and printed nothing under the fence in the gates job, at 300000 and again at 150000 lambdas (pull request 846, runs 49669757698 and 49683450007, 2026-12-16); at 100000 lambdas, one block each and two mappings each under the fence, it passed there (run 49694556362). A fenced case holds at most 100000 live blocks in the gates job, the most seen to pass, while a local run holds far more
 metadata:
   type: feedback
 ---
@@ -36,12 +36,12 @@ a green local run, in a local build of that image too, shows nothing of the runn
 
 ## What to do
 
-- A case that runs under the fence holds at most about 100000 live blocks at once, the most counted to pass there: count each
+- A case that runs under the fence holds at most 100000 live blocks at once, the most seen to pass there: count each
   environment of a closure, each block of a list or a map, each instance and each data type laid out as a block in a link.
 - A chain that must be longer to show its point runs plain alone, in `RunTests.NotFenced` with its reason, beside a fenced twin
   of at most that many blocks, as `memory/closure-chain-freed.kz` and `memory/closure-chain-short-freed.kz` are.
 - A fenced run that passes locally and prints nothing in the `gates` job alone: count its live blocks before reading it as a
   defect of the change, and read the run's exit code and error stream where the job can show them.
 
-Gate: `compiler-tests` in the `gates` job, red there for a fenced case past that job's limit; that a new fenced case stays well
-under it before it is pushed is a `judgment step`.
+Gate: `compiler-tests` in the `gates` job, red there for a fenced case past that job's limit; that a new fenced case holds at
+most the 100000 live blocks seen to pass there before it is pushed is a `judgment step`.

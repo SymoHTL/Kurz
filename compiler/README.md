@@ -698,7 +698,7 @@ among its cases, a `char`, `string.Join` of other than a string and a list of st
 `Output()` ends, `Input` of a string, a case of a union whose number is past 255, the `int?` of the `IndexOf` of a
 string and of a list, a read of a variable or a field of a nullable type, whose type the C# checker narrows by the flow before
 it (N3, N7), the text of a value that may be `null`, `null` where no type stands or where a type holds `null` in another form, a map of keys of another type or of
-values of an unnamed union, a map or a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
+values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
 whose value is an `Entry<K, V>`, the text and the arithmetic of an `instant` or a `duration`, a duration of a fraction, past the
 range of a `duration` or of a unit of bytes, a second method of one name, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
@@ -769,7 +769,9 @@ that calls it (F16) and takes a `mut` parameter only at a call that is its state
 whole, a method changes the fields of its instance, whose read takes a count of its own, and no variable, and an arm of a postfix
 `else` inside an expression assigns no place of a counted type, and no field on a path through a block, declared before the arm, and
 passes no such variable as `mut`, and changes no list a variable declared before it holds, by a method or a write of an item, all of
-which stage 1 says `not supported` to (M7), a change of the list outside such an arm standing open (issue 844); an item read takes a
+which stage 1 says `not supported` to (M7), a change of the list outside such an arm standing open (issue 844) but for an argument
+of a member's call that changes the list or the map whose `mut` variable the call's target names, `xs.Contains(xs.RemoveAt(0))`,
+which stage 1 says `not supported` to at the call, where the C# checker says `changed-while-held` (M7, `HeldChange`); an item read takes a
 count of its own; and a literal holds no block. The runtime's
 `retain.string` and `release.string` count a string's block, the standard library's `ListRetain` and `ListRelease` a list's, and
 functions of the module, `stage1.retain.` and `stage1.release.` with the name of the type, the strings and lists a `data`
@@ -2720,8 +2722,9 @@ function that lets go of it, 0 for all three. A closure whose captures can hold 
 directly or through a field of a data value, a case of a union, an item of a list or a key or a
 value of a map, which the checker reads for each instantiation of a lambda from the types its type
 arguments give (`Checker.CapturesFunction`), is the one kind of closure through which a chain of
-closures forms outside instances, a chain through instances not nesting either, since each
-instance's release has a work list of its own, and its environment is let go of from the work list of closures, one
+closures forms outside instances, a chain through instances not nesting either, since an instance's
+release puts it on the thread's work list of its class, one list for each class, which a release under
+way adds to and the drain works off (`Enlist`, the flag `kz.releasing`), and its environment is let go of from the work list of closures, one
 list for all of them, linked through its count (section 3: the owner, 2026-12-15, issue 829, comment
 7734561806, "(c) A work list only where it is needed"): its function puts it on the list at 0 and at
 3, where the third walk of a split release meets it the last time, does nothing at 1 and 2, and at 4,
@@ -2731,7 +2734,7 @@ closure is let go of as before: a program with none builds to the same IR. A cap
 parameter's type counts by the type each instantiation gives it, so that the closure of `Keep<int>`,
 which holds an int alone, takes no list and that of `Keep<() => int>` does (the reading of issue 39,
 comment 7762636568), and an instance ends the
-search, since its release has a work list of its own; such a closure's captures end when the drain
+search, since its release goes through the work list of its class; such a closure's captures end when the drain
 reaches it, after the value that held it, and of several that one value holds, which the third walk
 puts on the list in their order, the last ends first (section 3: the owner, 2026-12-16, issue 39,
 comment 7762453925, "(a) Last ends first (Recommended)"); pinned by the cases `memory/closure-chain-freed.kz`,
@@ -2750,12 +2753,12 @@ the releases of its fields' classes before its class is among the released. Pinn
 order, with a runtime that writes the descriptor of each file it closes, of an instance's fields, a
 block's, a list's items in a field and in an argument, a closure's captures in a block, a map's entries
 in an instance, in the order a `for` over the map gives, two plain values' handles before the instances
-they hold, fields `(a: A, h: File)`, whose `h` closes first, two lists and two maps in two fields
-whose items each hold a handle and an instance, the first one's handles, then the second's, then the
-first one's instances, then the second's, two closures in two fields that each capture a handle and
-an instance, whose handles close as the drain of the work list of closures reaches each closure, the
-last first, and whose instances go on the instances' own work list, which ends them after, and one
-list in two fields, ended once, each also
+they hold, fields `(a: A, h: File)`, whose `h` closes first, two lists, two maps and two closures in
+two fields whose items each hold a handle and an instance, the first one's handles, then the second's,
+then the first one's instances, then the second's, a list of two closures that each capture a handle,
+an instance and a function value, whose handles close as the drain of the work list of closures
+reaches each closure, the last first, and whose instances go on the instances' own work list, which
+ends them after, and one list in two fields, ended once, each also
 under the allocator that makes every freed block inaccessible. A `throw`, which no `else` catches, since an `else` takes the cases a call returns (O5),
 and a raise end the process with their error line, and no count is lowered there.
 A value of a block type is counted as an instance is, by the count in front of its type's number, as

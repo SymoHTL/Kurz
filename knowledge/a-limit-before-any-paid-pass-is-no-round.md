@@ -76,7 +76,7 @@ same head out of time being the round, a run out of time that converged no new b
 round, and no bound with a hazard, the owner chose the first (comment 7768164197). The first run of
 a head that ends on `budget` takes its label off as above, and its note adds that a second run of
 this head that runs out of time is the review round. The state the reviewer stores names the head a
-run of it ran out of time on, and every run of that head carries it on, one that ends another way
+run of it ran out of time on, and every run of that head on the same account carries it on, one that ends another way
 between the two too, so the second such run keeps its label: its log says it kept the label, its
 note, where one is posted (the note of a failure is posted once per head), says it is the round, and
 its status reads "review did not complete: budget, the second run of this head out of time: the

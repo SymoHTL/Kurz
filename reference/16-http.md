@@ -23,9 +23,9 @@ with an `int HttpError` is CS1061), so that inside `class S(int HttpError)` the 
 before a member of its own too, so that inside a method of a class with a field `Log`, `Log.Add(note)` adds
 to the field (K7; §4, the owner, 2026-12-15, issue 827, comment 7731847147, "The field, always
 (Recommended)"), and so it is inside a property's body and in the default of a field declared after such
-a field, and so is a property *(assumed: question 1 and question 4 of the reading of pull request 839's
-round, at their defaults)*, while in the default of a field declared before such a field `Log` before a
-member is `unknown-name` (chapter 17), and beside a method named `Log` the call stays a log call (chapter
+a field, and so is a property, but in a field's default *(assumed: question 1 and question 4 of the reading of pull request 839's
+round, at their defaults)*, while in the default of a field declared before such a field, and in any field's default of
+a class with a property named `Log`, `Log` before a member is `unknown-name` (chapter 17), and beside a method named `Log` the call stays a log call (chapter
 17).
 The names are a list the compiler holds, each a type `std/` declares or a name it reserves, where
 Rust writes its list in `std`, as the module `std::prelude::rust_2021` that its compiler names by
