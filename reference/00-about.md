@@ -273,22 +273,16 @@ print(a == Tree(1, [Tree(2, List<Tree>())]))
 print(a)
 ```
 
-Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
+Case: [data/named-union-through-field-text.kz](../corpus/data/named-union-through-field-text.kz)
 ```kurz
+// a value of a named union in a field is written as the `data` value of the case it holds, a field of a case in its own text
 data Leaf(int Value)
 data Node(Tree Left, Tree Right)
 
 union Tree(Leaf, Node)
 
-int Sum(Tree tree) => match tree {
-    Leaf l => l.Value
-    Node n => Sum(n.Left) + Sum(n.Right)
-}
-
 t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
-print(Sum(t))
 print(t)
-print(t == Node(Leaf(1), Node(Leaf(2), Leaf(3))))
 ```
 
 ### A4 (decided, §8) The text of the other values
@@ -417,7 +411,7 @@ Case: [data/print-fields.kz](../corpus/data/print-fields.kz)
 
 Case: [data/equality-recursive.kz](../corpus/data/equality-recursive.kz)
 
-Case: [data/named-union-through-field.kz](../corpus/data/named-union-through-field.kz)
+Case: [data/named-union-through-field-text.kz](../corpus/data/named-union-through-field-text.kz)
 
 ### A5 (decided, §8) How a class declares its text
 
