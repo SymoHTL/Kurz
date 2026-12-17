@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <c>compiler-windows</c> hold, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 454;
+    private static readonly int Floor = 461;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -324,14 +324,15 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// in a case of a union, copies one and changes the copy by an item's write, by <c>Add</c>, by <c>Insert</c>, by <c>RemoveAt</c> and by
     /// <c>Clear</c>, holds strings in a list, walks a list a loop changes and one whose variable takes another list in the loop,
     /// makes the bytes of a string and a string of them, and holds a <c>List&lt;string&gt;?</c>, the address alone (N1), in a field that
-    /// takes another, null in every third, and in a variable known not null; this
+    /// takes another, null in every third, and in a variable known not null, and keeps a list read by <c>?.</c> and its string read by
+    /// <c>?[</c> past the end of the value they were read from, which their own counts hold (N5); this
     /// compiler's program of it prints the same lines.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_list_it_made_once()
     {
         List<string> printed = ["exit 0", "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]",
-            "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: 9002100", "out: 5100"];
+            "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: 9002100", "out: 5500"];
         foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
         {
             Assert.Equal(printed, BuiltByStage1(Lists, name, runtime));
@@ -436,6 +437,16 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 kept = kept + held.Count
             }
 
+            mut Bag? sack = Bag(Maybe(round + 2), round)
+            got = sack?.Items
+            sack = null
+            lead = got?[0]
+            if got != null {
+                kept = kept + got.Count
+            }
+
+            kept = kept + (lead?.Bytes.Count ?? 0) / 524288
+
             bytes = Grown("d", 18).Bytes
             text = string.FromUtf8Lossy(bytes[0..<4])
             if round % 100 == 0 {
@@ -460,7 +471,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// program makes a chain and drops it in a loop, holds a tree in a field and in a case of a union, changes a copy through a path of
     /// fields after the copy, holds blocks in a list and writes an item of a copy of it, holds itself through a list and through another
     /// type, prints a chain of a type whose only counted field holds itself, walks a chain of a type that holds itself as a <c>T?</c>, the
-    /// address alone (N1), through a variable known not null, and
+    /// address alone (N1), through a variable known not null, keeps a string read by <c>?.</c> from a block past the block's end, which
+    /// its own count holds (N5), and
     /// makes chains of 100,000 links one after another, each let go of with no deeper stack than one link's: twelve behind the count, whose
     /// blocks pass it where they are kept, and one under the fence, which reads the frees of one chain as of twelve, where twelve took 10 of
     /// the 30 s of a run alone and met that limit on a loaded runner (issue 851); then 64 chains of 250 pairs of links of two types in turn,
@@ -473,7 +485,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         List<string> Printed(int chains) => ["exit 0", "out: Tally { N = 2, Prev = Tally { N = 1, Prev = Tally { N = 0, Prev = End } } }", "out: 2",
             "out: n", "out: 3", "out: 1", "out: Tally { N = 202, Prev = Tally { N = 201, Prev = Tally { N = 200, Prev = End } } }",
             "out: 2", "out: n", "out: 3", "out: 1", "out: Tally { N = 402, Prev = Tally { N = 401, Prev = Tally { N = 400, Prev = End } } }",
-            "out: 2", "out: n", "out: 3", "out: 1", $"out: {chains * 100000}", "out: 8400", "out: 16000"];
+            "out: 2", "out: n", "out: 3", "out: 1", $"out: {chains * 100000}", "out: 9000", "out: 16000"];
         foreach (var (name, runtime, chains) in new[] { ("fenced", ListTests.Fenced, 1), ("counted", ListTests.Bytes(), 12) })
         {
             Assert.Equal(Printed(chains), BuiltByStage1(Recursive(chains), name, runtime));
@@ -602,6 +614,10 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             }
 
             kept = kept + Depth(cells)
+            mut Cell? ring = Cell(Grown("r", 15), null)
+            next = ring?.Text
+            ring = null
+            kept = kept + (next?.Bytes.Count ?? 0) / 32768
             if round % 200 == 0 {
                 print(tally)
                 print(xs[0].N)
