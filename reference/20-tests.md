@@ -1394,7 +1394,8 @@ both are given, though it picks a test: `--only fast --exclude nosuch` writes `e
 fast --exclude nosuch)` where a test carries `fast`, and `--filter adds --exclude nosuch` writes `error: no test
 matches the filter (adds) and the tags (--exclude nosuch)` where a test's name holds `adds` *(assumed: the reading of
 the build)*. A skipped test does not run,
-and its line and the exit code stand in Y3 *(assumed: the product pass's defaults)*. Of the events, the summary's
+and its line and the exit code stand in Y3 *(assumed: the defaults of the product pass of comment 7772358161,
+which issue 833, comment 7772341891, lists)*. Of the events, the summary's
 `name` is the file as the command line gave it, its `ms` the milliseconds of the run of the tests, from before the
 first test's process starts to after the last test's result is written, cut to a whole number as a test's is, its `seed`
 the run's seed, its `result` `passed` where the exit code is 0, else `failed`, and its `output` the summary line
