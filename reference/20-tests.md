@@ -1580,13 +1580,14 @@ default). The words after a test's name stand in any order, each at most once (�
 (Y17) stands open (§14). A tag is a name, as a variable's is, and the tags are names with a comma between each
 two, the list ending at the first word that follows a name with no comma, so that a name after a comma is a tag
 whatever name it is but a word of a test, `within`, `skip`, `tags` or `rows`, and `skip`, `within` or `rows` after a
-tag's name with no comma between ends the list (§13, assumed there: the sample of TF20 of comment 7738928179), a word
-of a test after a comma being a tag by the reading of the build, an open point (§14). What a word of a test is right
-after `tags` stands open, with the options a tag's name, as this build reads it, the end of the list, `tags`
-with no name then being `syntax`, or the end of the list with a tag any name but a word of a test, the error naming
-the word; and so does whether a word of a test, or a reserved word, may be a tag at all, after a comma too, with the
-options a tag whatever word it is, `syntax` at the line of the `test`, which this build gives a reserved word, `tags a, if`, or the
-end of the list (§14; issue 833, comment 7788039600). A declaration of `tags`, `skip`, `within`, `rows`, `snapshot`, `per` or `run` in scope does not take the word back
+tag's name with no comma between ends the list (§13, assumed there: the sample of TF20 of comment 7738928179). A word
+of a test right after `tags` ends the list, as a keyword of C# is no name, so that `tags slow skip "why"` is the tag
+`slow` and a skip, and `tags skip` alone is `tags` with no name, `syntax` (§13, the owner, 2026-12-17, issue 833,
+comment 7798503359, "Ends the tag list"); after a comma a word of a test is no tag's name either, so that the comma
+has no name after it, `syntax` (§13, assumed there: the answer's reason, a keyword is no name). Whether a reserved
+word may be a tag at all, after `tags` or after a comma, stands open, with the options a tag whatever word it is,
+`syntax` at the line of the `test`, which this build gives a reserved word, `tags a, if`, or the end of the list
+(§14; issue 833, comment 7788039600). A declaration of `tags`, `skip`, `within`, `rows`, `snapshot`, `per` or `run` in scope does not take the word back
 from its form, where C# lets one take `var` and `nameof` back for code written before them (§13, assumed there:
 the default of question B4 of the reading of the round of pull request 837, issue 39). After `tags` come the names of the test's tags, separated by
 commas, and a word after its last name starts a word of its own; after `skip` comes its reason, a string literal of one
@@ -1615,6 +1616,14 @@ Case: [tests/test-tags-empty.kz](../corpus/tests/test-tags-empty.kz)
 ```kurz
 // `tags` takes the names of the test's tags, at least one
 test "adds" tags {
+    check 1 + 1 == 2
+}
+```
+
+Case: [tests/test-tags-word.kz](../corpus/tests/test-tags-word.kz)
+```kurz
+// a word of a test right after `tags` ends the list, as a keyword of C# is no name, so that `tags` has no name
+test "adds" tags skip "why" {
     check 1 + 1 == 2
 }
 ```

@@ -1162,7 +1162,10 @@ public sealed partial class Parser
     /// Y16, Y18, Y27: the words after a test's name and before its block, in any order, each once (§13, the owner, 2026-12-16, issue 833,
     /// comment 7772341891, "Any order, once each"): <c>within</c> and a number literal, its sign included, as the declaration's clause of
     /// U41 takes one (<see cref="PolicyValue"/>), so that the runner reads the bound from the build (assumed: the literal alone, the reading
-    /// of the build); <c>tags</c> and one name or more, separated by commas, none twice; and <c>skip</c> and its reason, a string literal of
+    /// of the build); <c>tags</c> and one name or more, separated by commas, none twice, a word of a test, <c>within</c>, <c>skip</c>,
+    /// <c>tags</c> or <c>rows</c>, being no tag's name, so that one right after <c>tags</c> leaves it with no name (§13, the owner,
+    /// 2026-12-17, issue 833, comment 7798503359, "Ends the tag list"), and one after a comma leaves the comma with none (assumed: the
+    /// answer's reason, a keyword is no name); and <c>skip</c> and its reason, a string literal of
     /// one line, plain or raw, with no hole and at least one character, as a test's name is (Y1). A word written twice, <c>tags</c> with no
     /// name or a comma with none after it, a name written twice among the tags and a <c>skip</c> with no such literal after it are
     /// <c>syntax</c> at the line of the <c>test</c>, <paramref name="line"/>, the statement given up (E4; §13, assumed: issue 833, comment
@@ -1192,9 +1195,9 @@ public sealed partial class Parser
                     tags = [];
                     do
                     {
-                        if (!At(TokenKind.Name))
+                        if (!At(TokenKind.Name) || Current.Text is "within" or "skip" or "tags" or "rows")
                         {
-                            throw new ParseError(line, "`tags` takes the names of the test's tags, separated by commas, `tags slow, net` (Y27)");
+                            throw new ParseError(line, "`tags` takes the names of the test's tags, separated by commas, `tags slow, net`, and a word of a test is none (Y27)");
                         }
 
                         var tag = Advance().Text;

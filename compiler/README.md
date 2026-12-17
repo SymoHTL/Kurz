@@ -309,8 +309,9 @@ standard output as UTF-8 whatever the locale or the console's code page names (`
 `error: no test in <file>` and a `help:` line naming the form, and the exit code 1 (Y4, Q6).
 The parser reads a test's words after its name in any order, each once, `tags` with its names, `skip` with its reason and
 `within` with its bound, and the emitter's table of tests (`TestEntry`) carries the value of each test's name, its tags and its
-skip; a word given twice, `tags` with no name, a tag named twice and `skip` with no reason, a string literal of one line with no
-hole and at least one character, are `syntax` at the line of the `test` (Y27). `--filter <part>` picks the tests whose name's
+skip; a word given twice, `tags` or a comma with no name after it, a word of a test there being no name, a tag named twice
+and `skip` with no reason, a string literal of one line with no hole and at least one character, are `syntax` at the line of the
+`test` (Y27). `--filter <part>` picks the tests whose name's
 value holds the part, in its case, `--only <tag>` those that carry one of its tags and `--exclude <tag>` those that carry none of
 its tags, each of the two given as often as wanted, and the three join as an and (`TestOptions.Picks`); a run that picks no test,
 or names a tag no test carries, gets `error: no test matches the filter (<part>)`, `error: no test matches the tags (--only a

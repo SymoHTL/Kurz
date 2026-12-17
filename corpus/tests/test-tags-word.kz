@@ -1,0 +1,7 @@
+// expect: error syntax at 5
+// rules: Y27
+
+// a word of a test right after `tags` ends the list, as a keyword of C# is no name, so that `tags` has no name
+test "adds" tags skip "why" {
+    check 1 + 1 == 2
+}
