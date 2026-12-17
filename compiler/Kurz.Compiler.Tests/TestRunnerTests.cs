@@ -241,6 +241,20 @@ public sealed class TestRunnerTests(Toolchain toolchain) : IClassFixture<Toolcha
         Assert.Equal((7, true), (run!.Code, run.Answered));
     }
 
+    [Fact]
+    public void A_run_of_the_whole_group_or_job_refuses_an_input_before_it_starts()
+    {
+        // the group gives the program no pipe of input to write, so an input with `whole` is refused before any start, where its write
+        // would throw out of the run (the round of pull request 861); the file is never started, so the refusal holds on every system
+        var refused = Assert.Throws<ArgumentException>(() => Processes.Bounded("no-such-program", [], null, TimeSpan.FromSeconds(5), input: "x", whole: true));
+        Assert.Equal("input", refused.ParamName);
+        if (OperatingSystem.IsLinux())
+        {
+            // the same input without `whole` is written to the program
+            Assert.Equal("x", Processes.Bounded("/bin/sh", ["-c", "cat"], null, TimeSpan.FromSeconds(20), input: "x").Output);
+        }
+    }
+
     [Theory]
     [InlineData(1, "before\n")] // an error that ends the process, `allocation-failed` among them (U19, O11)
     [InlineData(0, "")] // a process that ended with 0 and wrote no line
