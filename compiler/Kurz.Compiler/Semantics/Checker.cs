@@ -4439,9 +4439,10 @@ public sealed partial class Checker
 
         if (variable is not null && ReferenceEquals(variable, model.Arguments))
         {
-            // S13: the top-level code's own `args`; the reads after it read the program's arguments (E1). `redeclared` is one reading of
-            // the question S13 and section 14 of the record hold open, `assign-immutable` under V8 the other, and no corpus case stands on it
-            Report(ErrorIds.Redeclared, a.Line, "`args` is the program's arguments, which the top-level code sees (S13: whether `args = value` is `redeclared` or `assign-immutable` stands open)");
+            // S13: an assignment of the program's `args`, a variable without `mut`, is `assign-immutable`, as an assignment of any parameter
+            // without `mut` is under V8 (section 12, the owner, 2026-12-17, issue 39, comment 7798504137, Q1, "assign-immutable (V8)"); the
+            // reads after it read the program's arguments (E1)
+            Report(ErrorIds.AssignImmutable, a.Line, "`args` is the program's arguments, which the top-level code sees, declared without `mut` (S13, V8)");
             CheckExpression(a.Value, null);
             return;
         }

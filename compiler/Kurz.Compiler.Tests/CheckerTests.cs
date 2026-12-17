@@ -381,11 +381,12 @@ public sealed class CheckerTests
     }
 
     [Fact]
-    public void Args_given_a_value_among_the_top_level_statements_is_redeclared()
+    public void Args_given_a_value_among_the_top_level_statements_is_assign_immutable()
     {
-        // S13 with V9: the checker's reading of the question S13 and section 14 of the record hold open, `assign-immutable` under V8 the
-        // other; no corpus case stands on it
-        Assert.Equal([(ErrorIds.Redeclared, 1)], Errors("args = [\"a\"]\nprint(args)"));
+        // S13 with V8: an assignment of the program's `args`, a variable without `mut`, as of any parameter without `mut` (section 12, the
+        // owner, 2026-12-17, issue 39, comment 7798504137, Q1, "assign-immutable (V8)"); the corpus case system/args-assigned.kz
+        Assert.Equal([(ErrorIds.AssignImmutable, 1)], Errors("args = [\"a\"]\nprint(args)"));
+        Assert.Equal("`args` is the program's arguments, which the top-level code sees, declared without `mut` (S13, V8)", Check("args = [\"a\"]\nprint(args)").Diagnostics.Sorted.Single().Message);
     }
 
     // ---- literals and their reach (L10, L11, L14, L17) -------------------------------------------

@@ -5118,10 +5118,10 @@ Top-level code sees `args`, a `List<string>` of the program's arguments without 
 the top-level statements see `args`: in a function it is `unknown-name`, as a top-level variable is
 (V10), and a function may name a parameter or a variable of its own `args`, while a top-level `args` of
 the program's own, `List<string> args = ["a"]`, is `redeclared` (§12, the owner, 2026-10-30, "Top-level
-code only"). Whether `args = value` among the top-level statements assigns to the program's `args`, a
-variable without `mut`, and is `assign-immutable`, as V8 reads `name = value` where the name is visible
-(§8), or declares one and is `redeclared`, as the program's own `args` above is under "Top-level code
-only" (§12), stands open (§14). A lambda written among the top-level statements sees `args`, as it sees a top-level variable it
+code only"). `args = value` among the top-level statements assigns to the program's `args`, a variable
+without `mut`, and is `assign-immutable`, as V8 reads `name = value` where the name is visible (§8) and
+as an assignment of any parameter without `mut` is (§12, the owner, 2026-12-17, issue 39, comment
+7798504137, Q1, "assign-immutable (V8)"). A lambda written among the top-level statements sees `args`, as it sees a top-level variable it
 captures (V10), so that within the top-level code `args` is a visible name, and a lambda's parameter or a
 block's variable named `args` there is `redeclared` (V9). `args` is declared without `mut`, so that
 `args.Add("x")` is `mut-required` (M5), and each call of `Environment.Args()` makes a new list.
@@ -5223,6 +5223,12 @@ print(count())
 Case: [system/args-without-mut.kz](../corpus/system/args-without-mut.kz)
 ```kurz
 args.Add("x")
+print(args)
+```
+
+Case: [system/args-assigned.kz](../corpus/system/args-assigned.kz)
+```kurz
+args = ["a"]
 print(args)
 ```
 

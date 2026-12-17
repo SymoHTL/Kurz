@@ -4823,9 +4823,6 @@ round can ask about it by the rule's id.
   another type. An argument with an error of its own fits every parameter (E1), so the call passes its
   cases on, an item of a list literal among them; so does a lambda whose parameter is written with
   another type than the one the call passes, which the lambda's own check reports (F11).
-- S13 with V9: `args = value` among the top-level statements is `redeclared`, with a text that cites
-  S13 and V9. It is one reading of the question S13 and section 14 of the record hold open, where V8's
-  reading is `assign-immutable`, and no corpus case stands on it.
 - T27 with M9 and T19: `List()` with no type argument and no argument to infer it from is
   `cannot-infer`, the id T27 gives a type argument nothing fixes, and so is a generic type written
   without its type arguments (`Pair p`): T19 lets a use name them or leave them to be inferred, and

@@ -6141,9 +6141,9 @@ void | Fail EmitAssign(Emit e, Assign a) {
 
     v = e.Vars[at]
     if v.Kind == 3 {
-        // S13, V9: `args = value` is `redeclared`, the C# checker's reading of the question S13 and section 14 of the record hold open,
-        // `assign-immutable` under V8 being the other; which reading the language takes is that open question, not stage 1's
-        return Fail(a.Line, "redeclared", "`args` is the program's arguments, which the top-level code sees (S13: whether `args = value` is `redeclared` or `assign-immutable` stands open)")
+        // S13, V8: `args = value` is `assign-immutable`, as an assignment of any parameter without `mut` is (section 12, the owner,
+        // 2026-12-17, issue 39, comment 7798504137, Q1, "assign-immutable (V8)"), as the C# checker reads it
+        return Fail(a.Line, "assign-immutable", "`args` is the program's arguments, which the top-level code sees, declared without `mut` (S13, V8)")
     }
 
     if !v.Mut {
@@ -12917,10 +12917,10 @@ test "args is the arguments of a top-level code that names it, made before its f
     check(Verdict("int F(int args) => args\nprint(F(1))\n") == "ok true")
 }
 
-test "args is declared without mut: a declaration of its name and an assignment to it are redeclared, a change mut-required" {
+test "args is declared without mut: a declaration of its name is redeclared, an assignment to it assign-immutable, a change mut-required" {
     check(Verdict("List<string> args = [\"a\"]\nprint(args)\n") == "1 redeclared")
     check(Verdict("args.Add(\"x\")\n") == "1 mut-required")
-    check(Verdict("args = [\"a\"]\nprint(args)\n") == "1 redeclared")
+    check(Verdict("args = [\"a\"]\nprint(args)\n") == "1 assign-immutable")
 }
 
 test "eprint writes the text of its value to standard error, and a declaration of its name is redeclared" {
