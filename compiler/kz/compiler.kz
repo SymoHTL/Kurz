@@ -1619,8 +1619,13 @@ string | Fail LexSign(Bytes source, int at, int line) {
         return "."
     }
 
-    // N1, N4: `?` after a type, and `??`; `??=` is not read
+    // N1, N4, N5: `?` after a type and before the `[` of an item, `??`, and `?.`, one sign where the dot follows the `?`, as the C#
+    // lexer reads it; `??=` is not read
     if c == 63 {
+        if d == 46 {
+            return "?."
+        }
+
         if d == 63 {
             if at + 2 < n && source[at + 2] == 61 {
                 return Unsupported(line, "the operator `??=`")
@@ -3311,8 +3316,28 @@ Expr | Fail ParseUnary(Cursor c) {
 // `Number` (D18), and a call of a member, read as the call of `.` and the member's name with the value as its first argument, as Rust
 // reads a method's call as the call of its path with the value first (X1 to X5).
 Expr | Fail ParsePrimary(Cursor c) {
+    parenthesized = IsSign(Peek(c), "(")
     mut x = ParseAtom(c)
-    while IsSign(Peek(c), ".") || IsSign(Peek(c), "[") {
+    while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) {
+        if parenthesized && InChain(x) {
+            // N5: a parenthesis ends a chain of `?.`, so a member after it is read from the chain's nullable value, a reading stage 1
+            // does not keep apart from a member in the chain
+            return Unsupported(Peek(c).Line, "a member or an item after a chain of `?.` or `?[` in parentheses")
+        }
+
+        if IsSign(Peek(c), "?") {
+            // N5: `xs?[i]`, the call of `?[]`, and a part after `?[` the call of `?[..<]` or `?[..]`, as C#'s `?[]`; a `?` no expression
+            // takes otherwise, as the C# parser reads it
+            Take(c)
+            item = ParseIndex(c, x)
+            match item {
+                Call k => x = Call(k.Line, "?{k.Callee}", k.Args)
+                else => x = item
+            }
+
+            continue
+        }
+
         if IsSign(Peek(c), "[") {
             x = ParseIndex(c, x)
             continue
@@ -3324,13 +3349,19 @@ Expr | Fail ParsePrimary(Cursor c) {
             return Unexpected(member)
         }
 
+        // N5: a member after `?.` keeps the mark in its name, `?Name`, and a call after it is the call of `?.Name` (InChain)
+        mut mark = ""
+        if IsSign(dot, "?.") {
+            mark = "?"
+        }
+
         if IsSign(Peek(c), "(") {
             mut args = List<Expr>()
             args.Add(x)
             args.AddRange(ParseArguments(c))
-            x = Call(member.Line, ".{member.Text}", args)
+            x = Call(member.Line, "{mark}.{member.Text}", args)
         } else {
-            x = Member(dot.Line, x, member.Text)
+            x = Member(dot.Line, x, "{mark}{member.Text}")
         }
     }
 
@@ -4011,12 +4042,20 @@ Bytes | Fail Generated(Emit e, Program program) {
         }
     }
 
+    // N1: a union laid out as an address (Niche) is a name of `ptr`, whose line stands before every structure, as a block's does (D10)
+    mut addresses = ""
     for s in e.Unions {
-        Global(e, "{Ir(UnionOf(s.Key))} = type {UnionIr(e, s)}\n")
+        line = "{Ir(UnionOf(s.Key))} = type {UnionIr(e, s)}\n"
+        if Niche(e, UnionOf(s.Key)) != "" {
+            addresses = "{addresses}{line}"
+        } else {
+            Global(e, line)
+        }
     }
 
     mut out = e.Globals
     e.Globals = ""
+    out = "{addresses}{out}"
     if linked {
         // the runtime's types the module names: a string's, which its code writes, and those its declarations name
         mut texts = List<string>()
@@ -5098,6 +5137,27 @@ bool IsNullable(Emit e, Type type) => IsUnnamed(e, type) && CasesOf(e, type).Cou
 // N1: the type a nullable type makes nullable, its case that is not `null`.
 Type NonNull(Emit e, Type type) => CasesOf(e, type)[0]
 
+// N1: the `null` of a `T?` whose `T` is held through an address, an address no value of `T` has, as the C# emitter's `Layout.Niche`
+// gives it (section 4, the owner, 2026-10-30, "Rust's niche"): a list's the address 1, since a list without items is the address 0, and
+// a block's and an instance's the address 0; such a union is the address alone. The empty string for every other union, which keeps
+// its tag.
+string Niche(Emit e, Type type) {
+    if !IsNullable(e, type) {
+        return ""
+    }
+
+    inner = NonNull(e, type)
+    if IsList(inner) {
+        return "inttoptr (i64 1 to ptr)"
+    }
+
+    if IsBlock(e, inner) {
+        return "null"
+    }
+
+    return ""
+}
+
 // D9, N1: whether a case of a union holds no value, `void` and `null`, which a value of the union holds in its tag alone.
 bool IsEmpty(Type c) => c == VoidType() || c == NullType()
 
@@ -5482,6 +5542,11 @@ Size Sized(Emit e, Type type) {
             size = Size(Round(at, align), align)
         }
         UnionOf => {
+            if Niche(e, type) != "" {
+                // N1: an address alone (Niche)
+                return Size(8, 8)
+            }
+
             room = Room(e, type)
             size = Size(room.Align + room.Bytes, room.Align)
         }
@@ -5513,8 +5578,12 @@ Size Room(Emit e, Type type) {
     return Size(Round(most, align), align)
 }
 
-// A union's structure in the IR: its tag, an `i8`, and its room.
+// A union's structure in the IR: its tag, an `i8`, and its room; of a union laid out as an address (Niche), `ptr`.
 string UnionIr(Emit e, Shape s) {
+    if Niche(e, UnionOf(s.Key)) != "" {
+        return "ptr"
+    }
+
     room = Room(e, UnionOf(s.Key))
     return "\{ i8, [{room.Bytes / room.Align} x i{room.Align * 8}] }"
 }
@@ -5557,8 +5626,18 @@ bool Taken(Emit e, int number) {
     return found
 }
 
-// D9: a value of a union, made of its case's tag and the value in its room (`MakeUnion`); a `void` case puts nothing there.
+// D9: a value of a union, made of its case's tag and the value in its room (`MakeUnion`); a `void` case puts nothing there. N1: of a
+// union laid out as an address (Niche), the value's address, or the niche for its `null`.
 string MakeUnion(Emit e, Type whole, Type c, string payload) {
+    niche = Niche(e, whole)
+    if niche != "" {
+        if c == NullType() {
+            return niche
+        }
+
+        return payload
+    }
+
     u = Ir(whole)
     e.Slots = e.Slots + 1
     slot = "%v{e.Slots}"
@@ -5577,10 +5656,14 @@ string MakeUnion(Emit e, Type whole, Type c, string payload) {
     return made
 }
 
-// The value of a union's case, read from its room (`Payload`).
+// The value of a union's case, read from its room (`Payload`); N1: of a union laid out as an address (Niche), the address itself.
 Value Payload(Emit e, Value v, Type c) {
     if IsEmpty(c) {
         return Value(c, "", false)
+    }
+
+    if Niche(e, v.Type) != "" {
+        return Value(c, v.Ir, false)
     }
 
     u = Ir(v.Type)
@@ -5595,7 +5678,15 @@ Value Payload(Emit e, Value v, Type c) {
     return Value(c, value, false)
 }
 
+// The tag of a union value (`Tag`); N1: of a union laid out as an address (Niche), made from it, the number of `null` where the address
+// is the niche, else the number of the case it makes nullable.
 string Tag(Emit e, Value v) {
+    niche = Niche(e, v.Type)
+    if niche != "" {
+        none = Got(e, "icmp eq ptr {v.Ir}, {niche}")
+        return Got(e, "select i1 {none}, i8 {TagOf(e, NullType())}, i8 {TagOf(e, NonNull(e, v.Type))}")
+    }
+
     tag = Temp(e)
     Line(e, "  {tag} = extractvalue {Ir(v.Type)} {v.Ir}, 0")
     return tag
@@ -9118,9 +9209,13 @@ Value | Fail Load(Emit e, Name n) {
     v.Read = true
     if IsNullable(e, v.Type) && e.Known.ContainsKey(v.Slot) {
         // N3, N7: a variable the flow before it shows not null, read as its type without `null`, its case's value read from its place,
-        // as the C# checker's `Narrowed` types it
+        // as the C# checker's `Narrowed` types it; N1: of a union laid out as an address (Niche), the place itself
         inner = NonNull(e, v.Type)
-        room = Got(e, "getelementptr {Ir(v.Type)}, ptr {v.Slot}, i32 0, i32 1")
+        mut room = v.Slot
+        if Niche(e, v.Type) == "" {
+            room = Got(e, "getelementptr {Ir(v.Type)}, ptr {v.Slot}, i32 0, i32 1")
+        }
+
         return Value(inner, Got(e, "load {Ir(inner)}, ptr {room}"), false)
     }
 
@@ -9144,6 +9239,12 @@ Value | Fail Load(Emit e, Name n) {
 // writes into it (D10, WritablePath), and an assignment to a field lets go of what the field held only after it stored the new
 // value (`StoreOver`) (`knowledge/a-borrow-outlives-its-source.md`).
 Value | Fail EmitMember(Emit e, Member m) {
+    if InChain(m) {
+        // N5: a link of a chain of `?.` or `?[`, a value of its own that the statement lets go of (ChainLink)
+        link = ChainLink(e, m)
+        return Loose(e, link.Value)
+    }
+
     mut type = ""
     match m.Target {
         Name n => type = n.Id
@@ -9227,6 +9328,11 @@ Value | Fail EmitMember(Emit e, Member m) {
         return Fail(m.Line, "nullable-unchecked", "`{m.Id}` is read from {Article(target.Type)} without a check (N2)")
     }
 
+    return MemberOfValue(e, m, target)
+}
+
+// The member `m.Id` of the value `target` of `m.Target`, a field read as the flow before it shows its path (Narrowed).
+Value | Fail MemberOfValue(Emit e, Member m, Value target) {
     if target.Type == InstantType() {
         if m.Id != "Elapsed" {
             return Fail(m.Line, "unknown-name", "an `instant` has no member `{m.Id}` (V10)")
@@ -9648,7 +9754,7 @@ Type SpanReach(Emit e, Type want) {
 // reads every call; an item, a part, a list literal and a time of a unit are no call.
 Value | Fail EmitCall(Emit e, Call c) {
     v = CallOf(e, c)
-    if c.Callee != "duration" && !c.Callee.StartsWith("[") {
+    if c.Callee != "duration" && !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?[") {
         Unchangeable(e)
     }
 
@@ -9658,6 +9764,16 @@ Value | Fail EmitCall(Emit e, Call c) {
 // A call of a function of the file (F1, F6), each argument of its parameter's type or an `int` widened to its `long` (T8); of a
 // `data` type, its constructor (EmitRecord). A call of an enum's name is `syntax` (D18).
 Value | Fail CallOf(Emit e, Call c) {
+    if c.Callee.StartsWith("?[") {
+        // N5: an item after `?[`, a value of its own that the caller makes loose (ChainLink)
+        link = ChainLink(e, c)
+        return link.Value
+    }
+
+    if c.Callee.StartsWith("?.") || (c.Callee.StartsWith(".") && c.Args.Count > 0 && InChain(c.Args[0])) {
+        return Unsupported(c.Line, "a call after `?.` or in a chain of `?.` or `?[` (N5)")
+    }
+
     if c.Callee.StartsWith(".") {
         return EmitMemberCall(e, c)
     }
@@ -13008,8 +13124,8 @@ bool Counted(Emit e, Type type) {
 }
 
 // Whether the IR of a value is a constant the module holds, a literal string's or a `data` value's of no fields, or a list's without
-// items, `null` (M11), which holds no block.
-bool IsLiteral(string ir) => ir.StartsWith("\{ ptr ") || ir == "zeroinitializer" || ir == "null"
+// items, `null` (M11), or the `null` of a nullable list (Niche), which holds no block.
+bool IsLiteral(string ir) => ir.StartsWith("\{ ptr ") || ir == "zeroinitializer" || ir == "null" || ir == "inttoptr (i64 1 to ptr)"
 
 // The name in the IR of a function of the runtime's IR that stage 1 calls (Wanted), as the runtime names it, and declared in the
 // module where the runtime's object is linked (Callee).
@@ -15745,12 +15861,30 @@ bool IsNullName(Expr x) {
 
 // N3: the paths a test of an expression shows not null, as the C# checker's `NonNullPaths` gives them: its own path (PathOf), as
 // PathKind keeps it; none for an expression that reads no path. The value a member was read from is known not null where the member
-// is read, so the paths of the values on its way add nothing.
+// is read, so the paths of the values on its way add nothing, but in a chain of `?.` or `?[` (InChain), where each value on its way is
+// not null where the chain's value is not, so that a test of `a?.b != null` or of `xs?[0] != null` shows `a` or `xs` too (N5).
 Map<string, int> TestPaths(Emit e, Expr x) {
     mut paths = Map<string, int>()
-    path = PathOf(e, x)
-    if path != "" {
-        paths[path] = PathKind(e, x)
+    mut Expr at = x
+    mut going = true
+    while going {
+        path = PathOf(e, at)
+        if path != "" {
+            paths[path] = PathKind(e, at)
+        }
+
+        going = InChain(at)
+        match at {
+            Member m => at = m.Target
+            Call c => {
+                if c.Args.Count > 0 {
+                    at = c.Args[0]
+                } else {
+                    going = false
+                }
+            }
+            else => going = false
+        }
     }
 
     return paths
@@ -15773,7 +15907,8 @@ string PathOf(Emit e, Expr x) {
         Member m => {
             target = PathOf(e, m.Target)
             if target != "" {
-                path = "{target}.{m.Id}"
+                // N5: a member after `?.` is on the path of the same member after a dot, as the C# checker's `PathOf` reads both
+                path = "{target}.{Bare(m.Id)}"
             }
         }
         else => path = ""
@@ -15806,9 +15941,9 @@ Step StepOf(Emit e, Expr x) {
                 else => owner = ""
             }
 
-            if owner != "" && e.RecordAt.ContainsKey(owner) && FieldIndex(TheRecord(e, owner), m.Id) >= 0 {
+            if owner != "" && e.RecordAt.ContainsKey(owner) && FieldIndex(TheRecord(e, owner), Bare(m.Id)) >= 0 {
                 r = TheRecord(e, owner)
-                f = r.Fields[FieldIndex(r, m.Id)]
+                f = r.Fields[FieldIndex(r, Bare(m.Id))]
                 step = Step(f.Type, before.Changeable || (r.Class && f.Mut))
             }
         }
@@ -16114,6 +16249,145 @@ Value | Fail EmitCoalesce(Emit e, Binary b) {
     Line(e, "  br label %{done}")
     Open(e, done)
     return Loose(e, Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false))
+}
+
+// N5: whether an expression is a link of a chain of `?.` or `?[`, as the C# checker's `InChain` reads it: `a?.M` and `xs?[i]`, and a
+// member read from a link, so that the chain goes on through its members. A member after `?.` keeps the mark in its name, `?M`, and
+// an item after `?[` is the call of `?[]` (ParsePrimary).
+bool InChain(Expr x) {
+    mut found = false
+    match x {
+        Member m => found = m.Id.StartsWith("?") || InChain(m.Target)
+        Call c => found = c.Callee.StartsWith("?[")
+        else => found = false
+    }
+
+    return found
+}
+
+// N5: a member's name without the mark of `?.` (ParsePrimary).
+string Bare(string id) {
+    if id.StartsWith("?") {
+        return id.Substring(1, id.Bytes.Count - 1)
+    }
+
+    return id
+}
+
+// N5: a link of a chain (InChain), a value of its own, and the type of what it read before the chain made that nullable, which a
+// member after it is read from, as the C# checker's `chainMembers` keeps it.
+data Link(Value Value, Type Own)
+
+// N5: `a?.M` is `null` where `a` is and its member `M` otherwise, and `xs?[i]` is `null` where the list is and its item at `i`
+// otherwise, the index run only where the list is not null; a member after either is
+// read from the link before it, `null` where that is, so that the rest of the chain is skipped, as the C# emitter's `EmitChainMember`
+// and `EmitConditionalIndex` make them (section 4, the owner, 2026-10-30). The value is the member's or the item's type made
+// nullable, or its own where that is nullable (N1), and holds a count of its own where it is counted, so that a call or a statement
+// that changes what it was read from leaves it whole (`knowledge/a-borrow-outlives-its-source.md`). `?.` and `?[` after a value whose
+// type has no `null` are `type-mismatch`, a member after them read from a nullable one is `nullable-unchecked` (N2) unless the flow
+// shows its path not null (N3), and a part after `?[` and `?[` on a map are not supported, as the C# checker's `CheckChainMember` and
+// `CheckConditionalIndex` read them; a call after `?.` or in the chain is not read.
+Link | Fail ChainLink(Emit e, Expr x) {
+    mut Expr target = x
+    mut id = ""
+    mut line = 0
+    mut item = Call(0, "", List<Expr>())
+    match x {
+        Member m => {
+            target = m.Target
+            id = m.Id
+            line = m.Line
+        }
+        Call k => {
+            target = k.Args[0]
+            line = k.Line
+            item = k
+        }
+        else => return Unsupported(LineOf(x), "a chain of `?.` of this form")
+    }
+
+    mut sign = "?."
+    if item.Callee != "" {
+        sign = "?["
+    }
+
+    mut whole = Value(NoType(), "", false)
+    mut from = NoType()
+    if id.StartsWith("?") || item.Callee != "" {
+        whole = Tested(e, target)
+        if !IsNullable(e, whole.Type) {
+            if whole.Type == VoidType() || whole.Type == NoType() || IsUnion(whole.Type) {
+                return Unsupported(line, "`{sign}` after a value of a union or of a call with no value")
+            }
+
+            return Fail(line, "type-mismatch", "`{sign}` needs a nullable left side; {Article(whole.Type)} is not one (N5)")
+        }
+
+        from = NonNull(e, whole.Type)
+    } else {
+        before = ChainLink(e, target)
+        whole = Loose(e, before.Value)
+        from = before.Own
+        // a member the flow shows not null was read as its type without `null` (Narrowed), so a nullable one here is unchecked
+        if IsNullable(e, from) {
+            return Fail(line, "nullable-unchecked", "`{id}` is read from {Article(from)} without a check (N2)")
+        }
+    }
+
+    if item.Callee != "" {
+        if item.Callee != "?[]" {
+            return Unsupported(line, "a part after `?[` (N5, M9)")
+        }
+
+        if IsMap(from) {
+            return Unsupported(line, "`?[` on a map (N5, M9)")
+        }
+
+        if from == StringType() {
+            return Fail(line, "string-index", "a string is indexed through `.Bytes` or `.Chars` (T15)")
+        }
+
+        if !IsList(from) {
+            return Fail(line, "type-mismatch", "{Article(from)} is not indexed (M9)")
+        }
+    }
+
+    stop = Label(e)
+    go = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i8 {Tag(e, whole)}, {TagOf(e, NullType())}")}, label %{stop}, label %{go}")
+    Open(e, go)
+    Enter(e)
+    payload = Payload(e, whole, from)
+    mut own = NoType()
+    mut v = Value(NoType(), "", false)
+    if item.Callee != "" {
+        v = ListItem(e, Call(line, "[]", item.Args), payload)
+        own = ItemType(e, from)
+    } else {
+        read = MemberOfValue(e, Member(line, target, Bare(id)), payload)
+        own = read.Type
+        v = Owned(e, read)
+    }
+
+    if IsUnion(own) && !IsNullable(e, own) {
+        return Unsupported(line, "a value of a union after `{sign}`")
+    }
+
+    mut result = own
+    if !IsNullable(e, own) {
+        result = Nullable(e, own)
+    }
+
+    slot = NewSlot(e, Ir(result))
+    Line(e, "  store {Ir(result)} {Convert(e, v, result).Ir}, ptr {slot}")
+    Leave(e)
+    Line(e, "  br label %{done}")
+    Open(e, stop)
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, NullType(), "")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Link(Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false), own)
 }
 
 // M7: whether a statement's call is the whole statement, or the whole value a declaration gives its variable: a call of a function of
@@ -17870,6 +18144,66 @@ test "a field of a nullable type is read as the flow before it shows its path, a
     check(Verdict("data Inner(int? N)\ndata Outer(Inner? In)\no = Outer(Inner(2))\nif o.In != null \{\n    if o.In.N != null \{\n        print(o.In.N + 1)\n    }\n}\n") == "ok true")
     check(Verdict("int T(int n) => n\nstring T(string s) => s\n{d}u = User(\"a\", 3)\nif u.Age != null \{\n    print(T(u.Age))\n}\n") == "ok true")
     check(Writes("{d}u = User(\"a\", 3)\nif u.Age != null \{\n    print(u.Age + 1)\n}\n", "getelementptr %\"stage1.u.int|null\", ptr %v3, i32 0, i32 1"))
+}
+
+test "a T? of a list, of a block or of an instance is the address alone, its null the address 1 for a list and 0 for the others, as the C# emitter lays it out (N1)" {
+    n = "data Node(int Value, Node? Rest)\n"
+    check(Writes("{n}x = Node(1, null)\nprint(x.Rest == null)\n", "%\"stage1.u.Node|null\" = type ptr\n"))
+    check(Writes("{n}x = Node(1, null)\nprint(x.Rest == null)\n", "  store %\"stage1.u.Node|null\" null, ptr "))
+    check(Writes("{n}x = Node(1, null)\nprint(x.Rest == null)\n", " = icmp eq ptr %"))
+    check(Writes("{n}x = Node(1, null)\nprint(x.Rest == null)\n", ", i8 1, i8 "))
+    check(Writes("List<int>? xs = null\nprint(xs == null)\n", "%\"stage1.u.List<int>|null\" = type ptr\n"))
+    check(Writes("List<int>? xs = null\nprint(xs == null)\n", "  store %\"stage1.u.List<int>|null\" inttoptr (i64 1 to ptr), ptr "))
+    check(Writes("List<int>? xs = null\nprint(xs == null)\n", " = icmp eq ptr %t1, inttoptr (i64 1 to ptr)\n"))
+    // the null of a list holds no block, so nothing counts it
+    check(!Writes("List<int>? xs = null\nprint(xs == null)\n", "(%\"stage1.u.List<int>|null\" inttoptr (i64 1 to ptr))"))
+    // the value of `??` where it is not null is the address itself, and an item of a list of them a word
+    check(Writes("List<int>? xs = null\nprint(xs ?? [2])\n", " = icmp eq ptr %"))
+    check(!Writes("List<int>? xs = null\nprint(xs ?? [2])\n", "getelementptr %\"stage1.u.List<int>|null\""))
+    check(Writes("List<List<int>?> all = [null, [1]]\nprint(all)\n", "(i64 2, i64 8, ptr "))
+    check(Writes("class C(int N)\nC? c = null\nprint(c == null)\n", "%\"stage1.u.C|null\" = type ptr\n"))
+    // the line of the name stands before the structure that names it, which clang refuses before it
+    check(Writes("data Box(List<int>? Xs)\nb = Box([1])\nprint(b.Xs == null)\n", "%\"stage1.u.List<int>|null\" = type ptr\n%\"stage1.d.Box\" = type \{ %\"stage1.u.List<int>|null\" }\n"))
+    // a list held in a variable known not null is read from the place itself
+    check(Writes("List<int>? xs = [1]\nif xs != null \{\n    print(xs.Count)\n}\n", " = load ptr, ptr %v2\n"))
+    check(!Writes("List<int>? xs = [1]\nif xs != null \{\n    print(xs.Count)\n}\n", "getelementptr %\"stage1.u.List<int>|null\""))
+    // a union of an `int` keeps its tag and its room
+    check(Writes("m = Map<string, int>()\nx = m[\"a\"]\nprint(x)\n", "%\"stage1.u.int|null\" = type \{ i8, [1 x i32] }\n"))
+    check(Verdict("{n}x = Node(1, Node(2, null))\nr = x.Rest\nif r != null \{\n    print(r.Value)\n}\nprint(x.Rest ?? Node(0, null))\nprint(x)\n") == "ok true")
+    check(Verdict("List<int>? Make(bool some) \{\n    if some \{\n        return [1, 2]\n    }\n    return null\n}\nvoid Show(List<int>? xs) \{\n    print(xs ?? [])\n}\nShow(Make(true))\nList<List<int>?> all = [Make(false), Make(true)]\nprint(all)\n") == "ok true")
+}
+
+test "a?.M is null where a is and its member otherwise, xs?[i] null where the list is and its item otherwise, and a member after either is read from it, null where it is (N5)" {
+    u = "data User(string Name, string? Email)\nUser? Find(int id) \{\n    if id == 1 \{\n        return User(\"a\", \"b\")\n    }\n\n    return null\n}\n"
+    check(Verdict("{u}print(Find(1)?.Name.Bytes.Count ?? 0)\n") == "ok true")
+    check(Verdict("{u}print(Find(1)?.Email.Bytes.Count ?? 0)\n") == "9 nullable-unchecked")
+    check(Verdict("{u}x = Find(1)\nprint(x?.Email.Bytes.Count ?? 0)\n") == "10 nullable-unchecked")
+    check(Verdict("data Node(int Value, Node? Next)\nNode? head = null\nprint(head?.Next.Value)\n") == "3 nullable-unchecked")
+    check(Verdict("data Node(int Value, Node? Next)\nNode? head = null\nprint(head?.Next?.Value ?? 0)\n") == "ok true")
+    check(Verdict("List<int>? xs = [1]\nprint(xs?[0] ?? 0)\n") == "ok true")
+    check(Verdict("data P(int N)\np = P(1)\nprint(p?.N)\n") == "3 type-mismatch")
+    check(Verdict("xs = [1]\nprint(xs?[0])\n") == "2 type-mismatch")
+    check(Verdict("List<int>? xs = [1]\nprint(xs?[0..1])\n") == "2 not supported")
+    check(Verdict("m = Map<string, Map<string, int>>()\nn = m[\"a\"]\nprint(n?[\"k\"])\n") == "3 not supported")
+    check(Verdict("string? s = \"ab\"\nprint(s?[0])\n") == "2 string-index")
+    check(Verdict("data P(string Name)\nP? p = P(\"a\")\nprint((p?.Name).Bytes.Count)\n") == "3 not supported")
+    check(Verdict("string? s = \"ab\"\nprint(s?.Contains(\"a\") ?? false)\n") == "2 not supported")
+    // an item after `?[` is no call, which would end what is known of a path through a mut field of an instance (N9)
+    check(Verdict("class C(mut int? N)\nc = C(3)\nList<int>? xs = [1]\nif c.N != null \{\n    y = xs?[0]\n    print(c.N + 1)\n    print(y)\n}\n") == "ok true")
+    // the test of `null` where the chain stops, and the member's string held with a count of its own
+    check(Writes("data P(int N)\nP? p = P(1)\nx = p?.N\nprint(x != null)\n", " = icmp eq i8 %t"))
+    check(Writes("data Box(string Text)\nBox? b = Box(\"x\")\nt = b?.Text\nprint(t != null)\n", "%\"stage1.d.Box\" %t9, 0\n  call void @\"retain.string\"(%kz.str %t10)\n"))
+}
+
+test "a test of a chain of ?. shows every path on its way not null, read after a dot too, and one through a mut field of an instance ends at a call (N3, N5, N9)" {
+    u = "data User(string Name, string? Email)\nUser? Find() => User(\"a\", \"b\")\nu = Find()\n"
+    check(Verdict("{u}if u?.Email != null \{\n    print(u.Name)\n    print(u?.Email.Bytes.Count ?? 0)\n}\n") == "ok true")
+    check(Verdict("{u}if u?.Email != null \{\n    print(u.Email.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("{u}if u?.Email == null \{\n    print(u.Name)\n}\n") == "5 nullable-unchecked")
+    check(Verdict("List<int>? F() => [1]\nxs = F()\nif xs?[0] != null \{\n    print(xs.Count)\n}\n") == "ok true")
+    check(Verdict("List<int>? F() => [1]\nxs = F()\nif xs?[0] == null \{\n    print(xs.Count)\n}\n") == "4 nullable-unchecked")
+    check(Verdict("class C(mut string? Note)\nC? c = C(\"n\")\nif c?.Note != null \{\n    print(1)\n    print(c?.Note.Bytes.Count ?? 0)\n}\n") == "5 nullable-unchecked")
+    check(Verdict("class C(string? Note)\nC? c = C(\"n\")\nif c?.Note != null \{\n    print(1)\n    print(c?.Note.Bytes.Count ?? 0)\n}\n") == "ok true")
 }
 
 test "what is known of a path through a mut field of an instance ends at a call and after the value of an assignment, a field named alone in a method among them (N9)" {
