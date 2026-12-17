@@ -648,7 +648,11 @@ an instance, `ContainsKey`, `Count`, `Remove`, which gives the entry's value or 
 it in the order of its entries (C6, M10) and its text, as a variable's value, a field of a `data` value and of a class, a
 parameter, a result and an item of a list; a nullable type `T?` of a type it reads, as the result of a function and of a map's
 read, `null` where such a type stands (N6), `==` and `!=` with `null` and between nullable values, lifted (N3, N10), and `??`
-after a nullable value (N4); what the flow shows of a variable of a nullable type and of a path of fields from one, a field named
+after a nullable value (N4); `?.` with a member and `?[` with an item of a list, `null` where the value before them is and the
+member or the item otherwise, the index run only there, and the members after them in the chain, each read from the link before it
+and `null` where that is, a value of its own that holds a count of its own, `type-mismatch` after a value whose type has no `null`, a
+member after them read from a nullable one `nullable-unchecked` unless the flow shows its path not null, and a test of the chain
+showing every path on its way not null (N5, N3), as the C# compiler reads and emits them; what the flow shows of a variable of a nullable type and of a path of fields from one, a field named
 alone in a method among them, which it reads as its type without `null` where
 the flow shows it not null, as the C# checker's analysis reads it (N3, N7): a test of `null` and `==` beside a value whose type has
 no `null` on the way where they hold, `&&`, `||` and `!` of them, an assignment and a declaration of a value whose type has no
@@ -755,7 +759,9 @@ them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
 among its cases, a `char`, `string.Join` of other than a string and a list of strings, a `Command` other than one chain that
 `Output()` ends, `Input` of a string, the text of an `ExitError` (S18), a case of a union whose number is past 255, a list's
-`IndexOf` of a run of items,
+`IndexOf` of a run of items, a call after `?.` or in a chain of `?.` or `?[`, a part after `?[`, `?[` on a map, which the C#
+compiler does not read either, a value of a union after `?.` or `?[`, a member or an item after a chain in parentheses, which the C#
+compiler reads from the chain's nullable value,
 what the flow shows where it rests on a condition of literals other than `true` and `false`, which the C# checker folds, or on a
 way whose end this compiler does not know to be reached, an error in a loop with something known before it, whose head the C#
 checker reads again from less, `null` where no type stands or where a type holds `null` in another form, a map of keys of another type or of
@@ -825,7 +831,10 @@ count, as the C# emitter's `Layout` decides it (D10): its value is the address o
 and the block, `%"stage1.b.Name"`, holds the count of its holders, the number of its type and its fields, made by the runtime's
 `Allocate` with one count, the maker's; stage 1 numbers those types first, as the C# emitter does, and reads the number nowhere,
 since no type it reads derives from another. One that holds itself through a list alone is a plain value, whose list holds its
-values in a block of its own. The equality and the text of such a type are functions of the module, `stage1.equal.` and
+values in a block of its own. A `T?` of a list, of such a block or of an instance of a class is the address alone, a name of
+`ptr` whose line stands before every structure, its `null` an address no value of `T` has, 1 for a list and 0 for the others,
+whose case it reads by a comparison with that address, as the C# emitter's `Layout.Niche` lays it out (N1, section 4, the owner,
+2026-10-30, "Rust's niche"). The equality and the text of such a type are functions of the module, `stage1.equal.` and
 `stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
 Its programs count their strings, lists and maps as R1 decides and as the C# emitter emits them, so that both compilers give one program (design
