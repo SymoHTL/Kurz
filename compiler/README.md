@@ -657,7 +657,15 @@ without `pub` called outside its class (F9); `==` and `!=` by identity for a cla
 `redeclared` (V9), and one named `Equals` or `GetHashCode` `equals-method` (K5); the print of an instance and a hole of one, its
 class's `pub string Text()`, `no-text` without one and `not-visible` for one without `pub` (A4, A9, A15); and `reference-cycle`
 for a class that reaches itself through the types of its fields with a `mut` field on the way, at the first class of the cycle
-in the file (R2). An instance's block holds the count of its holders, the number of its type and its fields, as a block of a
+in the file (R2). It reads the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
+parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
+as an argument is, called on a value and by its name alone inside another method of the type, where a field named alone is the
+value's, `not-visible` for one without `pub` called outside its type (F9), `redeclared` for one named as a field (V9); the print
+of a value and a hole of one, its type's `pub string Text()`, `not-visible` for one without `pub` (A4, A9); `field-unassigned`
+for a field of the body without `=`, and `assign-immutable` for a field assigned in a method (M5, M6); and it says `not
+supported` to an argument of a method's call that changes the list or the map whose `mut` variable the value is read from, an
+item of it among them, which the C# compiler reads, as it copies the value, while stage 1 reads the item with no count of its
+own (M7). An instance's block holds the count of its holders, the number of its type and its fields, as a block of a
 `data` type that holds itself does (D10), where the C# emitter's holds a strong and a weak count before its fields *(assumed:
 the layout, which no program reads)*, and its last count lets go of it through its type's work list (R1). It reads `args`, the
 program's arguments, a `List<string>` without `mut`, made before the first statement of a top-level code that names it, whose
@@ -703,7 +711,7 @@ is its statement or the value that declares a variable whole (M7). In that subse
 `narrowing-conversion`, `sign-mix`, `inexact-literal`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
 `cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`,
-`equals-method`, `ambiguous-call`, `duplicate-function`, `reserved-word` and `throw-needs-value`, as the
+`equals-method`, `ambiguous-call`, `duplicate-function`, `reserved-word`, `throw-needs-value` and `field-unassigned`, as the
 rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
 change of case given an argument that none of their forms takes, which it reads before it says `not supported` to a change
@@ -772,7 +780,10 @@ are declared as the C# checker declares the types every file sees, after the fil
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
-construct and every other error, a base, a body, generic parameters and a default among them, `From` of a `flags` type, a
+construct and every other error, a base, generic parameters and a default among them, of a `data` type's body a `mut` member, a
+field with its value, a property, a method named `Equals` or `GetHashCode`, a method as a value, a body without parentheses, a change of the list
+or the map a field holds, named alone in a method, which the C# compiler refuses as `mut-required` or `assign-immutable`, a
+thrown value whose type's body declares `Text()` and the text of a value that holds one, `From` of a `flags` type, a
 number of a `flags` name that is no literal and no call without arguments, `with` on a value laid out as a block, with a field
 named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
 the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), a class
