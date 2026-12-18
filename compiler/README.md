@@ -779,10 +779,12 @@ among its cases, a `char`, `string.Join` of other than a string and a list of st
 `Output()` ends, `Input` of a string, the text of an `ExitError` (S18), a case of a union whose number is past 255, a list's
 `IndexOf` of a run of items, a member that changes a list or a map after `?.` or in a chain on a `mut` variable or a path, which
 changes the place the chain names, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map
-on the chain's path or the list whose `mut` variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0))`,
-which the C# checker refuses as `changed-while-held` (M7), a statement of a chain that ends in no call, which the C# compiler
-refuses as `syntax`, a part after `?[`, `?[` on a map, which the C#
-compiler does not read either, a value of a union after `?.` or `?[` but a call's that the subject of `match` keeps, a member or an item after a chain in parentheses, which the C#
+on the chain's path or the list or the map whose `mut` variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)`
+and `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker refuses as `changed-while-held` (M7), and of a map one
+whose call's target is a list a field of the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, which the C#
+checker reads, a statement of a chain that ends in no call, which the C# compiler
+refuses as `syntax`, a part after `?[`, `?[` on a map and an index or a part after `?.` or `?[`, `a?.Items[0]` and `xs?[0][1]`, the last
+in the C# compiler's words, which the C# compiler does not read either, a value of a union after `?.` or `?[` but a call's that the subject of `match` keeps, a member or an item after a chain in parentheses, which the C#
 compiler reads from the chain's nullable value,
 what the flow shows where it rests on a condition of literals other than `true` and `false`, which the C# checker folds, or on a
 way whose end this compiler does not know to be reached, an error in a loop with something known before it, whose head the C#
@@ -856,7 +858,7 @@ since no type it reads derives from another. One that holds itself through a lis
 values in a block of its own. A `T?` of a list, of such a block or of an instance of a class is the address alone, a name of
 `ptr` whose line stands before every structure, its `null` an address no value of `T` has, 1 for a list and 0 for the others,
 whose case it reads by a comparison with that address, as the C# emitter's `Layout.Niche` lays it out (N1, section 4, the owner,
-2026-10-30, "Rust's niche"). The equality and the text of such a type are functions of the module, `stage1.equal.` and
+2026-10-30, "Rust's niche"). The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
 `stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
 Its programs count their strings, lists and maps as R1 decides and as the C# emitter emits them, so that both compilers give one program (design
@@ -873,9 +875,10 @@ whole, a method changes the fields of its instance, whose read takes a count of 
 passes no such variable as `mut`, and changes no list or map a variable declared before it holds, by a method or a write of an item, all of
 which stage 1 says `not supported` to (M7), a change of the list or the map outside such an arm standing open (issue 844) but for an argument
 of a member's call that changes the list or the map whose `mut` variable the call's target names, `xs.Contains(xs.RemoveAt(0))`,
-or of a chain of `?.` or `?[`, an index after `?[` among them, that changes the list whose `mut` variable the chain starts at,
-`ls[0]?[ls.RemoveAt(1)]`,
-which stage 1 says `not supported` to at the call, where the C# checker says `changed-while-held` (M7, `HeldChange`); an item read takes a
+or of a chain of `?.` or `?[`, an index after `?[` among them, that changes the list or the map whose `mut` variable the chain starts at,
+`ls[0]?[ls.RemoveAt(1)?.Count ?? 0]`,
+which stage 1 says `not supported` to at the call or at the index, where the C# checker says `changed-while-held` but for the one form of
+a map the list of what stage 1 does not read names (M7, `HeldChange`); an item read takes a
 count of its own; and a literal holds no block. The runtime's
 `retain.string` and `release.string` count a string's block, the standard library's `ListRetain` and `ListRelease` a list's, and
 functions of the module, `stage1.retain.` and `stage1.release.` with the name of the type, the strings and lists a `data`

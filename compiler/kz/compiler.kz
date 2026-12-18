@@ -2839,8 +2839,8 @@ Stmt | Fail ChainStatement(Expr x, int line) {
 }
 
 // A declaration with `mut` (V2), a written type (V3) or both, `mut` first (V4), each of which declares (V9), and `=` with its
-// value (V11), which may stand on the line after the `=` (L4); a written type is a primitive or a name that starts with a capital
-// before the name of the variable.
+// value (V11), which may stand on the line after the `=` (L4); a written type is a primitive, a name that starts with a capital or a
+// type in parentheses, `(int | string)? x = Find(1)` (N1), before the name of the variable.
 Stmt | Fail ParseDeclare(Cursor c) {
     first = Peek(c)
     mut isMut = false
@@ -3393,16 +3393,20 @@ Expr | Fail ParsePrimary(Cursor c) {
     return Postfix(c, atom, parenthesized)
 }
 
-// The members, items and calls of members read after a value (ParsePrimary), and after the first name or call of a statement that
-// `?.` follows (ParseStatement, ParsePath).
+// The members, items and calls of members read after a value (ParsePrimary), and after the first name, call or path of members of a
+// statement that `?.` follows (ParseStatement, ParsePath).
 Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
     mut x = first
+    // whether `x` is still the value in the parentheses, the atom alone: a link read after it, `(p)?.Xs`, stands in no parentheses
+    mut wrapped = parenthesized
     while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) {
-        if parenthesized && InChain(x) {
+        if wrapped && InChain(x) {
             // N5: a parenthesis ends a chain of `?.`, so a member after it is read from the chain's nullable value, a reading stage 1
             // does not keep apart from a member in the chain
             return Unsupported(Peek(c).Line, "a member or an item after a chain of `?.` or `?[` in parentheses")
         }
+
+        wrapped = false
 
         if IsSign(Peek(c), "?") {
             // N5: `xs?[i]`, the call of `?[]`, and a part after `?[` the call of `?[..<]` or `?[..]`, as C#'s `?[]`; a `?` no expression
@@ -12427,6 +12431,12 @@ Value | Fail EmitListForm(Emit e, Call c) {
         return ItemWrite(e, c)
     }
 
+    if InChain(c.Args[0]) {
+        // N5: an index or a part after `?.` or `?[`, `a?.Items[0]` and `xs?[0][1]`, which C# reads inside the chain and section 4 does
+        // not say, in the C# checker's words (CheckIndex, whose index a part's range is too)
+        return Unsupported(c.Line, "an index after `?.` or `?[` (N5)")
+    }
+
     list = Evaluate(e, c.Args[0], NoType())
     if IsMap(list.Type) && c.Callee == "[]" {
         return MapRead(e, c, list)
@@ -16570,9 +16580,9 @@ data Link(Value Value, Type Own)
 // that changes what it was read from leaves it whole (`knowledge/a-borrow-outlives-its-source.md`). `?.` and `?[` after a value whose
 // type has no `null` are `type-mismatch`, a member after them read from a nullable one is `nullable-unchecked` (N2) unless the flow
 // shows its path not null (N3), and a part after `?[` and `?[` on a map are not supported, as the C# checker's `CheckChainMember` and
-// `CheckConditionalIndex` read them, and so is an index that changes the list whose `mut` variable the chain starts at,
-// `ls[0]?[ls.RemoveAt(1)]`, which the C# checker refuses as `changed-while-held` (M7, ChainChangesHeld); a call after `?.` or in the
-// chain is ChainCall's.
+// `CheckConditionalIndex` read them, and so is an index that changes the list or the map whose `mut` variable the chain starts at,
+// `ls[0]?[ls.RemoveAt(1)?.Count ?? 0]`, which the C# checker refuses as `changed-while-held` (M7, ChainChangesHeld); a call after `?.`
+// or in the chain is ChainCall's.
 Link | Fail ChainLink(Emit e, Expr x) {
     mut Expr target = x
     mut id = ""
@@ -16694,9 +16704,9 @@ Link | Fail ChainLink(Emit e, Expr x) {
 // changes a variable or a path of `data` fields from one, since stage 1 reads a `mut` argument only at a call that is its statement
 // whole (WholeCall), refuses an assignment in an arm of `else` inside an expression (ArmAssigns), reads no change of a list or a
 // map by a member through a nullable variable or path, which it says `not supported` to as a change of a list or a map that no
-// variable holds (MemberCallOn), and says `not supported` to an argument that changes the list whose `mut` variable the chain starts
-// at, `bs[0]?.Items.Contains(bs.RemoveAt(0))`, which the C# checker refuses as `changed-while-held` (M7,
-// ChainChangesHeld). A member that changes a list or a map is MutChainCall's. A result of an unnamed
+// variable holds (MemberCallOn), and says `not supported` to an argument that changes the list or the map whose `mut` variable the
+// chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)` and `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`,
+// which the C# checker refuses as `changed-while-held` (M7, ChainChangesHeld). A member that changes a list or a map is MutChainCall's. A result of an unnamed
 // union of outcomes is kept whole, `null` added among its cases, where `keep` holds, as the subject of `match` keeps it (O4, EmitMatch);
 // another result of a union is not read.
 Link | Fail ChainCall(Emit e, Call c, bool keep) {
@@ -16873,16 +16883,17 @@ bool Mentions(Expr x, string id) {
     return found
 }
 
-// M7: whether an argument of a call in a chain of `?.` or `?[`, an index after `?[` among them, changes the list whose `mut` variable
-// the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0))` and `ls[0]?[ls.RemoveAt(1)]`, which the C# checker refuses as
-// `changed-while-held` and stage 1 says `not supported` to (HeldChange), as at a member's call whose target the variable is
-// (EmitMemberCall); the link the chain read holds a count of its own (ChainLink), so the refusal keeps no block, only the C# checker's
-// verdict. A chain that starts at an entry of a map, `m["a"]?.Items.Contains(m.Remove("a") ...)`, the C# checker reads, and so does
-// stage 1.
+// M7: whether an argument of a call in a chain of `?.` or `?[`, an index after `?[` among them, changes the list or the map whose `mut`
+// variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)`, `ls[0]?[ls.RemoveAt(1)?.Count ?? 0]` and
+// `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker refuses as `changed-while-held` and stage 1 says `not supported`
+// to (HeldChange), as at a member's call whose target the variable is (EmitMemberCall). The link the chain read holds a count of its
+// own (ChainLink), and an entry of a map is read with one too (MapRead, `map.get`), so the refusal keeps no block, only the C# checker's
+// verdict; of a map it is wider than the C# checker's, which refuses a call whose target is the entry, a method of its class, and reads
+// one whose target is a list a field of the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`.
 bool ChainChangesHeld(Emit e, Call c) {
     root = ChainRoot(c.Args[0])
     held = Find(e, root)
-    if root == "" || held < 0 || !e.Vars[held].Mut || !IsList(e.Vars[held].Type) {
+    if root == "" || held < 0 || !e.Vars[held].Mut || (!IsList(e.Vars[held].Type) && !IsMap(e.Vars[held].Type)) {
         return false
     }
 
@@ -16914,11 +16925,11 @@ string ChainRoot(Expr x) {
 }
 
 // M7: what stage 1 says `not supported` to where an argument of a member's call changes the list or the map whose variable the
-// call's target names (EmitMemberCall), or the chain the call or the item stands in starts at (ChainChangesHeld), which the C# checker
-// refuses as `changed-while-held`: the target is read before the
+// call's target names (EmitMemberCall), which the C# checker refuses as `changed-while-held`: the target is read before the
 // arguments with no count of its own, and the change would leave it reading the list as it was, or as the change left it, by whether
-// another value holds the list (issue 844).
-string HeldChange() => "an argument of a member's call that changes the list or the map whose `mut` variable the call's target names, or of a chain, an index after `?[` among them, that changes the list whose `mut` variable the chain starts at, which the C# checker reads by M7"
+// another value holds the list (issue 844); and where an argument of a chain, or an item of it, changes the list or the map the chain
+// starts at (ChainChangesHeld), whose link holds a count of its own, so that the refusal keeps the C# checker's verdict alone.
+string HeldChange() => "an argument of a member's call that changes the list or the map whose `mut` variable the call's target names, or of a chain, an index after `?[` among them, that changes the list or the map whose `mut` variable the chain starts at, which the C# checker reads by M7"
 
 // M7: whether an expression changes the list or the map the variable `id` holds by a member of its own, `Add`, `AddRange`,
 // `Insert`, `RemoveAt`, `Clear` or `Remove` called on the variable's name: a call's arguments, an operand, a member's target, a
@@ -17991,8 +18002,11 @@ test "an argument of a member's call that changes the list or the map its target
     check(Verdict("mut xs = [1, 2, 3]\nmut ys = [1, 2, 3]\nprint(xs.Contains(ys.RemoveAt(0)))\nprint(ys)\n") == "ok true")
     check(Verdict("class Bag(mut List<int> Items)\nmut List<Bag?> bs = [Bag([1, 2])]\nmut ms = [2]\nprint(bs[0]?.Items.Contains(ms.RemoveAt(0)) ?? false)\n") == "ok true")
     check(Verdict("mut List<List<int>?> ls = [[1, 2], [3]]\nmut ms = [5]\nprint(ls[0]?[ms.RemoveAt(0) - 4] ?? 0)\n") == "ok true")
-    // a chain that starts at an entry of a map, which the C# checker reads
-    check(Verdict("class Bag(mut List<int> Items)\nmut m = Map<string, Bag?>()\nm[\"a\"] = Bag([1, 2])\nprint(m[\"a\"]?.Items.Contains(m.Remove(\"a\")?.Items.Count ?? 0) ?? false)\n") == "ok true")
+    // a chain that starts at an entry of a map: a method of the entry's class, which the C# checker refuses, and a list a field of the
+    // entry holds, which it reads and stage 1 refuses as well
+    check(Verdict("class Bag(mut List<int> Items) \{\n    pub bool Has(int n) => Items.Contains(n)\n}\nmut m = Map<string, Bag?>()\nm[\"a\"] = Bag([1, 2])\nprint(m[\"a\"]?.Has(m.Remove(\"a\")?.Items.Count ?? 0) ?? false)\n") == "6 not supported")
+    check(Verdict("class Bag(mut List<int> Items)\nmut m = Map<string, Bag?>()\nm[\"a\"] = Bag([1, 2])\nprint(m[\"a\"]?.Items.Contains(m.Remove(\"a\")?.Items.Count ?? 0) ?? false)\n") == "4 not supported")
+    check(Verdict("class Bag(mut List<int> Items)\nmut m = Map<string, Bag?>()\nm[\"a\"] = Bag([1, 2])\nmut n = Map<string, int>()\nprint(m[\"a\"]?.Items.Contains(n.Remove(\"b\") ?? 2) ?? false)\n") == "ok true")
     check(Verdict("mut xs = [1, 2, 3]\nprint(xs.Contains(xs.Count))\nx = xs.RemoveAt(0)\nprint(xs.Contains(x))\n") == "ok true")
     check(Verdict("xs = [1, 2, 3]\nprint(xs.Contains(xs.RemoveAt(0)))\n") == "2 mut-required")
 }
@@ -18755,6 +18769,14 @@ test "a?.M is null where a is and its member otherwise, xs?[i] null where the li
     check(Verdict("m = Map<string, Map<string, int>>()\nn = m[\"a\"]\nprint(n?[\"k\"])\n") == "3 not supported")
     check(Verdict("string? s = \"ab\"\nprint(s?[0])\n") == "2 string-index")
     check(Verdict("data P(string Name)\nP? p = P(\"a\")\nprint((p?.Name).Bytes.Count)\n") == "3 not supported")
+    // a chain after a value in parentheses that is no link, `(p)?.Name`, is read as one without them, and the members after it too
+    check(Verdict("data P(string Name)\nP? p = P(\"a\")\nprint((p)?.Name.Bytes.Count ?? 0)\n") == "ok true")
+    check(Verdict("data P(List<int> Xs)\nP? p = P([1, 2])\nprint((p)?.Xs.Count ?? 0)\n") == "ok true")
+    // an index after a link, in the C# checker's words
+    check(ErrorText("data A(List<int> Items)\nA? a = A([1])\nprint(a?.Items[0] ?? 0)\n") == "an index after `?.` or `?[` (N5)")
+    check(ErrorText("List<List<int>>? xs = [[1, 2]]\nprint(xs?[0][1] ?? 0)\n") == "an index after `?.` or `?[` (N5)")
+    check(ErrorText("data A(List<int> Items)\nA? a = A([1, 2])\nprint(a?.Items[0..1])\n") == "an index after `?.` or `?[` (N5)")
+    check(Verdict("data A(List<int> Items)\nA? a = A([1])\nprint(a?.Items[0] ?? 0)\n") == "3 not supported")
     check(Verdict("string? s = \"ab\"\nprint(s?.Contains(\"a\") ?? false)\n") == "ok true")
     // an item after `?[` is no call, which would end what is known of a path through a mut field of an instance (N9)
     check(Verdict("class C(mut int? N)\nc = C(3)\nList<int>? xs = [1]\nif c.N != null \{\n    y = xs?[0]\n    print(c.N + 1)\n    print(y)\n}\n") == "ok true")
@@ -18768,6 +18790,9 @@ test "a?.M(x) is null where a is, its arguments not run, and the call of M on a'
     f = "List<int>? Make() \{\n    return [1]\n}\n"
     // the statements of a chain that ends in a call, after a name, a call and a path of fields
     check(Verdict("{n}Note? a = Note(\"a\")\na?.Say(\"one\")\n") == "ok true")
+    // a `null` receiver whose argument calls a function that prints: that the argument does not run there, the program of instances
+    // SelfHostTests runs holds, whose `spare?.Deposit(Ran(round), "r")` would print on every round whose `spare` is `null`
+    check(Verdict("{n}int Shout() \{\n    print(\"ran\")\n    return 1\n}\nNote? a = null\na?.Say(\"\{Shout()}\")\nprint(a?.Size() ?? -1)\n") == "ok true")
     check(Verdict("{n}Note? Find() => Note(\"a\")\nFind()?.Say(\"one\")\n") == "ok true")
     check(Verdict("{n}data Box(Note? N)\nb = Box(Note(\"a\"))\nb.N?.Say(\"one\")\n") == "ok true")
     check(Verdict("data P(int N)\nP? p = P(1)\np?.N\n") == "3 not supported")
@@ -18825,7 +18850,8 @@ test "(int | string)? is int | string | null: a match takes its null in an arm, 
     check(Verdict("data Failed(string Why)\n(int | Failed)? Read(int n) => null\nx = Read(1)\nprint(x == null)\n") == "ok true")
     // a map of such values is not read
     check(Verdict("m = Map<string, (int | string)?>()\nprint(m.Count)\n") == "1 not supported")
-    // a call after `?.` whose result is a union of outcomes, kept whole by a `match`, and read nowhere else
+    // a call after `?.` whose result is a union of outcomes, kept whole by a `match` as the subject of one keeps a call's (O4), and
+    // read nowhere else
     p = "data Failed(string Why)\nclass P(int N) \{\n    pub int | Failed Read(int n) => n\n}\n"
     check(Verdict("{p}void Show(P? p) \{\n    match p?.Read(1) \{\n        int got => print(got)\n        Failed f => print(f.Why)\n        null => print(\"none\")\n    }\n}\nShow(null)\n") == "ok true")
     check(Verdict("{p}P? p = P(3)\nx = p?.Read(1)\nprint(1)\nprint(x)\n") == "6 not supported")
@@ -19210,7 +19236,7 @@ test "a wrapping operator wraps in its type, `& | ^ ~` work on the bits of an in
     check(Writes("x = 1\nprint(x + (3 << 4UL))\n", "i32 48"))
     check(Verdict("print(1L << 5000000000)\n") == "1 constant-overflow")
     check(Writes("byte b = 1\nprint(b << 40L)\n", " = shl i32 "))
-    check(Writes("byte b = 1\nprint(b << 40L)\n", " = and i32 %t3, 31"))
+    check(Writes("byte b = 1\nprint(b << 40L)\n", " %t4 = and i32 %t3, 31"))
     check(Writes("byte b = 1\nprint(b << 40L)\n", " = shl i32 %t2, %t4"))
     check(Verdict("mut x = 1\nx <<= 2\nprint(x)\n") == "2 not supported")
     check(Verdict("x = 8\nprint(x > > 1)\n") == "2 not supported")
