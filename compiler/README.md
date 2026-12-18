@@ -611,7 +611,7 @@ a postfix `else`, in its last statement and in the blocks inside that, which thr
 cases left after an `else` with a name, and after an `else` where an arm before it took the `void` case beside a success that has
 a value; the cases beside a `void` success; or the call's union after any other `else`, as the C# emitter's `elseCase` gives it;
 outside every arm, in a statement before an arm's last and in an arm that took the `void` case it is `throw-needs-value`. A
-`throw` ends its block, its function and the way to it as a `return` does (F3, N3), and it says `not supported` to the text of a
+`throw` ends its block, its function and the way to it as a `return` does (F3, N3), and stage 1 says `not supported` to the text of a
 thrown value whose field, item or case holds an instance of a class and to a statement after a `throw` in its block. Nothing runs after a `throw`, so
 it lets go of nothing and takes no count: what its text reads is kept to the end of the process by its variable, a loose value
 of its statement, the arm's name or the hold of the call's result. It reads interpolation
