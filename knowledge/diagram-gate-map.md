@@ -148,7 +148,8 @@ flowchart TD
         (knowledge/the-run-floor-is-measured-not-merged.md), and on Linux on a crash whose trace is empty, holds a line that
         is not a frame, does not end at main or at the cut after a hundred frames, or, in a test build, does not start
         at the error line's place; SelfHostTests, red where stage 1 of the compiler written in Kurz (compiler/kz/)
-        gives a corpus case it reads another verdict than this compiler's or the header's, reads fewer cases than its
+        gives a corpus case it reads another verdict than this compiler's or the header's, or a case that throws another
+        thrown value's text than this compiler's program of the build the header names, reads fewer cases than its
         one floor, held on every system, fails its own test blocks, or builds a program whose run under the fenced allocator or
         behind the count of 64 mebibytes prints other lines than this compiler's program of it
         (`A_program_stage_1_builds_lets_go_of_every_string_it_made_once` and

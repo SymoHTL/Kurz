@@ -603,8 +603,8 @@ value; and a call whose result lists cases beside its success, whose success it 
 stands, and whose other cases leave the function where its result lists them (O1 to O3), or that a postfix `else` takes, each
 arm a case's type, with a name or none, or `else`, with a name or none, recovering with a value of the success's type,
 returning, or a `break` or a `continue` of the loop around the call, or, after a `void` success, a statement or a block after
-which the code goes on (O5, O10). It reads `throw` (O6, O7): of a value of every type it reads, a call with a `void` success
-`syntax` (O10), whose text, as `print` shows it, or for an instance of a class what its class's `string Text()` gives, with `pub`
+which the code goes on (O5, O10). It reads `throw` (O6, O7): of a value of every type it reads (a call with a `void` success
+thrown is `syntax`, O10), whose text, as `print` shows it, or for an instance of a class what its class's `string Text()` gives, with `pub`
 or not, and the name of its class where it has none, goes with its file and its line to the runtime's `Throw`, which ends the
 process, as the C# emitter's `EmitThrow` writes it where no block of `on crash` reads a `Reason`; and the bare `throw` of an arm of
 a postfix `else`, in its last statement and in the blocks inside that, which throws the case the arm took: the arm's type's; the
@@ -612,7 +612,7 @@ cases left after an `else` with a name, and after an `else` where an arm before 
 a value; the cases beside a `void` success; or the call's union after any other `else`, as the C# emitter's `elseCase` gives it;
 outside every arm, in a statement before an arm's last and in an arm that took the `void` case it is `throw-needs-value`. A
 `throw` ends its block, its function and the way to it as a `return` does (F3, N3), and it says `not supported` to the text of a
-thrown value that holds an instance of a class and to a statement after a `throw` in its block. Nothing runs after a `throw`, so
+thrown value whose field, item or case holds an instance of a class and to a statement after a `throw` in its block. Nothing runs after a `throw`, so
 it lets go of nothing and takes no count: what its text reads is kept to the end of the process by its variable, a loose value
 of its statement, the arm's name or the hold of the call's result. It reads interpolation
 (L6): a string's holes, of every type it reads, each written as `print` shows it (A2 to A4) and all of them in one block, as the
@@ -660,7 +660,8 @@ for a class that reaches itself through the types of its fields with a `mut` fie
 in the file (R2). It reads the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
 parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
 as an argument is, called on a value and by its name alone inside another method of the type, where a field named alone is the
-value's, `not-visible` for one without `pub` called outside its type (F9), `redeclared` for one named as a field (V9); the print
+value's, `not-visible` for one without `pub` called outside its type (F9), `redeclared` for a method or a field of the body named as a
+field (V9); the print
 of a value and a hole of one, its type's `pub string Text()`, `not-visible` for one without `pub` (A4, A9); `field-unassigned`
 for a field of the body without `=`, and `assign-immutable` for a field assigned in a method (M5, M6); and it says `not
 supported` to an argument of a method's call that changes the list or the map whose `mut` variable the value is read from, an
@@ -781,11 +782,13 @@ runtime's IR wherever it stands and gives each type it names that number as its 
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
 construct and every other error, a base, generic parameters and a default among them, of a `data` type's body a `mut` member, a
-field with its value, a property, a method named `Equals` or `GetHashCode`, a method as a value, a body without parentheses, a change of the list
+field with its value, a property, a method named `Equals` or `GetHashCode`, a method as a value, a body after a type without parentheses, a change of the list
 or the map a field holds, named alone in a method, which the C# compiler refuses as `mut-required` or `assign-immutable`, a
-thrown value whose type's body declares `Text()` and the text of a value that holds one, `From` of a `flags` type, a
-number of a `flags` name that is no literal and no call without arguments, `with` on a value laid out as a block, with a field
-named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
+thrown value whose type's body declares `Text()` and the text of a value that holds one, `From` of a `flags` type, the
+name of a `flags` type that starts with no capital, a number of a `flags` name that is no literal and no call without arguments,
+past the range of a `long`, followed by an operator, which the C# checker folds, or a call without arguments of a name that is
+no function of the file taking none and giving a value, or that is overloaded, `with` on a value laid out as a block, with its `{` on a line after it,
+with a field named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
 the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), a class
 without parentheses or with empty ones, a member of a class's body that is no method, `this`, a method as a value, a field of a
 class named as a name every file sees and named alone in a method, which the C# compiler reads as the field since issue 827, and a method so named
@@ -808,7 +811,7 @@ on the chain's path or the list or the map whose `mut` variable the chain starts
 and `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker refuses as `changed-while-held` (M7), and of a map one
 whose call's target is a list a field of the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, which the C#
 checker reads, a statement of a chain that ends in no call, which the C# compiler
-refuses as `syntax`, a part after `?[`, `?[` on a map and an index or a part after `?.` or `?[`, `a?.Items[0]` and `xs?[0][1]`, the last
+refuses as `syntax`, `?[` on a map and an index or a part after `?.` or `?[`, `a?.Items[0]` and `xs?[0][1]`, the last
 in the C# compiler's words, which the C# compiler does not read either, a value of a union after `?.` or `?[` but a call's that the subject of `match` keeps, a member or an item after a chain in parentheses, which the C#
 compiler reads from the chain's nullable value,
 what the flow shows where it rests on a condition of literals other than `true` and `false`, which the C# checker folds, or on a
