@@ -781,7 +781,7 @@ runtime's IR wherever it stands and gives each type it names that number as its 
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
 construct and every other error, a base, generic parameters and a default among them, of a `data` type's body a `mut` member, a
-field with its value, a property, a method named `Equals` or `GetHashCode`, a body without parentheses, a change of the list
+field with its value, a property, a method named `Equals` or `GetHashCode`, a method as a value, a body without parentheses, a change of the list
 or the map a field holds, named alone in a method, which the C# compiler refuses as `mut-required` or `assign-immutable`, a
 thrown value whose type's body declares `Text()` and the text of a value that holds one, `From` of a `flags` type, a
 number of a `flags` name that is no literal and no call without arguments, `with` on a value laid out as a block, with a field
