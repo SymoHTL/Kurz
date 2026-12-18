@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 461;
+    private static readonly int Floor = 466;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -687,7 +687,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// passes the count. The program makes instances and copies their references, changes them through a method, a function and a loop's
     /// variable over a list of them, replaces a `mut` field's string and instance, holds an instance in a field of a `data` value and in a
     /// list whose item it writes, compares instances by identity, prints them through their classes' `Text()`, holds one in a <c>T?</c>,
-    /// the address alone (N1), null in every second round, and calls its method where it is known not null, and makes chains of
+    /// the address alone (N1), null in every second round, and calls its method where it is known not null and after <c>?.</c>, whose
+    /// argument makes a string only where the instance is not null, calls a member of a <c>mut</c> field's string after <c>?.</c> with an
+    /// argument that sets the field to null, the string held with a count of its own while the call reads it (N5), and makes chains of
     /// 100,000 instances one after another, each let go of with no deeper stack than one instance's: twelve behind the count and one under
     /// the fence, as <see cref="A_program_stage_1_builds_lets_go_of_every_block_it_made_once"/> makes its chains (issue 851), where twelve
     /// met the 30 s of a run under the fence in the <c>gates</c> job (run 49849236355); this compiler's program of it prints the same lines.
@@ -695,7 +697,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_instance_it_made_once()
     {
-        List<string> Printed(int chains) => ["exit 0", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", $"out: {chains * 100000}", "out: 6150"];
+        List<string> Printed(int chains) => ["exit 0", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", "out: 262144: 13 after 4", "out: 262144: 2 after 2 262144", $"out: {chains * 100000}", "out: 6600"];
         foreach (var (name, runtime, chains) in new[] { ("fenced", ListTests.Fenced, 1), ("counted", ListTests.Bytes(), 12) })
         {
             Assert.Equal(Printed(chains), BuiltByStage1(Instances(chains), name, runtime));
@@ -721,6 +723,13 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         class Link(int N, string Tag, Link | End Rest)
 
         class Box(mut string Name, mut Account Held)
+
+        class Note(mut string? Text) {
+            pub string Drop() {
+                Text = null
+                return "c"
+            }
+        }
 
         data Shelf(Box Item, int Place)
 
@@ -785,9 +794,15 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 spare = Opened(Grown("s", 19))
             }
 
+            spare?.Deposit(1, Grown("c", 18))
             if spare != null {
                 spare.Deposit(1, "s")
                 kept = kept + spare.Balance
+            }
+
+            note = Note(Grown("c", 18))
+            if note.Text?.Contains(note.Drop()) ?? false {
+                kept = kept + 1
             }
 
             if round % 100 == 0 {
