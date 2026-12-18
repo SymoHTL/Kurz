@@ -156,7 +156,17 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         bool Release(string c) => headers[c].Build == BuildKind.Release;
         var clock = Stopwatch.StartNew();
         var (ran, other) = BothBuilds(runs, others, Budget, () => clock.Elapsed,
-            c => failures.Add(Mismatch(c, "the header", Cuts(Run(c, Release(c))), RunVerdict(c, headers[c]))),
+            c =>
+            {
+                var own = Run(c, Release(c));
+                failures.Add(Mismatch(c, "the header", Cuts(own), RunVerdict(c, headers[c])));
+                // O6: the lines under a thrown value's error line, which no header names, held whole to this compiler's program of the
+                // same build, for every case that throws, whether the other build of it runs within the budget or not
+                if (ThrownAt(own) >= 0)
+                {
+                    failures.Add(Mismatch($"{c}, the text it throws", "this compiler", own, ThisCompilersRun(c, headers[c], Release(c))));
+                }
+            },
             c => failures.Add(Mismatch($"{c}, a {(Release(c) ? "test" : "release")} build", "this compiler", Run(c, !Release(c)),
                 ThisCompilersRun(c, headers[c], !Release(c)))));
         clock.Stop();
@@ -695,8 +705,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// variable over a list of them, replaces a `mut` field's string and instance, holds an instance in a field of a `data` value and in a
     /// list whose item it writes, compares instances by identity, prints them through their classes' `Text()`, holds one in a <c>T?</c>,
     /// the address alone (N1), null in every second round, and calls its method where it is known not null and after <c>?.</c>, whose
-    /// argument makes a string only where the instance is not null, and whose argument's call, which prints on a round whose instance is
-    /// null, prints nothing (N5), calls a member of a <c>mut</c> field's string after <c>?.</c> with an
+    /// argument makes a string only where the instance is not null, and whose argument's call, which would print, is not made on a
+    /// round whose instance is null (N5), calls a member of a <c>mut</c> field's string after <c>?.</c> with an
     /// argument that sets the field to null, the string held with a count of its own while the call reads it (N5, R1), and makes chains of
     /// 100,000 instances one after another, each let go of with no deeper stack than one instance's: twelve behind the count and one under
     /// the fence, as <see cref="A_program_stage_1_builds_lets_go_of_every_block_it_made_once"/> makes its chains (issue 851), where twelve
@@ -1484,13 +1494,16 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>The lines of a thrown value's text (O6) as <see cref="RunVerdict"/> and <see cref="Cuts"/> write them, one line for all.</summary>
     private const string ThrownText = "err: <the thrown value's text>";
 
+    /// <summary>The index of a run's error line of a thrown value (O6), the line its text follows, or -1 where the run threw none.</summary>
+    private static int ThrownAt(List<string> run) => run.FindIndex(l => Regex.IsMatch(l, $"^err: error: {ErrorIds.Thrown} at .*:$"));
+
     /// <summary>
     /// A run's lines with the number of a cut's position left out, and the lines under a thrown value's error line, at least one, taken as
     /// one, as the header's verdict has them (<see cref="RunVerdict"/>).
     /// </summary>
     private static List<string> Cuts(List<string> run)
     {
-        var thrown = run.FindIndex(l => Regex.IsMatch(l, $"^err: error: {ErrorIds.Thrown} at .*:$"));
+        var thrown = ThrownAt(run);
         List<string> lines = thrown >= 0 && thrown + 1 < run.Count ? [.. run.Take(thrown + 1), ThrownText] : run;
         return lines.Select(l => Regex.IsMatch(l, "^err: byte [0-9]+ is inside a code point$") ? Cut : l).ToList();
     }

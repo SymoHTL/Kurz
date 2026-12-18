@@ -4094,7 +4094,7 @@ public sealed partial class Checker
                 }
                 else if (!inElseArm)
                 {
-                    Report(ErrorIds.ThrowNeedsValue, t.Line, "a bare `throw` stands only in an arm of `else` (O7)");
+                    Report(ErrorIds.ThrowNeedsValue, t.Line, "a bare `throw` stands only in the last statement of an arm of `else`, or inside it (O7)");
                 }
                 else if (elseArmVoid)
                 {
