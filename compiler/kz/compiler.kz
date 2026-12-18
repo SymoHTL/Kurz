@@ -3793,9 +3793,9 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // function alone `FunctionAt` names. `Sizes` holds the size of each `data` type and union that Measure sized, by its name. `Known`
 // holds the variables the flow of the code knows not null where the emitter reads, by their slots (N3), `Gone` whether the C# checker
 // reads that point as one no path reaches (1), as one a path reaches (0), or this compiler does not decide it (2), `Breaks` and
-// `Continues` what held at each `break` and `continue` of the innermost loop but one no path reaches, with its way (Jump), `TestIr`,
-// `WhenTrue` and `WhenFalse` what the last test read shows where its value, of that IR, is true and where it is false (Shows), and
-// `Head`, `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head (Looped).
+// `Continues` what held at each `break` and `continue` of the innermost loop, but for one no path reaches, with its way (Jump),
+// `TestIr`, `WhenTrue` and `WhenFalse` what the last test read shows where its value, of that IR, is true and where it is false
+// (Shows), and `Head`, `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head (Looped).
 class Emit(
     string File,
     bool Release,
@@ -7478,7 +7478,9 @@ void | Fail EmitSetField(Emit e, SetField s) {
     given = Coerce(e, value, type, s.Line)
     StoreOver(e, given, WritablePath(e, v.Slot, owners, indexes))
     // N7, N9: after its value, the assignment ends what was known of every path a call can change, and of the path and every path
-    // through it, which it makes known not null where it is nullable and the value is not (Assigned)
+    // through it, which it makes known not null where it is nullable and the value is not (Assigned), as kind 1, which no call
+    // ends: a root that holds an instance goes to FieldWrite, and a path that passes a field that holds an instance is `not
+    // supported` ("an assignment through a field that holds an instance"), so the path runs through `data` values alone (PathKind)
     Unchangeable(e)
     Assigned(e, "{v.Slot}.{string.Join(".", s.Path)}", type, value.Type, 1)
 }
@@ -8156,8 +8158,8 @@ Folded | Fail FoldIn(Expr x, Type reach) {
             if b.Op == "<<" || b.Op == ">>" {
                 // T22: the count of a shift is of any integer type, as Rust's `Shl` and `Shr` take one, a literal count with no suffix
                 // reached by `int`, as L10 reaches a literal, `constant-overflow` past it, and it is taken modulo the width of the left
-                // one's type, as C# masks it (FoldBits); two operands made of literals shift in the type the left one took, the
-                // count's type joining no other
+                // one's type after its promotion (T28), as C# masks it (FoldBits); two operands made of literals shift in the type the
+                // left one took, the count's type joining no other
                 count = FoldIn(b.Right, IntType())
                 shifted = FoldBits(b.Op, left.Value, count.Value, left.Type, b.Line)
                 return Folded(left.Type, shifted)
@@ -14269,6 +14271,9 @@ bool IsFormat(string format) {
 // call whose target is that list, or a map, a `mut` variable holds, `xs.Contains(xs.RemoveAt(0))`, stage 1 says `not supported` at
 // the call (HeldChange); in another position, `Two(xs, xs.RemoveAt(0))` among them, it builds, its answer standing on whether
 // another value holds the list: an open shape (issue 844).
+// A list a field of an instance holds, as the target of `Contains` or `IndexOf` among them, is read with a count of its own that
+// the statement's region lets go of (InstanceField), so that a method of the instance that assigns the field while an argument
+// runs, `b.Xs.Contains(b.Drop())`, leaves the walk the block it read, as stage 1's fenced program of lists holds.
 Value | Fail EmitMemberCall(Emit e, Call m) {
     mut named = ""
     match m.Args[0] {
@@ -16090,8 +16095,9 @@ int PathKind(Emit e, Expr x) {
     return 1
 }
 
-// N7: a change of the path, an assignment or a `mut` argument, ends what was known of it and of every path through it, as the C#
-// checker's `EndNarrowing` reads it.
+// N7: an assignment of the path ends what was known of it and of every path through it, as the C# checker's `EndNarrowing` reads
+// it; a `mut` argument, which ends it there too, reaches none here, since stage 1 says `not supported` to a `mut` parameter of any
+// type but a list or a map, which hold no path `e.Known` keeps.
 void EndNarrowing(Emit e, string path) {
     mut kept = Map<string, int>()
     for k, v in e.Known {
@@ -17477,8 +17483,8 @@ test "a duration's TotalSeconds and its siblings are its count of a unit as a do
     check(Verdict("d = 1500ms\nd.Seconds = 1\nprint(d)\n") == "2 assign-immutable")
     check(Verdict("mut i = instant.Now\ni.Elapsed = 1s\nprint(i.Elapsed)\n") == "2 assign-immutable")
     check(Verdict("mut t = timestamp.Now\nt.Elapsed = 1s\nprint(t)\n") == "2 unknown-name")
-    check(Verdict("t = timestamp.Now\nt.Elapsed = 1s\nprint(t)\n") == "2 assign-immutable")
-    check(Said("t = timestamp.Now\nt.Elapsed = 1s\nprint(t)\n") == "`t` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+    check(Verdict("i = instant.Now\ni.Elapsed = 1s\nprint(i.Elapsed)\n") == "2 assign-immutable")
+    check(Said("i = instant.Now\ni.Elapsed = 1s\nprint(i.Elapsed)\n") == "`i` was declared without `mut`: nothing reachable through it changes (D4, M4)")
 }
 
 test "a core word where a variable's name stands is reserved-word, and a conversion to a time type takes a value of that type alone (L12, T36)" {
@@ -18405,6 +18411,11 @@ test "a loop's head holds what every way into it keeps, read again while a readi
     check(Verdict("{w}            x = null\n            break\n        }\n    }\n    return x + i\n}\nprint(F(Map<string, int>()))\n") == "7 not supported")
     check(Verdict("{h}    mut n = 0\n    for k in 0..3 \{\n        if 1 == 1 \{\n            continue\n        }\n        n = n + k\n    }\n    return x + n\n}\nprint(F(Map<string, int>()))\n") == "ok true")
     check(Verdict("{h}    for k in 0..3 \{\n        if 1 == 1 \{\n            x = null\n            continue\n        }\n    }\n    return x + 1\n}\nprint(F(Map<string, int>()))\n") == "6 not supported")
+    // the other two pairings of a loop and a jump of way 2, each with its control: a `continue` in a `while`, a `break` in a `for`
+    check(Verdict("{h}    mut i = 0\n    while i < 3 \{\n        i = i + 1\n        if 1 == 1 \{\n            continue\n        }\n    }\n    return x + 1\n}\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{h}    mut i = 0\n    while i < 3 \{\n        i = i + 1\n        if 1 == 1 \{\n            x = null\n            continue\n        }\n    }\n    return x + 1\n}\nprint(F(Map<string, int>()))\n") == "7 not supported")
+    check(Verdict("{h}    for k in 0..3 \{\n        if 1 == 1 \{\n            break\n        }\n    }\n    return x + 1\n}\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{h}    for k in 0..3 \{\n        if 1 == 1 \{\n            x = null\n            break\n        }\n    }\n    return x + 1\n}\nprint(F(Map<string, int>()))\n") == "6 not supported")
 }
 
 test "the arms of a match and of a postfix else each start with what held before them, and after them holds what every arm whose end is reached keeps (N3)" {
@@ -18974,9 +18985,12 @@ test "a wrapping operator wraps in its type, `& | ^ ~` work on the bits of an in
     check(Verdict("print(1 << 3000000000)\n") == "1 constant-overflow")
     check(Verdict("x = 1\nprint(x << 3000000000)\n") == "2 constant-overflow")
     check(Verdict("print(1 << 3UL)\n") == "ok true")
+    check(Writes("print(1 << 3UL)\n", "(i64 8)"))
     check(Writes("x = 1\nprint(x + (3 << 4UL))\n", "i32 48"))
     check(Verdict("print(1L << 5000000000)\n") == "1 constant-overflow")
     check(Writes("byte b = 1\nprint(b << 40L)\n", " = shl i32 "))
+    check(Writes("byte b = 1\nprint(b << 40L)\n", " = and i32 %t3, 31"))
+    check(Writes("byte b = 1\nprint(b << 40L)\n", " = shl i32 %t2, %t4"))
     check(Verdict("mut x = 1\nx <<= 2\nprint(x)\n") == "2 not supported")
     check(Verdict("x = 8\nprint(x > > 1)\n") == "2 not supported")
     check(Verdict("xs = List<List<int>>()\nprint(xs.Count)\n") == "ok true")

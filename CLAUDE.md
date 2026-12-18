@@ -452,7 +452,7 @@ Gate: review rule "rules for sessions".
   such construct of the C# compiler has a line in a fenced program of `ListTests`, each of stage 1 that
   takes a count a line in its fenced programs of strings and of lists that `SelfHostTests` runs, and
   each of stage 1 that rests on its refusal a check in its test blocks of the refusal (`ArmAssigns`, `HeldChange`), and
-  a refusal counts every form that changes a place. A change of the list outside such an arm stands open
+  a refusal counts every form that changes a place. A change of the list or the map outside such an arm stands open
   (issue 844), but for an argument of a member's call that changes the list or the map whose variable
   the call's target names, `xs.Contains(xs.RemoveAt(0))`, found in the reading of the round of pull
   request 861, which stage 1 says `not supported` to (`HeldChange`, whose test block holds it); in

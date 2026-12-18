@@ -325,14 +325,17 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <c>Clear</c>, holds strings in a list, walks a list a loop changes and one whose variable takes another list in the loop,
     /// makes the bytes of a string and a string of them, and holds a <c>List&lt;string&gt;?</c>, the address alone (N1), in a field that
     /// takes another, null in every third, and in a variable known not null, and keeps a list read by <c>?.</c> and its string read by
-    /// <c>?[</c> past the end of the value they were read from, which their own counts hold (N5); this
+    /// <c>?[</c> past the end of the value they were read from, which their own counts hold (N5); and it walks a list a field of an
+    /// instance holds by <c>Contains</c> and <c>IndexOf</c>, the field read through a variable and named alone in a method, while their
+    /// argument, a method of the instance, gives the field another list, which the count of the field's read keeps
+    /// (<c>InstanceField</c>); this
     /// compiler's program of it prints the same lines.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_list_it_made_once()
     {
         List<string> printed = ["exit 0", "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]",
-            "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: 9002100", "out: 5500"];
+            "out: [1, 2, 1, 2]", "out: dddd", "out: [aa]", "out: 9002100", "out: 5500", "out: true", "out: 1", "out: true", "out: [z]"];
         foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
         {
             Assert.Equal(printed, BuiltByStage1(Lists, name, runtime));
@@ -379,6 +382,17 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             }
 
             return [Grown("g", 19)]
+        }
+
+        class Pouch(mut List<string> Xs) {
+            pub string Drop() {
+                Xs = ["z"]
+                return "b"
+            }
+
+            pub bool Has() {
+                return Xs.Contains(Drop())
+            }
         }
 
         mut round = 0
@@ -460,6 +474,13 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
         print(sum)
         print(kept)
+        one = Pouch(["a", "b"])
+        print(one.Xs.Contains(one.Drop()))
+        two = Pouch(["a", "b"])
+        print(two.Xs.IndexOf(two.Drop()))
+        three = Pouch(["a", "b"])
+        print(three.Has())
+        print(three.Xs)
 
         """;
 
