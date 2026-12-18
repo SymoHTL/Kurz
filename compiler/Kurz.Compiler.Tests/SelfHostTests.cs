@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 466;
+    private static readonly int Floor = 478;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -1448,7 +1448,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// What the header says a case's run gives: its exit code, its lines of output and, for an exception, its error line, for
     /// <c>not-char-boundary</c> that line ending in a colon with the line of the cut's position after it, whose number the header does not name
-    /// (X10, as <see cref="RunTests"/> holds it).
+    /// (X10, as <see cref="RunTests"/> holds it), and for <c>thrown</c> that line ending in a colon with the thrown value's text after it, which
+    /// the header does not name (O6, as <see cref="RunTests"/> holds it).
     /// </summary>
     private static List<string> RunVerdict(string relativePath, CaseHeader header) =>
     [
@@ -1456,15 +1457,26 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         .. header.OutputLines.Select(l => "out: " + l),
         .. header.Expectation != Expectation.Throws ? Array.Empty<string>()
             : header.ErrorId == ErrorIds.NotCharBoundary ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}:", Cut]
+            : header.ErrorId == ErrorIds.Thrown ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}:", ThrownText]
             : [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}"],
     ];
 
     /// <summary>The line of a cut's position (X10) as <see cref="RunVerdict"/> and <see cref="Cuts"/> write it, its number left out.</summary>
     private const string Cut = "err: byte <n> is inside a code point";
 
-    /// <summary>A run's lines with the number of a cut's position left out, as the header's verdict has it (<see cref="RunVerdict"/>).</summary>
-    private static List<string> Cuts(List<string> run) =>
-        run.Select(l => Regex.IsMatch(l, "^err: byte [0-9]+ is inside a code point$") ? Cut : l).ToList();
+    /// <summary>The lines of a thrown value's text (O6) as <see cref="RunVerdict"/> and <see cref="Cuts"/> write them, one line for all.</summary>
+    private const string ThrownText = "err: <the thrown value's text>";
+
+    /// <summary>
+    /// A run's lines with the number of a cut's position left out, and the lines under a thrown value's error line, at least one, taken as
+    /// one, as the header's verdict has them (<see cref="RunVerdict"/>).
+    /// </summary>
+    private static List<string> Cuts(List<string> run)
+    {
+        var thrown = run.FindIndex(l => Regex.IsMatch(l, $"^err: error: {ErrorIds.Thrown} at .*:$"));
+        List<string> lines = thrown >= 0 && thrown + 1 < run.Count ? [.. run.Take(thrown + 1), ThrownText] : run;
+        return lines.Select(l => Regex.IsMatch(l, "^err: byte [0-9]+ is inside a code point$") ? Cut : l).ToList();
+    }
 
     /// <summary>
     /// Stage 1's build of a case, a release where <paramref name="release"/> says so, and the run of the program with the trace of the calls

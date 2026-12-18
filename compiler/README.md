@@ -410,7 +410,8 @@ function of a module the same one: on Windows LLVM reads the attribute's value a
 frame larger than a page. The harness also runs a command, `Command.New(s).Args(ys).Input(b).Output()`, so that the module holds
 `rt.common.CommandNew.`, `rt.common.CommandArgs.`, `rt.common.CommandInput.` and `rt.sys.CommandOutput.`, and writes a file,
 `File.WriteAll(s, b)`, so that it holds `rt.sys.OpenFile.`, `rt.sys.WriteFile.`, `rt.sys.WriteHandle.` on Windows, where
-kernel32's `WriteFile` takes that name (R16), and `rt.sys.CloseFile.`. The runtime's functions keep their names, which carry
+kernel32's `WriteFile` takes that name (R16), and `rt.sys.CloseFile.`, and throws, `throw s`, so that it holds
+`rt.common.Throw.`, the end of a `throw` (O6). The runtime's functions keep their names, which carry
 the line of their declaration (`rt.common.Print.292`), and stage 1 reads them from the text. The command fails as `build` does
 where it finds no clang of the pinned major and where the runtime has no directory for the machine, with `error: the output is
 a directory` where the output is a directory, and with `error: the IR cannot be written` where the file cannot be written; each
@@ -591,7 +592,18 @@ value; and a call whose result lists cases beside its success, whose success it 
 stands, and whose other cases leave the function where its result lists them (O1 to O3), or that a postfix `else` takes, each
 arm a case's type, with a name or none, or `else`, with a name or none, recovering with a value of the success's type,
 returning, or a `break` or a `continue` of the loop around the call, or, after a `void` success, a statement or a block after
-which the code goes on (O5, O10). It reads interpolation
+which the code goes on (O5, O10). It reads `throw` (O6, O7): of a value of every type it reads, a call with a `void` success
+`syntax` (O10), whose text, as `print` shows it, or for an instance of a class what its class's `string Text()` gives, with `pub`
+or not, and the name of its class where it has none, goes with its file and its line to the runtime's `Throw`, which ends the
+process, as the C# emitter's `EmitThrow` writes it where no block of `on crash` reads a `Reason`; and the bare `throw` of an arm of
+a postfix `else`, in its last statement and in the blocks inside that, which throws the case the arm took: the arm's type's; the
+cases left after an `else` with a name, and after an `else` where an arm before it took the `void` case beside a success that has
+a value; the cases beside a `void` success; or the call's union after any other `else`, as the C# emitter's `elseCase` gives it;
+outside every arm, in a statement before an arm's last and in an arm that took the `void` case it is `throw-needs-value`. A
+`throw` ends its block, its function and the way to it as a `return` does (F3, N3), and it says `not supported` to the text of a
+thrown value that holds an instance of a class and to a statement after a `throw` in its block. Nothing runs after a `throw`, so
+it lets go of nothing and takes no count: what its text reads is kept to the end of the process by its variable, a loose value
+of its statement, the arm's name or the hold of the call's result. It reads interpolation
 (L6): a string's holes, of every type it reads, each written as `print` shows it (A2 to A4) and all of them in one block, as the
 C# emitter writes them, a `}` outside a hole a character of the text (L7), and a number's format after the first `:` outside the
 brackets of its hole, written by the runtime's `FormatHex` and `FormatLong` (X13); the members `Contains`, `StartsWith` and
@@ -680,7 +692,7 @@ is its statement or the value that declares a variable whole (M7). In that subse
 `narrowing-conversion`, `sign-mix`, `inexact-literal`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
 `cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`,
-`equals-method`, `ambiguous-call`, `duplicate-function` and `reserved-word`, as the
+`equals-method`, `ambiguous-call`, `duplicate-function`, `reserved-word` and `throw-needs-value`, as the
 rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
 change of case given an argument that none of their forms takes, which it reads before it says `not supported` to a change
