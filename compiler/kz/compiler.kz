@@ -777,6 +777,8 @@ bool IsKeyword(string word) => match word {
     "print" => true
     "data" => true
     "enum" => true
+    "flags" => true
+    "with" => true
     "match" => true
     "union" => true
     "null" => true
@@ -895,8 +897,6 @@ long UnitMost(string unit) => match unit {
 // the keywords of std/ (J9).
 bool IsRefused(string word) => match word {
     "interface" => true
-    "flags" => true
-    "with" => true
     "equal" => true
     "by" => true
     "pub" => true
@@ -1798,10 +1798,13 @@ data Field(int Line, Type Type, string Id, bool Mut)
 // A `data` type (D1), whose fields are none where its declaration writes no parentheses (D8), or a class (K1).
 data Record(int Line, string Id, List<Field> Fields, bool Class)
 
-// A value of an `enum` (D12), with the number its declaration writes after `=` where it writes one (D18).
-data Choice(int Line, string Id, bool Numbered, long Number)
+// A value of an `enum` (D12), with the number its declaration writes after `=` where it writes one (D18); a name of a `flags` type
+// (D13), with the number written for it (D19), the line of that number, and what its declarations read of it (Bits): the error its
+// number gives where the type has at most 31 names, of none where `Wrong`'s id is "", and the function whose call it is, or "".
+data Choice(int Line, string Id, bool Numbered, long Number, int At, Fail Wrong, string Callee)
 
-data Enumeration(int Line, string Id, List<Choice> Values)
+// An `enum` (D12), or a `flags` type (D13), whose values are sets of its names, an `i32` of their bits (D19).
+data Enumeration(int Line, string Id, List<Choice> Values, bool Flags)
 
 // A named union (D22): its name and its cases, each a type with its line.
 data Alias(int Line, string Id, List<Param> Cases)
@@ -1965,6 +1968,9 @@ Program | Fail ParseProgram(Cursor c) {
             records.Add(r)
         } else if IsWord(t, "enum") {
             x = ParseEnum(c)
+            enums.Add(x)
+        } else if IsWord(t, "flags") {
+            x = ParseFlags(c)
             enums.Add(x)
         } else if IsWord(t, "union") && IsCapital(PeekAt(c, 1)) {
             u = ParseUnion(c)
@@ -2406,7 +2412,7 @@ Enumeration | Fail ParseEnum(Cursor c) {
     mut values = List<Choice>()
     if IsSign(Peek(c), "}") {
         Take(c)
-        return Enumeration(word.Line, name.Text, values)
+        return Enumeration(word.Line, name.Text, values, false)
     }
 
     mut more = true
@@ -2461,7 +2467,7 @@ Enumeration | Fail ParseEnum(Cursor c) {
             }
         }
 
-        values.Add(Choice(id.Line, id.Text, numbered, number))
+        values.Add(Choice(id.Line, id.Text, numbered, number, id.Line, Fail(0, "", ""), ""))
         t = Take(c)
         if IsSign(t, "}") {
             more = false
@@ -2470,7 +2476,106 @@ Enumeration | Fail ParseEnum(Cursor c) {
         }
     }
 
-    return Enumeration(word.Line, name.Text, values)
+    return Enumeration(word.Line, name.Text, values, false)
+}
+
+// D13, D19: a `flags` type: `flags`, its name and its names in braces, separated by commas, inside which a line's end ends nothing,
+// a comma after the last name among them (L4), each a name that starts with a capital, with its number after `=` where the
+// declaration writes one. A number is kept with the error the C# checker gives it in a declaration of at most 31 names, read after
+// the count of the names (Bits): an integer literal, with a `-` before it or not, of another type than an `int` the error a value of
+// that type gets where an `int` is required, `constant-overflow` past the range of an `int` (T1, T6, T7, T9); a real literal and a
+// string `type-mismatch`; a call of no arguments `flags-number`, no constant, where it calls a function of the file that takes none
+// and gives a value. Type parameters and another number are not read.
+Enumeration | Fail ParseFlags(Cursor c) {
+    word = Take(c)
+    name = Take(c)
+    if !IsCapital(name) {
+        return Unsupported(name.Line, "{Describe(name)} as the name of a flags type")
+    }
+
+    open = Take(c)
+    if !IsSign(open, "\{") {
+        return Unexpected(open)
+    }
+
+    mut values = List<Choice>()
+    mut more = true
+    while more {
+        SkipNewlines(c)
+        if IsSign(Peek(c), "}") {
+            Take(c)
+            more = false
+        } else {
+            id = Take(c)
+            if !IsCapital(id) {
+                return Unexpected(id)
+            }
+
+            mut numbered = false
+            mut long number = 0
+            mut at = id.Line
+            mut wrong = Fail(0, "", "")
+            mut callee = ""
+            if IsSign(Peek(c), "=") {
+                Take(c)
+                SkipNewlines(c)
+                numbered = true
+                mut negative = false
+                if IsSign(Peek(c), "-") && PeekAt(c, 1).Kind == Tk.Number {
+                    Take(c)
+                    negative = true
+                }
+
+                t = Take(c)
+                at = t.Line
+                if t.Kind == Tk.Number {
+                    literal = NumberOf(t, negative)
+                    number = literal.Value
+                    if literal.Past != "" {
+                        return Unsupported(t.Line, "a number of a flags name past the range of a `long`")
+                    }
+
+                    if literal.Digits != "" {
+                        match RealBits(literal.Digits, literal.Suffix == "f", t.Line) {
+                            Fail f => wrong = f
+                            else => wrong = Fail(t.Line, "type-mismatch", "{Article(OwnRealType(literal))} where an `int` is required (D19, T1)")
+                        }
+                    } else if literal.Suffix != "" {
+                        suffixed = LadderType(number, literal.Suffix)
+                        if suffixed == NoType() {
+                            wrong = Fail(t.Line, "constant-overflow", "{number} fits none of the types the suffix `{literal.Suffix}` names (L10, T6)")
+                        } else if Width(suffixed) == 64 {
+                            wrong = Fail(t.Line, "narrowing-conversion", "{Article(suffixed)} where an `int` is required (D19, T7)")
+                        } else {
+                            wrong = Fail(t.Line, "sign-mix", "a `uint` where an `int` is required (D19, T23)")
+                        }
+                    } else if !Fits(number, IntType()) {
+                        wrong = Fail(t.Line, "constant-overflow", "{number} does not fit an `int` (L10, T6)")
+                    }
+                } else if t.Kind == Tk.Text {
+                    wrong = Fail(t.Line, "type-mismatch", "a `string` where an `int` is required (D19, T1)")
+                } else if IsName(t) && IsSign(Peek(c), "(") && IsSign(PeekAt(c, 1), ")") {
+                    Take(c)
+                    Take(c)
+                    callee = t.Text
+                    wrong = Fail(t.Line, "flags-number", "the number of `{id.Text}` is no constant: a name's number is a constant expression of type `int`, a literal or literals that T6 folds (D19)")
+                } else {
+                    return Unsupported(t.Line, "a number of a flags name that is no literal and no call without arguments")
+                }
+            }
+
+            values.Add(Choice(id.Line, id.Text, numbered, number, at, wrong, callee))
+            SkipNewlines(c)
+            t = Take(c)
+            if IsSign(t, "}") {
+                more = false
+            } else if !IsSign(t, ",") {
+                return Unexpected(t)
+            }
+        }
+    }
+
+    return Enumeration(word.Line, name.Text, values, true)
 }
 
 // A function's declaration: its result type, `void` among them (F4), its name and its parameters, each with its type first
@@ -3399,7 +3504,12 @@ Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
     mut x = first
     // whether `x` is still the value in the parentheses, the atom alone: a link read after it, `(p)?.Xs`, stands in no parentheses
     mut wrapped = parenthesized
-    while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) {
+    while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) || IsWord(Peek(c), "with") {
+        if IsWord(Peek(c), "with") {
+            x = ParseWith(c, x)
+            continue
+        }
+
         if wrapped && InChain(x) {
             // N5: a parenthesis ends a chain of `?.`, so a member after it is read from the chain's nullable value, a reading stage 1
             // does not keep apart from a member in the chain
@@ -3449,6 +3559,59 @@ Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
     }
 
     return x
+}
+
+// D5: `value with { Field = value, ... }`, read as the call of `with` and the names of the fields, each after a space, with the value
+// and the fields' values as its arguments, in the order written; inside the braces a line's end ends nothing, and a comma after the
+// last field is `syntax` at the `}` (L4), as the C# parser reads it. Braces that open on another line than `with` are not read.
+bool IsWith(string callee) => callee == "with" || callee.StartsWith("with ")
+
+Expr | Fail ParseWith(Cursor c, Expr target) {
+    word = Take(c)
+    open = Take(c)
+    if !IsSign(open, "\{") {
+        return Unsupported(open.Line, "{Describe(open)} after `with`")
+    }
+
+    mut callee = "with"
+    mut args = List<Expr>()
+    args.Add(target)
+    SkipNewlines(c)
+    if IsSign(Peek(c), "}") {
+        Take(c)
+        return Call(word.Line, callee, args)
+    }
+
+    mut more = true
+    while more {
+        SkipNewlines(c)
+        field = Take(c)
+        if !IsName(field) {
+            return Fail(field.Line, "syntax", "a field's name stands here (D5, L4)")
+        }
+
+        equals = Take(c)
+        if !IsSign(equals, "=") {
+            return Unexpected(equals)
+        }
+
+        SkipNewlines(c)
+        if Peek(c).Line != field.Line {
+            return Unsupported(Peek(c).Line, "a value of `with` on a line after its field's name")
+        }
+
+        args.Add(ParseExpr(c))
+        callee = "{callee} {field.Text}"
+        SkipNewlines(c)
+        t = Take(c)
+        if IsSign(t, "}") {
+            more = false
+        } else if !IsSign(t, ",") {
+            return Unexpected(t)
+        }
+    }
+
+    return Call(word.Line, callee, args)
 }
 
 // T14, M9: `x[i]`, an item, read as the call of `[]` with the list and the position; `x[a..<b]` and `x[a..b]`, a part, the call of
@@ -4210,7 +4373,11 @@ void | Fail Declarations(Emit e) {
         x = e.Enums[i]
         NewType(e, x.Id, x.Line)
         e.EnumAt[x.Id] = i
-        Values(x)
+        if x.Flags {
+            FlagNames(x)
+        } else {
+            Values(x)
+        }
     }
 
     BuiltIns(e)
@@ -4333,6 +4500,12 @@ void | Fail Declarations(Emit e) {
                     return Fail(f.Line, "duplicate-function", "`{f.Id}` is declared already with these parameter types (F12)")
                 }
             }
+        }
+    }
+
+    for i in 0..<e.Enums.Count {
+        if e.Enums[i].Flags {
+            e.Enums[i] = Bits(e, e.Enums[i])
         }
     }
 }
@@ -4621,6 +4794,80 @@ void | Fail Values(Enumeration x) {
     if numbered > 0 && numbered < x.Values.Count {
         return Fail(x.Line, "enum-number", "`{x.Id}` numbers some of its values and not the others (D20)")
     }
+}
+
+// D13, D17, D19: the names of a flags type, each named once (`redeclared` at the second, D13, V9), none `None`, the set that holds
+// nothing, which every flags type has (`flags-number`), as the C# checker's `DeclareFlags` reads them.
+void | Fail FlagNames(Enumeration x) {
+    mut names = Map<string, int>()
+    for v in x.Values {
+        if names.ContainsKey(v.Id) {
+            return Fail(v.Line, "redeclared", "`{x.Id}` has a name `{v.Id}` already (D13, V9)")
+        }
+
+        if v.Id == "None" {
+            return Fail(v.Line, "flags-number", "`None` is the set that holds nothing, which every flags type has, so no name of `{x.Id}` is `None` (D17, D19)")
+        }
+
+        names[v.Id] = 1
+    }
+}
+
+// D19: the bit of each name of a flags type, 1, 2, 4 and so on in their order, or the number its declaration writes, as the C#
+// checker's `CheckFlagsNumbers` reads them once every function is declared: more than 31 names is `flags-number` at the 32nd, before
+// any number is read; a name without a number beside one with a number, a number that is no constant, not one bit or the bit of a
+// name before it, is `flags-number`, and a constant of another type or past the range of an `int` the error the parser kept for it
+// (ParseFlags), each at the first name whose number is wrong. A call that is no call of a function of the file that takes no
+// argument and gives a value is not read. The type comes back with the bits as its names' numbers.
+Enumeration | Fail Bits(Emit e, Enumeration x) {
+    if x.Values.Count > 31 {
+        return Fail(x.Values[31].Line, "flags-number", "`{x.Id}` has more than 31 names, and an `int` has 31 bits besides its sign, one for each name (D19)")
+    }
+
+    mut first = -1
+    for i in 0..<x.Values.Count {
+        if first < 0 && x.Values[i].Numbered {
+            first = i
+        }
+    }
+
+    mut values = List<Choice>()
+    mut bits = Map<long, string>()
+    for i in 0..<x.Values.Count {
+        v = x.Values[i]
+        mut long bit = 1 << i
+        if first >= 0 {
+            if !v.Numbered {
+                return Fail(v.Line, "flags-number", "`{v.Id}` has no number, and `{x.Values[first].Id}` has one: number every name or none (D19, as D20 says of an enum)")
+            }
+
+            if v.Callee != "" {
+                at = FindFunction(e, v.Callee)
+                if at < 0 || e.Overloaded.ContainsKey(v.Callee) || e.Functions[at].Params.Count > 0 || e.Functions[at].Type == VoidType() {
+                    return Unsupported(v.At, "a number of a flags name that is a call of no function of the file that takes no argument and gives a value")
+                }
+            }
+
+            if v.Wrong.Id != "" {
+                return v.Wrong
+            }
+
+            if v.Number <= 0 || (v.Number & (v.Number - 1)) != 0 {
+                return Fail(v.At, "flags-number", "the number of `{v.Id}` is {v.Number}, which is not one bit: a name's number is 1, 2, 4 and so on (D19)")
+            }
+
+            if bits.ContainsKey(v.Number) {
+                return Fail(v.At, "flags-number", "`{v.Id}` has the bit {v.Number} that `{bits[v.Number] ?? ""}` has: each name has a bit of its own (D19)")
+            }
+
+            bit = v.Number
+        }
+
+        bits[bit] = v.Id
+        values.Add(Choice(v.Line, v.Id, true, bit, v.At, v.Wrong, v.Callee))
+    }
+
+    return Enumeration(x.Line, x.Id, values, true)
 }
 
 // D10, `Layout.Register`: each `data` type that holds a value of its own type through the types of its fields and the cases of unions
@@ -5327,6 +5574,27 @@ bool HoldsIn(Emit e, Type type, Type target) {
 Record TheRecord(Emit e, string id) => e.Records[e.RecordAt[id] ?? 0]
 
 Enumeration TheEnum(Emit e, string id) => e.Enums[e.EnumAt[id] ?? 0]
+
+// D13: whether a type is a `flags` type, whose value is a set of its names.
+bool IsFlags(Emit e, Type type) {
+    mut found = false
+    match type {
+        EnumOf x => found = TheEnum(e, x.Name).Flags
+        else => found = false
+    }
+
+    return found
+}
+
+// D17, D19: the bits of every name of a flags type.
+long AllBits(Enumeration x) {
+    mut long all = 0
+    for v in x.Values {
+        all = all | v.Number
+    }
+
+    return all
+}
 
 // The number a value of an enum stands for in the IR: the number its declaration writes (D18), else its place among the values.
 long Stored(Enumeration x, int i) {
@@ -7162,7 +7430,13 @@ Shown ShowOf(Emit e, Value v) {
 
     mut shown = Shown(v.Ir, false)
     match v.Type {
-        EnumOf x => shown = Shown(EnumText(e, TheEnum(e, x.Name), v.Ir), false)
+        EnumOf x => {
+            if TheEnum(e, x.Name).Flags {
+                shown = FlagsText(e, TheEnum(e, x.Name), v.Ir)
+            } else {
+                shown = Shown(EnumText(e, TheEnum(e, x.Name), v.Ir), false)
+            }
+        }
         DataOf d => shown = RecordText(e, TheRecord(e, d.Name), v.Ir)
         UnionOf => shown = UnionText(e, v)
         else => shown = Shown(v.Ir, false)
@@ -7222,6 +7496,47 @@ string EnumText(Emit e, Enumeration x, string value) {
     }
 
     return text
+}
+
+// A13: the text of a set, its names in the order of the declaration with ` | ` between them, written in one block (Joined), each name
+// and each ` | ` a piece where the set holds it and the empty text where not, as the C# emitter's `FlagsText` writes them, a text the
+// caller lets go of; the set that holds nothing shows `None`, a constant, and so does every set of a type without names.
+Shown FlagsText(Emit e, Enumeration x, string value) {
+    none = Constant(e, "None")
+    if x.Values.Count == 0 {
+        return Shown(none, false)
+    }
+
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca %kz.str\n")
+    empty = Label(e)
+    names = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i32 {value}, 0")}, label %{empty}, label %{names}")
+    Open(e, empty)
+    Line(e, "  store %kz.str {none}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, names)
+    blank = Constant(e, "")
+    mut pieces = List<Piece>()
+    mut long before = 0
+    for n in x.Values {
+        holds = Got(e, "icmp ne i32 {Got(e, "and i32 {value}, {n.Number}")}, 0")
+        if before != 0 {
+            // ` | ` before a name the set holds where it holds a name declared before it
+            after = Got(e, "and i1 {holds}, {Got(e, "icmp ne i32 {Got(e, "and i32 {value}, {before}")}, 0")}")
+            pieces.Add(Piece(Got(e, "select i1 {after}, %kz.str {Constant(e, " | ")}, %kz.str {blank}"), false, false))
+        }
+
+        pieces.Add(Piece(Got(e, "select i1 {holds}, %kz.str {Constant(e, n.Id)}, %kz.str {blank}"), false, false))
+        before = before | n.Number
+    }
+
+    Line(e, "  store %kz.str {Joined(e, pieces)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Shown(Got(e, "load %kz.str, ptr {slot}"), true)
 }
 
 // A piece of a text written in one block (Joined): a text, the caller's to let go of where Held says so, or a 64-bit integer
@@ -9482,6 +9797,11 @@ Value | Fail EmitMember(Emit e, Member m) {
             }
         }
 
+        if x.Flags && m.Id == "None" {
+            // D17: the set that holds nothing, which every flags type has
+            return Value(EnumType(type), "0", true)
+        }
+
         if m.Id == "From" {
             return Fail(m.Line, "syntax", "`{type}.From` is a function, and no value stands here (D18, F11)")
         }
@@ -9644,6 +9964,11 @@ Value | Fail MemberOfValue(Emit e, Member m, Value target) {
         }
     } else if m.Id == "Number" {
         x = TheEnum(e, owner)
+        if x.Flags {
+            // D19: the number of a set, the sum of the bits of its names, an `int`
+            return Value(IntType(), target.Ir, target.Fixed)
+        }
+
         if x.Values.Count == 0 || !x.Values[0].Numbered {
             return Fail(m.Line, "enum-number", "`{owner}` numbers none of its values, so a value of it has no `Number` (D20)")
         }
@@ -9977,7 +10302,7 @@ Type SpanReach(Emit e, Type want) {
 // reads every call; an item, a part, a list literal and a time of a unit are no call.
 Value | Fail EmitCall(Emit e, Call c) {
     v = CallOf(e, c)
-    if c.Callee != "duration" && !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?[") {
+    if c.Callee != "duration" && !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?[") && !IsWith(c.Callee) {
         Unchangeable(e)
     }
 
@@ -10005,6 +10330,10 @@ Value | Fail CallOf(Emit e, Call c) {
 
     if c.Callee == "duration" {
         return UnitValue(e, c, NoType())
+    }
+
+    if IsWith(c.Callee) {
+        return EmitWith(e, c)
     }
 
     if c.Callee.StartsWith("[") {
@@ -10388,6 +10717,104 @@ Value | Fail EmitRecord(Emit e, Call c) {
     return Value(type, made, false)
 }
 
+// D5: a copy of a `data` value with the fields it names set to new values, as the C# emitter's `EmitWith` makes it: the value read,
+// then each field's value in the order written, given as its field's type takes it (Coerce) and taken over or counted once more as an
+// argument of EmitRecord is; then the copy holds those values and a count of each counted value of a field it keeps. A value of
+// another type is `type-mismatch` and a nullable one `nullable-unchecked` (D5, N2), a field the type does not have `unknown-name`
+// (V10), as the C# checker's `CheckWith` reads them; a type laid out as a block (IsBlock) and a field given twice are not read. The
+// value read is
+// borrowed while the fields' values run, as a field read is, and the copy counts the fields it keeps after them: nothing changes the
+// variable it is read from in the statement, since a function reaches no variable of its caller (F16), a `mut` argument stands only
+// at a call that is its statement whole or the value that declares a variable whole, a method changes the fields of its instance,
+// read with a count of their own (InstanceField), and no variable, and an arm of a postfix `else` inside the expression assigns no
+// counted place declared before it (ArmAssigns, M7); a value that changes the list or the map the value is read from through its
+// `mut` variable, `xs[1] with { Key = xs.RemoveAt(0).Key }`, which the C# checker refuses as `changed-while-held` (M7), is not read.
+Value | Fail EmitWith(Emit e, Call w) {
+    names = w.Callee.Split(" ")
+    root = ChainRoot(w.Args[0])
+    held = Find(e, root)
+    if root != "" && held >= 0 && e.Vars[held].Mut {
+        for k in 1..<w.Args.Count {
+            if ChangesHeld(w.Args[k], root) {
+                return Unsupported(LineOf(w.Args[k]), "a value of `with` that changes the list or the map whose `mut` variable the copied value is read from, which the C# checker reads by M7")
+            }
+        }
+    }
+
+    target = Evaluate(e, w.Args[0], NoType())
+    if IsNullable(e, target.Type) {
+        return Fail(w.Line, "nullable-unchecked", "{Article(target.Type)} copied by `with` without a check (N2)")
+    }
+
+    mut owner = ""
+    match target.Type {
+        DataOf d => owner = d.Name
+        else => owner = ""
+    }
+
+    if owner == "" || IsClass(e, target.Type) {
+        return Fail(w.Line, "type-mismatch", "`with` copies a data value, not {Article(target.Type)} (D5)")
+    }
+
+    type = target.Type
+    if IsBlock(e, type) {
+        return Unsupported(w.Line, "`with` on a value of a `data` type laid out as a block")
+    }
+
+    r = TheRecord(e, owner)
+    mut indexes = List<int>()
+    mut taken = List<string>()
+    mut values = List<string>()
+    for k in 1..<w.Args.Count {
+        i = FieldIndex(r, names[k])
+        if i < 0 {
+            return Fail(LineOf(w.Args[k]), "unknown-name", "`{r.Id}` has no field `{names[k]}` (D5)")
+        }
+
+        if indexes.Contains(i) {
+            return Unsupported(LineOf(w.Args[k]), "a field given twice in `with`")
+        }
+
+        f = r.Fields[i]
+        value = Given(e, w.Args[k], f.Type)
+        if Counted(e, value.Type) && !IsLiteral(value.Ir) && !IsHeld(e, value.Ir) {
+            Retained(e, value)
+            e.Held.Add(value)
+        }
+
+        taken.Add(value.Ir)
+        given = Coerce(e, value, f.Type, LineOf(w.Args[k]))
+        indexes.Add(i)
+        values.Add(given.Ir)
+    }
+
+    mut copy = target.Ir
+    for i in 0..<r.Fields.Count {
+        if !indexes.Contains(i) && Counted(e, r.Fields[i].Type) {
+            Retained(e, Value(r.Fields[i].Type, FieldOf(e, type, target.Ir, i), false))
+        }
+    }
+
+    for k in 0..<indexes.Count {
+        t = Temp(e)
+        Line(e, "  {t} = insertvalue {Ir(type)} {copy}, {Ir(r.Fields[indexes[k]].Type)} {values[k]}, {indexes[k]}")
+        copy = t
+    }
+
+    for ir in taken {
+        mut i = e.Held.Count - 1
+        while i >= 0 && e.Held[i].Ir != ir {
+            i = i - 1
+        }
+
+        if i >= 0 {
+            e.Held.RemoveAt(i)
+        }
+    }
+
+    return Value(type, copy, false)
+}
+
 // D10, R1: a block of the `data` type from the runtime's `Allocate`, which holds one count, the caller's, the number of its type
 // and the values of its fields, as the C# emitter's `Make` makes it; its last count gives it back to `Free` (DropBody).
 string MakeBlock(Emit e, Type type, List<string> values) {
@@ -10439,6 +10866,12 @@ Value | Fail EmitUnary(Emit e, Unary u, Type want) {
         t = Temp(e)
         Line(e, "  {t} = xor i1 {v.Ir}, true")
         return Shows(e, Value(BoolType(), t, false), whenFalse, whenTrue)
+    }
+
+    if u.Op == "~" && IsFlags(e, v.Type) {
+        // D17: the names of the type that the set does not hold, and no bit that no name has, as the C# emitter turns them
+        flipped = Got(e, "xor i32 {v.Ir}, -1")
+        return Value(v.Type, Got(e, "and i32 {flipped}, {AllBits(TheEnum(e, TypeName(v.Type)))}"), false)
     }
 
     if u.Op == "~" {
@@ -10716,6 +11149,20 @@ Value | Fail EmitBits(Emit e, Binary b, Type want) {
         return Unsupported(b.Line, "`{op}` on a value that may be `null`")
     }
 
+    if IsFlags(e, left.Type) && left.Type == right.Type && (op == "&" || op == "|" || op == "^") {
+        // D17: `|` holds the names of both sets, `&` the names they share, `^` the names one of them holds, the bits of their `i32`s
+        // combined as the C# emitter combines them; sets of two types, or a set and another value, are `type-mismatch` (T22), as
+        // this function's test of integers reads them
+        mut instruction = "xor"
+        if op == "&" {
+            instruction = "and"
+        } else if op == "|" {
+            instruction = "or"
+        }
+
+        return Value(left.Type, Got(e, "{instruction} i32 {left.Ir}, {right.Ir}"), false)
+    }
+
     if !IsInteger(left.Type) || !IsInteger(right.Type) {
         return Fail(b.Line, "type-mismatch", "`{op}` takes integers, not `{TypeName(left.Type)}` and `{TypeName(right.Type)}` (T12, T22)")
     }
@@ -10811,6 +11258,11 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
 
     if v.Type == VoidType() {
         return Fail(LineOf(subject), "syntax", "a call with a `void` success as the subject of `match` (O10)")
+    }
+
+    if IsFlags(e, v.Type) {
+        // D13: a set holds any of its names, not one case, so a `match` cannot list it, `syntax` at the line of the `match` (E4)
+        return Fail(line, "syntax", "a set of `{TypeName(v.Type)}` holds any of its names, not one case, so a `match` cannot list it: test a name with `Has` (D13)")
     }
 
     if (IsInteger(v.Type) && v.Type != IntType() && v.Type != LongType()) || IsReal(v.Type) || IsList(v.Type) || IsMap(v.Type) {
@@ -11466,6 +11918,11 @@ Value | Fail Order(Emit e, string op, Value left, Value right, int line) {
 
     if name == "" {
         return Unsupported(line, "`{op}` on {Article(left.Type)}")
+    }
+
+    if TheEnum(e, name).Flags {
+        // D13: sets have no order (section 4, issue 452)
+        return Fail(line, "type-mismatch", "`{op}` takes no `{name}` and `{name}` (T18, D13)")
     }
 
     if TheEnum(e, name).Values.Count == 0 || !TheEnum(e, name).Values[0].Numbered {
@@ -14453,6 +14910,12 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         }
     }
 
+    if named != "" && Find(e, named) < 0 && e.EnumAt.ContainsKey(named) && TheEnum(e, named).Flags && m.Callee != ".From" {
+        // D19: a flags type's one function is `From`, so a call on it by any other name, a name of the type among them, is
+        // `unknown-name` (V10), as the C# checker reads it
+        return Fail(m.Line, "unknown-name", "`{named}` has no function `{After(m.Callee, 1)}`: a flags type's one is `From` (D19, V10)")
+    }
+
     if named != "" && (e.EnumAt.ContainsKey(named) || e.RecordAt.ContainsKey(named) || IsIntegerWord(named) || IsRealWord(named) || named == "bool") {
         return Unsupported(m.Line, "a call of a member of a type")
     }
@@ -14523,6 +14986,10 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
 
     if IsMap(target.Type) {
         return MapCall(e, m, target)
+    }
+
+    if IsFlags(e, target.Type) && m.Callee == ".Has" {
+        return FlagsHas(e, m, target)
     }
 
     if target.Type != StringType() {
@@ -14603,6 +15070,23 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
     }
 
     return Unsupported(m.Line, "the member `{id}` of a string")
+}
+
+// D13, D17: `set.Has(flag)`, `true` where the set holds every name of `flag`, the bits they share being those of `flag`, as the C#
+// emitter's `EmitFlagsHas` writes it; another count of arguments is `argument-mismatch` (F13), and an argument of another type, which
+// the C# checker refuses by the form of `Has`, is not read.
+Value | Fail FlagsHas(Emit e, Call m, Value set) {
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`Has` takes one argument (F13, D11)")
+    }
+
+    flag = Evaluate(e, m.Args[1], set.Type)
+    if flag.Type != set.Type {
+        return Unsupported(m.Line, "`Has` of a value of another type than its set's")
+    }
+
+    shared = Got(e, "and i32 {set.Ir}, {flag.Ir}")
+    return Value(BoolType(), Got(e, "icmp eq i32 {shared}, {flag.Ir}"), false)
 }
 
 // T15: the bytes of a string and their count, without the highest bit, which marks a text that holds a block.
@@ -18060,6 +18544,40 @@ test "a field is assigned through a mut variable and is assign-immutable through
     check(Verdict("data Point(int X)\np = Point(1)\np.Y = 3\nprint(p.X)\n") == "3 not supported")
 }
 
+test "with copies a data value with the fields it names set in the order written, the copy counting each counted field it keeps (D5)" {
+    program = "data U(int Id, string Name, string Note)\na = U(1, \"x\", \"y\")\nb = a with \{ Note = \"z\", Id = 2 }\nprint(b.Name)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "  %t5 = extractvalue %\"stage1.d.U\" %t4, 1\n  call void @\"retain.string\"(%kz.str %t5)\n  %t6 = insertvalue %\"stage1.d.U\" %t4, %kz.str "))
+    check(!Writes(program, " %t4, 2\n  call void @\"retain.string\""))
+    check(Writes(program, ", 2\n  %t7 = insertvalue %\"stage1.d.U\" %t6, i32 2, 0\n  store %\"stage1.d.U\" %t7, ptr "))
+    check(Verdict("data U(int Id, string Name)\na = U(1, \"x\")\nc = a with \{ }\nprint(c)\n") == "ok true")
+    // R1: a value read from another variable's field is counted once more where the copy takes it
+    borrowed = "data U(int Id, string Name)\nu = U(1, \"x\")\nc = U(2, \"y\")\nb = u with \{ Name = c.Name }\nprint(b)\n"
+    check(Writes(borrowed, "  call void @\"retain.string\"(%kz.str %t7)\n  %t8 = insertvalue %\"stage1.d.U\" %t5, %kz.str %t7, 1\n"))
+    // N3: `with` is no call, so a path through a `mut` field of an instance stays shown not null across it
+    check(Verdict("class B(mut string? S)\ndata P(int X)\nb = B(\"x\")\np = P(1)\nif b.S != null \{\n    q = p with \{ X = 2 }\n    n = b.S.Bytes\n    print(q.X)\n    print(n)\n}\n") == "ok true")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{\n    X = 2\n}\nprint(q)\n") == "ok true")
+}
+
+test "with of a value that is no data value is type-mismatch, of a nullable one nullable-unchecked, a field it lacks unknown-name, a comma after the last field syntax (D5, L4)" {
+    check(Verdict("x = 1\ny = x with \{ Id = 2 }\nprint(y)\n") == "2 type-mismatch")
+    check(Verdict("class C(int X)\nc = C(1)\nd = c with \{ X = 2 }\nprint(d.X)\n") == "3 type-mismatch")
+    check(Verdict("data P(int X)\nP? F() => null\nq = F() with \{ X = 2 }\nprint(q)\n") == "3 nullable-unchecked")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ Y = 2 }\nprint(q)\n") == "3 unknown-name")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X = \"a\" }\nprint(q)\n") == "3 type-mismatch")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X = 2, }\nprint(q)\n") == "3 syntax")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{\n    X = 2,\n}\nprint(q)\n") == "5 syntax")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X = 1, X = 2 }\nprint(q)\n") == "3 not supported")
+    check(Verdict("data L(int V, L? Tail)\na = L(1, null)\nb = a with \{ V = 2 }\nprint(b.V)\n") == "3 not supported")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X =\n    2 }\nprint(q)\n") == "4 not supported")
+}
+
+test "a value of with that changes the list its copied value is read from is not read, one that reads it is (M7)" {
+    // M7: the C# checker refuses it as `changed-while-held`, where the copied item would be read across the change
+    check(Verdict("data R(string K)\nmut rows = [R(\"a\"), R(\"b\")]\nx = rows[1] with \{ K = rows.RemoveAt(0).K }\nprint(x)\n") == "3 not supported")
+    check(Verdict("data R(string K)\nmut rows = [R(\"a\"), R(\"b\")]\nx = rows[1] with \{ K = \"\{rows.Count}\" }\nprint(x)\nrows.Clear()\n") == "ok true")
+}
+
 test "a member that is no field, no value and no number is unknown-name" {
     check(Verdict("data Point(int X)\nmut p = Point(1)\np.Y = 3\nprint(p.X)\n") == "3 unknown-name")
     check(Verdict("data Point(int X)\np = Point(1)\nprint(p.Y)\n") == "3 unknown-name")
@@ -18244,6 +18762,60 @@ test "an enum's value named twice is redeclared, and numbers some, twice or of n
     check(Verdict("enum Plan \{ Free, Pro }\n\nprint(Plan.Free < Plan.Pro)\n") == "3 enum-number")
     check(Verdict("print(1)\nenum Big \{ A = 2147483648 }\n") == "2 constant-overflow")
     check(Verdict("print(1)\nenum Big \{ A = -2147483648 }\n") == "ok true")
+}
+
+test "a set of flags is the bits of its names, combined, turned, tested by Has, compared, numbered, keyed and printed, and None holds nothing (D13, D17, D19, A13)" {
+    program = "flags Access \{ Read, Write, Run }\np = Access.Read | Access.Write\nprint(p.Has(Access.Read))\nprint(p == Access.Read)\nprint(p)\nprint(Access.None)\nprint(p & ~Access.Write)\nprint(p ^ Access.Read)\nprint(p.Number)\nmut m = Map<Access, int>()\nm[p] = 1\nprint(m)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = or i32 1, 2\n"))
+    check(Writes("flags F \{ A, B }\nprint(F.B.Has(F.A | F.B))\n", "  %t2 = and i32 2, %t1\n  %t3 = icmp eq i32 %t2, %t1\n"))
+    bits = "flags F \{ A, B, C }\nprint(F.A & F.B)\nprint(F.A ^ F.C)\nprint(~F.B)\n"
+    check(Writes(bits, " = and i32 1, 2\n"))
+    check(Writes(bits, " = xor i32 1, 4\n"))
+    check(Writes(bits, " = xor i32 2, -1\n  %t"))
+    check(Writes(bits, ", 7\n"))
+    check(Writes(program, "c\" | \""))
+    check(Writes(program, "c\"None\""))
+    check(Writes(program, "c\"Run\""))
+    check(Writes("flags Access \{\n    Read = 4,\n    Write = 1,\n}\nprint(Access.Read | Access.Write)\n", " = or i32 4, 1\n"))
+    check(Verdict("flags Empty \{ }\nprint(Empty.None)\n") == "ok true")
+    check(Verdict("flags Empty \{ }\nprint(Empty.None.Number)\n") == "ok true")
+    check(!Writes("flags Empty \{ }\nprint(Empty.None)\n", "icmp eq i32 0, 0"))
+}
+
+test "sets of flags have no order, a match cannot list one, and a call on the type by another name than From is unknown-name (D13, D19)" {
+    check(Verdict("flags Access \{ Read, Write }\n\nprint(Access.Read < Access.Write)\n") == "3 type-mismatch")
+    check(Verdict("flags Access \{ Read, Write }\nflags Mode \{ Fast }\nprint(Access.Read == Mode.Fast)\n") == "3 type-mismatch")
+    check(Verdict("flags Access \{ Read, Write }\np = Access.Read\n\nmatch p \{\n    Access.Read => print(1)\n    else => print(2)\n}\n") == "4 syntax")
+    check(Verdict("flags Access \{ Read, Has }\n\nprint(Access.Has(Access.Read))\n") == "3 unknown-name")
+    check(Verdict("flags Access \{ Read }\n\nprint(Access.Read.Has())\n") == "3 argument-mismatch")
+    check(Verdict("flags Access \{ Read }\nenum Level \{ Low }\nprint(Access.Read.Has(Level.Low))\n") == "3 not supported")
+    check(Verdict("flags Access \{ Read }\nprint(Access.From(1))\n") == "2 not supported")
+}
+
+test "a flags type of more than 31 names is flags-number at the 32nd, before its numbers, and a number missing, no constant, not one bit or given twice is flags-number, of another type or past an int the error of a value there (D19)" {
+    mut names = ""
+    for i in 1..32 {
+        names = "{names}    F{i} = 3L,\n"
+    }
+
+    check(Verdict("flags Many \{\n{names}}\nprint(Many.F1)\n") == "33 flags-number")
+    check(Verdict("flags Many \{\n{names}    F33,\n}\nprint(Many.F1)\n") == "33 flags-number")
+    check(Verdict("flags Access \{ Read = 1,\n    Write }\nprint(Access.Read)\n") == "2 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = 3 }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = 0 }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = -4 }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("flags Access \{ Read = 2, Write = 2 }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("long Two() => 2L\nflags Access \{ Read = 1, Write = Two() }\nprint(Access.Read)\n") == "2 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = Two() }\nprint(Access.Read)\n") == "1 not supported")
+    check(Verdict("flags Access \{ Read = 1, Write = 2L }\nprint(Access.Read)\n") == "1 narrowing-conversion")
+    check(Verdict("flags Access \{ Read = 1, Write = 2u }\nprint(Access.Read)\n") == "1 sign-mix")
+    check(Verdict("flags Access \{ Read = 1, Write = \"two\" }\nprint(Access.Read)\n") == "1 type-mismatch")
+    check(Verdict("flags Access \{ Read = 1, Write = 1.5 }\nprint(Access.Read)\n") == "1 type-mismatch")
+    check(Verdict("flags Access \{ Read = 1, Write = 2147483648 }\nprint(Access.Read)\n") == "1 constant-overflow")
+    check(Verdict("flags Access \{ Read = 1, Write = 1 << 1 }\nprint(Access.Read)\n") == "1 not supported")
+    check(Verdict("flags Access \{ Read, None }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("flags Access \{ Read,\n    Read }\nprint(Access.Read)\n") == "2 redeclared")
 }
 
 test "a call of an enum is syntax" {
