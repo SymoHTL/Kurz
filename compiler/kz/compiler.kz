@@ -1964,7 +1964,7 @@ Program | Fail ParseProgram(Cursor c) {
             r = ParseClass(c, mut functions)
             records.Add(r)
         } else if IsWord(t, "data") {
-            r = ParseRecord(c)
+            r = ParseRecord(c, mut functions)
             records.Add(r)
         } else if IsWord(t, "enum") {
             x = ParseEnum(c)
@@ -2262,8 +2262,8 @@ void | Fail EndStatement(Cursor c) {
 
 // A `data` type (D1): `data`, its name, and its fields in parentheses, each a type and a name that start with a capital, inside
 // which a line's end ends nothing (L4); `data Name` alone declares a type without fields (D8). A field of `void` is `syntax`
-// (F4). A base (D7), generic parameters (T19), a default (D11), a body (D16) and empty parentheses are not read.
-Record | Fail ParseRecord(Cursor c) {
+// (F4). A body in braces (D16, DataBody). A base (D7), generic parameters (T19), a default (D11) and empty parentheses are not read.
+Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
     word = Take(c)
     name = Take(c)
     if !IsCapital(name) {
@@ -2272,6 +2272,10 @@ Record | Fail ParseRecord(Cursor c) {
 
     mut fields = List<Field>()
     if !IsSign(Peek(c), "(") {
+        if IsSign(Peek(c), "\{") {
+            return Unsupported(Peek(c).Line, "the body of a `data` type without parentheses")
+        }
+
         return Record(word.Line, name.Text, fields, false)
     }
 
@@ -2305,7 +2309,70 @@ Record | Fail ParseRecord(Cursor c) {
         }
     }
 
+    if IsSign(Peek(c), "\{") {
+        DataBody(c, name.Text, fields, mut methods)
+    }
+
     return Record(word.Line, name.Text, fields, false)
+}
+
+// D16: the body of a `data` type in braces, as the C# checker's `DeclareDataBodies` reads it: a method, `pub` or not, written as a
+// function (chapter 8) and read as a function of the file named by the type and the method, which takes the value first as `this`, as
+// a class's method is (ParseClass), and a field of the body, which no construction gives, `field-unassigned` where it has no `=`. A
+// method named like a field is `redeclared` (V9). A `mut` member (M5, M6), a field with its value, a method named `Equals` or
+// `GetHashCode`, which section 14 leaves open (K5), and a member that is no method or field are not read.
+void | Fail DataBody(Cursor c, string type, List<Field> fields, mut List<Function> methods) {
+    Take(c)
+    mut body = true
+    while body {
+        SkipNewlines(c)
+        t = Peek(c)
+        if IsSign(t, "}") {
+            Take(c)
+            body = false
+        } else {
+            mut isPub = false
+            if IsWord(t, "pub") {
+                Take(c)
+                isPub = true
+            }
+
+            if IsWord(Peek(c), "mut") {
+                return Unsupported(t.Line, "a `mut` member of the body of a `data` type")
+            }
+
+            n = TypeLength(c, 0)
+            if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsSign(PeekAt(c, n + 1), "(") {
+                f = ParseFunction(c)
+                if f.Id == "Equals" || f.Id == "GetHashCode" {
+                    return Unsupported(f.Line, "a method named `{f.Id}` of a `data` type, which section 14 leaves open (D16, K5)")
+                }
+
+                if FieldIndex(Record(0, type, fields, false), f.Id) >= 0 {
+                    return Fail(f.Line, "redeclared", "`{f.Id}` is a field of `{type}` already (V9, D16)")
+                }
+
+                mut parameters = List<Param>()
+                parameters.Add(Param(f.Line, Named(type), "this", false))
+                parameters.AddRange(f.Params)
+                methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub))
+            } else if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsCapital(PeekAt(c, n)) && (PeekAt(c, n + 1).Kind == Tk.Newline || IsSign(PeekAt(c, n + 1), "}")) {
+                id = PeekAt(c, n)
+                if IsWord(Peek(c), "void") {
+                    // F4, D16: the C# checker gives `syntax` and then `field-unassigned` too
+                    return Unsupported(id.Line, "a field of `void` in the body of a `data` type")
+                }
+
+                if FieldIndex(Record(0, type, fields, false), id.Text) >= 0 {
+                    return Fail(id.Line, "redeclared", "the field `{id.Text}` is declared already (V9)")
+                }
+
+                return Fail(id.Line, "field-unassigned", "the field `{id.Text}` takes no value: it has no `=`, and no construction of `{type}` gives a field of its body (D16)")
+            } else {
+                return Unsupported(t.Line, "a member of the body of a `data` type other than a method or a field without a value")
+            }
+        }
+    }
 }
 
 // K1, K2, K7: a class: `class`, its name, its fields in parentheses, each a type and a name that starts with a capital, `mut` before
@@ -5044,11 +5111,16 @@ Value InstanceField(Emit e, Type type, string instance, int at) {
     return field
 }
 
-// K7: the instance a method runs on, its `this`.
+// K7, D16: the instance or the `data` value a method runs on, its `this`.
 Value This(Emit e) {
     self = e.Vars[Find(e, "this")]
+    mut kind = "ptr"
+    if !IsClass(e, self.Type) {
+        kind = Ir(self.Type)
+    }
+
     t = Temp(e)
-    Line(e, "  {t} = load ptr, ptr {self.Slot}")
+    Line(e, "  {t} = load {kind}, ptr {self.Slot}")
     return Value(self.Type, t, false)
 }
 
@@ -5098,11 +5170,29 @@ Value | Fail MethodCall(Emit e, Call c, Value instance, string name, List<Expr> 
 
     f = e.Functions[at]
     if !f.Pub && e.Class != owner {
+        if !IsClass(e, instance.Type) {
+            return Fail(c.Line, "not-visible", "the method `{name}` of `{owner}` has no `pub` and is called outside its type (F9, D16)")
+        }
+
         return Fail(c.Line, "not-visible", "the method `{name}` of `{owner}` has no `pub` and is called outside its class (F9)")
     }
 
     return Called(e, c, f, args, instance.Ir)
 }
+
+// D16: whether a value of the type is a `data` value whose type's body declares a method of the name.
+bool DataMethod(Emit e, Type type, string name) {
+    mut found = false
+    match type {
+        DataOf d => found = !IsClass(e, type) && FindFunction(e, "{d.Name}.{name}") >= 0
+        else => found = false
+    }
+
+    return found
+}
+
+// A4, D16: whether a value of the type is a `data` value whose type's body declares `Text()`.
+bool DataText(Emit e, Type type) => DataMethod(e, type, "Text")
 
 // A4, A9: a value whose text holds an instance's: an instance's text is what its class's `pub string Text()` gives, a class without
 // `Text()` is `no-text` and one whose `Text()` has no `pub` `not-visible`, at the line that shows it, inside the class too (A15), as
@@ -5128,9 +5218,24 @@ void | Fail Showable(Emit e, Type type, int line) {
         return
     }
 
+    if DataText(e, type) {
+        // A4, A9, D16: a `data` value whose type's body declares `Text()` shows what it gives, as an instance does
+        f = e.Functions[FindFunction(e, "{TypeName(type)}.Text")]
+        if f.Params.Count != 1 || f.Type != StringType() {
+            return Unsupported(line, "a `Text` method of other parameters or another result than `string Text()`")
+        }
+
+        if !f.Pub {
+            return Fail(line, "not-visible", "the `Text()` of `{TypeName(type)}` has no `pub` (A9)")
+        }
+
+        Unchangeable(e)
+        return
+    }
+
     e.Seen = Map<string, int>()
-    if HoldsClass(e, type) {
-        return Unsupported(line, "the text of a value that holds an instance of a class")
+    if HoldsTexted(e, type) {
+        return Unsupported(line, "the text of a value that holds an instance of a class or a `data` value whose type declares `Text()`")
     }
 
     if Holds(e, type, RecordType("ExitError")) {
@@ -5140,8 +5245,13 @@ void | Fail Showable(Emit e, Type type, int line) {
     }
 }
 
-bool HoldsClass(Emit e, Type type) {
-    if IsClass(e, type) {
+bool HoldsClass(Emit e, Type type) => Holding(e, type, false)
+
+// A4, D16: whether a value of the type is or holds an instance of a class, or a `data` value whose type's body declares `Text()`.
+bool HoldsTexted(Emit e, Type type) => Holding(e, type, true)
+
+bool Holding(Emit e, Type type, bool texted) {
+    if IsClass(e, type) || (texted && DataText(e, type)) {
         return true
     }
 
@@ -5151,7 +5261,7 @@ bool HoldsClass(Emit e, Type type) {
             if !e.Seen.ContainsKey(d.Name) {
                 e.Seen[d.Name] = 1
                 for f in TheRecord(e, d.Name).Fields {
-                    if !found && HoldsClass(e, f.Type) {
+                    if !found && Holding(e, f.Type, texted) {
                         found = true
                     }
                 }
@@ -5161,14 +5271,14 @@ bool HoldsClass(Emit e, Type type) {
             if !e.Seen.ContainsKey(u.Key) {
                 e.Seen[u.Key] = 1
                 for c in CasesOf(e, type) {
-                    if !found && c != VoidType() && HoldsClass(e, c) {
+                    if !found && c != VoidType() && Holding(e, c, texted) {
                         found = true
                     }
                 }
             }
         }
-        ListOf l => found = HoldsClass(e, ItemOf(e, l))
-        MapOf m => found = HoldsClass(e, KeyType(e, m.Key)) || HoldsClass(e, KeyType(e, m.Value))
+        ListOf l => found = Holding(e, ItemOf(e, l), texted)
+        MapOf m => found = Holding(e, KeyType(e, m.Key), texted) || Holding(e, KeyType(e, m.Value), texted)
         else => found = false
     }
 
@@ -7408,6 +7518,13 @@ Shown ShowOf(Emit e, Value v) {
         return Shown(Constant(e, "null"), false)
     }
 
+    if DataText(e, v.Type) {
+        // A4, D16: the text its type's `pub string Text()` gives (Showable), the value passed as the method's `this`
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Symbol(e.Functions[FindFunction(e, "{TypeName(v.Type)}.Text")])}({Ir(v.Type)} {v.Ir})")
+        return Shown(text, true)
+    }
+
     if Recursive(e, v.Type) {
         text = Temp(e)
         Line(e, "  {text} = call %kz.str {OtherHelper(e, "text", v.Type)}({Ir(v.Type)} {v.Ir})")
@@ -7678,6 +7795,11 @@ void | Fail EmitAssign(Emit e, Assign a) {
     at = Find(e, a.Id)
     if at < 0 && e.Class != "" && FieldIndex(TheRecord(e, e.Class), a.Id) >= 0 {
         // K7: a field of the instance assigned by its name alone
+        if !IsClass(e, RecordType(e.Class)) {
+            // M5, M6, D16: a field of the `data` value a method without `mut` runs on, the one kind of method stage 1 reads
+            return Fail(a.Line, "assign-immutable", "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)")
+        }
+
         if e.Sees.ContainsKey(a.Id) {
             // W1: such a name is the field, as the C# checker reads it since issue 827, a reading stage 1 does not make
             return Unsupported(a.Line, "a field named alone as a name every file sees")
@@ -8020,6 +8142,10 @@ string | Fail ThrownText(Emit e, Value v, int line) {
         }
 
         return ShowOf(e, v).Ir
+    }
+
+    if DataText(e, v.Type) {
+        return Unsupported(line, "the text of a thrown `data` value whose type's body declares `Text()`")
     }
 
     Showable(e, v.Type, line)
@@ -9714,7 +9840,14 @@ Value | Fail Load(Emit e, Name n) {
         }
 
         self = This(e)
-        return Narrowed(e, n, InstanceField(e, self.Type, self.Ir, FieldIndex(TheRecord(e, e.Class), n.Id)))
+        field = FieldIndex(TheRecord(e, e.Class), n.Id)
+        if !IsClass(e, self.Type) {
+            // D16: a field of the `data` value a method runs on, read from it as a member of a `data` value is, with no count of its own:
+            // nothing the method's body runs changes the value its caller passed
+            return Narrowed(e, n, Value(TheRecord(e, e.Class).Fields[field].Type, FieldOf(e, self.Type, self.Ir, field), false))
+        }
+
+        return Narrowed(e, n, InstanceField(e, self.Type, self.Ir, field))
     }
 
     if at < 0 {
@@ -9959,7 +10092,8 @@ Value | Fail MemberOfValue(Emit e, Member m, Value target) {
             }
         }
 
-        if r.Class && FindFunction(e, "{owner}.{m.Id}") >= 0 {
+        if FindFunction(e, "{owner}.{m.Id}") >= 0 {
+            // K7, D16: a method of a class or of a `data` type
             return Unsupported(m.Line, "a method as a value")
         }
     } else if m.Id == "Number" {
@@ -10603,8 +10737,13 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
     mut skip = 0
     mut parts = List<string>()
     if first != "" {
+        // K7, D16: an instance by its address, a `data` value as its type holds it, borrowed for the call
         skip = 1
-        parts.Add("ptr {first}")
+        if IsClass(e, f.Params[0].Type) {
+            parts.Add("ptr {first}")
+        } else {
+            parts.Add("{Ir(f.Params[0].Type)} {first}")
+        }
     }
 
     if args.Count != f.Params.Count - skip {
@@ -13151,7 +13290,8 @@ string FieldOwner(Emit e, Expr x, bool map) {
             }
         }
         Name n => {
-            if Find(e, n.Id) < 0 && e.Class != "" {
+            if Find(e, n.Id) < 0 && e.Class != "" && IsClass(e, RecordType(e.Class)) {
+                // D16: a field of a `data` value named alone in its method is no place a change goes through
                 owner = e.Class
             }
         }
@@ -14970,6 +15110,25 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
     if IsClass(e, target.Type) {
         mut rest = List<Expr>()
         for k in 1..<m.Args.Count {
+            rest.Add(m.Args[k])
+        }
+
+        return MethodCall(e, m, target, After(m.Callee, 1), rest)
+    }
+
+    if DataMethod(e, target.Type, After(m.Callee, 1)) {
+        // D16: the method of a `data` value, the value borrowed for the call as an argument is; an argument that changes the list or
+        // the map whose `mut` variable the value is read from, `xs[0].Plus(xs.RemoveAt(0).N)`, the C# checker reads, as it copies the
+        // value, while stage 1 reads an item with no count of its own, which the change can free, and says `not supported` in
+        // HeldChange's words
+        root = ChainRoot(m.Args[0])
+        held = Find(e, root)
+        mut rest = List<Expr>()
+        for k in 1..<m.Args.Count {
+            if root != "" && held >= 0 && e.Vars[held].Mut && (IsList(e.Vars[held].Type) || IsMap(e.Vars[held].Type)) && ChangesHeld(m.Args[k], root) {
+                return Unsupported(m.Line, HeldChange())
+            }
+
             rest.Add(m.Args[k])
         }
 
@@ -18481,6 +18640,9 @@ test "an argument of a member's call that changes the list or the map its target
     // in a chain the variable starts at: an argument of a call in it and an index after `?[` (ChainChangesHeld)
     check(Verdict("class Bag(mut List<int> Items)\nmut List<Bag?> bs = [Bag([1, 2]), Bag([3])]\nprint(bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0) ?? false)\n") == "3 not supported")
     check(Verdict("mut List<List<int>?> ls = [[1, 2], [3]]\nprint(ls[0]?[ls.RemoveAt(1)?.Count ?? 0] ?? 0)\n") == "2 not supported")
+    // a method of a `data` value read from an item of the list, which the C# checker reads, as it copies the value (D16)
+    check(Verdict("data P(int N) \{\n    pub int Plus(int k) => N + k\n}\nmut xs = [P(1), P(2)]\nprint(xs[0].Plus(xs.RemoveAt(0).N))\nprint(xs.Count)\n") == "5 not supported")
+    check(Verdict("data P(int N) \{\n    pub int Plus(int k) => N + k\n}\nmut xs = [P(1), P(2)]\nmut ys = [P(3)]\nprint(xs[0].Plus(ys.RemoveAt(0).N))\n") == "ok true")
     // another variable's list, a read that changes nothing and a change in a statement of its own are read; a variable without `mut`
     // keeps the C# checker's `mut-required` of the change
     check(Verdict("mut xs = [1, 2, 3]\nmut ys = [1, 2, 3]\nprint(xs.Contains(ys.RemoveAt(0)))\nprint(ys)\n") == "ok true")
@@ -18603,13 +18765,50 @@ test "values of two types compared, or a field given another type, are type-mism
     check(Verdict("data A(int X)\nint n = A(1)\nprint(n)\n") == "2 type-mismatch")
 }
 
-test "a base, a default, a body, generic parameters and a union that holds itself through lists alone are not supported" {
+test "a base, a default, a body without parentheses, generic parameters and a union that holds itself through lists alone are not supported" {
     check(Verdict("data A(int X)\ndata B(int Y) : A\nprint(1)\n") == "2 not supported")
     check(Verdict("data A(int X = 1)\nprint(1)\n") == "1 not supported")
-    check(Verdict("data A(int X) \{\n}\nprint(1)\n") == "1 not supported")
+    check(Verdict("data A(int X) \{\n}\nprint(A(1).X)\n") == "ok true")
+    check(Verdict("data A \{\n}\nprint(1)\n") == "1 not supported")
     check(Verdict("data A<T>(T X)\nprint(1)\n") == "1 not supported")
     check(Verdict("union Tree(int, List<Tree>)\nprint(1)\n") == "1 not supported")
     check(Verdict("union T(int, List<U>)\nunion U(string, T)\nprint(1)\n") == "1 not supported")
+}
+
+test "a data type's body declares methods, read as functions that take the value first as this, its pub Text() is its text, and a field without = is field-unassigned (D16, A4, A9)" {
+    program = "data User(int Id, string Name) \{\n    pub string Text() => \"\{Name} (\{Id})\"\n\n    pub int Plus(int k) => Id + k\n}\n\nu = User(1, \"Ann\")\nprint(u)\nprint(\"got \{u}\")\nprint(u.Plus(100))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal %kz.str @\"f.User.Text.2\"(%\"stage1.d.User\" %p0)"))
+    check(Writes(program, " = call %kz.str @\"f.User.Text.2\"(%\"stage1.d.User\" "))
+    check(Writes(program, " = call i32 @\"f.User.Plus.4\"(%\"stage1.d.User\" "))
+    check(Verdict("data P(int N) \{\n    string Text() => \"p\"\n}\nprint(P(1))\n") == "4 not-visible")
+    check(Verdict("data P(int N) \{\n    int Twice() => N * 2\n}\nprint(P(1).Twice())\n") == "4 not-visible")
+    check(Verdict("data P(int N) \{\n    int Twice() => N * 2\n\n    pub int Four() => Twice() * 2\n}\nprint(P(1).Four())\n") == "ok true")
+    check(Verdict("data P(int N) \{\n    string Extra\n}\nprint(1)\n") == "2 field-unassigned")
+    check(Verdict("data P(int N) \{\n    int N() => 1\n}\nprint(1)\n") == "2 redeclared")
+    check(Verdict("data P(int N) \{\n    int N\n}\nprint(1)\n") == "2 redeclared")
+    // the value a method reads its field from, loaded as its type holds it, and the field read from it as a `data` value's is
+    twice = "data P(int N) \{\n    pub int Twice() => N * 2\n}\nprint(P(1).Twice())\n"
+    check(Writes(twice, " = load %\"stage1.d.P\", ptr "))
+    check(Writes(twice, " = extractvalue %\"stage1.d.P\" "))
+    check(Verdict("data P(int N) \{\n    pub int M() => 1\n\n    pub int M() => 2\n}\nprint(1)\n") == "4 not supported")
+    // a type laid out as a block passes its address, and a method of it is called after `?.`
+    check(Verdict("data Node(int V, Node? Next) \{\n    pub int Sum() => V + (Next?.Sum() ?? 0)\n}\nprint(Node(1, Node(2, null)).Sum())\n") == "ok true")
+}
+
+test "a mut member, a field with its value, Equals, a property, a method as a value, a thrown value whose type declares Text() and a value that holds one in its text are not read, and a field assigned in a method is assign-immutable (D16, M5, K5, O7)" {
+    check(Verdict("data P(int N) \{\n    pub mut void Up() \{\n    }\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data P(int N) \{\n    int M = 2\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data P(int N) \{\n    pub bool Equals(P o) => true\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data P(int N) \{\n    pub int Twice => N * 2\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data P(int N) \{\n    pub void Set() \{\n        N = 2\n    }\n}\nprint(1)\n") == "3 assign-immutable")
+    // a change of a list a field holds, named alone in a method, which the C# checker refuses as `mut-required` for a member and as
+    // `assign-immutable` for a write of an item, is no change through an instance's field (FieldOwner)
+    check(Verdict("data P(List<int> Items) \{\n    pub void Grow() \{\n        Items.Add(1)\n    }\n}\nprint(1)\n") == "3 not supported")
+    check(Verdict("data P(List<int> Items) \{\n    pub void Set() \{\n        Items[0] = 2\n    }\n}\nprint(1)\n") == "3 not supported")
+    check(Verdict("data P(int N) \{\n    pub int Twice() => N * 2\n}\nf = P(1).Twice\n") == "4 not supported")
+    check(Verdict("data P(int N) \{\n    pub string Text() => \"p\"\n}\nthrow P(1)\n") == "4 not supported")
+    check(Verdict("data P(int N) \{\n    pub string Text() => \"p\"\n}\ndata Q(P Inner)\nprint(Q(P(1)))\n") == "5 not supported")
 }
 
 test "a data type that holds a value of its own type, directly, through a union, through another type or through a list, is read" {
