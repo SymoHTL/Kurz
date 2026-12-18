@@ -18786,6 +18786,7 @@ test "a data type's body declares methods, read as functions that take the value
     check(Verdict("data P(int N) \{\n    int Twice() => N * 2\n\n    pub int Four() => Twice() * 2\n}\nprint(P(1).Four())\n") == "ok true")
     check(Verdict("data P(int N) \{\n    string Extra\n}\nprint(1)\n") == "2 field-unassigned")
     check(Verdict("data P(int N) \{\n    int N() => 1\n}\nprint(1)\n") == "2 redeclared")
+    check(Said("data P(int N) \{\n    int N() => 1\n}\nprint(1)\n") == "`N` is a field of `P` already (V9, D16)")
     check(Verdict("data P(int N) \{\n    int N\n}\nprint(1)\n") == "2 redeclared")
     // the value a method reads its field from, loaded as its type holds it, and the field read from it as a `data` value's is
     twice = "data P(int N) \{\n    pub int Twice() => N * 2\n}\nprint(P(1).Twice())\n"
@@ -18807,6 +18808,7 @@ test "a mut member, a field with its value, Equals, a property, a method as a va
     check(Verdict("data P(List<int> Items) \{\n    pub void Grow() \{\n        Items.Add(1)\n    }\n}\nprint(1)\n") == "3 not supported")
     check(Verdict("data P(List<int> Items) \{\n    pub void Set() \{\n        Items[0] = 2\n    }\n}\nprint(1)\n") == "3 not supported")
     check(Verdict("data P(int N) \{\n    pub int Twice() => N * 2\n}\nf = P(1).Twice\n") == "4 not supported")
+    check(Said("data P(int N) \{\n    pub int Twice() => N * 2\n}\nf = P(1).Twice\n") == "a method as a value")
     check(Verdict("data P(int N) \{\n    pub string Text() => \"p\"\n}\nthrow P(1)\n") == "4 not supported")
     check(Verdict("data P(int N) \{\n    pub string Text() => \"p\"\n}\ndata Q(P Inner)\nprint(Q(P(1)))\n") == "5 not supported")
 }
