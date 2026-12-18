@@ -759,6 +759,7 @@ bool IsKeyword(string word) => match word {
     "break" => true
     "continue" => true
     "return" => true
+    "throw" => true
     "mut" => true
     "true" => true
     "false" => true
@@ -907,7 +908,6 @@ bool IsRefused(string word) => match word {
     "weak" => true
     "raw" => true
     "use" => true
-    "throw" => true
     "decimal" => true
     "char" => true
     "longtimestamp" => true
@@ -1780,10 +1780,12 @@ data For(int Line, string Id, string Second, Expr From, Expr To, bool Inclusive,
 data Break(int Line)
 data Continue(int Line)
 data Return(int Line, bool Valued, Expr Value)
+// O6, O7: `throw` and its value, or bare, the case an arm of `else` took.
+data Throw(int Line, bool Valued, Expr Value)
 data Block(List<Stmt> Items)
 data MatchStmt(int Line, Expr Subject, List<MatchArm> Arms)
 data Handle(int Line, Rescue Value)
-union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle)
+union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw)
 
 data Param(int Line, Type Type, string Id, bool Mut)
 // A function, or a method of a class (K7), named by its class and its name, which takes the instance first as `this`, and called
@@ -1844,6 +1846,7 @@ int StatementLine(Stmt s) {
         Return a => line = a.Line
         MatchStmt a => line = a.Line
         Handle a => line = a.Line
+        Throw a => line = a.Line
     }
 
     return line
@@ -2569,9 +2572,9 @@ Stmt CallStatement(Call call) {
 }
 
 // A statement of a block (F3) or of the top-level code (F5): `if` (ParseIf); `while`, its condition and its block (C5); `for`
-// (ParseFor); `break` and `continue` (C7); `return`, bare or with a value (F3, F4); a declaration (ParseDeclare), with a type of
-// the file too, `Point p = ...`; `print` with one argument (A1); `name = value`; `name.Field = value` (ParsePath); and a call of a
-// function of the file, `name(arguments)` (F1), which may stand before its declaration (F6).
+// (ParseFor); `break` and `continue` (C7); `return` and `throw`, bare or with a value (F3, F4, O7); a declaration (ParseDeclare),
+// with a type of the file too, `Point p = ...`; `print` with one argument (A1); `name = value`; `name.Field = value` (ParsePath);
+// and a call of a function of the file, `name(arguments)` (F1), which may stand before its declaration (F6).
 Stmt | Fail ParseStatement(Cursor c) {
     t = Peek(c)
     if IsSign(t, ";") {
@@ -2628,6 +2631,17 @@ Stmt | Fail ParseStatement(Cursor c) {
 
         value = ParseExpr(c)
         return Return(t.Line, true, value)
+    }
+
+    if word == "throw" {
+        // O7: `throw` and a value, or bare where the statement ends, which the checker reads in an arm of `else` alone
+        Take(c)
+        if Ends(Peek(c)) || IsSign(Peek(c), "}") || IsSign(Peek(c), ";") {
+            return Throw(t.Line, false, Num(t.Line, 0, "", "", ""))
+        }
+
+        value = ParseExpr(c)
+        return Throw(t.Line, true, value)
     }
 
     if word == "match" {
@@ -3138,7 +3152,7 @@ Block | Fail ParseBlockAfter(Cursor c, int header) {
         return ParseBlockBody(c)
     }
 
-    if Ends(t) || IsWord(t, "print") || IsWord(t, "return") || IsWord(t, "break") || IsWord(t, "continue") {
+    if Ends(t) || IsWord(t, "print") || IsWord(t, "return") || IsWord(t, "throw") || IsWord(t, "break") || IsWord(t, "continue") {
         return Fail(header, "braces-required", "a block opens with `\{` on the line where its header ends (C1)")
     }
 
@@ -3800,6 +3814,7 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // `Continues` what held at each `break` and `continue` of the innermost loop, but for one no path reaches, with its way (Jump),
 // `TestIr`, `WhenTrue` and `WhenFalse` what the last test read shows where its value, of that IR, is true and where it is false
 // (Shows), and `Head`, `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head (Looped).
+// `Bare` is what a bare `throw` throws where the emitter reads (BareCase).
 class Emit(
     string File,
     bool Release,
@@ -3873,7 +3888,14 @@ class Emit(
     mut Map<string, int> WhenFalse,
     mut Map<string, int> Head,
     mut int HeadAt,
-    mut Map<string, int> LoopNext)
+    mut Map<string, int> LoopNext,
+    mut BareCase Bare)
+
+// O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
+// emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
+// in an arm of `else`, the case it took (1), `Value`, the call's result, as it is where `Cases` is empty, else as the one case or the
+// union of the cases `Cases` names; in the arm of a `void` case nothing (2), and in an arm `else` that takes a `void` case nothing (3).
+data BareCase(int Kind, Value Value, List<Type> Cases)
 
 Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
     mut utf8 = false
@@ -3997,7 +4019,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>())
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -6295,9 +6317,9 @@ void | Fail EmitFunction(Emit e, Function f) {
 bool SuccessIsVoid(Emit e, Type type) => type == VoidType() || (IsUnion(type) && CasesOf(e, type)[0] == VoidType())
 
 // F3, as the C# checker's flow reads a block: whether its end can be reached (0), cannot (1), or this compiler does not decide it
-// (2). A statement that ends ends the block: `return`, `break` and `continue`; an `if` whose branches both end, or, where its
-// condition is `true` or `false`, the branch it takes; a `while true` with no `break` of its own; a `match` whose arms all end. A
-// condition of literals alone that is no `true` or `false` is a constant the C# checker folds, which this compiler does not.
+// (2). A statement that ends ends the block: `return`, `throw` (O6), `break` and `continue`; an `if` whose branches both end, or,
+// where its condition is `true` or `false`, the branch it takes; a `while true` with no `break` of its own; a `match` whose arms all
+// end. A condition of literals alone that is no `true` or `false` is a constant the C# checker folds, which this compiler does not.
 int Flow(Block b) {
     mut flow = 0
     for s in b.Items {
@@ -6318,6 +6340,7 @@ int StatementFlow(Stmt s) {
     mut flow = 0
     match s {
         Return => flow = 1
+        Throw => flow = 1
         Break => flow = 1
         Continue => flow = 1
         If x => flow = Branches(x.Condition, Flow(x.Then), Flow(x.Else))
@@ -6424,6 +6447,7 @@ int Breaks(Block b) {
             SetField t => f = HeldBreaks(t.Value)
             Declare d => f = HeldBreaks(d.Value)
             Return r => f = HeldBreaks(r.Value)
+            Throw t => f = HeldBreaks(t.Value)
             For l => f = Max(HeldBreaks(l.From), HeldBreaks(l.To))
             else => f = 0
         }
@@ -6510,19 +6534,35 @@ bool Dynamic(Expr x) {
     return dynamic
 }
 
-// F3, N3: the statements after one whose end no path reaches (StatementFlow) are read as code no path reaches (`Gone`), to the end
-// of the block, as the C# checker's `CheckStatements` reads them.
+// The statements of a block that is no arm of `else` (Statements).
 void | Fail EmitBlock(Emit e, Block b, string exit, string again) {
+    Statements(e, b, exit, again, false)
+}
+
+// F3, N3: the statements after one whose end no path reaches (StatementFlow) are read as code no path reaches (`Gone`), to the end
+// of the block, as the C# checker's `CheckStatements` reads them. In the block of an arm of `else` (`arm`), the statements before the
+// last read no case a bare `throw` throws, as the C# checker's `CheckElseArmBody` reads them (O7).
+void | Fail Statements(Emit e, Block b, string exit, string again, bool arm) {
     mut ended = false
     gone = e.Gone
-    for s in b.Items {
+    bare = e.Bare
+    last = b.Items.Count - 1
+    for i in 0..<b.Items.Count {
+        s = b.Items[i]
         if ended {
-            return Unsupported(StatementLine(s), "a statement after `return`, `break` or `continue` in its block")
+            return Unsupported(StatementLine(s), "a statement after `return`, `throw`, `break` or `continue` in its block")
+        }
+
+        if arm && i < last {
+            e.Bare = NoBare()
+        } else {
+            e.Bare = bare
         }
 
         EmitStatement(e, s, exit, again)
         match s {
             Return r => ended = r.Line > 0
+            Throw r => ended = r.Line > 0
             Break r => ended = r.Line > 0
             Continue r => ended = r.Line > 0
             else => ended = false
@@ -6533,6 +6573,9 @@ void | Fail EmitBlock(Emit e, Block b, string exit, string again) {
 
     e.Gone = gone
 }
+
+// O7: what a bare `throw` throws outside every arm of `else`: nothing, `throw-needs-value`.
+BareCase NoBare() => BareCase(0, Value(NoType(), "", false), List<Type>())
 
 // N3: whether the C# checker reads a point as one no path reaches (1), one a path reaches (0) or one this compiler does not decide
 // (2), where the code around it is read as `outer` and the way to it as `way`, of the same three.
@@ -6628,6 +6671,7 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
         Handle h => {
             Loose(e, EmitRescue(e, h.Value, true))
         }
+        Throw t => EmitThrow(e, t)
     }
 
     // O5: the labels this statement was given are put back, so that a loop inside it, in the block of an arm of a postfix `else`,
@@ -6910,7 +6954,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext)
+Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -6983,6 +7027,7 @@ void Restored(Emit e, Emit s) {
     e.Head = s.Head
     e.HeadAt = s.HeadAt
     e.LoopNext = s.LoopNext
+    e.Bare = s.Bare
 }
 
 // Y6: `check condition` in a test, its condition read as an `if`'s (C3); a test is checked and not emitted (Y7), and a `check` in
@@ -7598,6 +7643,72 @@ void | Fail EmitReturn(Emit e, Return r) {
     }
 
     Ended(e)
+}
+
+// O6, O7: a `throw`: the text of its value (ThrownText), or of the case its arm of `else` took where it is bare (BareCase), with its file
+// and its line, to the runtime's `Throw`, which writes them and the trace and ends the process, as the C# emitter's `EmitThrow` does where
+// no block of `on crash` reads a `Reason`. A value of a call with a `void` success is `syntax` (O10), and a bare `throw` where its arm took
+// no case with a value, or outside every arm, `throw-needs-value`, at the throw's line, as the C# checker reads them. Nothing runs after
+// it, so it lets go of nothing and takes no count: what it reads is kept to the end of the process by its variable, by a loose value of
+// the statement's region, by the arm's name or by the hold of the call's result (Hold).
+void | Fail EmitThrow(Emit e, Throw t) {
+    mut v = Value(NoType(), "", false)
+    if t.Valued {
+        v = Evaluate(e, t.Value, NoType())
+        if v.Type == VoidType() {
+            return Fail(t.Line, "syntax", "a call with a `void` success used as a value (O10)")
+        }
+    } else {
+        b = e.Bare
+        if b.Kind == 0 {
+            return Fail(t.Line, "throw-needs-value", "a bare `throw` stands only in an arm of `else` (O7)")
+        }
+
+        if b.Kind == 2 {
+            return Fail(t.Line, "throw-needs-value", "a bare `throw` throws the case its arm took, and a `void` case holds none (O7)")
+        }
+
+        if b.Kind == 3 {
+            return Fail(t.Line, "throw-needs-value", "a bare `throw` throws the case its arm took, and `else` here takes the `void` case, which holds none (O7)")
+        }
+
+        v = BareValue(e, b)
+    }
+
+    text = ThrownText(e, v, t.Line)
+    Line(e, "  call void {Fn(e, "rt.common.Throw.")}(%kz.str {text}, %kz.str {e.FileText}, i32 {t.Line})")
+    Line(e, "  unreachable")
+    Ended(e)
+}
+
+// O7: the value a bare `throw` throws (BareCase): the call's result as it is, its one case, or a union of its cases, by its tag (Recase).
+Value BareValue(Emit e, BareCase b) {
+    if b.Cases.Count == 0 {
+        return b.Value
+    }
+
+    if b.Cases.Count == 1 {
+        return Payload(e, b.Value, b.Cases[0])
+    }
+
+    return Recase(e, b.Value, b.Cases, UnionType(e, b.Cases), false)
+}
+
+// O6, O7: the text of a thrown value, as `print` shows it (Showable, ShowOf), but for an instance of a class, which shows what its class's
+// `string Text()` gives, with `pub` or not, and where the class has no such method its name, a literal, as the C# emitter's `InstanceText`
+// gives them while it names classes; a value that holds an instance, which shows those texts too, is not read.
+string | Fail ThrownText(Emit e, Value v, int line) {
+    if IsClass(e, v.Type) {
+        at = FindFunction(e, "{TypeName(v.Type)}.Text")
+        if at < 0 || e.Functions[at].Params.Count != 1 || e.Functions[at].Type != StringType() {
+            return Constant(e, TypeName(v.Type))
+        }
+
+        return ShowOf(e, v).Ir
+    }
+
+    Showable(e, v.Type, line)
+    return ShowOf(e, v).Ir
 }
 
 // The value of an expression where a written or expected type stands (a declaration's, an assignment's, a field's, a result's, a
@@ -11112,7 +11223,11 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
             e.Kept = e.Depth
         }
 
+        // O7: the case the arm took, which a bare `throw` in it throws (ArmCase)
+        outer = e.Bare
+        e.Bare = ArmCase(arm, v, bound, success, rest, left)
         Recover(e, arm, success, slot, exit, again)
+        e.Bare = outer
         e.Kept = kept
         ways.Add(e.Known)
         flows.Add(Flow(arm.Body))
@@ -11147,8 +11262,43 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
     return Value(success, loaded, false)
 }
 
+// O7: the case an arm of `else` took (BareCase), as the C# emitter's `ElseArms` gives `elseCase`: an arm of a type, its case, or nothing
+// where that is `void`; `else v`, the cases no arm before it took (`left`); `else` after a call with a `void` success, the cases beside
+// it (`rest`); `else` after a union with a `void` case beside its success, nothing where no arm before it took that case, else the cases
+// none took; `else` after any other, the call's union as it is.
+BareCase ArmCase(MatchArm arm, Value v, Type bound, Type success, List<Type> rest, List<Type> left) {
+    if arm.Kind == 0 {
+        if bound == VoidType() {
+            return BareCase(2, v, List<Type>())
+        }
+
+        mut one = List<Type>()
+        one.Add(bound)
+        return BareCase(1, v, one)
+    }
+
+    if arm.Bind != "" {
+        return BareCase(1, v, left)
+    }
+
+    if success == VoidType() {
+        return BareCase(1, v, rest)
+    }
+
+    if HasType(rest, VoidType()) {
+        if HasType(left, VoidType()) {
+            return BareCase(3, v, List<Type>())
+        }
+
+        return BareCase(1, v, left)
+    }
+
+    return BareCase(1, v, List<Type>())
+}
+
 // O5: what an arm of `else` does. After a `void` success, its statements; after another, the value it recovers with, stored in
-// `slot`, or a block whose statements before the last are statements and whose last recovers, returns or ends otherwise.
+// `slot`, or a block whose statements before the last are statements and whose last recovers, returns or ends otherwise. A bare
+// `throw` stands in the last statement, not in those before it (Statements, BareCase).
 void | Fail Recover(Emit e, MatchArm arm, Type success, string slot, string exit, string again) {
     value = !arm.Braced && arm.Body.Items.Count == 0
     if success == VoidType() {
@@ -11156,7 +11306,7 @@ void | Fail Recover(Emit e, MatchArm arm, Type success, string slot, string exit
             return Unsupported(arm.Line, "a value as an arm of `else` after a call with a `void` success")
         }
 
-        EmitBlock(e, arm.Body, exit, again)
+        Statements(e, arm.Body, exit, again, true)
         return
     }
 
@@ -11170,6 +11320,8 @@ void | Fail Recover(Emit e, MatchArm arm, Type success, string slot, string exit
     }
 
     before = items.Count - 1
+    bare = e.Bare
+    e.Bare = NoBare()
     for i in 0..<before {
         EmitStatement(e, items[i], exit, again)
         if StatementFlow(items[i]) != 0 {
@@ -11177,6 +11329,7 @@ void | Fail Recover(Emit e, MatchArm arm, Type success, string slot, string exit
         }
     }
 
+    e.Bare = bare
     last = items[items.Count - 1]
     match last {
         Run x => Rescued(e, x.Target, success, slot, x.Line)
@@ -16913,7 +17066,7 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
 // deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2); the strings of a list joined (X6);
 // a string split (X5); a part of a string replaced (X5); a command made, its arguments and its input appended and its child run, its
-// output, its status or its failure given (S17, S18); a file created or emptied, written and closed (S6).
+// output, its status or its failure given (S17, S18); a file created or emptied, written and closed (S6); the end of a `throw` (O6).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -16985,6 +17138,7 @@ List<string> Wanted() {
     }
 
     keys.Add("rt.common.RandomFailed.")
+    keys.Add("rt.common.Throw.")
     return keys
 }
 
@@ -17737,6 +17891,73 @@ test "a call's postfix else takes its cases, recovers, returns or goes on, and p
     check(Verdict("data Bad(int N)\ndata P(int N)\n\nint | Bad F(int i) \{\n    if i == 2 \{\n        return Bad(i)\n    }\n\n    return i\n}\n\np = P(7)\nfor i in 0..<4 \{\n    n = F(i) else \{\n        Bad => p.N\n    }\n\n    print(n)\n}\n") == "ok true")
     check(Verdict("data Bad(int N)\n\nvoid Show(int n) => print(n)\n\nvoid | Bad F(int n) => Show(n)\n\nF(2) else \{\n    Bad => print(\"bad\")\n}\n\nprint(\"end\")\n") == "ok true")
     check(Verdict("data NotFound\nvoid | NotFound Check(int id) \{\n    return NotFound\n}\nmut items = List<int>()\nCheck(2) else \{\n    NotFound => items.Add(5)\n}\nprint(items.Count)\n") == "ok true")
+}
+
+test "a throw gives the runtime's Throw the text of its value, its file and its line, and is a statement after which nothing runs (O6)" {
+    check(Verdict("n = 2\nif n > 1 \{\n    throw \"big \{n}\"\n}\n\nprint(n)\n") == "ok true")
+    thrown = "print(1)\nthrow \"a\"\n"
+    check(Writes(thrown, "  call void @\"rt.common.Throw.\"(%kz.str \{ ptr @\"stage1.s.4\", i64 1 }, %kz.str \{ ptr @\"stage1.s.1\", i64 4 }, i32 2)\n  unreachable\n"))
+    match ReadRuntime(TestRuntime("List").Bytes) {
+        Runtime r => check(WritesOn(thrown, r, "  call void @\"rt.common.Throw.12\"(%kz.str "))
+        Fail => check(false)
+    }
+
+    // a throw after an `if`'s header on its line opens no block (C1), and a `;` after a bare one starts a statement (L5)
+    check(Verdict("n = 2\nif n > 1 throw \"a\"\nprint(n)\n") == "2 braces-required")
+    check(Verdict("print(1)\nthrow;\n") == "2 semicolon")
+    // O10: the value of a call with a `void` success
+    check(Verdict("void F() \{\n    print(1)\n}\n\nthrow F()\n") == "5 syntax")
+    // F3, N3: a throw ends its function and the way to it, and a statement after it in its block is not read
+    check(Verdict("int F(int n) \{\n    if n > 0 \{\n        return n\n    }\n\n    throw \"neg\"\n}\n\nprint(F(1))\n") == "ok true")
+    check(Verdict("int? Find(int n) \{\n    if n > 0 \{\n        return n\n    }\n\n    return null\n}\n\nx = Find(3)\nif x == null \{\n    throw \"none\"\n}\n\nprint(x + 1)\n") == "ok true")
+    check(Verdict("throw \"a\"\nprint(1)\n") == "2 not supported")
+    check(Verdict("int F() \{\n    return 1\n    throw \"a\"\n}\n\nprint(F())\n") == "3 not supported")
+    // a `break` in an arm of the thrown value's `else` ends the loop, so that the function's end is reached
+    check(Verdict("data Bad(int N)\nint | Bad F(int i) => Bad(i)\nint G() \{\n    while true \{\n        throw F(2) else \{\n            Bad => break\n        }\n    }\n}\n\nprint(G())\n") == "3 missing-return")
+}
+
+test "a thrown instance of a class shows what its class's Text() gives, with pub or not, or its class's name (O7)" {
+    check(Verdict("class Note(string Body)\nthrow Note(\"b\")\n") == "ok true")
+    check(Writes("class Note(string Body)\nthrow Note(\"b\")\n", "c\"Note\""))
+    check(Writes("class Note(string Body) \{\n    string Text() => \"note\"\n}\n\nthrow Note(\"b\")\n", " = call %kz.str @\"f.Note.Text.2\"(ptr "))
+    check(Writes("class Note(string Body) \{\n    int Text() => 1\n}\n\nthrow Note(\"b\")\n", "c\"Note\""))
+    check(Verdict("class Note(string Body)\ndata Box(Note N)\nthrow Box(Note(\"b\"))\n") == "3 not supported")
+}
+
+test "a bare throw stands in the last statement of an arm of else, and outside it is throw-needs-value (O7)" {
+    bad = "data Bad(int B)\nvoid | Bad G(int i) \{\n    return Bad(i)\n}\n\n"
+    check(Verdict("print(1)\nthrow\n") == "2 throw-needs-value")
+    check(Verdict("{bad}m = 1\nG(m) else \{\n    Bad => \{\n        if m > 0 \{\n            throw\n        }\n\n        print(\"after\")\n    }\n}\n") == "10 throw-needs-value")
+    check(Verdict("{bad}m = 1\nG(m) else \{\n    Bad => \{\n        print(\"in\")\n        if m > 0 \{\n            throw\n        }\n    }\n}\n") == "ok true")
+    check(Verdict("{bad}G(1) else \{\n    Bad => print(\"bad\")\n}\n\nthrow\n") == "10 throw-needs-value")
+    // the case an arm took ends with its `else`, inside the statement too
+    check(Verdict("data Other(int O)\nint | Other F(int i) => Other(i)\nif (F(1) else \{ Other => 0 }) == 0 \{\n    throw\n}\n") == "4 throw-needs-value")
+    check(Verdict("data Bad(int B)\nint | Bad F(int i) => Bad(i)\nint Same(int v) => v\nm = 1\nx = F(m) else \{\n    Bad => \{\n        if m > 0 \{\n            throw\n        }\n\n        Same(0)\n    }\n}\n\nprint(x)\n") == "8 throw-needs-value")
+    check(Verdict("data Bad(int B)\nint | Bad F(int i) => Bad(i)\nx = F(1) else \{ Bad => throw }\nprint(x)\n") == "ok true")
+    // an arm of an `else` inside a statement before the last throws its own case
+    inner = "data Inner(int I)\nint | Inner H(int i) => Inner(i)\n"
+    check(Verdict("{bad}{inner}G(1) else \{\n    Bad => \{\n        k = H(2) else \{\n            Inner => throw\n        }\n\n        print(k)\n    }\n}\n") == "ok true")
+    // the arm of a `void` case, and `else` where it takes one, took no case with a value
+    circle = "data Circle(int R)\ndata NotFound\nCircle | void | NotFound Find(int i) \{\n    return Circle(i)\n}\n\n"
+    check(Verdict("{circle}Circle Get(int i) \{\n    return Find(i) else \{\n        void => throw\n        NotFound => Circle(0)\n    }\n}\n\nprint(Get(1))\n") == "9 throw-needs-value")
+    check(Verdict("{circle}Circle Get(int i) \{\n    return Find(i) else \{\n        else => throw\n    }\n}\n\nprint(Get(1))\n") == "9 throw-needs-value")
+    check(Verdict("{circle}Circle Get(int i) \{\n    return Find(i) else \{\n        void => Circle(7)\n        else => throw\n    }\n}\n\nprint(Get(1).R)\n") == "ok true")
+}
+
+test "a bare throw throws the case its arm took: the arm's type, the cases else takes, or the union after else (O7)" {
+    okbad = "data Ok(int A)\ndata Bad(int B)\nOk | Bad F(int i) => Bad(i)\n"
+    typed = "{okbad}x = F(1) else \{\n    Bad => throw\n}\n\nprint(x.A)\n"
+    check(Writes(typed, "c\"Bad \{ B = \"") && !Writes(typed, "c\"Ok \{ A = \""))
+    check(Writes("{okbad}x = F(1) else \{\n    else => throw\n}\n\nprint(x.A)\n", "c\"Ok \{ A = \""))
+    three = "data Bad(int B)\ndata Worse(string W)\nint | Bad | Worse F(int i) => Bad(i)\n"
+    named = "{three}a = F(1) else \{\n    Bad => 7\n    else w => \{\n        print(\"left \{w}\")\n        throw\n    }\n}\n\nprint(a)\n"
+    check(Verdict(named) == "ok true" && Writes(named, "c\"Worse \{ W = \"") && !Writes(named, "c\"Bad \{ B = \""))
+    check(Writes("data Bad(int B)\ndata Worse(string W)\nvoid | Bad | Worse G(int i) \{\n    return Bad(i)\n}\n\nG(1) else \{\n    else => throw\n}\n", "%\"stage1.u.Bad|Worse\" = type"))
+    circle = "data Circle(int R)\ndata NotFound\nCircle | void | NotFound Find(int i) \{\n    return Circle(i)\n}\n\n"
+    check(!Writes("{circle}Circle Get(int i) \{\n    return Find(i) else \{\n        void => Circle(7)\n        else => throw\n    }\n}\n\nprint(Get(1).R)\n", "c\"Circle \{ R = \""))
+    // an `else` inside the arm's last statement leaves the arm its own case
+    outer = "data Bad(int B)\ndata Other(int O)\nvoid | Bad G(int i) \{\n    return Bad(i)\n}\n\nint | Other F(int i) => Other(i)\nG(1) else \{\n    Bad => \{\n        print(\"in\")\n        if (F(2) else \{ Other => 0 }) == 0 \{\n            throw\n        }\n    }\n}\n"
+    check(Writes(outer, "c\"Bad \{ B = \"") && !Writes(outer, "c\"Other \{ O = \""))
 }
 
 test "an assignment of a counted place declared before an arm of else inside an expression is not supported in that arm" {
