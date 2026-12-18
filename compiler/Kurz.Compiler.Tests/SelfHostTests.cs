@@ -324,8 +324,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// in a case of a union, copies one and changes the copy by an item's write, by <c>Add</c>, by <c>Insert</c>, by <c>RemoveAt</c> and by
     /// <c>Clear</c>, holds strings in a list, walks a list a loop changes and one whose variable takes another list in the loop,
     /// makes the bytes of a string and a string of them, and holds a <c>List&lt;string&gt;?</c>, the address alone (N1), in a field that
-    /// takes another, null in every third, and in a variable known not null, and keeps a list read by <c>?.</c> and its string read by
-    /// <c>?[</c> past the end of the value they were read from, which their own counts hold (N5); and it walks a list a field of an
+    /// takes another, null in every third, and in a variable known not null, and keeps a list read by <c>?.</c> past the end of the
+    /// value it was read from and reads its string by <c>?[</c>, each held by a count of its own (N5, R1); and it walks a list a field of an
     /// instance holds by <c>Contains</c> and <c>IndexOf</c>, the field read through a variable and named alone in a method, while their
     /// argument, a method of the instance, gives the field another list, which the count of the field's read keeps
     /// (<c>InstanceField</c>); this
@@ -493,7 +493,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// fields after the copy, holds blocks in a list and writes an item of a copy of it, holds itself through a list and through another
     /// type, prints a chain of a type whose only counted field holds itself, walks a chain of a type that holds itself as a <c>T?</c>, the
     /// address alone (N1), through a variable known not null, keeps a string read by <c>?.</c> from a block past the block's end, which
-    /// its own count holds (N5), and
+    /// its own count holds (N5, R1), and
     /// makes chains of 100,000 links one after another, each let go of with no deeper stack than one link's: twelve behind the count, whose
     /// blocks pass it where they are kept, and one under the fence, which reads the frees of one chain as of twelve, where twelve took 10 of
     /// the 30 s of a run alone and met that limit on a loaded runner (issue 851); then 64 chains of 250 pairs of links of two types in turn,
@@ -683,13 +683,14 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// K1, K2, K7, R1: a program stage 1 builds lets go of every instance of a class, of every list and of every string they held, once,
     /// under the fenced allocator and behind the count, as <see cref="A_program_stage_1_builds_lets_go_of_every_block_it_made_once"/>
-    /// holds it for the blocks of a `data` type, every instance of a round holding a string of 256 KiB whose loss over the rounds alone
-    /// passes the count. The program makes instances and copies their references, changes them through a method, a function and a loop's
+    /// holds it for the blocks of a `data` type, every instance of a round holding a string of 256 KiB, the one held in a <c>T?</c> one
+    /// of 512 KiB, whose loss over the rounds alone passes the count. The program makes instances and copies their references, changes them through a method, a function and a loop's
     /// variable over a list of them, replaces a `mut` field's string and instance, holds an instance in a field of a `data` value and in a
     /// list whose item it writes, compares instances by identity, prints them through their classes' `Text()`, holds one in a <c>T?</c>,
     /// the address alone (N1), null in every second round, and calls its method where it is known not null and after <c>?.</c>, whose
-    /// argument makes a string only where the instance is not null, calls a member of a <c>mut</c> field's string after <c>?.</c> with an
-    /// argument that sets the field to null, the string held with a count of its own while the call reads it (N5), and makes chains of
+    /// argument makes a string only where the instance is not null, and whose argument's call, which prints on a round whose instance is
+    /// null, prints nothing (N5), calls a member of a <c>mut</c> field's string after <c>?.</c> with an
+    /// argument that sets the field to null, the string held with a count of its own while the call reads it (N5, R1), and makes chains of
     /// 100,000 instances one after another, each let go of with no deeper stack than one instance's: twelve behind the count and one under
     /// the fence, as <see cref="A_program_stage_1_builds_lets_go_of_every_block_it_made_once"/> makes its chains (issue 851), where twelve
     /// met the 30 s of a run under the fence in the <c>gates</c> job (run 49849236355); this compiler's program of it prints the same lines.
@@ -744,6 +745,14 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
         Account Opened(string owner) => Account(owner, 0, List<string>())
 
+        int Ran(int r) {
+            if r % 2 == 1 {
+                print("an argument ran on null")
+            }
+
+            return 0
+        }
+
         void Pay(Account a, int n) {
             a.Deposit(n, Grown("p", 18))
         }
@@ -795,6 +804,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             }
 
             spare?.Deposit(1, Grown("c", 18))
+            spare?.Deposit(Ran(round), "r")
             if spare != null {
                 spare.Deposit(1, "s")
                 kept = kept + spare.Balance

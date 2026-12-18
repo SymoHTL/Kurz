@@ -1125,7 +1125,7 @@ test "speaks" {
 `kurz test` starts the built program once for each test without rows that runs, and once for each row and for
 the generated inputs of a test with rows that runs (Y17; §13, assumed there for the inputs: Y17's reading, the
 inputs run as one test more after the rows), and never for a skipped test or one that `--filter`, `--only` or
-`--exclude` leaves out (Y18), at most N at a time, `--jobs N`, N by default the
+`--exclude` leaves out (Y18; §13, assumed there: Y18's reading, a test that is not run starts no process), at most N at a time, `--jobs N`, N by default the
 number of logical CPUs the system reports, as cargo-nextest's `test-threads` and `go test -p` default to it
 (§13, the owner, 2026-12-15, issue 833, TF18 of comment 7738928179, "Logical CPUs (Recommended)"), each test's
 standard output and standard error captured and written under its result line, on standard output, its standard
@@ -1613,7 +1613,7 @@ no name, `syntax`, and, with the end after a tag's name, `tags slow skip "why"` 
 the owner, 2026-12-17, issue 833, comment 7798503359, "Ends the tag list"); after a comma a word of a test is no
 tag's name either, so that the comma has no name after it, `syntax` (§13, assumed there: the answer's reason, a word
 of a test read as its word wherever those words stand). Whether a reserved
-word may be a tag at all, after `tags` or after a comma, stands open, with the options a tag whatever word it is,
+word of the language other than a word of a test may be a tag at all, after `tags` or after a comma, stands open, with the options a tag whatever word it is,
 `syntax` at the line of the `test`, which this build gives a reserved word, `tags a, if`, or the end of the list
 (§14; issue 833, comment 7788039600). A declaration of `tags`, `skip`, `within`, `rows`, `snapshot`, `per` or `run` in scope does not take the word back
 from its form, where C# lets one take `var` and `nameof` back for code written before them (§13, assumed there:
