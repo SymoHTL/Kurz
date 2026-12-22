@@ -663,10 +663,20 @@ as an argument is, called on a value and by its name alone inside another method
 value's, `not-visible` for one without `pub` called outside its type (F9), `redeclared` for a method or a field of the body named as a
 field (V9); the print
 of a value and a hole of one, its type's `pub string Text()`, `not-visible` for one without `pub` (A4, A9); `field-unassigned`
-for a field of the body without `=`, and `assign-immutable` for a field assigned in a method (M5, M6); and it says `not
+for a field of the body without `=`, and `assign-immutable` for a field assigned in a method without `mut` (M5, M6); and it says `not
 supported` to an argument of a method's call that changes the list or the map whose `mut` variable the value is read from, an
 item of it among them, which the C# compiler reads, as it copies the value, while stage 1 reads the item with no count of its
-own (M7). An instance's block holds the count of its holders, the number of its type and its fields, as a block of a
+own (M7). It reads the fields of the body with their values, `Type Name = value`, `pub` and `mut` before them or not (D16): they
+stand after the fields in parentheses in the value's text, its `==` and its hash, each made by its initializer, in their order,
+where a value is made and again where `with` copies one, an initializer reading by name the fields before it, itself, a field after
+it and a method of the type `unknown-name`; `assign-immutable` for one without `mut` assigned and for one named in a `with`, and
+`not-visible` for one without `pub` outside its type (F9). It reads the `mut` methods of the body (M5, M6, M7), whose `this` is
+the place of the value, as a `mut` parameter's is, found before the arguments are read, and which assign its fields by their
+names alone: called on a `mut` variable, on a path of fields from one, and in another `mut` method of the type by the name alone and
+on a field named alone, where the call is its statement whole or the value that declares a variable whole, the bound of a `mut`
+argument, and in any expression on a `mut` field of an instance of a class; `mut-required` on a variable, a parameter, a field of
+an instance and a `this` without `mut` and on the value a call or a `with` gives, after the errors of the arguments, and
+`not-visible` for one without `pub` outside its type. An instance's block holds the count of its holders, the number of its type and its fields, as a block of a
 `data` type that holds itself does (D10), where the C# emitter's holds a strong and a weak count before its fields *(assumed:
 the layout, which no program reads)*, and its last count lets go of it through its type's work list (R1). It reads `args`, the
 program's arguments, a `List<string>` without `mut`, made before the first statement of a top-level code that names it, whose
@@ -781,9 +791,15 @@ are declared as the C# checker declares the types every file sees, after the fil
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
-construct and every other error, a base, generic parameters and a default among them, of a `data` type's body a `mut` member, a
-field with its value, a property, a method named `Equals` or `GetHashCode`, a method as a value, a body after a type without parentheses, a change of the list
-or the map a field holds, named alone in a method, which the C# compiler refuses as `mut-required` or `assign-immutable`, a
+construct and every other error, a base, generic parameters and a default among them, of a `data` type's body a
+property, a method named `Equals` or `GetHashCode`, a `mut` method named `Text`, a method as a value, a body after a type without parentheses, a change of the list
+or the map a field holds, named alone in a method, which the C# compiler reads in a `mut` method and refuses in another as `mut-required` or `assign-immutable`,
+a call of a `mut` method on a `mut` variable or on `this` inside a larger expression or as the value an assignment gives a variable,
+one with an argument of a counted type that names that variable, or a field of `this` where the call stands on `this`, one in an arm of a postfix
+`else` inside an expression on a variable declared before the arm, one on a field of the body without `mut`, on a path past a
+field of an instance, on an item of a list, on a value of a map, on a value that may be `null` and after `?.`, a read of a path
+known not null before a call that may have changed the value that holds it, where the C# compiler's program reads a case that may
+be gone (issue 886), a
 thrown value whose type's body declares `Text()` and the text of a value that holds one, `From` of a `flags` type, the
 name of a `flags` type that starts with no capital, a number of a `flags` name that is no literal and no call without arguments,
 past the range of a `long`, followed by an operator, which the C# checker folds, or a call without arguments of a name that is
@@ -898,7 +914,10 @@ lets go of the values made in it that nothing took, the last made first, the end
 of those its variables hold, and an assignment of the value its place held, after it stores the new one. A parameter, a field read and
 a loop's variable borrow their value, as nothing changes their place while it is in use: a function reaches no variable of the code
 that calls it (F16) and takes a `mut` parameter only at a call that is its statement whole or the value that declares a variable
-whole, a method changes the fields of its instance, whose read takes a count of its own, and no variable, and an arm of a postfix
+whole, a method changes the fields of its instance, whose read takes a count of its own, and no variable, a `mut` method of a `data` type
+changes the place of its value, which the code it calls can reach through an instance that holds it, so that a counted value it
+reads from `this`, the whole value for a call of a method without `mut` among them, and the block a path from `this` passes to a `mut`
+method take a count of their own to the end of the statement, and an arm of a postfix
 `else` inside an expression assigns no place of a counted type, and no field on a path through a block, declared before the arm, and
 passes no such variable as `mut`, and changes no list or map a variable declared before it holds, by a method or a write of an item, all of
 which stage 1 says `not supported` to (M7), a change of the list or the map outside such an arm standing open (issue 844) but for an argument
@@ -943,7 +962,9 @@ string and the instance of their `mut` fields, adds to the list of a `mut` field
 classes' `Text()`, and makes twelve chains of 100,000 instances one after another (one chain in its run under the fence, as the
 links), and one that writes over a map's entry, copies
 maps and changes the copy by a write, `Remove`, `Clear` and a `mut` parameter, holds a map in a field and in a list, returns one,
-clears one that holds lists, walks one and leaves the walk by `break` and `return`, and changes one inside its walk, and runs each
+clears one that holds lists, walks one and leaves the walk by `break` and `return`, and changes one inside its walk, and one whose
+`mut` methods of `data` types read a field, a list, a value known not null, the whole value and the block a path passes while a
+call they make gives the value's place another value through the instance that holds it, and runs each
 under the
 fenced allocator, which ends a run at a block read or freed after its
 free, and behind the count that refuses the blocks a run did not give back past 64 mebibytes, which ends a run that leaks, in
