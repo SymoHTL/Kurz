@@ -1005,7 +1005,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// null passed to a function (<c>Read</c>) and the block a path from <c>this</c> passes (<c>Run</c>) are in use, and an argument
     /// gives an instance another instance after the receiver's place in the first was found (<c>Turn</c>); <c>Tag</c> is a field of the
     /// body with its value, in a block. This compiler's program is run under both without two of these shapes, whose values it
-    /// takes no count of and uses after their free: <c>Is</c> is called there from outside the value with another shop, so that no call
+    /// takes no count of and uses after their free (issue 888): <c>Is</c> is called there from outside the value with another shop, so that no call
     /// replaces the value, and an assignment stands in the place of the call of <c>Run</c>, whose longer <c>Tag</c> adds one to the total
     /// in each of the 300 rounds.
     /// </summary>
