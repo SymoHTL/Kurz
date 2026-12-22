@@ -1800,7 +1800,7 @@ data Record(int Line, string Id, List<Field> Fields, bool Class)
 
 // A value of an `enum` (D12), with the number its declaration writes after `=` where it writes one (D18); a name of a `flags` type
 // (D13), with the number written for it (D19), the line of that number, and what its declarations read of it (Bits): the error its
-// number gives where the type has at most 31 names, of none where `Wrong`'s id is "", and the function whose call it is, or "".
+// number gives where the type has at most 31 names, or none where `Wrong`'s id is "", and the function whose call it is, or "".
 data Choice(int Line, string Id, bool Numbered, long Number, int At, Fail Wrong, string Callee)
 
 // An `enum` (D12), or a `flags` type (D13), whose values are sets of its names, an `i32` of their bits (D19).
@@ -2262,7 +2262,8 @@ void | Fail EndStatement(Cursor c) {
 
 // A `data` type (D1): `data`, its name, and its fields in parentheses, each a type and a name that start with a capital, inside
 // which a line's end ends nothing (L4); `data Name` alone declares a type without fields (D8). A field of `void` is `syntax`
-// (F4). A body in braces (D16, DataBody). A base (D7), generic parameters (T19), a default (D11) and empty parentheses are not read.
+// (F4). A body in braces (D16, DataBody). A base (D7), generic parameters (T19), a default (D11), empty parentheses and a body after
+// a type without parentheses are not read.
 Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
     word = Take(c)
     name = Take(c)
@@ -2319,7 +2320,8 @@ Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
 // D16: the body of a `data` type in braces, as the C# checker's `DeclareDataBodies` reads it: a method, `pub` or not, written as a
 // function (chapter 8) and read as a function of the file named by the type and the method, which takes the value first as `this`, as
 // a class's method is (ParseClass), and a field of the body, which no construction gives, `field-unassigned` where it has no `=`. A
-// method named like a field is `redeclared` (V9). A `mut` member (M5, M6), a field with its value, a method named `Equals` or
+// method named like a field is `redeclared` (V9), at the method's line where the field of the body stands after it, as the C#
+// checker reads the fields first. A `mut` member (M5, M6), a field with its value, a method named `Equals` or
 // `GetHashCode`, which section 14 leaves open (K5), and a member that is no method or field are not read.
 void | Fail DataBody(Cursor c, string type, List<Field> fields, mut List<Function> methods) {
     Take(c)
@@ -2365,6 +2367,14 @@ void | Fail DataBody(Cursor c, string type, List<Field> fields, mut List<Functio
 
                 if FieldIndex(Record(0, type, fields, false), id.Text) >= 0 {
                     return Fail(id.Line, "redeclared", "the field `{id.Text}` is declared already (V9)")
+                }
+
+                // V9: a method of the body before it named as this field, which the C# checker reads after every field of the type
+                // and gives `redeclared` at the method's line, its first error
+                for m in methods {
+                    if m.Id == "{type}.{id.Text}" {
+                        return Fail(m.Line, "redeclared", "`{id.Text}` is a field of `{type}` already (V9, D16)")
+                    }
                 }
 
                 return Fail(id.Line, "field-unassigned", "the field `{id.Text}` takes no value: it has no `=`, and no construction of `{type}` gives a field of its body (D16)")
@@ -2549,10 +2559,12 @@ Enumeration | Fail ParseEnum(Cursor c) {
 // D13, D19: a `flags` type: `flags`, its name and its names in braces, separated by commas, inside which a line's end ends nothing,
 // a comma after the last name among them (L4), each a name that starts with a capital, with its number after `=` where the
 // declaration writes one. A number is kept with the error the C# checker gives it in a declaration of at most 31 names, read after
-// the count of the names (Bits): an integer literal, with a `-` before it or not, of another type than an `int` the error a value of
-// that type gets where an `int` is required, `constant-overflow` past the range of an `int` (T1, T6, T7, T9); a real literal and a
-// string `type-mismatch`; a call of no arguments `flags-number`, no constant, where it calls a function of the file that takes none
-// and gives a value. Type parameters and another number are not read.
+// the count of the names (Bits): an integer literal, with a `-` before it or not, whose suffix makes it a `long` or a `ulong`
+// `narrowing-conversion` (T7), a `uint` `sign-mix` (T23), one that no type its suffix names holds, or past the range of an `int`,
+// `constant-overflow` (L10, T6); a real literal the error `RealBits` gives it, else `type-mismatch` (T1); a string `type-mismatch`
+// (T1); a call of no arguments `flags-number`, no constant, where it calls a function of the file that takes none and gives a value.
+// A type's name that starts with no capital, a number past the range of a `long`, another number, an operator after a number, which
+// the C# checker folds (T6), and type parameters are not read.
 Enumeration | Fail ParseFlags(Cursor c) {
     word = Take(c)
     name = Take(c)
@@ -3574,6 +3586,7 @@ Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
     while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) || IsWord(Peek(c), "with") {
         if IsWord(Peek(c), "with") {
             x = ParseWith(c, x)
+            wrapped = false
             continue
         }
 
@@ -8098,7 +8111,7 @@ void | Fail EmitThrow(Emit e, Throw t) {
     } else {
         b = e.Bare
         if b.Kind == 0 {
-            return Fail(t.Line, "throw-needs-value", "a bare `throw` stands only in an arm of `else` (O7)")
+            return Fail(t.Line, "throw-needs-value", "a bare `throw` stands only in the last statement of an arm of `else`, or inside it (O7)")
         }
 
         if b.Kind == 2 {
@@ -10433,7 +10446,8 @@ Type SpanReach(Emit e, Type want) {
 }
 
 // N9: a call, which ends what was known of every path a call can change once it ran (Unchangeable), as the C# checker's `CallRan`
-// reads every call; an item, a part, a list literal and a time of a unit are no call.
+// reads every call; an item, a part, a list literal, a time of a unit and a copy by `with` are no call: a copy changes no path, and
+// the calls among its values end what was known as they run (D5).
 Value | Fail EmitCall(Emit e, Call c) {
     v = CallOf(e, c)
     if c.Callee != "duration" && !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?[") && !IsWith(c.Callee) {
@@ -17349,7 +17363,8 @@ Link | Fail ChainLink(Emit e, Expr x) {
 // map by a member through a nullable variable or path, which it says `not supported` to as a change of a list or a map that no
 // variable holds (MemberCallOn), and says `not supported` to an argument that changes the list or the map whose `mut` variable the
 // chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)` and `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`,
-// which the C# checker refuses as `changed-while-held` (M7, ChainChangesHeld). A member that changes a list or a map is MutChainCall's. A result of an unnamed
+// which the C# checker refuses as `changed-while-held` (M7, ChainChangesHeld), and of a map one whose call's target is a list a field of
+// the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker reads. A member that changes a list or a map is MutChainCall's. A result of an unnamed
 // union of outcomes is kept whole, `null` added among its cases, where `keep` holds, as the subject of `match` keeps it (O4, EmitMatch);
 // another result of a union is not read.
 Link | Fail ChainCall(Emit e, Call c, bool keep) {
@@ -17571,8 +17586,10 @@ string ChainRoot(Expr x) {
 // call's target names (EmitMemberCall), which the C# checker refuses as `changed-while-held`: the target is read before the
 // arguments with no count of its own, and the change would leave it reading the list as it was, or as the change left it, by whether
 // another value holds the list (issue 844); and where an argument of a chain, or an item of it, changes the list or the map the chain
-// starts at (ChainChangesHeld), whose link holds a count of its own, so that the refusal keeps the C# checker's verdict alone.
-string HeldChange() => "an argument of a member's call that changes the list or the map whose `mut` variable the call's target names, or of a chain, an index after `?[` among them, that changes the list or the map whose `mut` variable the chain starts at, which the C# checker reads by M7"
+// starts at (ChainChangesHeld), whose link holds a count of its own, so that the refusal keeps the C# checker's verdict alone, and of a
+// map it is wider than that verdict: the C# checker reads a call whose target is a list a field of the entry holds,
+// `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, and the words say so.
+string HeldChange() => "an argument of a member's call that changes the list or the map whose `mut` variable the call's target names, or of a chain, an index after `?[` among them, that changes the list or the map whose `mut` variable the chain starts at, which the C# checker refuses by M7, but for a call on a list a field of a map's entry holds, which it reads"
 
 // M7: whether an expression changes the list or the map the variable `id` holds by a member of its own, `Add`, `AddRange`,
 // `Insert`, `RemoveAt`, `Clear` or `Remove` called on the variable's name: a call's arguments, an operand, a member's target, a
@@ -18559,7 +18576,7 @@ test "a throw gives the runtime's Throw the text of its value, its file and its 
     check(Verdict("data Bad(int N)\nint | Bad F(int i) => Bad(i)\nint G() \{\n    while true \{\n        throw F(2) else \{\n            Bad => break\n        }\n    }\n}\n\nprint(G())\n") == "3 missing-return")
 }
 
-test "a thrown instance of a class shows what its class's Text() gives, with pub or not, or its class's name (O7)" {
+test "a thrown instance of a class shows what its class's Text() gives, with pub or not, or its class's name (O6)" {
     check(Verdict("class Note(string Body)\nthrow Note(\"b\")\n") == "ok true")
     check(Writes("class Note(string Body)\nthrow Note(\"b\")\n", "c\"Note\""))
     check(Writes("class Note(string Body) \{\n    string Text() => \"note\"\n}\n\nthrow Note(\"b\")\n", " = call %kz.str @\"f.Note.Text.2\"(ptr "))
@@ -18719,6 +18736,12 @@ test "with copies a data value with the fields it names set in the order written
     // N3: `with` is no call, so a path through a `mut` field of an instance stays shown not null across it
     check(Verdict("class B(mut string? S)\ndata P(int X)\nb = B(\"x\")\np = P(1)\nif b.S != null \{\n    q = p with \{ X = 2 }\n    n = b.S.Bytes\n    print(q.X)\n    print(n)\n}\n") == "ok true")
     check(Verdict("data P(int X)\np = P(1)\nq = p with \{\n    X = 2\n}\nprint(q)\n") == "ok true")
+    // R1: one variable given to two fields is read twice, each read a value of its own that the copy counts once more
+    two = "data P(string A, string B)\n\nstring Make(int k) \{\n    return \"v\{k}\"\n}\n\ns = Make(1)\np = P(\"a\", \"b\")\nq = p with \{ A = s, B = s }\nprint(q.A)\n"
+    check(Writes(two, "call void @\"retain.string\"(%kz.str %t5)"))
+    check(Writes(two, "call void @\"retain.string\"(%kz.str %t6)"))
+    // a copy of a value in parentheses is no longer the value in them: a member after it is read from the copy
+    check(Verdict("data P(int X)\np = P(1)\nprint((p) with \{ X = 2 }.X)\n") == "ok true")
 }
 
 test "with of a value that is no data value is type-mismatch, of a nullable one nullable-unchecked, a field it lacks unknown-name, a comma after the last field syntax (D5, L4)" {
@@ -18788,6 +18811,9 @@ test "a data type's body declares methods, read as functions that take the value
     check(Verdict("data P(int N) \{\n    int N() => 1\n}\nprint(1)\n") == "2 redeclared")
     check(Said("data P(int N) \{\n    int N() => 1\n}\nprint(1)\n") == "`N` is a field of `P` already (V9, D16)")
     check(Verdict("data P(int N) \{\n    int N\n}\nprint(1)\n") == "2 redeclared")
+    // V9: a field of the body named as a method before it, `redeclared` at the method's line, as the C# checker gives it first
+    check(Verdict("data P(int N) \{\n    int Foo() => 1\n    string Foo\n}\nprint(1)\n") == "2 redeclared")
+    check(Said("data P(int N) \{\n    int Foo() => 1\n    string Foo\n}\nprint(1)\n") == "`Foo` is a field of `P` already (V9, D16)")
     // the value a method reads its field from, loaded as its type holds it, and the field read from it as a `data` value's is
     twice = "data P(int N) \{\n    pub int Twice() => N * 2\n}\nprint(P(1).Twice())\n"
     check(Writes(twice, " = load %\"stage1.d.P\", ptr "))
