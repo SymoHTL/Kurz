@@ -60,7 +60,7 @@ jobs:
       - name: Install the Claude CLI, proven by running it
         run: |
           for attempt in 1 2 3; do
-            if npm install --global --silent @anthropic-ai/claude-code@2.1.283; then break; fi
+            if npm install --global --silent @anthropic-ai/claude-code@2.1.356; then break; fi
             if [ "$attempt" = 3 ]; then echo "the Claude CLI did not install"; exit 1; fi
             sleep 10
           done

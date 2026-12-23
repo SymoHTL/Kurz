@@ -81,7 +81,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import kit  # noqa: E402
 
-MODEL = "claude-opus-5-5"  # an exact id, never an alias: an alias changes the reviewer without a diff
+MODEL = "claude-opus-5-6"  # an exact id, never an alias: an alias changes the reviewer without a diff
 EFFORT = "high"  # pinned for the same reason: left alone, the call takes the effort of the machine that runs it
 RULES_PATH = ".review/review-rules.yaml"
 STATUS_CONTEXT = "review"

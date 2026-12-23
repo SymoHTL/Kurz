@@ -633,7 +633,7 @@ MUTATIONS = [
      "checks out or fetches by hand"),
     ("review.yml", "a pull request checked out through gh", START, START + '      - run: gh pr checkout "$PR_NUMBER"\n',
      "checks out or fetches by hand"),
-    ("review.yml", "a floating Claude CLI", "claude-code@2.1.283", "claude-code@latest", "exact version"),
+    ("review.yml", "a floating Claude CLI", "claude-code@2.1.356", "claude-code@latest", "exact version"),
     ("review.yml", "an install nobody ran", "          claude --version\n", "", "proven by running"),
     ("review.yml", "a wider token", "  statuses: write\n", "  statuses: write\n  actions: write\n", "permissions must be exactly"),
     ("review.yml", "no status permission", "  statuses: write\n", "", "permissions"),

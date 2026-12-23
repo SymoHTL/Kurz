@@ -387,7 +387,7 @@ def cases_in(base):
     cases.append(("every pattern has a plant", not unplanted, sorted(unplanted)))
     portable = ("task-tracking-belongs-in-the-tracker, version 3.12.1 and v1.0.0.0, build 1.2.3.4.5, 127.0.0.1, "
                 "https://github.com/a/b, c://x, actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, "
-                "@anthropic-ai/claude-code@2.1.283, user@example.com, noreply@anthropic.com, git@github.com:a/b.git, "
+                "@anthropic-ai/claude-code@2.1.356, user@example.com, noreply@anthropic.com, git@github.com:a/b.git, "
                 "e.g.: a/b, 20:46:53+02:00, ~/.claude/notes, /home/runner/work, 2001:db8::1")
     cases.append(("portable words stay clean", not check_text("x", portable), check_text("x", portable)))
 

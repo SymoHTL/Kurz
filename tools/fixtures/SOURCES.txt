@@ -95,19 +95,19 @@ tools/fixtures/ (GitHub, repository SymoHTL/Kurz; captured 2026-10-01 unless a l
                         gh api repos/SymoHTL/Kurz/git/ref/heads/record-packages (the same moment), the
                         branch of pull-request-merged.json, exit 1
 
-tools/review/fixtures/ (Claude CLI 2.1.283; the flags are in knowledge/claude-cli-headless-answer.md.
+tools/review/fixtures/ (Claude CLI 2.1.356; the flags are in knowledge/claude-cli-headless-answer.md.
 The CLI's answers are kept as the CLI printed them, on one line.)
 
-  cli-findings.json     an answer of the pinned model, claude-opus-5-5, that carries one finding
-                        (2026-10-02, when the pinned model changed)
-  cli-empty.json        an answer of the pinned model that carries none (2026-10-02)
-  cli-other-model.json  an answer to the same kind of call from another model, claude-fable-5-1
-                        (2026-10-01: it was the pinned model's answer until the pin changed)
-  cli-api-error.json    the answer for a model id that does not exist: HTTP 404, is_error true,
-                        subtype "success"
+  cli-findings.json     an answer of the pinned model, claude-opus-5-6, that carries one finding
+                        (2026-12-22, when the pinned model and the CLI's version changed)
+  cli-empty.json        an answer of the pinned model that carries none (2026-12-22)
+  cli-other-model.json  an answer to the same kind of call from another model, claude-fable-5-2
+                        (2026-12-22)
+  cli-api-error.json    the answer for a model id that does not exist (2026-12-22): HTTP 404,
+                        is_error true, subtype "success"
   cli-bad-credential.json
                         the answer to the reviewer's own call with a login variable that holds no
-                        credential and an empty configuration directory (2026-10-02): exit code 1,
+                        credential and an empty configuration directory (2026-12-22): exit code 1,
                         HTTP 401, is_error true, subtype "success"
   sample-diff.txt       git diff in a scratch repository: one file modified in two hunks, one
                         deleted, one renamed, one added
