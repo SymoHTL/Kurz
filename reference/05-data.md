@@ -1702,7 +1702,7 @@ field (K7) *(assumed, §4)*. `with` computes the fields of the body again from t
 and a `with` that names one is `assign-immutable` (§4, the owner, 2026-11-12, comment 6821275386). The text of one type writes them after the fields of its primary constructor, in the order of their declaration (B5) *(assumed, §4: within one type, a reading of B5 beside H2)*, one
 without `pub` among them (B6), which code outside the type reads nowhere else: a read of it there is `not-visible` (F9), and an assignment of it there is `not-visible` too, with `mut` or without; where it has no `mut`, this is the error and not `assign-immutable`, since its access is read before the assignment, as C# reports a
 private field's access before its `readonly` *(assumed, §4: the assignment and that order)*. The text of a derived type writes each type's fields together, the base's first (H2, the owner, 2026-11-12, issue 455, comment 6819137865). A field of the body without `mut` is given by its initializer alone, so an assignment of it, or of a field of the value it holds,
-inside its type, or outside it where it is `pub`, is `assign-immutable`, in a `mut` method too; one with `mut` is assigned by a `mut` method (B7), and through a `mut` variable as D4 lets a field of the primary
+inside its type, or outside it where it is `pub`, is `assign-immutable`, in a `mut` method too; a `mut` method called on it, or on a path of fields through it, and a `mut` argument that names either are `mut-required`, and a write of an item of the list or of an entry of the map it holds and an output of an `asm` into it (R11) are `assign-immutable` *(assumed, §4)*; one with `mut` is assigned by a `mut` method (B7), and through a `mut` variable as D4 lets a field of the primary
 constructor be, inside its type, or outside it where it is `pub` too *(assumed, §4)*. A field of the body that holds an instance of a class takes what a field of the primary
 constructor may (B9), and one named like a field above it, a method or a parameter is `redeclared` (V9)
 (B10). A method without `mut` changes nothing of
@@ -1802,6 +1802,27 @@ data Counter(int Start) {
 mut c = Counter(5)
 c.Increment()
 print(c)
+```
+
+Case: [data/body-field-mut-method.kz](../corpus/data/body-field-mut-method.kz)
+```kurz
+data Counter(int N) {
+    pub mut void Add() {
+        N = N + 1
+    }
+}
+
+data Pair(int K) {
+    pub Counter First = Counter(K)
+
+    pub mut void Both() {
+        First.Add()
+    }
+}
+
+mut p = Pair(1)
+p.Both()
+print(p)
 ```
 
 Case: [data/body-field-private.kz](../corpus/data/body-field-private.kz)

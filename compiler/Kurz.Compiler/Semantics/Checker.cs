@@ -569,6 +569,7 @@ public sealed partial class Checker
         }
 
         DeclareImpls(); // section 4 with K21: once every class has its base, its fields and the interfaces it names
+        JudgeUnresolvedKeys(); // K12, M9: the keys of the maps in the fields read before
         RefuseUnnamedBases(); // K21: once every class has the interfaces of its `impl` blocks
         RefuseUnreadActors(); // U1: once every type is resolved
 
@@ -2008,8 +2009,17 @@ public sealed partial class Checker
         return true;
     }
 
-    /// <summary>J12: a constant given to a field, written again as a floating-point number where the field holds one, as an integer constant converts (T6).</summary>
-    private static Constant AsField(Constant constant, KurzType field) => constant is IntegerConstant i && Types.IsFloating(field) ? new RealConstant((double)i.Value) : constant;
+    /// <summary>
+    /// J12, K18: a constant given to a field, written again as a floating-point number or a <c>decimal</c> where the field holds one, as an
+    /// integer constant converts (T6), rounded once (T23).
+    /// </summary>
+    private static Constant AsField(Constant constant, KurzType field) => constant switch
+    {
+        IntegerConstant i when field is PrimitiveType { Kind: Primitive.Float } => new RealConstant(FloatOf(i.Value)),
+        IntegerConstant i when field is PrimitiveType { Kind: Primitive.Double } => new RealConstant(DoubleOf(i.Value)),
+        IntegerConstant i when Types.IsDecimal(field) => new DecimalConstant((decimal)i.Value),
+        _ => constant,
+    };
 
     /// <summary>
     /// J12, D16: the constant of T6 a copy of the initializer folds to, read in a frame of its own whose names are the constants of

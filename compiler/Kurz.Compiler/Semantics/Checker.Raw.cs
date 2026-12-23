@@ -769,6 +769,10 @@ public sealed partial class Checker
         {
             Report(ErrorIds.AssignImmutable, a.Line, $"`{name.Name}` was declared without `mut`: nothing reachable through it changes (D4, M4)");
         }
+        else if (GivenOnce(variable.Type, fields) is { } given)
+        {
+            Report(ErrorIds.AssignImmutable, a.Line, $"`{given}` is a field of the body without `mut`, which its initializer alone gives (D16)");
+        }
         else
         {
             changes[a] = new Change(variable, path, a.Line, $"an assignment changes `{path}`"); // M7, in an arm inside an expression
@@ -1438,6 +1442,11 @@ public sealed partial class Checker
                     {
                         Report(ErrorIds.AsmOperand, place.Line, $"`{notField}` is no field of a data value: an operand writes a variable, a field or what a pointer points to (R11)");
                         return Types.Error;
+                    }
+
+                    if (variable.Mut && GivenOnce(variable.Type, members) is { } given)
+                    {
+                        Report(ErrorIds.AssignImmutable, place.Line, $"`{given}` is a field of the body without `mut`, which its initializer alone gives, and the `asm` writes it (R11, D16)");
                     }
 
                     variable.Read |= read || members.Count > 0; // V6: a write into a path reads the variable, as an assignment's does

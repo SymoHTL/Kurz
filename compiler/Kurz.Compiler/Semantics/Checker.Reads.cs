@@ -121,16 +121,54 @@ public sealed partial class Checker
             // (knowledge/a-borrow-outlives-its-source.md)
             if (Calls(ordered[j].Part, hole: e is StringLiteral))
             {
-                foreach (var read in ordered.Take(j).SelectMany(o => o.Held).Where(h => h.Variable is { Kind: VariableKind.Parameter, Mut: true }).Select(h => h.Read))
-                {
-                    if (read is not null)
-                    {
-                        model.RecordHeldCopy(read);
-                    }
-                }
+                CountPlaces(ordered.Take(j).SelectMany(o => o.Held));
+            }
+        }
+
+        // the same read held while the code it is given to runs: a call's receiver, the value it calls and its arguments, the instance a
+        // property is read from and a hole whose text a method of the program makes, since that code can replace the place through the
+        // instance that holds it (issue 888)
+        CountPlaces(e switch
+        {
+            CallExpression c when RunsCode(c) => ordered.SelectMany(o => o.Held),
+            MemberAccess m when model.PropertyCallOf(m) is not null => HeldBy(m.Target),
+            StringLiteral => Parts(e).Where(MadeByText).SelectMany(HeldBy),
+            _ => [],
+        });
+    }
+
+    /// <summary>M7: each read of a <c>mut</c> parameter, the place of its caller's it names, among <paramref name="held"/> takes a count of its own.</summary>
+    private void CountPlaces(IEnumerable<Held> held)
+    {
+        foreach (var h in held)
+        {
+            if (h is { Variable: { Kind: VariableKind.Parameter, Mut: true }, Read: { } read })
+            {
+                model.RecordHeldCopy(read);
             }
         }
     }
+
+    /// <summary>
+    /// Whether a call can run code of the program, or wait, while it holds what it was given: every call but one of a member the
+    /// compiler writes that takes no function and does neither, which runs a <c>Text()</c> of the program alone where it makes an
+    /// argument text (A4, A5).
+    /// </summary>
+    private bool RunsCode(CallExpression c) => !model.HasCall(c) || (model.CallOf(c).Kind switch
+    {
+        CallKind.Print or CallKind.ErrorPrint or CallKind.Conversion or CallKind.PointerConversion or CallKind.SizeOf or CallKind.ListNew or CallKind.MapNew
+            or CallKind.AtomicFromPtr or CallKind.Atomic or CallKind.Fence or CallKind.FromRaw or CallKind.StringAllocate or CallKind.ListAllocate
+            or CallKind.FromUtf8 or CallKind.FromUtf8Lossy or CallKind.EnumFrom or CallKind.FlagsFrom or CallKind.FlagsHas or CallKind.Parse or CallKind.TimeFrom
+            or CallKind.ListAdd or CallKind.ListAddRange or CallKind.ListInsert or CallKind.ListRemoveAt or CallKind.ListReverse or CallKind.ListClear
+            or CallKind.ListIndexOf or CallKind.ListIndexOfRun or CallKind.ListContains or CallKind.ListSort or CallKind.ListSortUnstable
+            or CallKind.MapContainsKey or CallKind.MapRemove or CallKind.MapClear
+            or CallKind.StringSearch or CallKind.StringTrim or CallKind.StringSplit or CallKind.StringReplace or CallKind.StringCase or CallKind.StringSubstring or CallKind.StringJoin
+            or CallKind.TextBuilderNew or CallKind.TextBuilderAppend or CallKind.TextBuilderAppendLine or CallKind.TextBuilderAppendJoin or CallKind.TextBuilderInsert
+            or CallKind.TextBuilderRemove or CallKind.TextBuilderReplace or CallKind.TextBuilderClear or CallKind.TextBuilderToString or CallKind.TextBuilderEnsureCapacity
+            or CallKind.Hash or CallKind.HmacHash or CallKind.HexEncode or CallKind.HexDecode or CallKind.HasherNew or CallKind.HmacNew or CallKind.HasherUpdate
+            or CallKind.HasherFinish or CallKind.HmacVerify or CallKind.FixedTimeEqual or CallKind.Intrinsic or CallKind.BlackBox => c.Arguments.Any(a => MadeByText(a.Value)),
+        _ => true,
+    });
 
     /// <summary>
     /// Whether the expression runs a call as it runs: a call, a <c>spawn</c>, an <c>attempt</c>, which waits for its child as a call waits

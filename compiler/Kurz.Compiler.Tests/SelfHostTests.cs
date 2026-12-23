@@ -1278,24 +1278,17 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// null passed to a function (<c>Read</c>), a value <c>with</c> copies (<c>Set</c>) and the block a path from <c>this</c> passes
     /// (<c>Run</c>) are in use, and an argument
     /// gives an instance another instance after the receiver's place in the first was found (<c>Turn</c>); <c>Tag</c> is a field of the
-    /// body with its value, in a block. This compiler's program is run under both without two of these shapes, whose values it
-    /// takes no count of and uses after their free (issue 888): <c>Is</c> is called there from outside the value with another shop, so that no call
-    /// replaces the value, and an assignment stands in the place of the call of <c>Run</c>, whose longer <c>Tag</c> adds one to the total
-    /// in each of the 300 rounds.
+    /// body with its value, in a block. This compiler's program is run under both beside it, and prints the same (issue 888).
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_block_a_mut_method_read_once()
     {
-        List<string> Printed(int kept) => ["exit 0", "out: 262144 262145 262146 1", "out: 262144 262145 262146 1", "out: 262144 262145 262146 1", $"out: {kept}"];
-        var withoutRun = MutMethods.Replace("tree.Item.Run(tree)", "tree.Item = Wrap(Leaf(\"{tree.Item.In.S}.\"), null)", StringComparison.Ordinal);
-        var withoutBoth = withoutRun.Replace("if shop.Item.Ask(shop, Grown(\"b\", 18)) {", "if shop.Item.Is(Shop(Made(\"c\")), Grown(\"b\", 18)) {", StringComparison.Ordinal);
-        Assert.NotEqual(MutMethods, withoutRun);
-        Assert.NotEqual(withoutRun, withoutBoth);
+        List<string> printed = ["exit 0", "out: 262144 262145 262146 1", "out: 262144 262145 262146 1", "out: 262144 262145 262146 1", "out: 12297"];
         foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
         {
-            Assert.Equal(Printed(12297), BuiltByStage1(MutMethods, name, runtime));
-            var compilation = Builder.Compile(SourceText.FromString("mut-methods.kz", withoutBoth), [], runtime, testBuild: true);
-            Assert.Equal(Printed(12597), Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-mut-methods-" + name))));
+            Assert.Equal(printed, BuiltByStage1(MutMethods, name, runtime));
+            var compilation = Builder.Compile(SourceText.FromString("mut-methods.kz", MutMethods), [], runtime, testBuild: true);
+            Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-mut-methods-" + name))));
         }
     }
 

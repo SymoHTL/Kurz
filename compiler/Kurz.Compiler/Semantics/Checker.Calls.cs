@@ -1274,30 +1274,12 @@ public sealed partial class Checker
     /// </summary>
     private KurzType MapOf(KurzType key, KurzType value, int line)
     {
-        if (key is ClassType { Symbol: var tag } && tag.EqualBy.FirstOrDefault(f => f.Mut) is { } changing)
+        if (RefusesMapKey(key, line))
         {
-            Report(ErrorIds.MutableKey, line, $"`{key}` names the `mut` field `{changing.Name}` in its `equal by`, so a key's hash changes where the field is assigned: key the map by a copy of the field (K12)");
             return Types.Error;
         }
 
-        if (key is TextBuilderType)
-        {
-            // X15: the one value made to change in place, refused as a key whose hash changes is (the owner, 2026-12-13, issue 766, comment 7671177573,
-            // TB3, "== by text, key refused", and TB3b, "mutable-key")
-            Report(ErrorIds.MutableKey, line, "a `TextBuilder` is made to change in place, and a map holds its key by its hash: key the map by the text `ToString()` gives (K12, X15)");
-            return Types.Error;
-        }
-
-        switch (KeyOf(key, [], [], []))
-        {
-            case (true, var why):
-                Report(ErrorIds.TypeMismatch, line, $"a map's key is compared with `==`, which `{key}` does not take: {why} (M9, T18)");
-                return Types.Error;
-            case (false, var why):
-                NotSupported(line, $"a map with keys of type `{key}`: {why} (M9)");
-                return Types.Error;
-        }
-
+        unresolvedKeys?.Add((key, line));
         if (!CanBeNullable(value) && !(Types.NonNull(value) is { } inner && CanBeNullable(inner)))
         {
             NotSupported(line, $"a map with values of type `{value}` (M9, N1)");
@@ -1305,6 +1287,56 @@ public sealed partial class Checker
         }
 
         return new MapType(key, value);
+    }
+
+    /// <summary>
+    /// The keys of the maps a declaration names before every class has its fields, its clause and the interfaces it names, each with its
+    /// line; null once they are read. A key that reaches a class is judged again then (<see cref="JudgeUnresolvedKeys"/>).
+    /// </summary>
+    private List<(KurzType Key, int Line)>? unresolvedKeys = [];
+
+    /// <summary>
+    /// K12, M9: the keys of the maps in the fields of the file's types once every class is read, so that the order of two declarations
+    /// decides nothing (issue 899); a key refused at its first reading is not among them.
+    /// </summary>
+    private void JudgeUnresolvedKeys()
+    {
+        var keys = unresolvedKeys ?? [];
+        unresolvedKeys = null;
+        foreach (var (key, line) in keys.Distinct())
+        {
+            RefusesMapKey(key, line);
+        }
+    }
+
+    /// <summary>M9, K12: whether a type is no key of a map, reported at the line.</summary>
+    private bool RefusesMapKey(KurzType key, int line)
+    {
+        if (key is ClassType { Symbol: var tag } && tag.EqualBy.FirstOrDefault(f => f.Mut) is { } changing)
+        {
+            Report(ErrorIds.MutableKey, line, $"`{key}` names the `mut` field `{changing.Name}` in its `equal by`, so a key's hash changes where the field is assigned: key the map by a copy of the field (K12)");
+            return true;
+        }
+
+        if (key is TextBuilderType)
+        {
+            // X15: the one value made to change in place, refused as a key whose hash changes is (the owner, 2026-12-13, issue 766, comment 7671177573,
+            // TB3, "== by text, key refused", and TB3b, "mutable-key")
+            Report(ErrorIds.MutableKey, line, "a `TextBuilder` is made to change in place, and a map holds its key by its hash: key the map by the text `ToString()` gives (K12, X15)");
+            return true;
+        }
+
+        switch (KeyOf(key, [], [], []))
+        {
+            case (true, var why):
+                Report(ErrorIds.TypeMismatch, line, $"a map's key is compared with `==`, which `{key}` does not take: {why} (M9, T18)");
+                return true;
+            case (false, var why):
+                NotSupported(line, $"a map with keys of type `{key}`: {why} (M9)");
+                return true;
+            default:
+                return false;
+        }
     }
 
     /// <summary>
@@ -2520,6 +2552,10 @@ public sealed partial class Checker
                 ? $"{what}, and a method without `mut` changes nothing of the value it was called on (M5, D16)"
                 : $"{what}, and `{name.Name}` was declared without `mut` (M5)");
         }
+        else if (GivenOnce(variable.Type, members) is { } given)
+        {
+            Report(ErrorIds.MutRequired, line, $"{what}, and `{given}` is a field of the body without `mut`, which its initializer alone gives (M5, D16)");
+        }
         else
         {
             var path = string.Join(".", members.Select(m => m.Member).Prepend(name.Name));
@@ -2625,6 +2661,32 @@ public sealed partial class Checker
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// D16: the first field on a path <see cref="IsFieldPath"/> passed that a body declares without <c>mut</c>, which its initializer
+    /// alone gives, so that nothing changes the value it holds, not an assignment and not a <c>mut</c> method, a <c>mut</c> argument or
+    /// a write of an item (issue 889); null where the path has none.
+    /// </summary>
+    private static string? GivenOnce(KurzType type, List<MemberAccess> members)
+    {
+        var current = type;
+        foreach (var m in members)
+        {
+            if ((Types.NonNull(current) ?? current) is not DataType d || d.Symbol.Field(m.Member) is not { } field)
+            {
+                return null;
+            }
+
+            if (field is { Body: not null, Mut: false })
+            {
+                return m.Member;
+            }
+
+            current = SubstituteData(d, field.Type);
+        }
+
+        return null;
     }
 
     // ---- overloads, binding and inference ----------------------------------------------------------
@@ -3947,6 +4009,10 @@ public sealed partial class Checker
         else if (!variable.Mut)
         {
             Report(ErrorIds.MutRequired, a.Line, $"`{name.Name}` was declared without `mut` and cannot be passed as `mut` (M7)");
+        }
+        else if (GivenOnce(variable.Type, members) is { } given)
+        {
+            Report(ErrorIds.MutRequired, a.Line, $"`{given}` is a field of the body without `mut`, which its initializer alone gives, and cannot be passed as `mut` (M7, D16)");
         }
         else if (paths.Any(other => Overlaps(other, path)))
         {

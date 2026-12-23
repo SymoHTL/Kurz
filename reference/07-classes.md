@@ -1345,6 +1345,33 @@ if Page(null).Note == null {
 print(Page("notes").Size())
 ```
 
+Case: [classes/property-weak.kz](../corpus/classes/property-weak.kz)
+```kurz
+class Folder(string Name)
+
+class Page(weak Folder? In) {
+    pub weak Folder? Up => In
+
+    pub int Size() {
+        up = Up
+        if up != null {
+            return up.Name.Bytes.Count
+        }
+
+        return 0
+    }
+}
+
+Page Loose() => Page(Folder("lost"))
+
+home = Folder("home")
+page = Page(home)
+print(page.Up != null)
+print(page.Up?.Name ?? "gone")
+print(page.Size())
+print(Loose().Up?.Name ?? "gone")
+```
+
 Case: [classes/property-equality.kz](../corpus/classes/property-equality.kz)
 
 Case: [classes/property-inherited.kz](../corpus/classes/property-inherited.kz)
@@ -1426,6 +1453,23 @@ class Money(int Cents) {
 }
 
 print(Money.CentsPerUnit)
+```
+
+Case: [classes/static-field-widened-constant.kz](../corpus/classes/static-field-widened-constant.kz)
+```kurz
+class Scale {
+    pub static int Whole = 1
+    pub static double Wide = Whole
+    pub static float Half = 0.5
+    pub static long Large = 9007199791611905
+    pub static float Near = Large
+    pub static decimal Money = Whole
+}
+
+print(Scale.Wide)
+print(Scale.Half)
+print(Scale.Near == 9007200328482816.0f)
+print(Scale.Money)
 ```
 
 Case: [classes/static-mut.kz](../corpus/classes/static-mut.kz)

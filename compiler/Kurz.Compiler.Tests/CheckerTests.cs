@@ -7213,6 +7213,47 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void Nothing_changes_the_value_a_field_of_a_data_body_without_mut_holds()
+    {
+        // D16, M5, M7, M4 (issue 889): the value such a field holds is its initializer's, so a `mut` method on it, on a field below it and
+        // on the list it holds, inside the type too, and a `mut` argument are `mut-required`, and a write of an item is `assign-immutable`;
+        // the same field with `mut` is the control
+        const string fields = "data C(int N) {\n    pub mut void Inc() {\n        N = N + 1\n    }\n}\n\ndata W(int K) {\n    pub C A = C(K)\n    pub List<int> Xs = [K]\n\n    pub mut void Own() {\n        A.Inc()\n        Xs.Add(1)\n    }\n}\n\ndata V(W In)\n\nvoid Bump(mut C c) {\n    c.Inc()\n}\n\nmut w = W(1)\nmut v = V(w)\nw.A.Inc()\nw.Xs.Add(2)\nBump(mut w.A)\nw.Xs[0] = 3\nv.In.A.Inc()\nprint(w)\nprint(v)\n";
+        Assert.Equal(
+            [(ErrorIds.MutRequired, 12), (ErrorIds.MutRequired, 13), (ErrorIds.MutRequired, 25), (ErrorIds.MutRequired, 26), (ErrorIds.MutRequired, 27), (ErrorIds.AssignImmutable, 28), (ErrorIds.MutRequired, 29)],
+            Errors(fields));
+        Assert.Empty(Errors(fields.Replace("pub C A", "pub mut C A").Replace("pub List<int> Xs", "pub mut List<int> Xs")));
+
+        // a write of an entry of the map it holds and an output of an `asm` into it (R11)
+        const string written = "data W(int K) {\n    pub long A = 1\n    pub Map<int, int> M = Map<int, int>()\n}\n\nmut w = W(1)\nw.M[1] = 2\nraw {\n    asm(\"inc {x}\", x = inout(reg) w.A)\n}\nprint(w)\n";
+        Assert.Equal([(ErrorIds.AssignImmutable, 7), (ErrorIds.AssignImmutable, 9)], Errors(written, grants: "raw"));
+        Assert.Empty(Errors(written.Replace("pub ", "pub mut "), grants: "raw"));
+    }
+
+    [Fact]
+    public void A_call_that_fits_no_constructor_of_a_class_names_them()
+    {
+        // F13, K14 (issue 895): a class without a primary constructor has a name and its constructors' parameters to list
+        const string source = "class A {\n    pub int N\n\n    pub A(long n, int b = 0) {\n        N = 1\n    }\n\n    pub A(string n) {\n        N = 2\n    }\n}\n\nprint(A(true).N)\n";
+        Assert.Equal([(ErrorIds.ArgumentMismatch, 13)], Errors(source));
+        var message = Assert.Single(Check(source).Diagnostics.Items).Message;
+        Assert.Contains("`A(long n, int b = 0)`", message, StringComparison.Ordinal);
+        Assert.Contains("`A(string n)`", message, StringComparison.Ordinal);
+        Assert.Empty(Errors(source.Replace("A(true)", "A(\"x\")")));
+    }
+
+    [Fact]
+    public void A_map_keyed_by_a_class_a_mut_field_compares_is_refused_wherever_the_class_stands()
+    {
+        // K12 (issue 899): the key's class is judged once every class has its `equal by`, so the order of two declarations decides nothing
+        const string holder = "class H(Map<Tag, int> M)\n\n";
+        const string key = "class Tag(mut string Name) equal by Name\n\n";
+        Assert.Equal([(ErrorIds.MutableKey, 1)], Errors(holder + key + "print(1)\n"));
+        Assert.Equal([(ErrorIds.MutableKey, 3)], Errors(key + holder + "print(1)\n"));
+        Assert.Empty(Errors(holder + key.Replace("mut string", "string") + "print(1)\n"));
+    }
+
+    [Fact]
     public void A_data_body_under_inheritance_is_checked_as_a_class_body_its_override_as_mut_as_what_it_overrides()
     {
         // D16 (§4, the owner, 2026-11-12, issue 455, comment 6819137865, H1 (a), and H4 at its default): an `override` is `mut` exactly
