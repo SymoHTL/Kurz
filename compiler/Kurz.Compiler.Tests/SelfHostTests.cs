@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 566;
+    private static readonly int Floor = 589;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -856,19 +856,275 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         """;
 
     /// <summary>
+    /// R3, R4, R1: a program stage 1 builds lets go of every instance of a class a <c>weak</c> reference names, of its fields with its last
+    /// strong count and of its block with its last <c>weak</c> one, each once, under the fenced allocator and behind the count, as
+    /// <see cref="A_program_stage_1_builds_lets_go_of_every_instance_it_made_once"/> holds it for the instances, every instance of a round
+    /// holding a string of 256 KiB, whose loss over the rounds alone passes the count. The program reads a <c>weak</c> field as an argument
+    /// beside a call that lets go of its target's last strong count, passes a field of a narrowed <c>weak</c> field and of a narrowed
+    /// <c>weak</c> variable beside such a call, assigns a <c>weak</c> variable over another, over itself and by a call whose instance ended,
+    /// writes over, adds to and removes from a list of them, a copy of which stands beside it, walks it while the walk's body lets go of the
+    /// target of an item, writes over and removes entries of a map whose values hold one, copies a <c>data</c> value that holds one by
+    /// <c>with</c>, and makes parents whose children name them; and it makes instances of 80 bytes, a million behind the count and a
+    /// thousand under the fence, whose blocks stand after their last strong count for a variable or a list, and are let go of with it, the
+    /// loss of the blocks alone passing the count; this compiler's program of it prints the same lines.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_weak_reference_and_every_instance_it_named_once()
+    {
+        List<string> Printed(int blocks) => ["exit 0", "out: 0", "out: 262144", "out: 100", "out: 262144", "out: 200", "out: 262144", $"out: {blocks}", "out: 8100"];
+        foreach (var (name, runtime, blocks) in new[] { ("fenced", ListTests.Fenced, 1000), ("counted", ListTests.Bytes(), 1000000) })
+        {
+            Assert.Equal(Printed(blocks), BuiltByStage1(WeakReferences(blocks), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("weak.kz", WeakReferences(1000000)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(Printed(1000000), Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-weak"))));
+    }
+
+    /// <summary>
+    /// The program of <see cref="A_program_stage_1_builds_lets_go_of_every_weak_reference_and_every_instance_it_named_once"/>, with its
+    /// number of instances of 80 bytes.
+    /// </summary>
+    private static string WeakReferences(int blocks) => $$"""
+        class Owner(string Name, mut int N)
+
+        class Hold(mut Owner? Held, mut weak Owner? Seen) {
+            pub int Drop() {
+                Held = null
+                return 1
+            }
+        }
+
+        class Kid(string Tag, weak Parent? Up)
+
+        class Parent(string Tag, mut List<Kid> Kids)
+
+        class Wide(long A, long B, long C, long D, long E, long F, long G, long H)
+
+        data Tie(weak Owner? To, int K)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(Owner? o, int n) => (o?.Name.Bytes.Count ?? 0) / 262144 + n
+
+        int Text(string s, int n) => s.Bytes.Count / 262144 + n
+
+        weak Owner? Same(weak Owner? w) => w
+
+        weak Owner? Dead() {
+            o = Owner(Grown("e", 18), 0)
+            return Same(o)
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < 300 {
+            a = Owner(Grown("a", 18), round)
+            b = Owner(Grown("b", 18), 1)
+            h = Hold(Owner(Grown("h", 18), 2), null)
+            h.Seen = h.Held
+            kept = kept + Size(h.Seen, h.Drop())
+            if h.Seen == null {
+                kept = kept + 1
+            }
+
+            h.Held = Owner(Grown("i", 18), 3)
+            h.Seen = h.Held
+            if h.Seen != null {
+                kept = kept + Text(h.Seen.Name, h.Drop())
+            }
+
+            mut last = Hold(Owner(Grown("l", 18), 4), null)
+            weak Owner? seen = last.Held
+            if seen != null {
+                kept = kept + Text(seen.Name, last.Drop())
+            }
+
+            mut weak Owner? w = a
+            w = b
+            w = w
+            w = Dead()
+            if w == null {
+                kept = kept + 1
+            }
+
+            w = a
+            mut List<weak Owner?> xs = [a, Owner(Grown("t", 18), 5), b, w]
+            ys = xs
+            xs[0] = b
+            xs[1] = null
+            xs.RemoveAt(2)
+            xs.Add(Dead())
+            last.Held = Owner(Grown("m", 18), 6)
+            xs.Add(last.Held)
+            for x in xs {
+                gone = last.Drop()
+                kept = kept + Size(x, gone)
+            }
+
+            kept = kept + ys.Count
+            mut ties = Map<int, Tie>()
+            ties[1] = Tie(a, 1)
+            ties[1] = Tie(Owner(Grown("u", 18), 7), 2)
+            ties[2] = Tie(b, 3)
+            was = ties
+            ties.Remove(2)
+            kept = kept + Size(was[2]?.To, was.Count)
+            mut tie = Tie(a, 1)
+            tie.To = b
+            tie = tie with { K = 2 }
+            kept = kept + Size(tie.To, tie.K)
+            p = Parent(Grown("p", 18), List<Kid>())
+            p.Kids.Add(Kid(Grown("k", 18), p))
+            p.Kids.Add(Kid("k", p))
+            kept = kept + (p.Kids[0].Up?.Kids.Count ?? 0)
+            if round % 100 == 0 {
+                print(a.N)
+                print(p.Kids[1].Up?.Tag.Bytes.Count ?? -1)
+            }
+
+            round = round + 1
+        }
+
+        mut long wides = 0
+        for i in 0..<{{blocks}} {
+            n = long(i)
+            wide = Wide(n, n, n, n, n, n, n, n)
+            mut weak Wide? one = wide
+            List<weak Wide?> both = [one, Wide(n, n, n, n, n, n, n, 1)]
+            one = Wide(1, n, n, n, n, n, n, 2)
+            wides = wides + (one?.A ?? 0) + (both[0]?.H ?? 0) - n + (both[1]?.H ?? 1)
+        }
+
+        print(wides)
+        print(kept)
+
+        """;
+
+    /// <summary>
+    /// R3, R1: a program stage 1 builds lets go once of every <c>weak</c> reference a call gives and of every one a loop left held, under
+    /// the fenced allocator and behind the count, as
+    /// <see cref="A_program_stage_1_builds_lets_go_of_every_weak_reference_and_every_instance_it_named_once"/> holds it for the places that
+    /// hold one: a method and a function that give one, called after <c>?.</c>, as a statement, into a variable, as an argument, before
+    /// <c>??</c> and under <c>match</c>, of an instance the call alone holds and of one that ended in it; a walk over a list of them that
+    /// a <c>return</c>, a <c>continue</c> and a <c>break</c> leave; an instance whose field names itself; and a field whose initial value
+    /// is an instance nothing else holds; this compiler's program of it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_weak_reference_a_call_gives_once()
+    {
+        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(["exit 0", "out: 2700"], BuiltByStage1(WeakResults, name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("weak-results.kz", WeakResults), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 2700"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-weak-results"))));
+    }
+
+    private const string WeakResults = """
+        class Node(string Name) {
+            pub weak Node? Me() => this
+        }
+
+        class Ring(mut weak Ring? Self, string Name)
+
+        class Box {
+            pub mut weak Node? W = Node(Grown("b", 18))
+        }
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(Node? n) => (n?.Name.Bytes.Count ?? 0) / 262144
+
+        weak Node? Make() => Node(Grown("m", 18))
+
+        int First(List<weak Node?> items) {
+            for x in items {
+                if x != null {
+                    return Size(x)
+                }
+            }
+
+            return 0
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < 300 {
+            o = Node(Grown("o", 18))
+            Node? p = o
+            p?.Me()
+            k = p?.Me()
+            kept = kept + Size(k)
+            kept = kept + Size(p?.Me())
+            kept = kept + Size(Node(Grown("n", 18)).Me())
+            Make()
+            q = Make() ?? o
+            kept = kept + Size(q)
+            match Make() {
+                Node n => kept = kept + 100
+                null => kept = kept + 1
+            }
+
+            List<weak Node?> held = [null, o, o]
+            kept = kept + First(held)
+            for x in held {
+                if x == null {
+                    continue
+                }
+
+                kept = kept + Size(x)
+                break
+            }
+
+            l = Ring(null, Grown("r", 18))
+            l.Self = l
+            l.Self = l
+            if l.Self != null {
+                kept = kept + 1
+            }
+
+            if Box().W == null {
+                kept = kept + 1
+            }
+
+            round = round + 1
+        }
+
+        print(kept)
+
+        """;
+
+    /// <summary>
     /// M9, M10, R1: a program stage 1 builds lets go of every block of a map it made, and of every string and list its entries held, once,
     /// under the fenced allocator and behind the count, as <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/>
     /// holds it for strings, every map a round changes holding a string of 256 KiB and one map of each round 20,000 entries, whose loss
     /// over the rounds alone passes the count. The program writes over an entry, copies a map and changes the copy by a write, by
     /// <c>Remove</c>, by <c>Clear</c> and through a <c>mut</c> parameter, holds a map in a field of a <c>data</c> value and in a list,
-    /// returns one from a function, clears one that holds lists, walks one and leaves the walk by <c>break</c> and by <c>return</c>, and
-    /// changes one inside its walk; this compiler's program of it prints the same lines.
+    /// returns one from a function, clears one that holds lists, walks one and leaves the walk by <c>break</c> and by <c>return</c>,
+    /// changes one inside its walk, writes over an entry whose key is an instance equal to the one written by its <c>equal by</c>, the
+    /// second instance let go of (K5), and holds instances as keys by their addresses (K4); this compiler's program of it prints the same lines.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_map_it_made_once()
     {
         List<string> printed = ["exit 0", "out: small", "out: [z: [h]]", "out: 19999 n199", "out: r", "out: small", "out: [z: [h]]",
-            "out: 19999 n199", "out: r", "out: small", "out: [z: [h]]", "out: 19999 n199", "out: r", "out: 5700"];
+            "out: 19999 n199", "out: r", "out: small", "out: [z: [h]]", "out: 19999 n199", "out: r", "out: 7200"];
         foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
         {
             Assert.Equal(printed, BuiltByStage1(Maps, name, runtime));
@@ -881,6 +1137,10 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_map_it_made_once"/>.</summary>
     private const string Maps = """
         data Shelf(Map<string, int> Counts, int N)
+
+        class Ticket(string Id, mut string Note) equal by Id
+
+        class Tag(mut string Name)
 
         string Grown(string seed, int times) {
             mut s = seed
@@ -981,6 +1241,18 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             if First(named).StartsWith("n") {
                 kept = kept + 1
             }
+
+            mut tickets = Map<Ticket, string>()
+            tickets[Ticket(Grown("h", 18), Grown("i", 18))] = "1"
+            tickets[Ticket(Grown("h", 18), "j")] = Grown("J", 18)
+            was = tickets
+            gone = tickets.Remove(Ticket(Grown("h", 18), "")) ?? ""
+            mut tags = Map<Tag, string>()
+            tag = Tag(Grown("u", 18))
+            tags[tag] = "2"
+            tags[Tag(Grown("v", 18))] = "3"
+            tag.Name = "w"
+            kept = kept + tickets.Count + was.Count + gone.Bytes.Count / 262144 + (tags[tag] ?? "").Bytes.Count + tags.Count
 
             if round % 100 == 0 {
                 print(m["k"] ?? "")
