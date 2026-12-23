@@ -3194,6 +3194,7 @@ public sealed class CheckerTests
     [InlineData("long* p = null\nprint(p)", "", "2: the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)")]
     [InlineData("long* p = null\nprint(\"at {p}\")", "", "2: the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)")]
     [InlineData("data Block(long* Next)\n\nprint(Block(null))", "", "3: the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)")]
+    [InlineData("data Pair<T>(T First, T Second)\n\nvoid F(Pair<Pair<int*>> p) {\n    print(\"{p}\")\n}\n\nprint(1)", "", "4: the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)")]
     [InlineData("extern \"C\" long Twice(long x) {\n    return x * 2\n}\n\nextern \"C\" (long) => long f = Twice\nprint(f)", "native", "6: the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)")]
     public void A_raw_form_no_rule_gives_an_id_is_not_supported(string program, string grants, string first)
     {
@@ -5806,6 +5807,7 @@ public sealed class CheckerTests
     [Theory]
     [InlineData("interface I {\n}\n\nclass C {\n    pub static List<I>? Items = null\n}\n\nprint(1)", 5)] // a list's items
     [InlineData("class C {\n    pub static Map<string, () => int>? Fs = null\n}\n\nprint(1)", 2)] // a map's values
+    [InlineData("data Pair<T>(T First, T Second)\n\nclass C {\n    pub static Pair<Pair<() => int>>? Fs = null\n}\n\nprint(1)", 4)] // a data type in its own type argument
     [InlineData("interface I {\n}\n\ndata D(I X)\n\nclass C {\n    pub static D? Held = null\n}\n\nprint(1)", 7)] // a data value's fields
     public void A_static_field_whose_written_type_holds_an_interface_or_a_function_type_is_static_state(string program, int line) =>
         Assert.Equal([(ErrorIds.StaticState, line)], Errors(program));

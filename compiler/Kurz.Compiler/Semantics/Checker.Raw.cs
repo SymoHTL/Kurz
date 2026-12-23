@@ -305,6 +305,8 @@ public sealed partial class Checker
                     return result;
                 }
 
+            case DataType d:
+                return HeldArguments(d).Any(a => Holds(a, leaf, seen, entered));
             default:
                 return false;
         }
