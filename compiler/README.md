@@ -663,7 +663,7 @@ in the file (R2). It reads the fields of a class's body, `Type Name = value`, `p
 fields in parentheses or in a class with no parentheses, made by its name and `()` (K7, K14): each given by its value where an
 instance is made, in their order, a value reading by name the fields before it, itself, a field after it, a method of the class
 and `this` `unknown-name` (V10), a method of the class hiding a function of the file of its name there; `not-visible` for one without `pub` read, assigned, changed or
-called outside its class (F9), `field-unassigned` for one with no `=` (K14), `redeclared` for a second member of a name and for a
+called outside its class (F9), `field-unassigned` for one with no `=` where the class's body declares no constructor (K14), `redeclared` for a second member of a name and for a
 variable, a parameter or a loop's variable named as a member of the type around it (V9), `static-mismatch` for a member named by its
 class (K19), and `type-mismatch` for a field that is called (F11); a class's properties, `Type Name => value`, each a method
 that every read calls, through an instance or by its name alone inside the class, so that no test of one read holds for another
@@ -854,8 +854,8 @@ compiler builds, of a class's body a property that is `static`, of `void`, of a 
 instance and a write of an item into one named alone, a constructor's `mut` parameter, its `: this(...)` that comes back to it, its use of `this`
 or of a method of the instance before every field is assigned, its assignment of a `mut` field that one path reaches with the field assigned and
 another without, its assignment in a loop of a field not assigned before it, and a value of a field that reads one a constructor assigns, a `static` field of another type than those named before or whose value stage 1 folds to no
-constant, an operator on two real numbers, a comparison and a hole in it among them, a member of a name that is a `static` field's or a property's and a type's, a field with no written type or of `void`
-and a type, a method of a `data` type named as a name every file sees (W1), a write of an item of a list or a map through a path that
+constant, an operator on two real numbers, a comparison and a hole in it among them, a member of a name that is a `static` field's or a property's and a type's, a field with no written type or of `void`,
+a method of a `data` type named as a name every file sees (W1), a write of an item of a list or a map through a path that
 may be `null`, an assignment through a field that holds an instance or into a member of a field of an instance, the text of a value
 that holds an instance and `check` outside a test among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member, a
