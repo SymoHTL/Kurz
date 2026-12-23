@@ -951,7 +951,8 @@ as §3 marks them)*. `p - q` takes two pointers of one pointee type, others bein
 divides the distance in bytes by the size of the pointee; `p - n` wraps as `p + n` does; `&x` of a
 variable that is not `mut` gives a pointer through which a write is a misuse of `raw` code, and so is
 a read or a write through a pointer whose value a sweep or a return freed, outside the guarantees
-(R7) *(assumed: as §3 marks them)*. A pointer can be `null` (`int* p = null`), and `p == null` compares outside `raw`; N2's check does
+(R7) *(assumed: as §3 marks them)*. `n + p` is `p + n`, and its two sides run in the order they are
+written *(assumed: as §3 marks it)*. A pointer can be `null` (`int* p = null`), and `p == null` compares outside `raw`; N2's check does
 not apply to it, since a pointer type is no `T?`, and a read or a write through `null` is a misuse of
 `raw` code. A pointer points to a number, a `bool`, another pointer or `extern "C"` data; a pointer
 to a class, a list, a string or a `data` value that holds counted references, `&x` of a variable of

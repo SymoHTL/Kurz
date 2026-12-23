@@ -178,6 +178,9 @@ public sealed class FolderTests(Toolchain toolchain) : IClassFixture<Toolchain>,
         Assert.StartsWith("b.kz:2: argument-mismatch: ", overloads, StringComparison.Ordinal);
         Assert.Equal(2, overloads.Split(" of std/std.kz: ").Length - 1);
         Assert.DoesNotContain(" of b.kz", overloads, StringComparison.Ordinal);
+        var hidden = Assert.Single(Refused([], ("a.kz", "int One() => 1\n"), ("b.kz", "\nm = Match(\"a\", 0, 1, List<int>(), List<string>())\n")));
+        Assert.StartsWith("b.kz:2: not-visible: ", hidden, StringComparison.Ordinal);
+        Assert.Contains(" of std/std.kz is private", hidden, StringComparison.Ordinal);
         var own = Assert.Single(Refused([], ("a.kz", "int F(int a) => a\nint F(int a, int b) => a + b\n"), ("b.kz", "\nprint(F(\"x\"))\n")));
         Assert.Contains(" at line 1 of a.kz: ", own, StringComparison.Ordinal);
         Assert.Contains(" at line 2 of a.kz: ", own, StringComparison.Ordinal);
