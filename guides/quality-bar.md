@@ -118,7 +118,7 @@ What is specific to this repository:
 - **The model is pinned by exact id** in `review.py`, and an answer from any other model is
   refused. **The effort is pinned next to it**: it is asked for through the call's environment,
   and the answer has no field that would confirm it (no field names the effort in the answers of
-  CLI 2.1.283 captured on 2026-10-01 and 2026-10-02, `tools/review/fixtures/cli-*.json`). The model call gets an environment built
+  CLI 2.1.356 captured on 2026-12-22, `tools/review/fixtures/cli-*.json`). The model call gets an environment built
   from an allow-list: what a process needs to start and to find its login, and nothing else. No
   forge token, no variable of a Claude session that happens to run the script
   (`knowledge/a-headless-call-inherits-its-session.md`).
