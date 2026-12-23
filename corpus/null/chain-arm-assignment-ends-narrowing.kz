@@ -1,0 +1,19 @@
+// expect: error nullable-unchecked at 18
+// rules: N7
+
+// an arm of `else` on the right side assigns the variable that the chain on the left side started from
+data NotFound
+
+int | NotFound Find(int id) => NotFound
+
+data Point(int? X)
+
+mut Point? p = Point(7)
+if p?.X == (Find(1) else {
+    NotFound => {
+        p = null
+        7
+    }
+}) {
+    print(p.X + 1)
+}

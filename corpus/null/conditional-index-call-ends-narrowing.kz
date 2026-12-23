@@ -1,0 +1,16 @@
+// expect: error nullable-unchecked at 15
+// rules: N9
+
+// the index of `?[` runs after the list was read, and its call sets the field that holds the list
+class Bag(mut List<int>? Items)
+
+int Drop(Bag bag) {
+    bag.Items = null
+    return 0
+}
+
+b = Bag([7])
+if b.Items?[Drop(b)] != null {
+    // `Items` was a list when it was read, and is null here
+    print(b.Items.Count)
+}

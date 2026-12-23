@@ -4299,7 +4299,8 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // around that arm may have read (Recover). `Overloaded` holds the names more than one function of the file has (F12), whose first
 // function alone `FunctionAt` names. `Sizes` holds the size of each `data` type and union that Measure sized, by its name. `Known`
 // holds the variables the flow of the code knows not null where the emitter reads, by their slots (N3), `Gone` whether the C# checker
-// reads that point as one no path reaches (1), as one a path reaches (0), or this compiler does not decide it (2), `Breaks` and
+// reads that point as one no path reaches (1), as one a path reaches (0), or this compiler does not decide it (2), `Ended` how
+// many calls and assignments ended what was known of the paths a call can change (Unchangeable, N9), `Breaks` and
 // `Continues` what held at each `break` and `continue` of the innermost loop, but for one no path reaches, with its way (Jump),
 // `TestIr`, `WhenTrue` and `WhenFalse` what the last test read shows where its value, of that IR, is true and where it is false
 // (Shows), and `Head`, `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head (Looped).
@@ -4376,6 +4377,7 @@ class Emit(
     mut Map<string, Size> Sizes,
     mut Map<string, int> Known,
     mut int Gone,
+    mut int Ended,
     mut List<Jump> Breaks,
     mut List<Jump> Continues,
     mut string TestIr,
@@ -4549,7 +4551,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>())
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -8480,7 +8482,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains)
+Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -8545,6 +8547,7 @@ void Restored(Emit e, Emit s) {
     e.Sizes = s.Sizes
     e.Known = s.Known
     e.Gone = s.Gone
+    e.Ended = s.Ended
     e.Breaks = s.Breaks
     e.Continues = s.Continues
     e.TestIr = s.TestIr
@@ -12558,6 +12561,9 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         reach = NoType()
     }
 
+    // N9: what `e.Ended` was before each side was read; a literal side runs no call
+    leftFrom = e.Ended
+    mut rightFrom = e.Ended
     mut left = Value(IntType(), "0", true)
     mut right = Value(IntType(), "0", true)
     if leftLiteral && !rightLiteral {
@@ -12571,6 +12577,7 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         right = Evaluate(e, b.Right, reach)
     } else {
         left = Evaluate(e, b.Left, NoType())
+        rightFrom = e.Ended
         right = Evaluate(e, b.Right, NoType())
     }
 
@@ -12579,7 +12586,7 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
     }
 
     if IsNullable(e, left.Type) || IsNullable(e, right.Type) {
-        return NullableEqual(e, b, left, right)
+        return NullableEqual(e, b, left, right, leftFrom, rightFrom)
     }
 
     if IsReal(left.Type) || IsReal(right.Type) {
@@ -18396,14 +18403,16 @@ bool IsNullName(Expr x) {
 // PathKind keeps it; none for an expression that reads no path. The value a member was read from is known not null where the member
 // is read, so the paths of the values on its way add nothing, but in a chain of `?.` or `?[` (InChain), where each value on its way is
 // not null where the chain's value is not, so that a test of `a?.b != null` or of `xs?[0] != null` shows `a` or `xs` too (N5); a call
-// of the chain ends the walk, as it ends the C# checker's.
-Map<string, int> TestPaths(Emit e, Expr x) {
+// of the chain ends the walk, as it ends the C# checker's. N9: a path a call can change is shown only where no call ran since `from`, what
+// `e.Ended` was before the expression was read, since the call may have changed it after the test read it, the other side's in
+// `a.Email == Clear(a)` and the index's in `b.Xs?[Clear(b)] != null`; an expression reads each such path before its own calls.
+Map<string, int> TestPaths(Emit e, Expr x, int from) {
     mut paths = Map<string, int>()
     mut Expr at = x
     mut going = true
     while going {
         path = PathOf(e, at)
-        if path != "" {
+        if path != "" && (e.Ended == from || PathKind(e, at) != 2) {
             paths[path] = PathKind(e, at)
         }
 
@@ -18517,8 +18526,10 @@ void EndNarrowing(Emit e, string path) {
 }
 
 // N9: a call, or an assignment after its value, ends what was known of every path a call can change (PathKind), as the C# checker's
-// `EndChangeableNarrowing` reads it.
+// `EndChangeableNarrowing` reads it, and counts among them (`e.Ended`), so that a test it runs in shows no such path that the test read
+// before it (TestPaths).
 void Unchangeable(Emit e) {
+    e.Ended = e.Ended + 1
     mut kept = Map<string, int>()
     for k, v in e.Known {
         if v != 2 {
@@ -18623,6 +18634,7 @@ void Assigned(Emit e, string path, Type declared, Type given, int kind) {
 // each shows (Shows); an order with `null` is `type-mismatch`, as a comparison of `null` with a value that is not nullable is, both at
 // the comparison's line, as the C# checker's `CompareNullable` reads them.
 Value | Fail NullTest(Emit e, Binary b, Expr other) {
+    from = e.Ended
     v = Tested(e, other)
     if !IsNullable(e, v.Type) {
         if v.Type == VoidType() || v.Type == NoType() || IsUnion(v.Type) {
@@ -18643,18 +18655,18 @@ Value | Fail NullTest(Emit e, Binary b, Expr other) {
 
     t = Got(e, "icmp {test} i8 {Tag(e, v)}, {TagOf(e, NullType())}")
     if b.Op == "!=" {
-        return Shows(e, Value(BoolType(), t, false), TestPaths(e, other), Map<string, int>())
+        return Shows(e, Value(BoolType(), t, false), TestPaths(e, other, from), Map<string, int>())
     }
 
-    return Shows(e, Value(BoolType(), t, false), Map<string, int>(), TestPaths(e, other))
+    return Shows(e, Value(BoolType(), t, false), Map<string, int>(), TestPaths(e, other, from))
 }
 
 // N10, N2: an operator with a nullable operand: `==` and `!=` lifted, `null` equal to `null` alone and two values compared as their
 // types compare them, as the C# checker's `Comparison` reads them after it takes the types the operands make nullable; under any other
 // operator the operand is `nullable-unchecked` at the operator's line, a variable the flow before it shows not null being read as its
 // type without `null` (Load). N3: where the two are equal, a nullable side beside one whose type has no `null` is not null (Shows), as
-// the C# checker's `NonNullBeside` reads it.
-Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right) {
+// the C# checker's `NonNullBeside` reads it; `leftFrom` and `rightFrom` are what `e.Ended` was before each side was read (TestPaths).
+Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right, int leftFrom, int rightFrom) {
     mut nullable = left.Type
     if !IsNullable(e, nullable) {
         nullable = right.Type
@@ -18722,9 +18734,9 @@ Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right) {
     mut result = Got(e, "load i1, ptr {slot}")
     mut beside = Map<string, int>()
     if IsNullable(e, left.Type) && !IsNullable(e, right.Type) {
-        beside = TestPaths(e, b.Left)
+        beside = TestPaths(e, b.Left, leftFrom)
     } else if IsNullable(e, right.Type) && !IsNullable(e, left.Type) {
-        beside = TestPaths(e, b.Right)
+        beside = TestPaths(e, b.Right, rightFrom)
     }
 
     if b.Op == "!=" {
@@ -21992,6 +22004,22 @@ test "what is known of a path through a mut field of an instance ends at a call 
     check(Verdict("{m}            print(\"x\")\n            return N + 1\n        }\n        return 0\n    }\n}\nprint(Account(4).Next())\n") == "5 nullable-unchecked")
     check(Verdict("{m}            N = null\n            return N + 1\n        }\n        return 0\n    }\n}\nprint(Account(4).Next())\n") == "5 nullable-unchecked")
     check(Verdict("class Account(mut int? N) \{\n    pub int Set() \{\n        N = 5\n        return N + 1\n    }\n}\nprint(Account(null).Set())\n") == "ok true")
+}
+
+test "a test shows no path a call can change that it read before a call it runs, on its other side or in the index of a ?[, and shows one it read after the call and one no call can change (N3, N9)" {
+    a = "class Account(mut string? Email)\nstring Clear(Account account) \{\n    account.Email = null\n    return \"x\"\n}\na = Account(\"x\")\n"
+    b = "class Bag(mut List<int>? Items)\nint Drop(Bag bag) \{\n    bag.Items = null\n    return 0\n}\nb = Bag([7])\n"
+    check(Verdict("{a}if a.Email == Clear(a) \{\n    print(a.Email.Bytes.Count)\n}\n") == "8 nullable-unchecked")
+    check(Verdict("{a}if a.Email != Clear(a) \{\n    print(0)\n} else \{\n    print(a.Email.Bytes.Count)\n}\n") == "10 nullable-unchecked")
+    check(Verdict("{a}if Clear(a) == a.Email \{\n    print(a.Email.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("{a}if a.Email == \"x\" \{\n    print(a.Email.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("{a}Clear(a)\nif \"x\" == a.Email \{\n    print(a.Email.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("class User(string? Email)\nstring Get() => \"x\"\nu = User(\"x\")\nif u.Email == Get() \{\n    print(u.Email.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("{b}if b.Items?[Drop(b)] != null \{\n    print(b.Items.Count)\n}\n") == "8 nullable-unchecked")
+    check(Verdict("{b}if b.Items?[Drop(b)] == null \{\n    print(0)\n} else \{\n    print(b.Items.Count)\n}\n") == "10 nullable-unchecked")
+    check(Verdict("{b}n = 7\nif b.Items?[Drop(b)] == n \{\n    print(b.Items.Count)\n}\n") == "9 nullable-unchecked")
+    check(Verdict("{b}n = 7\nif b.Items?[0] == n \{\n    print(b.Items.Count)\n}\n") == "ok true")
+    check(Verdict("{b}Drop(b)\nif b.Items?[0] != null \{\n    print(b.Items.Count)\n}\n") == "ok true")
 }
 
 test "a nullable value where its type stands, under an operator, as a condition, an index or a walk, or with a member, is nullable-unchecked at its line, where another type stands, or as an end of a range, type-mismatch (N2, C8)" {

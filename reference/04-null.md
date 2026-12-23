@@ -1218,8 +1218,10 @@ freed before the next line. Assigning a nullable value to a narrowed `mut` varia
 and makes it nullable again from that line on, so a use after it needs a new check (N2). That is what lets a loop walk a chain: `node = node.Next` assigns a nullable
 value to the variable the loop has just checked. The record marks as *(assumed)* what else
 counts as such an assignment: handing the variable to a `mut` parameter (M7), as `ref` does in
-C#, and a call of a `mut` method (M5) on a value that a narrowed path runs through. The cases
-assign.
+C#, and a call of a `mut` method (M5) on a value that a narrowed path runs through. The order
+counts inside a test too: an assignment in an arm, or a `mut` argument, that the test runs after it
+read the variable ends what the test would show of it, as in `a?.Email == Clear(mut a)`. The cases
+assign, and two hand the variable to a `mut` parameter inside a test.
 
 Case: [null/while-narrows.kz](../corpus/null/while-narrows.kz)
 
@@ -1283,6 +1285,93 @@ if email != null {
 }
 ```
 
+Case: [null/chain-mut-argument-ends-narrowing.kz](../corpus/null/chain-mut-argument-ends-narrowing.kz)
+```kurz
+// a chain of `?.` makes a value of its own, so the `mut` argument beside it is no error, and it changes the variable the chain
+// started from after the chain was read
+data Account(string? Email)
+
+string Clear(mut Account? account) {
+    account = null
+    return "a@example.com"
+}
+
+mut Account? a = Account("a@example.com")
+if a?.Email == Clear(mut a) {
+    // the two were equal, and `a` is null here
+    print(a.Email.Bytes.Count)
+}
+```
+
+Case: [null/chain-arm-assignment-ends-narrowing.kz](../corpus/null/chain-arm-assignment-ends-narrowing.kz)
+```kurz
+// an arm of `else` on the right side assigns the variable that the chain on the left side started from
+data NotFound
+
+int | NotFound Find(int id) => NotFound
+
+data Point(int? X)
+
+mut Point? p = Point(7)
+if p?.X == (Find(1) else {
+    NotFound => {
+        p = null
+        7
+    }
+}) {
+    print(p.X + 1)
+}
+```
+
+Case: [null/chain-mut-argument-keeps-narrowing.kz](../corpus/null/chain-mut-argument-keeps-narrowing.kz)
+```kurz
+// a `mut` argument ends nothing of a variable it does not change, nor of a path that the test reads after the call, an assignment
+// in a loop's body nothing of what the loop's last test shows, and an arm's on the right side of `&&` nothing where the value it
+// gives the variable is not `null` either
+data NotFound
+
+data Point(int? X)
+
+int | NotFound Find(int id) => NotFound
+
+Point? Make(int x) => Point(x)
+
+int Drop(mut Point? point) {
+    point = null
+    return 7
+}
+
+int Fill(mut Point? point) {
+    point = Point(8)
+    return 8
+}
+
+mut Point? p = Point(7)
+mut Point? other = Point(1)
+if p?.X == Drop(mut other) {
+    print(p.X + 1)
+}
+
+if Fill(mut p) == p?.X {
+    print(p.X + 1)
+}
+
+while p?.X != 9 {
+    p = Point(9)
+}
+
+print(p.X + 1)
+mut last = Make(1)
+if last?.X == 1 && (Find(1) else {
+    NotFound => {
+        last = Point(11)
+        1
+    }
+}) == 1 {
+    print(last.X ?? 0)
+}
+```
+
 ### N8 (decided, §4) A nullable result is not unwrapped
 
 `T?` is the union `T | null` (N1), and the unwrap rule (O2) is about unions. It does not apply
@@ -1343,6 +1432,10 @@ ends the narrowing, as `m[k]` does (§4, the owner, 2026-11-02, #110, comment 65
 Reading a field, `.Bytes` and `.Count` on a value, `==` on values that hold no instance of a class
 that names its fields, and a read of a map's entry by a key whose `==` runs no clause
 are none of them. *(this list is proposed)*
+A property is no field: its body runs at every read, so a read of one is a call, in a test of `null` too, and a test of a
+path through a property, `b.P.S != null`, narrows no other read of that path *(assumed, §4: K7's reading of a property's read)*.
+The order counts inside a test too: a call that the test runs after it read the path, the right side's in
+`a.Email == Clear(a)` or the index's in `b.Items?[Drop(b)] != null`, ends what the test would show of it.
 `print` is a call like any other. C# keeps such a path narrowed across the call (the .NET SDK
 10.0.204, 2026-10-08: no warning for a use after a call that sets the field to null, CS8602 for an
 unchecked use), which its analysis can afford because it only warns; here an unchecked use is an
@@ -1384,6 +1477,113 @@ int Drop(Bag b) {
 c = Bag([1])
 if c.Items != null {
     c.Items.Add(Drop(c))
+}
+```
+
+Case: [null/narrowed-through-property.kz](../corpus/null/narrowed-through-property.kz)
+```kurz
+// a property's body runs at every read, so a test of a path through one shows nothing of the next read, which here gives another box
+class Box(string? S)
+
+class Turn(mut int N) {
+    pub Box P => Fresh()
+
+    pub Box Fresh() {
+        N = N + 1
+        if N % 2 == 0 {
+            return Box(null)
+        }
+
+        return Box("abc")
+    }
+}
+
+b = Turn(0)
+if b.P.S != null {
+    // the second read of `b.P` gives a box with no string
+    print(b.P.S.Bytes.Count)
+}
+```
+
+Case: [null/narrowed-field-after-property.kz](../corpus/null/narrowed-field-after-property.kz)
+```kurz
+// a read of a property is a call, a read that a test of `null` makes among them: it can set the field a test before it showed
+class Account(mut string? Email) {
+    pub string? Last => Take()
+
+    pub string? Take() {
+        was = Email
+        Email = null
+        return was
+    }
+}
+
+a = Account("a@example.com")
+if a.Email != null {
+    if a.Last != null {
+        print(a.Email.Bytes.Count)
+    }
+}
+```
+
+Case: [null/equality-call-ends-narrowing.kz](../corpus/null/equality-call-ends-narrowing.kz)
+```kurz
+// the right side of the test runs after the left side was read, and its call sets the field the test would show
+class Account(mut string? Email)
+
+string Clear(Account account) {
+    account.Email = null
+    return "a@example.com"
+}
+
+a = Account("a@example.com")
+if a.Email == Clear(a) {
+    // `Email` was equal when it was read, and is null here
+    print(a.Email.Bytes.Count)
+}
+```
+
+Case: [null/conditional-index-call-ends-narrowing.kz](../corpus/null/conditional-index-call-ends-narrowing.kz)
+```kurz
+// the index of `?[` runs after the list was read, and its call sets the field that holds the list
+class Bag(mut List<int>? Items)
+
+int Drop(Bag bag) {
+    bag.Items = null
+    return 0
+}
+
+b = Bag([7])
+if b.Items?[Drop(b)] != null {
+    // `Items` was a list when it was read, and is null here
+    print(b.Items.Count)
+}
+```
+
+Case: [null/equality-call-keeps-narrowing.kz](../corpus/null/equality-call-keeps-narrowing.kz)
+```kurz
+// a call in a test ends nothing of a variable no call can change, nor of a path that the test reads after the call
+
+class Account(mut string? Email)
+
+int? Maybe() => 5
+
+int Five() => 5
+
+string Clear(Account account) {
+    account.Email = "abc"
+    return "abc"
+}
+
+x = Maybe()
+if x == Five() {
+    int y = x
+    print(y)
+}
+
+a = Account(null)
+if Clear(a) == a.Email {
+    print(a.Email.Bytes.Count)
 }
 ```
 

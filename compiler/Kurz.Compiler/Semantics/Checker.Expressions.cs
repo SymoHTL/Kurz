@@ -29,6 +29,11 @@ public sealed partial class Checker
         typed = ViewStands(expression, typed); // Z10
         expressionDepth--;
         model.RecordType(expression, typed); // the last reading stands: a call's literal argument is read a second time, against the parameter of the function picked
+        if (expression is NameExpression or MemberAccess)
+        {
+            endsAtRead[expression] = (changeableEnds, changedPaths.Count); // N7, N9: a change or a call after this read can change what it read
+        }
+
         if (expressionDepth == 0)
         {
             CheckReads(expression); // M7, over the whole expression once its parts are read
@@ -1402,6 +1407,11 @@ public sealed partial class Checker
         }
 
         var (left, right) = cls == OperatorClass.Logical ? Logical(b) : Operands(b.Left, b.Right, expected, cls);
+        if (cls == OperatorClass.Comparison)
+        {
+            endsAtComparison[b] = (changeableEnds, changedPaths.Count); // N3, N7, N9: what a test of the two sides shows held up to here
+        }
+
         if (b.Operator is TokenKind.EqualEqual or TokenKind.NotEqual && !left.IsError && !right.IsError && (Types.NonNull(left.Type) is not null || Types.NonNull(right.Type) is not null))
         {
             // section 4, the owner, 2026-10-30, "Lift == and !=": `null` equals `null` alone, and two values compare as their types do (N10)
