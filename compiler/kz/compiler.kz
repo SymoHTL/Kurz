@@ -5407,7 +5407,7 @@ Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<
         }
     }
 
-    // M4, issue 891: a call in an argument can store a copy of the value, which shares the block the place was found in
+    // M3, issue 891: a call in an argument can store a copy of the value, which shares the block the place was found in
     for k in 0..<path.Count {
         if IsBlock(e, owners[k]) {
             for a in args {
@@ -18005,7 +18005,7 @@ bool Mentions(Expr x, string id) {
     return found
 }
 
-// M4: whether an expression holds a call, or may: a part of it that this compiler does not walk counts as one that does, and an item
+// M3: whether an expression holds a call, or may: a part of it that this compiler does not walk counts as one that does, and an item
 // of a list is no call.
 bool Calls(Expr x) {
     mut found = false
@@ -19485,7 +19485,7 @@ test "a mut method on a variable's value or on this is read as a whole statement
     // M7: in an arm of `else` inside an expression, on a variable declared before it
     find = "data NotFound\nint | NotFound Find(int k) \{\n    if k == 1 \{\n        return k\n    }\n\n    return NotFound\n}\nint Same(int k) => k\n"
     check(Said("{p}{find}mut p = P(\"a\", 1)\nx = 1 + (Find(2) else \{\n    NotFound => \{\n        p.Add(1)\n        Same(2)\n    }\n})\nprint(x)\n") == "an assignment of a counted place, or a change of a list or a map, in an arm of `else` inside an expression, which the C# checker reads by M7")
-    // M4, issue 891: on a path through a block a call in an argument that names the variable, or in any argument on `this`, is not
+    // M3, issue 891: on a path through a block a call in an argument that names the variable, or in any argument on `this`, is not
     // read, and an argument without a call, or a call that names another value, is
     head = "data In(int N) \{\n    pub mut void Add(int k) \{\n        N = N + k\n    }\n}\ndata Wrap(In A, int K, Wrap? Rest) \{\n    pub mut void Run(Tree a, Tree b) \{\n"
     rest = "    }\n}\nclass Tree(mut Wrap Item)\nint Copied(Tree a, Tree b) \{\n    b.Item = a.Item\n    return 5\n}\nint Keep(Tree t, Wrap v) \{\n    t.Item = v\n    return 5\n}\n"

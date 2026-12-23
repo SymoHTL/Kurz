@@ -59,9 +59,9 @@ The four runs over pull request 8, all on 2026-10-02 and all outside CI:
 What follows from it:
 
 - The reviewer is pinned to `claude-opus-5-6` (`MODEL` in `review.py`) since 2026-12-22, the owner's
-  choice of that day; it was `claude-opus-5-5` before. Every price, time and count of findings in this
+  choice of that day; it was `claude-opus-5-5` before. Every other price, time and count of findings in this
   entry was measured on the models it names, none on `claude-opus-5-6`, so a bill counted from them is
-  an estimate for it. Changing the model means capturing the answers under `tools/review/fixtures/`
+  an estimate for it. Its first round in CI, pull request 890 on 2026-12-23 (run 51224250955), was 11 passes over 5 batches for 2.02 USD, 0.18 USD a pass. Changing the model means capturing the answers under `tools/review/fixtures/`
   again: the unit suite reads real answers of the pinned model.
 - A review costs batches times passes, and a batch needs at least two passes. An ordinary pull
   request of one batch: two passes, about 3 USD off the pipeline and about 0.5 USD in CI, about
