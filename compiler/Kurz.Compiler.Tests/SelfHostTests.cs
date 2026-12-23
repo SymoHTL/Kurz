@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 505;
+    private static readonly int Floor = 517;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -987,6 +987,165 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 print(lists)
                 print("{ints[19999] ?? 0} {named[199] ?? ""}")
                 print(walked["s"] ?? "")
+            }
+
+            round = round + 1
+        }
+
+        print(kept)
+
+        """;
+
+    /// <summary>
+    /// M5, M6, D16, R1: a program stage 1 builds whose <c>mut</c> methods of <c>data</c> types lose the place <c>this</c> is while they use
+    /// what they read from it lets go of every block once, under the fenced allocator and behind the count, as
+    /// <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/> holds it for strings, each value holding strings of 256
+    /// KiB. Through the instance that holds the value, a call gives its field another value while a hole's text of a field (<c>Mix</c>),
+    /// the whole value a method without <c>mut</c> was called on (<c>Is</c>), a list a <c>for</c> walks (<c>Walk</c>), a value known not
+    /// null passed to a function (<c>Read</c>) and the block a path from <c>this</c> passes (<c>Run</c>) are in use, and an argument
+    /// gives an instance another instance after the receiver's place in the first was found (<c>Turn</c>); <c>Tag</c> is a field of the
+    /// body with its value, in a block. This compiler's program is run under both without two of these shapes, whose values it
+    /// takes no count of and uses after their free (issue 888): <c>Is</c> is called there from outside the value with another shop, so that no call
+    /// replaces the value, and an assignment stands in the place of the call of <c>Run</c>, whose longer <c>Tag</c> adds one to the total
+    /// in each of the 300 rounds.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_block_a_mut_method_read_once()
+    {
+        List<string> Printed(int kept) => ["exit 0", "out: 262144 262145 262146 1", "out: 262144 262145 262146 1", "out: 262144 262145 262146 1", $"out: {kept}"];
+        var withoutRun = MutMethods.Replace("tree.Item.Run(tree)", "tree.Item = Wrap(Leaf(\"{tree.Item.In.S}.\"), null)", StringComparison.Ordinal);
+        var withoutBoth = withoutRun.Replace("if shop.Item.Ask(shop, Grown(\"b\", 18)) {", "if shop.Item.Is(Shop(Made(\"c\")), Grown(\"b\", 18)) {", StringComparison.Ordinal);
+        Assert.NotEqual(MutMethods, withoutRun);
+        Assert.NotEqual(withoutRun, withoutBoth);
+        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(Printed(12297), BuiltByStage1(MutMethods, name, runtime));
+            var compilation = Builder.Compile(SourceText.FromString("mut-methods.kz", withoutBoth), [], runtime, testBuild: true);
+            Assert.Equal(Printed(12597), Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-mut-methods-" + name))));
+        }
+    }
+
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_block_a_mut_method_read_once"/>.</summary>
+    private const string MutMethods = """
+        data Page(int N, string S, List<string> Lines) {
+            pub mut void Mix(Shop shop) {
+                S = "{S}-{Replaced(shop)}"
+                N = N + 1
+            }
+
+            pub mut bool Ask(Shop shop, string t) => Is(shop, t)
+
+            pub bool Is(Shop shop, string t) {
+                Replaced(shop)
+                return S == t && Lines.Count == 2
+            }
+
+            pub mut int Walk(Shop shop) {
+                mut n = 0
+                for line in Lines {
+                    Replaced(shop)
+                    n = n + line.Bytes.Count
+                }
+
+                return n
+            }
+
+            pub mut int Turn(int k) {
+                N = N + k
+                S = "{S}{k}"
+                return N
+            }
+        }
+
+        class Shop(mut Page Item)
+
+        data Leaf(string S) {
+            pub mut void Grow(Tree tree) {
+                S = "{S}+"
+                tree.Item = Wrap(Leaf(Grown("w", 18)), null)
+                S = "{S}*"
+            }
+        }
+
+        data Wrap(Leaf In, Wrap? Rest) {
+            pub string Tag = "{In.S}t"
+
+            pub mut void Run(Tree tree) {
+                In.Grow(tree)
+                In.S = "{In.S}."
+            }
+        }
+
+        class Tree(mut Wrap Item)
+
+        data Word(int N, string? T) {
+            pub mut int Read(Desk desk) {
+                if T != null {
+                    return Both(T, desk)
+                }
+
+                return 0
+            }
+        }
+
+        class Desk(mut Word Item)
+
+        class Outer(mut Shop In)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        string Replaced(Shop shop) {
+            shop.Item = Page(9, Grown("r", 18), [Grown("q", 18)])
+            return "c"
+        }
+
+        int Both(string t, Desk desk) {
+            desk.Item = Word(0, Grown("v", 18))
+            return t.Bytes.Count
+        }
+
+        int Swapped(Outer outer) {
+            outer.In = Shop(Page(20, Grown("k", 18), List<string>()))
+            return 2
+        }
+
+        Page Made(string seed) => Page(1, Grown(seed, 18), [Grown("l", 18), "m"])
+
+        mut round = 0
+        mut kept = 0
+        while round < 300 {
+            shop = Shop(Made("a"))
+            shop.Item.Mix(shop)
+            kept = kept + shop.Item.S.Bytes.Count - 262144 + shop.Item.N
+            shop.Item = Made("b")
+            if shop.Item.Ask(shop, Grown("b", 18)) {
+                kept = kept + 1
+            }
+
+            shop.Item = Made("d")
+            kept = kept + shop.Item.Walk(shop) - 262144
+            outer = Outer(Shop(Made("e")))
+            outer.In.Item.Turn(Swapped(outer))
+            kept = kept + outer.In.Item.N
+            tree = Tree(Wrap(Leaf(Grown("f", 18)), null))
+            tree.Item.Run(tree)
+            kept = kept + tree.Item.In.S.Bytes.Count - 262144 + tree.Item.Tag.Bytes.Count - 262144
+            desk = Desk(Word(1, Grown("g", 18)))
+            kept = kept + desk.Item.Read(desk) - 262144
+            mut page = Made("h")
+            copy = page
+            page.Turn(round % 7)
+            turned = page.Turn(1)
+            kept = kept + turned + copy.S.Bytes.Count - 262144
+            if round % 100 == 0 {
+                print("{shop.Item.S.Bytes.Count} {tree.Item.In.S.Bytes.Count} {page.S.Bytes.Count} {copy.N}")
             }
 
             round = round + 1

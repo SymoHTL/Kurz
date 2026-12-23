@@ -1792,8 +1792,10 @@ data Param(int Line, Type Type, string Id, bool Mut)
 // outside its class where it is `pub` (F9).
 data Function(int Line, Type Type, string Id, List<Param> Params, Block Body, bool Pub)
 
-// A field of a `data` type's primary constructor (D1), or of a class's, which `mut` lets a program assign (K1).
-data Field(int Line, Type Type, string Id, bool Mut)
+// A field of a `data` type's primary constructor (D1), or of a class's, which `mut` lets a program assign (K1); or of a `data` type's
+// body (`Body`, D16), after the primary constructor's, which its initializer gives, read outside its type where it is `Pub` (F9) and
+// assigned where it is `Mut`.
+data Field(int Line, Type Type, string Id, bool Mut, bool Body, bool Pub)
 
 // A `data` type (D1), whose fields are none where its declaration writes no parentheses (D8), or a class (K1).
 data Record(int Line, string Id, List<Field> Fields, bool Class)
@@ -2300,7 +2302,7 @@ Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
             return Unexpected(id)
         }
 
-        fields.Add(Field(id.Line, type, id.Text, false))
+        fields.Add(Field(id.Line, type, id.Text, false, false, false))
         SkipNewlines(c)
         separator = Take(c)
         if IsSign(separator, ")") {
@@ -2311,7 +2313,7 @@ Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
     }
 
     if IsSign(Peek(c), "\{") {
-        DataBody(c, name.Text, fields, mut methods)
+        DataBody(c, name.Text, mut fields, mut methods)
     }
 
     return Record(word.Line, name.Text, fields, false)
@@ -2319,11 +2321,15 @@ Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
 
 // D16: the body of a `data` type in braces, as the C# checker's `DeclareDataBodies` reads it: a method, `pub` or not, written as a
 // function (chapter 8) and read as a function of the file named by the type and the method, which takes the value first as `this`, as
-// a class's method is (ParseClass), and a field of the body, which no construction gives, `field-unassigned` where it has no `=`. A
-// method named like a field is `redeclared` (V9), at the method's line where the field of the body stands after it, as the C#
-// checker reads the fields first. A `mut` member (M5, M6), a field with its value, a method named `Equals` or
-// `GetHashCode`, which section 14 leaves open (K5), and a member that is no method or field are not read.
-void | Fail DataBody(Cursor c, string type, List<Field> fields, mut List<Function> methods) {
+// a class's method is (ParseClass), and a field of the body, `pub` and `mut` or not, after the fields of the primary constructor in
+// the order of the declarations, which no construction gives: `field-unassigned` where it has no `=`, else given by its initializer,
+// read as a function of the file named by the type, the field and `=`, which no name a program writes calls, whose one parameter is
+// the value being made, `this`, without `mut`, and whose body returns the value after `=`, as the C# checker's `DeclareDataField`
+// reads it. A method named like a field is `redeclared` (V9), at the method's line where the field of the body stands after it, as
+// the C# checker reads the fields first. A `mut` method takes the value as a `mut` parameter, by its place, and changes it there (M5,
+// M6, MutCall). A `mut` method named `Text`, a method named `Equals` or `GetHashCode`, which section 14 leaves open (K5), and a member
+// that is no method or field are not read.
+void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods) {
     Take(c)
     mut body = true
     while body {
@@ -2339,13 +2345,20 @@ void | Fail DataBody(Cursor c, string type, List<Field> fields, mut List<Functio
                 isPub = true
             }
 
+            mut isMut = false
             if IsWord(Peek(c), "mut") {
-                return Unsupported(t.Line, "a `mut` member of the body of a `data` type")
+                Take(c)
+                isMut = true
             }
 
             n = TypeLength(c, 0)
             if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsSign(PeekAt(c, n + 1), "(") {
                 f = ParseFunction(c)
+                if isMut && f.Id == "Text" {
+                    // A5: the C# checker says `not supported` to it too
+                    return Unsupported(f.Line, "a `mut` method named `Text` of a `data` type (D16, A5)")
+                }
+
                 if f.Id == "Equals" || f.Id == "GetHashCode" {
                     return Unsupported(f.Line, "a method named `{f.Id}` of a `data` type, which section 14 leaves open (D16, K5)")
                 }
@@ -2355,10 +2368,10 @@ void | Fail DataBody(Cursor c, string type, List<Field> fields, mut List<Functio
                 }
 
                 mut parameters = List<Param>()
-                parameters.Add(Param(f.Line, Named(type), "this", false))
+                parameters.Add(Param(f.Line, Named(type), "this", isMut))
                 parameters.AddRange(f.Params)
                 methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub))
-            } else if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsCapital(PeekAt(c, n)) && (PeekAt(c, n + 1).Kind == Tk.Newline || IsSign(PeekAt(c, n + 1), "}")) {
+            } else if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsCapital(PeekAt(c, n)) && (PeekAt(c, n + 1).Kind == Tk.Newline || IsSign(PeekAt(c, n + 1), "}") || IsSign(PeekAt(c, n + 1), "=")) {
                 id = PeekAt(c, n)
                 if IsWord(Peek(c), "void") {
                     // F4, D16: the C# checker gives `syntax` and then `field-unassigned` too
@@ -2377,9 +2390,24 @@ void | Fail DataBody(Cursor c, string type, List<Field> fields, mut List<Functio
                     }
                 }
 
-                return Fail(id.Line, "field-unassigned", "the field `{id.Text}` takes no value: it has no `=`, and no construction of `{type}` gives a field of its body (D16)")
+                if !IsSign(PeekAt(c, n + 1), "=") {
+                    return Fail(id.Line, "field-unassigned", "the field `{id.Text}` takes no value: it has no `=`, and no construction of `{type}` gives a field of its body (D16)")
+                }
+
+                written = ParseType(c)
+                Take(c)
+                sign = Take(c)
+                // L4: the value may stand on the line after the `=`, as a variable's may (ParseStatement)
+                SkipNewlines(c)
+                value = ParseExpr(c)
+                fields.Add(Field(id.Line, written, id.Text, isMut, true, isPub))
+                mut parameters = List<Param>()
+                parameters.Add(Param(id.Line, Named(type), "this", false))
+                mut items = List<Stmt>()
+                items.Add(Return(sign.Line, true, value))
+                methods.Add(Function(id.Line, written, "{type}.{id.Text}=", parameters, Block(items), false))
             } else {
-                return Unsupported(t.Line, "a member of the body of a `data` type other than a method or a field without a value")
+                return Unsupported(t.Line, "a member of the body of a `data` type other than a method or a field")
             }
         }
     }
@@ -2428,7 +2456,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods) {
             return Unsupported(id.Line, "{Describe(id)} as the name of a field of a class")
         }
 
-        fields.Add(Field(id.Line, type, id.Text, isMut))
+        fields.Add(Field(id.Line, type, id.Text, isMut, false, false))
         SkipNewlines(c)
         separator = Take(c)
         if IsSign(separator, ")") {
@@ -4057,7 +4085,9 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // `Continues` what held at each `break` and `continue` of the innermost loop, but for one no path reaches, with its way (Jump),
 // `TestIr`, `WhenTrue` and `WhenFalse` what the last test read shows where its value, of that IR, is true and where it is false
 // (Shows), and `Head`, `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head (Looped).
-// `Bare` is what a bare `throw` throws where the emitter reads (BareCase).
+// `Bare` is what a bare `throw` throws where the emitter reads (BareCase). `Initializing` is, in the initializer of a field of a `data`
+// type's body (DataBody), the place of that field among its type's fields, the fields before it the names the initializer reads; -1
+// elsewhere.
 class Emit(
     string File,
     bool Release,
@@ -4132,7 +4162,8 @@ class Emit(
     mut Map<string, int> Head,
     mut int HeadAt,
     mut Map<string, int> LoopNext,
-    mut BareCase Bare)
+    mut BareCase Bare,
+    mut int Initializing)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -4262,7 +4293,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare())
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1)
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -4531,7 +4562,7 @@ void | Fail Declarations(Emit e) {
 
             seen[f.Id] = 1
             type = Resolve(e, f.Type, f.Line, false)
-            fields.Add(Field(f.Line, type, f.Id, f.Mut))
+            fields.Add(Field(f.Line, type, f.Id, f.Mut, f.Body, f.Pub))
         }
 
         records.Add(Record(r.Line, r.Id, fields, r.Class))
@@ -4559,7 +4590,7 @@ void | Fail Declarations(Emit e) {
         mut parameters = List<Param>()
         for p in f.Params {
             type = Resolve(e, p.Type, p.Line, false)
-            if p.Mut && !IsList(type) && !IsMap(type) {
+            if p.Mut && p.Id != "this" && !IsList(type) && !IsMap(type) {
                 return Unsupported(p.Line, "a `mut` parameter of another type than a list or a map")
             }
 
@@ -5043,8 +5074,9 @@ bool IsClass(Emit e, Type type) {
 }
 
 // R2: whether the class `id` reaches itself through the types its fields hold, the fields of `data` values and classes, the cases
-// of unions and the items of lists, with a field marked `mut` on the way, as the C# checker judges it by the types alone; each type
-// is walked once for each of the two states of the way (`Seen`).
+// of unions and the items of lists, with a field of a class marked `mut` on the way, as the C# checker judges it by the types alone,
+// whose steps are a class's fields and not a `data` type's, a `mut` one of its body among them (D16); each type is walked once for
+// each of the two states of the way (`Seen`).
 bool Cycles(Emit e, string id) {
     e.Seen = Map<string, int>()
     for f in TheRecord(e, id).Fields {
@@ -5065,7 +5097,7 @@ bool Reaches(Emit e, Type type, string id, bool changed) {
             } else if !e.Seen.ContainsKey("{d.Name} {changed}") {
                 e.Seen["{d.Name} {changed}"] = 1
                 for f in TheRecord(e, d.Name).Fields {
-                    if !found && Reaches(e, f.Type, id, changed || f.Mut) {
+                    if !found && Reaches(e, f.Type, id, changed || (f.Mut && !f.Body)) {
                         found = true
                     }
                 }
@@ -5112,6 +5144,12 @@ int FieldIndex(Record r, string id) {
     return -1
 }
 
+// D16, F9: whether a field of the `data` type `owner` is out of sight where the emitter reads: a field of its body without `pub`
+// outside the type, its methods and the initializers of its fields, as the C# checker's `DataFieldVisible` reads it.
+bool Hidden(Emit e, string owner, Field f) => f.Body && !f.Pub && e.Class != owner
+
+string NotVisible(string owner, string id) => "`{id}` of `{owner}` is private to its type: a field of the body is visible outside it with `pub` (F9, D16)"
+
 // K1, K2: a field of an instance, of a counted type with a count of its own that the statement's region lets go of, since another
 // reference may assign the field while its value is in use, as the C# emitter's `InstanceField` reads it.
 Value InstanceField(Emit e, Type type, string instance, int at) {
@@ -5135,6 +5173,24 @@ Value This(Emit e) {
     t = Temp(e)
     Line(e, "  {t} = load {kind}, ptr {self.Slot}")
     return Value(self.Type, t, false)
+}
+
+// M5, M7: whether the code read is a `mut` method of a `data` type, whose `this` is a place its caller owns.
+bool ThroughPlace(Emit e) {
+    at = Find(e, "this")
+    return at >= 0 && e.Vars[at].Mut
+}
+
+// M5, R1: a value read from the `this` of a `mut` method, or a field of it, with a count of its own that the statement's region lets go
+// of: the place may be a field of an instance, which a call, or an assignment through another reference, gives another value while the
+// one read is in use; in a method without `mut` the caller keeps the value, which nothing changes, and it takes no count.
+Value Placed(Emit e, Value v) {
+    if ThroughPlace(e) && Counted(e, v.Type) {
+        Retained(e, v)
+        return Loose(e, v)
+    }
+
+    return v
 }
 
 // K1, K2, K7: `x.Field = value` through any reference to an instance, and `Field = value` inside a method, into a `mut` field alone,
@@ -5167,6 +5223,7 @@ void | Fail FieldWrite(Emit e, int line, Type type, string slot, List<string> pa
     StoreOver(e, given, FieldAt(e, type, instance, at))
     // N7, N9: after its value, the assignment ends what was known of every path a call can change, and of the field's path, which a
     // value whose type has no `null` makes known not null (Assigned), as the C# checker's `AssignThroughInstance` reads them
+    Moved(e)
     Unchangeable(e)
     Assigned(e, "{slot}.{f.Id}", f.Type, value.Type, 2)
 }
@@ -5174,8 +5231,11 @@ void | Fail FieldWrite(Emit e, int line, Type type, string slot, List<string> pa
 // K7: a call of a method on an instance, the instance read first and borrowed for the call, then the arguments as a function's, as
 // the C# emitter's `EmitMethodCall` makes it; a method without `pub` is called inside its class alone (F9), a name the class does
 // not declare is `unknown-name` (V10).
-Value | Fail MethodCall(Emit e, Call c, Value instance, string name, List<Expr> args) {
-    owner = TypeName(instance.Type)
+Value | Fail MethodCall(Emit e, Call c, Value instance, string name, List<Expr> args) => Called(e, c, MethodOf(e, c, instance.Type, name), args, instance.Ir)
+
+// The method of the name of a class or of a `data` type, in sight where the call stands (F9).
+Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
+    owner = TypeName(type)
     at = FindFunction(e, "{owner}.{name}")
     if at < 0 {
         return Fail(c.Line, "unknown-name", "`{owner}` has no method `{name}` (V10)")
@@ -5183,14 +5243,194 @@ Value | Fail MethodCall(Emit e, Call c, Value instance, string name, List<Expr> 
 
     f = e.Functions[at]
     if !f.Pub && e.Class != owner {
-        if !IsClass(e, instance.Type) {
+        if !IsClass(e, type) {
             return Fail(c.Line, "not-visible", "the method `{name}` of `{owner}` has no `pub` and is called outside its type (F9, D16)")
         }
 
         return Fail(c.Line, "not-visible", "the method `{name}` of `{owner}` has no `pub` and is called outside its class (F9)")
     }
 
-    return Called(e, c, f, args, instance.Ir)
+    return f
+}
+
+// M5, D16: whether the method of the name of a `data` type is `mut`.
+bool MutMethod(Emit e, Type type, string name) => DataMethod(e, type, name) && e.Functions[FindFunction(e, "{TypeName(type)}.{name}")].Params[0].Mut
+
+// M5: the type of a place a `mut` method may change, a variable in sight, a field named alone in a method, or a path of fields from
+// one, each of its declared type; `NoType()` for any other expression, a path through a value that may be `null` among them.
+Type PlaceType(Emit e, Expr x) {
+    mut type = NoType()
+    match x {
+        Name n => {
+            at = Find(e, n.Id)
+            if at >= 0 {
+                type = e.Vars[at].Type
+            } else if e.Class != "" && !e.Sees.ContainsKey(n.Id) && (e.Initializing < 0 || FieldIndex(TheRecord(e, e.Class), n.Id) < e.Initializing) {
+                type = FieldType(e, RecordType(e.Class), n.Id)
+            }
+        }
+        Member m => type = FieldType(e, PlaceType(e, m.Target), m.Id)
+        else => type = NoType()
+    }
+
+    return type
+}
+
+// The declared type of a field of a `data` value or an instance, `NoType()` where the type has none of the name.
+Type FieldType(Emit e, Type owner, string id) {
+    mut type = NoType()
+    match owner {
+        DataOf d => {
+            if e.RecordAt.ContainsKey(d.Name) {
+                r = TheRecord(e, d.Name)
+                at = FieldIndex(r, id)
+                if at >= 0 {
+                    type = r.Fields[at].Type
+                }
+            }
+        }
+        else => type = NoType()
+    }
+
+    return type
+}
+
+// M5, M6, M7, D16: a call of a `mut` method of a `data` type on the place `target` names (PlaceType), or, for a method named alone
+// in a method of its type, on `this`: the place found before the arguments are read, the method given it as a `mut` parameter, as the
+// C# emitter's `EmitDataMethodCall` and `CollectionPlace` make it. The place is a field of an instance, found in the block of the
+// instance, which the variable or the read of the field that holds it keeps (InstanceField); or a variable, or a path of fields of
+// one, each block on the way copied first (WritablePath). A field of an instance or a variable without `mut` is `mut-required`, after
+// the errors of the arguments, as the C# checker's `MutPlace` gives it. A path past a field of an instance, which the C# checker does
+// not read either, a field of the body without `mut` on the path (D16), and an argument that gives a counted value and names the
+// variable or a field of `this`, which the method may let go of while the argument is in use, are not read, nor is a call on the value
+// of a variable or on `this` that is not its statement whole or the value of a declaration whole, whose other operands may have
+// borrowed from it: the C# checker refuses the reads that do as `changed-while-held` (M7). A field of an instance is read with a count
+// of its own (InstanceField), so a call on one stands in any expression, as the C# checker reads it.
+Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<Expr> args) {
+    f = MethodOf(e, c, PlaceType(e, target), name)
+    mut path = List<string>()
+    mut root = ""
+    mut at = target
+    mut walking = true
+    while walking {
+        match at {
+            Member m => {
+                path.Insert(0, m.Id)
+                at = m.Target
+            }
+            Name n => {
+                root = n.Id
+                walking = false
+            }
+            else => walking = false
+        }
+    }
+
+    if Find(e, root) < 0 {
+        // K7, D16: a field of `this` named alone
+        path.Insert(0, root)
+        root = "this"
+    }
+
+    v = e.Vars[Find(e, root)]
+    v.Read = true
+    mut type = v.Type
+    mut owners = List<Type>()
+    mut indexes = List<int>()
+    mut through = -1
+    for k in 0..<path.Count {
+        r = TheRecord(e, TypeName(type))
+        i = FieldIndex(r, path[k])
+        if Hidden(e, r.Id, r.Fields[i]) {
+            return Fail(c.Line, "not-visible", NotVisible(r.Id, path[k]))
+        }
+
+        if IsClass(e, type) {
+            through = k
+        } else if r.Fields[i].Body && !r.Fields[i].Mut {
+            return Unsupported(c.Line, "a `mut` method on a field of the body without `mut`, which its initializer alone gives (M5, D16)")
+        }
+
+        owners.Add(type)
+        indexes.Add(i)
+        type = r.Fields[i].Type
+    }
+
+    if through >= 0 {
+        if through < path.Count - 1 {
+            return Unsupported(c.Line, "a `mut` method on a value held by a field of an instance (K2, M5)")
+        }
+
+        holder = owners[through]
+        mut self = Value(holder, "", false)
+        match target {
+            Member m => self = Evaluate(e, m.Target, NoType())
+            else => self = This(e)
+        }
+
+        if !TheRecord(e, TypeName(holder)).Fields[indexes[through]].Mut {
+            Called(e, c, f, args, "undef")
+            return Fail(c.Line, "mut-required", "`{name}` changes the value it is called on, and `{path[through]}` of `{TypeName(holder)}` is a field without `mut` (M5, K1)")
+        }
+
+        return Called(e, c, f, args, FieldAt(e, holder, self.Ir, indexes[through]))
+    }
+
+    self = root == "this"
+    if !v.Mut {
+        Called(e, c, f, args, "undef")
+        if self {
+            return Fail(c.Line, "mut-required", "`{name}` changes the value it is called on, and a method without `mut` changes nothing of the value it was called on (M5, D16)")
+        }
+
+        return Fail(c.Line, "mut-required", "`{name}` changes the value it is called on, and `{root}` was declared without `mut` (M5)")
+    }
+
+    if !whole {
+        return Unsupported(c.Line, "a call of a `mut` method on the value of a variable or on `this` that is not its statement whole or the whole value of a declaration")
+    }
+
+    if v.Depth < e.Kept {
+        return Unsupported(c.Line, ArmAssigns())
+    }
+
+    for k in 0..<args.Count {
+        if k + 1 < f.Params.Count && Counted(e, f.Params[k + 1].Type) && (Mentions(args[k], root) || (self && MentionsField(e, args[k]))) {
+            return Unsupported(c.Line, "an argument of a `mut` method that names the value the method changes")
+        }
+    }
+
+    mut place = v.Slot
+    if path.Count > 0 {
+        found = WritablePath(e, v.Slot, owners, indexes)
+        place = found.Place
+        if self {
+            // R1: the block the place stands in, held to the end of the statement: the value of `this` may be given another while the
+            // method runs, through the instance whose field holds it, which lets go of that block
+            Retained(e, found.Block)
+            Loose(e, found.Block)
+        }
+    }
+
+    made = Called(e, c, f, args, place)
+    mut changed = v.Slot
+    if path.Count > 0 {
+        changed = "{v.Slot}.{string.Join(".", path)}"
+    }
+
+    Stale(e, changed)
+    return made
+}
+
+// M7: whether an expression in a method of a `data` type names a field of `this`, or may (Mentions).
+bool MentionsField(Emit e, Expr x) {
+    for f in TheRecord(e, e.Class).Fields {
+        if Mentions(x, f.Id) {
+            return true
+        }
+    }
+
+    return false
 }
 
 // D16: whether a value of the type is a `data` value whose type's body declares a method of the name.
@@ -5227,6 +5467,7 @@ void | Fail Showable(Emit e, Type type, int line) {
         }
 
         // N9: the text of an instance is its `Text()`, a call (Unchangeable)
+        Moved(e)
         Unchangeable(e)
         return
     }
@@ -5242,6 +5483,7 @@ void | Fail Showable(Emit e, Type type, int line) {
             return Fail(line, "not-visible", "the `Text()` of `{TypeName(type)}` has no `pub` (A9)")
         }
 
+        Moved(e)
         Unchangeable(e)
         return
     }
@@ -6643,8 +6885,14 @@ void | Fail EmitFunction(Emit e, Function f) {
     debug = Subprogram(e, f.Id, "f.{f.Id}.{f.Line}", f.Line)
     e.InFunction = true
     e.Class = ""
+    e.Initializing = -1
     if f.Id.Contains(".") {
         e.Class = f.Id.Split(".")[0]
+        member = f.Id.Split(".")[1]
+        if member.EndsWith("=") {
+            // D16: the initializer of a field of the body (DataBody)
+            e.Initializing = FieldIndex(TheRecord(e, e.Class), member.Substring(0, member.Bytes.Count - 1))
+        }
     }
 
     e.Returns = f.Type
@@ -7179,7 +7427,7 @@ Map<string, int> Both(Map<string, int> a, Map<string, int> b) {
     return both
 }
 
-// N3: the paths both sets hold.
+// N3: the paths both sets hold, each stale where either holds it stale (Stale).
 Map<string, int> Common(Map<string, int> a, Map<string, int> b) {
     if a.Count == 0 {
         return a
@@ -7187,15 +7435,30 @@ Map<string, int> Common(Map<string, int> a, Map<string, int> b) {
 
     mut common = Map<string, int>()
     for k, v in a {
-        if b.ContainsKey(k) {
-            common[k] = v
+        other = b[k] ?? 0
+        if other > 0 {
+            common[k] = Max(v, other)
         }
     }
 
     return common
 }
 
-bool Same(Map<string, int> a, Map<string, int> b) => a.Count == b.Count && Common(a, b).Count == a.Count
+// Whether two sets hold the same paths, each stale in both or in neither (Stale).
+bool Same(Map<string, int> a, Map<string, int> b) {
+    if a.Count != b.Count {
+        return false
+    }
+
+    for k, v in a {
+        other = b[k] ?? 0
+        if other == 0 || (v == 3) != (other == 3) {
+            return false
+        }
+    }
+
+    return true
+}
 
 // C5, N3: a `while`, read from its head (Rounds): its condition before each round, its body with what the condition shows where it
 // is true, and after it what the condition shows where it is false, joined with what held at each `break` a path reaches (LoopEnded);
@@ -7308,7 +7571,7 @@ void | Fail Looped(Emit e, Stmt s, string exit, string again) {
             Fail f => return Unstood(f, line, empty)
         }
 
-        if read && e.LoopNext.Count == e.Head.Count {
+        if read && Same(e.LoopNext, e.Head) {
             // the state before the loop is let go of, so that the module's text has one holder again
             saved = e
             return
@@ -7345,7 +7608,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare)
+Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -7809,8 +8072,8 @@ void | Fail EmitAssign(Emit e, Assign a) {
     if at < 0 && e.Class != "" && FieldIndex(TheRecord(e, e.Class), a.Id) >= 0 {
         // K7: a field of the instance assigned by its name alone
         if !IsClass(e, RecordType(e.Class)) {
-            // M5, M6, D16: a field of the `data` value a method without `mut` runs on, the one kind of method stage 1 reads
-            return Fail(a.Line, "assign-immutable", "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)")
+            // M5, M6, D16: a field of the `data` value the method runs on, a path from `this`
+            return EmitSetField(e, SetField(a.Line, a.Id, List<string>(), a.Value))
         }
 
         if e.Sees.ContainsKey(a.Id) {
@@ -7873,9 +8136,21 @@ void | Fail EmitAssign(Emit e, Assign a) {
 // V10), as `Load` gives a read of it. The value stored is counted as R1 counts a string a field holds: taken over from its
 // region, or counted once more where something else holds it (`Owned`), and the value it overwrites let go of after the store
 // (`StoreOver`); a `data` value is a structure in its variable's own place, no block, but where IsBlock reads its type as one,
-// which the path copies before it writes into it (D10, WritablePath).
+// which the path copies before it writes into it (D10, WritablePath). M5, M6, D16: in a method of a `data` type a field named alone is
+// a path from `this`, which a `mut` method changes in its caller's place, and one without `mut` does not, `assign-immutable`.
 void | Fail EmitSetField(Emit e, SetField s) {
     at = Find(e, s.Root)
+    if at < 0 && e.Class != "" && !IsClass(e, RecordType(e.Class)) && FieldIndex(TheRecord(e, e.Class), s.Root) >= 0 {
+        if e.Sees.ContainsKey(s.Root) {
+            // W1: such a name is the field, as the C# checker reads it since issue 827, a reading stage 1 does not make
+            return Unsupported(s.Line, "a field named alone as a name every file sees")
+        }
+
+        mut path = [s.Root]
+        path.AddRange(s.Path)
+        return EmitSetField(e, SetField(s.Line, "this", path, s.Value))
+    }
+
     if at < 0 {
         if e.InFunction && e.TopNames.ContainsKey(s.Root) {
             return Fail(s.Line, "unknown-name", "`{s.Root}` is a top-level variable, which a top-level function does not read (F16, V10)")
@@ -7890,7 +8165,8 @@ void | Fail EmitSetField(Emit e, SetField s) {
         return FieldWrite(e, s.Line, v.Type, v.Slot, s.Path, s.Value)
     }
 
-    fixed = v.Kind != 0 || !v.Mut
+    self = s.Root == "this"
+    fixed = !v.Mut || (v.Kind != 0 && !self)
     mut type = v.Type
     mut indexes = List<int>()
     mut owners = List<Type>()
@@ -7934,6 +8210,17 @@ void | Fail EmitSetField(Emit e, SetField s) {
                     next = r.Fields[i].Type
                 }
             }
+
+            // D16, F9: through a `mut` root, a field of the body out of sight is `not-visible`, and one without `mut`, which its
+            // initializer alone gives, `assign-immutable`, at the field, as the C# checker reads each step; through another root the
+            // root's `assign-immutable` comes first
+            if found >= 0 && !fixed && Hidden(e, owner, r.Fields[found]) {
+                return Fail(s.Line, "not-visible", NotVisible(owner, id))
+            }
+
+            if found >= 0 && !fixed && r.Fields[found].Body && !r.Fields[found].Mut {
+                return Fail(s.Line, "assign-immutable", "`{id}` is a field of the body without `mut`, which its initializer alone gives (D16)")
+            }
         }
 
         if found < 0 {
@@ -7958,6 +8245,10 @@ void | Fail EmitSetField(Emit e, SetField s) {
         type = next
     }
 
+    if fixed && self {
+        return Fail(s.Line, "assign-immutable", "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)")
+    }
+
     if fixed {
         return Fail(s.Line, "assign-immutable", "`{s.Root}` was declared without `mut`: nothing reachable through it changes (D4, M4)")
     }
@@ -7975,7 +8266,7 @@ void | Fail EmitSetField(Emit e, SetField s) {
 
     value = Owned(e, Given(e, s.Value, type))
     given = Coerce(e, value, type, s.Line)
-    StoreOver(e, given, WritablePath(e, v.Slot, owners, indexes))
+    StoreOver(e, given, WritablePath(e, v.Slot, owners, indexes).Place)
     // N7, N9: after its value, the assignment ends what was known of every path a call can change, and of the path and every path
     // through it, which it makes known not null where it is nullable and the value is not (Assigned), as kind 1, which no call
     // ends: a root that holds an instance goes to FieldWrite, and a path that passes a field that holds an instance is `not
@@ -7987,8 +8278,9 @@ void | Fail EmitSetField(Emit e, SetField s) {
 // M4, M3: the place of a path of fields from a variable's slot, as the C# emitter's `WritablePath` finds it: each plain `data` value on
 // it changes in its place, the steps through them one `getelementptr`, and a block after it was copied into the place that held it
 // (`copy`, OtherHelper), since another value may hold the same block, the place letting go of the block it held.
-string WritablePath(Emit e, string slot, List<Type> owners, List<int> indexes) {
+Writable WritablePath(Emit e, string slot, List<Type> owners, List<int> indexes) {
     mut place = slot
+    mut block = Value(NoType(), "", false)
     mut whole = owners[0]
     mut steps = List<string>()
     for k in 0..<owners.Count {
@@ -8007,6 +8299,7 @@ string WritablePath(Emit e, string slot, List<Type> owners, List<int> indexes) {
             Line(e, "  {copy} = call ptr {OtherHelper(e, "copy", owner)}(ptr {old})")
             Line(e, "  store ptr {copy}, ptr {place}")
             Released(e, Value(owner, old, false))
+            block = Value(owner, copy, false)
             place = FieldAt(e, owner, copy, indexes[k])
         } else {
             if steps.Count == 0 {
@@ -8023,8 +8316,11 @@ string WritablePath(Emit e, string slot, List<Type> owners, List<int> indexes) {
         place = at
     }
 
-    return place
+    return Writable(place, block)
 }
+
+// The place WritablePath found and the block it stands in, the last one it copied, of `NoType()` where the path passes none.
+data Writable(string Place, Value Block)
 
 void | Fail EmitDeclare(Emit e, Declare d) {
     Fresh(e, d.Id, d.Line)
@@ -9845,6 +10141,12 @@ Value | Fail Load(Emit e, Name n) {
     }
 
     at = Find(e, n.Id)
+    if at < 0 && e.Initializing >= 0 && (FieldIndex(TheRecord(e, e.Class), n.Id) >= e.Initializing || FindFunction(e, "{e.Class}.{n.Id}") >= 0) {
+        // D16, V10: in the initializer of a field of the body, the field, one after it and a method of the type are no names, as the C#
+        // checker's copy of the initializer reads them
+        return Fail(n.Line, "unknown-name", "no `{n.Id}` is visible here (V10)")
+    }
+
     if at < 0 && e.Class != "" && FieldIndex(TheRecord(e, e.Class), n.Id) >= 0 {
         // K7: a field of the instance by its name alone (`knowledge/a-name-without-a-variable-may-be-a-field.md`)
         if e.Sees.ContainsKey(n.Id) {
@@ -9855,9 +10157,9 @@ Value | Fail Load(Emit e, Name n) {
         self = This(e)
         field = FieldIndex(TheRecord(e, e.Class), n.Id)
         if !IsClass(e, self.Type) {
-            // D16: a field of the `data` value a method runs on, read from it as a member of a `data` value is, with no count of its own:
-            // nothing the method's body runs changes the value its caller passed
-            return Narrowed(e, n, Value(TheRecord(e, e.Class).Fields[field].Type, FieldOf(e, self.Type, self.Ir, field), false))
+            // D16: a field of the `data` value a method runs on, read from it as a member of a `data` value is, in a `mut` method with a
+            // count of its own (Placed)
+            return Narrowed(e, n, Placed(e, Value(TheRecord(e, e.Class).Fields[field].Type, FieldOf(e, self.Type, self.Ir, field), false)))
         }
 
         return Narrowed(e, n, InstanceField(e, self.Type, self.Ir, field))
@@ -10099,6 +10401,10 @@ Value | Fail MemberOfValue(Emit e, Member m, Value target) {
             if r.Fields[i].Id == m.Id {
                 if IsClass(e, target.Type) {
                     return Narrowed(e, m, InstanceField(e, target.Type, target.Ir, i))
+                }
+
+                if Hidden(e, owner, r.Fields[i]) {
+                    return Fail(m.Line, "not-visible", NotVisible(owner, m.Id))
                 }
 
                 return Narrowed(e, m, Value(r.Fields[i].Type, FieldOf(e, target.Type, target.Ir, i), false))
@@ -10468,6 +10774,7 @@ Value | Fail CallOf(Emit e, Call c) {
 
     if c.Callee.StartsWith("?.") || (c.Callee.StartsWith(".") && c.Args.Count > 0 && InChain(c.Args[0])) {
         // N5: a call after `?.` or in a chain, a value of its own that the caller makes loose, none of a `void` call (ChainCall)
+        e.Whole = false
         call = ChainCall(e, c, false)
         return call.Value
     }
@@ -10516,18 +10823,30 @@ Value | Fail CallOf(Emit e, Call c) {
         return Fail(c.Line, "syntax", "a value of an enum is no call of its type (D18)")
     }
 
-    if e.Overloaded.ContainsKey(c.Callee) && (e.Class == "" || FindFunction(e, "{e.Class}.{c.Callee}") < 0) {
+    // D16, V10: in the initializer of a field of the body a method of the type is no name, and a function of the file of its name is
+    // called (DataBody)
+    method = e.Class != "" && e.Initializing < 0 && FindFunction(e, "{e.Class}.{c.Callee}") >= 0
+    if e.Initializing >= 0 && FindFunction(e, "{e.Class}.{c.Callee}") >= 0 && FindFunction(e, c.Callee) < 0 {
+        return Fail(c.Line, "unknown-name", "no `{c.Callee}` is visible here (V10)")
+    }
+
+    if e.Overloaded.ContainsKey(c.Callee) && !method {
         return Called(e, c, Overload(e, c), c.Args, "")
     }
 
     at = FindFunction(e, c.Callee)
-    if e.Class != "" && FindFunction(e, "{e.Class}.{c.Callee}") >= 0 {
+    if method {
         if at >= 0 {
             return Unsupported(c.Line, "a call inside a class of a name both a method of it and a function of the file have")
         }
 
-        // K7: a method of the instance by its name alone, on `this`
-        return MethodCall(e, c, This(e), c.Callee, c.Args)
+        if MutMethod(e, RecordType(e.Class), c.Callee) {
+            // M5, D16: a `mut` method of the value by its name alone, on the place `this` is
+            return MutCall(e, c, e.Whole, Name(c.Line, "this"), c.Callee, c.Args)
+        }
+
+        // K7: a method of the instance by its name alone, on `this`, a `data` value whole with a count of its own in a `mut` method
+        return MethodCall(e, c, Placed(e, This(e)), c.Callee, c.Args)
     }
 
     if at < 0 {
@@ -10751,9 +11070,10 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
     mut skip = 0
     mut parts = List<string>()
     if first != "" {
-        // K7, D16: an instance by its address, a `data` value as its type holds it, borrowed for the call
+        // K7, D16: an instance by its address, a `data` value as its type holds it, borrowed for the call; M5: the place of the value a
+        // `mut` method changes (MutCall)
         skip = 1
-        if IsClass(e, f.Params[0].Type) {
+        if IsClass(e, f.Params[0].Type) || f.Params[0].Mut {
             parts.Add("ptr {first}")
         } else {
             parts.Add("{Ir(f.Params[0].Type)} {first}")
@@ -10803,6 +11123,7 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
 
     arguments = string.Join(", ", parts)
     At(e, c.Line)
+    Moved(e)
     if f.Type == VoidType() {
         Line(e, "  call void {Symbol(f)}({arguments})")
         return Value(VoidType(), "", false)
@@ -10814,7 +11135,8 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
 }
 
 // D2: a `data` value, made by its type's name and an argument for each field in order, each given as its field's type takes it
-// (Coerce), a block's after them all (MakeBlock); a call with other than an argument for each field is `argument-mismatch` (D11), a
+// (Coerce), a block's after them all (MakeBlock), then the fields of its body (BodyFields, D16); a call with other than an argument
+// for each field of the primary constructor is `argument-mismatch` (D11), a
 // call of a type without fields, whose value is its bare name, `syntax` (D8). An argument put into the value is counted as R1
 // counts a string a field holds: taken over from its region, or counted once more where something else holds it; a `data` value
 // is a structure in its variable's own place, no block, but where IsBlock reads its type as one (D10).
@@ -10824,8 +11146,16 @@ Value | Fail EmitRecord(Emit e, Call c) {
         return Fail(c.Line, "syntax", "the value of `{r.Id}` is the bare name, with no `()` (D8)")
     }
 
-    if c.Args.Count != r.Fields.Count {
-        return Fail(c.Line, "argument-mismatch", "the call passes {c.Args.Count} arguments to {r.Fields.Count} fields (D11)")
+    // D16: an argument for each field of the primary constructor, which stand before the fields of the body
+    mut primary = 0
+    for f in r.Fields {
+        if !f.Body {
+            primary = primary + 1
+        }
+    }
+
+    if c.Args.Count != primary {
+        return Fail(c.Line, "argument-mismatch", "the call passes {c.Args.Count} arguments to {primary} fields (D11)")
     }
 
     type = RecordType(r.Id)
@@ -10853,9 +11183,15 @@ Value | Fail EmitRecord(Emit e, Call c) {
     }
 
     if block {
+        // D16: the fields of the body start as zero in the block, as the C# emitter's `Make` writes them
+        while values.Count < r.Fields.Count {
+            values.Add("zeroinitializer")
+        }
+
         made = MakeBlock(e, type, values)
     }
 
+    made = BodyFields(e, r, made, c.Line)
     for ir in taken {
         mut i = e.Held.Count - 1
         while i >= 0 && e.Held[i].Ir != ir {
@@ -10870,11 +11206,37 @@ Value | Fail EmitRecord(Emit e, Call c) {
     return Value(type, made, false)
 }
 
+// D16, D5: the fields of a type's body, each given by its initializer (DataBody), called in the order of their declarations with the
+// value as made so far, borrowed for the call, whose result the value takes over, put into the plain value or stored into the block
+// over the zero or the value a copy shares with its source, which it holds no count of, as the C# emitter's `BodyFields` makes them
+// after a construction and after `with`.
+string BodyFields(Emit e, Record r, string made, int line) {
+    type = RecordType(r.Id)
+    mut value = made
+    for i in 0..<r.Fields.Count {
+        f = r.Fields[i]
+        if f.Body {
+            At(e, line)
+            Moved(e)
+            given = Got(e, "call {Ir(f.Type)} {Symbol(e.Functions[FindFunction(e, "{r.Id}.{f.Id}=")])}({Ir(type)} {value})")
+            if IsBlock(e, type) {
+                Line(e, "  store {Ir(f.Type)} {given}, ptr {FieldAt(e, type, value, i)}")
+            } else {
+                value = Got(e, "insertvalue {Ir(type)} {value}, {Ir(f.Type)} {given}, {i}")
+            }
+        }
+    }
+
+    return value
+}
+
 // D5: a copy of a `data` value with the fields it names set to new values, as the C# emitter's `EmitWith` makes it: the value read,
 // then each field's value in the order written, given as its field's type takes it (Coerce) and taken over or counted once more as an
-// argument of EmitRecord is; then the copy holds those values and a count of each counted value of a field it keeps. A value of
-// another type is `type-mismatch` and a nullable one `nullable-unchecked` (D5, N2), a field the type does not have `unknown-name`
-// (V10), as the C# checker's `CheckWith` reads them; a type laid out as a block (IsBlock) and a field given twice are not read. The
+// argument of EmitRecord is; then the copy holds those values and a count of each counted value of a field of the primary
+// constructor it keeps, and its fields of the body are computed again (BodyFields, D16). A value of another type is `type-mismatch`
+// and a nullable one `nullable-unchecked` (D5, N2), a field the type does not have `unknown-name` (V10), a field of the body
+// `assign-immutable` (D16), as the C# checker's `CheckWith` reads them; a type laid out as a block (IsBlock) and a field given twice
+// are not read. The
 // value read is
 // borrowed while the fields' values run, as a field read is, and the copy counts the fields it keeps after them: nothing changes the
 // variable it is read from in the statement, since a function reaches no variable of its caller (F16), a `mut` argument stands only
@@ -10924,6 +11286,11 @@ Value | Fail EmitWith(Emit e, Call w) {
             return Fail(LineOf(w.Args[k]), "unknown-name", "`{r.Id}` has no field `{names[k]}` (D5)")
         }
 
+        if r.Fields[i].Body {
+            // D5, D16: `with` computes the fields of the body again from the copy's
+            return Fail(LineOf(w.Args[k]), "assign-immutable", "`{names[k]}` is a field of the body, which its initializer gives (D16)")
+        }
+
         if indexes.Contains(i) {
             return Unsupported(LineOf(w.Args[k]), "a field given twice in `with`")
         }
@@ -10943,7 +11310,7 @@ Value | Fail EmitWith(Emit e, Call w) {
 
     mut copy = target.Ir
     for i in 0..<r.Fields.Count {
-        if !indexes.Contains(i) && Counted(e, r.Fields[i].Type) {
+        if !indexes.Contains(i) && !r.Fields[i].Body && Counted(e, r.Fields[i].Type) {
             Retained(e, Value(r.Fields[i].Type, FieldOf(e, type, target.Ir, i), false))
         }
     }
@@ -10953,6 +11320,9 @@ Value | Fail EmitWith(Emit e, Call w) {
         Line(e, "  {t} = insertvalue {Ir(type)} {copy}, {Ir(r.Fields[indexes[k]].Type)} {values[k]}, {indexes[k]}")
         copy = t
     }
+
+    // D16: the fields of the body computed again from the copy, over the values it shares with its source
+    copy = BodyFields(e, r, copy, w.Line)
 
     for ir in taken {
         mut i = e.Held.Count - 1
@@ -15049,6 +15419,8 @@ bool IsFormat(string format) {
 // the statement's region lets go of (InstanceField), so that a method of the instance that assigns the field while an argument
 // runs, `b.Xs.Contains(b.Drop())`, leaves the walk the block it read, as stage 1's fenced program of lists holds.
 Value | Fail EmitMemberCall(Emit e, Call m) {
+    whole = e.Whole
+    e.Whole = false
     mut named = ""
     match m.Args[0] {
         Name n => named = n.Id
@@ -15105,6 +15477,15 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return Unsupported(m.Line, Chainless())
     }
 
+    if MutMethod(e, PlaceType(e, m.Args[0]), After(m.Callee, 1)) {
+        mut rest = List<Expr>()
+        for k in 1..<m.Args.Count {
+            rest.Add(m.Args[k])
+        }
+
+        return MutCall(e, m, whole, m.Args[0], After(m.Callee, 1), rest)
+    }
+
     if (named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type)) || ListOwner(e, m.Args[0]) != "" {
         return EmitListCall(e, m)
     }
@@ -15144,6 +15525,10 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
             }
 
             rest.Add(m.Args[k])
+        }
+
+        if MutMethod(e, target.Type, After(m.Callee, 1)) {
+            return Placeless(e, m, target, rest)
         }
 
         return MethodCall(e, m, target, After(m.Callee, 1), rest)
@@ -15243,6 +15628,27 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
     }
 
     return Unsupported(m.Line, "the member `{id}` of a string")
+}
+
+// M5, D16: a `mut` method called on a value that MutCall reads no place of: on what a call or a copy by `with` gives, `mut-required`,
+// after the errors of the arguments, as the C# checker's `MutPlace` gives it, since no `mut` variable reaches the value; on an item of a
+// list or a value of a map (M9), which the C# checker does not read either, on a variable or a field known not null, after `?.` and on
+// any other value, not read.
+Value | Fail Placeless(Emit e, Call m, Value target, List<Expr> args) {
+    id = After(m.Callee, 1)
+    f = MethodOf(e, m, target.Type, id)
+    mut made = false
+    match m.Args[0] {
+        Call c => made = !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?") && !InChain(m.Args[0])
+        else => made = false
+    }
+
+    if made {
+        Called(e, m, f, args, "undef")
+        return Fail(m.Line, "mut-required", "`{id}` changes the value it is called on, and only a value reachable through a `mut` variable changes (M5)")
+    }
+
+    return Unsupported(m.Line, "a `mut` method on an item of a list or a value of a map, on a value that may be `null` or on a value no variable or field of an instance holds")
 }
 
 // D13, D17: `set.Has(flag)`, `true` where the set holds every name of `flag`, the bits they share being those of `flag`, as the C#
@@ -16879,7 +17285,8 @@ Step StepOf(Emit e, Expr x) {
                 step = Step(e.Vars[at].Type, false)
             } else if e.Class != "" && FieldIndex(TheRecord(e, e.Class), n.Id) >= 0 {
                 f = TheRecord(e, e.Class).Fields[FieldIndex(TheRecord(e, e.Class), n.Id)]
-                step = Step(f.Type, f.Mut)
+                // D16: a `mut` field of a `data` type's body is no field of an instance, which another reference assigns
+                step = Step(f.Type, f.Mut && !f.Body)
             }
         }
         Member m => {
@@ -16942,12 +17349,42 @@ void Unchangeable(Emit e) {
     e.Known = kept
 }
 
+// N3, M5, M7: what was known of a path through the place `path`, whose type holds no `null` itself, is stale (3) once a `mut` method
+// that may have changed the value ran: the C# checker keeps it known, and its program reads a case that may be gone (issue 886), so a
+// read of such a path is not read (Narrowed), but for one a test or an assignment after the call shows not null again. A path a call
+// can change (2) is left to Unchangeable, which ends it.
+void Stale(Emit e, string path) {
+    mut known = Map<string, int>()
+    for k, v in e.Known {
+        if v != 2 && k.StartsWith("{path}.") {
+            known[k] = 3
+        } else {
+            known[k] = v
+        }
+    }
+
+    e.Known = known
+}
+
+// N9, M5: in a `mut` method of a `data` type, what was known of a field of `this` is stale after a call of a function of the program and
+// after an assignment to a field of an instance, which may give the place `this` is another value (Stale).
+void Moved(Emit e) {
+    if e.Known.Count > 0 && ThroughPlace(e) {
+        Stale(e, e.Vars[Find(e, "this")].Slot)
+    }
+}
+
 // N3, N7: a read of a field of a nullable type, as the type it makes nullable where the flow before it shows its path not null, its
-// case's value read from its room, as the C# checker's `Narrowed` types it.
-Value Narrowed(Emit e, Expr read, Value field) {
+// case's value read from its room, as the C# checker's `Narrowed` types it; a path known before a call that may have changed it is not
+// read (Stale).
+Value | Fail Narrowed(Emit e, Expr read, Value field) {
     path = PathOf(e, read)
     if !IsNullable(e, field.Type) || path == "" || !e.Known.ContainsKey(path) {
         return field
+    }
+
+    if (e.Known[path] ?? 0) == 3 {
+        return Unsupported(LineOf(read), "a field known not null before a call that may have changed the value that holds it (issue 886)")
     }
 
     return Payload(e, field, NonNull(e, field.Type))
@@ -16955,16 +17392,15 @@ Value Narrowed(Emit e, Expr read, Value field) {
 
 // N3: a value a test, a `match`, `??` or `?.` reads the case of: a variable or a path of fields known not null is read as the
 // nullable type it has, so that a second test reads as the first did, as the C# checker's `CheckNullable` reads it. What was known
-// is put back whole after the read, which stands on two limits of this compiler: a `mut` parameter of a list or a map alone, and a
-// `mut` argument only at a call that is its statement whole or a declaration's value whole, so that no variable `Known` holds is
-// passed after `mut` inside the value tested; a change that widens either meets this restore.
+// is put back whole after the read of a path, which runs no call; any other value keeps what its calls ended or left stale.
 Value | Fail Tested(Emit e, Expr x) {
     known = e.Known
     path = PathOf(e, x)
-    if path != "" {
-        e.Known.Remove(path)
+    if path == "" {
+        return Evaluate(e, x, NoType())
     }
 
+    e.Known.Remove(path)
     tested = Evaluate(e, x, NoType())
     e.Known = known
     return tested
@@ -17505,12 +17941,13 @@ Link | Fail MutChainCall(Emit e, Call c, bool conditional, string id, Type from)
     return Unsupported(c.Line, "a member that changes a list or a map after `?.` or in a chain of `?.` or `?[`, which changes the place the chain names (N5, M5)")
 }
 
-// M7: whether a statement's call is the whole statement, or the whole value a declaration gives its variable: a call of a function of
-// the file, which a `mut` argument is passed to with no value of the statement held while it changes its variable (Called).
+// M7, M5: whether a statement's call is the whole statement, or the whole value a declaration gives its variable: a call of a function
+// of the file, which a `mut` argument is passed to with no value of the statement held while it changes its variable (Called), or of a
+// member, which may be a `mut` method that changes the variable it is called on (MutCall).
 bool WholeCall(Emit e, Expr x) {
     mut whole = false
     match x {
-        Call c => whole = !c.Callee.StartsWith(".") && !c.Callee.StartsWith("[") && FindFunction(e, c.Callee) >= 0
+        Call c => whole = c.Callee.StartsWith(".") || (!c.Callee.StartsWith("[") && (FindFunction(e, c.Callee) >= 0 || (e.Class != "" && MutMethod(e, RecordType(e.Class), c.Callee))))
         else => whole = false
     }
 
@@ -17532,6 +17969,13 @@ bool Mentions(Expr x, string id) {
         Unary u => found = Mentions(u.Operand, id)
         Binary b => found = Mentions(b.Left, id) || Mentions(b.Right, id)
         Member m => found = Mentions(m.Target, id)
+        Interp s => {
+            for p in s.Parts {
+                if !found && p.Hole && HoleMentions(p, s.Line, id) {
+                    found = true
+                }
+            }
+        }
         Num => found = false
         Str => found = false
         Truth => found = false
@@ -17539,6 +17983,15 @@ bool Mentions(Expr x, string id) {
     }
 
     return found
+}
+
+// The Mentions of a hole's expression, parsed again as the emitter parses it (`ParseHole`), as HoleBreaks reads one.
+bool HoleMentions(Part p, int line, string id) {
+    hole = ParseHole(p, line) else {
+        Fail => return true
+    }
+
+    return Mentions(hole, id)
 }
 
 // M7: whether an argument of a call in a chain of `?.` or `?[`, an index after `?[` among them, changes the list or the map whose `mut`
@@ -18823,9 +19276,226 @@ test "a data type's body declares methods, read as functions that take the value
     check(Verdict("data Node(int V, Node? Next) \{\n    pub int Sum() => V + (Next?.Sum() ?? 0)\n}\nprint(Node(1, Node(2, null)).Sum())\n") == "ok true")
 }
 
-test "a mut member, a field with its value, Equals, a property, a method as a value, a thrown value whose type declares Text() and a value that holds one in its text are not read, and a field assigned in a method is assign-immutable (D16, M5, K5, O7)" {
-    check(Verdict("data P(int N) \{\n    pub mut void Up() \{\n    }\n}\nprint(1)\n") == "2 not supported")
-    check(Verdict("data P(int N) \{\n    int M = 2\n}\nprint(1)\n") == "2 not supported")
+test "a field of a data type's body is given by its initializer, a function of the value made so far, after a construction and after with, and its value's text and equality hold it (D16, D5)" {
+    program = "data Order(int Price, int Count) \{\n    pub int Total = Price * Count\n    string Note = \"\{Total} in all\"\n}\n\no = Order(3, 2)\nprint(o)\nprint(o.Total)\np = o with \{ Price = 5 }\nprint(p)\nprint(o == Order(3, 2))\nprint(o == p)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal i32 @\"f.Order.Total=.2\"(%\"stage1.d.Order\" %p0)"))
+    check(Writes(program, "  %t2 = insertvalue %\"stage1.d.Order\" %t1, i32 2, 1\n  %t3 = call i32 @\"f.Order.Total=.2\"(%\"stage1.d.Order\" %t2)\n  %t4 = insertvalue %\"stage1.d.Order\" %t2, i32 %t3, 2\n  %t5 = call %kz.str @\"f.Order.Note=.3\"(%\"stage1.d.Order\" %t4)\n  %t6 = insertvalue %\"stage1.d.Order\" %t4, %kz.str %t5, 3\n"))
+    // L4: the value may stand on the line after the `=`
+    check(Verdict("data P(int N) \{\n    pub int M =\n        N + 1\n}\nprint(P(1))\n") == "ok true")
+    // D11: an argument for each field of the primary constructor alone
+    check(Verdict("data P(int N) \{\n    pub int M = N\n}\nprint(P(1, 2))\n") == "4 argument-mismatch")
+    check(Verdict("data P(int N) \{\n    pub int M = N\n}\nprint(P())\n") == "4 argument-mismatch")
+    // D5: `with` counts the fields of the primary constructor it keeps, and computes those of the body again over the values the copy
+    // shares with its source, which it holds no count of
+    copy = "data P(int N, string S) \{\n    pub string T = \"\{S}!\"\n}\n\na = P(1, \"x\")\nb = a with \{ N = 2 }\nprint(b.T)\n"
+    check(Verdict(copy) == "ok true")
+    check(Writes(copy, "  %t6 = extractvalue %\"stage1.d.P\" %t5, 1\n  call void @\"retain.string\"(%kz.str %t6)\n  %t7 = insertvalue %\"stage1.d.P\" %t5, i32 2, 0\n  %t8 = call %kz.str @\"f.P.T=.2\"(%\"stage1.d.P\" %t7)\n  %t9 = insertvalue %\"stage1.d.P\" %t7, %kz.str %t8, 2\n"))
+    check(!Writes(copy, " %t5, 2\n  call void @\"retain.string\""))
+    check(Verdict("data P(int N) \{\n    pub int M = N\n}\np = P(1)\nq = p with \{ M = 2 }\nprint(q)\n") == "5 assign-immutable")
+    check(Said("data P(int N) \{\n    pub int M = N\n}\np = P(1)\nq = p with \{ M = 2 }\nprint(q)\n") == "`M` is a field of the body, which its initializer gives (D16)")
+    // D10: a block's fields of the body start as zero and take their initializers' values, read from the block
+    node = "data Node(int V, Node? Next) \{\n    pub int Sum = V + (Next?.Sum ?? 0)\n}\nprint(Node(1, Node(2, null)).Sum)\n"
+    check(Verdict(node) == "ok true")
+    check(Writes(node, "  store i32 zeroinitializer, ptr %t7\n  %t8 = call i32 @\"f.Node.Sum=.2\"(%\"stage1.d.Node\" %t3)\n  %t9 = getelementptr %\"stage1.b.Node\", ptr %t3, i32 0, i32 4\n  store i32 %t8, ptr %t9\n"))
+}
+
+test "in the initializer of a field of the body the fields before it are names, the field itself, a field after it and a method of the type unknown-name, and a function of the file of a method's name is called (D16, V10)" {
+    check(Verdict("data P(int N, int K) \{\n    pub int M = N + K\n    pub int L = M * 2\n}\nprint(P(1, 2).L)\n") == "ok true")
+    check(Verdict("data P(int N) \{\n    pub int M = N + L\n    pub int L = 1\n}\nprint(P(1))\n") == "2 unknown-name")
+    check(Said("data P(int N) \{\n    pub int M = N + L\n    pub int L = 1\n}\nprint(P(1))\n") == "no `L` is visible here (V10)")
+    check(Verdict("data P(int N) \{\n    pub int M = M + 1\n}\nprint(P(1).M)\n") == "2 unknown-name")
+    check(Verdict("data P(int N) \{\n    pub int M = Twice()\n\n    int Twice() => N * 2\n}\nprint(P(1).M)\n") == "2 unknown-name")
+    check(Verdict("data P(int N) \{\n    pub int M = Twice\n\n    int Twice() => N * 2\n}\nprint(P(1).M)\n") == "2 unknown-name")
+    file = "int Twice(int k) => k * 3\n\ndata P(int N) \{\n    pub int M = Twice(N)\n\n    int Twice() => N * 2\n}\nprint(P(2).M)\n"
+    check(Verdict(file) == "ok true")
+    check(Writes(file, " = call i32 @\"f.Twice.1\"(i32 "))
+    // in a method, a name that a method of the type and a function of the file both have is not read (CallOf)
+    check(Verdict("int Twice(int k) => k * 3\n\ndata P(int N) \{\n    pub int Six() => Twice()\n\n    int Twice() => N * 2\n}\nprint(P(2).Six())\n") == "4 not supported")
+}
+
+test "a field of the body without pub is read and assigned inside its type alone, not-visible outside it, and one without mut assign-immutable through a mut variable (D16, F9, M4)" {
+    check(Verdict("data P(int N) \{\n    int M = N + 1\n}\np = P(1)\nprint(p.M)\n") == "5 not-visible")
+    check(Said("data P(int N) \{\n    int M = N + 1\n}\np = P(1)\nprint(p.M)\n") == "`M` of `P` is private to its type: a field of the body is visible outside it with `pub` (F9, D16)")
+    check(Verdict("data P(int N) \{\n    int M = N + 1\n}\nP? p = P(1)\nprint(p?.M)\n") == "5 not-visible")
+    check(Verdict("data P(int N) \{\n    int M = N + 1\n}\ndata Q(int K) \{\n    pub int Peek(P p) => p.M\n}\nprint(Q(1).Peek(P(2)))\n") == "5 not-visible")
+    check(Verdict("data P(int N) \{\n    int M = N + 1\n\n    pub bool Same(P o) => M == o.M\n}\nprint(P(1).Same(P(1)))\n") == "ok true")
+    check(Verdict("data P(int N) \{\n    mut int M = N\n}\nmut p = P(1)\np.M = 3\n") == "5 not-visible")
+    check(Verdict("data P(int N) \{\n    int M = N\n}\ndata Q(P Inner)\nmut q = Q(P(1))\nq.Inner.M = 3\nprint(q)\n") == "6 not-visible")
+    check(Verdict("data P(int N) \{\n    pub int M = N\n}\nmut p = P(1)\np.M = 3\n") == "5 assign-immutable")
+    check(Said("data P(int N) \{\n    pub int M = N\n}\nmut p = P(1)\np.M = 3\n") == "`M` is a field of the body without `mut`, which its initializer alone gives (D16)")
+    // M4: through a variable without `mut` the root's `assign-immutable` comes first, as the C# checker gives it
+    check(Said("data P(int N) \{\n    int M = N\n}\np = P(1)\np.M = 3\n") == "`p` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+    check(Verdict("data P(int N) \{\n    pub mut int M = N\n}\ndata Q(P Inner)\nmut q = Q(P(1))\nq.Inner.M = 3\nprint(q)\n") == "ok true")
+}
+
+test "a mut field of a data type's body is no link of a ring of classes, and no field another reference assigns across a call (D16, R2, N9)" {
+    check(Verdict("class A(B Inner)\ndata B(int X) \{\n    pub mut A? Back = null\n}\na = A(B(1))\nprint(a.Inner.X)\n") == "ok true")
+    check(Verdict("data P(int N) \{\n    pub mut string? S = null\n\n    pub int Len() \{\n        if S != null \{\n            Tick()\n            return S.Bytes.Count\n        }\n\n        return 0\n    }\n}\nvoid Tick() \{\n    print(\"tick\")\n}\nmut p = P(1)\np.S = \"abc\"\nprint(p.Len())\n") == "ok true")
+}
+
+test "a mut method of a data type takes the place of the value it is called on and changes it there, a variable's, a path's or a field's of an instance, found before the arguments (M5, M6, M7, D16)" {
+    counter = "data C(int N, string S) \{\n    pub mut int Inc(int k) \{\n        N = N + k\n        return N\n    }\n\n    pub mut void Twice(string t) \{\n        Inc(1)\n        Inc(N)\n        S = t\n    }\n\n    pub int Get() => N\n}\n"
+    program = "{counter}mut c = C(1, \"a\")\nx = c.Inc(2)\nc.Inc(c.N)\nc.Inc(c.Get())\nc.Twice(\"b\")\nprint(x)\nprint(c)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal i32 @\"f.C.Inc.2\"(ptr %p0, i32 %p1)"))
+    check(Writes(program, " = call i32 @\"f.C.Inc.2\"(ptr %v1, i32 2)"))
+    check(Writes(program, " = call i32 @\"f.C.Inc.2\"(ptr %p0, i32 1)"))
+    check(Writes(program, "  call void @\"f.C.Twice.7\"(ptr %v1, %kz.str "))
+    path = "{counter}data W(int K, C In)\nmut w = W(1, C(1, \"a\"))\nw.In.Inc(2)\nprint(w)\n"
+    check(Verdict(path) == "ok true")
+    check(Writes(path, " = getelementptr %\"stage1.d.W\", ptr %v1, i32 0, i32 1\n"))
+    // K1, K7: a `mut` field of an instance, through a variable and by its name alone in a method of its class, in any expression, the
+    // field of an instance another call gives read before the arguments
+    box = "{counter}class B(mut C Item, C Still) \{\n    pub int Go() => Item.Inc(1) + Item.Inc(2)\n}\nclass H(mut B In)\nint Swap(H y) \{\n    y.In = B(C(5, \"n\"), C(6, \"n\"))\n    return 1\n}\n"
+    check(Verdict("{box}b = B(C(1, \"a\"), C(1, \"b\"))\nprint(b.Go() + b.Item.Inc(1) * b.Item.Inc(2))\n") == "ok true")
+    held = "{box}h = H(B(C(1, \"a\"), C(1, \"b\")))\nh.In.Item.Inc(Swap(h))\n"
+    check(Verdict(held) == "ok true")
+    check(Writes(held, "  %t18 = load %\"stage1.d.B\", ptr %t17\n  call void @\"stage1.retain.B\"(%\"stage1.d.B\" %t18)\n"))
+    check(Verdict("{box}data W(B In)\nb = W(B(C(1, \"a\"), C(1, \"b\")))\nb.In.Item.Inc(1)\n") == "ok true")
+    check(Verdict("{box}data W(C In)\nclass D(mut W Item)\nd = D(W(C(1, \"a\")))\nd.Item.In.Inc(1)\n") == "26 not supported")
+    // D10: a block a path passes is copied first, as an assignment through the path copies it
+    node = "data Node(int V, Node? Next) \{\n    pub mut void Up() \{\n        V = V + 1\n    }\n}\ndata T(Node Head, T? Rest)\nmut t = T(Node(1, null), null)\nu = t\nt.Head.Up()\nprint(t)\nprint(u)\n"
+    check(Verdict(node) == "ok true")
+    check(Writes(node, " = call ptr @\"stage1.copy.T\"(ptr "))
+    // the body field a construction makes, `mut` and visible where the call stands
+    check(Verdict("{counter}data W(int K) \{\n    pub mut C In = C(K, \"a\")\n}\nmut w = W(1)\nw.In.Inc(2)\nprint(w)\n") == "ok true")
+    check(Verdict("{counter}data W(int K) \{\n    mut C In = C(K, \"a\")\n}\nmut w = W(1)\nw.In.Inc(2)\nprint(w)\n") == "19 not-visible")
+    check(Said("{counter}data W(int K) \{\n    pub C In = C(K, \"a\")\n}\nmut w = W(1)\nw.In.Inc(2)\nprint(w)\n") == "a `mut` method on a field of the body without `mut`, which its initializer alone gives (M5, D16)")
+}
+
+test "a mut method on a value no mut place holds is mut-required, after the errors of its arguments, and one without pub not-visible outside its type (M5, F9, D16)" {
+    c = "data C(int N) \{\n    pub mut int Inc(int k) \{\n        N = N + k\n        return N\n    }\n\n    mut void Own() \{\n    }\n}\nC Make() => C(1)\n"
+    check(Verdict("{c}c = C(1)\nc.Inc(1)\n") == "12 mut-required")
+    check(Said("{c}c = C(1)\nc.Inc(1)\n") == "`Inc` changes the value it is called on, and `c` was declared without `mut` (M5)")
+    check(Verdict("{c}c = C(1)\nc.Inc(1 +\n    \"a\")\n") == "12 type-mismatch")
+    check(Verdict("{c}mut cs = [C(1)]\nfor c in cs \{\n    c.Inc(1)\n}\n") == "13 mut-required")
+    check(Verdict("{c}void F(C c) \{\n    c.Inc(1)\n}\nF(C(1))\n") == "12 mut-required")
+    check(Verdict("{c}class B(C Item)\nb = B(C(1))\nb.Item.Inc(1)\n") == "13 mut-required")
+    check(Said("{c}class B(C Item)\nb = B(C(1))\nb.Item.Inc(1)\n") == "`Inc` changes the value it is called on, and `Item` of `B` is a field without `mut` (M5, K1)")
+    check(Verdict("{c}class B(C Item)\nb = B(C(1))\nprint(b.Item.Inc(1 + \"a\"))\n") == "13 type-mismatch")
+    check(Verdict("{c}print(Make().Inc(1))\n") == "11 mut-required")
+    check(Said("{c}print(Make().Inc(1))\n") == "`Inc` changes the value it is called on, and only a value reachable through a `mut` variable changes (M5)")
+    check(Verdict("{c}print(Make().Inc(1 + \"a\"))\n") == "11 type-mismatch")
+    check(Verdict("{c}c = C(1)\nprint((c with \{ N = 2 }).Inc(1))\n") == "12 mut-required")
+    check(Verdict("{c}c = C(1)\nc.Own()\n") == "12 not-visible")
+    // a method without `mut` changes nothing of the value it was called on
+    still = "data C(int N) \{\n    pub mut void Inc() \{\n        N = N + 1\n    }\n\n    pub void Go() \{\n        Inc()\n    }\n}\n"
+    check(Verdict("{still}print(1)\n") == "7 mut-required")
+    check(Said("{still}print(1)\n") == "`Inc` changes the value it is called on, and a method without `mut` changes nothing of the value it was called on (M5, D16)")
+    // D16: in the initializer of a field of the body, whose `this` is not `mut`, a field before it, one after it no name (V10)
+    check(Verdict("{c}data W(C In) \{\n    pub int M = In.Inc(1)\n}\nprint(1)\n") == "12 mut-required")
+    check(Verdict("{c}data W(int K) \{\n    pub int M = In.Inc(1)\n    pub C In = C(1)\n}\nprint(1)\n") == "12 unknown-name")
+    check(Verdict("{c}class B(mut C Item)\ndata W(B In) \{\n    pub int M = In.Item.Inc(1)\n}\nprint(1)\n") == "ok true")
+    // W1: a field named as a name every file sees, which is the field, is not read
+    see = "{c}data W(C HttpError) \{\n    pub mut void Go() \{\n        HttpError.Inc(1)\n    }\n\n    pub mut void Set() \{\n        HttpError.N = 1\n    }\n}\nprint(1)\n"
+    check(VerdictSeeing("List HttpError", see) == "13 not supported")
+    check(VerdictSeeing("List", see) == "ok true")
+    check(VerdictSeeing("List HttpError", "data W(int HttpError) \{\n    pub mut void Set() \{\n        HttpError = 1\n    }\n}\nprint(1)\n") == "3 not supported")
+    // an item of a list, after `?.`, a value known not null, and a field of an instance a call gives are not read
+    none = "a `mut` method on an item of a list or a value of a map, on a value that may be `null` or on a value no variable or field of an instance holds"
+    check(Said("{c}mut cs = [C(1)]\nprint(cs[0].Inc(1))\n") == none)
+    check(Verdict("{c}mut C? c = C(1)\nprint(c?.Inc(1))\n") == "12 not supported")
+    check(Said("{c}mut C? c = C(1)\nif c != null \{\n    c.Inc(1)\n}\n") == none)
+    check(Said("{c}class B(mut C Item)\nB Give() => B(C(1))\nprint(Give().Item.Inc(1))\n") == none)
+    check(Verdict("data P(int N) \{\n    pub mut string Text() => \"p\"\n}\nprint(1)\n") == "2 not supported")
+}
+
+test "a mut method on a variable's value or on this is read as a whole statement or a declaration's whole value, with no counted argument that names the value (M7)" {
+    p = "data P(string S, int N) \{\n    pub mut string Set(string t) \{\n        S = t\n        return S\n    }\n\n    pub mut int Add(int k) \{\n        N = N + k\n        return N\n    }\n}\n"
+    check(Verdict("{p}mut p = P(\"a\", 1)\np.Set(\"b\")\nx = p.Set(\"c\")\nstring y = p.Set(\"\{1}\")\nprint(\"\{x}\{y}\")\n") == "ok true")
+    whole = "a call of a `mut` method on the value of a variable or on `this` that is not its statement whole or the whole value of a declaration"
+    check(Said("{p}mut p = P(\"a\", 1)\nprint(\"\{p.S}\{p.Set(\"b\")}\")\n") == whole)
+    check(Said("{p}mut p = P(\"a\", 1)\nprint(p.Add(p.Add(1)))\n") == whole)
+    check(Said("{p}mut p = P(\"a\", 1)\nx = p.Add(p.Add(1))\n") == whole)
+    check(Said("{p}mut p = P(\"a\", 1)\nx = p.Add(1) + 1\n") == whole)
+    names = "an argument of a `mut` method that names the value the method changes"
+    check(Said("{p}mut p = P(\"a\", 1)\np.Set(p.S)\n") == names)
+    check(Said("{p}mut p = P(\"a\", 1)\np.Set(\"\{p.S}\")\n") == names)
+    check(Verdict("{p}mut p = P(\"a\", 1)\nmut q = P(\"b\", 1)\np.Set(q.S)\np.Set(\"\{q.N}\")\np.Add(p.N)\nprint(p)\nq.Add(1)\n") == "ok true")
+    own = "data P(string S, int N) \{\n    pub mut string Set(string t) \{\n        S = t\n        return S\n    }\n\n    pub mut void Go() \{\n"
+    check(Verdict("{own}        x = Set(\"a\")\n        Set(x)\n    }\n}\nprint(1)\n") == "ok true")
+    check(Said("{own}        Set(S)\n    }\n}\nprint(1)\n") == names)
+    check(Said("{own}        x = \"\{S}\{Set(\"a\")}\"\n        Set(x)\n    }\n}\nprint(1)\n") == whole)
+    check(Said("{own}        x = Set(Set(\"a\"))\n        Set(x)\n    }\n}\nprint(1)\n") == whole)
+    // a call after `?.` and one of a function are no whole statement of the calls among their arguments
+    keep = "data K(int N) \{\n    pub int Keep(int k) => N + k\n}\n"
+    check(Said("{p}{keep}K? o = K(1)\nmut p = P(\"a\", 1)\nx = o?.Keep(p.Add(1))\nprint(x)\n") == whole)
+    check(Said("{p}string? o = \"ab\"\nmut p = P(\"a\", 1)\nx = o?.Trim().Contains(p.Set(\"b\"))\nprint(x)\n") == whole)
+    // nor is one of a string's member, of its target or of its argument
+    check(Said("{p}mut p = P(\"a\", 1)\nx = p.Set(\"b\").Contains(\"b\")\nprint(x)\n") == whole)
+    check(Said("{p}mut p = P(\"a\", 1)\nx = \"ab\".Contains(p.Set(\"b\"))\nprint(x)\n") == whole)
+    check(Said("{p}int Same(int k) => k\nmut p = P(\"a\", 1)\nx = Same(p.Add(1))\nprint(x)\n") == whole)
+    check(Said("{p}{keep}k = K(1)\nmut p = P(\"a\", 1)\nx = k.Keep(p.Add(1))\nprint(x)\n") == whole)
+    // M7: in an arm of `else` inside an expression, on a variable declared before it
+    find = "data NotFound\nint | NotFound Find(int k) \{\n    if k == 1 \{\n        return k\n    }\n\n    return NotFound\n}\nint Same(int k) => k\n"
+    check(Said("{p}{find}mut p = P(\"a\", 1)\nx = 1 + (Find(2) else \{\n    NotFound => \{\n        p.Add(1)\n        Same(2)\n    }\n})\nprint(x)\n") == ArmAssigns())
+    check(Verdict("{p}{find}x = 1 + (Find(2) else \{\n    NotFound => \{\n        mut p = P(\"a\", 1)\n        p.Add(1)\n        Same(p.N)\n    }\n})\nprint(x)\n") == "ok true")
+}
+
+test "what a mut method reads of this holds a count of its own to the end of the statement, and so does the block a path from this passes (M5, R1)" {
+    // `b.Item` is the place `this` is, which the call in the hole gives another value while the text of `S` is in use
+    read = "data D(int N, string S) \{\n    pub mut void Mix(B b) \{\n        S = \"\{S}-\{Touch(b)}\"\n    }\n}\nclass B(mut D Item)\nstring Touch(B b) \{\n    b.Item = D(9, \"n\")\n    return \"t\"\n}\nb1 = B(D(1, \"o\"))\nb1.Item.Mix(b1)\n"
+    check(Verdict(read) == "ok true")
+    check(Writes(read, "  %t12 = load %\"stage1.d.D\", ptr %p0\n  %t13 = extractvalue %\"stage1.d.D\" %t12, 1\n  call void @\"retain.string\"(%kz.str %t13)\n"))
+    still = "data D(int N, string S) \{\n    pub string Mix(string t) => \"\{S}-\{t}\"\n}\nd = D(1, \"o\")\nprint(d.Mix(\"t\"))\n"
+    check(Writes(still, "  %t7 = extractvalue %\"stage1.d.D\" %t6, 1\n"))
+    check(!Writes(still, "  %t7 = extractvalue %\"stage1.d.D\" %t6, 1\n  call void @\"retain.string\""))
+    whole = "data D(int N, string S) \{\n    pub int Get() => N\n\n    pub mut int Ask() => Get()\n}\nmut d = D(1, \"o\")\nx = d.Ask()\nprint(x)\n"
+    check(Verdict(whole) == "ok true")
+    check(Writes(whole, " = load %\"stage1.d.D\", ptr %p0\n  call void @\"stage1.retain.D\"(%\"stage1.d.D\" %t"))
+    block = "data L(int V) \{\n    pub mut void Up() \{\n        V = V + 1\n    }\n}\ndata W(L In, W? Rest) \{\n    pub mut void Go() \{\n        In.Up()\n    }\n}\nmut w = W(L(1), null)\nw.Go()\nprint(w)\n"
+    check(Verdict(block) == "ok true")
+    check(Writes(block, "  call void @\"stage1.retain.W\"(%\"stage1.d.W\" %t"))
+    // a variable's block no other reference reaches, with no count of its own
+    check(!Writes("data L(int V) \{\n    pub mut void Up() \{\n        V = V + 1\n    }\n}\ndata W(L In, W? Rest)\nmut w = W(L(1), null)\nw.In.Up()\n", "  call void @\"stage1.retain.W\"(%\"stage1.d.W\" %t"))
+}
+
+test "a field known not null before a call that may have changed the value that holds it is not read, but where a test or an assignment after the call shows it again (N3, N7, M5)" {
+    node = "data N(int V, N? Next) \{\n    pub mut void Cut() \{\n        Next = null\n    }\n\n    pub mut int Peek(Box x) \{\n"
+    rest = "        return 0\n    }\n}\nclass Box(mut N Item)\nbool Touch(Box y) \{\n    y.Item = N(0, null)\n    return true\n}\nprint(1)\n"
+    stale = "a field known not null before a call that may have changed the value that holds it (issue 886)"
+    check(Said("{node}        if Next != null \{\n            Touch(x)\n            print(Next.V)\n        }\n\n{rest}") == stale)
+    check(Said("{node}        if Next != null \{\n            Cut()\n            print(Next.V)\n        }\n\n{rest}") == stale)
+    check(Said("{node}        if Next != null \{\n            x.Item = N(0, null)\n            print(Next.V)\n        }\n\n{rest}") == stale)
+    check(Said("{node}        if Next != null && Touch(x) \{\n            print(Next.V)\n        }\n\n{rest}") == stale)
+    check(Verdict("{node}        if Next != null \{\n            print(\"x\")\n            print(Next.V)\n        }\n\n{rest}") == "ok true")
+    check(Verdict("{node}        if Next != null \{\n            Touch(x)\n            Next = N(7, null)\n            print(Next.V)\n        }\n\n{rest}") == "ok true")
+    check(Verdict("{node}        if Next != null \{\n            Touch(x)\n            if Next != null \{\n                print(Next.V)\n            }\n        }\n\n{rest}") == "ok true")
+    // a way that keeps what was known beside one whose call may have changed it
+    check(Said("{node}        if Next != null \{\n            if x.Item.V == 1 \{\n                Touch(x)\n            }\n\n            print(Next.V)\n        }\n\n{rest}") == stale)
+    check(Said("{node}        if Next != null \{\n            if x.Item.V == 1 \{\n                V = 2\n            } else \{\n                Touch(x)\n            }\n\n            print(Next.V)\n        }\n\n{rest}") == stale)
+    // C5: a loop whose body calls after it read, read again from its head
+    check(Said("{node}        if Next == null \{\n            return 0\n        }\n\n        mut k = 0\n        while k < 2 \{\n            print(Next.V)\n            Touch(x)\n            k = k + 1\n        }\n\n{rest}") == stale)
+    check(Verdict("{node}        while Next != null \{\n            print(Next.V)\n            Touch(x)\n        }\n\n{rest}") == "ok true")
+    // the text of an instance and the initializer of a field of the body are calls too
+    check(Said("data N(int V, N? Next) \{\n    pub mut int Peek(Box x) \{\n        if Next != null \{\n            print(x)\n            return Next.V\n        }\n\n        return 0\n    }\n}\nclass Box(mut N Item) \{\n    pub string Text() \{\n        Item = N(0, null)\n        return \"b\"\n    }\n}\nprint(1)\n") == stale)
+    check(Said("data N(int V, N? Next) \{\n    pub mut int Peek(Box x) \{\n        if Next != null \{\n            print(x)\n            return Next.V\n        }\n\n        return 0\n    }\n}\nclass Hold(mut N Item)\ndata Box(Hold H) \{\n    pub string Text() \{\n        H.Item = N(0, null)\n        return \"b\"\n    }\n}\nprint(1)\n") == stale)
+    check(Said("data N(int V, N? Next) \{\n    pub mut int Peek(Box x) \{\n        if Next != null \{\n            p = P(x)\n            return Next.V + p.M\n        }\n\n        return 0\n    }\n}\nclass Box(mut N Item)\ndata P(Box B) \{\n    pub int M = Hit(B)\n}\nint Hit(Box y) \{\n    y.Item = N(0, null)\n    return 1\n}\nprint(1)\n") == stale)
+    // N9: a path through a `mut` field of an instance ends at the call, as the C# checker ends it
+    check(Verdict("data N(int V)\nclass B(mut N? X)\ndata D(B In) \{\n    pub mut int Peek() \{\n        if In.X != null \{\n            Drop(In)\n            return In.X.V\n        }\n\n        return 0\n    }\n}\nvoid Drop(B y) \{\n    y.X = null\n}\nprint(1)\n") == "7 nullable-unchecked")
+    // on a variable's value: a path the call can change, and one it cannot
+    two = "data N(int V, N? Next) \{\n    pub mut void Cut() \{\n        Next = null\n    }\n}\ndata T(N A, N B)\n"
+    check(Said("{two}mut n = N(1, N(2, null))\nif n.Next != null \{\n    n.Cut()\n    print(n.Next.V)\n}\n") == stale)
+    check(Verdict("{two}mut t = T(N(1, N(2, null)), N(3, null))\nif t.A.Next != null \{\n    t.B.Cut()\n    print(t.A.Next.V)\n}\n") == "ok true")
+    check(Said("{two}mut t = T(N(1, N(2, null)), N(3, null))\nif t.A.Next != null \{\n    t.A.Cut()\n    print(t.A.Next.V)\n}\n") == stale)
+    // N9: a call in a value compared with `null` ends what was known of a field of an instance, as any call does (Tested)
+    check(Verdict("data N(int V)\nclass B(mut N? X)\nint? Zero(B y) \{\n    y.X = null\n    return 1\n}\nb = B(N(1))\nif b.X != null && Zero(b) != null \{\n    print(b.X.V)\n}\n") == "9 nullable-unchecked")
+}
+
+test "in a mut method of a data type a field named alone and a path from one are assigned in the place this is, in one without mut assign-immutable (M5, M6, D16)" {
+    c = "data In(int N, string S)\ndata C(In A, int K) \{\n    pub mut void Go() \{\n        K = 2\n        A.N = K\n        A = In(A.N + 1, \"b\")\n    }\n}\nmut c = C(In(1, \"a\"), 1)\nc.Go()\nprint(c)\n"
+    check(Verdict(c) == "ok true")
+    check(Writes(c, " = getelementptr %\"stage1.d.C\", ptr %p0, i32 0, i32 0, i32 0\n"))
+    still = "data In(int N)\ndata C(In A, int K) \{\n    pub void Go() \{\n"
+    check(Said("{still}        A.N = 2\n    }\n}\nprint(1)\n") == "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)")
+    check(Said("{still}        K = 2\n    }\n}\nprint(1)\n") == "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)")
+    check(Verdict("data C(int N) \{\n    pub int M = N\n\n    pub mut void Go() \{\n        M = 2\n    }\n}\nprint(1)\n") == "5 assign-immutable")
+    check(Verdict("data C(List<int> Items) \{\n    pub mut void Go() \{\n        Items = [1]\n    }\n}\nmut c = C([2])\nc.Go()\nprint(c)\n") == "ok true")
+}
+
+test "Equals, a change of a list a field holds, a property, a method as a value, a thrown value whose type declares Text() and a value that holds one in its text are not read, and a field assigned in a method without mut is assign-immutable (D16, M5, K5, O7)" {
+    check(Verdict("data P(List<int> Items) \{\n    pub mut void Up() \{\n        Items.Add(1)\n    }\n}\nprint(1)\n") == "3 not supported")
     check(Verdict("data P(int N) \{\n    pub bool Equals(P o) => true\n}\nprint(1)\n") == "2 not supported")
     check(Verdict("data P(int N) \{\n    pub int Twice => N * 2\n}\nprint(1)\n") == "2 not supported")
     check(Verdict("data P(int N) \{\n    pub void Set() \{\n        N = 2\n    }\n}\nprint(1)\n") == "3 assign-immutable")
