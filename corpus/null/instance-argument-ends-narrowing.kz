@@ -1,0 +1,24 @@
+// expect: error nullable-unchecked at 22
+// rules: N9
+
+// `Contains` on a list of instances whose class names its fields runs that `==`, which is code of the program, so a call that is
+// given an instance ends what the test shows
+class Tag(int Id) equal by Id
+
+class Account(mut string? Email)
+
+tags = [Tag(1)]
+tag = Tag(1)
+numbers = [1]
+acc = Account("a")
+if acc.Email != null {
+    if numbers.Contains(1) {
+        print(acc.Email.Bytes.Count)
+    }
+}
+
+if acc.Email != null {
+    found = tags.Contains(tag)
+    print(acc.Email.Bytes.Count)
+    print(found)
+}

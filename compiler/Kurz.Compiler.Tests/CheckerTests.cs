@@ -6363,6 +6363,65 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_call_or_an_assignment_that_can_assign_no_field_keeps_a_path_through_a_mut_field_narrowed()
+    {
+        // N9 (the owner, 2026-12-23, #905, comment 7985405503, "Only ones that matter (Recommended)"): `@` stands between the test and the use
+        const string head = "class K(mut int Id) equal by Id\nclass A(mut string? E)\n\nvoid Note() {\n}\n\na = A(\"x\")\nk = K(1)\nmut n = 0\nmut xs = [1]\nmut ks = [k]\nmut m = Map<int, int>()\nif a.E != null {\n    @\n    print(a.E.Bytes.Count)\n}\nprint(\"{n}{xs}{ks.Count}{m}\")\n";
+        foreach (var kept in new[] { "print(1)", "eprint(\"a\")", "n = 2", "n = n + 1", "xs.Add(1)", "xs.Clear()", "xs = [2]", "m.Remove(1)", "print(xs.Contains(1))", "print(\"ab\".Contains(\"a\"))", "n = int(2L)", "ks.Clear()", "ys = List<int>()\n    print(ys.Count)" })
+        {
+            Clean(head.Replace("@", kept, StringComparison.Ordinal));
+        }
+
+        // a function of the program, a function value and an instance among the arguments, and a field's assignment end it
+        foreach (var ended in new[] { "Note()", "xs.SortBy(x => 0 - x)", "ks.Add(k)", "print(ks.Contains(k))", "k.Id = 2", "print(K(1).Id)" })
+        {
+            Assert.Equal([(ErrorIds.NullableUnchecked, 15)], Errors(head.Replace("@", ended, StringComparison.Ordinal)));
+        }
+
+        // a hole whose text is a `Text()` of the program is a call (D16, A5, A10): of a `data` value that holds no instance, of one whose
+        // type derives from the value's, and of a type parameter whose limit declares it; and `print` of such a value is one too
+        const string texts = "class A(mut string? E)\n\ninterface Shown {\n    string Text()\n}\n\nclass C(A At) : Shown {\n    pub string Text() {\n        At.E = null\n        return \"c\"\n    }\n}\n\ndata D((() => void) Run) {\n    pub string Text() {\n        Run()\n        return \"d\"\n    }\n}\n\ndata Base(int N)\n\ndata Sub(A At) : Base {\n    pub string Text() {\n        At.E = null\n        return \"sub\"\n    }\n}\n\ndata Plain(int N)\n\nvoid Clear(A at) {\n    at.E = null\n}\n\nvoid F<T: Shown>(T x, A a) {\n    d = D(() => Clear(a))\n    Base b = Sub(1, a)\n    p = Plain(1)\n    if a.E != null {\n        @\n        print(a.E.Bytes.Count)\n    }\n    print(\"{x}{d}{b}{p}\")\n}\n\nmade = A(\"x\")\nF(C(made), made)";
+        Clean(texts.Replace("@", "print(\"{p}\")", StringComparison.Ordinal));
+        Clean(texts.Replace("@", "print(p)", StringComparison.Ordinal));
+        foreach (var ended in new[] { "print(\"{x}\")", "print(\"{d}\")", "print(\"{b}\")", "print(\"{[b]}\")", "print(x)", "print(d)", "print(b)" })
+        {
+            Assert.Equal([(ErrorIds.NullableUnchecked, 42)], Errors(texts.Replace("@", ended, StringComparison.Ordinal)));
+        }
+
+        // an argument whose generic type holds an instance only through a second use of that type, and one whose derived type holds it
+        const string held = "data Pair<T>(T First, T Second)\nclass K(int Id) equal by Id\nclass A(mut string? E)\ndata Base(int N)\ndata Sub(K Key) : Base\n\nk = K(1)\np = Pair(Pair(k, k), Pair(k, k))\nq = Pair(Pair(1, 1), Pair(1, 1))\nBase b = Sub(1, k)\na = A(\"x\")\nif a.E != null {\n    @\n    print(a.E.Bytes.Count)\n}\nprint(\"{q}{b.N}{p.First.First.Id}\")";
+        Clean(held.Replace("@", "print([q].Contains(q))", StringComparison.Ordinal));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 14)], Errors(held.Replace("@", "print([p].Contains(p))", StringComparison.Ordinal)));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 14)], Errors(held.Replace("@", "print([b].Contains(b))", StringComparison.Ordinal)));
+
+        // a call after the read in the same test, and in the arguments of a `mut` method on the path
+        const string list = "class A(mut List<int>? L)\n\nint Drop(A given) {\n    given.L = null\n    return 1\n}\n\na = A([1])\nmut xs = [1, 2]\n";
+        Clean(list + "if a.L != null {\n    a.L.Add(xs.RemoveAt(0))\n}");
+        Assert.Equal([(ErrorIds.NullableUnchecked, 11)], Errors(list + "if a.L != null {\n    a.L.Add(Drop(a))\n}\nprint(xs)"));
+
+        // the same after `?.`, and in the other side of a comparison whose first side is a chain
+        Clean(list + "a.L?.Add(xs.RemoveAt(0))");
+        Assert.Equal([(ErrorIds.NullableUnchecked, 10)], Errors(list + "a.L?.Add(Drop(a))\nprint(xs)"));
+        Clean(list + "if a.L?.Count == xs.RemoveAt(0) {\n    print(a.L.Count)\n}");
+        Assert.Equal([(ErrorIds.NullableUnchecked, 11)], Errors(list + "if a.L?.Count == Drop(a) {\n    print(a.L.Count)\n}\nprint(xs)"));
+
+        // an assignment of a `mut` parameter names a place of the caller's, which here is the field the test read; one of a `static` field is a field's
+        Assert.Equal([(ErrorIds.NullableUnchecked, 10)], Errors("class A(mut string? E) {\n    pub void Go() {\n        F(mut E, this)\n    }\n}\n\nvoid F(mut string? s, A a) {\n    if a.E != null {\n        s = null\n        print(a.E.Bytes.Count)\n    }\n}\n\nA(\"x\").Go()"));
+
+        // a path through a `weak` reference ends as before: the count a call or an assignment lets go of can be the target's last
+        const string weak = "class Owner(string Name)\nclass Pet(weak Owner? Keeper)\n\nmut o = Owner(\"a\")\np = Pet(o)\nmut n = 0\nif p.Keeper != null {\n    @\n    print(p.Keeper.Name)\n}\nprint(\"{n}{o.Name}\")";
+        foreach (var ended in new[] { "print(1)", "n = 1", "o = Owner(\"b\")" })
+        {
+            Assert.Equal([(ErrorIds.NullableUnchecked, 9)], Errors(weak.Replace("@", ended, StringComparison.Ordinal)));
+        }
+
+        // and in the other side of a comparison, which the right side of `&&` reads
+        const string both = "class Owner(string Name)\nclass Pet(weak Owner? Keeper)\n\no = Owner(\"a\")\np = Pet(o)\nprint(p.Keeper?.Name == @ && p.Keeper.Name == \"a\")\nprint(o.Name)";
+        Clean(both.Replace("@", "\"a\"", StringComparison.Ordinal));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 6)], Errors(both.Replace("@", "\"a\".Trim()", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void A_path_through_a_mut_field_of_an_instance_stays_narrowed_up_to_the_next_call_or_assignment()
     {
         // N9: a test narrows it, and a call, `print` and an interpolation of an instance among them (A5), or an assignment ends that; an
@@ -6370,7 +6429,7 @@ public sealed class CheckerTests
         Clean("class A(mut string? E)\n\na = A(\"x\")\nif a.E != null {\n    print(a.E.Bytes.Count)\n}");
         Assert.Equal([(ErrorIds.NullableUnchecked, 9)], Errors("class A(mut string? E)\n\nvoid Note() {\n}\n\na = A(\"x\")\nif a.E != null {\n    Note()\n    print(a.E.Bytes.Count)\n}"));
         Clean("class A(string? E)\n\nvoid Note() {\n}\n\na = A(\"x\")\nif a.E != null {\n    Note()\n    print(a.E.Bytes.Count)\n}");
-        Assert.Equal([(ErrorIds.NullableUnchecked, 6)], Errors("class A(mut string? E)\n\na = A(\"x\")\nif a.E != null {\n    print(1)\n    print(a.E.Bytes.Count)\n}"));
+        Clean("class A(mut string? E)\n\na = A(\"x\")\nif a.E != null {\n    print(1)\n    print(a.E.Bytes.Count)\n}"); // A_call_or_an_assignment_that_can_assign_no_field_keeps_a_path_through_a_mut_field_narrowed
         Assert.Equal([(ErrorIds.NullableUnchecked, 8)], Errors("class A(mut string? E) {\n    pub string Text() => \"a\"\n}\n\na = A(\"x\")\nif a.E != null {\n    s = \"{a}\"\n    print(a.E.Bytes.Count + s.Bytes.Count)\n}"));
         Clean("class A(mut string? E)\n\na = A(\"x\")\nif a.E != null {\n    n = a.E.Bytes.Count\n    s = \"{n}\"\n    print(a.E.Bytes.Count + s.Bytes.Count)\n}");
         Clean("class A(mut string? E)\n\nmut a = A(null)\na.E = \"x\"\nprint(a.E.Bytes.Count)");
@@ -6388,10 +6447,10 @@ public sealed class CheckerTests
         Clean(node + "class Holder(mut Node? Head, mut Map<int, int> M)\n\nh = Holder(Node(0, null), Map<int, int>())\nif h.Head != null {\n    h.M[h.Head.V] = h.Head.V\n}\nprint(h.M)");
         Assert.Equal([(ErrorIds.NullableUnchecked, 13), (ErrorIds.NullableUnchecked, 16)], Errors(node + "class Holder(mut Node? Head) {\n    pub int Reset() {\n        Head = null\n        return 0\n    }\n}\n\nh = Holder(Node(0, null))\nmut xs = [1, 2]\nmut m = Map<int, int>()\nif h.Head != null {\n    xs[h.Head.V] = h.Reset()\n}\nif h.Head != null {\n    m[h.Head.V] = h.Reset()\n}\nprint(xs)"));
         // and each of those assignments does end the narrowing, after its value: of a field by its name, of a field through the
-        // instance, of a variable, of a data value's path, of an item and of an entry through an instance
+        // instance, of a data value's path, of an item and of an entry through an instance; but one of a variable the code declares
         Assert.Equal([(ErrorIds.NullableUnchecked, 6)], Errors(node + "class Holder(mut Node? Head, mut int N) {\n    pub int Get() {\n        if Head != null {\n            N = 1\n            return Head.V\n        }\n\n        return 0\n    }\n}\n\nprint(Holder(null, 0).Get())"));
         Assert.Equal([(ErrorIds.NullableUnchecked, 7)], Errors(node + "class Holder(mut Node? Head, mut int N)\n\nh = Holder(null, 0)\nif h.Head != null {\n    h.N = 1\n    print(h.Head.V)\n}"));
-        Assert.Equal([(ErrorIds.NullableUnchecked, 8)], Errors(node + "class Holder(mut Node? Head)\n\nh = Holder(null)\nmut x = 0\nif h.Head != null {\n    x = 1\n    print(h.Head.V)\n}\nprint(x)"));
+        Clean(node + "class Holder(mut Node? Head)\n\nh = Holder(null)\nmut x = 0\nif h.Head != null {\n    x = 1\n    print(h.Head.V)\n}\nprint(x)");
         Assert.Equal([(ErrorIds.NullableUnchecked, 9)], Errors(node + "data P(int X)\nclass Holder(mut Node? Head)\n\nh = Holder(null)\nmut p = P(0)\nif h.Head != null {\n    p.X = 1\n    print(h.Head.V)\n}\nprint(p)"));
         Assert.Equal([(ErrorIds.NullableUnchecked, 7)], Errors(node + "class Holder(mut Node? Head, mut List<int> Xs)\n\nh = Holder(null, [1])\nif h.Head != null {\n    h.Xs[0] = 2\n    print(h.Head.V)\n}"));
         Assert.Equal([(ErrorIds.NullableUnchecked, 7)], Errors(node + "class Holder(mut Node? Head, mut Map<int, int> M)\n\nh = Holder(null, Map<int, int>())\nif h.Head != null {\n    h.M[0] = 2\n    print(h.Head.V)\n}"));

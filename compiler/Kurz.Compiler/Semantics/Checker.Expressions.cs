@@ -31,7 +31,7 @@ public sealed partial class Checker
         model.RecordType(expression, typed); // the last reading stands: a call's literal argument is read a second time, against the parameter of the function picked
         if (expression is NameExpression or MemberAccess)
         {
-            endsAtRead[expression] = (changeableEnds, changedPaths.Count); // N7, N9: a change or a call after this read can change what it read
+            endsAtRead[expression] = (changeableEnds, weakEnds, changedPaths.Count); // N7, N9: a change or a call after this read can change what it read
         }
 
         if (expressionDepth == 0)
@@ -449,11 +449,15 @@ public sealed partial class Checker
             return false; // A9, A15: reported
         }
 
-        if (HoldsInstance(type, []))
+        var instance = HoldsInstance(type, []);
+        if (instance || TextRuns(type, [], []))
         {
-            CallRan(); // N9: the text of an instance is its `Text()`, a call (A5)
+            // N9: the text of an instance is its `Text()`, a call (A5), and so is that of a `data` value whose type, or one derived from it,
+            // declares one (D16), and of a type parameter whose limit does (A10)
+            CallRan();
         }
-        else if (HoldsRaw(type, []))
+
+        if (!instance && HoldsRaw(type, []))
         {
             NotSupported(line, "the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)");
             return false;
@@ -1405,7 +1409,7 @@ public sealed partial class Checker
         var (left, right) = cls == OperatorClass.Logical ? Logical(b) : Operands(b.Left, b.Right, expected, cls);
         if (cls == OperatorClass.Comparison)
         {
-            endsAtComparison[b] = (changeableEnds, changedPaths.Count); // N3, N7, N9: what a test of the two sides shows held up to here
+            endsAtComparison[b] = (changeableEnds, weakEnds, changedPaths.Count); // N3, N7, N9: what a test of the two sides shows held up to here
         }
 
         if (b.Operator is TokenKind.EqualEqual or TokenKind.NotEqual && !left.IsError && !right.IsError && (Types.NonNull(left.Type) is not null || Types.NonNull(right.Type) is not null))

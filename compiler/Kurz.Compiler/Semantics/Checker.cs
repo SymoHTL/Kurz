@@ -4500,7 +4500,15 @@ public sealed partial class Checker
             }
 
             var value = CheckExpression(a.Value, variable.Type, keepCases: Types.KeepsCases(variable.Type));
-            EndChangeableNarrowing(); // N9: the assignment, which runs after its value, ends what was known of a path through a `mut` field
+            if (AssignsOwn(variable))
+            {
+                EndWeakNarrowing(); // N9: the assignment assigns no field and lets go of the value before it, whose count can be a `weak` target's last
+            }
+            else
+            {
+                EndChangeableNarrowing(); // N9: the assignment, which runs after its value, ends what was known of a path through a `mut` field
+            }
+
             if (Types.IsVoid(value.Type))
             {
                 Report(ErrorIds.Syntax, a.Line, "a call with a `void` success used as a value (O10)");
