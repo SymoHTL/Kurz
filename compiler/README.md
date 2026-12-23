@@ -663,7 +663,12 @@ instance is made, in their order, a value reading by name the fields before it, 
 and `this` `unknown-name` (V10), a method of the class hiding a function of the file of its name there; `not-visible` for one without `pub` read, assigned, changed or
 called outside its class (F9), `field-unassigned` for one with no `=` (K14), `redeclared` for a second member of a name and for a
 variable, a parameter or a loop's variable named as a member of the type around it (V9), `static-mismatch` for a member named by its
-class (K19), and `type-mismatch` for a field that is called (F11); the constructors of a class's body, each picked by its parameters
+class (K19), and `type-mismatch` for a field that is called (F11); a class's properties, `Type Name => value`, each a method
+that every read calls, through an instance or by its name alone inside the class, so that no test of one read holds for another
+(K7, N9): `not-visible` for one without `pub` read outside its class (F9), `assign-immutable` for an assignment of one, `type-mismatch`
+for one that is called, `mut-required` for a change of the list or the map it gives, `mut-at-call` for one after `mut` (M5, M7),
+`static-mismatch` for one with no instance (K19), `redeclared` for a second member of its name (V9) and `syntax` for `mut` before
+it; the constructors of a class's body, each picked by its parameters
 beside the others and the primary one (F13), two of the same types `duplicate-function` at the second one's line (F12), one without
 `pub` `not-visible` outside its class (F9), each run after the values of the fields that have one, its block assigning every
 other field: `field-unassigned` at the constructor's line where a path leaves one, and at a read of one before every path to it
@@ -827,10 +832,11 @@ past the range of a `long`, followed by an operator, which the C# checker folds,
 no function of the file taking none and giving a value, or that is overloaded, `with` on a value laid out as a block, with its `{` on a line after it,
 with a field named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
 the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), a class
-with empty parentheses, of a class's body a property, a constructor's `mut` parameter, its `: this(...)` that comes back to it, its use of `this`
+with empty parentheses, of a class's body a property that is `static`, of `void` or of a type that lists cases, one read after `?.`, one named `Text` of a thrown
+instance and a write of an item into one named alone, a constructor's `mut` parameter, its `: this(...)` that comes back to it, its use of `this`
 or of a method of the instance before every field is assigned, its assignment of a `mut` field that one path reaches with the field assigned and
 another without, its assignment in a loop of a field not assigned before it, and a value of a field that reads one a constructor assigns, a `static` field of another type than those named before or whose value stage 1 folds to no
-constant, an operator on two real numbers, a comparison and a hole in it among them, a member of a name that is a `static` field's and a type's, a field with no written type or of `void`
+constant, an operator on two real numbers, a comparison and a hole in it among them, a member of a name that is a `static` field's or a property's and a type's, a field with no written type or of `void`
 and a type, a method of a `data` type named as a name every file sees (W1), a write of an item of a list or a map through a path that
 may be `null`, an assignment through a field that holds an instance or into a member of a field of an instance, the text of a value
 that holds an instance and `check` outside a test among them, the three errors of those rules it leaves to the C# compiler, an enum's number that

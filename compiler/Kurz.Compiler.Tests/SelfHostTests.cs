@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 553;
+    private static readonly int Floor = 560;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -1184,7 +1184,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// (<c>Me</c>); a <c>static</c> method assigns the field its argument was read from, and the string of a <c>static</c> field, held
     /// for ever, over a string that was made (<c>Stamp</c>); a constructor of the body assigns a field the string it was given and one it
     /// made, a <c>mut</c> one over the value it assigned before, and is run by another with a string made for its argument, then changes
-    /// the field again (<c>Page</c>). This compiler's program prints the same under both.
+    /// the field again (<c>Page</c>); a property gives a string it made, after a call that assigns the field a hole beside it reads
+    /// (<c>Fresh</c>), a field's string (<c>Held</c>), and a list whose item is read at a position another property gives, which
+    /// assigns that list's field (<c>Rows</c>, <c>Late</c>). This compiler's program prints the same under both.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_field_of_a_class_s_body_once()
@@ -1254,6 +1256,24 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             pub int Kept() => First.Bytes.Count
 
             pub Diary Me() => this
+
+            pub string Fresh => "{Renamed()}{Name}"
+
+            pub string Held => Name
+
+            pub List<string> Rows => Lines
+
+            pub int Reads() {
+                text = "{Name}{Fresh}{Held}{Fresh}"
+                return text.Bytes.Count + Both(Held, this) + Rows[Late].Bytes.Count - 4 * 262144
+            }
+
+            int Late => Dropped()
+
+            int Dropped() {
+                Lines = [Grown("d", 18)]
+                return 0
+            }
         }
 
         class Desk(mut Diary Item) {
@@ -1312,6 +1332,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             kept = kept + diary.Me().Walk() - 262144
             kept = kept + diary.Read() - 262144
             kept = kept + diary.Kept() - 262144
+            kept = kept + diary.Reads() - 2 * 262144 - 2 + diary.Held.Bytes.Count - 262144
             kept = kept + Diary.Stamp(diary.Name, diary) - 262145 + diary.Mark.Bytes.Count
             desk = Desk(Diary())
             kept = kept + desk.Turn() - 262144
