@@ -725,7 +725,10 @@ counted reference, else `counted-pointee`, and `void*`; `null` and the compariso
 and `q - p`, which count elements; `&x` on a variable; `Ptr<T>(x)` of a pointer or an address, `long(p)`, and `SizeOf<T>()`, a constant
 (R10, R14). A pointer into a string or a list holds no count, as in the C# compiler: an append that moves the block leaves the pointer
 at the block the append let go of. A string that is appended to itself, `s = "{s}..."`, on a variable without a second holder grows in
-its block, through the standard library's `ListHasRoomFor` and `ListReserve`, and with one makes a block (X16). It reads `args`, the
+its block, through the standard library's `ListHasRoomFor` and `ListReserve`, and with one makes a block (X16). It reads `static mut` and `thread static mut` at the top level of a file (R13), a global of the
+module, one of each thread for the second, of a number, a `bool`, a time of 64 bits, a value of an enum and a raw pointer, whose first value is a constant,
+read and written in a `raw` block alone, else `raw-required`; `static-state` for one without the grant `raw`, with `pub`, without a first
+value, whose value is no constant, or whose type holds a counted reference; and `redeclared` for a name the file declares twice (V9). It reads `args`, the
 program's arguments, a `List<string>` without `mut`, made before the first statement of a top-level code that names it, whose
 argument that is no UTF-8 ends the process with `invalid-argument` (S13); `eprint`, which writes to standard error, a name every
 file sees (A17); a top-level `return` with a value, held to `int`, which ends the program with that exit code at once (F17); and
@@ -899,7 +902,8 @@ checker reads again from less, `null` where no type stands or where a type holds
 values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
 whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
 pointer to a `data` value, a union or a value of an enum, `&` before a field, an item or what a pointer points to, the text of a value that holds a pointer and `==`, `Contains` and
-`IndexOf` on one, a pointer as a map's value or a case of a named union, `n + p`, a `raw` block without the
+`IndexOf` on one, a pointer as a map's value or a case of a named union, `n + p`, state outside a function of a `data` type,
+the address of one and a variable named as one, a `raw` block without the
 grant that holds an error too, a time of a
 count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a count of a unit of bytes, a second method of one name, an argument of a call of a name with more than one

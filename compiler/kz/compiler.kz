@@ -932,7 +932,6 @@ bool IsRefused(string word) => match word {
     "spawn" => true
     "send" => true
     "impl" => true
-    "thread" => true
     "closed" => true
     "const" => true
     "assert" => true
@@ -1283,7 +1282,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
             // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`; K8: the
             // words of `equal by` after the head of a type (IsClauseWord)
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
-            if IsRefused(word) && !named && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static") && tokens.Count > 0 && Modifies(tokens[tokens.Count - 1])) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) {
+            if IsRefused(word) && !named && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) {
                 return Unsupported(line, "the word `{word}`")
             }
 
@@ -1319,7 +1318,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
 }
 
 // K7: whether a modifier of a member may stand after the token: a line's end, the `{` of a body or another modifier.
-bool Modifies(Token before) => before.Kind == Tk.Newline || IsSign(before, "\{") || IsWord(before, "pub") || IsWord(before, "static") || IsWord(before, "mut")
+bool Modifies(Token before) => before.Kind == Tk.Newline || IsWord(before, "thread") || IsSign(before, "\{") || IsWord(before, "pub") || IsWord(before, "static") || IsWord(before, "mut")
 
 // K8: whether the word is the `equal` of `equal by` after a class's name or the `)` of a type's fields, or the `by` after it, which the
 // parser reads after a class's head alone (ParseClause).
@@ -1864,6 +1863,10 @@ data Field(int Line, Type Type, string Id, bool Mut, bool Body, bool Pub)
 // is `Valued`.
 data Static(int Line, string Owner, string Id, Type Type, bool Mut, bool Pub, bool Valued, Expr Value)
 
+// R13: state outside a function, `static mut` or, where it is `Thread`, `thread static mut`, its written type, `void` where it writes none,
+// and the value after its `=` where it is `Valued`.
+data State(int Line, string Id, Type Type, bool Thread, bool Pub, bool Valued, Expr Value)
+
 // K18, K20: the value of a `static` field once it is read (StaticValue): the value, and the expression another one's initial value
 // reads in its place (Constants).
 data Constancy(bool Read, Value Value, Expr Constant)
@@ -1886,7 +1889,7 @@ data Alias(int Line, string Id, List<Param> Cases)
 // A file read: its declarations, its top-level code, its tests (Y1), each read as a `void` function of no parameters, and whether
 // the top-level code names `args` (S13); Spans holds, for each function declared at the top level, the place of its first token and
 // of the token after its last, which the scan of unread variables reads (Lonely).
-data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main, List<Function> Tests, bool Args, List<int> Spans, List<Static> Statics)
+data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main, List<Function> Tests, bool Args, List<int> Spans, List<Static> Statics, List<State> States)
 
 int LineOf(Expr x) {
     mut line = 0
@@ -2029,6 +2032,7 @@ Program | Fail ParseProgram(Cursor c) {
     mut args = false
     mut spans = List<int>()
     mut statics = List<Static>()
+    mut states = List<State>()
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
         t = Peek(c)
@@ -2036,6 +2040,9 @@ Program | Fail ParseProgram(Cursor c) {
         if IsWord(t, "test") && IsString(PeekAt(c, 1)) {
             test = ParseTest(c, mut named)
             tests.Add(test)
+        } else if StartsState(c) {
+            state = ParseState(c)
+            states.Add(state)
         } else if IsWord(t, "class") {
             r = ParseClass(c, mut functions, mut statics)
             records.Add(r)
@@ -2068,7 +2075,62 @@ Program | Fail ParseProgram(Cursor c) {
         SkipNewlines(c)
     }
 
-    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics)
+    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states)
+}
+
+// R13: whether a declaration of state outside a function starts here, `static` before `mut`, with `pub`, `thread` or both before them.
+bool StartsState(Cursor c) {
+    mut n = 0
+    if IsWord(Peek(c), "pub") {
+        n = 1
+    }
+
+    if IsWord(PeekAt(c, n), "thread") {
+        n = n + 1
+    }
+
+    return IsWord(PeekAt(c, n), "static") && IsWord(PeekAt(c, n + 1), "mut")
+}
+
+// R13: `static mut long total = 0`, its type written or read from its value, which may stand on the line after the `=` (L4), or with no
+// value, which the checker refuses.
+State | Fail ParseState(Cursor c) {
+    line = Peek(c).Line
+    isPub = IsWord(Peek(c), "pub")
+    if isPub {
+        Take(c)
+    }
+
+    thread = IsWord(Peek(c), "thread")
+    if thread {
+        Take(c)
+    }
+
+    Take(c)
+    Take(c)
+    mut type = VoidType()
+    if !(IsName(Peek(c)) && IsSign(PeekAt(c, 1), "=")) {
+        if IsWord(Peek(c), "void") && !IsSign(PeekAt(c, 1), "*") {
+            return Unsupported(line, "state of the type `void`")
+        }
+
+        type = ParseType(c)
+    }
+
+    name = Take(c)
+    if !IsName(name) || !IsLower(name.Text.Bytes[0]) {
+        return Unexpected(name)
+    }
+
+    mut Expr value = Truth(line, false)
+    valued = IsSign(Peek(c), "=")
+    if valued {
+        Take(c)
+        SkipNewlines(c)
+        value = ParseExpr(c)
+    }
+
+    return State(line, name.Text, type, thread, isPub, valued, value)
 }
 
 // Whether a string literal stands here, with holes or without.
@@ -4520,8 +4582,8 @@ long Digits(string text) {
 
 // ---- the checker and the emitter ------------------------------------------------------------------------------------------
 
-// A variable: a local (0), a parameter (1), a loop's variable (2), the program's `args` (3, S13) or a value an arm holds with no
-// name (4, Hold), at the depth of its scope, in the slot of its function.
+// A variable: a local (0), a parameter (1), a loop's variable (2), the program's `args` (3, S13), a value an arm holds with no
+// name (4, Hold) or state outside a function (5, R13), at the depth of its scope, in the slot of its function.
 class Var(string Id, Type Type, bool Mut, int Kind, int Line, int Depth, string Slot, mut bool Read, mut bool Live)
 
 // A value of the subset: its type and its IR, a constant where Fixed holds.
@@ -4648,7 +4710,9 @@ class Emit(
     mut Map<string, string> Chains,
     Map<string, int> WeakAt,
     List<string> Allow,
-    mut int Raw)
+    mut int Raw,
+    List<State> States,
+    mut List<Var> StateVars)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -4671,7 +4735,7 @@ Bytes | Fail Compile(string file, Bytes source, bool release, List<string> allow
     program = ParseProgram(Cursor(tokens, 0, 1))
     mut once = List<int>()
     for line in Lonely(tokens, program.Spans) {
-        // V5: a field of a type's body is no variable, named once or not
+        // V5, R13: a field of a type's body and state outside a function are no variables, named once or not
         if !FieldLine(program, line) {
             once.Add(line)
         }
@@ -4711,8 +4775,14 @@ Map<string, int> | Fail Pointed(List<Token> tokens) {
 // (Recommended)").
 bool CountsWeak(Emit e, string id) => e.WeakAt.ContainsKey(id)
 
-// K7, D16, K18: whether a field of the body of a type, or a `static` one, stands on the line.
+// K7, D16, K18, R13: whether a field of the body of a type, a `static` one or state outside a function stands on the line.
 bool FieldLine(Program program, int line) {
+    for s in program.States {
+        if s.Line == line {
+            return true
+        }
+    }
+
     for s in program.Statics {
         if s.Line == line {
             return true
@@ -4836,7 +4906,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0)
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -4924,6 +4994,7 @@ Bytes | Fail Generated(Emit e, Program program) {
     e.TrueText = Constant(e, "true")
     e.FalseText = Constant(e, "false")
     main = Subprogram(e, "main", "kz.main", 1)
+    StatesInSight(e)
     Push(e)
     if program.Args {
         Arguments(e)
@@ -5250,6 +5321,7 @@ void | Fail Declarations(Emit e) {
     }
 
     StaticFields(e)
+    FileStates(e)
 }
 
 // S1, T15: the types every file sees, which no file declares (V9), read from their declarations as the C# checker's `BuiltInTypes`
@@ -6089,6 +6161,176 @@ Expr | Fail ConstantOfStatic(Emit e, int at) {
 
     StaticValue(e, at)
     return e.Constant[at].Constant
+}
+
+// R13: whether a variable is state outside a function.
+bool IsState(Var v) => v.Kind == 5
+
+// R13: a read or a write of state outside a function stands inside a `raw` block.
+void | Fail StateRaw(Emit e, Var v, int line) {
+    if IsState(v) {
+        NeedsRaw(e, line, "a read or a write of the state `{v.Id}`", "R13")
+    }
+}
+
+// R13: the state outside the functions of the file, in the order of its declarations, each a global of the module that starts at its
+// constant, a thread's own where it is `thread static`, as the C# compiler's `CheckState` reads it and its emitter's `DefineStatic`
+// writes it: `static-state` without the grant `raw`, for a type that holds a counted reference, without a value, for a value that reads
+// state or calls a function of the file, and with `pub`, in that order. State of a type other than a number, a `bool`, a time, an enum's
+// value and a raw pointer, and a value stage 1 folds to no constant, are not read.
+void | Fail FileStates(Emit e) {
+    for s in e.States {
+        for v in e.StateVars {
+            if v.Id == s.Id {
+                return Fail(s.Line, "redeclared", "the name `{s.Id}` is declared already (V9)")
+            }
+        }
+
+        if FindFunction(e, s.Id) >= 0 || e.Sees.ContainsKey(s.Id) || s.Id == "print" || s.Id == "eprint" || s.Id == "args" {
+            return Fail(s.Line, "redeclared", "the name `{s.Id}` is declared already (V9)")
+        }
+
+        e.StateVars.Add(Var(s.Id, NoType(), true, 5, s.Line, 0, "@\"s.{s.Id}\"", true, true))
+    }
+
+    for i in 0..<e.States.Count {
+        s = e.States[i]
+        mut what = "`static mut`"
+        mut own = ""
+        if s.Thread {
+            what = "`thread static mut`"
+            own = "thread_local "
+        }
+
+        if !Has(e.Allow, "raw") {
+            return Fail(s.Line, "static-state", "{what} at the top level of a file needs the grant `allow raw`, which this package does not have (R13)")
+        }
+
+        value = StateValue(e, s, what)
+        if s.Pub {
+            return Fail(s.Line, "static-state", "no `pub` stands before {what}: it is its package's alone, and another package calls a function of the package (R13)")
+        }
+
+        v = e.StateVars[i]
+        e.StateVars[i] = Var(v.Id, value.Type, true, 5, v.Line, 0, v.Slot, true, true)
+        Global(e, "{v.Slot} = internal {own}global {Ir(value.Type)} {value.Ir}\n")
+    }
+}
+
+// R13, F12: the constant one declaration of state starts at, of its type.
+Value | Fail StateValue(Emit e, State s, string what) {
+    mut type = NoType()
+    if s.Type != VoidType() {
+        type = Resolve(e, s.Type, s.Line, false)
+        StateType(e, type, s.Line, what)
+    }
+
+    if !s.Valued {
+        return Fail(s.Line, "static-state", "{what} takes an initial value (R13)")
+    }
+
+    line = LineOf(s.Value)
+    if IsNullName(s.Value) && IsPointer(type) {
+        return Value(type, "null", true)
+    }
+
+    if NamesState(e, s.Value) {
+        return Fail(s.Line, "static-state", "the initial value of {what} is a constant expression, as F12 counts one for a default value, and a read of state is none (R13)")
+    }
+
+    before = e.Body.Bytes.Count
+    if CallsFunction(e, s.Value) {
+        called = Given(e, s.Value, type)
+        if type != NoType() {
+            Coerce(e, called, type, line)
+        }
+
+        return Fail(s.Line, "static-state", "the initial value of {what} is a constant expression, as F12 counts one for a default value (R13)")
+    }
+
+    constant = Constants(e, s.Value)
+    read = Given(e, constant, type)
+    if type == NoType() {
+        type = read.Type
+        StateType(e, type, s.Line, what)
+    }
+
+    if IsReal(type) && IsInteger(read.Type) {
+        // T7, as at a `static` field (StaticValue)
+        return Unsupported(line, "an integer as the initial value of state of a real type")
+    }
+
+    given = Coerce(e, read, type, line)
+    if e.Body.Bytes.Count != before {
+        return Unsupported(line, "an initial value of state that stage 1 folds to no constant")
+    }
+
+    return given
+}
+
+// R13: the type of state, `static-state` where it holds a counted reference.
+void | Fail StateType(Emit e, Type type, int line, string what) {
+    if Counted(e, type) {
+        return Fail(line, "static-state", "{what} holds what a pointer points to, and {Article(type)} holds a counted reference (R13, R10)")
+    }
+
+    mut read = IsPointer(type)
+    match type {
+        Prim p => read = p.Name != "void"
+        EnumOf => read = true
+        else => read = read
+    }
+
+    if !read {
+        return Unsupported(line, "state of another type than a number, a `bool`, a time, an enum or a raw pointer")
+    }
+}
+
+// R13, K18: whether an initial value is a read of state or of a `static` field, alone or under the operators and the conversions of a constant.
+bool NamesState(Emit e, Expr x) {
+    mut found = false
+    match x {
+        Name n => {
+            for v in e.StateVars {
+                found = found || v.Id == n.Id
+            }
+        }
+        Member m => found = e.StaticAt.ContainsKey("{Root(m.Target)}.{m.Id}")
+        Unary u => found = NamesState(e, u.Operand)
+        Binary b => found = NamesState(e, b.Left) || NamesState(e, b.Right)
+        Call c => {
+            for a in c.Args {
+                found = found || NamesState(e, a)
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+// Whether an expression is a call of a function of the file.
+bool CallsFunction(Emit e, Expr x) {
+    mut found = false
+    match x {
+        Call c => found = FindFunction(e, c.Callee) >= 0
+        else => found = false
+    }
+
+    return found
+}
+
+// R13: the variables in sight where a function or the top-level code starts, the state outside every function, but for state a member
+// of the class around the code hides (K7, K18).
+void StatesInSight(Emit e) {
+    e.Vars = List<Var>()
+    e.VarAt = Map<string, int>()
+    for v in e.StateVars {
+        if !IsMember(e, v.Id) {
+            e.VarAt[v.Id] = e.Vars.Count
+            e.Vars.Add(v)
+        }
+    }
 }
 
 // K20: the cycle of the initial values being read from the place `from` on, named from its field that stands first in the file, each
@@ -8305,6 +8547,10 @@ void | Fail NameAllowed(Emit e, string id, int line) {
 // V9, F16, C6: a declaration of a name that a variable in sight holds, or, in a function, that a variable of the outermost level
 // of the top-level code holds, is `redeclared`.
 void | Fail Fresh(Emit e, string id, int line) {
+    if Find(e, id) >= 0 && IsState(e.Vars[Find(e, id)]) {
+        return Unsupported(line, "a variable named as state outside a function")
+    }
+
     if Find(e, id) >= 0 {
         return Fail(line, "redeclared", "`{id}` is declared already (V9)")
     }
@@ -8367,9 +8613,8 @@ void | Fail EmitFunction(Emit e, Function f) {
     }
 
     e.Returns = f.Type
-    e.Vars = List<Var>()
-    e.VarAt = Map<string, int>()
     e.Depth = 0
+    StatesInSight(e)
     e.Known = Map<string, int>()
     e.Gone = 0
     e.TestIr = ""
@@ -9272,7 +9517,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw)
+Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -9807,6 +10052,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
     }
 
     v = e.Vars[at]
+    StateRaw(e, v, a.Line)
     if v.Kind == 3 {
         // S13, V8: `args = value` is `assign-immutable`, as an assignment of any parameter without `mut` is (section 12, the owner,
         // 2026-12-17, issue 39, comment 7798504137, Q1, "assign-immutable (V8)"), as the C# checker reads it
@@ -9884,6 +10130,7 @@ void | Fail EmitSetField(Emit e, SetField s) {
 
     v = e.Vars[at]
     v.Read = true
+    StateRaw(e, v, s.Line)
     if IsClass(e, v.Type) {
         if s.Root == "this" {
             Whole(e, s.Line)
@@ -12045,6 +12292,7 @@ Value | Fail Load(Emit e, Name n) {
 
     v = e.Vars[at]
     v.Read = true
+    StateRaw(e, v, n.Line)
     if IsNullable(e, v.Type) && e.Known.ContainsKey(v.Slot) {
         // N3, N7: a variable the flow before it shows not null, read as its type without `null`, its case's value read from its place,
         // as the C# checker's `Narrowed` types it; N1: of a union laid out as an address (Niche), the place itself, and of a nullable
@@ -13550,8 +13798,8 @@ Value | Fail AddressOf(Emit e, Unary u) {
         else => at = -1
     }
 
-    if at < 0 {
-        return Unsupported(u.Line, "the address of another place than a variable (R10)")
+    if at < 0 || IsState(e.Vars[at]) {
+        return Unsupported(u.Line, "the address of another place than a variable of a function (R10)")
     }
 
     type = PointerTo(e, e.Vars[at].Type, u.Line, "the address `&x`")
@@ -24918,4 +25166,34 @@ test "a time of 64 bits is a key of a map by its nanoseconds, and a wide one is 
     check(Verdict("mut m = Map<instant, int>()\nm[instant.Now] = 1\nprint(m.Count)\n") == "ok true")
     check(Verdict("mut m = Map<duration, int>()\nm[1s] = 1\nprint(m.Count)\n") == "ok true")
     check(Verdict("mut m = Map<longduration, int>()\nprint(m.Count)\n") == "1 not supported")
+}
+
+test "a `static mut` and a `thread static mut` at the top level are globals of the module, read and written in raw code alone (R13)" {
+    check(Writes("static mut int n = 3\nraw \{\n    print(n)\n}\n", "@\"s.n\" = internal global i32 3\n"))
+    check(Writes("thread static mut int n = 3\nraw \{\n    print(n)\n}\n", "@\"s.n\" = internal thread_local global i32 3\n"))
+    check(Writes("static mut long* p = null\nraw \{\n    print(p == null)\n}\n", "@\"s.p\" = internal global ptr null\n"))
+    check(Verdict("static mut int n = 3\nprint(n)\n") == "2 raw-required")
+    check(Verdict("static mut int n = 3\nn = 4\n") == "2 raw-required")
+    check(Verdict("int F() \{\n    raw \{\n        n = n + 1\n        return n\n    }\n}\nprint(F())\nstatic mut int n = 3\n") == "ok true")
+    check(VerdictWith("static mut int n = 3\n", []) == "1 static-state" && VerdictWith("static mut int n = 3\n", ["raw"]) == "ok true")
+}
+
+test "state takes a constant of a type that holds no counted value, and no `pub` (R13)" {
+    check(Verdict("static mut int n\n") == "1 static-state")
+    check(Verdict("static mut string s = \"a\"\n") == "1 static-state")
+    check(Verdict("static mut s = \"a\"\n") == "1 static-state")
+    check(Verdict("int F() => 1\nstatic mut int n = F()\n") == "2 static-state")
+    check(Verdict("static mut int m = 1\nstatic mut int n = m\n") == "2 static-state")
+    check(Verdict("class C \{\n    pub static int M = 4\n}\nstatic mut int n = C.M\n") == "4 static-state")
+    check(Verdict("pub static mut int n = 1\n") == "1 static-state")
+    check(Verdict("static mut int n = \"a\"\n") == "1 type-mismatch")
+    check(Verdict("static mut byte n = 1\nstatic mut long m = 1 + 2\n") == "ok true")
+    check(Verdict("data P(int X)\nstatic mut p = P(1)\n") == "2 not supported")
+}
+
+test "the name of state is one name of its file, which a local variable of the name is not read beside (R13, V9)" {
+    check(Verdict("static mut int n = 1\nstatic mut int n = 2\n") == "2 redeclared")
+    check(Verdict("int f() => 1\nstatic mut int f = 2\n") == "2 redeclared")
+    check(Verdict("static mut int n = 1\nraw \{\n    mut n = 2\n    print(n)\n}\n") == "3 not supported")
+    check(Verdict("static mut int n = 1\nraw \{\n    print(&n == null)\n}\n") == "3 not supported")
 }
