@@ -657,7 +657,31 @@ without `pub` called outside its class (F9); `==` and `!=` by identity for a cla
 `redeclared` (V9), and one named `Equals` or `GetHashCode` `equals-method` (K5); the print of an instance and a hole of one, its
 class's `pub string Text()`, `no-text` without one and `not-visible` for one without `pub` (A4, A9, A15); and `reference-cycle`
 for a class that reaches itself through the types of its fields with a `mut` field on the way, at the first class of the cycle
-in the file (R2). It reads the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
+in the file (R2). It reads the fields of a class's body, `Type Name = value`, `pub` and `mut` before them or not, after the
+fields in parentheses or in a class with no parentheses, made by its name and `()` (K7, K14): each given by its value where an
+instance is made, in their order, a value reading by name the fields before it, itself, a field after it, a method of the class
+and `this` `unknown-name` (V10), a method of the class hiding a function of the file of its name there; `not-visible` for one without `pub` read, assigned, changed or
+called outside its class (F9), `field-unassigned` for one with no `=` (K14), `redeclared` for a second member of a name and for a
+variable, a parameter or a loop's variable named as a member of the type around it (V9), `static-mismatch` for a member named by its
+class (K19), and `type-mismatch` for a field that is called (F11); a class's properties, `Type Name => value`, each a method
+that every read calls, through an instance or by its name alone inside the class, so that no test of one read holds for another
+(K7, N9): `not-visible` for one without `pub` read outside its class (F9), `assign-immutable` for an assignment of one, `type-mismatch`
+for one that is called, `mut-required` for a change of the list or the map it gives, `mut-at-call` for one after `mut` (M5, M7),
+`static-mismatch` for one with no instance (K19), `redeclared` for a second member of its name (V9) and `syntax` for `mut` before
+it; the constructors of a class's body, each picked by its parameters
+beside the others and the primary one (F13), two of the same types `duplicate-function` at the second one's line (F12), one without
+`pub` `not-visible` outside its class (F9), each run after the values of the fields that have one, its block assigning every
+other field: `field-unassigned` at the constructor's line where a path leaves one, and at a read of one before every path to it
+assigned it, `assign-immutable` for a second assignment of one without `mut`, and `: this(...)`, which runs another constructor on
+the instance first, its arguments read with no instance, `static-mismatch` for a member of one, `constructor-must-chain` for a
+constructor beside a primary one that calls none (K14); a class's `static` fields of a number, a `bool`, a string, a
+time type or an enum, each the constant its value gives, of literals, operators, conversions of a number and other `static` fields,
+read before the code that reads it whatever their order, `static-cycle` for values that read each other in a ring, at the ring's
+first field in the file (K18, K20), and `static-state` for a `static mut` one and one that holds an instance (K18); its `static`
+methods, functions with no `this`; both read by the class's name, and by their names alone inside the class, `static-mismatch`
+through an instance and for a member of the instance in a `static` member (K7, K19); `this`, the instance or the value inside a method; a field in
+reach by its name alone and a class's method before a name every file sees, a type and a function of that name (W1, issue 827);
+and a list and a map a path of fields gives an instance of, changed through it. It reads the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
 parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
 as an argument is, called on a value and by its name alone inside another method of the type, where a field named alone is the
 value's, `not-visible` for one without `pub` called outside its type (F9), `redeclared` for a method or a field of the body named as a
@@ -722,7 +746,7 @@ is its statement or the value that declares a variable whole (M7). In that subse
 `narrowing-conversion`, `sign-mix`, `inexact-literal`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
 `cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`,
-`equals-method`, `ambiguous-call`, `duplicate-function`, `reserved-word`, `throw-needs-value` and `field-unassigned`, as the
+`equals-method`, `ambiguous-call`, `duplicate-function`, `reserved-word`, `throw-needs-value`, `static-mismatch`, `static-state`, `static-cycle`, `constructor-must-chain` and `field-unassigned`, as the
 rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
 change of case given an argument that none of their forms takes, which it reads before it says `not supported` to a change
@@ -808,9 +832,13 @@ past the range of a `long`, followed by an operator, which the C# checker folds,
 no function of the file taking none and giving a value, or that is overloaded, `with` on a value laid out as a block, with its `{` on a line after it,
 with a field named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
 the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), a class
-without parentheses or with empty ones, a member of a class's body that is no method, `this`, a method as a value, a field of a
-class named as a name every file sees and named alone in a method, which the C# compiler reads as the field since issue 827, and a method so named
-(W1), an assignment through a field that holds an instance or into a member of a field of an instance, the text of a value
+with empty parentheses, of a class's body a property that is `static`, of `void` or of a type that lists cases, one read after `?.`, one named `Text` of a thrown
+instance and a write of an item into one named alone, a constructor's `mut` parameter, its `: this(...)` that comes back to it, its use of `this`
+or of a method of the instance before every field is assigned, its assignment of a `mut` field that one path reaches with the field assigned and
+another without, its assignment in a loop of a field not assigned before it, and a value of a field that reads one a constructor assigns, a `static` field of another type than those named before or whose value stage 1 folds to no
+constant, an operator on two real numbers, a comparison and a hole in it among them, a member of a name that is a `static` field's or a property's and a type's, a field with no written type or of `void`
+and a type, a method of a `data` type named as a name every file sees (W1), a write of an item of a list or a map through a path that
+may be `null`, an assignment through a field that holds an instance or into a member of a field of an instance, the text of a value
 that holds an instance and `check` outside a test among them, the three errors of those rules it leaves to the C# compiler, an enum's number that
 is no literal, a name that clashes with a type declared further down the file and an immutable root with an unknown member, a
 write of an item through a variable without `mut` whose value or position is an error too, where the C# compiler gives two errors,

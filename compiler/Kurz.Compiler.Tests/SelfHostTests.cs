@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 517;
+    private static readonly int Floor = 560;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -1165,6 +1165,181 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             kept = kept + turned + copy.S.Bytes.Count - 262144
             if round % 100 == 0 {
                 print("{shop.Item.S.Bytes.Count} {tree.Item.In.S.Bytes.Count} {page.S.Bytes.Count} {copy.N}")
+            }
+
+            round = round + 1
+        }
+
+        print(kept)
+
+        """;
+
+    /// <summary>
+    /// K7, K14, R1: a program stage 1 builds whose class declares its fields in its body, each given by its value, lets go of every block
+    /// once, under the fenced allocator and behind the count, as
+    /// <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/> holds it for strings, each string of 256 KiB. A call
+    /// gives a field of the body another value while a hole's text of it (<c>Mix</c>), a list a <c>for</c> walks (<c>Walk</c>), a value
+    /// known not null passed to a function (<c>Read</c>) and a field of an instance the field holds (<c>Turn</c>) are in use; a field's
+    /// value reads the field before it and the primary constructor's (<c>First</c>, <c>Second</c>), and a method gives <c>this</c>
+    /// (<c>Me</c>); a <c>static</c> method assigns the field its argument was read from, and the string of a <c>static</c> field, held
+    /// for ever, over a string that was made (<c>Stamp</c>); a constructor of the body assigns a field the string it was given and one it
+    /// made, a <c>mut</c> one over the value it assigned before, and is run by another with a string made for its argument, then changes
+    /// the field again (<c>Page</c>); a property gives a string it made, after a call that assigns the field a hole beside it reads
+    /// (<c>Fresh</c>), a field's string (<c>Held</c>), and a list whose item is read at a position another property gives, which
+    /// assigns that list's field (<c>Rows</c>, <c>Late</c>). This compiler's program prints the same under both.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_field_of_a_class_s_body_once()
+    {
+        List<string> printed = ["exit 0", "out: 262144 1 true", "out: 262144 1 true", "out: 262144 1 true", "out: 300"];
+        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(printed, BuiltByStage1(ClassBody, name, runtime));
+            var compilation = Builder.Compile(SourceText.FromString("class-body.kz", ClassBody), [], runtime, testBuild: true);
+            Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-class-body-" + name))));
+        }
+    }
+
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_field_of_a_class_s_body_once"/>.</summary>
+    private const string ClassBody = """
+        class Diary {
+            pub mut List<string> Lines = [Grown("a", 18), "b"]
+            pub mut string Name = Grown("n", 18)
+            string First = "{Name}f"
+            mut string? Note = Grown("o", 18)
+            static string seal = "s"
+            pub mut string Mark = seal
+
+            pub static int Stamp(string t, Diary diary) {
+                diary.Name = Grown("y", 18)
+                diary.Mark = Grown("m", 1)
+                diary.Mark = seal
+                return t.Bytes.Count + seal.Bytes.Count
+            }
+
+            pub int Mix() {
+                text = "{Name}-{Renamed()}"
+                return text.Bytes.Count
+            }
+
+            pub string Renamed() {
+                Name = Grown("z", 18)
+                return "c"
+            }
+
+            pub int Walk() {
+                mut n = 0
+                for line in Lines {
+                    this.Swap()
+                    n = n + line.Bytes.Count
+                }
+
+                return n
+            }
+
+            void Swap() {
+                Lines = [Grown("q", 18)]
+            }
+
+            pub int Read() {
+                if Note != null {
+                    return Both(Note, this)
+                }
+
+                return 0
+            }
+
+            pub void Forget() {
+                Note = Grown("w", 18)
+            }
+
+            pub int Kept() => First.Bytes.Count
+
+            pub Diary Me() => this
+
+            pub string Fresh => "{Renamed()}{Name}"
+
+            pub string Held => Name
+
+            pub List<string> Rows => Lines
+
+            pub int Reads() {
+                text = "{Name}{Fresh}{Held}{Fresh}"
+                return text.Bytes.Count + Both(Held, this) + Rows[Late].Bytes.Count - 4 * 262144
+            }
+
+            int Late => Dropped()
+
+            int Dropped() {
+                Lines = [Grown("d", 18)]
+                return 0
+            }
+        }
+
+        class Desk(mut Diary Item) {
+            pub mut Diary Second = Item
+
+            pub int Turn() => Two(Second.Name, this)
+        }
+
+        class Page {
+            pub string Head
+            pub mut string Text
+            pub List<string> Tags
+
+            pub Page(string head, int times) {
+                Head = head
+                Text = Grown("t", times)
+                Text = "{Text}{Head}"
+                Tags = [head, Text]
+                if times > 17 {
+                    return
+                }
+
+                Text = head
+            }
+
+            pub Page(int times) : this(Grown("p", 18), times) {
+                Text = "{Text}!"
+            }
+        }
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Both(string t, Diary diary) {
+            diary.Forget()
+            return t.Bytes.Count
+        }
+
+        int Two(string t, Desk desk) {
+            desk.Item = Diary()
+            desk.Second = desk.Item
+            return t.Bytes.Count
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < 60 {
+            diary = Diary()
+            kept = kept + diary.Mix() - 262144
+            kept = kept + diary.Me().Walk() - 262144
+            kept = kept + diary.Read() - 262144
+            kept = kept + diary.Kept() - 262144
+            kept = kept + diary.Reads() - 2 * 262144 - 2 + diary.Held.Bytes.Count - 262144
+            kept = kept + Diary.Stamp(diary.Name, diary) - 262145 + diary.Mark.Bytes.Count
+            desk = Desk(Diary())
+            kept = kept + desk.Turn() - 262144
+            page = Page(18)
+            kept = kept + page.Text.Bytes.Count - 524289 + Page(page.Head, 3).Text.Bytes.Count - page.Tags[0].Bytes.Count
+            if round % 20 == 0 {
+                print("{diary.Name.Bytes.Count} {diary.Lines.Count} {desk.Second == desk.Item}")
             }
 
             round = round + 1
