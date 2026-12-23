@@ -1,0 +1,1668 @@
+// The declarations of the file, put into their maps and checked, in this order: the `data` types, the enums, the functions,
+// then the types their fields, parameters and results name, each found among the file's (Resolve). A type or a function named as a
+// name every file sees is `redeclared` (V9, W1), and so is one named as a type of the file declared on a line before it (V9,
+// `NewType`); a second function of one name is told apart from the first by its parameters (F12, Overload), and two whose
+// parameters are of the same types are `duplicate-function` at the second one's line; a second method of one name, and a type or a
+// function named as a type of the file declared further down the file, are not read.
+void | Fail Declarations(Emit e) {
+    for i in 0..<e.Records.Count {
+        r = e.Records[i]
+        NewType(e, r.Id, r.Line)
+        e.RecordAt[r.Id] = i
+    }
+
+    for i in 0..<e.Enums.Count {
+        x = e.Enums[i]
+        NewType(e, x.Id, x.Line)
+        e.EnumAt[x.Id] = i
+        if x.Flags {
+            FlagNames(x)
+        } else {
+            Values(x)
+        }
+    }
+
+    BuiltIns(e)
+    for a in e.Aliases {
+        NewType(e, a.Id, a.Line)
+        e.UnionAt[a.Id] = e.Unions.Count
+        e.Unions.Add(Shape(a.Id, a.Id, a.Line, List<Type>()))
+    }
+
+    for i in 0..<e.Statics.Count {
+        s = e.Statics[i]
+        if !e.StaticAt.ContainsKey("{s.Owner}.{s.Id}") {
+            e.StaticAt["{s.Owner}.{s.Id}"] = i
+        }
+    }
+
+    CNamed(e)
+    for i in 0..<e.Functions.Count {
+        f = e.Functions[i]
+        if e.FunctionAt.ContainsKey(f.Id) {
+            if f.Property || e.Functions[e.FunctionAt[f.Id] ?? 0].Property {
+                // V9: a property is the one member of its name, as a field is, and no method overloads it
+                return Fail(f.Line, "redeclared", "`{f.Id.Split(".")[1]}` is a member of `{f.Id.Split(".")[0]}` already (V9)")
+            }
+
+            if f.Id.Contains(".") {
+                return Unsupported(f.Line, "a second method of one name")
+            }
+
+            e.Overloaded[f.Id] = 1
+            continue
+        }
+
+        if f.Id == "eprint" {
+            return Fail(f.Line, "redeclared", "`eprint` is a name every file sees (A17)")
+        }
+
+        if f.Id == "print" || f.Id == "main" || f.Id == "args" || f.Id == "test" || f.Id == "check" {
+            return Unsupported(f.Line, "a function named `{f.Id}`")
+        }
+
+        if e.Sees.ContainsKey(f.Id) {
+            return Fail(f.Line, "redeclared", "`{f.Id}` is a name every file sees (V9, W1)")
+        }
+
+        if f.Id.Contains(".") {
+            owner = TheRecord(e, f.Id.Split(".")[0])
+            if FieldIndex(owner, f.Id.Split(".")[1]) >= 0 {
+                // V9: a member's name is its own in its class, as the C# checker reads a method named as a field
+                return Fail(f.Line, "redeclared", "`{f.Id.Split(".")[1]}` is a field of `{owner.Id}` already (V9)")
+            }
+
+            if e.StaticAt.ContainsKey(f.Id) {
+                return Fail(f.Line, "redeclared", "`{f.Id.Split(".")[1]}` is a `static` field of `{owner.Id}` already (V9)")
+            }
+
+            if !owner.Class && e.Sees.ContainsKey(f.Id.Split(".")[1]) {
+                // W1: a method named as what every file sees, whose call by its name alone the C# checker may read as that name; a
+                // class's method stands before it (CallOf)
+                return Unsupported(f.Line, "a method of a `data` type named as a name every file sees")
+            }
+
+            if f.Id.Split(".")[1] == "Equals" || f.Id.Split(".")[1] == "GetHashCode" {
+                // K5: a class's equality is its fields', or those `equal by` names (K8), never a method's
+                return Fail(f.Line, "equals-method", "a class names the fields its equality reads with `equal by`, not by a method (K5, K8)")
+            }
+        }
+
+        if e.CAt.ContainsKey(f.Id) {
+            // R16: a C declaration has one name
+            return Fail(SecondLine(f.Line, e.C.Functions[e.CAt[f.Id] ?? 0].Line), "redeclared", "the name `{f.Id}` is declared already, and a C declaration has one name (V9, R16)")
+        }
+
+        if e.RecordAt.ContainsKey(f.Id) || e.EnumAt.ContainsKey(f.Id) || e.UnionAt.ContainsKey(f.Id) {
+            if TypeLine(e, f.Id) < f.Line {
+                return Fail(f.Line, "redeclared", "the name `{f.Id}` is declared already (V9)")
+            }
+
+            return Unsupported(f.Line, "a function named as a type of the file declared on a later line")
+        }
+
+        e.FunctionAt[f.Id] = i
+    }
+
+    Unions(e)
+    mut records = List<Record>()
+    for r in e.Records {
+        mut fields = List<Field>()
+        mut seen = Map<string, int>()
+        for f in r.Fields {
+            if seen.ContainsKey(f.Id) {
+                return Fail(f.Line, "redeclared", "the field `{f.Id}` is declared already (V9)")
+            }
+
+            seen[f.Id] = 1
+            type = Resolve(e, f.Type, f.Line, false)
+            fields.Add(Field(f.Line, type, f.Id, f.Mut, f.Body, f.Pub))
+        }
+
+        for id in r.Clause {
+            if FieldIndex(r, id) < 0 {
+                return Fail(r.Line, "equal-by-unknown", "`{id}` is no field of `{r.Id}`: `equal by` names fields of the class (K15)")
+            }
+        }
+
+        records.Add(Record(r.Line, r.Id, fields, r.Class, r.Clause))
+    }
+
+    e.Records = records
+    for a in e.Aliases {
+        e.Seen = Map<string, int>()
+        for c in ShapeOf(e, UnionOf(a.Id)).Cases {
+            if Encloses(e, c, a.Id) {
+                return Unsupported(a.Line, "a union that holds itself through a list")
+            }
+        }
+    }
+
+    HoldsItself(e)
+    e.Fielded = true
+    // K8, R3: a field that holds a `weak` reference is not read in the clause, nor by the C# checker (the record makes it `equal-by-weak`)
+    for r in e.Records {
+        for id in r.Clause {
+            if HoldsWeak(e, r.Fields[FieldIndex(r, id)].Type) {
+                return Unsupported(r.Line, "`equal by` that names a field that holds a `weak` reference (K8, R3)")
+            }
+        }
+    }
+
+    // K12, M9: the keys of the maps the fields and the unions name, read once every class has its fields (Resolve)
+    for r in e.Records {
+        for f in r.Fields {
+            HeldKeys(e, f.Type, f.Line)
+        }
+    }
+
+    for a in e.Aliases {
+        for c in ShapeOf(e, UnionOf(a.Id)).Cases {
+            HeldKeys(e, c, a.Line)
+        }
+    }
+
+    for r in e.Records {
+        if r.Class && Cycles(e, r.Id) {
+            return Fail(r.Line, "reference-cycle", "`{r.Id}` can reach itself through its fields, a `mut` one among them (R2)")
+        }
+    }
+
+    mut functions = List<Function>()
+    for f in e.Functions {
+        mut parameters = List<Param>()
+        for p in f.Params {
+            type = Resolve(e, p.Type, p.Line, false)
+            if p.Mut && p.Id != "this" && !IsList(type) && !IsMap(type) {
+                return Unsupported(p.Line, "a `mut` parameter of another type than a list or a map")
+            }
+
+            parameters.Add(Param(p.Line, type, p.Id, p.Mut))
+        }
+
+        result = Resolve(e, f.Type, f.Line, true)
+        if f.Property && IsUnnamed(e, result) && !IsNullable(e, result) {
+            return Unsupported(f.Line, "a property of a type that lists cases (K7, O2)")
+        }
+
+        if f.Property && IsWeak(result) {
+            // R3: the C# checker reads such a property as the reference and not as the strong value a read of a field gives, so that
+            // `?.`, `??`, a test of `null` and a `match` on it are `type-mismatch` there
+            return Unsupported(f.Line, "a property that gives a `weak` reference (K7, R3)")
+        }
+
+        made = Function(f.Line, result, f.Id, parameters, f.Body, f.Pub, f.Property)
+        OwnC(e, made)
+        functions.Add(made)
+    }
+
+    e.Functions = functions
+    for i in 0..<functions.Count {
+        f = functions[i]
+        if IsConstructor(f) {
+            r = TheRecord(e, f.Id.Split(".")[0])
+            mut taken = HasPrimary(r) && SameParameters(Primary(r), f)
+            for j in 0..<i {
+                taken = taken || (functions[j].Id.StartsWith("{r.Id}.new ") && SameParameters(functions[j], f))
+            }
+
+            if taken {
+                for j in 0..<i {
+                    if HasPrimary(r) && functions[j].Id.StartsWith("{r.Id}.new ") && ChainOf(functions[j]) != ": this" {
+                        return MustChain(functions[j], r)
+                    }
+                }
+
+                return Fail(f.Line, "duplicate-function", "`{r.Id}` has a constructor with these parameter types already (F12)")
+            }
+        }
+
+        if e.Overloaded.ContainsKey(f.Id) {
+            for j in 0..<i {
+                if functions[j].Id == f.Id && SameParameters(functions[j], f) {
+                    // F12: names and `mut` make no difference
+                    return Fail(f.Line, "duplicate-function", "`{f.Id}` is declared already with these parameter types (F12)")
+                }
+            }
+        }
+    }
+
+    for i in 0..<e.Enums.Count {
+        if e.Enums[i].Flags {
+            e.Enums[i] = Bits(e, e.Enums[i])
+        }
+    }
+
+    CDeclared(e)
+    StaticFields(e)
+    FileStates(e)
+    CDefaulted(e)
+}
+
+int SecondLine(int a, int b) {
+    if a > b {
+        return a
+    }
+
+    return b
+}
+
+// R16: whether a function of the file is one of the C calling convention.
+bool IsOwnC(Emit e, Function f) => HasNumber(e.C.Own, f.Line)
+
+bool HasNumber(List<int> numbers, int number) {
+    for n in numbers {
+        if n == number {
+            return true
+        }
+    }
+
+    return false
+}
+
+// R16: a function of the file's own in the C calling convention needs the grant `allow native`; one beside another of its name, with a
+// `mut` parameter or with a type that does not cross to C is not read, as the C# checker reads none.
+void | Fail OwnC(Emit e, Function f) {
+    if !IsOwnC(e, f) {
+        return
+    }
+
+    if !Has(e.Allow, "native") {
+        return Fail(f.Line, "native-not-allowed", "a function of the C calling convention needs the grant `allow native`, which this package does not have (R16)")
+    }
+
+    mut crosses = !e.Overloaded.ContainsKey(f.Id) && (f.Type == VoidType() || Crosses(e, f.Type))
+    for p in f.Params {
+        crosses = crosses && !p.Mut && Crosses(e, p.Type)
+    }
+
+    if !crosses {
+        return Unsupported(f.Line, "a function of the C calling convention beside another of its name, with a `mut` parameter or with a type that cannot cross to C (R16)")
+    }
+}
+
+// R16: the grant `allow native` each block of C functions needs, and the one name of each declaration, `redeclared` where a type of the
+// file, another declaration or a name every file sees has it; a function's clash is found with the function (Declare).
+void | Fail CNamed(Emit e) {
+    if e.C.Lines.Count > 0 && !Has(e.Allow, "native") {
+        return Fail(e.C.Lines[0], "native-not-allowed", "a block of C functions needs the grant `allow native`, which this package does not have (R16)")
+    }
+
+    for i in 0..<e.C.Functions.Count {
+        f = e.C.Functions[i]
+        typed = e.RecordAt.ContainsKey(f.Id) || e.EnumAt.ContainsKey(f.Id) || e.UnionAt.ContainsKey(f.Id)
+        if typed && TypeLine(e, f.Id) > f.Line {
+            return Fail(TypeLine(e, f.Id), "redeclared", "the name `{f.Id}` is declared already (V9)")
+        }
+
+        if typed || e.CAt.ContainsKey(f.Id) || e.Sees.ContainsKey(f.Id) || f.Id == "print" || f.Id == "eprint" {
+            return Fail(f.Line, "redeclared", "the name `{f.Id}` is declared already, and a C declaration has one name (V9, R16)")
+        }
+
+        if f.Id == "main" || f.Id == "args" || f.Id == "test" || f.Id == "check" {
+            return Unsupported(f.Line, "a C declaration named `{f.Id}`")
+        }
+
+        e.CAt[f.Id] = i
+    }
+}
+
+// R16: the types of each C declaration, as the C# checker's `ResolveCFunctions` reads them: `native-type` at the declaration for a result
+// that does not cross to C, and at the parameter for a `mut` one and for a type that does not.
+void | Fail CDeclared(Emit e) {
+    mut made = List<CFunction>()
+    for f in e.C.Functions {
+        result = Resolve(e, f.Type, f.Line, true)
+        if result != VoidType() && !Crosses(e, result) {
+            return Fail(f.Line, "native-type", "{Article(result)} cannot cross to C (R16)")
+        }
+
+        mut parameters = List<CParam>()
+        for p in f.Params {
+            type = Resolve(e, p.Type, p.Line, true)
+            if type == VoidType() {
+                return Fail(p.Line, "syntax", "`void` is no type of a parameter (F4)")
+            }
+
+            for q in parameters {
+                if q.Id == p.Id {
+                    return Fail(p.Line, "redeclared", "the parameter `{p.Id}` is declared already (V9)")
+                }
+            }
+
+            if p.Mut {
+                return Fail(p.Line, "native-type", "a C declaration takes no `mut` parameter, and `{p.Id}` is one (R16)")
+            }
+
+            if !Crosses(e, type) {
+                return Fail(p.Line, "native-type", "{Article(type)} cannot cross to C (R16)")
+            }
+
+            parameters.Add(CParam(p.Line, type, p.Id, false, p.Defaulted, p.Default))
+        }
+
+        made.Add(CFunction(f.Line, result, f.Id, parameters, f.Variadic, f.Library))
+    }
+
+    e.C = CBlocks(e.C.Lines, made, e.C.Own)
+}
+
+// F12, D11, R16: the default values of the parameters of the C declarations, each a constant of its parameter's type.
+void | Fail CDefaulted(Emit e) {
+    for f in e.C.Functions {
+        mut values = List<Value>()
+        for p in f.Params {
+            if !p.Defaulted {
+                values.Add(Value(NoType(), "", false))
+            } else if IsNullName(p.Default) {
+                values.Add(NullValue(e, Name(p.Line, "null"), p.Type))
+            } else {
+                before = e.Body.Bytes.Count
+                if NamesState(e, p.Default) || CallsFunction(e, p.Default) {
+                    return Fail(p.Line, "default-not-constant", "a default value is a constant expression: a literal, or literals that T6 folds (F12)")
+                }
+
+                read = Given(e, Constants(e, p.Default), p.Type)
+                given = Coerce(e, read, p.Type, LineOf(p.Default))
+                if e.Body.Bytes.Count != before {
+                    return Unsupported(p.Line, "a default value that stage 1 folds to no constant")
+                }
+
+                values.Add(given)
+            }
+        }
+
+        e.CDefaults.Add(values)
+    }
+}
+
+// R16, R17: the address of a C declaration, which the module declares where it is named, its library added to the link.
+string Foreign(Emit e, CFunction f) {
+    mut parameters = List<string>()
+    for p in f.Params {
+        parameters.Add(CType(p.Type))
+    }
+
+    if f.Variadic {
+        parameters.Add("...")
+    }
+
+    Use(e, f.Id, "declare {Ir(f.Type)} @{f.Id}({string.Join(", ", parameters)})")
+    if f.Library != "" && !Has(e.Libraries, f.Library) {
+        e.Libraries.Add(f.Library)
+    }
+
+    return "@{f.Id}"
+}
+
+// R16: a call of a C declaration inside a `raw` block, an argument by the name of its parameter and a default value among its arguments
+// (D11, F12), in the order they are written, and those past the parameters in the place of `...`, each passed as it is.
+Value | Fail CallC(Emit e, Call c, int at) {
+    f = e.C.Functions[at]
+    NeedsRaw(e, c.Line, "a call of the C function `{f.Id}`", "R16")
+    mut given = List<string>()
+    for p in f.Params {
+        given.Add("")
+    }
+
+    mut further = List<string>()
+    mut named = false
+    for i in 0..<c.Args.Count {
+        a = c.Args[i]
+        mut operand = a
+        mut place = i
+        mut marked = false
+        match a {
+            Unary u => {
+                marked = u.Op == "mut"
+                if u.Op.StartsWith(":") {
+                    named = true
+                    operand = u.Operand
+                    place = -1
+                    for k in 0..<f.Params.Count {
+                        if ":{f.Params[k].Id}" == u.Op {
+                            place = k
+                        }
+                    }
+
+                    if place < 0 {
+                        return Unsupported(c.Line, "an argument by a name that is no parameter of the C function")
+                    }
+                } else if named {
+                    return Unsupported(c.Line, "an argument without a name after one with a name")
+                }
+            }
+            else => {
+                if named {
+                    return Unsupported(c.Line, "an argument without a name after one with a name")
+                }
+            }
+        }
+
+        if place >= f.Params.Count {
+            if !f.Variadic {
+                return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
+            }
+
+            if marked {
+                return Fail(LineOf(a), "mut-at-call", "an argument in the place of `...` takes no `mut` (M7, R16)")
+            }
+
+            further.Add(Further(e, operand))
+            continue
+        }
+
+        if marked {
+            return Fail(LineOf(a), "mut-at-call", "the parameter `{f.Params[place].Id}` is not `mut`: no `mut` before the argument (M7)")
+        }
+
+        if given[place] != "" {
+            return Unsupported(c.Line, "a second argument for one parameter")
+        }
+
+        value = Given(e, operand, f.Params[place].Type)
+        if !Assignable(e, value.Type, f.Params[place].Type) {
+            return Unsupported(c.Line, "an argument of another type than its parameter's")
+        }
+
+        passed = Convert(e, value, f.Params[place].Type)
+        given[place] = "{CType(f.Params[place].Type)} {passed.Ir}"
+    }
+
+    mut types = List<string>()
+    for k in 0..<f.Params.Count {
+        types.Add(Ir(f.Params[k].Type)) // the type of a function takes no attribute
+        if given[k] == "" {
+            if !f.Params[k].Defaulted {
+                return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
+            }
+
+            given[k] = "{CType(f.Params[k].Type)} {e.CDefaults[at][k].Ir}"
+        }
+    }
+
+    given.AddRange(further)
+    mut result = Ir(f.Type)
+    if f.Variadic {
+        types.Add("...")
+        result = "{result} ({string.Join(", ", types)})"
+    }
+
+    return CCalled(e, c, "{result} {Foreign(e, f)}({string.Join(", ", given)})", f.Type)
+}
+
+// The call instruction of a C function and the value it gives.
+Value CCalled(Emit e, Call c, string call, Type type) {
+    At(e, c.Line)
+    if type == VoidType() {
+        Line(e, "  call {call}")
+        return Value(VoidType(), "", false)
+    }
+
+    return Value(type, Got(e, "call {call}"), false)
+}
+
+// R16: an argument in the place of `...`, `native-type` for a `bool`, a `float`, a number smaller than an `int`, which C would widen,
+// and a type that does not cross to C.
+string | Fail Further(Emit e, Expr x) {
+    v = Evaluate(e, x, NoType())
+    if v.Type == VoidType() || v.Type == NoType() {
+        return Unsupported(LineOf(x), "an argument of no value in the place of `...`")
+    }
+
+    if v.Type == BoolType() || v.Type == FloatType() || (IsInteger(v.Type) && Width(v.Type) < 32) {
+        return Fail(LineOf(x), "native-type", "an argument in the place of `...` is no `bool`, `float` or number smaller than an `int`, which C would widen: convert the `{TypeName(v.Type)}` (R16)")
+    }
+
+    if !Crosses(e, v.Type) {
+        return Fail(LineOf(x), "native-type", "{Article(v.Type)} cannot cross to C (R16)")
+    }
+
+    return "{Ir(v.Type)} {v.Ir}"
+}
+
+// R17: whether a callee is a variable or a field in reach that holds a C function or may hold one.
+bool HoldsCFunction(Emit e, Call c) {
+    mut type = NoType()
+    if Find(e, c.Callee) >= 0 {
+        type = ReadType(e, e.Vars[Find(e, c.Callee)].Type)
+    } else if InReach(e, c.Callee) >= 0 {
+        type = ReadType(e, FieldType(e, RecordType(e.Class), c.Callee))
+    }
+
+    return IsCFunction(type) || (IsNullable(e, type) && IsCFunction(NonNull(e, type)))
+}
+
+// R17: a call through a value of a C function type inside a `raw` block, by position, in the C calling convention.
+Value | Fail CallThrough(Emit e, Call c) {
+    f = Load(e, Name(c.Line, c.Callee))
+    if !IsCFunction(f.Type) {
+        return Fail(c.Line, "nullable-unchecked", "{Article(f.Type)} is called without a check (N2)")
+    }
+
+    NeedsRaw(e, c.Line, "a call through a value of a C function type", "R17")
+    parts = CParts(TypeName(f.Type))
+    if c.Args.Count != parts.Count - 1 {
+        return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
+    }
+
+    mut given = List<string>()
+    for i in 0..<c.Args.Count {
+        type = Resolve(e, WordType(parts[i]), c.Line, false)
+        value = Given(e, c.Args[i], type)
+        if !Assignable(e, value.Type, type) {
+            return Unsupported(c.Line, "an argument of another type than its parameter's")
+        }
+
+        passed = Convert(e, value, type)
+        given.Add("{CType(type)} {passed.Ir}")
+    }
+
+    result = Resolve(e, WordType(parts[parts.Count - 1]), c.Line, true)
+    return CCalled(e, c, "{Ir(result)} {f.Ir}({string.Join(", ", given)})", result)
+}
+
+// R17: the value the name of a function of the C calling convention is, its address, of the type its parameters and its result make; one
+// that takes `...` has none. A name that is none of them has the type NoType.
+Value | Fail CFunctionValue(Emit e, Name n) {
+    type = CFunctionType(e, n.Id)
+    at = e.CAt[n.Id] ?? -1
+    if at >= 0 {
+        if e.C.Functions[at].Variadic {
+            return Unsupported(n.Line, "the value of a C function that takes `...` (R16, R17)")
+        }
+
+        return Value(type, Foreign(e, e.C.Functions[at]), false)
+    }
+
+    if type == NoType() {
+        return Value(type, "", false)
+    }
+
+    return Value(type, Symbol(e, e.Functions[FindFunction(e, n.Id)]), false)
+}
+
+// R17: the type of the name of a function of the C calling convention as a value, NoType for another name.
+Type CFunctionType(Emit e, string id) {
+    at = e.CAt[id] ?? -1
+    mut names = List<string>()
+    if at >= 0 {
+        for p in e.C.Functions[at].Params {
+            names.Add(TypeName(p.Type))
+        }
+
+        names.Add(TypeName(e.C.Functions[at].Type))
+        return CFunctionOf(names)
+    }
+
+    own = FindFunction(e, id)
+    if own < 0 || !IsOwnC(e, e.Functions[own]) {
+        return NoType()
+    }
+
+    for p in e.Functions[own].Params {
+        names.Add(TypeName(p.Type))
+    }
+
+    names.Add(TypeName(e.Functions[own].Type))
+    return CFunctionOf(names)
+}
+
+// S1, T15: the types every file sees, which no file declares (V9), read from their declarations as the C# checker's `BuiltInTypes`
+// declares them, after the file's own types: of those, stage 1 reads `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `ProcessOutput`
+// and `ExitError`.
+void | Fail BuiltIns(Emit e) {
+    tokens = Lex(BuiltInText().Bytes, 1)
+    mut named = Map<string, int>()
+    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens)), mut named, e.Files)
+    for x in program.Enums {
+        if !e.EnumAt.ContainsKey(x.Id) && !e.RecordAt.ContainsKey(x.Id) {
+            e.EnumAt[x.Id] = e.Enums.Count
+            e.Enums.Add(x)
+        }
+    }
+
+    for r in program.Records {
+        if !e.EnumAt.ContainsKey(r.Id) && !e.RecordAt.ContainsKey(r.Id) {
+            e.RecordAt[r.Id] = e.Records.Count
+            e.Records.Add(r)
+        }
+    }
+}
+
+string BuiltInText() => "data InvalidUtf8(int At)\nenum IoKind \{ NotFound, PermissionDenied, AlreadyExists, NotADirectory, IsADirectory, DirectoryNotEmpty, ReadOnlyFilesystem, FilesystemLoop, StaleNetworkFileHandle, InvalidInput, InvalidFilename, ArgumentListTooLong, StorageFull, FilesystemQuotaExceeded, FileTooLarge, NotSeekable, TooManyLinks, CrossesDevices, ResourceBusy, ExecutableFileBusy, Deadlock, Interrupted, WouldBlock, OutOfMemory, Unsupported, TimedOut, BrokenPipe, AddressInUse, AddressNotAvailable, NetworkDown, NetworkUnreachable, HostUnreachable, ConnectionRefused, ConnectionReset, ConnectionAborted, NotConnected, WriteZero, InvalidData, Other }\ndata IoError(IoKind Kind, int Code, string Path)\ndata ExitStatus(int Code, int? Signal, bool Success)\ndata ProcessOutput(ExitStatus Status, Bytes Stdout, Bytes Stderr)\ndata ExitError(string Program, ProcessOutput Output)\n"
+
+// F12: whether two functions take as many parameters of the same types, each at its place.
+bool SameParameters(Function a, Function b) {
+    if a.Params.Count != b.Params.Count {
+        return false
+    }
+
+    for k in 0..<a.Params.Count {
+        if a.Params[k].Type != b.Params[k].Type {
+            return false
+        }
+    }
+
+    return true
+}
+
+// D22: the cases of each named union, each a type of the subset or of the file: one that names no type is `unknown-name` at its
+// line, one listed a second time `union-case-twice` there, a union of one case `union-one-case` at its declaration, and a union that
+// lists itself `union-cycle` (UnionCycles); `void` and a name every file sees as a case are not read, nor a union with more than
+// one of those errors, nor a file with more than one among its unions, each of which the C# checker names.
+void | Fail Unions(Emit e) {
+    mut shapes = List<Shape>()
+    mut errors = List<Fail>()
+    for a in e.Aliases {
+        mut cases = List<Type>()
+        mut twice = 0
+        mut twiceLine = 0
+        mut unknown = 0
+        mut unknownLine = 0
+        for p in a.Cases {
+            mut name = ""
+            match p.Type {
+                Named n => name = n.Name
+                Prim x => name = x.Name
+                else => name = ""
+            }
+
+            if name == "void" {
+                return Unsupported(p.Line, "`void` as a case of a named union")
+            }
+
+            if name.StartsWith("weak ") {
+                // R3, D9: the errors of the reference first (ResolveWeak)
+                ResolveWeak(e, name, p.Line)
+            }
+
+            if name.EndsWith("?") || name.StartsWith("Map<") || name.EndsWith("*") || name.StartsWith("c[") {
+                return Unsupported(p.Line, "a nullable type, a map, a raw pointer or a C function as a case of a named union")
+            }
+
+            mut type = p.Type
+            if name == "Bytes" || name.StartsWith("List<") {
+                if name.Contains("|") {
+                    return Unsupported(p.Line, "a list of a union as a case of a named union")
+                }
+
+                type = Resolve(e, p.Type, p.Line, false)
+            } else if e.RecordAt.ContainsKey(name) {
+                type = RecordType(name)
+            } else if e.EnumAt.ContainsKey(name) {
+                type = EnumType(name)
+            } else if e.UnionAt.ContainsKey(name) {
+                type = UnionOf(name)
+            } else if !IsType(name) {
+                if e.Sees.ContainsKey(name) {
+                    return Unsupported(p.Line, "a name every file sees as a case of a named union")
+                }
+
+                unknown = unknown + 1
+                if unknown == 1 {
+                    unknownLine = p.Line
+                }
+            }
+
+            if HasType(cases, type) {
+                twice = twice + 1
+                if twice == 1 {
+                    twiceLine = p.Line
+                }
+            } else {
+                cases.Add(type)
+            }
+        }
+
+        if unknown == 1 && twice == 0 && a.Cases.Count > 1 {
+            errors.Add(Fail(unknownLine, "unknown-name", "a case of `{a.Id}` names no type (D22, V10)"))
+        } else if twice == 1 && unknown == 0 && cases.Count > 1 {
+            errors.Add(Fail(twiceLine, "union-case-twice", "`{a.Id}` lists a case twice (D22)"))
+        } else if a.Cases.Count == 1 && unknown == 0 {
+            errors.Add(Fail(a.Line, "union-one-case", "`{a.Id}` has one case: a union has two or more (D22)"))
+        } else if unknown > 0 || twice > 0 {
+            return Unsupported(a.Line, "a union with more than one error among its cases")
+        }
+
+        shapes.Add(Shape(a.Id, a.Id, a.Line, cases))
+    }
+
+    e.Unions = shapes
+    for f in UnionCycles(e) {
+        errors.Add(f)
+    }
+
+    if errors.Count > 1 {
+        return Unsupported(errors[0].Line, "more than one error among the unions of a file")
+    }
+
+    if errors.Count == 1 {
+        return errors[0]
+    }
+}
+
+// D22: a named union that lists itself, directly or through other named unions, is `union-cycle` at the union of the cycle read last,
+// once for the cycle, as the C# checker's `RefuseUnionCycles` reads the unions, the last declared first, and passes over a union of a
+// cycle it named; a union that a field of a `data` type reaches again is no such cycle.
+List<Fail> UnionCycles(Emit e) {
+    mut found = List<Fail>()
+    mut reported = Map<string, int>()
+    mut k = e.Unions.Count - 1
+    while k >= 0 {
+        s = e.Unions[k]
+        if !reported.ContainsKey(s.Key) {
+            e.Seen = Map<string, int>()
+            way = PathBack(e, s.Key, s.Key)
+            if way.Count > 0 {
+                mut through = ""
+                for i in 1..<way.Count {
+                    mut joint = " and "
+                    if i == 1 {
+                        joint = " through "
+                    }
+
+                    through = "{through}{joint}`{way[i]}`"
+                }
+
+                found.Add(Fail(s.Line, "union-cycle", "`{s.Key}` lists itself as a case{through}, and a value of it would hold itself in place (D22)"))
+                for u in way {
+                    reported[u] = 1
+                }
+            }
+        }
+
+        k = k - 1
+    }
+
+    return found
+}
+
+// D22: a way from the named union `from` back to `target` through cases that are named unions, as the C# checker's `PathBack` finds
+// it: `target` and the unions on the way, each union the walk enters marked in `Seen` for the whole walk; no union where there is none.
+List<string> PathBack(Emit e, string from, string target) {
+    for c in ShapeOf(e, UnionOf(from)).Cases {
+        mut ahead = ""
+        if IsNamedUnion(e, c) {
+            ahead = TypeName(c)
+        }
+
+        if ahead == target {
+            mut way = List<string>()
+            way.Add(target)
+            return way
+        }
+
+        if ahead != "" && !e.Seen.ContainsKey(ahead) {
+            e.Seen[ahead] = 1
+            rest = PathBack(e, ahead, target)
+            if rest.Count > 0 {
+                mut way = List<string>()
+                way.Add(target)
+                way.Add(ahead)
+                for i in 1..<rest.Count {
+                    way.Add(rest[i])
+                }
+
+                return way
+            }
+        }
+    }
+
+    return List<string>()
+}
+
+// Whether a value of the type holds the named union through the cases of unions and the items of lists alone, each union read once
+// (`Seen`): a union that holds itself so, with no `data` type on the way, is not read, a type the C# compiler reads since issue 823 and
+// stage 1 says `not supported` to.
+bool Encloses(Emit e, Type type, string id) {
+    mut found = false
+    match type {
+        UnionOf u => {
+            found = u.Key == id
+            if !found && !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    if !found && Encloses(e, c, id) {
+                        found = true
+                    }
+                }
+            }
+        }
+        ListOf l => found = Encloses(e, ItemOf(e, l), id)
+        MapOf m => found = Encloses(e, KeyType(e, m.Key), id) || Encloses(e, KeyType(e, m.Value), id)
+        else => found = false
+    }
+
+    return found
+}
+
+// V9, W1: a type of the file named as a name every file sees, or as a type of the file declared on a line before it, is
+// `redeclared`; one named as a type declared on a later line is not read. The `data` types are checked before the enums
+// (`Declarations`), so where an enum stands on a line before a `data` type of its name, the enum is the one not read, at its
+// own line, where the C# checker gives `redeclared` at the line of the `data` type (one of the three errors the record leaves
+// to the C# compiler).
+void | Fail NewType(Emit e, string id, int line) {
+    if e.Sees.ContainsKey(id) {
+        return Fail(line, "redeclared", "`{id}` is a name every file sees (V9, W1)")
+    }
+
+    if e.RecordAt.ContainsKey(id) || e.EnumAt.ContainsKey(id) || e.UnionAt.ContainsKey(id) {
+        if TypeLine(e, id) < line {
+            return Fail(line, "redeclared", "the name `{id}` is declared already (V9)")
+        }
+
+        return Unsupported(line, "a type named as a type of the file declared on a later line")
+    }
+}
+
+// The line of the declaration of a type of the file.
+int TypeLine(Emit e, string id) {
+    if e.RecordAt.ContainsKey(id) {
+        return TheRecord(e, id).Line
+    }
+
+    if e.UnionAt.ContainsKey(id) {
+        return ShapeOf(e, UnionOf(id)).Line
+    }
+
+    return TheEnum(e, id).Line
+}
+
+// D12, D20: the values of an enum, each named once (`redeclared` at the second), and numbered all or none, no number twice
+// (`enum-number`), each number an `int` (`constant-overflow`, T6).
+void | Fail Values(Enumeration x) {
+    mut names = Map<string, int>()
+    mut numbers = Map<long, int>()
+    mut numbered = 0
+    for v in x.Values {
+        if names.ContainsKey(v.Id) {
+            return Fail(v.Line, "redeclared", "`{v.Id}` is a value of `{x.Id}` already (D12, V9)")
+        }
+
+        names[v.Id] = 1
+        if v.Numbered {
+            numbered = numbered + 1
+            if !Fits(v.Number, IntType()) {
+                return Fail(v.Line, "constant-overflow", "{v.Number} does not fit an `int` (L10, T6)")
+            }
+
+            if numbers.ContainsKey(v.Number) {
+                return Fail(x.Line, "enum-number", "two values of `{x.Id}` have one number (D20)")
+            }
+
+            numbers[v.Number] = 1
+        }
+    }
+
+    if numbered > 0 && numbered < x.Values.Count {
+        return Fail(x.Line, "enum-number", "`{x.Id}` numbers some of its values and not the others (D20)")
+    }
+}
+
+// D13, D17, D19: the names of a flags type, each named once (`redeclared` at the second, D13, V9), none `None`, the set that holds
+// nothing, which every flags type has (`flags-number`), as the C# checker's `DeclareFlags` reads them.
+void | Fail FlagNames(Enumeration x) {
+    mut names = Map<string, int>()
+    for v in x.Values {
+        if names.ContainsKey(v.Id) {
+            return Fail(v.Line, "redeclared", "`{x.Id}` has a name `{v.Id}` already (D13, V9)")
+        }
+
+        if v.Id == "None" {
+            return Fail(v.Line, "flags-number", "`None` is the set that holds nothing, which every flags type has, so no name of `{x.Id}` is `None` (D17, D19)")
+        }
+
+        names[v.Id] = 1
+    }
+}
+
+// D19: the bit of each name of a flags type, 1, 2, 4 and so on in their order, or the number its declaration writes, as the C#
+// checker's `CheckFlagsNumbers` reads them once every function is declared: more than 31 names is `flags-number` at the 32nd, before
+// any number is read; a name without a number beside one with a number, a number that is no constant, not one bit or the bit of a
+// name before it, is `flags-number`, and a constant of another type or past the range of an `int` the error the parser kept for it
+// (ParseFlags), each at the first name whose number is wrong. A call that is no call of a function of the file that takes no
+// argument and gives a value is not read. The type comes back with the bits as its names' numbers.
+Enumeration | Fail Bits(Emit e, Enumeration x) {
+    if x.Values.Count > 31 {
+        return Fail(x.Values[31].Line, "flags-number", "`{x.Id}` has more than 31 names, and an `int` has 31 bits besides its sign, one for each name (D19)")
+    }
+
+    mut first = -1
+    for i in 0..<x.Values.Count {
+        if first < 0 && x.Values[i].Numbered {
+            first = i
+        }
+    }
+
+    mut values = List<Choice>()
+    mut bits = Map<long, string>()
+    for i in 0..<x.Values.Count {
+        v = x.Values[i]
+        mut long bit = 1 << i
+        if first >= 0 {
+            if !v.Numbered {
+                return Fail(v.Line, "flags-number", "`{v.Id}` has no number, and `{x.Values[first].Id}` has one: number every name or none (D19, as D20 says of an enum)")
+            }
+
+            if v.Callee != "" {
+                at = FindFunction(e, v.Callee)
+                if at < 0 || e.Overloaded.ContainsKey(v.Callee) || e.Functions[at].Params.Count > 0 || e.Functions[at].Type == VoidType() {
+                    return Unsupported(v.At, "a number of a flags name that is a call of no function of the file that takes no argument and gives a value")
+                }
+            }
+
+            if v.Wrong.Id != "" {
+                return v.Wrong
+            }
+
+            if v.Number <= 0 || (v.Number & (v.Number - 1)) != 0 {
+                return Fail(v.At, "flags-number", "the number of `{v.Id}` is {v.Number}, which is not one bit: a name's number is 1, 2, 4 and so on (D19)")
+            }
+
+            if bits.ContainsKey(v.Number) {
+                return Fail(v.At, "flags-number", "`{v.Id}` has the bit {v.Number} that `{bits[v.Number] ?? ""}` has: each name has a bit of its own (D19)")
+            }
+
+            bit = v.Number
+        }
+
+        bits[bit] = v.Id
+        values.Add(Choice(v.Line, v.Id, true, bit, v.At, v.Wrong, v.Callee))
+    }
+
+    return Enumeration(x.Line, x.Id, values, true)
+}
+
+// D10, `Layout.Register`: each `data` type that holds a value of its own type through the types of its fields and the cases of unions
+// among them is a block with a count, 1 in `Blocks`, numbered first, in the order of the declarations, as the C# emitter numbers its
+// blocks; one that holds a value of its own type through a list alone is a plain value, 2 in `Blocks`, whose list holds the values in
+// a block of its own, as the C# emitter's `Layout` reads no list there.
+void HoldsItself(Emit e) {
+    for r in e.Records {
+        if r.Class {
+            // K3: an instance is a reference, a block with a count, whatever its fields hold (IsClass)
+            e.Blocks[r.Id] = 3
+            TagOf(e, RecordType(r.Id))
+            continue
+        }
+
+        e.Seen = Map<string, int>()
+        if HoldsType(e, r.Id, r.Id, false) {
+            e.Blocks[r.Id] = 1
+            TagOf(e, RecordType(r.Id))
+        } else {
+            e.Seen = Map<string, int>()
+            if HoldsType(e, r.Id, r.Id, true) {
+                e.Blocks[r.Id] = 2
+            }
+        }
+    }
+}
+
+// Whether a value of the `data` type `from` holds one of the `data` type `id` through the types of its fields and the cases of the
+// unions among them, and the items of lists where `lists` says so, each type read once (`Seen`), as the C# emitter's `Layout.Reaches`
+// walks them. `Seen`, which HoldsItself empties for each type checked, keeps the types walked for it, so that each type is
+// walked once for each type checked and the walk of a type is linear in the fields of the file; a cycle the type named is not
+// in ends at a type walked.
+bool HoldsType(Emit e, string from, string id, bool lists) {
+    if e.Seen.ContainsKey(from) {
+        return false
+    }
+
+    e.Seen[from] = 1
+    for f in TheRecord(e, from).Fields {
+        if Within(e, f.Type, id, lists) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether a value of the type is or holds one of the `data` type `id` (HoldsType).
+bool Within(Emit e, Type type, string id, bool lists) {
+    mut found = false
+    match type {
+        DataOf d => found = d.Name == id || HoldsType(e, d.Name, id, lists)
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    if !found && Within(e, c, id, lists) {
+                        found = true
+                    }
+                }
+            }
+        }
+        ListOf l => found = lists && Within(e, ItemOf(e, l), id, lists)
+        else => found = false
+    }
+
+    return found
+}
+
+// D10, K3: whether a value of the type is a block with a count (HoldsItself), its IR the address of the block: a `data` value that holds
+// one of its type, and an instance of a class.
+bool IsBlock(Emit e, Type type) {
+    mut found = false
+    match type {
+        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 1 || (e.Blocks[d.Name] ?? 0) == 3
+        else => found = false
+    }
+
+    return found
+}
+
+// K1, K3: whether a value of the type is an instance of a class, a reference to a block that a write through any reference changes
+// in place, compared by its address (K4).
+bool IsClass(Emit e, Type type) {
+    mut found = false
+    match type {
+        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 3
+        else => found = false
+    }
+
+    return found
+}
+
+// R2: whether the class `id` reaches itself through the types its fields hold, the fields of `data` values and classes, the cases
+// of unions and the items of lists, with a field of a class marked `mut` on the way, as the C# checker judges it by the types alone,
+// whose steps are a class's fields and not a `data` type's, a `mut` one of its body among them (D16); each type is walked once for
+// each of the two states of the way (`Seen`).
+bool Cycles(Emit e, string id) {
+    e.Seen = Map<string, int>()
+    for f in TheRecord(e, id).Fields {
+        if Reaches(e, f.Type, id, f.Mut) {
+            return true
+        }
+    }
+
+    return false
+}
+
+bool Reaches(Emit e, Type type, string id, bool changed) {
+    mut found = false
+    match type {
+        DataOf d => {
+            if d.Name == id {
+                found = changed
+            } else if !e.Seen.ContainsKey("{d.Name} {changed}") {
+                e.Seen["{d.Name} {changed}"] = 1
+                r = TheRecord(e, d.Name)
+                for f in r.Fields {
+                    if !found && Reaches(e, f.Type, id, changed || (f.Mut && r.Class)) {
+                        found = true
+                    }
+                }
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey("{u.Key} {changed}") {
+                e.Seen["{u.Key} {changed}"] = 1
+                for c in CasesOf(e, type) {
+                    if !found && Reaches(e, c, id, changed) {
+                        found = true
+                    }
+                }
+            }
+        }
+        ListOf l => found = Reaches(e, ItemOf(e, l), id, changed)
+        MapOf m => found = Reaches(e, KeyType(e, m.Key), id, changed) || Reaches(e, KeyType(e, m.Value), id, changed)
+        else => found = false
+    }
+
+    return found
+}
+
+// K4, K8: whether two instances of the class compare by identity, a class with no `equal by` and a `mut` field or one that holds a
+// `weak` reference (ReachesWeak), as the C# checker's `ComparesByIdentity` reads it; another compares by its fields, one with the
+// clause by those it names.
+bool ByIdentity(Emit e, Record r) {
+    if r.Clause.Count > 0 {
+        return false
+    }
+
+    for f in r.Fields {
+        if f.Mut || HoldsWeak(e, f.Type) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// D3, K4, K5: the places of the fields `==` and a key's hash read of two values of the type, in their order: every field of a `data` type
+// and of a class that compares by its fields, those `equal by` names, each once, in the clause's order, and none of a class that
+// compares by identity, as the C# checker's `FieldsThatCount` gives them.
+List<int> FieldsThatCount(Emit e, Record r) => PlacesThatCount(r, r.Class && ByIdentity(e, r))
+
+List<int> PlacesThatCount(Record r, bool identity) {
+    mut counted = List<int>()
+    if identity {
+        return counted
+    }
+
+    for id in r.Clause {
+        at = FieldIndex(r, id)
+        if !counted.Contains(at) {
+            counted.Add(at)
+        }
+    }
+
+    if r.Clause.Count == 0 {
+        for i in 0..<r.Fields.Count {
+            counted.Add(i)
+        }
+    }
+
+    return counted
+}
+
+// M9, T18: whether `==` on two values of the type compares two maps, which take no `==`, through the fields that count (FieldsThatCount),
+// the cases of unions and the items of lists, each type read once (`Seen`), as the C# checker's `HeldEquality` walks them.
+bool ComparesMap(Emit e, Type type) {
+    e.Seen = Map<string, int>()
+    return Compared(e, type, false)
+}
+
+// N9, K5: whether `==` on two values of the type, or the hash of one, reads an instance of a class that names its fields in `equal by`,
+// which N9 counts among the calls, as the C# checker's `ComparesByClause` walks the type.
+bool ComparesByClause(Emit e, Type type) {
+    e.Seen = Map<string, int>()
+    return Compared(e, type, true)
+}
+
+bool Compared(Emit e, Type type, bool clause) {
+    mut found = false
+    match type {
+        MapOf => found = !clause
+        DataOf d => {
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                r = TheRecord(e, d.Name)
+                found = clause && r.Clause.Count > 0
+                for i in FieldsThatCount(e, r) {
+                    if !found && Compared(e, r.Fields[i].Type, clause) {
+                        found = true
+                    }
+                }
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    if !found && Compared(e, c, clause) {
+                        found = true
+                    }
+                }
+            }
+        }
+        ListOf l => found = Compared(e, ItemOf(e, l), clause)
+        else => found = false
+    }
+
+    return found
+}
+
+// The place of the field of the name among a type's fields, -1 where it has none.
+int FieldIndex(Record r, string id) {
+    for i in 0..<r.Fields.Count {
+        if r.Fields[i].Id == id {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// D16, K7, F9: whether a field of the `data` type or the class `owner` is out of sight where the emitter reads: a field of its body
+// without `pub` outside the type, its methods and the initializers of its fields, as the C# checker's `DataFieldVisible` and
+// `FieldVisible` read it.
+bool Hidden(Emit e, string owner, Field f) => f.Body && !f.Pub && e.Class != owner
+
+string NotVisible(string owner, string id) => "`{id}` of `{owner}` is private to its type: a field of the body is visible outside it with `pub` (F9, D16)"
+
+// K7, D16, V10: the place, among the fields of the type whose method or whose field's initializer is read, of the field a name alone
+// names there, in an initializer one declared before it alone, and -1 where none has the name: no variable in sight has it (NameAllowed),
+// and such a field stands before a type of the file and a name every file sees, as the C# checker's `ImplicitField` finds it (issue
+// 827).
+int InReach(Emit e, string id) {
+    if e.Class == "" || InStatic(e) {
+        return -1
+    }
+
+    at = FieldIndex(TheRecord(e, e.Class), id)
+    if e.Initializing >= 0 && at >= e.Initializing {
+        return -1
+    }
+
+    return at
+}
+
+// K7, V9: whether a name is a field or a method of the type whose code is read, which no declaration there hides, as the C# checker's
+// `IsMemberName` reads it.
+bool IsMember(Emit e, string id) => e.Class != "" && IsMemberOf(e, e.Class, id)
+
+// Whether a type of the file has a field, a `static` one among them, or a method of the name.
+bool IsMemberOf(Emit e, string type, string id) => FieldIndex(TheRecord(e, type), id) >= 0 || FindFunction(e, "{type}.{id}") >= 0 || e.StaticAt.ContainsKey("{type}.{id}")
+
+// K7, K19: whether the code read is a `static` member's, a method's or the initial value of a field, which has no instance.
+bool InStatic(Emit e) => e.Class != "" && Find(e, "this") < 0
+
+// K7, K14, K19: the words of `static-mismatch` for `this` where InStatic holds, read or assigned through.
+string NoThis() => "a `static` member and the arguments of `: this(...)` have no instance, and so no `this` (K7, K14, K19)"
+
+// K7, K19: whether a function of the file is a `static` method of a class, which takes no `this`.
+bool IsStatic(Function f) => f.Id.Contains(".") && (f.Params.Count == 0 || f.Params[0].Id != "this")
+
+// K7, K18: the place of the `static` field a name alone names inside its class, -1 where none has the name.
+int StaticHere(Emit e, string id) => e.StaticAt["{e.Class}.{id}"] ?? -1
+
+// K18: a read of a `static` field, the constant its initial value is, a value of its type and no constant to the code that reads it, as a
+// C# `static readonly` field is none.
+Value StaticRead(Emit e, int at) => Value(e.Statics[at].Type, e.Constant[at].Value.Ir, false)
+
+// K7, K18, K19, F9: the place of the `static` field `T.id` names, `not-visible` for one without `pub` outside its class,
+// `static-mismatch` for a member of an instance and `unknown-name` for a name the class does not have, as the C# checker's
+// `ClassStaticMember` reads them; a `static` method with no call is not read.
+int | Fail StaticNamed(Emit e, string type, string id, int line) {
+    at = e.StaticAt["{type}.{id}"] ?? -1
+    if at >= 0 {
+        if !e.Statics[at].Pub && e.Class != type {
+            return Fail(line, "not-visible", NotVisible(type, id))
+        }
+
+        return at
+    }
+
+    method = FindFunction(e, "{type}.{id}")
+    if FieldIndex(TheRecord(e, type), id) >= 0 || (method >= 0 && !IsStatic(e.Functions[method])) {
+        return Fail(line, "static-mismatch", "`{id}` is a member of an instance of `{type}`, not of the class: read it from an instance (K7, K19)")
+    }
+
+    if method >= 0 {
+        return Unsupported(line, "a method as a value")
+    }
+
+    return Fail(line, "unknown-name", "`{type}` has no member `{id}` (V10)")
+}
+
+string NoInstance(string id, string owner) => "a `static` member and the arguments of `: this(...)` have no instance: `{id}` is a member of an instance of `{owner}` (K7, K14, K19)"
+
+string OfTheClass(string id, string owner) => "`{id}` is a `static` member of `{owner}`: read it as `{owner}.{id}` (K7, K19)"
+
+// K7, K18, K20: the `static` fields of the file's classes, in the order of their declarations: first each one's name, `redeclared` where
+// a field of its class has it, and its type, `static-state` for a `mut` one and for one that is or holds a class, whose instance lives
+// in one actor's heap, and not read but for a number, a `bool`, a string, a time and an enum's value; then each one's initial value
+// (StaticValue), as the C# checker's `ResolveStaticField` and `CheckStaticFields` read them. A `flags` type is not read.
+void | Fail StaticFields(Emit e) {
+    mut statics = List<Static>()
+    for i in 0..<e.Statics.Count {
+        s = e.Statics[i]
+        if FieldIndex(TheRecord(e, s.Owner), s.Id) >= 0 || e.StaticAt["{s.Owner}.{s.Id}"] != i {
+            return Fail(s.Line, "redeclared", "the field `{s.Id}` is declared already (V9)")
+        }
+
+        if s.Mut {
+            return Fail(s.Line, "static-state", "`{s.Id}` is a `static mut` field, state that every actor would reach: a `static` field holds an immutable value (K18)")
+        }
+
+        type = Resolve(e, s.Type, s.Line, false)
+        e.Seen = Map<string, int>()
+        if HoldsClass(e, type) {
+            return Fail(s.Line, "static-state", "the `static` field `{s.Id}` would hold an instance of a class, which lives in one actor's heap (K18)")
+        }
+
+        mut read = false
+        match type {
+            Prim => read = true
+            EnumOf => read = !IsFlags(e, type)
+            else => read = false
+        }
+
+        if !read {
+            return Unsupported(s.Line, "a `static` field of another type than a number, a `bool`, a string, a time or an enum")
+        }
+
+        statics.Add(Static(s.Line, s.Owner, s.Id, type, false, s.Pub, s.Valued, s.Value))
+        e.Constant.Add(Constancy(false, Value(NoType(), "", false), s.Value))
+    }
+
+    e.Statics = statics
+    for i in 0..<statics.Count {
+        StaticValue(e, i)
+    }
+}
+
+// K18, K20, F12: the initial value of one `static` field, a constant, in which the `static` fields it reads stand as the constants they
+// hold, each read first (Constants); one with no value is `field-unassigned` (K14), and one stage 1 folds to no constant is not read.
+void | Fail StaticValue(Emit e, int i) {
+    if e.Constant[i].Read {
+        return
+    }
+
+    s = e.Statics[i]
+    if !s.Valued {
+        return Fail(s.Line, "field-unassigned", "the `static` field `{s.Id}` takes no value: it has no `=`, and no constructor assigns a `static` field (K14, K18)")
+    }
+
+    around = e.Class
+    e.Class = s.Owner
+    e.Reading.Add(i)
+    line = LineOf(s.Value)
+    constant = Constants(e, s.Value)
+    before = e.Body.Bytes.Count
+    read = Given(e, constant, s.Type)
+    if IsReal(s.Type) && IsInteger(read.Type) {
+        // T7: the C# compiler's emitter does not read an integer's constant as the value of a field of a real type
+        return Unsupported(line, "an integer as the initial value of a `static` field of a real type")
+    }
+
+    given = Coerce(e, read, s.Type, line)
+    if e.Body.Bytes.Count != before {
+        return Unsupported(line, "an initial value of a `static` field that stage 1 folds to no constant")
+    }
+
+    e.Reading.RemoveAt(e.Reading.Count - 1)
+    e.Class = around
+    mut Expr kept = constant
+    if IsInteger(s.Type) || IsReal(s.Type) {
+        // a constant of the field's type, whose value the conversion does not change
+        kept = Call(line, TypeName(s.Type), [constant])
+    } else if read.Type != s.Type {
+        return Unsupported(line, "an initial value of a `static` field of another type than the field's")
+    }
+
+    e.Constant[i] = Constancy(true, given, kept)
+}
+
+// K18, K20, F12: an initial value with each `static` field it reads replaced by the constant that field holds: a literal, a value of an
+// enum, a limit of a type, a conversion of a number and the operators on them. A field whose initial value is being read closes a cycle,
+// `static-cycle` at the field of the cycle that stands first in the file, once (StaticCycle); a member of an instance is
+// `static-mismatch`, and another name gets the error a read of it gives. Every other expression is no constant and is not read.
+Expr | Fail Constants(Emit e, Expr x) {
+    mut Expr made = x
+    mut constant = true
+    match x {
+        Num => constant = true
+        Str => constant = true
+        Truth => constant = true
+        Name n => {
+            at = StaticHere(e, n.Id)
+            if at >= 0 {
+                made = ConstantOfStatic(e, at)
+            } else {
+                Load(e, n)
+                constant = false
+            }
+        }
+        Unary u => {
+            operand = Constants(e, u.Operand)
+            made = Unary(u.Line, u.Op, operand)
+            constant = u.Op == "-" || u.Op == "~"
+        }
+        Binary b => {
+            left = Constants(e, b.Left)
+            right = Constants(e, b.Right)
+            made = Binary(b.Line, b.Op, left, right)
+            constant = IsArithmetic(b.Op) || IsBits(b.Op)
+        }
+        Member m => {
+            owner = Root(m.Target)
+            if owner != "" && StaticHere(e, owner) < 0 && IsClass(e, RecordType(owner)) {
+                at = StaticNamed(e, owner, m.Id, m.Line)
+                made = ConstantOfStatic(e, at)
+            } else {
+                constant = IsConstant(x) || (StaticHere(e, owner) < 0 && e.EnumAt.ContainsKey(owner))
+            }
+        }
+        Call c => {
+            if (IsIntegerWord(c.Callee) || IsRealWord(c.Callee)) && c.Args.Count == 1 {
+                operand = Constants(e, c.Args[0])
+                made = Call(c.Line, c.Callee, [operand])
+            } else {
+                constant = c.Callee == "duration"
+            }
+        }
+        else => constant = false
+    }
+
+    if !constant {
+        return Unsupported(LineOf(x), "an initial value of a `static` field that is no constant")
+    }
+
+    return made
+}
+
+// K20: the constant another `static` field holds, in an initial value that reads it, its own initial value read first.
+Expr | Fail ConstantOfStatic(Emit e, int at) {
+    for k in 0..<e.Reading.Count {
+        if e.Reading[k] == at {
+            return StaticCycle(e, k)
+        }
+    }
+
+    StaticValue(e, at)
+    return e.Constant[at].Constant
+}
+
+// R13: whether a variable is state outside a function.
+bool IsState(Var v) => v.Kind == 5
+
+// R13: a read or a write of state outside a function stands inside a `raw` block.
+void | Fail StateRaw(Emit e, Var v, int line) {
+    if IsState(v) {
+        NeedsRaw(e, line, "a read or a write of the state `{v.Id}`", "R13")
+    }
+}
+
+// R13: the state outside the functions of the file, in the order of its declarations, each a global of the module that starts at its
+// constant, a thread's own where it is `thread static`, as the C# compiler's `CheckState` reads it and its emitter's `DefineStatic`
+// writes it: `static-state` without the grant `raw`, for a type that holds a counted reference, without a value, for a value that reads
+// state or calls a function of the file, and with `pub`, in that order. State of a type other than a number, a `bool`, a time, an enum's
+// value and a raw pointer, and a value stage 1 folds to no constant, are not read.
+void | Fail FileStates(Emit e) {
+    for s in e.States {
+        for v in e.StateVars {
+            if v.Id == s.Id {
+                return Fail(s.Line, "redeclared", "the name `{s.Id}` is declared already (V9)")
+            }
+        }
+
+        if e.CAt.ContainsKey(s.Id) {
+            return Fail(SecondLine(s.Line, e.C.Functions[e.CAt[s.Id] ?? 0].Line), "redeclared", "the name `{s.Id}` is declared already, and a C declaration has one name (V9, R16)")
+        }
+
+        if FindFunction(e, s.Id) >= 0 || e.Sees.ContainsKey(s.Id) || s.Id == "print" || s.Id == "eprint" || s.Id == "args" {
+            return Fail(s.Line, "redeclared", "the name `{s.Id}` is declared already (V9)")
+        }
+
+        e.StateVars.Add(Var(s.Id, NoType(), true, 5, s.Line, 0, "@\"s.{s.Id}\"", true, true))
+    }
+
+    for i in 0..<e.States.Count {
+        s = e.States[i]
+        mut what = "`static mut`"
+        mut own = ""
+        if s.Thread {
+            what = "`thread static mut`"
+            own = "thread_local "
+        }
+
+        if !Has(e.Allow, "raw") {
+            return Fail(s.Line, "static-state", "{what} at the top level of a file needs the grant `allow raw`, which this package does not have (R13)")
+        }
+
+        value = StateValue(e, s, what)
+        if s.Pub {
+            return Fail(s.Line, "static-state", "no `pub` stands before {what}: it is its package's alone, and another package calls a function of the package (R13)")
+        }
+
+        v = e.StateVars[i]
+        e.StateVars[i] = Var(v.Id, value.Type, true, 5, v.Line, 0, v.Slot, true, true)
+        Global(e, "{v.Slot} = internal {own}global {Ir(value.Type)} {value.Ir}\n")
+    }
+}
+
+// R13, F12: the constant one declaration of state starts at, of its type.
+Value | Fail StateValue(Emit e, State s, string what) {
+    mut type = NoType()
+    if s.Type != VoidType() {
+        type = Resolve(e, s.Type, s.Line, false)
+        StateType(e, type, s.Line, what)
+    }
+
+    if !s.Valued {
+        return Fail(s.Line, "static-state", "{what} takes an initial value (R13)")
+    }
+
+    line = LineOf(s.Value)
+    if IsNullName(s.Value) && IsPointer(type) {
+        return Value(type, "null", true)
+    }
+
+    if NamesState(e, s.Value) {
+        return Fail(s.Line, "static-state", "the initial value of {what} is a constant expression, as F12 counts one for a default value, and a read of state is none (R13)")
+    }
+
+    before = e.Body.Bytes.Count
+    if CallsFunction(e, s.Value) {
+        called = Given(e, s.Value, type)
+        if type != NoType() {
+            Coerce(e, called, type, line)
+        }
+
+        return Fail(s.Line, "static-state", "the initial value of {what} is a constant expression, as F12 counts one for a default value (R13)")
+    }
+
+    constant = Constants(e, s.Value)
+    read = Given(e, constant, type)
+    if type == NoType() {
+        type = read.Type
+        StateType(e, type, s.Line, what)
+    }
+
+    if IsReal(type) && IsInteger(read.Type) {
+        // T7, as at a `static` field (StaticValue)
+        return Unsupported(line, "an integer as the initial value of state of a real type")
+    }
+
+    given = Coerce(e, read, type, line)
+    if e.Body.Bytes.Count != before {
+        return Unsupported(line, "an initial value of state that stage 1 folds to no constant")
+    }
+
+    return given
+}
+
+// R13: the type of state, `static-state` where it holds a counted reference.
+void | Fail StateType(Emit e, Type type, int line, string what) {
+    if Counted(e, type) {
+        return Fail(line, "static-state", "{what} holds what a pointer points to, and {Article(type)} holds a counted reference (R13, R10)")
+    }
+
+    mut read = IsPointer(type)
+    match type {
+        Prim p => read = p.Name != "void"
+        EnumOf => read = true
+        else => read = read
+    }
+
+    if !read {
+        return Unsupported(line, "state of another type than a number, a `bool`, a time, an enum or a raw pointer")
+    }
+}
+
+// R13, K18: whether an initial value is a read of state or of a `static` field, alone or under the operators and the conversions of a constant.
+bool NamesState(Emit e, Expr x) {
+    mut found = false
+    match x {
+        Name n => {
+            for v in e.StateVars {
+                found = found || v.Id == n.Id
+            }
+        }
+        Member m => found = e.StaticAt.ContainsKey("{Root(m.Target)}.{m.Id}")
+        Unary u => found = NamesState(e, u.Operand)
+        Binary b => found = NamesState(e, b.Left) || NamesState(e, b.Right)
+        Call c => {
+            for a in c.Args {
+                found = found || NamesState(e, a)
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+// Whether an expression is a call of a function of the file.
+bool CallsFunction(Emit e, Expr x) {
+    mut found = false
+    match x {
+        Call c => found = FindFunction(e, c.Callee) >= 0
+        else => found = false
+    }
+
+    return found
+}
+
+// R13: the variables in sight where a function or the top-level code starts, the state outside every function, but for state a member
+// of the class around the code hides (K7, K18).
+void StatesInSight(Emit e) {
+    e.Vars = List<Var>()
+    e.VarAt = Map<string, int>()
+    for v in e.StateVars {
+        if !IsMember(e, v.Id) {
+            e.VarAt[v.Id] = e.Vars.Count
+            e.Vars.Add(v)
+        }
+    }
+}
+
+// K20: the cycle of the initial values being read from the place `from` on, named from its field that stands first in the file, each
+// with the one its value reads, as the C# checker's `ReportStaticCycle` words it.
+Fail StaticCycle(Emit e, int from) {
+    count = e.Reading.Count - from
+    mut first = 0
+    for k in 0..<count {
+        if e.Statics[e.Reading[from + k]].Line < e.Statics[e.Reading[from + first]].Line {
+            first = k
+        }
+    }
+
+    mut names = List<string>()
+    for k in 0..<count {
+        s = e.Statics[e.Reading[from + (first + k) % count]]
+        names.Add("`{s.Owner}.{s.Id}`")
+    }
+
+    mut text = names[0]
+    for k in 1..<count + 1 {
+        if k > 1 {
+            text = "{text}, which"
+        }
+
+        text = "{text} reads {names[k % count]}"
+    }
+
+    return Fail(e.Statics[e.Reading[from + first]].Line, "static-cycle", "{text}: the initial values of `static` fields read each other in a cycle (K20)")
+}
+
+// K1, K2: a field of an instance, of a counted type with a count of its own that the statement's region lets go of, since another
+// reference may assign the field while its value is in use, as the C# emitter's `InstanceField` reads it.
+Value InstanceField(Emit e, Type type, string instance, int at) {
+    field = Value(FieldsOf(e, type)[at].Type, FieldOf(e, type, instance, at), false)
+    if IsWeak(field.Type) {
+        return Strong(e, field)
+    }
+
+    if Counted(e, field.Type) {
+        Retained(e, field)
+        return Loose(e, field)
+    }
+
+    return field
+}

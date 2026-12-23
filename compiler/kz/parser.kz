@@ -1,0 +1,2938 @@
+// ---- the parser -----------------------------------------------------------------------------------------------------------
+
+class Cursor(List<Token> Tokens, mut int Pos, mut int Last, List<string> CNames)
+
+// R16: the names a file's blocks of C functions declare, a name before `(` after a type inside the braces of an `extern "C"`, found before
+// the file is parsed, so that a call that stands before the block reads its arguments' names.
+List<string> CNames(List<Token> tokens) {
+    mut names = List<string>()
+    mut inside = false
+    mut depth = 0
+    for i in 1..<tokens.Count {
+        t = tokens[i]
+        if IsWord(tokens[i - 1], "extern") && t.Kind == Tk.Text && i + 1 < tokens.Count && (IsSign(tokens[i + 1], "\{") || IsWord(tokens[i + 1], "in")) {
+            // a block starts here; the type of a C function, `extern "C" (` (R17), neither starts one nor ends the one it stands in
+            inside = true
+            depth = 0
+        } else if inside && IsSign(t, "}") {
+            inside = false
+        } else if inside && IsSign(t, "(") {
+            if depth == 0 && IsName(tokens[i - 1]) {
+                names.Add(tokens[i - 1].Text)
+            }
+
+            depth = depth + 1
+        } else if inside && IsSign(t, ")") {
+            depth = depth - 1
+        }
+    }
+
+    return names
+}
+
+Token Peek(Cursor c) => c.Tokens[c.Pos]
+
+Token PeekAt(Cursor c, int ahead) {
+    mut at = c.Pos + ahead
+    if at >= c.Tokens.Count {
+        at = c.Tokens.Count - 1
+    }
+
+    return c.Tokens[at]
+}
+
+Token Take(Cursor c) {
+    t = c.Tokens[c.Pos]
+    if t.Kind != Tk.End {
+        c.Pos = c.Pos + 1
+    }
+
+    c.Last = t.Line
+    return t
+}
+
+bool IsSign(Token t, string sign) => (t.Kind == Tk.Sign || t.Kind == Tk.Glued) && t.Text == sign
+
+bool IsWord(Token t, string word) => t.Kind == Tk.Word && t.Text == word
+
+bool IsName(Token t) => t.Kind == Tk.Word && !IsKeyword(t.Text)
+
+// A name that starts with a capital, which names a type, a field or a value of an enum.
+bool IsCapital(Token t) => IsName(t) && !IsLower(t.Text.Bytes[0])
+
+// A word where a type stands: `int`, `long`, `bool` or `string` (T1), or a name that starts with a capital, a type of the file
+// (D1, D12), which the checker finds.
+bool IsTypeWord(Token t) => (t.Kind == Tk.Word && IsType(t.Text)) || IsCapital(t)
+
+Type TypeOf(Token t) {
+    if IsType(t.Text) || t.Text == "void" {
+        return Prim(t.Text)
+    }
+
+    return Named(t.Text)
+}
+
+bool Ends(Token t) => t.Kind == Tk.Newline || t.Kind == Tk.End
+
+void SkipNewlines(Cursor c) {
+    while Peek(c).Kind == Tk.Newline {
+        c.Pos = c.Pos + 1
+    }
+}
+
+// The line ends SkipNewlines would skip from the token `ahead` of the cursor.
+int NewlinesAt(Cursor c, int ahead) {
+    mut n = 0
+    while PeekAt(c, ahead + n).Kind == Tk.Newline {
+        n = n + 1
+    }
+
+    return n
+}
+
+// A token where this parser reads nothing of the subset: L5's `;` is `syntax` there; any other text is not read.
+Fail Unexpected(Token t) {
+    if IsSign(t, ";") {
+        return Fail(t.Line, "syntax", "a `;` where a value or a `)` stands (L5)")
+    }
+
+    return Unsupported(t.Line, "{Describe(t)} here")
+}
+
+// What a token is, in the words of a construct, with no name of the program in them.
+string Describe(Token t) {
+    if t.Kind == Tk.Sign || t.Kind == Tk.Glued {
+        return "the sign `{t.Text}`"
+    }
+
+    if t.Kind == Tk.Number || t.Kind == Tk.Unit {
+        return "a number"
+    }
+
+    if t.Kind == Tk.Text {
+        return "a string"
+    }
+
+    if t.Kind == Tk.Word && IsName(t) {
+        return "a name"
+    }
+
+    if t.Kind == Tk.Word {
+        return "the word `{t.Text}`"
+    }
+
+    return "the end of a line"
+}
+
+// The declarations and the top-level code of one file; `named` holds the tests of the program read before it, by their names (Y1), and
+// `parts` where the program's files stand.
+Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart> parts) {
+    mut functions = List<Function>()
+    mut records = List<Record>()
+    mut enums = List<Enumeration>()
+    mut unions = List<Alias>()
+    mut items = List<Stmt>()
+    mut tests = List<Function>()
+    mut args = false
+    mut spans = List<int>()
+    mut statics = List<Static>()
+    mut states = List<State>()
+    mut blocks = List<int>()
+    mut declared = List<CFunction>()
+    mut own = List<int>()
+    SkipNewlines(c)
+    while Peek(c).Kind != Tk.End {
+        t = Peek(c)
+        n = TypeLength(c, 0)
+        if IsWord(t, "test") && IsString(PeekAt(c, 1)) {
+            test = ParseTest(c, mut named, parts)
+            tests.Add(test)
+        } else if StartsCBlock(c) {
+            blocks.Add(t.Line)
+            block = ParseCBlock(c)
+            declared.AddRange(block)
+        } else if IsWord(t, "extern") && PeekAt(c, 1).Kind == Tk.Text && !IsSign(PeekAt(c, 2), "(") {
+            spans.Add(c.Pos)
+            f = ParseCOwn(c)
+            own.Add(f.Line)
+            functions.Add(f)
+            spans.Add(c.Pos)
+        } else if StartsState(c) {
+            state = ParseState(c)
+            states.Add(state)
+        } else if IsWord(t, "class") {
+            r = ParseClass(c, mut functions, mut statics)
+            records.Add(r)
+        } else if IsWord(t, "data") {
+            r = ParseRecord(c, mut functions)
+            records.Add(r)
+        } else if IsWord(t, "enum") {
+            x = ParseEnum(c)
+            enums.Add(x)
+        } else if IsWord(t, "flags") {
+            x = ParseFlags(c)
+            enums.Add(x)
+        } else if IsWord(t, "union") && IsCapital(PeekAt(c, 1)) {
+            u = ParseUnion(c)
+            unions.Add(u)
+        } else if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsSign(PeekAt(c, n + 1), "(") {
+            spans.Add(c.Pos)
+            f = ParseFunction(c)
+            functions.Add(f)
+            spans.Add(c.Pos)
+        } else {
+            start = c.Pos
+            s = ParseStatement(c)
+            items.Add(s)
+            names = NamesArgs(c, start)
+            args = args || names
+        }
+
+        EndStatement(c)
+        SkipNewlines(c)
+    }
+
+    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own))
+}
+
+// R16: whether a block of C functions starts here, `extern "C" {` or `extern "C" in "lib" {`.
+bool StartsCBlock(Cursor c) => IsWord(Peek(c), "extern") && PeekAt(c, 1).Kind == Tk.Text && (IsSign(PeekAt(c, 2), "\{") || IsWord(PeekAt(c, 2), "in"))
+
+// R16: a block of C functions, a declaration with no body on each line.
+List<CFunction> | Fail ParseCBlock(Cursor c) {
+    word = Take(c)
+    convention = Take(c)
+    if convention.Text != "C" {
+        return Unsupported(word.Line, "`extern` with another convention than \"C\"")
+    }
+
+    mut library = ""
+    if IsWord(Peek(c), "in") {
+        Take(c)
+        name = Take(c)
+        if name.Kind != Tk.Text || name.Text == "" {
+            return Unexpected(name)
+        }
+
+        library = name.Text
+    }
+
+    open = Take(c)
+    if !IsSign(open, "\{") || open.Line != word.Line {
+        return Unexpected(open)
+    }
+
+    mut found = List<CFunction>()
+    SkipNewlines(c)
+    while !IsSign(Peek(c), "}") {
+        f = ParseCFunction(c, library)
+        found.Add(f)
+        EndStatement(c)
+        SkipNewlines(c)
+    }
+
+    Take(c)
+    return found
+}
+
+// R16: one declaration of a block, `long write(int fd, byte* buf, long n)`, whose parameters may have default values.
+CFunction | Fail ParseCFunction(Cursor c, string library) {
+    line = Peek(c).Line
+    if IsWord(Peek(c), "pub") {
+        return Unsupported(line, "the word `pub`")
+    }
+
+    if TypeLength(c, 0) == 0 {
+        return Unexpected(Peek(c))
+    }
+
+    result = ParseType(c)
+    name = Take(c)
+    if !IsName(name) || !IsSign(Peek(c), "(") {
+        return Unexpected(name)
+    }
+
+    Take(c)
+    mut parameters = List<CParam>()
+    mut variadic = false
+    SkipNewlines(c)
+    while !IsSign(Peek(c), ")") {
+        if IsSign(Peek(c), "...") {
+            Take(c)
+            variadic = true
+            SkipNewlines(c)
+            if !IsSign(Peek(c), ")") {
+                return Unexpected(Peek(c))
+            }
+
+            break
+        }
+
+        isMut = IsWord(Peek(c), "mut")
+        if isMut {
+            Take(c)
+        }
+
+        if TypeLength(c, 0) == 0 {
+            return Unexpected(Peek(c))
+        }
+
+        type = ParseType(c)
+        id = Take(c)
+        if !IsName(id) {
+            return Unexpected(id)
+        }
+
+        mut Expr value = Truth(id.Line, false)
+        defaulted = IsSign(Peek(c), "=")
+        if defaulted {
+            Take(c)
+            value = ParseExpr(c)
+        }
+
+        parameters.Add(CParam(id.Line, type, id.Text, isMut, defaulted, value))
+        SkipNewlines(c)
+        if IsSign(Peek(c), ",") {
+            Take(c)
+            SkipNewlines(c)
+            if IsSign(Peek(c), ")") {
+                return Unexpected(Peek(c))
+            }
+        } else if !IsSign(Peek(c), ")") {
+            return Unexpected(Peek(c))
+        }
+    }
+
+    Take(c)
+    return CFunction(line, result, name.Text, parameters, variadic, library)
+}
+
+// R16: a function of the file's own in the C calling convention, `extern "C" long Twice(long x) { ... }`, read as a function whose line
+// is the word's.
+Function | Fail ParseCOwn(Cursor c) {
+    word = Take(c)
+    convention = Take(c)
+    n = TypeLength(c, 0)
+    if convention.Text != "C" || n == 0 || PeekAt(c, n).Kind != Tk.Word || !IsSign(PeekAt(c, n + 1), "(") {
+        return Unsupported(word.Line, "the word `extern` before what is no function")
+    }
+
+    f = ParseFunction(c)
+    if f.Line != word.Line {
+        return Unsupported(word.Line, "a function on another line than its `extern`")
+    }
+
+    return f
+}
+
+// R13: whether a declaration of state outside a function starts here, `static` before `mut`, with `pub`, `thread` or both before them.
+bool StartsState(Cursor c) {
+    mut n = 0
+    if IsWord(Peek(c), "pub") {
+        n = 1
+    }
+
+    if IsWord(PeekAt(c, n), "thread") {
+        n = n + 1
+    }
+
+    return IsWord(PeekAt(c, n), "static") && IsWord(PeekAt(c, n + 1), "mut")
+}
+
+// R13: `static mut long total = 0`, its type written or read from its value, which may stand on the line after the `=` (L4), or with no
+// value, which the checker refuses.
+State | Fail ParseState(Cursor c) {
+    line = Peek(c).Line
+    isPub = IsWord(Peek(c), "pub")
+    if isPub {
+        Take(c)
+    }
+
+    thread = IsWord(Peek(c), "thread")
+    if thread {
+        Take(c)
+    }
+
+    Take(c)
+    Take(c)
+    mut type = VoidType()
+    if !(IsName(Peek(c)) && IsSign(PeekAt(c, 1), "=")) {
+        if IsWord(Peek(c), "void") && !IsSign(PeekAt(c, 1), "*") {
+            return Unsupported(line, "state of the type `void`")
+        }
+
+        type = ParseType(c)
+    }
+
+    name = Take(c)
+    if !IsName(name) || !IsLower(name.Text.Bytes[0]) {
+        return Unexpected(name)
+    }
+
+    mut Expr value = Truth(line, false)
+    valued = IsSign(Peek(c), "=")
+    if valued {
+        Take(c)
+        SkipNewlines(c)
+        value = ParseExpr(c)
+    }
+
+    return State(line, name.Text, type, thread, isPub, valued, value)
+}
+
+// Whether a string literal stands here, with holes or without.
+bool IsString(Token t) => t.Kind == Tk.Text || t.Kind == Tk.Template
+
+// Y1: `check` starts its statement before a token that can start an expression and is no `[`, a word among them, a core word as a
+// name, as the C# parser's `CanStartExpression` takes a keyword's token or a name's; before `=`, `.` and `[` it is a name.
+bool StartsCheck(Token t) {
+    if t.Kind == Tk.Number || t.Kind == Tk.Unit || IsString(t) || IsSign(t, "(") || IsSign(t, "-") || IsSign(t, "!") {
+        return true
+    }
+
+    return t.Kind == Tk.Word
+}
+
+// S13: whether the tokens of a top-level statement, from `start` to the cursor, name `args`, in a hole of a string too.
+bool | Fail NamesArgs(Cursor c, int start) {
+    for i in start..<c.Pos {
+        t = c.Tokens[i]
+        if IsWord(t, "args") {
+            return true
+        }
+
+        if t.Kind == Tk.Template {
+            words = HoleWords(t)
+            if words.Contains("args") {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// Y1: `test "name" { ... }` at the top level, read as a `void` function of no parameters named `test`, which the build checks and
+// does not emit: a name with a hole, the empty name and a name an earlier test has are `syntax`, the first two at the line of the
+// `test`, as E4 reads them, and its block opens on the line of its name (C1).
+Function | Fail ParseTest(Cursor c, mut Map<string, int> named, List<FilePart> parts) {
+    t = Take(c)
+    name = Take(c)
+    if name.Kind == Tk.Template {
+        return Fail(name.Line, "syntax", "the name of a test holds no hole (Y1)")
+    }
+
+    if name.Text == "" {
+        return Fail(t.Line, "syntax", "the name of a test has at least one character (Y1)")
+    }
+
+    if named.ContainsKey(name.Text) {
+        return Fail(t.Line, "syntax", "a test named so stands on {Lined(parts, named[name.Text] ?? 0)} (Y1)")
+    }
+
+    named[name.Text] = t.Line
+    body = ParseBlockAfter(c, name.Line)
+    return Function(t.Line, VoidType(), "test", List<Param>(), body, false, false)
+}
+
+// D9: how many tokens the type that starts `ahead` tokens on stands on, one type (OneTypeLength), then `|` and one type for each
+// further case of a union; none where no type starts there.
+int TypeLength(Cursor c, int ahead) {
+    mut n = OneTypeLength(c, ahead)
+    if n == 0 {
+        return 0
+    }
+
+    mut more = true
+    while more && IsSign(PeekAt(c, ahead + n), "|") {
+        further = OneTypeLength(c, ahead + n + 1)
+        if further == 0 {
+            more = false
+        } else {
+            n = n + 1 + further
+        }
+    }
+
+    return n
+}
+
+// The tokens of one type: a word of a type or `void`, `List`, `<`, a type and `>`, `Map`, `<`, a type, `,`, a type and `>` (M9), or
+// a type in parentheses, each with a `?` after it (N1) or a `*` for each pointer (R10), and with `weak` before it (R3).
+int OneTypeLength(Cursor c, int ahead) {
+    mut n = BareTypeLength(c, ahead)
+    mut nullable = false
+    while n > 0 && (IsSign(PeekAt(c, ahead + n), "*") || (IsSign(PeekAt(c, ahead + n), "?") && !nullable)) {
+        nullable = IsSign(PeekAt(c, ahead + n), "?")
+        n = n + 1
+    }
+
+    return n
+}
+
+int BareTypeLength(Cursor c, int ahead) {
+    t = PeekAt(c, ahead)
+    if IsSign(t, "(") {
+        inner = TypeLength(c, ahead + 1)
+        if inner == 0 || !IsSign(PeekAt(c, ahead + 1 + inner), ")") {
+            return 0
+        }
+
+        return inner + 2
+    }
+
+    if IsWord(t, "List") && IsSign(PeekAt(c, ahead + 1), "<") {
+        inner = TypeLength(c, ahead + 2)
+        if inner == 0 || !IsSign(PeekAt(c, ahead + 2 + inner), ">") {
+            return 0
+        }
+
+        return inner + 3
+    }
+
+    if IsWord(t, "Map") && IsSign(PeekAt(c, ahead + 1), "<") {
+        key = TypeLength(c, ahead + 2)
+        if key == 0 || !IsSign(PeekAt(c, ahead + 2 + key), ",") {
+            return 0
+        }
+
+        value = TypeLength(c, ahead + 3 + key)
+        if value == 0 || !IsSign(PeekAt(c, ahead + 3 + key + value), ">") {
+            return 0
+        }
+
+        return key + value + 4
+    }
+
+    if IsWord(t, "extern") {
+        // R17: `extern "C" (long) => long`
+        if PeekAt(c, ahead + 1).Kind != Tk.Text || !IsSign(PeekAt(c, ahead + 2), "(") {
+            return 0
+        }
+
+        mut n = 3 + NewlinesAt(c, ahead + 3)
+        while !IsSign(PeekAt(c, ahead + n), ")") {
+            taken = TypeLength(c, ahead + n)
+            if taken == 0 {
+                return 0
+            }
+
+            n = n + taken
+            n = n + NewlinesAt(c, ahead + n)
+            if IsSign(PeekAt(c, ahead + n), ",") {
+                n = n + 1
+                n = n + NewlinesAt(c, ahead + n)
+            } else if !IsSign(PeekAt(c, ahead + n), ")") {
+                return 0
+            }
+        }
+
+        if !IsSign(PeekAt(c, ahead + n + 1), "=>") {
+            return 0
+        }
+
+        result = OneTypeLength(c, ahead + n + 2)
+        if result == 0 {
+            return 0
+        }
+
+        return n + 2 + result
+    }
+
+    if IsWord(t, "weak") {
+        inner = OneTypeLength(c, ahead + 1)
+        if inner == 0 {
+            return 0
+        }
+
+        return inner + 1
+    }
+
+    if !IsTypeWord(t) && !IsWord(t, "void") {
+        return 0
+    }
+
+    return 1
+}
+
+// A written type (T1): a primitive, `void` or a name of the file's types, a list of a type (M9), or a union of them written `A | B`
+// (D9), which the checker reads from the names joined by `|`.
+Type | Fail ParseType(Cursor c) {
+    first = ParseOneType(c)
+    if !IsSign(Peek(c), "|") {
+        return first
+    }
+
+    mut key = TypeName(first)
+    while IsSign(Peek(c), "|") {
+        Take(c)
+        SkipNewlines(c)
+        part = ParseOneType(c)
+        key = "{key}|{TypeName(part)}"
+    }
+
+    return Named(key)
+}
+
+// One written type: a word of a type or `void`, `List<T>` or `Map<K, V>` (M9), read as the name `List<T>` or `Map<K, V>` of the type
+// it names, or a type in parentheses, a union's name in them, and with `?` after it the name with `?` after it (N1), and with `*` after
+// it the name with `*` after it, a pointer to it (R10), which the checker reads (Resolve). A pointer holds `null` itself, so a `?` after
+// one is `syntax`.
+Type | Fail ParseOneType(Cursor c) {
+    mut type = ParseBareType(c)
+    mut last = ""
+    while IsSign(Peek(c), "*") || (IsSign(Peek(c), "?") && last != "?") {
+        suffix = Take(c)
+        if last == "*" && suffix.Text == "?" {
+            return Fail(suffix.Line, "syntax", "a pointer holds `null` itself and takes no `?` (R10)")
+        }
+
+        last = suffix.Text
+        type = Named("{TypeName(type)}{last}")
+    }
+
+    return type
+}
+
+Type | Fail ParseBareType(Cursor c) {
+    first = Take(c)
+    if IsSign(first, "(") {
+        // N1: `(int | string)?`, a union made nullable, as the C# parser reads a type in parentheses as the type inside them
+        inner = ParseType(c)
+        close = Take(c)
+        if !IsSign(close, ")") {
+            return Unexpected(close)
+        }
+
+        return Named("({TypeName(inner)})")
+    }
+
+    if IsWord(first, "List") && IsSign(Peek(c), "<") {
+        Take(c)
+        inner = ParseType(c)
+        close = Take(c)
+        if !IsSign(close, ">") {
+            return Unexpected(close)
+        }
+
+        return Named("List<{TypeName(inner)}>")
+    }
+
+    if IsWord(first, "Map") && IsSign(Peek(c), "<") {
+        Take(c)
+        key = ParseType(c)
+        comma = Take(c)
+        if !IsSign(comma, ",") {
+            return Unexpected(comma)
+        }
+
+        value = ParseType(c)
+        close = Take(c)
+        if !IsSign(close, ">") {
+            return Unexpected(close)
+        }
+
+        return Named("Map<{TypeName(key)}, {TypeName(value)}>")
+    }
+
+    if IsWord(first, "extern") {
+        // R17: a function type after `extern "C"` (Resolve)
+        convention = Take(c)
+        if convention.Kind != Tk.Text || convention.Text != "C" || !IsSign(Peek(c), "(") {
+            return Unsupported(first.Line, "the word `extern` here")
+        }
+
+        Take(c)
+        SkipNewlines(c) // L4: inside parentheses a line's end ends nothing
+        mut taken = List<string>()
+        while !IsSign(Peek(c), ")") {
+            taken.Add(TypeName(ParseType(c)))
+            SkipNewlines(c)
+            if IsSign(Peek(c), ",") {
+                Take(c)
+                SkipNewlines(c)
+            } else if !IsSign(Peek(c), ")") {
+                return Unexpected(Peek(c))
+            }
+        }
+
+        Take(c)
+        arrow = Take(c)
+        if !IsSign(arrow, "=>") {
+            return Unexpected(arrow)
+        }
+
+        result = ParseOneType(c)
+        return Named("c[{string.Join(";", taken)}:{TypeName(result)}]")
+    }
+
+    if IsWord(first, "weak") {
+        // R3, R5: `weak T?`, the type after the word whole, its `?` with it (ResolveWeak)
+        if IsWord(Peek(c), "weak") {
+            return Fail(Peek(c).Line, "syntax", "`weak` is written twice (R3, R5)")
+        }
+
+        inner = ParseOneType(c)
+        return Named("weak {TypeName(inner)}")
+    }
+
+    if !IsTypeWord(first) && !IsWord(first, "void") {
+        return Unexpected(first)
+    }
+
+    return TypeOf(first)
+}
+
+// D22: a named union, `union`, its name and its cases in parentheses, each a type, inside which a line's end ends nothing (L4);
+// type parameters (D22, T19) and a union of no case are not read.
+Alias | Fail ParseUnion(Cursor c) {
+    word = Take(c)
+    name = Take(c)
+    open = Take(c)
+    if !IsSign(open, "(") {
+        return Unsupported(open.Line, "{Describe(open)} after the name of a union")
+    }
+
+    mut cases = List<Param>()
+    SkipNewlines(c)
+    if IsSign(Peek(c), ")") {
+        return Unsupported(Peek(c).Line, "a union with empty parentheses")
+    }
+
+    mut more = true
+    while more {
+        SkipNewlines(c)
+        t = Peek(c)
+        if !IsTypeWord(t) && !IsWord(t, "void") && !IsWord(t, "weak") {
+            return Unexpected(Take(c))
+        }
+
+        type = ParseOneType(c)
+        if IsSign(Peek(c), "|") {
+            return Unsupported(t.Line, "an unnamed union as a case of a named union")
+        }
+
+        cases.Add(Param(t.Line, type, "", false))
+        SkipNewlines(c)
+        separator = Take(c)
+        if IsSign(separator, ")") {
+            more = false
+        } else if !IsSign(separator, ",") {
+            return Unexpected(separator)
+        }
+    }
+
+    return Alias(word.Line, name.Text, cases)
+}
+
+// L2, L5: a statement ends its line; a `;` after it is `semicolon`.
+void | Fail EndStatement(Cursor c) {
+    t = Peek(c)
+    if Ends(t) {
+        Take(c)
+        return
+    }
+
+    if IsSign(t, ";") {
+        return Fail(t.Line, "semicolon", "a `;` ends the statement (L5)")
+    }
+
+    return Unsupported(t.Line, "{Describe(t)} after a statement on its line")
+}
+
+// A `data` type (D1): `data`, its name, and its fields in parentheses, each a type and a name that start with a capital, inside
+// which a line's end ends nothing (L4); `data Name` alone declares a type without fields (D8). A field of `void` is `syntax`
+// (F4). A body in braces (D16, DataBody). A base (D7), generic parameters (T19), a default (D11), empty parentheses and a body after
+// a type without parentheses are not read.
+Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
+    word = Take(c)
+    name = Take(c)
+    if !IsCapital(name) {
+        return Unsupported(name.Line, "{Describe(name)} as the name of a `data` type")
+    }
+
+    mut fields = List<Field>()
+    if !IsSign(Peek(c), "(") {
+        if IsSign(Peek(c), "\{") {
+            return Unsupported(Peek(c).Line, "the body of a `data` type without parentheses")
+        }
+
+        return Record(word.Line, name.Text, fields, false, List<string>())
+    }
+
+    Take(c)
+    SkipNewlines(c)
+    if IsSign(Peek(c), ")") {
+        return Unsupported(Peek(c).Line, "a `data` type with empty parentheses")
+    }
+
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        kind = Peek(c)
+        if IsWord(kind, "void") && !IsSign(PeekAt(c, 1), "|") {
+            return Fail(kind.Line, "syntax", "`void` is no type of a field (F4)")
+        }
+
+        type = ParseType(c)
+        id = Take(c)
+        if !IsCapital(id) {
+            return Unexpected(id)
+        }
+
+        fields.Add(Field(id.Line, type, id.Text, false, false, false))
+        SkipNewlines(c)
+        separator = Take(c)
+        if IsSign(separator, ")") {
+            open = false
+        } else if !IsSign(separator, ",") {
+            return Unexpected(separator)
+        }
+    }
+
+    if IsSign(Peek(c), "\{") {
+        DataBody(c, name.Text, mut fields, mut methods)
+    }
+
+    if IsWord(Peek(c), "equal") {
+        // K8 gives the clause to a class; the C# checker says `not supported` to it on a `data` type too
+        return Unsupported(word.Line, "`equal by` on a `data` type (K8)")
+    }
+
+    return Record(word.Line, name.Text, fields, false, List<string>())
+}
+
+// D16: the body of a `data` type in braces, as the C# checker's `DeclareDataBodies` reads it: a method, `pub` or not, written as a
+// function (chapter 8) and read as a function of the file named by the type and the method, which takes the value first as `this`, as
+// a class's method is (ParseClass), and a field of the body, `pub` and `mut` or not, after the fields of the primary constructor in
+// the order of the declarations, which no construction gives: `field-unassigned` where it has no `=`, else given by its initializer,
+// read as a function of the file named by the type, the field and `=`, which no name a program writes calls, whose one parameter is
+// the value being made, `this`, without `mut`, and whose body returns the value after `=`, as the C# checker's `DeclareDataField`
+// reads it. A method named like a field is `redeclared` (V9), at the method's line where the field of the body stands after it, as
+// the C# checker reads the fields first. A `mut` method takes the value as a `mut` parameter, by its place, and changes it there (M5,
+// M6, MutCall). A `mut` method named `Text`, a method named `Equals` or `GetHashCode`, which section 14 leaves open (K5), and a member
+// that is no method or field are not read.
+void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods) {
+    Take(c)
+    mut body = true
+    while body {
+        SkipNewlines(c)
+        t = Peek(c)
+        if IsSign(t, "}") {
+            Take(c)
+            body = false
+        } else {
+            mut isPub = false
+            if IsWord(t, "pub") {
+                Take(c)
+                isPub = true
+            }
+
+            mut isMut = false
+            if IsWord(Peek(c), "mut") {
+                Take(c)
+                isMut = true
+            }
+
+            n = TypeLength(c, 0)
+            if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsSign(PeekAt(c, n + 1), "(") {
+                f = ParseFunction(c)
+                if isMut && f.Id == "Text" {
+                    // A5: the C# checker says `not supported` to it too
+                    return Unsupported(f.Line, "a `mut` method named `Text` of a `data` type (D16, A5)")
+                }
+
+                if f.Id == "Equals" || f.Id == "GetHashCode" {
+                    return Unsupported(f.Line, "a method named `{f.Id}` of a `data` type, which section 14 leaves open (D16, K5)")
+                }
+
+                if FieldIndex(Record(0, type, fields, false, List<string>()), f.Id) >= 0 {
+                    return Fail(f.Line, "redeclared", "`{f.Id}` is a field of `{type}` already (V9, D16)")
+                }
+
+                mut parameters = List<Param>()
+                parameters.Add(Param(f.Line, Named(type), "this", isMut))
+                parameters.AddRange(f.Params)
+                methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false))
+            } else if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsCapital(PeekAt(c, n)) && (PeekAt(c, n + 1).Kind == Tk.Newline || IsSign(PeekAt(c, n + 1), "}") || IsSign(PeekAt(c, n + 1), "=")) {
+                id = PeekAt(c, n)
+                if IsWord(Peek(c), "void") {
+                    // F4, D16: the C# checker gives `syntax` and then `field-unassigned` too
+                    return Unsupported(id.Line, "a field of `void` in the body of a `data` type")
+                }
+
+                if FieldIndex(Record(0, type, fields, false, List<string>()), id.Text) >= 0 {
+                    return Fail(id.Line, "redeclared", "the field `{id.Text}` is declared already (V9)")
+                }
+
+                // V9: a method of the body before it named as this field, which the C# checker reads after every field of the type
+                // and gives `redeclared` at the method's line, its first error
+                for m in methods {
+                    if m.Id == "{type}.{id.Text}" {
+                        return Fail(m.Line, "redeclared", "`{id.Text}` is a field of `{type}` already (V9, D16)")
+                    }
+                }
+
+                if !IsSign(PeekAt(c, n + 1), "=") {
+                    return Fail(id.Line, "field-unassigned", "the field `{id.Text}` takes no value: it has no `=`, and no construction of `{type}` gives a field of its body (D16)")
+                }
+
+                written = ParseType(c)
+                Take(c)
+                sign = Take(c)
+                // L4: the value may stand on the line after the `=`, as a variable's may (ParseStatement)
+                SkipNewlines(c)
+                value = ParseExpr(c)
+                // L4: another member on the line of the value, `mut` or a type and a name after it, as the C# parser ends a statement
+                another = TypeLength(c, 0)
+                if IsWord(Peek(c), "mut") || (another > 0 && PeekAt(c, another).Kind == Tk.Word) {
+                    return Fail(Peek(c).Line, "syntax", "a field of the body of `{type}` ends where the line of its value ends (L4)")
+                }
+
+                fields.Add(Field(id.Line, written, id.Text, isMut, true, isPub))
+                mut parameters = List<Param>()
+                parameters.Add(Param(id.Line, Named(type), "this", false))
+                mut items = List<Stmt>()
+                items.Add(Return(sign.Line, true, value))
+                methods.Add(Function(id.Line, written, "{type}.{id.Text}=", parameters, Block(items), false, false))
+            } else {
+                return Unsupported(t.Line, "a member of the body of a `data` type other than a method or a field")
+            }
+        }
+    }
+}
+
+// K1, K2, K7: a class: `class`, its name, its fields in parentheses, each a type and a name that starts with a capital, `mut` before
+// one a program can assign, or its name alone, a class with no primary constructor, and a body in braces (ClassBody). A class with
+// empty parentheses, a base, interfaces or generic parameters, and a field of `void`, are not read.
+Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> statics) {
+    word = Take(c)
+    name = Take(c)
+    if !IsCapital(name) {
+        return Unsupported(name.Line, "{Describe(name)} as the name of a class")
+    }
+
+    mut open = IsSign(Peek(c), "(")
+    if !open && !IsSign(Peek(c), "\{") && !Ends(Peek(c)) && !IsWord(Peek(c), "equal") {
+        return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the name of a class")
+    }
+
+    if open {
+        Take(c)
+    }
+
+    mut fields = List<Field>()
+    while open {
+        SkipNewlines(c)
+        mut isMut = false
+        if IsWord(Peek(c), "mut") {
+            Take(c)
+            isMut = true
+        }
+
+        kind = Peek(c)
+        if IsWord(kind, "void") && !IsSign(PeekAt(c, 1), "|") {
+            return Unsupported(kind.Line, "a field of `void`")
+        }
+
+        type = ParseType(c)
+        id = Take(c)
+        if !IsCapital(id) {
+            return Unsupported(id.Line, "{Describe(id)} as the name of a field of a class")
+        }
+
+        fields.Add(Field(id.Line, type, id.Text, isMut, false, false))
+        SkipNewlines(c)
+        separator = Take(c)
+        if IsSign(separator, ")") {
+            open = false
+        } else if !IsSign(separator, ",") {
+            return Unexpected(separator)
+        }
+    }
+
+    clause = ParseClause(c)
+    if IsSign(Peek(c), "\{") {
+        ClassBody(c, name.Text, mut fields, mut methods, mut statics)
+    }
+
+    return Record(word.Line, name.Text, fields, true, clause)
+}
+
+// K8, K15: `equal by` after a class's head, the names of the fields its equality and its hash read, one or more with a comma between,
+// after which the names may go on past the end of the line (L4); none where no `equal` stands. An `equal` without `by` is `syntax` (E4).
+List<string> | Fail ParseClause(Cursor c) {
+    mut clause = List<string>()
+    mut more = IsWord(Peek(c), "equal")
+    if more {
+        Take(c)
+        word = Take(c)
+        if !IsWord(word, "by") {
+            return Fail(word.Line, "syntax", "`by` stands after `equal` (K8)")
+        }
+    }
+
+    while more {
+        name = Take(c)
+        if !IsName(name) {
+            return Unsupported(name.Line, "{Describe(name)} as a field of `equal by`")
+        }
+
+        clause.Add(name.Text)
+        more = IsSign(Peek(c), ",")
+        if more {
+            Take(c)
+            SkipNewlines(c)
+        }
+    }
+
+    return clause
+}
+
+// K7: the body of a class in braces: a method, written as a function (chapter 8), `pub` before one called outside the class (F9), read
+// as a function of the file named by the class and the method, which takes the instance first as `this`; and a field, `pub` and `mut`
+// before it or not, after the fields of the primary constructor in the order of the declarations, given by the value after its `=`, a
+// function of the file as a field of a `data` type's body is (DataBody), whose errors stand at the value's line. A name a field before
+// it has is `redeclared`, and a field with no `=` `field-unassigned` (K14), read once the body is, since a constructor of the body may
+// assign it. A `static` method takes no `this` (K19), and a `static` field goes to a list of its own (K18, StaticFields), one of
+// `static mut` with no written type among them. A constructor is a function of the file too (K14, ParseConstructor), and so is a
+// property, `Type Name => value`, a method with no parameters that every read calls (ReadProperty), a `mut` one `syntax`. A `static`
+// property and one of `void`, a field of an instance with no written type, a field of `void`, a modifier written twice and every other member are not read.
+void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods, mut List<Static> statics) {
+    Take(c)
+    mut missing = Fail(0, "", "")
+    mut constructed = false
+    mut body = true
+    while body {
+        SkipNewlines(c)
+        t = Peek(c)
+        if IsSign(t, "}") {
+            Take(c)
+            body = false
+        } else {
+            // K7: the modifiers in any order, each once
+            mut isPub = false
+            mut isStatic = false
+            mut isMut = false
+            while IsWord(Peek(c), "pub") || IsWord(Peek(c), "static") || IsWord(Peek(c), "mut") {
+                word = Take(c)
+                if (isPub && word.Text == "pub") || (isStatic && word.Text == "static") || (isMut && word.Text == "mut") {
+                    return Unsupported(word.Line, "a modifier written twice before a member of a class's body")
+                }
+
+                isPub = isPub || word.Text == "pub"
+                isStatic = isStatic || word.Text == "static"
+                isMut = isMut || word.Text == "mut"
+            }
+
+            n = TypeLength(c, 0)
+            id = PeekAt(c, n)
+            after = PeekAt(c, n + 1)
+            if IsWord(Peek(c), type) && IsSign(PeekAt(c, 1), "(") {
+                if isStatic || isMut {
+                    return Unsupported(t.Line, "a constructor with a modifier other than `pub`")
+                }
+
+                methods.Add(ParseConstructor(c, type, isPub))
+                constructed = true
+            } else if isStatic && isMut && IsName(Peek(c)) && IsSign(PeekAt(c, 1), "=") {
+                name = Take(c)
+                Take(c)
+                SkipNewlines(c)
+                value = ParseExpr(c)
+                statics.Add(Static(name.Line, type, name.Text, VoidType(), true, isPub, true, value))
+            } else if isStatic && n > 0 && IsName(id) && !IsWord(Peek(c), "void") && (Ends(after) || IsSign(after, "}") || IsSign(after, "=")) {
+                written = ParseType(c)
+                Take(c)
+                mut Expr value = Truth(id.Line, false)
+                valued = IsSign(after, "=")
+                if valued {
+                    // L4: the value may stand on the line after the `=`
+                    Take(c)
+                    SkipNewlines(c)
+                    value = ParseExpr(c)
+                }
+
+                statics.Add(Static(id.Line, type, id.Text, written, isMut, isPub, valued, value))
+            } else if n > 0 && !isMut && id.Kind == Tk.Word && IsSign(after, "(") {
+                f = ParseFunction(c)
+                mut parameters = List<Param>()
+                if !isStatic {
+                    parameters.Add(Param(f.Line, Named(type), "this", false))
+                }
+
+                parameters.AddRange(f.Params)
+                methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false))
+            } else if n > 0 && IsName(id) && IsSign(after, "=>") {
+                if isStatic || IsWord(Peek(c), "void") {
+                    // K7, O10: the C# checker says `not supported` to both too
+                    return Unsupported(id.Line, "a `static` property or one of `void`")
+                }
+
+                if isMut {
+                    return Fail(id.Line, "syntax", "a property takes no `mut` marker: it has no setter (K7, K9, E4)")
+                }
+
+                written = ParseType(c)
+                Take(c)
+                arrow = Take(c)
+                SkipNewlines(c)
+                value = ParseExpr(c)
+                methods.Add(Function(id.Line, written, "{type}.{id.Text}", [Param(id.Line, Named(type), "this", false)], Block([Return(arrow.Line, true, value)]), isPub, true))
+            } else if !isStatic && n > 0 && IsName(id) && (Ends(after) || IsSign(after, "}") || IsSign(after, "=")) {
+                if IsWord(Peek(c), "void") {
+                    // F4: the C# checker gives `syntax`, and `field-unassigned` beside it where the field has no `=`
+                    return Unsupported(id.Line, "a field of `void`")
+                }
+
+                if FieldIndex(Record(0, type, fields, true, List<string>()), id.Text) >= 0 {
+                    return Fail(id.Line, "redeclared", "the field `{id.Text}` is declared already (V9)")
+                }
+
+                written = ParseType(c)
+                Take(c)
+                fields.Add(Field(id.Line, written, id.Text, isMut, true, isPub))
+                if IsSign(after, "=") {
+                    Take(c)
+                    // L4: the value may stand on the line after the `=`, as a variable's may (ParseStatement)
+                    SkipNewlines(c)
+                    value = ParseExpr(c)
+                    mut parameters = List<Param>()
+                    parameters.Add(Param(id.Line, Named(type), "this", false))
+                    mut items = List<Stmt>()
+                    items.Add(Return(LineOf(value), true, value))
+                    methods.Add(Function(id.Line, written, "{type}.{id.Text}=", parameters, Block(items), false, false))
+                } else if missing.Id == "" {
+                    missing = Fail(id.Line, "field-unassigned", "the field `{id.Text}` takes no value: it has no `=`, and no constructor of `{type}` assigns it (K14)")
+                }
+            } else {
+                return Unsupported(t.Line, "a member of a class's body that is no method and no field")
+            }
+
+            // L2: a member ends its line, or its class's body
+            end = Peek(c)
+            if IsSign(end, ";") {
+                return Fail(end.Line, "semicolon", "a `;` ends the member (L5)")
+            }
+
+            if !Ends(end) && !IsSign(end, "}") {
+                return Unsupported(end.Line, "{Describe(end)} after a member of a class's body on its line")
+            }
+        }
+    }
+
+    if missing.Id != "" && (!constructed || HasPrimary(Record(0, type, fields, true, List<string>()))) {
+        return missing
+    }
+}
+
+// K14: a constructor of a class's body: the class's name and its parameters, `: this(...)` with the arguments of the constructor it
+// calls first or `: base(...)`, and its block, which opens on its line (C1); read as a `void` function of the file that takes the
+// instance as a method does, under a name no member can have, its line's, whose first statement is that call. A `mut` parameter is not
+// read.
+Function | Fail ParseConstructor(Cursor c, string type, bool isPub) {
+    name = Take(c)
+    mut parameters = [Param(name.Line, Named(type), "this", false)]
+    for p in ParseParameters(c) {
+        if p.Mut {
+            return Unsupported(p.Line, "a `mut` parameter of a constructor")
+        }
+
+        parameters.Add(p)
+    }
+
+    mut items = List<Stmt>()
+    if IsSign(Peek(c), ":") {
+        Take(c)
+        word = Take(c)
+        if !(IsWord(word, "this") || IsWord(word, "base")) || !IsSign(Peek(c), "(") {
+            return Unexpected(word)
+        }
+
+        items.Add(Run(name.Line, Call(name.Line, ": {word.Text}", ParseArguments(c))))
+    }
+
+    open = Take(c)
+    if Ends(open) || IsSign(open, "=>") {
+        return Fail(name.Line, "braces-required", "the body of a constructor is a block, which opens on the line of its signature (C1)")
+    }
+
+    if !IsSign(open, "\{") {
+        return Unsupported(open.Line, "{Describe(open)} after the parameters of a constructor")
+    }
+
+    body = ParseBlockBody(c)
+    items.AddRange(body.Items)
+    return Function(name.Line, VoidType(), "{type}.new {name.Line}", parameters, Block(items), isPub, false)
+}
+
+// K14: whether a function of the file is a constructor of a class's body.
+bool IsConstructor(Function f) => f.Id.Contains(".new ")
+
+// K14: whether a class has a primary constructor, whose fields stand in its parentheses.
+bool HasPrimary(Record r) => r.Fields.Count > 0 && !r.Fields[0].Body
+
+// K14: the primary constructor of a class as a construction picks it among those of its body (Constructed), a function that takes a
+// value for each of its fields.
+Function Primary(Record r) {
+    mut parameters = [Param(r.Line, RecordType(r.Id), "this", false)]
+    for f in r.Fields {
+        if !f.Body {
+            parameters.Add(Param(f.Line, f.Type, f.Id, false))
+        }
+    }
+
+    return Function(r.Line, VoidType(), "{r.Id}.new 0", parameters, Block(List<Stmt>()), true, false)
+}
+
+// K14: whether the field is one of the body with no value of its own, which a constructor of the body assigns.
+bool ByConstructor(Emit e, string owner, Field f) => f.Body && FindFunction(e, "{owner}.{f.Id}=") < 0
+
+// An `enum` (D12): `enum`, its name and its values in braces on its line, separated by commas, each a name that starts with a
+// capital, with its number after `=` (D18) where that is an integer literal, with a `-` before it or not. An enum over several
+// lines, a comma after its last value and another number are not read.
+Enumeration | Fail ParseEnum(Cursor c) {
+    word = Take(c)
+    name = Take(c)
+    if !IsCapital(name) {
+        return Unsupported(name.Line, "{Describe(name)} as the name of an enum")
+    }
+
+    open = Take(c)
+    if !IsSign(open, "\{") {
+        return Unexpected(open)
+    }
+
+    mut values = List<Choice>()
+    if IsSign(Peek(c), "}") {
+        Take(c)
+        return Enumeration(word.Line, name.Text, values, false)
+    }
+
+    mut more = true
+    while more {
+        id = Take(c)
+        if !IsCapital(id) {
+            return Unexpected(id)
+        }
+
+        mut numbered = false
+        mut long number = 0
+        if IsSign(Peek(c), "=") {
+            Take(c)
+            mut negative = false
+            if IsSign(Peek(c), "-") {
+                Take(c)
+                negative = true
+            }
+
+            digits = Take(c)
+            if digits.Kind != Tk.Number {
+                return Unsupported(digits.Line, "a number of an enum's value that is no integer literal")
+            }
+
+            numbered = true
+            literal = NumberOf(digits, negative)
+            number = literal.Value
+            if literal.Past != "" {
+                return Unsupported(digits.Line, "a number of an enum's value past the range of a `long`")
+            }
+
+            if literal.Digits != "" {
+                // D20, T1: a real literal, read as its type reads it (RealBits), where the enum's `int` number stands
+                RealBits(literal.Digits, literal.Suffix == "f", digits.Line)
+                return Fail(digits.Line, "type-mismatch", "{Article(OwnRealType(literal))} where an `int` is required (D20, T1)")
+            }
+
+            if literal.Suffix != "" {
+                // L10, D20: a literal with an integer suffix is of the type its suffix gives it, which an enum's `int` number takes as
+                // `Coerce` takes a value of that type: `constant-overflow` where it fits none of the suffix's types, `narrowing-conversion`
+                // for one of 64 bits and `sign-mix` for a `uint`
+                suffixed = LadderType(number, literal.Suffix)
+                if suffixed == NoType() {
+                    return Fail(digits.Line, "constant-overflow", "{number} fits none of the types the suffix `{literal.Suffix}` names (L10, T6)")
+                }
+
+                if Width(suffixed) == 64 {
+                    return Fail(digits.Line, "narrowing-conversion", "{Article(suffixed)} where an `int` is required (D20, T7)")
+                }
+
+                return Fail(digits.Line, "sign-mix", "a `uint` where an `int` is required (D20, T23)")
+            }
+        }
+
+        values.Add(Choice(id.Line, id.Text, numbered, number, id.Line, Fail(0, "", ""), ""))
+        t = Take(c)
+        if IsSign(t, "}") {
+            more = false
+        } else if !IsSign(t, ",") {
+            return Unexpected(t)
+        }
+    }
+
+    return Enumeration(word.Line, name.Text, values, false)
+}
+
+// D13, D19: a `flags` type: `flags`, its name and its names in braces, separated by commas, inside which a line's end ends nothing,
+// a comma after the last name among them (L4), each a name that starts with a capital, with its number after `=` where the
+// declaration writes one. A number is kept with the error the C# checker gives it in a declaration of at most 31 names, read after
+// the count of the names (Bits): an integer literal, with a `-` before it or not, whose suffix makes it a `long` or a `ulong`
+// `narrowing-conversion` (T7), a `uint` `sign-mix` (T23), one that no type its suffix names holds, or past the range of an `int`,
+// `constant-overflow` (L10, T6); a real literal the error `RealBits` gives it, else `type-mismatch` (T1); a string `type-mismatch`
+// (T1); a call of no arguments `flags-number`, no constant, where it calls a function of the file that takes none and gives a value.
+// A type's name that starts with no capital, a number past the range of a `long`, another number, an operator after a number, which
+// the C# checker folds (T6), and type parameters are not read.
+Enumeration | Fail ParseFlags(Cursor c) {
+    word = Take(c)
+    name = Take(c)
+    if !IsCapital(name) {
+        return Unsupported(name.Line, "{Describe(name)} as the name of a flags type")
+    }
+
+    open = Take(c)
+    if !IsSign(open, "\{") {
+        return Unexpected(open)
+    }
+
+    mut values = List<Choice>()
+    mut more = true
+    while more {
+        SkipNewlines(c)
+        if IsSign(Peek(c), "}") {
+            Take(c)
+            more = false
+        } else {
+            id = Take(c)
+            if !IsCapital(id) {
+                return Unexpected(id)
+            }
+
+            mut numbered = false
+            mut long number = 0
+            mut at = id.Line
+            mut wrong = Fail(0, "", "")
+            mut callee = ""
+            if IsSign(Peek(c), "=") {
+                Take(c)
+                SkipNewlines(c)
+                numbered = true
+                mut negative = false
+                if IsSign(Peek(c), "-") && PeekAt(c, 1).Kind == Tk.Number {
+                    Take(c)
+                    negative = true
+                }
+
+                t = Take(c)
+                at = t.Line
+                if t.Kind == Tk.Number {
+                    literal = NumberOf(t, negative)
+                    number = literal.Value
+                    if literal.Past != "" {
+                        return Unsupported(t.Line, "a number of a flags name past the range of a `long`")
+                    }
+
+                    if literal.Digits != "" {
+                        match RealBits(literal.Digits, literal.Suffix == "f", t.Line) {
+                            Fail f => wrong = f
+                            else => wrong = Fail(t.Line, "type-mismatch", "{Article(OwnRealType(literal))} where an `int` is required (D19, T1)")
+                        }
+                    } else if literal.Suffix != "" {
+                        suffixed = LadderType(number, literal.Suffix)
+                        if suffixed == NoType() {
+                            wrong = Fail(t.Line, "constant-overflow", "{number} fits none of the types the suffix `{literal.Suffix}` names (L10, T6)")
+                        } else if Width(suffixed) == 64 {
+                            wrong = Fail(t.Line, "narrowing-conversion", "{Article(suffixed)} where an `int` is required (D19, T7)")
+                        } else {
+                            wrong = Fail(t.Line, "sign-mix", "a `uint` where an `int` is required (D19, T23)")
+                        }
+                    } else if !Fits(number, IntType()) {
+                        wrong = Fail(t.Line, "constant-overflow", "{number} does not fit an `int` (L10, T6)")
+                    }
+                } else if t.Kind == Tk.Text {
+                    wrong = Fail(t.Line, "type-mismatch", "a `string` where an `int` is required (D19, T1)")
+                } else if IsName(t) && IsSign(Peek(c), "(") && IsSign(PeekAt(c, 1), ")") {
+                    Take(c)
+                    Take(c)
+                    callee = t.Text
+                    wrong = Fail(t.Line, "flags-number", "the number of `{id.Text}` is no constant: a name's number is a constant expression of type `int`, a literal or literals that T6 folds (D19)")
+                } else {
+                    return Unsupported(t.Line, "a number of a flags name that is no literal and no call without arguments")
+                }
+            }
+
+            values.Add(Choice(id.Line, id.Text, numbered, number, at, wrong, callee))
+            SkipNewlines(c)
+            t = Take(c)
+            if IsSign(t, "}") {
+                more = false
+            } else if !IsSign(t, ",") {
+                return Unexpected(t)
+            }
+        }
+    }
+
+    return Enumeration(word.Line, name.Text, values, true)
+}
+
+// The parameters of a function or a constructor in their parentheses, each with its type first (F1), a line's end inside which ends
+// nothing (L4).
+List<Param> | Fail ParseParameters(Cursor c) {
+    Take(c)
+    mut parameters = List<Param>()
+    SkipNewlines(c)
+    if IsSign(Peek(c), ")") {
+        Take(c)
+        return parameters
+    }
+
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        mut isMut = false
+        if IsWord(Peek(c), "mut") {
+            // M7: a `mut` parameter
+            Take(c)
+            isMut = true
+        }
+
+        kind = Peek(c)
+        if !IsTypeWord(kind) && !IsSign(kind, "(") && !IsWord(kind, "weak") && !IsWord(kind, "extern") && !(IsWord(kind, "void") && IsSign(PeekAt(c, 1), "*")) {
+            return Unexpected(Take(c))
+        }
+
+        type = ParseType(c)
+        id = Take(c)
+        if !IsName(id) {
+            return Unexpected(id)
+        }
+
+        parameters.Add(Param(id.Line, type, id.Text, isMut))
+        SkipNewlines(c)
+        separator = Take(c)
+        if IsSign(separator, ")") {
+            open = false
+        } else if !IsSign(separator, ",") {
+            return Unexpected(separator)
+        }
+    }
+
+    return parameters
+}
+
+// A function's declaration: its result type, `void` among them (F4), its name and its parameters (ParseParameters); then its body, a
+// block (F3), or `=>` and an expression (F2), for a `void` function a call. A body that does not open on the line where the
+// parameters end is `braces-required` at the first line of the signature, the line of its result type, as C1 states for a function outside a type body and as the C#
+// checker gives it (probed: for `int F(int a,` and `int b)` on the line after it, with the `{` on the line after that, both
+// compilers give line 1), unlike the line where the header ends, which ParseBlockAfter gives the other constructs; the case
+// `control/brace-next-line-function.kz` holds it.
+Function | Fail ParseFunction(Cursor c) {
+    typeToken = Peek(c)
+    result = ParseType(c)
+    name = Take(c)
+    if !IsName(name) {
+        return Unsupported(name.Line, "the word `{name.Text}` as the name of a function")
+    }
+
+    parameters = ParseParameters(c)
+    t = Peek(c)
+    mut items = List<Stmt>()
+    if IsSign(t, "\{") {
+        Take(c)
+        body = ParseBlockBody(c)
+        return Function(typeToken.Line, result, name.Text, parameters, body, false, false)
+    }
+
+    if IsSign(t, "=>") {
+        Take(c)
+        SkipNewlines(c)
+        value = ParseExpr(c)
+        // O10: a body after `=>` of a result whose first case is `void` is a statement, as a `void` function's is
+        if Valued(result) {
+            items.Add(Return(t.Line, true, value))
+        } else {
+            match value {
+                Call call => items.Add(CallStatement(call))
+                else => return Unsupported(t.Line, "a `void` function whose body after `=>` is no call")
+            }
+        }
+
+        return Function(typeToken.Line, result, name.Text, parameters, Block(items), false, false)
+    }
+
+    if Ends(t) {
+        return Fail(typeToken.Line, "braces-required", "the body of a function opens on the line of its signature (C1)")
+    }
+
+    return Unsupported(t.Line, "{Describe(t)} after the parameters of a function")
+}
+
+// A call that stands as a statement: `print`, `eprint` (A17), which writes on standard error, or a function's.
+Stmt CallStatement(Call call) {
+    if call.Callee == "print" && call.Args.Count == 1 {
+        return Print(call.Line, call.Args[0], 1)
+    }
+
+    if call.Callee == "eprint" && call.Args.Count == 1 {
+        return Print(call.Line, call.Args[0], 2)
+    }
+
+    return Run(call.Line, call)
+}
+
+// A statement of a block (F3) or of the top-level code (F5): `if` (ParseIf); `while`, its condition and its block (C5); `for`
+// (ParseFor); `break` and `continue` (C7); `return` and `throw`, bare or with a value (F3, F4, O7); a declaration (ParseDeclare),
+// with a type of the file too, `Point p = ...`; `print` with one argument (A1); `name = value`; `name.Field = value` (ParsePath);
+// and a call of a function of the file, `name(arguments)` (F1), which may stand before its declaration (F6).
+Stmt | Fail ParseStatement(Cursor c) {
+    t = Peek(c)
+    if IsSign(t, ";") {
+        return Fail(t.Line, "semicolon", "a `;` starts a statement (L5)")
+    }
+
+    if IsSign(t, "(") {
+        // N1: a declaration of a type in parentheses, `(int | string)? x = Find(1)`
+        typed = TypeLength(c, 0)
+        if typed > 0 && PeekAt(c, typed).Kind == Tk.Word && IsSign(PeekAt(c, typed + 1), "=") {
+            return ParseDeclare(c)
+        }
+    }
+
+    if IsSign(t, "*") || IsSign(t, "(") {
+        return ParsePointerWrite(c)
+    }
+
+    if t.Kind != Tk.Word {
+        return Unexpected(t)
+    }
+
+    word = t.Text
+    if word == "pub" {
+        return Unsupported(t.Line, "the word `pub`")
+    }
+
+    if StartsCBlock(c) {
+        // R16: a block of C functions stands at the top level of a file alone (ParseProgram)
+        ParseCBlock(c)
+        return Fail(t.Line, "syntax", "a block of C functions stands at the top level of a file, not inside a function or a block (R16, E4)")
+    }
+
+    if word == "extern" && TypeLength(c, 0) > 0 {
+        // R17: a variable of the type of a C function
+        return ParseDeclare(c)
+    }
+
+    if word == "raw" {
+        // R7
+        Take(c)
+        body = ParseBlockAfter(c, t.Line)
+        return RawBlock(t.Line, body)
+    }
+
+    if (word == "Ptr" || word == "SizeOf" || word == "extern") && IsSign(PeekAt(c, 1), "=") {
+        // L12, as ParseDeclare reads a core word where a variable's name stands
+        return Fail(t.Line, "reserved-word", "`{word}` is a core word and cannot be the name of a variable (L12)")
+    }
+
+    if (word == "void" && IsSign(PeekAt(c, 1), "*")) || (IsCapital(t) && IsSign(PeekAt(c, 1), "*")) {
+        // R10: a declaration of a pointer's type, `void* p = ...` and `Bytes* p = ...`
+        return ParseDeclare(c)
+    }
+
+    if word == "if" {
+        return ParseIf(c)
+    }
+
+    if word == "while" {
+        Take(c)
+        condition = ParseExpr(c)
+        body = ParseBlockAfter(c, c.Last)
+        return While(t.Line, condition, body)
+    }
+
+    if word == "for" {
+        return ParseFor(c)
+    }
+
+    if word == "break" {
+        Take(c)
+        return Break(t.Line)
+    }
+
+    if word == "continue" {
+        Take(c)
+        return Continue(t.Line)
+    }
+
+    if word == "return" {
+        Take(c)
+        if Ends(Peek(c)) || IsSign(Peek(c), "}") || IsSign(Peek(c), ";") {
+            return Return(t.Line, false, Num(t.Line, 0, "", "", ""))
+        }
+
+        value = ParseExpr(c)
+        return Return(t.Line, true, value)
+    }
+
+    if word == "throw" {
+        // O7: `throw` and a value, or bare where the statement ends, which the checker reads in an arm of `else` alone
+        Take(c)
+        if Ends(Peek(c)) || IsSign(Peek(c), "}") || IsSign(Peek(c), ";") {
+            return Throw(t.Line, false, Num(t.Line, 0, "", "", ""))
+        }
+
+        value = ParseExpr(c)
+        return Throw(t.Line, true, value)
+    }
+
+    if word == "match" {
+        Take(c)
+        subject = ParseExpr(c)
+        arms = ParseArms(c, t.Line, 0)
+        return MatchStmt(t.Line, subject, arms)
+    }
+
+    if word == "mut" || word == "weak" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) {
+        return ParseDeclare(c)
+    }
+
+    if word == "print" || (word == "eprint" && IsSign(PeekAt(c, 1), "(")) {
+        Take(c)
+        if !IsSign(Peek(c), "(") {
+            return Unsupported(t.Line, "`print` as a value")
+        }
+
+        arguments = ParseArguments(c)
+        if arguments.Count != 1 {
+            return Unsupported(t.Line, "`{word}` with other than one argument")
+        }
+
+        mut fd = 1
+        if word == "eprint" {
+            fd = 2
+        }
+
+        return Print(t.Line, arguments[0], fd)
+    }
+
+    if word == "test" && IsString(PeekAt(c, 1)) {
+        return Fail(t.Line, "syntax", "a `test` block stands at the top level of a file alone (Y1)")
+    }
+
+    if word == "check" && StartsCheck(PeekAt(c, 1)) {
+        // Y6: `check condition`, read as the call of `check` with the condition, which a test's body alone holds here
+        Take(c)
+        condition = ParseExpr(c)
+        return Run(t.Line, Call(t.Line, "check", [condition]))
+    }
+
+    after = PeekAt(c, 1)
+    if word == "this" && IsSign(after, ".") {
+        // K7: `this.Field = value`, `this.Items.Add(x)` and `this.Next()`
+        return ParsePath(c)
+    }
+
+    if !IsName(t) {
+        return Unexpected(t)
+    }
+
+    if IsSign(after, "=") {
+        // V1, V7, V8: `name = value` assigns a variable of the name in sight and declares one where none is; the value may stand
+        // on the line after the `=`, which L4 counts as a binary operator, a reading the record marks assumed
+        Take(c)
+        Take(c)
+        SkipNewlines(c)
+        value = ParseExpr(c)
+        return Assign(t.Line, word, value)
+    }
+
+    if IsSign(after, "(") {
+        Take(c)
+        arguments = ArgumentsOf(c, word)
+        call = Call(t.Line, word, arguments)
+        if IsWord(Peek(c), "else") {
+            return Handle(t.Line, ParseRescue(c, call))
+        }
+
+        if IsSign(Peek(c), "?.") {
+            return ChainStatement(Postfix(c, call, false), t.Line)
+        }
+
+        return Run(t.Line, call)
+    }
+
+    if IsSign(after, "?.") {
+        Take(c)
+        return ChainStatement(Postfix(c, Name(t.Line, word), false), t.Line)
+    }
+
+    if IsSign(after, ".") {
+        return ParsePath(c)
+    }
+
+    if IsSign(after, "[") {
+        return ParseItemWrite(c)
+    }
+
+    return Unexpected(after)
+}
+
+// R10: `*p = value`, a write through a pointer, read as the call of `*=` with the pointer and the value, and `(p + 1)[0] = value`, the
+// call of `[]=` as ParseItemWrite reads it, whose value may stand on the line after the `=` (L4); a field written through a pointer and
+// every other statement that starts with a `*` or a `(` are not read.
+Stmt | Fail ParsePointerWrite(Cursor c) {
+    line = Peek(c).Line
+    target = ParseExpr(c)
+    equals = Take(c)
+    if !IsSign(equals, "=") {
+        return Unsupported(line, "a statement that starts with an operator or a parenthesis and assigns nothing")
+    }
+
+    mut callee = ""
+    mut args = List<Expr>()
+    match target {
+        Unary u => {
+            if u.Op == "*" {
+                callee = "*="
+                args.Add(u.Operand)
+            }
+        }
+        Call k => {
+            if k.Callee == "[]" {
+                callee = "[]="
+                args.AddRange(k.Args)
+            }
+        }
+        else => callee = ""
+    }
+
+    if callee == "" {
+        return Unsupported(line, "an assignment to another place than what a pointer points to")
+    }
+
+    SkipNewlines(c)
+    args.Add(ParseExpr(c))
+    return Run(line, Call(line, callee, args))
+}
+
+// M9, M4: `name[i] = value`, the write of an item of a list through the variable that holds it, read as the call of `[]=` with the
+// list, the position and the value, whose value may stand on the line after the `=` (L4); an item of an item, a part and a
+// statement of an item that writes nothing are not read.
+Stmt | Fail ParseItemWrite(Cursor c) {
+    target = ParsePrimary(c)
+
+    equals = Take(c)
+    if !IsSign(equals, "=") {
+        return Unsupported(equals.Line, "a statement that starts with an item of a list and writes none")
+    }
+
+    mut place = Call(0, "", List<Expr>())
+    match target {
+        Call k => place = k
+        else => return Unsupported(equals.Line, "a write into another place than an item of a list")
+    }
+
+    if place.Callee != "[]" {
+        return Unsupported(equals.Line, "a write into another place than an item of a list")
+    }
+
+    SkipNewlines(c)
+    value = ParseExpr(c)
+    mut args = List<Expr>()
+    args.AddRange(place.Args)
+    args.Add(value)
+    return Run(place.Line, Call(place.Line, "[]=", args))
+}
+
+// D4, M4: `name.Field = value`, an assignment to a field of a `data` value through the variable that holds it, whose path may go
+// through fields of fields, and whose value may stand on the line after the `=` (L4); and a call of a member as a statement,
+// `xs.Add(1)` (M5), read as ParsePrimary reads the call; every other statement that starts with a member is not read.
+Stmt | Fail ParsePath(Cursor c) {
+    root = Take(c)
+    mut path = List<string>()
+    mut Expr target = Name(root.Line, root.Text)
+    while IsSign(Peek(c), ".") {
+        dot = Take(c)
+        field = Take(c)
+        if !IsName(field) {
+            return Unexpected(field)
+        }
+
+        if IsSign(Peek(c), "(") {
+            mut args = List<Expr>()
+            args.Add(target)
+            args.AddRange(ParseArguments(c))
+            call = Call(field.Line, ".{field.Text}", args)
+            if !Ends(Peek(c)) && !IsSign(Peek(c), "}") && !IsSign(Peek(c), ";") {
+                return Unsupported(Peek(c).Line, "a statement of a call of a member followed by {Describe(Peek(c))}")
+            }
+
+            return Run(root.Line, call)
+        }
+
+        path.Add(field.Text)
+        target = Member(dot.Line, target, field.Text)
+    }
+
+    if IsSign(Peek(c), "?.") {
+        return ChainStatement(Postfix(c, target, false), root.Line)
+    }
+
+    if IsSign(Peek(c), "[") && path.Count > 0 {
+        // K1, M4: `x.Field[i] = value` and `x.In.Field[i] = value`, the write of an item of the list a field of an instance holds, read
+        // as ParseItemWrite reads one
+        Take(c)
+        index = ParseExpr(c)
+        close = Take(c)
+        if !IsSign(close, "]") {
+            return Unexpected(close)
+        }
+
+        sign = Take(c)
+        if !IsSign(sign, "=") {
+            return Unsupported(sign.Line, "a statement that starts with an item of a list and writes none")
+        }
+
+        SkipNewlines(c)
+        written = ParseExpr(c)
+        return Run(root.Line, Call(root.Line, "[]=", [target, index, written]))
+    }
+
+    equals = Take(c)
+    if !IsSign(equals, "=") {
+        return Unsupported(equals.Line, "a statement that starts with a member and assigns no field")
+    }
+
+    SkipNewlines(c)
+    value = ParseExpr(c)
+    return SetField(root.Line, root.Text, path, value)
+}
+
+// N5: a statement of a chain of `?.` that ends in a call, `a?.Say("one")` and `Make()?.Add(2)`, read as that call (ChainCall); a chain
+// that ends in a member or an item is not read.
+Stmt | Fail ChainStatement(Expr x, int line) {
+    mut call = Call(0, "", List<Expr>())
+    match x {
+        Call k => call = k
+        else => return Unsupported(line, "a statement of a chain of `?.` that ends in no call")
+    }
+
+    if !InChain(call) || call.Callee.StartsWith("?[") {
+        return Unsupported(line, "a statement of a chain of `?.` that ends in no call")
+    }
+
+    return Run(line, call)
+}
+
+// A declaration with `mut` (V2), a written type (V3) or both, `mut` first (V4), each of which declares (V9), and `=` with its
+// value (V11), which may stand on the line after the `=` (L4); a written type is a primitive, a name that starts with a capital or a
+// type in parentheses, `(int | string)? x = Find(1)` (N1), before the name of the variable.
+Stmt | Fail ParseDeclare(Cursor c) {
+    first = Peek(c)
+    mut isMut = false
+    mut kind = NoType()
+    if first.Text == "mut" {
+        Take(c)
+        isMut = true
+        n = TypeLength(c, 0)
+        if n > 0 && PeekAt(c, n).Kind == Tk.Word {
+            kind = ParseType(c)
+        }
+    } else {
+        kind = ParseType(c)
+    }
+
+    name = Take(c)
+    if name.Kind == Tk.Word && IsReserved(name.Text) {
+        // L12: a core word where the variable's name stands, as the C# parser's `ExpectName` reports it
+        return Fail(name.Line, "reserved-word", "`{name.Text}` is a core word and cannot be the name of a variable (L12)")
+    }
+
+    if !IsName(name) {
+        return Unexpected(name)
+    }
+
+    equals = Take(c)
+    if !IsSign(equals, "=") {
+        return Unexpected(equals)
+    }
+
+    SkipNewlines(c)
+    value = ParseExpr(c)
+    return Declare(first.Line, isMut, kind, name.Text, value)
+}
+
+// `if`, its condition and its block (C1), and `else` or `else if` after the closing brace on its line (C2).
+Stmt | Fail ParseIf(Cursor c) {
+    word = Take(c)
+    condition = ParseExpr(c)
+    then = ParseBlockAfter(c, c.Last)
+    mut other = Block(List<Stmt>())
+    if IsWord(Peek(c), "else") {
+        elseWord = Take(c)
+        if IsWord(Peek(c), "if") {
+            inner = ParseIf(c)
+            mut items = List<Stmt>()
+            items.Add(inner)
+            other = Block(items)
+        } else {
+            other = ParseBlockAfter(c, elseWord.Line)
+        }
+    }
+
+    return If(word.Line, condition, then, other)
+}
+
+// `for name in` over a range, `a..b` or `a..<b` (C6, C8), whose end may stand on the line after the `..` or `..<` (L4), and its
+// block; a `for` over a value, `for x in xs` (C6), is read as a `For` whose range has no line, which the checker reads as a loop
+// over the items of a list.
+Stmt | Fail ParseFor(Cursor c) {
+    word = Take(c)
+    name = Take(c)
+    if !IsName(name) {
+        return Unexpected(name)
+    }
+
+    mut second = ""
+    if IsSign(Peek(c), ",") {
+        // C6: `for key, value in map`
+        Take(c)
+        other = Take(c)
+        if !IsName(other) {
+            return Unexpected(other)
+        }
+
+        second = other.Text
+    }
+
+    within = Take(c)
+    if !IsWord(within, "in") {
+        return Unexpected(within)
+    }
+
+    from = ParseAdditive(c)
+    range = Peek(c)
+    if !IsSign(range, "..") && !IsSign(range, "..<") {
+        body = ParseBlockAfter(c, c.Last)
+        return For(word.Line, name.Text, second, from, Num(0, 0, "", "", ""), false, 0, body)
+    }
+
+    Take(c)
+    SkipNewlines(c)
+    to = ParseAdditive(c)
+    body = ParseBlockAfter(c, c.Last)
+    return For(word.Line, name.Text, second, from, to, range.Text == "..", range.Line, body)
+}
+
+// C1, C4, C9, O5: the arms of a `match` or of a postfix `else`, between braces that open on the line of `match` or `else`,
+// `braces-required` at that line where they do not, one arm on each line (ParseArm); an arm after `else` is `syntax` (C9).
+List<MatchArm> | Fail ParseArms(Cursor c, int line, int mode) {
+    open = Peek(c)
+    if !IsSign(open, "\{") {
+        if Ends(open) && mode == 2 {
+            return Fail(line, "braces-required", "the arms of `else` open on its line (C1)")
+        }
+
+        if Ends(open) {
+            return Fail(line, "braces-required", "the arms of `match` open on its line (C1)")
+        }
+
+        return Unexpected(open)
+    }
+
+    Take(c)
+    mut arms = List<MatchArm>()
+    mut sawElse = false
+    mut more = true
+    while more {
+        SkipNewlines(c)
+        t = Peek(c)
+        if IsSign(t, "}") {
+            Take(c)
+            more = false
+        } else if t.Kind == Tk.End {
+            return Unsupported(t.Line, "a `match` whose arms do not end")
+        } else {
+            arm = ParseArm(c, mode)
+            if sawElse && mode == 2 {
+                return Unsupported(arm.Line, "an arm after `else` among the arms of a postfix `else`")
+            }
+
+            if sawElse {
+                return Fail(arm.Line, "syntax", "no arm follows `else`, which matches what the arms before it did not (C9)")
+            }
+
+            sawElse = arm.Kind == 2
+            arms.Add(arm)
+            u = Peek(c)
+            if !Ends(u) && !IsSign(u, "}") {
+                return Unsupported(u.Line, "{Describe(u)} after an arm on its line")
+            }
+        }
+    }
+
+    // C9: a `match` used as a value with no arm is `syntax` at its line, as the C# parser finds it
+    if mode == 1 && arms.Count == 0 {
+        return Fail(line, "syntax", "a `match` used as a value has an arm that is a value (C9)")
+    }
+
+    // C9: an arm of a `match` used as a value that is a block is `syntax` at the arm, each such arm an error of its own
+    mut blocks = 0
+    mut first = 0
+    for arm in arms {
+        if mode == 1 && arm.Braced {
+            blocks = blocks + 1
+            if blocks == 1 {
+                first = arm.Line
+            }
+        }
+    }
+
+    if blocks == 1 {
+        return Fail(first, "syntax", "an arm of a `match` used as a value is an expression (C9)")
+    }
+
+    if blocks > 1 {
+        return Unsupported(first, "arms of a `match` used as a value that are blocks, a `syntax` error for each")
+    }
+
+    return arms
+}
+
+// An arm (C4, C9): a type of the subset, with a name for the value or none; a literal, an integer with a `-` or not, a string,
+// `true` or `false`; a value of an enum, `Plan.Free` (D12); or `else`, with a name or none; then `=>`, which the body may follow on
+// the line after it, and a block, or for a `match` used as a value an expression (C9), for a postfix `else` an expression where a
+// value opens it (O5), else a statement. A union as an arm's type and a deeper path are not read.
+MatchArm | Fail ParseArm(Cursor c, int mode) {
+    t = Peek(c)
+    mut kind = 0
+    mut type = NoType()
+    mut Expr value = Num(0, 0, "", "", "")
+    mut bind = ""
+    if IsWord(t, "else") {
+        Take(c)
+        kind = 2
+        if IsName(Peek(c)) {
+            bind = Take(c).Text
+        }
+    } else if t.Kind == Tk.Number || t.Kind == Tk.Text || IsWord(t, "true") || IsWord(t, "false") || (IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Number) {
+        kind = 1
+        first = Take(c)
+        if IsSign(first, "-") || first.Kind == Tk.Number {
+            mut digits = first
+            if IsSign(first, "-") {
+                digits = Take(c)
+            }
+
+            literal = NumberOf(digits, IsSign(first, "-"))
+            if literal.Suffix != "" || literal.Digits != "" {
+                return Unsupported(digits.Line, "a literal arm with a suffix or of a real literal")
+            }
+
+            if literal.Past != "" {
+                return Unsupported(digits.Line, "a literal arm past the range of a `long`")
+            }
+
+            value = literal
+        } else if first.Kind == Tk.Text {
+            value = Str(first.Line, first.Text)
+        } else {
+            value = Truth(first.Line, first.Text == "true")
+        }
+    } else if IsCapital(t) && IsSign(PeekAt(c, 1), ".") {
+        kind = 1
+        Take(c)
+        dot = Take(c)
+        member = Take(c)
+        if !IsName(member) {
+            return Unexpected(member)
+        }
+
+        if IsSign(Peek(c), ".") {
+            return Unsupported(t.Line, "a path of more than one member as an arm")
+        }
+
+        value = Member(dot.Line, Name(t.Line, t.Text), member.Text)
+    } else if IsWord(t, "null") && mode != 2 {
+        // N1: the arm of `null`, read as an arm of the type `null` that binds no name
+        Take(c)
+        type = NullType()
+    } else if IsTypeWord(t) || IsWord(t, "void") {
+        type = ParseOneType(c)
+        if IsSign(Peek(c), "|") {
+            return Unsupported(t.Line, "a union as the type of an arm")
+        }
+
+        if IsName(Peek(c)) {
+            bind = Take(c).Text
+        }
+    } else {
+        return Unexpected(Take(c))
+    }
+
+    arrow = Take(c)
+    if !IsSign(arrow, "=>") {
+        return Unexpected(arrow)
+    }
+
+    SkipNewlines(c)
+    mut body = Block(List<Stmt>())
+    mut Expr result = Num(0, 0, "", "", "")
+    mut braced = false
+    if IsSign(Peek(c), "\{") {
+        Take(c)
+        body = ParseBlockBody(c)
+        braced = true
+    } else if mode == 1 || (mode == 2 && StartsValue(c)) {
+        result = ParseExpr(c)
+    } else {
+        s = ParseStatement(c)
+        mut items = List<Stmt>()
+        items.Add(s)
+        body = Block(items)
+    }
+
+    return MatchArm(t.Line, kind, type, value, bind, body, result, braced)
+}
+
+// O5: a call's postfix `else`, on the line where the call ends, and its arms.
+Rescue | Fail ParseRescue(Cursor c, Call call) {
+    word = Take(c)
+    arms = ParseArms(c, word.Line, 2)
+    return Rescue(word.Line, call, arms)
+}
+
+// O5: whether an arm of `else` opens with a value rather than a statement: a literal, a `-`, a `!`, a parenthesis, or a name that no
+// `=`, `(` or name follows, and that a `.` follows where it starts with a capital, a value of an enum, or where no `=` follows its path
+// of names and dots, a member read rather than a field assigned or a method called. A call opens a statement, whose value `Recover`
+// takes as the arm's.
+bool StartsValue(Cursor c) {
+    t = Peek(c)
+    after = PeekAt(c, 1)
+    if t.Kind == Tk.Number || t.Kind == Tk.Text || t.Kind == Tk.Template || IsSign(t, "-") || IsSign(t, "!") || IsSign(t, "(") || IsWord(t, "true") || IsWord(t, "false") {
+        return true
+    }
+
+    if !IsName(t) || IsType(t.Text) || IsSign(after, "=") || IsSign(after, "(") || after.Kind == Tk.Word {
+        return false
+    }
+
+    if !IsSign(after, ".") || IsCapital(t) {
+        return true
+    }
+
+    mut i = 1
+    while IsSign(PeekAt(c, i), ".") && IsName(PeekAt(c, i + 1)) {
+        i = i + 2
+    }
+
+    return !IsSign(PeekAt(c, i), "=") && !IsSign(PeekAt(c, i), "(")
+}
+
+// C1: the block a construct takes opens with `{` on the line where its header ends; a block on the line after it, and a
+// statement in its place, are `braces-required` at that line.
+Block | Fail ParseBlockAfter(Cursor c, int header) {
+    t = Peek(c)
+    if IsSign(t, "\{") {
+        Take(c)
+        return ParseBlockBody(c)
+    }
+
+    if Ends(t) || IsWord(t, "print") || IsWord(t, "return") || IsWord(t, "throw") || IsWord(t, "break") || IsWord(t, "continue") {
+        return Fail(header, "braces-required", "a block opens with `\{` on the line where its header ends (C1)")
+    }
+
+    return Unexpected(t)
+}
+
+Block | Fail ParseBlockBody(Cursor c) {
+    mut items = List<Stmt>()
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        t = Peek(c)
+        if IsSign(t, "}") {
+            Take(c)
+            open = false
+        } else if t.Kind == Tk.End {
+            return Unsupported(t.Line, "a block that does not end")
+        } else {
+            s = ParseStatement(c)
+            items.Add(s)
+            u = Peek(c)
+            if IsSign(u, ";") {
+                return Fail(u.Line, "semicolon", "a `;` ends the statement (L5)")
+            }
+
+            if !Ends(u) && !IsSign(u, "}") {
+                return Unsupported(u.Line, "{Describe(u)} after a statement on its line")
+            }
+        }
+    }
+
+    return Block(items)
+}
+
+// The arguments of a call, between its parentheses, inside which a line's end ends nothing (L4).
+List<Expr> | Fail ParseArguments(Cursor c) => ArgumentsOf(c, "")
+
+// The arguments of a call of `callee`, "" for a callee that takes none by the name of its parameter.
+List<Expr> | Fail ArgumentsOf(Cursor c, string callee) {
+    Take(c)
+    mut arguments = List<Expr>()
+    SkipNewlines(c)
+    if IsSign(Peek(c), ")") {
+        Take(c)
+        return arguments
+    }
+
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        if IsWord(Peek(c), "mut") {
+            // M7: `mut` before an argument, read as the operator `mut` on it, which a `mut` parameter alone takes (Called)
+            word = Take(c)
+            operand = ParseExpr(c)
+            arguments.Add(Unary(word.Line, "mut", operand))
+        } else if IsName(Peek(c)) && IsSign(PeekAt(c, 1), ":") {
+            // R16, D11: an argument by the name of its parameter, read as the operator `:` and the name on it, which the call of a C function
+            // takes (CArguments) and stage 1 does not read elsewhere
+            word = Take(c)
+            Take(c)
+            if !Has(c.CNames, callee) {
+                return Unsupported(word.Line, "an argument by the name of its parameter, but for a C function's")
+            }
+
+            SkipNewlines(c)
+            operand = ParseExpr(c)
+            arguments.Add(Unary(word.Line, ":{word.Text}", operand))
+        } else {
+            value = ParseExpr(c)
+            arguments.Add(value)
+        }
+
+        SkipNewlines(c)
+        t = Take(c)
+        if IsSign(t, ")") {
+            open = false
+        } else if !IsSign(t, ",") {
+            return Unexpected(t)
+        }
+    }
+
+    return arguments
+}
+
+Expr | Fail ParseExpr(Cursor c) => ParseCoalesce(c)
+
+// The levels of T18 as C# binds them, lowest first: `??` (N4), which groups to the right, `||`, `&&`, `==` and `!=`, the
+// comparisons, `+` and `-`, then `*`, `/` and `%`; a line that ends in an operator goes on (L4).
+Expr | Fail ParseCoalesce(Cursor c) {
+    left = ParseOr(c)
+    if !IsSign(Peek(c), "??") {
+        return left
+    }
+
+    op = Take(c)
+    SkipNewlines(c)
+    right = ParseCoalesce(c)
+    return Binary(op.Line, op.Text, left, right)
+}
+
+Expr | Fail ParseOr(Cursor c) {
+    mut left = ParseAnd(c)
+    while IsSign(Peek(c), "||") {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseAnd(c)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+Expr | Fail ParseAnd(Cursor c) {
+    mut left = ParseBits(c, 0)
+    while IsSign(Peek(c), "&&") {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseBits(c, 0)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+// T22: the levels of `|`, `^` and `&`, lowest first, between `&&` and the equality, as C# binds them.
+Expr | Fail ParseBits(Cursor c, int level) {
+    if level == 3 {
+        return ParseEquality(c)
+    }
+
+    mut sign = "&"
+    if level == 0 {
+        sign = "|"
+    } else if level == 1 {
+        sign = "^"
+    }
+
+    mut left = ParseBits(c, level + 1)
+    while IsSign(Peek(c), sign) {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseBits(c, level + 1)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+Expr | Fail ParseEquality(Cursor c) {
+    mut left = ParseComparison(c)
+    while IsSign(Peek(c), "==") || IsSign(Peek(c), "!=") {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseComparison(c)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+Expr | Fail ParseComparison(Cursor c) {
+    mut left = ParseShift(c)
+    while IsSign(Peek(c), "<") || IsSign(Peek(c), "<=") || IsSign(Peek(c), ">") || IsSign(Peek(c), ">=") {
+        op = Take(c)
+        if op.Text == ">" && (IsSign(Peek(c), ">") || IsSign(Peek(c), ">=")) {
+            return Unsupported(op.Line, "a shift")
+        }
+
+        SkipNewlines(c)
+        right = ParseShift(c)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+// T22: `<<`, and `>>`, a `>` glued to a `>` (Lex), between the comparisons and `+ -`, as C# binds them; two `>` with a space between
+// them, which the C# lexer reads as two signs, and `>>=` stay with the comparisons, which do not read them.
+Expr | Fail ParseShift(Cursor c) {
+    mut left = ParseAdditive(c)
+    while IsSign(Peek(c), "<<") || (Peek(c).Kind == Tk.Glued && IsSign(PeekAt(c, 1), ">")) {
+        op = Take(c)
+        mut text = op.Text
+        if op.Kind == Tk.Glued {
+            Take(c)
+            text = ">>"
+        }
+
+        SkipNewlines(c)
+        right = ParseAdditive(c)
+        left = Binary(op.Line, text, left, right)
+    }
+
+    return left
+}
+
+// T12: `+ -` and the wrapping `+% -%`, then `* / %` and `*%`.
+Expr | Fail ParseAdditive(Cursor c) {
+    mut left = ParseMultiplicative(c)
+    while IsSign(Peek(c), "+") || IsSign(Peek(c), "-") || IsSign(Peek(c), "+%") || IsSign(Peek(c), "-%") {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseMultiplicative(c)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+Expr | Fail ParseMultiplicative(Cursor c) {
+    mut left = ParseUnary(c)
+    while IsSign(Peek(c), "*") || IsSign(Peek(c), "/") || IsSign(Peek(c), "%") || IsSign(Peek(c), "*%") {
+        op = Take(c)
+        SkipNewlines(c)
+        right = ParseUnary(c)
+        left = Binary(op.Line, op.Text, left, right)
+    }
+
+    return left
+}
+
+// The unary `!`, `-` and `~`, with the meanings they have in C# (T18, T22), the unary `-` for the types narrower than `int` among
+// them (T28).
+Expr | Fail ParseUnary(Cursor c) {
+    t = Peek(c)
+    if IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Number && !IsSign(PeekAt(c, 2), ".") {
+        // L17: a `-` written directly before a literal belongs to the literal, which takes the line of its digits
+        Take(c)
+        return NumberOf(Take(c), true)
+    }
+
+    if IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Unit && !IsSign(PeekAt(c, 2), ".") {
+        // L14, L17: so a `-` before a count with a unit of time
+        Take(c)
+        return UnitLiteral(Take(c), true)
+    }
+
+    if IsSign(t, "-") || IsSign(t, "!") || IsSign(t, "~") {
+        Take(c)
+        operand = ParseUnary(c)
+        return Unary(t.Line, t.Text, operand)
+    }
+
+    if IsSign(t, "*") || IsSign(t, "&") {
+        // R10: `*p`, what a pointer points to, and `&x`, the pointer to a place, which bind as `-` does; `&` of what is no place is `syntax`
+        Take(c)
+        operand = ParseUnary(c)
+        if t.Text == "&" && !IsPlace(operand) {
+            return Fail(t.Line, "syntax", "`&` takes a variable, a field, an element or what a pointer points to (R10)")
+        }
+
+        return Unary(t.Line, t.Text, operand)
+    }
+
+    return ParsePrimary(c)
+}
+
+// R10: whether an expression is a place `&` takes, as the C# parser's `IsPlace` reads it: a name, what a pointer points to, and an item
+// or a member with no `?.` or `?[` on its way.
+bool IsPlace(Expr x) {
+    mut place = false
+    match x {
+        Name n => place = n.Id != "null" && n.Id != "this" && !IsType(n.Id)
+        Unary u => place = u.Op == "*"
+        Call k => place = k.Callee == "[]" && !InChain(k.Args[0])
+        Member m => place = !InChain(x)
+        else => place = false
+    }
+
+    return place
+}
+
+// A primary expression (ParseAtom) and the members read after it with a dot, a field (D1, D14), a value of an enum (D12) and its
+// `Number` (D18), and a call of a member, read as the call of `.` and the member's name with the value as its first argument, as Rust
+// reads a method's call as the call of its path with the value first (X1 to X5).
+Expr | Fail ParsePrimary(Cursor c) {
+    parenthesized = IsSign(Peek(c), "(")
+    atom = ParseAtom(c)
+    return Postfix(c, atom, parenthesized)
+}
+
+// The members, items and calls of members read after a value (ParsePrimary), and after the first name, call or path of members of a
+// statement that `?.` follows (ParseStatement, ParsePath).
+Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
+    mut x = first
+    // whether `x` is still the value in the parentheses, the atom alone: a link read after it, `(p)?.Xs`, stands in no parentheses
+    mut wrapped = parenthesized
+    while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) || IsWord(Peek(c), "with") {
+        if IsWord(Peek(c), "with") {
+            x = ParseWith(c, x)
+            wrapped = false
+            continue
+        }
+
+        if wrapped && InChain(x) {
+            // N5: a parenthesis ends a chain of `?.`, so a member after it is read from the chain's nullable value, a reading stage 1
+            // does not keep apart from a member in the chain
+            return Unsupported(Peek(c).Line, "a member or an item after a chain of `?.` or `?[` in parentheses")
+        }
+
+        wrapped = false
+
+        if IsSign(Peek(c), "?") {
+            // N5: `xs?[i]`, the call of `?[]`, and a part after `?[` the call of `?[..<]` or `?[..]`, as C#'s `?[]`; a `?` no expression
+            // takes otherwise, as the C# parser reads it
+            Take(c)
+            item = ParseIndex(c, x)
+            match item {
+                Call k => x = Call(k.Line, "?{k.Callee}", k.Args)
+                else => x = item
+            }
+
+            continue
+        }
+
+        if IsSign(Peek(c), "[") {
+            x = ParseIndex(c, x)
+            continue
+        }
+
+        dot = Take(c)
+        member = Take(c)
+        if !IsName(member) {
+            return Unexpected(member)
+        }
+
+        // N5: a member after `?.` keeps the mark in its name, `?Name`, and a call after it is the call of `?.Name` (InChain)
+        mut mark = ""
+        if IsSign(dot, "?.") {
+            mark = "?"
+        }
+
+        if IsSign(Peek(c), "(") {
+            mut args = List<Expr>()
+            args.Add(x)
+            args.AddRange(ParseArguments(c))
+            x = Call(member.Line, "{mark}.{member.Text}", args)
+        } else {
+            x = Member(dot.Line, x, "{mark}{member.Text}")
+        }
+    }
+
+    return x
+}
+
+// D5: `value with { Field = value, ... }`, read as the call of `with` and the names of the fields, each after a space, with the value
+// and the fields' values as its arguments, in the order written; inside the braces a line's end ends nothing, and a comma after the
+// last field is `syntax` at the `}` (L4), as the C# parser reads it. Braces that open on another line than `with` are not read.
+bool IsWith(string callee) => callee == "with" || callee.StartsWith("with ")
+
+Expr | Fail ParseWith(Cursor c, Expr target) {
+    word = Take(c)
+    open = Take(c)
+    if !IsSign(open, "\{") {
+        return Unsupported(open.Line, "{Describe(open)} after `with`")
+    }
+
+    mut callee = "with"
+    mut args = List<Expr>()
+    args.Add(target)
+    SkipNewlines(c)
+    if IsSign(Peek(c), "}") {
+        Take(c)
+        return Call(word.Line, callee, args)
+    }
+
+    mut more = true
+    while more {
+        SkipNewlines(c)
+        field = Take(c)
+        if !IsName(field) {
+            return Fail(field.Line, "syntax", "a field's name stands here (D5, L4)")
+        }
+
+        equals = Take(c)
+        if !IsSign(equals, "=") {
+            return Unexpected(equals)
+        }
+
+        SkipNewlines(c)
+        if Peek(c).Line != field.Line {
+            return Unsupported(Peek(c).Line, "a value of `with` on a line after its field's name")
+        }
+
+        args.Add(ParseExpr(c))
+        callee = "{callee} {field.Text}"
+        SkipNewlines(c)
+        t = Take(c)
+        if IsSign(t, "}") {
+            more = false
+        } else if !IsSign(t, ",") {
+            return Unexpected(t)
+        }
+    }
+
+    return Call(word.Line, callee, args)
+}
+
+// T14, M9: `x[i]`, an item, read as the call of `[]` with the list and the position; `x[a..<b]` and `x[a..b]`, a part, the call of
+// `[..<]` or `[..]` with the list and the ends; inside the brackets a line's end ends nothing (L4).
+Expr | Fail ParseIndex(Cursor c, Expr target) {
+    open = Take(c)
+    SkipNewlines(c)
+    Bounded(Peek(c))
+    at = ParseExpr(c)
+    SkipNewlines(c)
+    mut args = List<Expr>()
+    args.Add(target)
+    args.Add(at)
+    mut callee = "[]"
+    if IsSign(Peek(c), "..") || IsSign(Peek(c), "..<") {
+        callee = "[{Take(c).Text}]"
+        SkipNewlines(c)
+        Bounded(Peek(c))
+        args.Add(ParseExpr(c))
+        SkipNewlines(c)
+    }
+
+    close = Take(c)
+    if !IsSign(close, "]") {
+        return Unexpected(close)
+    }
+
+    return Call(open.Line, callee, args)
+}
+
+// M9, C8, E4: an index and the ends of a part are expressions, so `]` or `..` where one stands is text no rule gives a meaning,
+// `syntax` (E4).
+void | Fail Bounded(Token t) {
+    if IsSign(t, "]") || IsSign(t, "..") || IsSign(t, "..<") {
+        return Fail(t.Line, "syntax", "an index and the ends of a part are expressions, and `{t.Text}` stands where one does (M9, E4)")
+    }
+}
+
+// M11: `[a, b, c]`, a list of its items, read as the call of `[` with them; a comma after the last item is accepted, and inside the
+// brackets a line's end ends nothing (L4). `..` before an item, C# 12's spread, is `syntax` (E4).
+Expr | Fail ParseList(Cursor c) {
+    bracket = Take(c)
+    mut items = List<Expr>()
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        if IsSign(Peek(c), "]") {
+            Take(c)
+            open = false
+        } else {
+            if IsSign(Peek(c), "..") || IsSign(Peek(c), "..<") {
+                return Fail(Peek(c).Line, "syntax", "`..` before an item of a list is no part of the language (M11, E4)")
+            }
+
+            items.Add(ParseExpr(c))
+            SkipNewlines(c)
+            t = Take(c)
+            if IsSign(t, "]") {
+                open = false
+            } else if !IsSign(t, ",") {
+                return Unexpected(t)
+            }
+        }
+    }
+
+    return Call(bracket.Line, "[", items)
+}
+
+// A number literal (L11), a string literal (L7), `true` or `false` (L8); an expression in parentheses, which is an expression
+// like any other (C1), with the precedence of C# (T18), and inside which a line's end ends nothing (L4); a name of a variable
+// in sight (L9, V10), or of a `data` type without fields (D8); a call of a function, which may stand before its declaration
+// (F6), or of a `data` type's constructor (D2); a list (ParseList) and a new list, `List<T>()` and `Bytes()` (M9); a conversion to
+// an integer type, `int(x)` (T10), or to a floating-point type, `double(x)` (T26); and `string` before a member,
+// `string.FromUtf8Lossy(b)` (T15), the name of an integer type, of a floating-point type or `bool` before one, `int.MaxValue` and
+// `double.MaxValue` (T2), and `instant` and `timestamp` before one, `timestamp.Now` (S15, S25), and `duration`,
+// `duration.FromSeconds(n)` (T38); a conversion to a time type, `instant(x)` (T13, T36).
+Expr | Fail ParseAtom(Cursor c) {
+    if IsSign(Peek(c), "[") {
+        return ParseList(c)
+    }
+
+    if (IsWord(Peek(c), "List") || IsWord(Peek(c), "Map")) && IsSign(PeekAt(c, 1), "<") {
+        line = Peek(c).Line
+        type = ParseOneType(c)
+        if IsWord(PeekAt(c, 1), "FromRaw") || IsWord(PeekAt(c, 1), "Allocate") {
+            // R15: `List<T>.FromRaw(p, n)` and `List<T>.Allocate(n)`, the call of the type's name and the function's
+            dot = Take(c)
+            member = Take(c)
+            if !IsSign(dot, ".") || !IsSign(Peek(c), "(") {
+                return Unexpected(member)
+            }
+
+            return Call(line, "{TypeName(type)}.{member.Text}", ParseArguments(c))
+        }
+
+        if !IsSign(Peek(c), "(") {
+            return Unexpected(Peek(c))
+        }
+
+        return Call(line, TypeName(type), ParseArguments(c))
+    }
+
+    t = Take(c)
+    if IsWord(t, "Ptr") || IsWord(t, "SizeOf") {
+        return ParseTypeCall(c, t)
+    }
+
+    if t.Kind == Tk.Word && (IsIntegerWord(t.Text) || IsRealWord(t.Text)) && IsSign(Peek(c), "(") {
+        return Call(t.Line, t.Text, ParseArguments(c))
+    }
+
+    if t.Kind == Tk.Word && IsTime(t.Text) && IsSign(Peek(c), "(") {
+        // T13, T36: a conversion to a time type, `instant(x)`, read as a call of `as` and the type's name (TimeConversion)
+        return Call(t.Line, "as {t.Text}", ParseArguments(c))
+    }
+
+    if (IsWord(t, "string") || IsWord(t, "instant") || IsWord(t, "timestamp") || IsWord(t, "duration") || (t.Kind == Tk.Word && (IsIntegerWord(t.Text) || IsRealWord(t.Text))) || IsWord(t, "bool")) && IsSign(Peek(c), ".") {
+        return Name(t.Line, t.Text)
+    }
+
+    if t.Kind == Tk.Number {
+        return NumberOf(t, false)
+    }
+
+    if t.Kind == Tk.Unit {
+        return UnitLiteral(t, false)
+    }
+
+    if t.Kind == Tk.Text {
+        return Str(t.Line, t.Text)
+    }
+
+    if t.Kind == Tk.Template {
+        return ParseTemplate(t, c.CNames)
+    }
+
+    if IsWord(t, "true") || IsWord(t, "false") {
+        return Truth(t.Line, t.Text == "true")
+    }
+
+    if IsWord(t, "null") {
+        // N1, N6: `null`, read as a name no variable can take, which a type that stands there gives its type (NullValue)
+        return Name(t.Line, "null")
+    }
+
+    if IsWord(t, "this") {
+        // K7, D16: the value a method runs on, read as the name of the variable that holds it (Load)
+        return Name(t.Line, "this")
+    }
+
+    if IsWord(t, "match") {
+        subject = ParseExpr(c)
+        arms = ParseArms(c, t.Line, 1)
+        return MatchExpr(t.Line, subject, arms)
+    }
+
+    if IsSign(t, "(") {
+        SkipNewlines(c)
+        inner = ParseExpr(c)
+        SkipNewlines(c)
+        close = Take(c)
+        if !IsSign(close, ")") {
+            return Unexpected(close)
+        }
+
+        return inner
+    }
+
+    if t.Kind == Tk.Word && (IsName(t) || t.Text == "print") {
+        if IsSign(Peek(c), "(") {
+            arguments = ArgumentsOf(c, t.Text)
+            if IsSign(Peek(c), "(") {
+                return Unsupported(t.Line, "a call of what a call gives")
+            }
+
+            call = Call(t.Line, t.Text, arguments)
+            if IsWord(Peek(c), "else") {
+                return ParseRescue(c, call)
+            }
+
+            return call
+        }
+
+        return Name(t.Line, t.Text)
+    }
+
+    return Unexpected(t)
+}
+
+// R14: `Ptr<T>(x)`, a pointer of the type to an address, and `SizeOf<T>()`, the bytes of a value of the type, each read as the call of
+// the word with its type; one type and that many values, else `syntax`, as the C# parser reads them.
+Expr | Fail ParseTypeCall(Cursor c, Token word) {
+    if !IsSign(Peek(c), "<") {
+        return Unsupported(word.Line, "the word `{word.Text}` without a type")
+    }
+
+    Take(c)
+    type = ParseType(c)
+    close = Take(c)
+    if IsSign(close, ",") {
+        return Fail(word.Line, "syntax", "`{word.Text}` takes one type (R14)")
+    }
+
+    if !IsSign(close, ">") {
+        return Unexpected(close)
+    }
+
+    if !IsSign(Peek(c), "(") {
+        return Unexpected(Peek(c))
+    }
+
+    args = ParseArguments(c)
+    mut wanted = 0
+    if word.Text == "Ptr" {
+        wanted = 1
+    }
+
+    if args.Count != wanted {
+        return Fail(word.Line, "syntax", "`{word.Text}` takes {wanted} values in its parentheses (R14)")
+    }
+
+    return Call(word.Line, "{word.Text}<{TypeName(type)}>", args)
+}
+
+// L6, X13: a string literal with holes, its parts in their order: a text, and a hole, with its format. Each hole is parsed here, as
+// the C# parser parses it, so that a hole that does not parse stops the parse at its line before any check; the tree keeps its
+// source, which the emitter reads again (ParseHole). `cNames` are the C functions of its file, whose calls take arguments by name (R16).
+Expr | Fail ParseTemplate(Token t, List<string> cNames) {
+    quoted = LexString(t.Text.Bytes, 0, t.Line)
+    for p in quoted.Parts {
+        if p.Hole {
+            HoleOn(Lex(p.Text, t.Line), t.Line, cNames)
+        }
+    }
+
+    return Interp(t.Line, quoted.Parts)
+}
+
+// L6: the expression of a hole ParseTemplate has read, read again. A call there that gives an argument by name was one of a C function,
+// so each word of the hole stands for the name of one here.
+Expr | Fail ParseHole(Part p, int line) {
+    tokens = Lex(p.Text, line)
+    return HoleOn(tokens, line, WordsOf(tokens))
+}
+
+// L6: the expression of a hole, read from its own tokens, on the line of its literal. A hole of more than one expression is `syntax`.
+Expr | Fail HoleOn(List<Token> tokens, int line, List<string> cNames) {
+    inner = Cursor(tokens, 0, line, cNames)
+    value = ParseExpr(inner)
+    if Peek(inner).Kind != Tk.End {
+        return Fail(line, "syntax", "an interpolation holds one expression (L6)")
+    }
+
+    return value
+}
+
+// V5, L6: the words of the holes of a string literal with holes, which the scan of the file counts as it counts the file's own.
+List<string> | Fail HoleWords(Token t) {
+    mut words = List<string>()
+    quoted = LexString(t.Text.Bytes, 0, t.Line)
+    for p in quoted.Parts {
+        if p.Hole {
+            words.AddRange(WordsOf(Lex(p.Text, t.Line)))
+        }
+    }
+
+    return words
+}
+
+// The words among the tokens of a hole, with those of the holes of a string literal among them.
+List<string> | Fail WordsOf(List<Token> tokens) {
+    mut words = List<string>()
+    for w in tokens {
+        if w.Kind == Tk.Word {
+            words.Add(w.Text)
+        } else if w.Kind == Tk.Template {
+            words.AddRange(HoleWords(w))
+        }
+    }
+
+    return words
+}
+
+// L14, T29: a count with a unit of time, its nanoseconds, read as the call of `duration` with them, a name no function of a file
+// takes (IsKeyword): as a `long` where its count is of at most 18 digits and its nanoseconds fit one, else as their decimal digits,
+// a `-` before them where the literal is negative, which the read of the literal types (UnitValue).
+Expr | Fail UnitLiteral(Token t, bool negative) {
+    if t.Text == "inexact" {
+        // L14: a fraction that falls on no whole nanosecond (UnitFraction), `inexact-literal` where the literal is read
+        mut marked = List<Expr>()
+        marked.Add(Num(t.Line, 0, "", "inexact", ""))
+        return Call(t.Line, "duration", marked)
+    }
+
+    bytes = t.Text.Bytes
+    mut at = 0
+    while IsDigit(bytes[at]) {
+        at = at + 1
+    }
+
+    digits = t.Text.Substring(0, at)
+    unit = t.Text.Substring(at, bytes.Count - at)
+    mut args = List<Expr>()
+    if at > 18 || (unit != "ns" && Digits(digits) > UnitMost(unit)) {
+        args.Add(Num(t.Line, 0, "", WideText(Wide(negative, BigTimes(BigDigits(digits), UnitFactor(unit)))), ""))
+        return Call(t.Line, "duration", args)
+    }
+
+    mut value = Digits(digits) * UnitFactor(unit)
+    if negative {
+        value = 0 - value
+    }
+
+    args.Add(Num(t.Line, value, "", "", ""))
+    return Call(t.Line, "duration", args)
+}
+
+// L10, L17: the literal of a number token, its value and its suffix, which the lexer wrote after the value's digits (LexNumber), the
+// value negative where a `-` stands directly before it; a real literal's digits and its suffix, `f` or `d`, which no integer's
+// token holds, as its fraction's `.` and its exponent's `e` are not.
+Num NumberOf(Token t, bool negative) {
+    bytes = t.Text.Bytes
+    last = bytes[bytes.Count - 1]
+    if t.Text.Contains(".") || t.Text.Contains("e") || last == 102 || last == 100 {
+        mut digits = t.Text
+        mut suffix = ""
+        if last == 102 || last == 100 {
+            digits = t.Text.Substring(0, bytes.Count - 1)
+            suffix = After(t.Text, bytes.Count - 1)
+        }
+
+        if negative {
+            digits = "-{digits}"
+        }
+
+        return Num(t.Line, 0, suffix, digits, "")
+    }
+
+    mut at = 0
+    while at < bytes.Count && IsDigit(bytes[at]) {
+        at = at + 1
+    }
+
+    suffix = t.Text.Substring(at, bytes.Count - at)
+    if at > 18 {
+        // L10: a value past the range of a `long` as its digits (Past), and the least `long` as its value
+        w = Wide(negative, BigDigits(t.Text.Substring(0, at)))
+        if !WideFits(w, 64) {
+            return Num(t.Line, 0, suffix, "", WideText(w))
+        }
+
+        if BigBits(w.Magnitude) == 64 {
+            return Num(t.Line, long.MinValue, suffix, "", "")
+        }
+    }
+
+    mut long value = Digits(t.Text.Substring(0, at))
+    if negative {
+        value = 0 - value
+    }
+
+    return Num(t.Line, value, suffix, "", "")
+}
+
+// L10: the type of an integer literal that no type reaches: the first type of its suffix's ladder that holds its value, `int`,
+// `long` and `ulong` for none, `uint` and `ulong` for `U`, `long` and `ulong` for `L`, `ulong` for `UL`; `NoType()` where none holds
+// it. A value here is a `long`'s, so the ladder of no suffix ends at `long`: a literal past a `long`, which reaches its `ulong`, comes
+// as digits and is read by `PastValue`.
+Type LadderType(long value, string suffix) {
+    if suffix == "" {
+        if InRange(value, IntType()) {
+            return IntType()
+        }
+
+        return LongType()
+    }
+
+    if suffix == "U" && InRange(value, Prim("uint")) {
+        return Prim("uint")
+    }
+
+    if suffix == "L" {
+        return LongType()
+    }
+
+    if value >= 0 {
+        return ULongType()
+    }
+
+    return NoType()
+}
+
+// The value of a number literal's text, read digit by digit with no check of a bound or of a byte: it rests on the lexer
+// (LexNumber), which writes a literal's value in its decimal digits, and on its readers, which keep the digits of one past the range
+// of a `long` as digits (NumberOf, UnitLiteral), so that the text is 1 to 19 decimal digits, whose value a `long` holds.
+long Digits(string text) {
+    mut long value = 0
+    for b in text.Bytes {
+        value = value * 10 + (long(b) - 48)
+    }
+
+    return value
+}

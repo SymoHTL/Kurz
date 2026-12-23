@@ -1,0 +1,1048 @@
+// Y6: `check condition` in a test, its condition read as an `if`'s (C3); a test is checked and not emitted (Y7), and a `check` in
+// other code, which a false condition crashes with the text of the condition, is not read.
+void | Fail EmitCheck(Emit e, Run r) {
+    if !e.InTest {
+        return Unsupported(r.Line, "`check` outside a test")
+    }
+
+    Condition(e, r.Target.Args[0])
+}
+
+// A1, A17: the text of the value (ShowOf), printed on its line to standard output, by `eprint` to standard error, and let go of
+// where it was made.
+void | Fail EmitPrint(Emit e, Print p) {
+    v = Evaluate(e, p.Value, NoType())
+    if v.Type == VoidType() {
+        return Unsupported(p.Line, "the print of a call with no value")
+    }
+
+    Showable(e, v.Type, p.Line)
+    // N9: `print` is a call that runs no code of the program but a `Text()`, which Showable counts (QuietRan)
+    QuietRan(e)
+    shown = ShowOf(e, v)
+    Line(e, "  call void {Callee(e, e.Rt.Print)}(i32 {p.Fd}, %kz.str {shown.Ir}, {Site(e, p.Line)})")
+    if shown.Made {
+        Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {shown.Ir})")
+    }
+}
+
+// The text of a value: its IR, a `%kz.str`, made where the caller lets go of it.
+data Shown(string Ir, bool Made)
+
+// The text of a value as `print` shows it (A2 to A4): an integer's digits, made by the runtime; `true` or `false`; a string as it
+// is; a value of an enum by its name (EnumText); a `data` value by the name of its type and its fields (RecordText), one that holds a
+// value of its own type by a function of the module (`text`, OtherHelper), as the C# emitter's `DerivedText` writes it.
+Shown ShowOf(Emit e, Value v) {
+    if IsList(v.Type) {
+        return ListText(e, v)
+    }
+
+    if IsMap(v.Type) {
+        // A6: the text of a map, by a function of the module for its type (MapText)
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {OtherHelper(e, "map.text", v.Type)}(ptr {v.Ir})")
+        return Shown(text, true)
+    }
+
+    if v.Type == ULongType() {
+        // T3: a `ulong` by the runtime's `TextOfULong`, which reads its 64 bits without a sign
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfULong.")}(i64 {v.Ir})")
+        return Shown(text, true)
+    }
+
+    if v.Type == DoubleType() {
+        // A14: a `double` by the runtime's `TextOfDouble`, from its bits
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfDouble.")}(i64 {Got(e, "bitcast double {v.Ir} to i64")})")
+        return Shown(text, true)
+    }
+
+    if v.Type == FloatType() {
+        // A8, A11: a `float` by the runtime's `TextOfFloat`, from its bits
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfFloat.")}(i32 {Got(e, "bitcast float {v.Ir} to i32")})")
+        return Shown(text, true)
+    }
+
+    if v.Type == DurationType() || v.Type == InstantType() {
+        // A12, S25: a duration, and a reading of the clock as its time since the clock's zero, by the runtime's `TextOfDuration`,
+        // from the two words of its nanoseconds as 128 bits, the high one its sign
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfDuration.")}(i64 {v.Ir}, i64 {Got(e, "ashr i64 {v.Ir}, 63")})")
+        return Shown(text, true)
+    }
+
+    if v.Type == LongDurationType() {
+        // A12, T29: a `longduration` by the same function, from the two words of its 128 bits (the C# emitter's `TimeText`)
+        low = Got(e, "trunc i128 {v.Ir} to i64")
+        high = Got(e, "trunc i128 {Got(e, "lshr i128 {v.Ir}, 64")} to i64")
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfDuration.")}(i64 {low}, i64 {high})")
+        return Shown(text, true)
+    }
+
+    if v.Type == TimestampType() {
+        // A16: a `timestamp` by the runtime's `TextOfTimestamp`, RFC 3339's form in UTC, from the two words of its nanoseconds since
+        // 1970 as 128 bits, as the C# emitter's `TimeText` passes them
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfTimestamp.")}(i64 {v.Ir}, i64 {Got(e, "ashr i64 {v.Ir}, 63")})")
+        return Shown(text, true)
+    }
+
+    if v.Type == LongTimestampType() {
+        // A16, T29: a `longtimestamp` by the same function, from the two words of its 128 bits
+        low = Got(e, "trunc i128 {v.Ir} to i64")
+        high = Got(e, "trunc i128 {Got(e, "lshr i128 {v.Ir}, 64")} to i64")
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfTimestamp.")}(i64 {low}, i64 {high})")
+        return Shown(text, true)
+    }
+
+    if IsInteger(v.Type) {
+        wide = Widen(e, v, LongType())
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Callee(e, e.Rt.Text)}(i64 {wide.Ir})")
+        return Shown(text, true)
+    }
+
+    if v.Type == BoolType() {
+        text = Temp(e)
+        Line(e, "  {text} = select i1 {v.Ir}, %kz.str {e.TrueText}, %kz.str {e.FalseText}")
+        return Shown(text, false)
+    }
+
+    if v.Type == NullType() {
+        // A4: the case `null` of a union, a nullable value's among them (UnionText), shows `null`
+        return Shown(Constant(e, "null"), false)
+    }
+
+    if DataText(e, v.Type) {
+        // A4, D16: the text its type's `pub string Text()` gives (Showable), the value passed as the method's `this`
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Symbol(e, e.Functions[FindFunction(e, "{TypeName(v.Type)}.Text")])}({Ir(v.Type)} {v.Ir})")
+        return Shown(text, true)
+    }
+
+    if Recursive(e, v.Type) {
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {OtherHelper(e, "text", v.Type)}({Ir(v.Type)} {v.Ir})")
+        return Shown(text, true)
+    }
+
+    if IsClass(e, v.Type) {
+        // A4: the text its class's `pub string Text()` gives (Showable), a string the call made
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Symbol(e, e.Functions[FindFunction(e, "{TypeName(v.Type)}.Text")])}(ptr {v.Ir})")
+        return Shown(text, true)
+    }
+
+    if TypeName(v.Type) == "IoError" {
+        // S1: the words of its kind and its path, by a function of the module (IoErrorText)
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {OtherHelper(e, "io.text", v.Type)}({Ir(v.Type)} {v.Ir})")
+        return Shown(text, true)
+    }
+
+    mut shown = Shown(v.Ir, false)
+    match v.Type {
+        EnumOf x => {
+            if TheEnum(e, x.Name).Flags {
+                shown = FlagsText(e, TheEnum(e, x.Name), v.Ir)
+            } else {
+                shown = Shown(EnumText(e, TheEnum(e, x.Name), v.Ir), false)
+            }
+        }
+        DataOf d => shown = RecordText(e, TheRecord(e, d.Name), v.Ir)
+        UnionOf => shown = UnionText(e, v)
+        else => shown = Shown(v.Ir, false)
+    }
+
+    return shown
+}
+
+// A4: the text of a value of a union, its case's text, by a switch on its case, as the C# emitter's `DerivedText` writes it: a
+// text the caller lets go of, which a constant's is too, since letting go of a text that holds no block does nothing (T15). A
+// union with a `void` case reaches no text here: no variable or field holds one.
+Shown UnionText(Emit e, Value v) {
+    cases = CasesOf(e, v.Type)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca %kz.str\n")
+    done = Label(e)
+    labels = ByCase(e, v, cases)
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        if cases[i] == VoidType() {
+            Line(e, "  unreachable")
+        } else {
+            payload = Payload(e, v, cases[i])
+            shown = ShowOf(e, payload)
+            if !shown.Made {
+                Retained(e, Value(StringType(), shown.Ir, false))
+            }
+
+            Line(e, "  store %kz.str {shown.Ir}, ptr {slot}")
+            Line(e, "  br label %{done}")
+        }
+    }
+
+    Open(e, done)
+    text = Temp(e)
+    Line(e, "  {text} = load %kz.str, ptr {slot}")
+    return Shown(text, true)
+}
+
+// A4: the name of a value of an enum without the name of its type, a constant of the module chosen by the value's number.
+string EnumText(Emit e, Enumeration x, string value) {
+    n = x.Values.Count
+    if n == 0 {
+        return Constant(e, "")
+    }
+
+    mut text = Constant(e, x.Values[n - 1].Id)
+    mut i = n - 2
+    while i >= 0 {
+        hit = Temp(e)
+        chosen = Temp(e)
+        Line(e, "  {hit} = icmp eq i32 {value}, {Stored(x, i)}")
+        Line(e, "  {chosen} = select i1 {hit}, %kz.str {Constant(e, x.Values[i].Id)}, %kz.str {text}")
+        text = chosen
+        i = i - 1
+    }
+
+    return text
+}
+
+// A13: the text of a set, its names in the order of the declaration with ` | ` between them, written in one block (Joined), each name
+// and each ` | ` a piece where the set holds it and the empty text where not, as the C# emitter's `FlagsText` writes them, a text the
+// caller lets go of; the set that holds nothing shows `None`, a constant, and so does every set of a type without names.
+Shown FlagsText(Emit e, Enumeration x, string value) {
+    none = Constant(e, "None")
+    if x.Values.Count == 0 {
+        return Shown(none, false)
+    }
+
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca %kz.str\n")
+    empty = Label(e)
+    names = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i32 {value}, 0")}, label %{empty}, label %{names}")
+    Open(e, empty)
+    Line(e, "  store %kz.str {none}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, names)
+    blank = Constant(e, "")
+    mut pieces = List<Piece>()
+    mut long before = 0
+    for n in x.Values {
+        holds = Got(e, "icmp ne i32 {Got(e, "and i32 {value}, {n.Number}")}, 0")
+        if before != 0 {
+            // ` | ` before a name the set holds where it holds a name declared before it
+            after = Got(e, "and i1 {holds}, {Got(e, "icmp ne i32 {Got(e, "and i32 {value}, {before}")}, 0")}")
+            pieces.Add(Piece(Got(e, "select i1 {after}, %kz.str {Constant(e, " | ")}, %kz.str {blank}"), false, false))
+        }
+
+        pieces.Add(Piece(Got(e, "select i1 {holds}, %kz.str {Constant(e, n.Id)}, %kz.str {blank}"), false, false))
+        before = before | n.Number
+    }
+
+    Line(e, "  store %kz.str {Joined(e, pieces)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Shown(Got(e, "load %kz.str, ptr {slot}"), true)
+}
+
+// A piece of a text written in one block (Joined): a text, the caller's to let go of where Held says so, or a 64-bit integer
+// whose digits are written in place.
+data Piece(string Ir, bool Number, bool Held)
+
+// A3: the text of a `data` value, the name of its type, then ` { `, its fields in their order, each as `Name = text` with `, `
+// between them, then ` }`, its pieces written in one block (Joined), as the C# emitter's `RecordText` writes them; a field's text
+// is the text of its value, of a `data` value with fields one made and let go of once copied. A type without fields shows its
+// name alone, a constant (D8, A4).
+Shown RecordText(Emit e, Record r, string value) {
+    if r.Fields.Count == 0 {
+        return Shown(Constant(e, r.Id), false)
+    }
+
+    type = RecordType(r.Id)
+    mut pieces = List<Piece>()
+    for i in 0..<r.Fields.Count {
+        f = r.Fields[i]
+        mut before = ", "
+        if i == 0 {
+            before = "{r.Id} \{ "
+        }
+
+        pieces.Add(Piece(Constant(e, "{before}{f.Id} = "), false, false))
+        field = FieldOf(e, type, value, i)
+        if IsInteger(f.Type) && f.Type != ULongType() {
+            wide = Widen(e, Value(f.Type, field, false), LongType())
+            pieces.Add(Piece(wide.Ir, true, false))
+        } else {
+            shown = ShowOf(e, Value(f.Type, field, false))
+            pieces.Add(Piece(shown.Ir, false, shown.Made))
+        }
+    }
+
+    pieces.Add(Piece(Constant(e, " }"), false, false))
+    return Shown(Joined(e, pieces), true)
+}
+
+// The bytes of each piece of a text (Joined) and of all of them, and of a number its magnitude, the count of its digits and of its sign.
+data Measured(List<string> Counts, List<string> Magnitudes, List<string> Digits, List<string> Signs, string Total)
+
+// The bytes of the pieces, counted before a block is asked for, as the C# emitter's `Measured` counts them.
+Measured MeasurePieces(Emit e, List<Piece> pieces) {
+    mut counts = List<string>()
+    mut magnitudes = List<string>()
+    mut digits = List<string>()
+    mut signs = List<string>()
+    mut total = "0"
+    for p in pieces {
+        count = Temp(e)
+        if p.Number {
+            negative = Temp(e)
+            minus = Temp(e)
+            magnitude = Temp(e)
+            digitCount = Temp(e)
+            sign = Temp(e)
+            Line(e, "  {negative} = icmp slt i64 {p.Ir}, 0")
+            Line(e, "  {minus} = sub i64 0, {p.Ir}")
+            Line(e, "  {magnitude} = select i1 {negative}, i64 {minus}, i64 {p.Ir}")
+            Line(e, "  {digitCount} = call i64 {Callee(e, e.Rt.DigitCount)}(i64 {magnitude})")
+            Line(e, "  {sign} = zext i1 {negative} to i64")
+            Line(e, "  {count} = add i64 {digitCount}, {sign}")
+            magnitudes.Add(magnitude)
+            digits.Add(digitCount)
+            signs.Add(sign)
+        } else {
+            whole = Temp(e)
+            Line(e, "  {whole} = extractvalue %kz.str {p.Ir}, 1")
+            Line(e, "  {count} = and i64 {whole}, 9223372036854775807")
+            magnitudes.Add("")
+            digits.Add("")
+            signs.Add("")
+        }
+
+        counts.Add(count)
+        sum = Temp(e)
+        Line(e, "  {sum} = add i64 {total}, {count}")
+        total = sum
+    }
+
+    return Measured(counts, magnitudes, digits, signs, total)
+}
+
+// The pieces written one after the other from an address on, which has room for all their bytes, as the C# emitter's `WritePieces`
+// writes them.
+void WritePieces(Emit e, string bytes, List<Piece> pieces, Measured m) {
+    Use(e, "llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)")
+    mut at = "0"
+    for i in 0..<pieces.Count {
+        to = Temp(e)
+        Line(e, "  {to} = getelementptr i8, ptr {bytes}, i64 {at}")
+        if pieces[i].Number {
+            after = Temp(e)
+            width = Temp(e)
+            Line(e, "  store i8 45, ptr {to}")
+            Line(e, "  {after} = getelementptr i8, ptr {to}, i64 {m.Signs[i]}")
+            Line(e, "  {width} = trunc i64 {m.Digits[i]} to i32")
+            Line(e, "  call void {Callee(e, e.Rt.WriteDigits)}(ptr {after}, i64 {m.Magnitudes[i]}, i32 {width})")
+        } else {
+            from = Temp(e)
+            Line(e, "  {from} = extractvalue %kz.str {pieces[i].Ir}, 0")
+            Line(e, "  call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {from}, i64 {m.Counts[i]}, i1 false)")
+        }
+
+        next = Temp(e)
+        Line(e, "  {next} = add i64 {at}, {m.Counts[i]}")
+        at = next
+    }
+}
+
+// The pieces in one block of the runtime's `AllocateString`, each written after the one before, as the C# emitter's `InOneBlock`
+// writes them (MeasurePieces, WritePieces): a text's count without the highest bit, which marks a text that holds a block (T15),
+// and the text copied; an integer's digits counted by the runtime's `DigitCount` and written in place by its `WriteDigits`, a `-`
+// before those of a negative one, written where a number that is not negative writes its first digit over it. The count goes into
+// the block as `string.FromRaw` puts it there (the standard library's `StringTakeOver`, R15), and the string is marked as one that
+// holds a block (T15); each piece held is let go of.
+string Joined(Emit e, List<Piece> pieces) {
+    measured = MeasurePieces(e, pieces)
+    total = measured.Total
+    bytes = Temp(e)
+    Line(e, "  {bytes} = call ptr {Callee(e, e.Rt.Allocate)}(i64 {total})")
+    WritePieces(e, bytes, pieces, measured)
+    Line(e, "  call void {Callee(e, e.Rt.TakeOver)}(ptr {bytes}, i64 {total})")
+    pointer = Temp(e)
+    marked = Temp(e)
+    text = Temp(e)
+    Line(e, "  {pointer} = insertvalue %kz.str undef, ptr {bytes}, 0")
+    Line(e, "  {marked} = or i64 {total}, -9223372036854775808")
+    Line(e, "  {text} = insertvalue %kz.str {pointer}, i64 {marked}, 1")
+    for p in pieces {
+        if p.Held {
+            Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {p.Ir})")
+        }
+    }
+
+    return text
+}
+
+// M7: an assignment of a variable, or of a path of fields, of a type `Counted` holds, or of a path through a block, which
+// WritablePath copies and lets go of, and a `mut` argument, whose list or map the call changes (MutArgument), in an arm of a postfix
+// `else` inside an expression (`Kept`), when the variable was declared
+// before that arm: the expression around the call may have read its string or its block and borrowed it (a member's target, an
+// argument, an operand of an order), and the assignment would let go of the block that borrow still reads, which the C# checker
+// refuses as `changed-while-held`. Stage 1 says `not supported` to every such assignment, a declaration's whole value among them,
+// which the C# checker lets pass: a narrower reading, with no id of its own (Q10). A change
+// of a list a variable declared before the arm holds, by `Add`, `AddRange`, `Insert`, `RemoveAt`, `Clear` or a write of an item, is
+// such a change too, since the expression may have read the list with no count of its own (an item, a part, `Contains`, an
+// argument) and `AddRange` or `Add` may free the block it read as the list grows: `ListPlace`, which every such change goes through,
+// says it.
+string ArmAssigns() => "an assignment of a counted place, or a change of a list or a map, in an arm of `else` inside an expression, which the C# checker reads by M7"
+
+void | Fail EmitAssign(Emit e, Assign a) {
+    at = Find(e, a.Id)
+    if InReach(e, a.Id) >= 0 {
+        // K7: a field of the instance assigned by its name alone
+        if !IsClass(e, RecordType(e.Class)) {
+            // M5, M6, D16: a field of the `data` value the method runs on, a path from `this`
+            return EmitSetField(e, SetField(a.Line, a.Id, List<string>(), a.Value))
+        }
+
+        self = e.Vars[Find(e, "this")]
+        return FieldWrite(e, a.Line, self.Type, self.Slot, [a.Id], a.Value)
+    }
+
+    if at < 0 && e.Class != "" && PropertyIn(e, RecordType(e.Class), a.Id) >= 0 {
+        // K7: in a `static` member too, as the C# checker reads it before it asks for the instance
+        return Fail(a.Line, "assign-immutable", "`{a.Id}` is a property of `{e.Class}`, which has no setter (K7)")
+    }
+
+    if StaticHere(e, a.Id) >= 0 {
+        return Fail(a.Line, "assign-immutable", "`{a.Id}` is a `static` field, which holds one immutable value for the program (K18)")
+    }
+
+    if InStatic(e) && FieldIndex(TheRecord(e, e.Class), a.Id) >= 0 {
+        return Fail(a.Line, "static-mismatch", NoInstance(a.Id, e.Class))
+    }
+
+    if at < 0 {
+        // V8: `x = e` declares where no variable of the name is in sight
+        if e.InFunction && e.TopNames.ContainsKey(a.Id) {
+            return Fail(a.Line, "redeclared", "`{a.Id}` is a top-level variable, whose name a top-level function cannot declare (F16)")
+        }
+
+        NameAllowed(e, a.Id, a.Line)
+        e.Whole = WholeCall(e, a.Value)
+        evaluated = Evaluate(e, a.Value, NoType())
+        e.Whole = false
+        value = Owned(e, evaluated)
+        if value.Type == VoidType() {
+            return Unsupported(a.Line, "a variable of a call with no value")
+        }
+
+        slot = Declared(e, a.Id, value.Type, false, 0, a.Line)
+        Line(e, "  store {Ir(value.Type)} {value.Ir}, ptr {slot}")
+        return
+    }
+
+    v = e.Vars[at]
+    StateRaw(e, v, a.Line)
+    if v.Kind == 3 {
+        // S13, V8: `args = value` is `assign-immutable`, as an assignment of any parameter without `mut` is (section 12, the owner,
+        // 2026-12-17, issue 39, comment 7798504137, Q1, "assign-immutable (V8)"), as the C# checker reads it
+        return Fail(a.Line, "assign-immutable", "`args` is the program's arguments, which the top-level code sees, declared without `mut` (S13, V8)")
+    }
+
+    if !v.Mut {
+        return Fail(a.Line, "assign-immutable", "`{a.Id}` is not `mut` (V7)")
+    }
+
+    if v.Depth < e.Kept && Counted(e, v.Type) {
+        return Unsupported(a.Line, ArmAssigns())
+    }
+
+    mut stored = v.Type
+    if !EmitAppend(e, a.Value, a.Id, v) {
+        value = Owned(e, Given(e, a.Value, v.Type))
+        given = Coerce(e, value, v.Type, a.Line)
+        StoreOver(e, given, v.Slot)
+        stored = value.Type
+    }
+
+    // N9: the assignment of a variable the function declares, after its value, assigns no field, and ends what was known of the paths
+    // through a `weak` reference alone (EndWeak); one of a `mut` parameter names a place of the caller's, a field that a path reads
+    // among them, and ends what was known of every path a call can change (Unchangeable), as the C# checker's `AssignsOwn` tells them apart
+    if v.Kind == 0 {
+        EndWeak(e)
+    } else {
+        Unchangeable(e)
+    }
+
+    Assigned(e, v.Slot, v.Type, stored, 1)
+}
+
+// D4, M4: a field of a `data` value assigned through the `mut` local variable that holds it, written in the variable's own place,
+// its path through the fields of fields; through an immutable variable, a parameter or a loop's variable `assign-immutable` (D4).
+// Through a `mut` variable, a member that is no field is `unknown-name` (V10), and the `Number` of a value of an enum that numbers
+// none `enum-number` (D20); through another variable the C# compiler names both errors, which this compiler does not name. A path
+// through a time value is `assign-immutable` or `unknown-name` (T39), and one through a value of another type is not read. In a function, a root named as a top-level variable is `unknown-name` (F16,
+// V10), as `Load` gives a read of it. The value stored is counted as R1 counts a string a field holds: taken over from its
+// region, or counted once more where something else holds it (`Owned`), and the value it overwrites let go of after the store
+// (`StoreOver`); a `data` value is a structure in its variable's own place, no block, but where IsBlock reads its type as one,
+// which the path copies before it writes into it (D10, WritablePath). M5, M6, D16: in a method of a `data` type a field named alone is
+// a path from `this`, which a `mut` method changes in its caller's place, and one without `mut` does not, `assign-immutable`.
+void | Fail EmitSetField(Emit e, SetField s) {
+    at = Find(e, s.Root)
+    if InReach(e, s.Root) >= 0 && !IsClass(e, RecordType(e.Class)) {
+        mut path = [s.Root]
+        path.AddRange(s.Path)
+        return EmitSetField(e, SetField(s.Line, "this", path, s.Value))
+    }
+
+    if at < 0 && InStatic(e) && FieldIndex(TheRecord(e, e.Class), s.Root) >= 0 {
+        return Fail(s.Line, "static-mismatch", NoInstance(s.Root, e.Class))
+    }
+
+    if s.Root == "this" && InStatic(e) {
+        return Fail(s.Line, "static-mismatch", NoThis()) // K7, K19: as a read of `this` there (Load)
+    }
+
+    if at < 0 && InReach(e, s.Root) < 0 && StaticHere(e, s.Root) < 0 && IsClass(e, RecordType(s.Root)) {
+        // K7, K18, K19: `T.F = value`, the error a read of the member gives first
+        StaticNamed(e, s.Root, s.Path[0], s.Line)
+        return Fail(s.Line, "assign-immutable", "`{s.Path[0]}` is a `static` field, which holds one immutable value for the program (K18)")
+    }
+
+    if at < 0 {
+        if e.InFunction && e.TopNames.ContainsKey(s.Root) {
+            return Fail(s.Line, "unknown-name", "`{s.Root}` is a top-level variable, which a top-level function does not read (F16, V10)")
+        }
+
+        return Unsupported(s.Line, "an assignment to a member of a name that is no variable in sight")
+    }
+
+    v = e.Vars[at]
+    v.Read = true
+    StateRaw(e, v, s.Line)
+    if IsClass(e, v.Type) {
+        if s.Root == "this" {
+            Whole(e, s.Line)
+        }
+
+        return FieldWrite(e, s.Line, v.Type, v.Slot, s.Path, s.Value)
+    }
+
+    self = s.Root == "this"
+    fixed = !v.Mut || (v.Kind != 0 && !self)
+    mut type = v.Type
+    mut indexes = List<int>()
+    mut owners = List<Type>()
+    for id in s.Path {
+        mut owner = ""
+        match type {
+            DataOf d => owner = d.Name
+            EnumOf x => owner = x.Name
+            else => owner = ""
+        }
+
+        if IsTime(TypeName(type)) {
+            // T39, S25: a member of a time value is read and never written, `assign-immutable` (M4), and one its type does not have
+            // `unknown-name` (V10), as the C# checker's `MemberOf` gives them; through an immutable variable `assign-immutable` (D4)
+            if fixed {
+                return Fail(s.Line, "assign-immutable", "`{s.Root}` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+            }
+
+            if (IsSpan(type) && TotalScale(id) > 0) || (type == DurationType() && id == "WholeNanoseconds") || (type == InstantType() && id == "Elapsed") {
+                return Fail(s.Line, "assign-immutable", "`{id}` is no field of a data value and cannot be assigned (M4)")
+            }
+
+            return Fail(s.Line, "unknown-name", "{Article(type)} has no member `{id}` (V10)")
+        }
+
+        if owner == "" {
+            return Unsupported(s.Line, "an assignment to a member of a value that is no `data` value and no value of an enum")
+        }
+
+        if IsClass(e, type) {
+            return Unsupported(s.Line, "an assignment through a field that holds an instance")
+        }
+
+        mut found = -1
+        mut next = NoType()
+        if e.RecordAt.ContainsKey(owner) {
+            r = TheRecord(e, owner)
+            for i in 0..<r.Fields.Count {
+                if r.Fields[i].Id == id {
+                    found = i
+                    next = r.Fields[i].Type
+                }
+            }
+
+            // D16, F9: through a `mut` root, a field of the body out of sight is `not-visible`, and one without `mut`, which its
+            // initializer alone gives, `assign-immutable`, at the field, as the C# checker reads each step; through another root the
+            // root's `assign-immutable` comes first
+            if found >= 0 && !fixed && Hidden(e, owner, r.Fields[found]) {
+                return Fail(s.Line, "not-visible", NotVisible(owner, id))
+            }
+
+            if found >= 0 && !fixed && r.Fields[found].Body && !r.Fields[found].Mut {
+                return Fail(s.Line, "assign-immutable", "`{id}` is a field of the body without `mut`, which its initializer alone gives (D16)")
+            }
+        }
+
+        if found < 0 {
+            if fixed {
+                return Unsupported(s.Line, "an assignment to a member that is no field through an immutable variable, which is assign-immutable and an error of the member")
+            }
+
+            if !e.RecordAt.ContainsKey(owner) && id == "Number" {
+                x = TheEnum(e, owner)
+                if x.Values.Count == 0 || !x.Values[0].Numbered {
+                    return Fail(s.Line, "enum-number", "`{owner}` numbers none of its values, so a value of it has no `Number` (D20)")
+                }
+
+                return Unsupported(s.Line, "an assignment to the `Number` of a value of an enum")
+            }
+
+            return Fail(s.Line, "unknown-name", "{Article(type)} has no member `{id}` (V10)")
+        }
+
+        indexes.Add(found)
+        owners.Add(type)
+        type = next
+    }
+
+    if fixed && self {
+        return Fail(s.Line, "assign-immutable", "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)")
+    }
+
+    if fixed {
+        return Fail(s.Line, "assign-immutable", "`{s.Root}` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+    }
+
+    mut copies = false
+    for owner in owners {
+        if IsBlock(e, owner) {
+            copies = true
+        }
+    }
+
+    if v.Depth < e.Kept && (Counted(e, type) || copies) {
+        return Unsupported(s.Line, ArmAssigns())
+    }
+
+    value = Owned(e, Given(e, s.Value, type))
+    given = Coerce(e, value, type, s.Line)
+    StoreOver(e, given, WritablePath(e, v.Slot, owners, indexes).Place)
+    // N7, N9: after its value, the assignment ends what was known of every path a call can change, and of the path and every path
+    // through it, which it makes known not null where it is nullable and the value is not (Assigned): as kind 2, which a call ends,
+    // through `this` of a `mut` method or a `mut` parameter, the caller's place, and as kind 1, which no call ends, through a variable
+    // (PathKind), since a root that holds an instance goes to FieldWrite, and a path that passes a field that holds an instance is
+    // `not supported` ("an assignment through a field that holds an instance"); no `mut` parameter reaches here, since one of a type
+    // with fields is `not supported`
+    mut kind = 1
+    if self || v.Kind == 1 {
+        kind = 2
+    }
+
+    Unchangeable(e)
+    Assigned(e, "{v.Slot}.{string.Join(".", s.Path)}", type, value.Type, kind)
+}
+
+// M4, M3: the place of a path of fields from a variable's slot, as the C# emitter's `WritablePath` finds it: each plain `data` value on
+// it changes in its place, the steps through them one `getelementptr`, and a block after it was copied into the place that held it
+// (`copy`, OtherHelper), since another value may hold the same block, the place letting go of the block it held.
+Writable WritablePath(Emit e, string slot, List<Type> owners, List<int> indexes) {
+    mut place = slot
+    mut block = Value(NoType(), "", false)
+    mut whole = owners[0]
+    mut steps = List<string>()
+    for k in 0..<owners.Count {
+        owner = owners[k]
+        if IsBlock(e, owner) {
+            if steps.Count > 0 {
+                at = Temp(e)
+                Line(e, "  {at} = getelementptr {Ir(whole)}, ptr {place}, i32 0, {string.Join(", ", steps)}")
+                place = at
+                steps = List<string>()
+            }
+
+            old = Temp(e)
+            copy = Temp(e)
+            Line(e, "  {old} = load ptr, ptr {place}")
+            Line(e, "  {copy} = call ptr {OtherHelper(e, "copy", owner)}(ptr {old})")
+            Line(e, "  store ptr {copy}, ptr {place}")
+            Released(e, Value(owner, old, false))
+            block = Value(owner, copy, false)
+            place = FieldAt(e, owner, copy, indexes[k])
+        } else {
+            if steps.Count == 0 {
+                whole = owner
+            }
+
+            steps.Add("i32 {indexes[k]}")
+        }
+    }
+
+    if steps.Count > 0 {
+        at = Temp(e)
+        Line(e, "  {at} = getelementptr {Ir(whole)}, ptr {place}, i32 0, {string.Join(", ", steps)}")
+        place = at
+    }
+
+    return Writable(place, block)
+}
+
+// The place WritablePath found and the block it stands in, the last one it copied, of `NoType()` where the path passes none.
+data Writable(string Place, Value Block)
+
+void | Fail EmitDeclare(Emit e, Declare d) {
+    Fresh(e, d.Id, d.Line)
+    written = Resolve(e, d.Type, d.Line, false)
+    value = Owned(e, Given(e, d.Value, written))
+    mut given = value
+    if written != NoType() {
+        given = Coerce(e, value, written, d.Line)
+    } else if value.Type == VoidType() {
+        return Unsupported(d.Line, "a variable of a call with no value")
+    }
+
+    slot = Declared(e, d.Id, given.Type, d.Mut, 0, d.Line)
+    Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {slot}")
+    // N7: a declaration of a nullable type given a value whose type has no `null` is known not null, as the C# checker reads it
+    Assigned(e, slot, given.Type, value.Type, 1)
+}
+
+void | Fail EmitReturn(Emit e, Return r) {
+    if !e.InFunction && r.Valued {
+        // F17: the value, held to `int` as where an `int` is required, ends the program as its exit code, at once, by the runtime's
+        // `Exit`, as the C# emitter's `EmitExitCode` writes it
+        value = Given(e, r.Value, IntType())
+        if value.Type == VoidType() {
+            return Fail(r.Line, "syntax", "a call with a `void` success used as a value (O10)")
+        }
+
+        code = Coerce(e, value, IntType(), r.Line)
+        Line(e, "  call void {Fn(e, "rt.sys.Exit.")}(i32 {code.Ir})")
+        Line(e, "  unreachable")
+        Ended(e)
+        return
+    }
+
+    if !e.InFunction || e.Returns == VoidType() {
+        if r.Valued {
+            match r.Value {
+                Call => return Unsupported(r.Line, "a `return` of a call's value in a `void` function")
+                else => {
+                    Evaluate(e, r.Value, NoType())
+                    return Fail(r.Line, "type-mismatch", "a `void` function returns no value (F3, F4)")
+                }
+            }
+        }
+
+        if e.Building {
+            e.Leaves.Add(Jump(e.Known, e.Gone))
+        }
+
+        Leaving(e, 0, 0)
+        Line(e, "  ret void")
+    } else if !r.Valued {
+        // F3: a bare `return` gives the result's `void` case; a result with none is `missing-return`
+        if !HasType(CasesOf(e, e.Returns), VoidType()) {
+            return Fail(r.Line, "missing-return", "a bare `return` in a function whose result holds no `void` case (F3)")
+        }
+
+        made = MakeUnion(e, e.Returns, VoidType(), "")
+        Leaving(e, 0, 0)
+        Line(e, "  ret {Ir(e.Returns)} {made}")
+    } else {
+        value = Given(e, r.Value, e.Returns)
+        if value.Type == VoidType() {
+            return Fail(r.Line, "syntax", "a call with a `void` success used as a value (O10)")
+        }
+
+        given = Coerce(e, Owned(e, value), e.Returns, r.Line)
+        Leaving(e, 0, 0)
+        Line(e, "  ret {Ir(e.Returns)} {given.Ir}")
+    }
+
+    Ended(e)
+}
+
+// O6, O7: a `throw`: the text of its value (ThrownText), or of the case its arm of `else` took where it is bare (BareCase), with its file
+// and its line, to the runtime's `Throw`, which writes them and the trace and ends the process, as the C# emitter's `EmitThrow` does where
+// no block of `on crash` reads a `Reason`. A value of a call with a `void` success is `syntax` (O10), and a bare `throw` where its arm took
+// no case with a value, or outside every arm, `throw-needs-value`, at the throw's line, as the C# checker reads them. Nothing runs after
+// it, so it lets go of nothing and takes no count: what it reads is kept to the end of the process by its variable, by a loose value of
+// the statement's region, by the arm's name or by the hold of the call's result (Hold).
+void | Fail EmitThrow(Emit e, Throw t) {
+    mut v = Value(NoType(), "", false)
+    if t.Valued {
+        v = Evaluate(e, t.Value, NoType())
+        if v.Type == VoidType() {
+            return Fail(t.Line, "syntax", "a call with a `void` success used as a value (O10)")
+        }
+    } else {
+        b = e.Bare
+        if b.Kind == 0 {
+            return Fail(t.Line, "throw-needs-value", "a bare `throw` stands only in the last statement of an arm of `else`, or inside it (O7)")
+        }
+
+        if b.Kind == 2 {
+            return Fail(t.Line, "throw-needs-value", "a bare `throw` throws the case its arm took, and a `void` case holds none (O7)")
+        }
+
+        if b.Kind == 3 {
+            return Fail(t.Line, "throw-needs-value", "a bare `throw` throws the case its arm took, and `else` here takes the `void` case, which holds none (O7)")
+        }
+
+        v = BareValue(e, b)
+    }
+
+    text = ThrownText(e, v, t.Line)
+    Line(e, "  call void {Fn(e, "rt.common.Throw.")}(%kz.str {text}, {Site(e, t.Line)})")
+    Line(e, "  unreachable")
+    Ended(e)
+}
+
+// O7: the value a bare `throw` throws (BareCase): the call's result as it is, its one case, or a union of its cases, by its tag (Recase).
+Value BareValue(Emit e, BareCase b) {
+    if b.Cases.Count == 0 {
+        return b.Value
+    }
+
+    if b.Cases.Count == 1 {
+        return Payload(e, b.Value, b.Cases[0])
+    }
+
+    return Recase(e, b.Value, b.Cases, UnionType(e, b.Cases), false)
+}
+
+// O6, O7: the text of a thrown value, as `print` shows it (Showable, ShowOf), but for an instance of a class, which shows what its class's
+// `string Text()` gives, with `pub` or not, and where the class has no such method its name, a literal, as the C# emitter's `InstanceText`
+// gives them while it names classes; a value that holds an instance, which shows those texts too, is not read.
+string | Fail ThrownText(Emit e, Value v, int line) {
+    if IsClass(e, v.Type) {
+        at = FindFunction(e, "{TypeName(v.Type)}.Text")
+        if at >= 0 && e.Functions[at].Property {
+            return Unsupported(line, "the text of a thrown instance whose class has a property named `Text`")
+        }
+
+        // K19: a `static` `Text` is no member of the instance, and its one parameter no `this`
+        if at < 0 || IsStatic(e.Functions[at]) || e.Functions[at].Params.Count != 1 || e.Functions[at].Type != StringType() {
+            return Constant(e, TypeName(v.Type))
+        }
+
+        return ShowOf(e, v).Ir
+    }
+
+    if DataText(e, v.Type) {
+        return Unsupported(line, "the text of a thrown `data` value whose type's body declares `Text()`")
+    }
+
+    Showable(e, v.Type, line)
+    return ShowOf(e, v).Ir
+}
+
+// The value of an expression where a written or expected type stands (a declaration's, an assignment's, a field's, a result's, a
+// parameter's): an expression of literals folded in the type that reaches it (L17, FoldIn), and a call whose cases the type keeps
+// (Kept).
+Value | Fail Given(Emit e, Expr x, Type want) {
+    // L10, L17, T6: an expression of literals is folded in the type that reaches it (Reach, FoldIn), or with none in L10's ladder,
+    // whose `long` past an `int` `Coerce` gives `type-mismatch` where the type holds no `long`
+    v = Kept(e, x, want)
+    if IsWeak(want) && !IsWeak(v.Type) && Assignable(e, v.Type, want) {
+        return Weakened(e, v, want)
+    }
+
+    return v
+}
+
+// R3: a value of `T`, `T?` or `null` where a `weak T?` stands: the address of the instance's block, held once more by its weak count, a
+// loose value of the region, and the strong value left to the region that made it or to what it was read from, so that an instance
+// nothing else holds ends with the statement. The regions know a value by its name in the IR, so the reference takes one of its own.
+Value Weakened(Emit e, Value v, Type want) {
+    if IsLiteral(v.Ir) {
+        return Value(want, "null", false)
+    }
+
+    reference = Value(want, Got(e, "getelementptr i8, ptr {v.Ir}, i64 0"), false)
+    Retained(e, reference)
+    return Loose(e, reference)
+}
+
+// R3: the strong `T?` a `weak T?` gives when it is read, a value of its own: the instance held once more, or `null` where it has
+// ended (`upgrade`).
+Value Upgraded(Emit e, Value v) {
+    if IsLiteral(v.Ir) {
+        return Value(ReadType(e, v.Type), "null", false)
+    }
+
+    return Value(ReadType(e, v.Type), Got(e, "call ptr {OtherHelper(e, "upgrade", v.Type)}(ptr {v.Ir})"), false)
+}
+
+// R3: a value read from a place or given by a call, a `weak` one as the strong value it gives, a loose value that holds the instance to
+// the end of the statement, as the C# checker's `Types.Read` types it.
+Value Strong(Emit e, Value v) {
+    if !IsWeak(v.Type) {
+        return v
+    }
+
+    return Loose(e, Upgraded(e, v))
+}
+
+// O2, O4: a call whose result is an unnamed union, kept whole where the type that stands there keeps its cases (KeepsCases), and
+// unwrapped elsewhere (Unwrap), as the value of any other expression is.
+Value | Fail Kept(Emit e, Expr x, Type want) {
+    mut v = Value(NoType(), "", false)
+    match x {
+        Call c => {
+            if c.Callee == "[" || c.Callee == "duration" {
+                return Evaluate(e, x, want)
+            }
+
+            whole = EmitCall(e, c)
+            if IsUnnamed(e, whole.Type) && KeepsCases(e, want, whole.Type) {
+                v = Loose(e, whole)
+            } else {
+                v = Strong(e, Loose(e, Unwrap(e, whole, c.Line)))
+            }
+        }
+        else => v = Evaluate(e, x, want)
+    }
+
+    return v
+}
+
+// C8: the range's ends, start first, in their common type, the end before the start `reversed-range-at-run-time` before the
+// first round, and the loop's variable, immutable, in a scope with the block.
+void | Fail EmitFor(Emit e, For f) {
+    if f.RangeLine == 0 {
+        return EmitForIn(e, f)
+    }
+
+    if f.Second != "" {
+        return Unsupported(f.Line, "a `for` of two names over a range")
+    }
+
+    mut from = Value(IntType(), "0", true)
+    mut to = Value(IntType(), "0", true)
+    if (Literal(f.From) && HasReal(f.From)) || (Literal(f.To) && HasReal(f.To)) {
+        // C8: an end of a floating-point type, a real literal in it, which the ends' types refuse once both are read
+        Evaluate(e, f.From, NoType())
+        Evaluate(e, f.To, NoType())
+        return Fail(f.RangeLine, "type-mismatch", "an end of a range is an integer (C8)")
+    }
+
+    if Literal(f.From) && Literal(f.To) {
+        start = FoldIn(f.From, NoType())
+        end = FoldIn(f.To, NoType())
+        if (start.Type != IntType() && start.Type != LongType()) || (end.Type != IntType() && end.Type != LongType()) {
+            // two literal ends keep the types their suffixes give, which this function's loop does not join as the C# checker does
+            return Unsupported(f.RangeLine, "a range of two literal ends whose suffixes give a type other than an `int` and a `long`")
+        }
+
+        if end.Value < start.Value {
+            return Fail(f.RangeLine, "reversed-range", "the range ends at {end.Value}, less than its start {start.Value} (C8)")
+        }
+
+        from = Value(start.Type, "{start.Value}", true)
+        to = Value(end.Type, "{end.Value}", true)
+    } else if Literal(f.From) {
+        to = Number(e, f.To, f.RangeLine)
+        start = FoldIn(f.From, to.Type)
+        from = Value(to.Type, "{start.Value}", true)
+    } else {
+        from = Number(e, f.From, f.RangeLine)
+        if Literal(f.To) {
+            end = FoldIn(f.To, from.Type)
+            to = Value(from.Type, "{end.Value}", true)
+        } else {
+            to = Number(e, f.To, f.RangeLine)
+        }
+    }
+
+    mut type = IntType()
+    if from.Type == LongType() || to.Type == LongType() {
+        type = LongType()
+    }
+
+    first = Widen(e, from, type)
+    last = Widen(e, to, type)
+    Fresh(e, f.Id, f.Line)
+    t = Ir(type)
+    reversed = Temp(e)
+    raise = Label(e)
+    ranged = Label(e)
+    Line(e, "  {reversed} = icmp slt {t} {last.Ir}, {first.Ir}")
+    Line(e, "  br i1 {reversed}, label %{raise}, label %{ranged}")
+    Open(e, raise)
+    Raise(e, "reversed-range-at-run-time", f.RangeLine)
+    Open(e, ranged)
+    e.Slots = e.Slots + 1
+    counter = "%v{e.Slots}"
+    Alloca(e, "  {counter} = alloca {t}\n")
+    Line(e, "  store {t} {first.Ir}, ptr {counter}")
+    check = Label(e)
+    body = Label(e)
+    again = Label(e)
+    count = Label(e)
+    done = Label(e)
+    if f.Inclusive {
+        Line(e, "  br label %{body}")
+    } else {
+        Line(e, "  br label %{check}")
+        Open(e, check)
+        now = Temp(e)
+        inside = Temp(e)
+        Line(e, "  {now} = load {t}, ptr {counter}")
+        Line(e, "  {inside} = icmp slt {t} {now}, {last.Ir}")
+        Line(e, "  br i1 {inside}, label %{body}, label %{done}")
+    }
+
+    Open(e, body)
+    region = e.LoopRegion
+    depth = e.LoopDepth
+    e.LoopRegion = e.Regions.Count
+    e.LoopDepth = e.Depth
+    round = Rounds(e, f.Line)
+    Push(e)
+    slot = Declared(e, f.Id, type, false, 2, f.Line)
+    current = Temp(e)
+    Line(e, "  {current} = load {t}, ptr {counter}")
+    Line(e, "  store {t} {current}, ptr {slot}")
+    EmitBlock(e, f.Body, done, again)
+    Pop(e)
+    LoopEnded(e, round, round.Head, round.Head, 0, Flow(f.Body), f.Line)
+    e.LoopRegion = region
+    e.LoopDepth = depth
+    Line(e, "  br label %{again}")
+    Open(e, again)
+    reached = Temp(e)
+    Line(e, "  {reached} = load {t}, ptr {counter}")
+    if f.Inclusive {
+        isLast = Temp(e)
+        Line(e, "  {isLast} = icmp eq {t} {reached}, {last.Ir}")
+        Line(e, "  br i1 {isLast}, label %{done}, label %{count}")
+    } else {
+        Line(e, "  br label %{count}")
+    }
+
+    Open(e, count)
+    stepped = Temp(e)
+    Line(e, "  {stepped} = add {t} {reached}, 1")
+    Line(e, "  store {t} {stepped}, ptr {counter}")
+    if f.Inclusive {
+        Line(e, "  br label %{body}")
+    } else {
+        Line(e, "  br label %{check}")
+    }
+
+    Open(e, done)
+}

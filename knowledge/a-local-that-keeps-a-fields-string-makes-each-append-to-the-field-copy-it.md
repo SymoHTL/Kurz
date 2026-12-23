@@ -8,7 +8,7 @@ metadata:
 ## What happened
 
 Stage 1 builds its IR text by appends in place (X16): a field of `Emit` that holds a text gives its block to a local, holds
-the empty string while the local grows, and takes the text back (`Line`, `Global` and `Close` in `compiler/kz/compiler.kz`).
+the empty string while the local grows, and takes the text back (`Line`, `Global` and `Close` in `compiler/kz/module.kz`).
 `Generated` emits each test block as a function and drops its text from the module, since a build emits no test (Y7): its
 loop kept the module's text in a local, `code = e.Code`, emitted the test and put the text back, `e.Code = code`. While the
 loop's local held the block, `e.Code` held it too, so `Close`, which takes `e.Code` into a local of its own and appends the

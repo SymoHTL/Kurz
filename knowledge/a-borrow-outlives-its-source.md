@@ -129,7 +129,7 @@ member the block the assignment had let go of: wrong bytes under the plain alloc
 139 under the fenced one, as the same did through a field, a call's argument and `==`. Since then stage 1 says
 `not supported` to an assignment of a variable or a path of fields of a counted type, declared
 before the arm, in an arm of a postfix `else` inside an expression (`ArmAssigns` in
-`compiler/kz/compiler.kz`), a reading stricter than the C# checker's within such an arm, and limited
+`compiler/kz/statements.kz`), a reading stricter than the C# checker's within such an arm, and limited
 to arms of a postfix `else`, which its test block "an assignment of a counted place declared before
 an arm of else inside an expression is not supported in that arm" holds.
 

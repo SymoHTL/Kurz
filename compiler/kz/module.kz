@@ -1,0 +1,397 @@
+// A line of a function's body; an instruction of a test build carries the place of the statement it belongs to (`!dbg`), as the C#
+// compiler's do, so that the line tables name the line of a frame.
+void Line(Emit e, string text) {
+    mut body = e.Body
+    e.Body = ""
+    if e.Scope >= 0 && text.StartsWith("  ") {
+        if e.Located < 0 {
+            e.Located = Metadata(e, "!DILocation(line: {OwnLine(e.Files, e.Here)}, column: 0, scope: !{ScopeAt(e, e.Here)})")
+        }
+
+        body = "{body}{text}, !dbg !{e.Located}\n"
+    } else {
+        body = "{body}{text}\n"
+    }
+
+    e.Body = body
+}
+
+// A line of the allocas of a function, which its entry block holds first.
+void Alloca(Emit e, string line) {
+    mut allocas = e.Allocas
+    e.Allocas = ""
+    allocas = "{allocas}{line}"
+    e.Allocas = allocas
+}
+
+// A line of the module before its functions: a type or a constant.
+void Global(Emit e, string line) {
+    mut globals = e.Globals
+    e.Globals = ""
+    globals = "{globals}{line}"
+    e.Globals = globals
+}
+
+// The line the instructions that follow belong to.
+void At(Emit e, int line) {
+    if line != e.Here {
+        e.Here = line
+        e.Located = -1
+    }
+}
+
+// A node of metadata after the runtime's: its number.
+int Metadata(Emit e, string node) {
+    id = e.Meta
+    e.Meta = e.Meta + 1
+    mut metadata = e.Metadata
+    e.Metadata = ""
+    metadata = "{metadata}!{id} = {node}\n"
+    e.Metadata = metadata
+    return id
+}
+
+// In a test build, the function's node of the line tables, which the instructions of its body name: ` !dbg !N` for its
+// header; else nothing.
+string Subprogram(Emit e, string name, string symbol, int line) {
+    if e.FileMeta < 0 {
+        return ""
+    }
+
+    e.ScopeFile = PartAt(e.Files, line)
+    file = FileNode(e, e.ScopeFile)
+    own = OwnLine(e.Files, line)
+    e.Scope = Metadata(e, "distinct !DISubprogram(name: \"{name}\", linkageName: \"{symbol}\", scope: !{file}, file: !{file}, line: {own}, type: !{e.TypeMeta}, scopeLine: {own}, spFlags: DISPFlagDefinition, unit: !{e.Unit})")
+    e.Here = line
+    e.Located = -1
+    return " !dbg !{e.Scope}"
+}
+
+// F10: the node of a file of the program in the line tables, by its place among them, each made at its first use but the first file's,
+// which the compile unit names.
+int FileNode(Emit e, int at) {
+    if at == 0 {
+        return e.FileMeta
+    }
+
+    known = e.FileNodes["{at}"] ?? -1
+    if known >= 0 {
+        return known
+    }
+
+    node = Metadata(e, FileText(e, at))
+    e.FileNodes["{at}"] = node
+    return node
+}
+
+// The text of a file's node. Its directory is the compile unit's, since LLVM keeps any other apart and a trace would write it before the
+// name: `.` in a unit of the module's own, and the one the runtime's unit names where its text is joined.
+string FileText(Emit e, int at) {
+    mut folder = "."
+    if e.Rt.Object == "" && e.Rt.Folder != "" {
+        folder = e.Rt.Folder
+    }
+
+    return "!DIFile(filename: \"{Escaped(e.Files[at].Path)}\", directory: \"{folder}\")"
+}
+
+// F10: the scope an instruction of a line stands in: its function's, or where the line is another file's, as a statement of the top-level
+// code of a file after the first is, whose function `main` stands at the program's first line, a node of that function's in the file, as
+// the C# emitter's `Location` writes it.
+int ScopeAt(Emit e, int line) {
+    at = PartAt(e.Files, line)
+    if at == e.ScopeFile {
+        return e.Scope
+    }
+
+    key = "{e.Scope} {at}"
+    known = e.FileNodes[key] ?? -1
+    if known >= 0 {
+        return known
+    }
+
+    node = Metadata(e, "!DILexicalBlockFile(scope: !{e.Scope}, file: !{FileNode(e, at)}, discriminator: 0)")
+    e.FileNodes[key] = node
+    return node
+}
+
+// The place a raise or a write by code passes to the runtime: the constant of the name of the file that holds the line, and the line as
+// that file counts it (F10).
+string Site(Emit e, int line) {
+    at = PartAt(e.Files, line)
+    mut file = e.FileText
+    if at > 0 {
+        file = Constant(e, e.Files[at].Path)
+    }
+
+    return "%kz.str {file}, i32 {OwnLine(e.Files, line)}"
+}
+
+string Temp(Emit e) {
+    e.Temps = e.Temps + 1
+    return "%t{e.Temps}"
+}
+
+string Label(Emit e) {
+    e.Labels = e.Labels + 1
+    return "L{e.Labels}"
+}
+
+void Open(Emit e, string label) {
+    Line(e, "{label}:")
+}
+
+// After a terminator, a block that nothing reaches, so that what the emitter writes after it stands in a block.
+void Ended(Emit e) {
+    Open(e, Label(e))
+}
+
+// The function whose body the emitter wrote, with its allocas first, into the module's code.
+void Close(Emit e, string header) {
+    mut code = e.Code
+    e.Code = ""
+    code = "{code}{header}\nentry:\n{e.Allocas}{e.Body}}\n\n"
+    e.Code = code
+    e.Allocas = ""
+    e.Body = ""
+}
+
+// The text of a string of the IR, a constant's or a name of the metadata's: a byte of printable ASCII but `"` and `\` as it is,
+// every other byte as `\` and its two hexadecimal digits.
+string Escaped(string text) {
+    mut out = Bytes()
+    for b in text.Bytes {
+        if b >= 32 && b <= 126 && b != 34 && b != 92 {
+            out.Add(b)
+        } else {
+            out.AddRange("\\{b:X2}".Bytes)
+        }
+    }
+
+    return string.FromUtf8Lossy(out)
+}
+
+// A constant string of the module: the operand of a `%kz.str` with a static length, which nothing releases; one constant for each
+// text, found again through a map.
+string Constant(Emit e, string text) {
+    known = e.Literals[text] ?? ""
+    if known != "" {
+        return known
+    }
+
+    e.Strings = e.Strings + 1
+    bytes = text.Bytes
+    Global(e, "@\"stage1.s.{e.Strings}\" = private unnamed_addr constant [{bytes.Count} x i8] c\"{Escaped(text)}\", align 1\n")
+    operand = "\{ ptr @\"stage1.s.{e.Strings}\", i64 {bytes.Count} }"
+    e.Literals[text] = operand
+    return operand
+}
+
+// A function of the runtime the program calls, by its name in the IR: where the runtime's object is linked, the module declares it
+// as the runtime's IR defines it.
+string Callee(Emit e, string name) {
+    declaration = e.Rt.Callees[name] ?? ""
+    if declaration != "" {
+        Use(e, name, declaration)
+    }
+
+    return name
+}
+
+// The definitions of the runtime's types that the texts name, and of the types those name in turn, each once.
+string TypesNamed(Runtime rt, List<string> texts) {
+    mut out = ""
+    mut seen = Map<string, int>()
+    mut work = List<string>()
+    for text in texts {
+        work.Add(text)
+    }
+
+    mut i = 0
+    while i < work.Count {
+        for name in TypeNames(work[i]) {
+            definition = rt.Types[name] ?? ""
+            if definition != "" && !seen.ContainsKey(name) {
+                seen[name] = 1
+                out = "{out}{definition}\n"
+                work.Add(definition)
+            }
+        }
+
+        i = i + 1
+    }
+
+    return out
+}
+
+// The names of the types a text of IR names: `%kz.str`, `%"name"`.
+List<string> TypeNames(string text) {
+    bytes = text.Bytes
+    mut names = List<string>()
+    mut at = 0
+    while at < bytes.Count {
+        if bytes[at] == 37 {
+            mut close = at + 1
+            if close < bytes.Count && bytes[close] == 34 {
+                close = close + 1
+                while close < bytes.Count && bytes[close] != 34 {
+                    close = close + 1
+                }
+
+                if close < bytes.Count {
+                    close = close + 1
+                }
+            } else {
+                while close < bytes.Count && (IsLetter(bytes[close]) || IsDigit(bytes[close]) || bytes[close] == 46 || bytes[close] == 36 || bytes[close] == 45) {
+                    close = close + 1
+                }
+            }
+
+            names.Add(string.FromUtf8Lossy(bytes[at..<close]))
+            at = close
+        } else {
+            at = at + 1
+        }
+    }
+
+    return names
+}
+
+void Use(Emit e, string name, string declaration) {
+    if !e.UsedAt.ContainsKey(name) {
+        e.UsedAt[name] = e.Used.Count
+        e.Used.Add(name)
+        e.Declarations.Add(declaration)
+    }
+}
+
+void Push(Emit e) {
+    e.Depth = e.Depth + 1
+}
+
+// V5, V13: a local that nothing read is `unused-variable` at its declaration, a parameter, a loop's variable and an arm's name
+// exempt; two of one scope are two errors, which this compiler does not name. The variables of the scope leave the map of the
+// names in sight.
+void | Fail Pop(Emit e) {
+    mut unused = 0
+    mut line = 0
+    mut name = ""
+    for v in e.Vars {
+        if v.Live && v.Depth == e.Depth && v.Kind == 0 && !v.Read {
+            unused = unused + 1
+            if unused == 1 {
+                line = v.Line
+                name = v.Id
+            }
+        }
+    }
+
+    if unused == 1 {
+        return Fail(line, "unused-variable", "`{name}` is never read (V5)")
+    }
+
+    if unused > 1 {
+        return Unsupported(line, "variables of one scope that nothing reads, an error of unused-variable for each")
+    }
+
+    Leaving(e, e.Regions.Count, e.Depth - 1)
+    mut declared = false
+    for v in e.Vars {
+        if v.Live && v.Depth == e.Depth {
+            v.Live = false
+            e.VarAt.Remove(v.Id)
+            declared = declared || v.Id != ""
+        }
+    }
+
+    if declared && e.Known.Count > 0 {
+        // N9, R3: the counts of the block's variables are let go of; a value held with no name (Hold) is none the C# checker declares
+        e.Known = Unweak(e.Known)
+    }
+
+    e.Depth = e.Depth - 1
+}
+
+int Find(Emit e, string id) => e.VarAt[id] ?? -1
+
+int FindFunction(Emit e, string id) => e.FunctionAt[id] ?? -1
+
+// A name this compiler declares a variable, a parameter or a loop's variable by: not a function's, not one that starts with a
+// capital, which may name a type, and not one of the names every file sees, which the runtime's IR names (`rt.Names`; V9, W1),
+// where the C# compiler gives an error of its own: a lowercase name of that line, which no word of IsRefused holds, is `not
+// supported` here too.
+void | Fail NameAllowed(Emit e, string id, int line) {
+    if IsMember(e, id) {
+        return Fail(line, "redeclared", "`{id}` is visible already, a member of `{e.Class}` (K7, V9)")
+    }
+
+    if FindFunction(e, id) >= 0 || e.CAt.ContainsKey(id) {
+        return Unsupported(line, "a variable named as a function")
+    }
+
+    if !IsLower(id.Bytes[0]) {
+        return Unsupported(line, "a variable whose name starts with a capital")
+    }
+
+    if id == "eprint" {
+        return Fail(line, "redeclared", "`eprint` is a name every file sees (A17)")
+    }
+
+    if e.Sees.ContainsKey(id) {
+        return Unsupported(line, "a variable named as a name every file sees")
+    }
+}
+
+// V9, F16, C6: a declaration of a name that a variable in sight holds, or, in a function, that a variable of the outermost level
+// of the top-level code holds, is `redeclared`.
+void | Fail Fresh(Emit e, string id, int line) {
+    if Find(e, id) >= 0 && IsState(e.Vars[Find(e, id)]) {
+        return Unsupported(line, "a variable named as state outside a function")
+    }
+
+    if Find(e, id) >= 0 {
+        return Fail(line, "redeclared", "`{id}` is declared already (V9)")
+    }
+
+    if e.InFunction && e.TopNames.ContainsKey(id) {
+        return Fail(line, "redeclared", "`{id}` is a top-level variable, whose name a top-level function cannot declare (F16)")
+    }
+
+    NameAllowed(e, id, line)
+}
+
+string Declared(Emit e, string id, Type type, bool isMut, int kind, int line) {
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca {Ir(type)}\n")
+    e.VarAt[id] = e.Vars.Count
+    e.Vars.Add(Var(id, type, isMut, kind, line, e.Depth, slot, false, true))
+    if !e.InFunction && e.Depth == 1 {
+        e.TopNames[id] = 1
+    }
+
+    return slot
+}
+
+// The symbol of a function of the file, as the C# compiler names it, `f.` with its name and the line of its declaration, which a
+// trace shows by its name.
+string Symbol(Emit e, Function f) => "@\"f.{TraceName(e, f)}.{f.Line}\""
+
+// The name a trace gives a function of the file: its own; D16, K7: of the initializer of a field of a `data` type's body the type and
+// the field, and of a class's its class, as the C# compiler names its one function of them all; K14: of a constructor of the body
+// its class and `.new`.
+string TraceName(Emit e, Function f) {
+    if IsConstructor(f) {
+        return "{f.Id.Split(".")[0]}.new"
+    }
+
+    if !f.Id.EndsWith("=") {
+        return f.Id
+    }
+
+    if TheRecord(e, f.Id.Split(".")[0]).Class {
+        return f.Id.Split(".")[0]
+    }
+
+    return f.Id.Substring(0, f.Id.Bytes.Count - 1)
+}
