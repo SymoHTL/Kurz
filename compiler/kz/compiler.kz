@@ -5258,8 +5258,9 @@ Program JoinedProgram(Program a, Program b) {
 
 // F5, F10: the top-level code of a program stands in one file, where it starts, and the first statement of a second file that holds
 // some is `second-top-level` (section 8, the owner, 2026-12-23, issue 904, comment 7985405154, "The one with top-level code
-// (Recommended)"); the C# compiler gives that error for each further file and beside every other error of the program, so this one gives
-// it where no other error is found, and says `not supported` where a third file holds some too.
+// (Recommended)"); the C# compiler gives that error for each further file and beside every other error of the check, so this one gives it
+// where no other error is found, and says `not supported` where a third file holds some too. A program with a file that is not read to
+// its end, a `syntax` error among them, is not checked, and neither compiler gives this error beside it.
 void | Fail SecondStart(List<int> starts, List<FilePart> parts) {
     if starts.Count < 2 {
         return
@@ -5272,7 +5273,7 @@ void | Fail SecondStart(List<int> starts, List<FilePart> parts) {
     return Fail(starts[1], "second-top-level", "the program starts at {Lined(parts, starts[0])}, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)")
 }
 
-// The verdict on a program with another error: that error, or `not supported` where a second file holds top-level code too, since the C#
+// The verdict on a program whose check finds another error: that error, or `not supported` where a second file holds top-level code too, since the C#
 // compiler gives both.
 Fail BesideStart(List<int> starts, Fail f) {
     if starts.Count < 2 || f.Id == "" {
@@ -22905,6 +22906,8 @@ test "the top-level code stands in one file, and a second file with some is seco
     // what this compiler does not read is said at its own line
     check(VerdictOfAll(["int F(int x) => x\nprint(F(x: 1))\n", "print(2)\n"]).StartsWith("a.kz 2 not supported: an argument by the name"))
     check(VerdictOfAll(["x = 1\nprint(missing)\n", "print(2)\n"]).StartsWith("a.kz 2 not supported: "))
+    // a file that cannot be read to its end leaves its error alone, since no program is checked
+    check(VerdictOfAll(["print(1)\n", "\nprint(2)\n", "int F() => (1;)\n"]).StartsWith("c.kz 1 syntax: "))
     // a test, a type and a function are declarations, and no code that starts a program
     check(VerdictOfAll(["print(1)\n", "test \"t\" \{\n    check true\n}\ndata P(int X)\nint F() => 1\n"]) == "ok true")
 }
@@ -22926,13 +22929,13 @@ test "a raise, a print and a line of the line tables name the file they stand in
     check(AllWrite(texts, tables, "!DIFile(filename: \"a.kz\", directory: \".\")"))
     check(AllWrite(texts, tables, "!DILexicalBlockFile(scope: !"))
     check(AllWrite(texts, tables, "!DILocation(line: 2, column: 0, scope: !"))
-    check(!AllWrite(texts, tables, "line: 3, "))
-    check(!AllWrite(texts, tables, "line: 5, "))
+    check(!AllWrite(texts, tables, "line: 4, "))
     // the function of the third file, whose first line is the program's sixth
     check(AllWrite(texts, tables, "!DIFile(filename: \"c.kz\", directory: \".\")"))
     check(AllWrite(texts, tables, "linkageName: \"f.Third.6\""))
     check(!AllWrite(texts, tables, "line: 6, ") && !AllWrite(texts, tables, "scopeLine: 6, "))
-    check(!AllWrite([texts[1]], tables, "!DILexicalBlockFile("))
+    alone = ["\nprint(2)\n"]
+    check(AllWrite(alone, tables, "!DILocation(line: 2, column: 0, scope: !") && !AllWrite(alone, tables, "!DILexicalBlockFile("))
     // where the runtime's text is joined, every file stands in the directory its unit names, the first file's
     match ReadRuntime("{TestRuntime("List")}!llvm.dbg.cu = !\{!0}\n!0 = distinct !DICompileUnit()\n!1 = !DIFile(filename: \"r\", directory: \"a\\5Cb\")\r\n!12 = !DIFile(filename: \"s\", directory: \"c\")\n".Bytes) {
         Runtime r => {

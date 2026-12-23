@@ -2219,7 +2219,7 @@ public sealed partial class Checker
         var constructor = at >= 0 ? bodies[at] : null;
         if (constructor is { IsPub: false } && !ReferenceEquals(CurrentClass() ?? insideOf, symbol))
         {
-            Report(ErrorIds.NotVisible, c.Line, $"the constructor of `{symbol.Name}` at {Lined(constructor.Line)} is private to its class: a constructor is visible outside it with `pub` (F9, K14)");
+            Report(ErrorIds.NotVisible, c.Line, $"the constructor of `{symbol.Name}` at {DeclaredAt(constructor.Line, std is not null && std.model.Classes.Contains(symbol))} is private to its class: a constructor is visible outside it with `pub` (F9, K14)");
             return Typed.Error;
         }
 

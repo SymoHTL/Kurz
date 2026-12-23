@@ -591,7 +591,7 @@ public static partial class Command
 
     /// <summary>
     /// The program the compiler emits for the source and the CPU <paramref name="cpu"/> gives, or null where it refused it, with its lines
-    /// written, named by the source's name, or where the CPU failed; in the build of <c>kurz test</c> (<paramref name="tests"/>), null for a
+    /// written, each named by the file that holds it, or where the CPU failed; in the build of <c>kurz test</c> (<paramref name="tests"/>), null for a
     /// program with no test too, with the command's failure written, so that a run that checked nothing does not look like a pass (Y4, Q6).
     /// Where <paramref name="fatal"/> holds (<c>--warnings-as-errors</c>), each lint is written as an error with its id and its text, and a
     /// program with a lint is null as a program with an error is (E8). <paramref name="fineTimers"/> is <c>--fine-timers</c> (section 6).

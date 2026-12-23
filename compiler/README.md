@@ -537,10 +537,11 @@ Any other command line gets the usage on standard error and the exit code 1:
 since no source grants itself one (R7) *(assumed: the option and its spelling)*; the C# compiler takes the same grants from its own
 caller.
 
-The files `build` and `ir` are given are one program (F10), read in the order given, each to its own end: what one declares the
+The files `build` and `ir` are given are one program (F10), read in the order given, which the caller makes the order of their paths, the one `kurz build`
+reads a folder's files in (F10), for both compilers to place an error in the same file, each to its own end: what one declares the
 others see, an error, a raise and a frame of a trace name the file and its own line, and the first statement of a second file that
-holds top-level code is `second-top-level` (F5), `not supported` where a third holds some too or the program holds any other error, since the
-C# compiler gives a second error there. Stage 1 reads no folder: the files are named, where `kurz build` finds the ones of a folder
+holds top-level code is `second-top-level` (F5), `not supported` where a third holds some too or the check finds any other error, since the
+C# compiler gives a second error there; no error of the check stands beside a `syntax` error of a file, in both. Stage 1 reads no folder: the files are named, where `kurz build` finds the ones of a folder
 that holds `project.kz` *(assumed: the files on the command line)*.
 
 `ir`, a stable tool, takes the words of `build` and writes the IR of the module `build` makes of the files to the output, nothing
@@ -4070,7 +4071,7 @@ ask about it.
 
 A diagnostic is one of three kinds. A compile error carries an id from the table of
 `reference/12-errors.md`, or one of the two ids a rule names and keeps out of the table, L1's
-`invalid-source` and F5's `second-top-level` (the table lists the ids a case can expect, and no case can be a file that is not
+`invalid-source` and F5's `second-top-level` (of the compile errors the table lists the ids a case can expect, and no case can be a file that is not
 UTF-8 or a program of two files), and the line the reference's E1 names; a corpus case pins both and never the message,
 which is free to improve. The front end raises ten ids of the table, `syntax`, `semicolon`,
 `reserved-word`, `braces-required`, `unknown-escape`, `block-indentation`, and the keywords'

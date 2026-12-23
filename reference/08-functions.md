@@ -403,8 +403,8 @@ file is a compile error, as in C#, because nothing says in which order two files
 state outside a function, a `test` block, a `use` line, and a use of a keyword that declares names or only
 adds an entry to a list are no top-level code; and that a folder with none is refused by `kurz build` and
 `kurz run`, `error: no top-level code in shop`, while `kurz test` runs its tests)* The id is not in the
-error table: a case of the corpus is a single file, so no case can expect it, and the table lists the ids a
-case can expect.
+error table: a case of the corpus is a single file, so no case can expect it, and of the compile
+errors the table lists the ids a case can expect.
 
 Case: [functions/top-level.kz](../corpus/functions/top-level.kz)
 ```kurz
@@ -541,7 +541,9 @@ named alone is a program of its own (§2, the owner, 2026-12-23, issue 904, comm
 project.kz"). *(assumed, §2, §8: the files are those whose names end in `.kz`, but for `project.kz` and a name that starts
 with a dot, read in the order of their paths, compared code point by code point; two of them that declare one
 name get the error one file gets, at the second; an error names its file, `shop/users.kz:3`; and while the
-build reads no line of `project.kz`, one that holds more than comments is `not supported`)* `use` brings in another folder or a package: a folder of the project by its path
+build reads no line of `project.kz`, one that holds more than comments is `not supported`; a named folder without `project.kz` is refused, `error: no project.kz in
+the folder`, and `kurz build`, `kurz run` and `kurz test` that name nothing take the current folder where it holds
+`project.kz`)* `use` brings in another folder or a package: a folder of the project by its path
 from the folder of `project.kz`, `use a/util`, and a package by the name of its line in
 `project.kz`, `use json`. A type it holds is visible unqualified, `Json.Parse<T>(text)`, and is named
 through the folder too, `json.Json`; a function at the top of the folder is reached through the

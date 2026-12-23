@@ -1938,7 +1938,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             Assert.Equal((0, "", ""), Processes.Capture(stage1.Executable, Words("half.kz", "start.kz"), directory, CheckLimit));
             var (code, written, error) = Processes.Capture(program, [], directory, CheckLimit);
             Assert.Equal((1, "4"), (code, written.Trim()));
-            Assert.Equal(["error: divide-by-zero at half.kz:3", "  at Half in half.kz:3", "  at main in start.kz:7"], Toolchain.Lines(error));
+            string[] frames = OperatingSystem.IsLinux() ? ["  at Half in half.kz:3", "  at main in start.kz:7"] : [];
+            Assert.Equal(["error: divide-by-zero at half.kz:3", .. frames], Toolchain.Lines(error));
 
             var (secondCode, _, second) = Processes.Capture(stage1.Executable, Words("half.kz", "start.kz", "second.kz"), directory, CheckLimit);
             Assert.Equal(1, secondCode);

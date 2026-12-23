@@ -30,7 +30,7 @@ public sealed record ProgramPath(string Path, bool Folder)
         }
 
         return Directory.Exists(named) ? new ProgramPath(named, true)
-            : System.IO.Path.GetFileName(named) == ProjectFile ? new ProgramPath(System.IO.Path.GetDirectoryName(named) ?? string.Empty, true)
+            : IsProjectFile(System.IO.Path.GetFileName(named)) ? new ProgramPath(System.IO.Path.GetDirectoryName(named) ?? string.Empty, true)
             : new ProgramPath(named, false);
     }
 
@@ -65,7 +65,7 @@ public sealed record ProgramPath(string Path, bool Folder)
         }
 
         var names = Directory.EnumerateFiles(Name).Select(f => System.IO.Path.GetFileName(f)!)
-            .Where(n => n.EndsWith(Extension, StringComparison.Ordinal) && !n.StartsWith('.') && n != ProjectFile).ToList();
+            .Where(n => n.EndsWith(Extension, StringComparison.Ordinal) && !n.StartsWith('.') && !IsProjectFile(n)).ToList();
         names.Sort((a, b) => Encoding.UTF8.GetBytes(a).AsSpan().SequenceCompareTo(Encoding.UTF8.GetBytes(b))); // UTF-8 keeps the order of the code points
         return [.. names.Prepend(ProjectFile).Select(In)];
     }
@@ -82,6 +82,9 @@ public sealed record ProgramPath(string Path, bool Folder)
             return false;
         }
     }
+
+    /// <summary>Whether a file so named is the one <see cref="ProjectFile"/> finds: without regard to case on Windows, as <see cref="Command.SamePath"/> compares.</summary>
+    private static bool IsProjectFile(string name) => string.Equals(name, ProjectFile, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     private string In(string name) => Path.Length == 0 ? name : Path.EndsWith('/') || (OperatingSystem.IsWindows() && Path.EndsWith('\\')) ? Path + name : $"{Path}/{name}";
 
