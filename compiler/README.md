@@ -653,7 +653,9 @@ instances among them, is seen through every other, a change of a list a `mut` fi
 alone inside a method among them (M4, M5), and `assign-immutable` for a field without `mut` (K1), `mut-required` for a change
 of its list and a write of its item; a method's call, the
 instance first, as `this`, and a field and a method of the instance named alone inside a method (K7), `not-visible` for a method
-without `pub` called outside its class (F9); `==` and `!=` by identity for a class with a `mut` field and by the fields for one without (K4); a method named as a field
+without `pub` called outside its class (F9); `==` and `!=` by identity for a class with a `mut` field and by the fields for one without (K4), and by the fields named after
+`equal by` for a class with that clause, a `mut` one among them, in the clause's order, each once, a map in a field that does not
+count holding back no comparison (K5, K8, M9), `equal-by-unknown` for a name that is no field (K8); a method named as a field
 `redeclared` (V9), and one named `Equals` or `GetHashCode` `equals-method` (K5); the print of an instance and a hole of one, its
 class's `pub string Text()`, `no-text` without one and `not-visible` for one without `pub` (A4, A9, A15); and `reference-cycle`
 for a class that reaches itself through the types of its fields with a `mut` field on the way, at the first class of the cycle
@@ -708,7 +710,9 @@ argument that is no UTF-8 ends the process with `invalid-argument` (S13); `eprin
 file sees (A17); a top-level `return` with a value, held to `int`, which ends the program with that exit code at once (F17); and
 `test` blocks, each checked as a function of no parameters whose code sees no top-level variable and no `args` (Y1, Y5) and
 emitted by no build (Y7), and `check` with a `bool` condition inside a test (Y6). It reads `Map<K, V>` (M9) of keys of an
-integer type, a `bool`, a value of an enum or a `string` and of values of every type it reads but an unnamed union: its
+integer type, a `bool`, a value of an enum, a `string` or an instance of a class, which the map finds by its address where its class
+compares by identity and else by its fields that count, each of a key's type (K4, K5, K13), `mutable-key` for a class whose `equal
+by` names a `mut` field, at the line that names the map's type (K12), and of values of every type it reads but an unnamed union: its
 construction, the read of a key, a value of the nullable type `V?`, its write through a `mut` variable and a `mut` field of
 an instance, `ContainsKey`, `Count`, `Remove`, which gives the entry's value or `null`, and `Clear`, a `for` of two names over
 it in the order of its entries (C6, M10) and its text, as a variable's value, a field of a `data` value and of a class, a
@@ -733,7 +737,8 @@ head, which holds what every way into it keeps, and what its condition's end and
 of a postfix `else`, each from what held before them, whose ends a path reaches joined after them, an arm of a `match` that no
 `null` reaches, a type's, a literal's or an `else` after the arm of `null`, knowing the subject's path not null; a call, `print`
 and the text of an instance among them, and an assignment after its value end what was known of a path through a `mut` field of an
-instance, as the C# checker's `CallRan` reads them (N9); the arm of `null` in a `match`, which over a type that holds no `null`
+instance, as the C# checker's `CallRan` reads them (N9), and so do a comparison that reaches a class with an `equal by` and an access
+of a map keyed by one, which the C# checker reads as calls (K5); the arm of `null` in a `match`, which over a type that holds no `null`
 no value reaches, with no error, and a second one `unreachable-arm` (N1, O8); the text of a value that may be `null`, `null`
 where it is, in a hole with a format too (A4, X13); a string's `IndexOf` and a list's `IndexOf` of an item, an `int?` that is
 `null` where none is found, and `argument-mismatch` for an integer the items' type does not take (X1, X9, N1, F14); a nullable
@@ -746,7 +751,8 @@ is its statement or the value that declares a variable whole (M7). In that subse
 `narrowing-conversion`, `sign-mix`, `inexact-literal`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
 `cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`,
-`equals-method`, `ambiguous-call`, `duplicate-function`, `reserved-word`, `throw-needs-value`, `static-mismatch`, `static-state`, `static-cycle`, `constructor-must-chain` and `field-unassigned`, as the
+`equals-method`, `ambiguous-call`, `duplicate-function`, `reserved-word`, `throw-needs-value`, `static-mismatch`, `static-state`, `static-cycle`, `constructor-must-chain`,
+`field-unassigned`, `equal-by-unknown` and `mutable-key`, as the
 rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
 change of case given an argument that none of their forms takes, which it reads before it says `not supported` to a change
@@ -832,7 +838,8 @@ past the range of a `long`, followed by an operator, which the C# checker folds,
 no function of the file taking none and giving a value, or that is overloaded, `with` on a value laid out as a block, with its `{` on a line after it,
 with a field named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
 the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), a class
-with empty parentheses, of a class's body a property that is `static`, of `void` or of a type that lists cases, one read after `?.`, one named `Text` of a thrown
+with empty parentheses, `equal by` on a `data` type, a map's key of a class whose fields that count hold a class whose `equal by`
+names a `mut` field or a type that is no key's, of a class's body a property that is `static`, of `void` or of a type that lists cases, one read after `?.`, one named `Text` of a thrown
 instance and a write of an item into one named alone, a constructor's `mut` parameter, its `: this(...)` that comes back to it, its use of `this`
 or of a method of the instance before every field is assigned, its assignment of a `mut` field that one path reaches with the field assigned and
 another without, its assignment in a loop of a field not assigned before it, and a value of a field that reads one a constructor assigns, a `static` field of another type than those named before or whose value stage 1 folds to no
@@ -905,12 +912,14 @@ emitter lays it out, it widens in place to its own `i32` (S17, S18).
 Of a map it calls the functions of the standard library the C# emitter calls, `MapNew`, `MapKeys`, `MapHash`, `MapFastHash`,
 `MapRoom`, `MapControl`, `MapSlots`, `MapLongLookup`, `MapRehashMark`, `MapRehashPlace`, `MapEmpty`, `MapAdded`, `MapTripped`,
 `MapSwitched`, `MapGrow`, `MapGrown`, `MapCount`, `MapRetain`, `MapRelease`, `MapFree`, `MapShared`, `MapCopy`, `MapErase`,
-`MapClear` and `MapWalk`, the runtime's `RandomFailed` and `ListText`, and `llvm.cttz.i64`, and writes the functions the C#
+`MapClear` and `MapWalk`, of a key of a class that compares by its fields `HashStart`, `HashWord` and `HashEnd`, SipHash-1-3 over the
+words of the fields that count, in a function of the module, `stage1.hash.` with the name of the class (K5, K13), the runtime's `RandomFailed` and `ListText`, and `llvm.cttz.i64`, and writes the functions the C#
 emitter writes for each type of map as functions of the module, `stage1.map.find.` and the like with the name of the type: the
 probe of a key by groups of eight slots, its far form past 65 groups, the rehash, the read, the write, the move onto SipHash-1-3,
 the growth of a block of keys that are no string, `Remove`, `ContainsKey`, `Clear` and the text, as `Emitter.Maps.cs` writes
 them, so that both compilers give one layout and one order of the entries. A map is the address of its block, `null` for a map
-without one, and an entry the key's hash, the key and the value where the key is a string, else the key and the value, as the
+without one, and an entry the key's hash, the key and the value where the key is a string or an instance that compares by its
+fields, else the key and the value, as the
 C# emitter lays them out.
 Where it links the object, its module has a compile unit of its own and the flags of the runtime's module, which name the version
 and the form of the line tables, so that the line tables of both modules reach the program. Its own functions take the C# compiler's symbols,

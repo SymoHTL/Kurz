@@ -721,7 +721,8 @@ public static partial class Command
     /// <c>rt.common.Utf8Lossy.</c>; the program's arguments (S13), <c>rt.sys.Arguments.</c> and <c>rt.common.InvalidArgument.</c>, their
     /// refusal; the end of a top-level <c>return</c> with a value (F17), <c>rt.sys.Exit.</c>; and the block of a map (M9), of a key that
     /// keeps its hash and of one that does not: <c>std.MapKeys.</c> and <c>rt.common.RandomFailed.</c>, the keys of its hash and their
-    /// refusal, <c>std.MapNew.</c>, a block made, <c>std.MapHash.</c>, a key's hash, <c>std.MapFastHash.</c>, <c>std.MapRoom.</c>,
+    /// refusal, <c>std.MapNew.</c>, a block made, <c>std.MapHash.</c>, a key's hash, <c>std.HashStart.</c>, <c>std.HashWord.</c> and
+    /// <c>std.HashEnd.</c>, the hash of a key made of words, which a list as a key reaches, <c>std.MapFastHash.</c>, <c>std.MapRoom.</c>,
     /// <c>std.MapControl.</c> and <c>std.MapSlots.</c>, its probe, <c>std.MapLongLookup.</c>, <c>std.MapRehashMark.</c> and
     /// <c>std.MapRehashPlace.</c>, a probe past its bound and the rehash in place, <c>std.MapEmpty.</c>, <c>std.MapAdded.</c>,
     /// <c>std.MapTripped.</c>, <c>std.MapSwitched.</c>, <c>std.MapGrow.</c> and <c>std.MapGrown.</c>, an entry added and the block switched or
@@ -748,6 +749,7 @@ public static partial class Command
         + "xs.Clear()\nprint(zs)\nys = [s]\nprint(ys)\nb = s.Bytes\nprint(string.FromUtf8Lossy(b))\n"
         + "mut m = Map<string, int>()\nm[s] = n\nprint(m[s] ?? n)\nprint(m.ContainsKey(s))\nfor k, v in m {\n    print(\"{k}{v}\")\n}\n"
         + "print(m)\nw = m\nprint(m.Remove(s) ?? n)\nm.Clear()\nprint(w.Count)\nmut q = Map<int, int>()\nq[n] = n\nprint(q.Count)\n"
+        + "mut h = Map<List<int>, int>()\nh[xs] = n\nprint(h.Count)\n"
         + "i = instant.Now\nprint(i.Elapsed < 1s)\nprint(i.Elapsed)\nclock = timestamp.Now\nprint(clock)\n"
         + "match File.ReadAll(s) {\n    Bytes r => print(r.Count)\n    IoError x => print(x.Code)\n}\n"
         + "print(Hex.Encode(Sha256.Hash(b)))\n"

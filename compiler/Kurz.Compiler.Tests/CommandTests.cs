@@ -432,7 +432,7 @@ public sealed class CommandTests : IDisposable
             "std.MapKeys.", "rt.common.RandomFailed.", "std.MapNew.", "std.MapHash.", "std.MapFastHash.", "std.MapRoom.", "std.MapControl.",
             "std.MapSlots.", "std.MapLongLookup.", "std.MapRehashMark.", "std.MapRehashPlace.", "std.MapEmpty.", "std.MapAdded.", "std.MapTripped.",
             "std.MapSwitched.", "std.MapGrow.", "std.MapGrown.", "std.MapCount.", "std.MapRetain.", "std.MapRelease.", "std.MapFree.",
-            "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.",
+            "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.", "std.HashStart.", "std.HashWord.", "std.HashEnd.",
             "rt.common.TextOfDouble.", "rt.common.TextOfFloat.", "rt.common.FormatDouble.", "rt.common.FormatFloat.", "rt.common.TextOfDuration.",
             "rt.sys.Now.", "rt.common.TextOfTimestamp.", "rt.common.Throw.",
         })
@@ -578,7 +578,7 @@ public sealed class CommandTests : IDisposable
             "std.MapKeys.", "rt.common.RandomFailed.", "std.MapNew.", "std.MapHash.", "std.MapFastHash.", "std.MapRoom.", "std.MapControl.",
             "std.MapSlots.", "std.MapLongLookup.", "std.MapRehashMark.", "std.MapRehashPlace.", "std.MapEmpty.", "std.MapAdded.", "std.MapTripped.",
             "std.MapSwitched.", "std.MapGrow.", "std.MapGrown.", "std.MapCount.", "std.MapRetain.", "std.MapRelease.", "std.MapFree.",
-            "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.",
+            "std.MapShared.", "std.MapCopy.", "std.MapErase.", "std.MapClear.", "std.MapWalk.", "std.HashStart.", "std.HashWord.", "std.HashEnd.",
             "rt.common.TextOfDouble.", "rt.common.TextOfFloat.", "rt.common.FormatDouble.", "rt.common.FormatFloat.", "rt.common.TextOfDuration.",
             "rt.sys.Now.", "rt.common.TextOfTimestamp.", "rt.common.Throw.",
         })

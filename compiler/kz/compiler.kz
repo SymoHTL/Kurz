@@ -789,6 +789,8 @@ bool IsKeyword(string word) => match word {
     "double" => true
     "float" => true
     "this" => true
+    "equal" => true
+    "by" => true
     else => false
 }
 
@@ -1269,9 +1271,10 @@ List<Token> | Fail Lex(Bytes source, int first) {
 
             // F9, K7, K18: `pub` and `static` at the start of a statement or after another modifier (Modifies), where the parser reads
             // them before a member of a type's body alone; L12: a core
-            // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`
+            // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`; K8: the
+            // words of `equal by` after the head of a type (IsClauseWord)
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
-            if IsRefused(word) && !named && !((word == "pub" || word == "static") && tokens.Count > 0 && Modifies(tokens[tokens.Count - 1])) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) {
+            if IsRefused(word) && !named && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static") && tokens.Count > 0 && Modifies(tokens[tokens.Count - 1])) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) {
                 return Unsupported(line, "the word `{word}`")
             }
 
@@ -1308,6 +1311,21 @@ List<Token> | Fail Lex(Bytes source, int first) {
 
 // K7: whether a modifier of a member may stand after the token: a line's end, the `{` of a body or another modifier.
 bool Modifies(Token before) => before.Kind == Tk.Newline || IsSign(before, "\{") || IsWord(before, "pub") || IsWord(before, "static") || IsWord(before, "mut")
+
+// K8: whether the word is the `equal` of `equal by` after a class's name or the `)` of a type's fields, or the `by` after it, which the
+// parser reads after a class's head alone (ParseClause).
+bool IsClauseWord(List<Token> tokens, string word) {
+    if tokens.Count < 2 {
+        return false
+    }
+
+    before = tokens[tokens.Count - 1]
+    if word == "by" {
+        return IsWord(before, "equal")
+    }
+
+    return word == "equal" && (IsSign(before, ")") || IsWord(tokens[tokens.Count - 2], "class"))
+}
 
 // A part of a string literal (LexString): a text, its bytes with each escape read, or a hole, the source of its expression and,
 // after the first `:` outside the brackets inside it, its format (X13).
@@ -1821,8 +1839,9 @@ data Static(int Line, string Owner, string Id, Type Type, bool Mut, bool Pub, bo
 // reads in its place (Constants).
 data Constancy(bool Read, Value Value, Expr Constant)
 
-// A `data` type (D1), whose fields are none where its declaration writes no parentheses (D8), or a class (K1), which may have none.
-data Record(int Line, string Id, List<Field> Fields, bool Class)
+// A `data` type (D1), whose fields are none where its declaration writes no parentheses (D8), or a class (K1), which may have none; the
+// names its `equal by` gives, none where it has no such clause (K8, K15).
+data Record(int Line, string Id, List<Field> Fields, bool Class, List<string> Clause)
 
 // A value of an `enum` (D12), with the number its declaration writes after `=` where it writes one (D18); a name of a `flags` type
 // (D13), with the number written for it (D19), the line of that number, and what its declarations read of it (Bits): the error its
@@ -2304,7 +2323,7 @@ Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
             return Unsupported(Peek(c).Line, "the body of a `data` type without parentheses")
         }
 
-        return Record(word.Line, name.Text, fields, false)
+        return Record(word.Line, name.Text, fields, false, List<string>())
     }
 
     Take(c)
@@ -2341,7 +2360,12 @@ Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
         DataBody(c, name.Text, mut fields, mut methods)
     }
 
-    return Record(word.Line, name.Text, fields, false)
+    if IsWord(Peek(c), "equal") {
+        // K8 gives the clause to a class; the C# checker says `not supported` to it on a `data` type too
+        return Unsupported(word.Line, "`equal by` on a `data` type (K8)")
+    }
+
+    return Record(word.Line, name.Text, fields, false, List<string>())
 }
 
 // D16: the body of a `data` type in braces, as the C# checker's `DeclareDataBodies` reads it: a method, `pub` or not, written as a
@@ -2388,7 +2412,7 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                     return Unsupported(f.Line, "a method named `{f.Id}` of a `data` type, which section 14 leaves open (D16, K5)")
                 }
 
-                if FieldIndex(Record(0, type, fields, false), f.Id) >= 0 {
+                if FieldIndex(Record(0, type, fields, false, List<string>()), f.Id) >= 0 {
                     return Fail(f.Line, "redeclared", "`{f.Id}` is a field of `{type}` already (V9, D16)")
                 }
 
@@ -2403,7 +2427,7 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                     return Unsupported(id.Line, "a field of `void` in the body of a `data` type")
                 }
 
-                if FieldIndex(Record(0, type, fields, false), id.Text) >= 0 {
+                if FieldIndex(Record(0, type, fields, false, List<string>()), id.Text) >= 0 {
                     return Fail(id.Line, "redeclared", "the field `{id.Text}` is declared already (V9)")
                 }
 
@@ -2455,7 +2479,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
     }
 
     mut open = IsSign(Peek(c), "(")
-    if !open && !IsSign(Peek(c), "\{") && !Ends(Peek(c)) {
+    if !open && !IsSign(Peek(c), "\{") && !Ends(Peek(c)) && !IsWord(Peek(c), "equal") {
         return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the name of a class")
     }
 
@@ -2493,11 +2517,42 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
         }
     }
 
+    clause = ParseClause(c)
     if IsSign(Peek(c), "\{") {
         ClassBody(c, name.Text, mut fields, mut methods, mut statics)
     }
 
-    return Record(word.Line, name.Text, fields, true)
+    return Record(word.Line, name.Text, fields, true, clause)
+}
+
+// K8, K15: `equal by` after a class's head, the names of the fields its equality and its hash read, one or more with a comma between,
+// after which the names may go on past the end of the line (L4); none where no `equal` stands. An `equal` without `by` is `syntax` (E4).
+List<string> | Fail ParseClause(Cursor c) {
+    mut clause = List<string>()
+    mut more = IsWord(Peek(c), "equal")
+    if more {
+        Take(c)
+        word = Take(c)
+        if !IsWord(word, "by") {
+            return Fail(word.Line, "syntax", "`by` stands after `equal` (K8)")
+        }
+    }
+
+    while more {
+        name = Take(c)
+        if !IsName(name) {
+            return Unsupported(name.Line, "{Describe(name)} as a field of `equal by`")
+        }
+
+        clause.Add(name.Text)
+        more = IsSign(Peek(c), ",")
+        if more {
+            Take(c)
+            SkipNewlines(c)
+        }
+    }
+
+    return clause
 }
 
 // K7: the body of a class in braces: a method, written as a function (chapter 8), `pub` before one called outside the class (F9), read
@@ -2596,7 +2651,7 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
                     return Unsupported(id.Line, "a field of `void`")
                 }
 
-                if FieldIndex(Record(0, type, fields, true), id.Text) >= 0 {
+                if FieldIndex(Record(0, type, fields, true, List<string>()), id.Text) >= 0 {
                     return Fail(id.Line, "redeclared", "the field `{id.Text}` is declared already (V9)")
                 }
 
@@ -2632,7 +2687,7 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
         }
     }
 
-    if missing.Id != "" && (!constructed || HasPrimary(Record(0, type, fields, true))) {
+    if missing.Id != "" && (!constructed || HasPrimary(Record(0, type, fields, true, List<string>()))) {
         return missing
     }
 }
@@ -4842,7 +4897,13 @@ void | Fail Declarations(Emit e) {
             fields.Add(Field(f.Line, type, f.Id, f.Mut, f.Body, f.Pub))
         }
 
-        records.Add(Record(r.Line, r.Id, fields, r.Class))
+        for id in r.Clause {
+            if FieldIndex(r, id) < 0 {
+                return Fail(r.Line, "equal-by-unknown", "`{id}` is no field of `{r.Id}`: `equal by` names fields of the class (K15)")
+            }
+        }
+
+        records.Add(Record(r.Line, r.Id, fields, r.Class, r.Clause))
     }
 
     e.Records = records
@@ -4856,6 +4917,19 @@ void | Fail Declarations(Emit e) {
     }
 
     HoldsItself(e)
+    // K12, M9: the keys of the maps the fields and the unions name, read once every class has its fields (Resolve)
+    for r in e.Records {
+        for f in r.Fields {
+            HeldKeys(e, f.Type, f.Line)
+        }
+    }
+
+    for a in e.Aliases {
+        for c in ShapeOf(e, UnionOf(a.Id)).Cases {
+            HeldKeys(e, c, a.Line)
+        }
+    }
+
     for r in e.Records {
         if r.Class && Cycles(e, r.Id) {
             return Fail(r.Line, "reference-cycle", "`{r.Id}` can reach itself through its fields, a `mut` one among them (R2)")
@@ -5423,9 +5497,13 @@ bool Reaches(Emit e, Type type, string id, bool changed) {
     return found
 }
 
-// K4: whether two instances of the class compare by identity, a class with a `mut` field, as the C# checker's `ComparesByIdentity`
-// reads it; one without compares by its fields.
+// K4, K8: whether two instances of the class compare by identity, a class with a `mut` field and no `equal by`, as the C# checker's
+// `ComparesByIdentity` reads it; one without a `mut` field compares by its fields, one with the clause by those it names.
 bool ByIdentity(Record r) {
+    if r.Clause.Count > 0 {
+        return false
+    }
+
     for f in r.Fields {
         if f.Mut {
             return true
@@ -5433,6 +5511,78 @@ bool ByIdentity(Record r) {
     }
 
     return false
+}
+
+// D3, K4, K5: the places of the fields `==` and a key's hash read of two values of the type, in their order: every field of a `data` type
+// and of a class that compares by its fields, those `equal by` names, each once, in the clause's order, and none of a class that
+// compares by identity, as the C# checker's `FieldsThatCount` gives them.
+List<int> FieldsThatCount(Record r) {
+    mut counted = List<int>()
+    if r.Class && ByIdentity(r) {
+        return counted
+    }
+
+    for id in r.Clause {
+        at = FieldIndex(r, id)
+        if !counted.Contains(at) {
+            counted.Add(at)
+        }
+    }
+
+    if r.Clause.Count == 0 {
+        for i in 0..<r.Fields.Count {
+            counted.Add(i)
+        }
+    }
+
+    return counted
+}
+
+// M9, T18: whether `==` on two values of the type compares two maps, which take no `==`, through the fields that count (FieldsThatCount),
+// the cases of unions and the items of lists, each type read once (`Seen`), as the C# checker's `HeldEquality` walks them.
+bool ComparesMap(Emit e, Type type) {
+    e.Seen = Map<string, int>()
+    return Compared(e, type, false)
+}
+
+// N9, K5: whether `==` on two values of the type, or the hash of one, reads an instance of a class that names its fields in `equal by`,
+// which N9 counts among the calls, as the C# checker's `ComparesByClause` walks the type.
+bool ComparesByClause(Emit e, Type type) {
+    e.Seen = Map<string, int>()
+    return Compared(e, type, true)
+}
+
+bool Compared(Emit e, Type type, bool clause) {
+    mut found = false
+    match type {
+        MapOf => found = !clause
+        DataOf d => {
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                r = TheRecord(e, d.Name)
+                found = clause && r.Clause.Count > 0
+                for i in FieldsThatCount(r) {
+                    if !found && Compared(e, r.Fields[i].Type, clause) {
+                        found = true
+                    }
+                }
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    if !found && Compared(e, c, clause) {
+                        found = true
+                    }
+                }
+            }
+        }
+        ListOf l => found = Compared(e, ItemOf(e, l), clause)
+        else => found = false
+    }
+
+    return found
 }
 
 // The place of the field of the name among a type's fields, -1 where it has none.
@@ -6298,13 +6448,15 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
             return Unsupported(line, "a map of `void` values")
         }
 
-        if IsMap(key) {
-            // T18: a key is compared with `==`, which a map does not take
-            return Fail(line, "type-mismatch", "a map's key is compared with `==`, which a map does not take (M9, T18)")
+        mut named = ""
+        match key {
+            DataOf d => named = d.Name
+            else => named = ""
         }
 
-        if !IsKey(key) {
-            return Unsupported(line, "a map whose keys are of another type than an `int`, a `long`, a `byte`, a `bool`, a value of an enum or a `string`")
+        // a class whose fields have no type here is read once every class has its fields (HeldKeys)
+        if named == "" || !TheRecord(e, named).Class || e.Blocks.ContainsKey(named) {
+            Keyed(e, key, line)
         }
 
         if IsUnnamed(e, value) && (!IsNullable(e, value) || CasesOf(e, value).Count != 2) {
@@ -6495,20 +6647,97 @@ Type WordType(string name) {
     return Named(name)
 }
 
-// M9: whether a map of this compiler takes keys of the type, whose hash is the hash of the key's one word or of a string's bytes
-// (KeyHash): an integer, a `bool`, a value of an enum and a `string`.
-bool IsKey(Type type) {
+// M9, K12: a key type a map does not take, as the C# checker's `MapOf` judges it: a class whose `equal by` names a `mut` field is
+// `mutable-key`, a map, or a class one of whose fields that count is one, `type-mismatch`, and another type KeyKind does not read is not
+// read.
+void | Fail Keyed(Emit e, Type key, int line) {
+    if IsClass(e, key) {
+        r = TheRecord(e, TypeName(key))
+        for id in r.Clause {
+            if r.Fields[FieldIndex(r, id)].Mut {
+                return Fail(line, "mutable-key", "`{r.Id}` names the `mut` field `{id}` in its `equal by`, so a key's hash changes where the field is assigned: key the map by a copy of the field (K12)")
+            }
+        }
+    }
+
+    e.Seen = Map<string, int>()
+    kind = KeyKind(e, key)
+    if kind == 1 {
+        // T18: a key is compared with `==`, which a map does not take
+        return Fail(line, "type-mismatch", "a map's key is compared with `==`, which a map does not take (M9, T18)")
+    }
+
+    if kind == 2 {
+        return Unsupported(line, "a map whose keys are of another type than an `int`, a `long`, a `byte`, a `bool`, a value of an enum, a `string` or a class of such fields")
+    }
+}
+
+// M9, K4, K5: whether a map of this compiler takes keys of the type, whose hash is the hash of the key's one word or of a string's bytes
+// (KeyHash), 0: an integer, a `bool`, a value of an enum, a `string`, and an instance of a class, hashed by its address where it
+// compares by identity and else by its fields that count, each of such a type (FieldsThatCount), each class read once (`Seen`); 1 for a
+// map, which takes no `==`; 2 for another type, and for a class held in a key whose `equal by` names a `mut` field, which section 14
+// leaves open (K12).
+int KeyKind(Emit e, Type type) {
     if type == IntType() || type == LongType() || type == ByteType() || type == BoolType() || type == StringType() {
-        return true
+        return 0
     }
 
-    mut found = false
+    if IsMap(type) {
+        return 1
+    }
+
+    if IsClass(e, type) {
+        r = TheRecord(e, TypeName(type))
+        if e.Seen.ContainsKey(r.Id) {
+            return 0
+        }
+
+        e.Seen[r.Id] = 1
+        for id in r.Clause {
+            if r.Fields[FieldIndex(r, id)].Mut {
+                return 2
+            }
+        }
+
+        for i in FieldsThatCount(r) {
+            kind = KeyKind(e, r.Fields[i].Type)
+            if kind > 0 {
+                return kind
+            }
+        }
+
+        return 0
+    }
+
+    mut kind = 2
     match type {
-        EnumOf => found = true
-        else => found = false
+        EnumOf => kind = 0
+        else => kind = 2
     }
 
-    return found
+    return kind
+}
+
+// K12, M9: the keys of the maps a type names, read where every class has its fields (Keyed).
+void | Fail HeldKeys(Emit e, Type type, int line) {
+    mut held = List<Type>()
+    match type {
+        ListOf l => held = One(ItemOf(e, l))
+        MapOf m => {
+            Keyed(e, KeyType(e, m.Key), line)
+            held = One(KeyType(e, m.Value))
+        }
+        UnionOf => {
+            if IsUnnamed(e, type) {
+                held = CasesOf(e, type)
+            }
+        }
+        else => held = List<Type>()
+    }
+
+    for t in held {
+        HeldKeys(e, t, line)
+    }
 }
 
 // N1: `T?`, the union of the type and `null`, as the C# compiler's `Types.Nullable` makes it (UnionType).
@@ -6579,14 +6808,14 @@ string Niche(Emit e, Type type) {
 bool IsEmpty(Type c) => c == VoidType() || c == NullType()
 
 // Whether a value of the type is or holds a value of the type `target`, through the fields of `data` values and classes, the cases of
-// unions, the items of lists and the keys and values of maps, each type read once (`Seen`); a map as `target` stands for every map.
+// unions, the items of lists and the keys and values of maps, each type read once (`Seen`).
 bool Holds(Emit e, Type type, Type target) {
     e.Seen = Map<string, int>()
     return HoldsIn(e, type, target)
 }
 
 bool HoldsIn(Emit e, Type type, Type target) {
-    if type == target || (IsMap(type) && IsMap(target)) {
+    if type == target {
         return true
     }
 
@@ -12691,13 +12920,12 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         return Compare(e, op, left, right, BoolType())
     }
 
-    if Holds(e, left.Type, MapOf("", "")) {
-        e.Seen = Map<string, int>()
-        if HoldsClass(e, left.Type) {
-            return Unsupported(b.Line, "`{op}` on values that hold a map and an instance of a class")
-        }
-
+    if ComparesMap(e, left.Type) {
         return Fail(b.Line, "type-mismatch", "`{op}` compares no values that hold a map, which takes no `==` (M9, T18)")
+    }
+
+    if ComparesByClause(e, left.Type) {
+        Unchangeable(e)
     }
 
     same = EqualOf(e, left.Type, left.Ir, right.Ir, true)
@@ -13591,8 +13819,8 @@ string EqualOf(Emit e, Type type, string left, string right, bool ieee) {
     }
 
     if Recursive(e, type) || IsClass(e, type) {
-        // K4: two instances of a class without a `mut` field are equal where their fields are, by a function of the module, since
-        // such a class can hold itself
+        // K4, K5: two instances of a class without a `mut` field are equal where their fields are, and of one with `equal by` where
+        // the fields it names are, by a function of the module, since such a class can hold itself
         same = Temp(e)
         Line(e, "  {same} = call i1 {OtherHelper(e, "equal", type)}({Ir(type)} {left}, {Ir(type)} {right})")
         return same
@@ -13601,11 +13829,11 @@ string EqualOf(Emit e, Type type, string left, string right, bool ieee) {
     return FieldsEqual(e, type, left, right)
 }
 
-// D3: whether every field of two `data` values of one type is equal, each by its own type's equality.
+// D3, K5: whether every field that counts (FieldsThatCount) of two values of one type is equal, each by its own type's equality.
 string FieldsEqual(Emit e, Type type, string left, string right) {
     r = TheRecord(e, TypeName(type))
     mut all = "true"
-    for i in 0..<r.Fields.Count {
+    for i in FieldsThatCount(r) {
         a = FieldOf(e, type, left, i)
         b = FieldOf(e, type, right, i)
         same = Equal(e, r.Fields[i].Type, a, b)
@@ -15040,7 +15268,7 @@ bool IsChange(string id) => id == "Add" || id == "AddRange" || id == "Insert" ||
 // it is (ListIndexOf); every other member is not read, nor a change of a list no variable holds.
 Value | Fail ListRead(Emit e, Call m, Value list) {
     id = After(m.Callee, 1)
-    if id == "IndexOf" && m.Args.Count == 2 && !Holds(e, list.Type, MapOf("", "")) {
+    if id == "IndexOf" && m.Args.Count == 2 && !ComparesMap(e, list.Type) {
         return ListIndexOf(e, m, list)
     }
 
@@ -15052,7 +15280,7 @@ Value | Fail ListRead(Emit e, Call m, Value list) {
         return Fail(m.Line, "argument-mismatch", "`Contains` takes one argument (D11)")
     }
 
-    if Holds(e, list.Type, MapOf("", "")) {
+    if ComparesMap(e, list.Type) {
         return Unsupported(m.Line, "`Contains` on a list whose items hold a map")
     }
 
@@ -15977,7 +16205,7 @@ string OtherHelper(Emit e, string kind, Type type) {
 
 // The body of a function of OtherHelper, by the kind its key starts with.
 void OtherBody(Emit e, string key) {
-    for kind in ["release.ends", "release.listed", "equal", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -16000,6 +16228,12 @@ void KindBody(Emit e, string kind, Type type) {
         all = FieldsEqual(e, type, "%a0", "%a1")
         Line(e, "  ret i1 {all}")
         Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
+    if kind == "hash" {
+        HashBody(e, type)
+        Close(e, "define internal i64 {name}(ptr %a0, {Ir(type)} %a1) \{")
         return
     }
 
@@ -17009,8 +17243,8 @@ string NewSlot(Emit e, string ir) {
 
 // M9: a map is the address of its block, null for a map that never took one, and the block's functions are the standard library's;
 // a slot of the block holds an entry as `{ i64, K, V }`, the hash of its key, the key and the value, where the map keeps the hash,
-// a string's (KeepsHash), and as `{ K, V }` for a key of one word, as the C# emitter's `EntryType` lays it out; the type is defined
-// once in the module.
+// a string's or that of a class that compares by its fields (KeepsHash), and as `{ K, V }` for a key of one word, as the C#
+// emitter's `EntryType` lays it out; the type is defined once in the module.
 string EntryIr(Emit e, Type type) {
     name = "%\"stage1.e.{TypeName(type)}\""
     key = "entry.{TypeName(type)}"
@@ -17018,7 +17252,7 @@ string EntryIr(Emit e, Type type) {
         e.CountAt[key] = 0
         k = KeyOfMap(e, type)
         v = ValueOfMap(e, type)
-        if KeepsHash(k) {
+        if KeepsHash(e, k) {
             Global(e, "{name} = type \{ i64, {Ir(k)}, {Ir(v)} }\n")
         } else {
             Global(e, "{name} = type \{ {Ir(k)}, {Ir(v)} }\n")
@@ -17029,13 +17263,14 @@ string EntryIr(Emit e, Type type) {
 }
 
 // M9: whether a map keeps each entry's hash in its slot, as the C# emitter's `KeepsHash` reads it for the keys of this compiler: a
-// string's, whose hash reads more than one word; a key of one word keeps none, and a growth hashes it again.
-bool KeepsHash(Type key) => key == StringType()
+// string's, and an instance's of a class that compares by its fields (K4, K5), whose hash reads more than one word; a key of one word,
+// an instance hashed by its address among them, keeps none, and a growth hashes it again.
+bool KeepsHash(Emit e, Type key) => key == StringType() || (IsClass(e, key) && !ByIdentity(TheRecord(e, TypeName(key))))
 
 // M9: the address of the key (`at` 0) or of the value (`at` 1) of the entry in a slot, after the hash where the map keeps it.
 string EntryAt(Emit e, Type type, string slot, int at) {
     mut i = at
-    if KeepsHash(KeyOfMap(e, type)) {
+    if KeepsHash(e, KeyOfMap(e, type)) {
         i = at + 1
     }
 
@@ -17053,8 +17288,9 @@ string EntrySize(Emit e, Type type) {
 }
 
 // M9: the hash of a key under the map's block, by the standard library's `MapHash`, the fast hash or SipHash-1-3 under the block's
-// keys, as the C# emitter's `KeyHash` takes it: of a string's bytes, its count without the mark of a block (T15), and of any other key
-// its one word (KeyWord), stored in a slot of 8 bytes.
+// keys, as the C# emitter's `KeyHash` takes it: of a string's bytes, its count without the mark of a block (T15), of an instance that
+// compares by its fields those fields' hashes (`hash`, HashBody), and of any other key its one word (KeyWord), stored in a slot of 8
+// bytes.
 string KeyHash(Emit e, string block, string key, Type type) {
     if type == StringType() {
         bytes = Got(e, "extractvalue %kz.str {key}, 0")
@@ -17063,16 +17299,39 @@ string KeyHash(Emit e, string block, string key, Type type) {
         return Got(e, "call i64 {Fn(e, "std.MapHash.")}(ptr {block}, ptr {bytes}, i64 {count})")
     }
 
+    if KeepsHash(e, type) {
+        return Got(e, "call i64 {OtherHelper(e, "hash", type)}(ptr {block}, {Ir(type)} {key})")
+    }
+
     slot = NewSlot(e, "i64")
     Line(e, "  store i64 {KeyWord(e, key, type)}, ptr {slot}")
     return Got(e, "call i64 {Fn(e, "std.MapHash.")}(ptr {block}, ptr {slot}, i64 8)")
 }
 
+// M9, K5: the hash of the instance `%a1` under the map's block `%a0`, the words of the hashes of its fields that count, in their order
+// (FieldsThatCount), written into one hash by the standard library's `HashStart`, `HashWord` and `HashEnd`, as the C# emitter's
+// `HashBody` writes them, so that two instances equal by those fields have one hash.
+void HashBody(Emit e, Type type) {
+    fields = FieldsOf(e, type)
+    state = NewSlot(e, "[5 x i64]")
+    Line(e, "  call void {Fn(e, "std.HashStart.")}(ptr %a0, ptr {state})")
+    for i in FieldsThatCount(TheRecord(e, TypeName(type))) {
+        word = KeyHash(e, "%a0", FieldOf(e, type, "%a1", i), fields[i].Type)
+        Line(e, "  call void {Fn(e, "std.HashWord.")}(ptr {state}, i64 {word})")
+    }
+
+    Line(e, "  ret i64 {Got(e, "call i64 {Fn(e, "std.HashEnd.")}(ptr {state})")}")
+}
+
 // M9: a key of one word as an `i64`, as the C# emitter's `Word` widens it: an `int` by its sign, a `byte`, a `bool` and a value of an
-// enum by zeros.
+// enum by zeros; K4: an instance that compares by identity by its address, which its count keeps while it is a key.
 string KeyWord(Emit e, string value, Type type) {
     if type == LongType() {
         return value
+    }
+
+    if IsClass(e, type) {
+        return Got(e, "ptrtoint {Ir(type)} {value} to i64")
     }
 
     if type == IntType() {
@@ -17167,9 +17426,19 @@ void CloseSlots(Emit e, SlotWalk w) {
 }
 
 // M9: a map without entries, `Map<K, V>()`, which holds no block before its first entry is written, the address 0; the type first,
-// as the C# checker reads it, so that a type nothing declares is not read whatever the arguments, as NewList reads a list's.
+// as the C# checker reads it, so that a type nothing declares is not read whatever the arguments, as NewList reads a list's; the
+// arguments before a key no map takes (Keyed).
 Value | Fail NewMap(Emit e, Call c) {
-    type = Resolve(e, Named(c.Callee), c.Line, false)
+    type = Resolve(e, Named(c.Callee), c.Line, false) else {
+        Fail f => {
+            if f.Id != "" && c.Args.Count != 0 {
+                return Fail(c.Line, "argument-mismatch", "`Map<K, V>()` takes no arguments (M9)")
+            }
+
+            return f
+        }
+    }
+
     if c.Args.Count != 0 {
         return Fail(c.Line, "argument-mismatch", "`Map<K, V>()` takes no arguments (M9)")
     }
@@ -17197,6 +17466,11 @@ Value | Fail MapRead(Emit e, Call c, Value map) {
     key = KeyOfMap(e, map.Type)
     result = Nullable(e, ValueOfMap(e, map.Type))
     k = Coerce(e, Given(e, c.Args[1], key), key, c.Line)
+    if ComparesByClause(e, key) {
+        // N9, K5: the access runs the key's `==` and its hash, a call where its class names its fields, as the C# checker's `CheckKey` reads it
+        Unchangeable(e)
+    }
+
     t = Got(e, "call {Ir(result)} {OtherHelper(e, "map.get", map.Type)}(ptr {map.Ir}, {Ir(key)} {k.Ir})")
     return Value(result, t, false)
 }
@@ -17229,6 +17503,11 @@ Value | Fail MapWrite(Emit e, Call c) {
     value = Coerce(e, Owned(e, Given(e, c.Args[2], item)), item, c.Line)
     k = Coerce(e, Owned(e, Given(e, c.Args[1], key)), key, c.Line)
     Leave(e)
+    if ComparesByClause(e, key) {
+        // N9, K5: as a read of an entry ends it (MapRead)
+        Unchangeable(e)
+    }
+
     Line(e, "  call void {OtherHelper(e, "map.set", type)}(ptr {slot}, {Ir(key)} {k.Ir}, {Ir(item)} {value.Ir})")
     return Value(VoidType(), "", false)
 }
@@ -17446,7 +17725,7 @@ void ProbeBody(Emit e, Type type, bool far) {
     i = Got(e, "add i64 {position}, {Got(e, "lshr i64 {Got(e, "call i64 @llvm.cttz.i64(i64 {left}, i1 true)")}, 3")}")
     Line(e, "  store i64 {Got(e, "and i64 {left}, {Got(e, "sub i64 {left}, 1")}")}, ptr {marks}")
     slot = Got(e, "getelementptr {entry}, ptr {slots}, i64 {i}")
-    if KeepsHash(k) {
+    if KeepsHash(e, k) {
         Line(e, "  br i1 {Got(e, "icmp eq i64 {Got(e, "load i64, ptr {slot}")}, %a2")}, label %{same}, label %{check}")
     } else {
         // the key compared where its byte matches, as hashbrown compares it
@@ -17513,7 +17792,7 @@ void RehashBody(Emit e, Type type) {
     Open(e, held)
     slot = Got(e, "getelementptr {entry}, ptr {slots}, i64 {i}")
     hash = KeyHash(e, "%a0", EntryKey(e, type, slot), k)
-    if KeepsHash(k) {
+    if KeepsHash(e, k) {
         Line(e, "  store i64 {hash}, ptr {slot}")
     }
 
@@ -17660,7 +17939,7 @@ void SetBody(Emit e, Type type) {
     Line(e, "  br i1 {Got(e, "icmp eq ptr {taken}, null")}, label %{grow}, label %{add}")
     Open(e, grow)
     mut bigger = ""
-    if KeepsHash(k) {
+    if KeepsHash(e, k) {
         bigger = Got(e, "call ptr {Fn(e, "std.MapGrow.")}(ptr {current}, i64 {size}, ptr {asked})")
     } else {
         bigger = Got(e, "call ptr {OtherHelper(e, "map.grow", type)}(ptr {current}, ptr {asked})")
@@ -17737,7 +18016,7 @@ void MoveEntries(Emit e, Type type, string from, string made) {
 
 // M9: the entry of the key and the value written into the slot, with its hash where the map keeps it.
 void PutEntry(Emit e, Type type, string slot, string hash, string key, string value) {
-    if KeepsHash(KeyOfMap(e, type)) {
+    if KeepsHash(e, KeyOfMap(e, type)) {
         Line(e, "  store i64 {hash}, ptr {slot}")
     }
 
@@ -18686,7 +18965,7 @@ Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right, int leftFr
         c = NonNull(e, c)
     }
 
-    if Holds(e, a, MapOf("", "")) || Holds(e, c, MapOf("", "")) {
+    if ComparesMap(e, a) || ComparesMap(e, c) {
         return Unsupported(b.Line, "`{b.Op}` on nullable values that hold a map")
     }
 
@@ -18737,6 +19016,10 @@ Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right, int leftFr
         beside = TestPaths(e, b.Left, leftFrom)
     } else if IsNullable(e, right.Type) && !IsNullable(e, left.Type) {
         beside = TestPaths(e, b.Right, rightFrom)
+    }
+
+    if ComparesByClause(e, common) {
+        Unchangeable(e)
     }
 
     if b.Op == "!=" {
@@ -19401,7 +19684,7 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // strings (T32), a string's search (X1), its part checked, refused and made (X2) and the ends of its trim (X4); a list's block,
 // counted, copied, grown, changed and freed (M3, M9, M11), its text (A4), the bytes of a string and the string of bytes (T15); the program's arguments and their refusal
 // (S13), the end of a top-level `return` with a value (F17); a map's block, made under the system's randomness, counted, copied,
-// probed, grown, rehashed, switched onto SipHash-1-3, changed, walked and freed, the hash of a key, and the end of a program whose
+// probed, grown, rehashed, switched onto SipHash-1-3, changed, walked and freed, the hash of a key, of one word or of several, and the end of a program whose
 // system gave no randomness (M9, M10); the reading of the monotonic clock (S25) and of the wall clock (S15), the text of a timestamp
 // (A16); and a file read whole (S6), the path as C reads it
 // and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
@@ -19474,7 +19757,7 @@ List<string> Wanted() {
     keys.Add("rt.sys.OpenFile.")
     keys.Add("rt.sys.WriteFile.")
     keys.Add("rt.sys.CloseFile.")
-    for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk"] {
+    for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk", "HashStart", "HashWord", "HashEnd"] {
         keys.Add("std.{name}.")
     }
 
@@ -19601,6 +19884,55 @@ test "two instances of a class with a mut field are equal where they are one, of
     fixed = "class P(int X)\na = P(1)\nb = P(1)\nprint(a == b)\n"
     check(Writes(fixed, " = call i1 @\"stage1.equal.P\"(%\"stage1.d.P\" "))
     check(!Writes(fixed, " = icmp eq %\"stage1.d.P\" "))
+}
+
+test "equal by names the fields the equality of a class's instances reads, a mut one among them, in the clause's order, each once (K5, K8)" {
+    a = Field(1, IntType(), "A", true, false, true)
+    b = Field(1, StringType(), "B", false, false, true)
+    check(FieldsThatCount(Record(1, "K", [a, b], true, ["B", "A", "B"])) == [1, 0])
+    check(FieldsThatCount(Record(1, "K", [a, b], true, List<string>())) == List<int>())
+    check(FieldsThatCount(Record(1, "K", [a, b], false, List<string>())) == [0, 1])
+    program = "class U(int Id, mut string Name) equal by Id\na = U(1, \"a\")\nprint(a == U(1, \"b\"))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call i1 @\"stage1.equal.U\"(%\"stage1.d.U\" "))
+    check(!Writes(program, " = icmp eq %\"stage1.d.U\" "))
+    // a name on a line of its own after a comma (L4), a body after the clause, and a class whose fields stand in its body
+    check(Verdict("class U(int A, int B) equal by A,\n    B \{\n    pub int Sum() => A + B\n}\nprint(U(1, 2) == U(1, 2))\nprint(U(1, 2).Sum())\n") == "ok true")
+    check(Verdict("class U equal by N \{\n    pub int N = 1\n}\nprint(U() == U())\n") == "ok true")
+}
+
+test "a name in equal by that is no field is equal-by-unknown, equal without by syntax, and the clause on a data type not supported (K8, K15)" {
+    check(Verdict("class U(int Id) equal by Id, Mail\nprint(U(1) == U(1))\n") == "1 equal-by-unknown")
+    check(Verdict("print(1)\nclass U(int Id) equal by Two \{\n    pub int Two() => 2\n}\nprint(U(1) == U(1))\n") == "2 equal-by-unknown")
+    check(Verdict("class U(int Id) equal Id\nprint(U(1) == U(1))\n") == "1 syntax")
+    check(Verdict("data D(int Id) equal by Id\nprint(D(1) == D(1))\n") == "1 not supported")
+    check(Verdict("class U(int Id) by Id\nprint(U(1) == U(1))\n") == "1 not supported")
+    check(Verdict("equal = 1\nprint(equal)\n") == "1 not supported")
+    // the words elsewhere are the lexer's to refuse, and the clause on a `data` type is named
+    check(ErrorText("by = 1\nprint(by)\n") == "the word `by`")
+    check(ErrorText("print(1)\nequal = 1\nprint(equal)\n") == "the word `equal`")
+    check(ErrorText("class U(int Id) by Id\nprint(U(1) == U(1))\n") == "the word `by`")
+    check(ErrorText("data D(int Id) equal by Id\nprint(D(1) == D(1))\n").StartsWith("`equal by`"))
+}
+
+test "a map the fields that count do not reach holds back no equality of the instances (K5, M9, T18)" {
+    check(Verdict("class A(Map<int, int> M, int Id) equal by Id\na = A(Map<int, int>(), 1)\nprint(a == a)\n") == "ok true")
+    check(Verdict("class A(mut Map<int, int> M)\na = A(Map<int, int>())\nprint(a == a)\nprint([a].Contains(a))\n") == "ok true")
+    check(Verdict("class A(Map<int, int> M)\na = A(Map<int, int>())\nprint(a == a)\n") == "3 type-mismatch")
+    check(Verdict("class A(Map<int, int> M, int Id) equal by M\na = A(Map<int, int>(), 1)\nprint([a] == [a])\n") == "3 type-mismatch")
+}
+
+test "an equality or a map's key that runs a class's equal by ends what a test showed of a path a call can change, as a call does (N9, K5)" {
+    head = "\nclass H(mut int? N)\nvoid Show(H h, K a, List<K> xs, K? k, mut Map<K, int> t) \{\n    if h.N != null \{\n"
+    tail = "\n            print(h.N + 1)\n        }\n    }\n}\nmut m = Map<K, int>()\nShow(H(1), K(1), [K(1)], null, mut m)\n"
+    for shape in ["if a == a \{", "if xs != xs \{", "if k == a \{", "if (t[a] ?? 0) == 0 \{", "if a.Id == 1 \{\n t[a] = 2"] {
+        ended = Verdict("class K(int Id) equal by Id{head}{shape}{tail}")
+        check(ended == "6 nullable-unchecked" || ended == "7 nullable-unchecked")
+        check(Verdict("class K(int Id){head}{shape}{tail}") == "ok true")
+    }
+
+    // what the comparison itself shows holds after it
+    check(Verdict("class K(int Id) equal by Id\nclass H(mut K? N)\nvoid Show(H h, K a) \{\n    if h.N == a \{\n        print(h.N.Id)\n    }\n}\nShow(H(null), K(1))\n") == "ok true")
 }
 
 test "a method is a function of the class that takes the instance first and reads and assigns its fields by their names alone" {
@@ -21601,13 +21933,44 @@ test "a write into a map takes the key and the value over, copies a block other 
     check(!Writes("mut m = Map<int, int>()\nm[1] = 2\nprint(m.Count)\n", "std.MapGrow."))
 }
 
-test "a map's key of a map is type-mismatch, a key of another type than an integer, a bool, an enum or a string not supported, as a map or a nullable type as a case of a named union" {
+test "a map's key of a map is type-mismatch, a key of another type than an integer, a bool, an enum, a string or a class not supported, as a map or a nullable type as a case of a named union" {
     check(Verdict("m = Map<Map<string, int>, bool>()\nprint(m.Count)\n") == "1 type-mismatch")
     check(Verdict("union U(int, Map<string, int>)\nU u = 1\nprint(u)\n") == "1 not supported")
     check(Verdict("union U(int, string?)\nU u = 1\nprint(u)\n") == "1 not supported")
     check(Verdict("m = Map<List<int>, bool>()\nprint(m.Count)\n") == "1 not supported")
     check(Verdict("m = Map<string, int | string>()\nprint(m.Count)\n") == "1 not supported")
     check(Verdict("m = Map<string, int>(1)\nprint(m.Count)\n") == "1 argument-mismatch")
+}
+
+test "an instance is a map's key by its address, or by the hash of its fields that count, which the entry keeps, each of a key's type (K4, K5, M9)" {
+    address = "class T(mut int N)\nmut m = Map<T, int>()\nm[T(1)] = 1\nprint(m.Count)\n"
+    check(Writes(address, " = ptrtoint %\"stage1.d.T\" %"))
+    check(Writes(address, "%\"stage1.e.Map<T, int>\" = type \{ %\"stage1.d.T\", i32 }"))
+    fields = "class T(int N, string S) equal by S\nmut m = Map<T, int>()\nm[T(1, \"a\")] = 1\nprint(m.Count)\n"
+    check(Writes(fields, "%\"stage1.e.Map<T, int>\" = type \{ i64, %\"stage1.d.T\", i32 }"))
+    check(Writes(fields, " = call i64 @\"stage1.hash.T\"(ptr "))
+    check(Writes(fields, "  call void @\"std.HashStart.\"(ptr %a0, ptr %v"))
+    check(Writes(fields, "  call void @\"std.HashWord.\"(ptr %v"))
+    check(Writes(fields, " = call i64 @\"std.HashEnd.\"(ptr %v"))
+    check(Writes(fields, " = getelementptr %\"stage1.b.T\", ptr %a1, i32 0, i32 3\n"))
+    check(!Writes(fields, " = getelementptr %\"stage1.b.T\", ptr %a1, i32 0, i32 2\n"))
+    check(Verdict("class T(int N, double D)\nm = Map<T, int>()\nprint(m.Count)\n") == "2 not supported")
+    // compared by identity, whose fields no hash reads
+    check(Verdict("class T(int N, mut double D)\nm = Map<T, int>()\nprint(m.Count)\n") == "ok true")
+    check(Verdict("class T(Map<int, int> M)\nm = Map<T, int>()\nprint(m.Count)\n") == "2 type-mismatch")
+}
+
+test "a map keyed by a class whose equal by names a mut field is mutable-key at the type's line, held in a key not supported, and after an argument argument-mismatch (K12)" {
+    tag = "class T(mut string N) equal by N\n"
+    check(Verdict("{tag}m = Map<T, int>()\nprint(m.Count)\n") == "2 mutable-key")
+    check(Verdict("{tag}m = Map<T, int>(1)\nprint(m.Count)\n") == "2 argument-mismatch")
+    check(Verdict("{tag}class Out(T Held)\nm = Map<Out, int>()\nprint(m.Count)\n") == "3 not supported")
+    check(Verdict("{tag}int F(Map<T, int> m) => m.Count\nprint(1)\n") == "2 mutable-key")
+    check(Verdict("class T(mut string N, int Id) equal by Id\nm = Map<T, int>()\nprint(m.Count)\n") == "ok true")
+    // a field's type is read before the class after it has its fields
+    check(Verdict("class A(int N, List<Map<T, int>> M)\n{tag}print(1)\n") == "1 mutable-key")
+    check(Verdict("class A(Map<T, int>? M)\nclass T(double D)\nprint(1)\n") == "1 not supported")
+    check(Verdict("class A(Map<T, int> M)\nclass T(int D)\nprint(A(Map<T, int>()).M.Count)\n") == "ok true")
 }
 
 test "a change of a map through a variable without mut is mut-required, and a write of its entry assign-immutable" {

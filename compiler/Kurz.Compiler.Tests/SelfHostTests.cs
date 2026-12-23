@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 566;
+    private static readonly int Floor = 574;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -861,14 +861,15 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// holds it for strings, every map a round changes holding a string of 256 KiB and one map of each round 20,000 entries, whose loss
     /// over the rounds alone passes the count. The program writes over an entry, copies a map and changes the copy by a write, by
     /// <c>Remove</c>, by <c>Clear</c> and through a <c>mut</c> parameter, holds a map in a field of a <c>data</c> value and in a list,
-    /// returns one from a function, clears one that holds lists, walks one and leaves the walk by <c>break</c> and by <c>return</c>, and
-    /// changes one inside its walk; this compiler's program of it prints the same lines.
+    /// returns one from a function, clears one that holds lists, walks one and leaves the walk by <c>break</c> and by <c>return</c>,
+    /// changes one inside its walk, writes over an entry whose key is an instance equal to the one written by its <c>equal by</c>, the
+    /// second instance let go of (K5), and holds instances as keys by their addresses (K4); this compiler's program of it prints the same lines.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_map_it_made_once()
     {
         List<string> printed = ["exit 0", "out: small", "out: [z: [h]]", "out: 19999 n199", "out: r", "out: small", "out: [z: [h]]",
-            "out: 19999 n199", "out: r", "out: small", "out: [z: [h]]", "out: 19999 n199", "out: r", "out: 5700"];
+            "out: 19999 n199", "out: r", "out: small", "out: [z: [h]]", "out: 19999 n199", "out: r", "out: 7200"];
         foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
         {
             Assert.Equal(printed, BuiltByStage1(Maps, name, runtime));
@@ -881,6 +882,10 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_map_it_made_once"/>.</summary>
     private const string Maps = """
         data Shelf(Map<string, int> Counts, int N)
+
+        class Ticket(string Id, mut string Note) equal by Id
+
+        class Tag(mut string Name)
 
         string Grown(string seed, int times) {
             mut s = seed
@@ -981,6 +986,18 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             if First(named).StartsWith("n") {
                 kept = kept + 1
             }
+
+            mut tickets = Map<Ticket, string>()
+            tickets[Ticket(Grown("h", 18), Grown("i", 18))] = "1"
+            tickets[Ticket(Grown("h", 18), "j")] = Grown("J", 18)
+            was = tickets
+            gone = tickets.Remove(Ticket(Grown("h", 18), "")) ?? ""
+            mut tags = Map<Tag, string>()
+            tag = Tag(Grown("u", 18))
+            tags[tag] = "2"
+            tags[Tag(Grown("v", 18))] = "3"
+            tag.Name = "w"
+            kept = kept + tickets.Count + was.Count + gone.Bytes.Count / 262144 + (tags[tag] ?? "").Bytes.Count + tags.Count
 
             if round % 100 == 0 {
                 print(m["k"] ?? "")
