@@ -1,0 +1,17 @@
+// expect: error nullable-unchecked at 16
+// rules: N7
+
+// a chain of `?.` makes a value of its own, so the `mut` argument beside it is no error, and it changes the variable the chain
+// started from after the chain was read
+data Account(string? Email)
+
+string Clear(mut Account? account) {
+    account = null
+    return "a@example.com"
+}
+
+mut Account? a = Account("a@example.com")
+if a?.Email == Clear(mut a) {
+    // the two were equal, and `a` is null here
+    print(a.Email.Bytes.Count)
+}

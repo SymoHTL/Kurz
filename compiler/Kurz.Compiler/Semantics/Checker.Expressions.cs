@@ -31,7 +31,7 @@ public sealed partial class Checker
         model.RecordType(expression, typed); // the last reading stands: a call's literal argument is read a second time, against the parameter of the function picked
         if (expression is NameExpression or MemberAccess)
         {
-            endsAtRead[expression] = changeableEnds; // N9: a call after this read can change what it read
+            endsAtRead[expression] = (changeableEnds, changedPaths.Count); // N7, N9: a change or a call after this read can change what it read
         }
 
         if (expressionDepth == 0)
@@ -1409,7 +1409,7 @@ public sealed partial class Checker
         var (left, right) = cls == OperatorClass.Logical ? Logical(b) : Operands(b.Left, b.Right, expected, cls);
         if (cls == OperatorClass.Comparison)
         {
-            endsAtComparison[b] = changeableEnds; // N3, N9: what a test of the two sides shows held up to here
+            endsAtComparison[b] = (changeableEnds, changedPaths.Count); // N3, N7, N9: what a test of the two sides shows held up to here
         }
 
         if (b.Operator is TokenKind.EqualEqual or TokenKind.NotEqual && !left.IsError && !right.IsError && (Types.NonNull(left.Type) is not null || Types.NonNull(right.Type) is not null))

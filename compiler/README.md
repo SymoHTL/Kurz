@@ -5372,7 +5372,8 @@ round can ask about it by the rule's id.
   which runs after them, knows nothing of such a path; a path through fields without `mut` keeps its
   narrowing, as N7 reads it. A read of a property is such a call, in a test of `null` too, and a path through a property is
   no path a test narrows (K7, issue 893). A comparison shows such a path only where no call runs in it after its read of the
-  path, in the other side or in the index of a `?[` (issue 897). An assignment ends it after its value, and a write into a list or a map
+  path, in the other side or in the index of a `?[` (issue 897), and any path only where no `mut` argument and no assignment in
+  an arm changes it there (N7), as in `a?.Email == Clear(mut a)`, whose chain M7 holds nothing of. An assignment ends it after its value, and a write into a list or a map
   after its value and then its index or key, in the order they run (M4), so `Head = Head.Rest`
   reads a narrowed `Head`, while a call in the value ends it before the index; an assignment of a
   field that the checker refuses narrows nothing *(assumed)*. A write into a list or a map that a

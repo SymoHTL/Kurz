@@ -80,11 +80,13 @@ public sealed partial class Checker
     // N3, N7: what was known after the right side of each `&&` and `||`, which a path the left side showed must still be in
     private readonly Dictionary<BinaryExpression, ImmutableHashSet<NullPath>> afterRight = new(ReferenceEqualityComparer.Instance);
 
-    // N9: how many calls and assignments have ended what was known of every path a call can change, and how many had when each name or
-    // member was read and when each comparison had both its sides, so that a test shows such a path only where none came between the two
+    // N9: how many calls and assignments have ended what was known of every path a call can change, and N7: the targets of the
+    // assignments and the `mut` arguments read, in their order; and how many of both there were when each name or member was read and
+    // when each comparison had both its sides, so that a test shows a path only where none that changes it came between the two
     private int changeableEnds;
-    private readonly Dictionary<Expression, int> endsAtRead = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<BinaryExpression, int> endsAtComparison = new(ReferenceEqualityComparer.Instance);
+    private readonly List<NullPath> changedPaths = [];
+    private readonly Dictionary<Expression, (int Ends, int Changed)> endsAtRead = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<BinaryExpression, (int Ends, int Changed)> endsAtComparison = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
     /// N1: <c>T?</c>, the union <c>T | null</c>. A type parameter's <c>T?</c> is the type that fills it where that type is nullable
@@ -152,12 +154,16 @@ public sealed partial class Checker
     }
 
     /// <summary>
-    /// N9: whether no call the comparison <paramref name="b"/> runs after its read of <paramref name="read"/> can change its path, as the
-    /// other side's in <c>a.Email == Clear(a)</c> and the index's in <c>b.Xs?[Clear(b)] != null</c> can, which set the field after the
-    /// test read it. A change of a path no call can change, a variable's, is refused where the expression has read it (M7).
+    /// N9: whether nothing the comparison <paramref name="b"/> runs after its read of <paramref name="read"/> can change its path: no
+    /// call, for a path a call can change, as the other side's in <c>a.Email == Clear(a)</c> and the index's in
+    /// <c>b.Xs?[Clear(b)] != null</c> can, which set the field after the test read it; and N7, for every path, no <c>mut</c> argument and
+    /// no assignment in an arm whose target it runs through, as in <c>a?.Email == Clear(mut a)</c>, which M7 refuses for
+    /// <c>a.Email</c> and not for the new value a chain makes.
     /// </summary>
     private bool HeldTo(BinaryExpression b, Expression read, NullPath path) =>
-        !Changeable(path) || (endsAtRead.TryGetValue(read, out var from) && endsAtComparison.TryGetValue(b, out var to) && from == to);
+        endsAtRead.TryGetValue(read, out var from) && endsAtComparison.TryGetValue(b, out var to)
+            ? (!Changeable(path) || from.Ends == to.Ends) && !changedPaths.Skip(from.Changed).Take(to.Changed - from.Changed).Any(path.Within)
+            : !Changeable(path);
 
     /// <summary>
     /// N3: what a condition shows where it is true and where it is false: <c>x != null</c> and <c>x == null</c> the paths of
@@ -236,7 +242,11 @@ public sealed partial class Checker
     }
 
     /// <summary>N7: a change of <paramref name="target"/>, an assignment or a <c>mut</c> argument, ends what was known about it and every path through it.</summary>
-    private void EndNarrowing(NullPath target) => frame.Known = frame.Known.Where(p => !p.Within(target)).ToImmutableHashSet();
+    private void EndNarrowing(NullPath target)
+    {
+        changedPaths.Add(target);
+        frame.Known = frame.Known.Where(p => !p.Within(target)).ToImmutableHashSet();
+    }
 
     /// <summary>N7: after an assignment to <paramref name="target"/> of a nullable type, a value whose type has no <c>null</c> makes it known not null.</summary>
     private void Assigned(NullPath? target, KurzType declared, Typed value)
@@ -317,7 +327,7 @@ public sealed partial class Checker
     private Typed CompareNullable(BinaryExpression b, Expression other, Expression literal)
     {
         var typed = CheckNullable(other);
-        endsAtComparison[b] = changeableEnds;
+        endsAtComparison[b] = (changeableEnds, changedPaths.Count);
         if (typed.IsError)
         {
             return new Typed(Types.Bool);

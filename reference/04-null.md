@@ -1218,8 +1218,10 @@ freed before the next line. Assigning a nullable value to a narrowed `mut` varia
 and makes it nullable again from that line on, so a use after it needs a new check (N2). That is what lets a loop walk a chain: `node = node.Next` assigns a nullable
 value to the variable the loop has just checked. The record marks as *(assumed)* what else
 counts as such an assignment: handing the variable to a `mut` parameter (M7), as `ref` does in
-C#, and a call of a `mut` method (M5) on a value that a narrowed path runs through. The cases
-assign.
+C#, and a call of a `mut` method (M5) on a value that a narrowed path runs through. The order
+counts inside a test too: an assignment in an arm, or a `mut` argument, that the test runs after it
+read the variable ends what the test would show of it, as in `a?.Email == Clear(mut a)`. The cases
+assign, and two hand the variable to a `mut` parameter inside a test.
 
 Case: [null/while-narrows.kz](../corpus/null/while-narrows.kz)
 
@@ -1280,6 +1282,93 @@ if email != null {
     print(email.Bytes.Count)
     email = Email(2)
     print(email.Bytes.Count)
+}
+```
+
+Case: [null/chain-mut-argument-ends-narrowing.kz](../corpus/null/chain-mut-argument-ends-narrowing.kz)
+```kurz
+// a chain of `?.` makes a value of its own, so the `mut` argument beside it is no error, and it changes the variable the chain
+// started from after the chain was read
+data Account(string? Email)
+
+string Clear(mut Account? account) {
+    account = null
+    return "a@example.com"
+}
+
+mut Account? a = Account("a@example.com")
+if a?.Email == Clear(mut a) {
+    // the two were equal, and `a` is null here
+    print(a.Email.Bytes.Count)
+}
+```
+
+Case: [null/chain-arm-assignment-ends-narrowing.kz](../corpus/null/chain-arm-assignment-ends-narrowing.kz)
+```kurz
+// an arm of `else` on the right side assigns the variable that the chain on the left side started from
+data NotFound
+
+int | NotFound Find(int id) => NotFound
+
+data Point(int? X)
+
+mut Point? p = Point(7)
+if p?.X == (Find(1) else {
+    NotFound => {
+        p = null
+        7
+    }
+}) {
+    print(p.X + 1)
+}
+```
+
+Case: [null/chain-mut-argument-keeps-narrowing.kz](../corpus/null/chain-mut-argument-keeps-narrowing.kz)
+```kurz
+// a `mut` argument ends nothing of a variable it does not change, nor of a path that the test reads after the call, an assignment
+// in a loop's body nothing of what the loop's last test shows, and an arm's on the right side of `&&` nothing where the value it
+// gives the variable is not `null` either
+data NotFound
+
+data Point(int? X)
+
+int | NotFound Find(int id) => NotFound
+
+Point? Make(int x) => Point(x)
+
+int Drop(mut Point? point) {
+    point = null
+    return 7
+}
+
+int Fill(mut Point? point) {
+    point = Point(8)
+    return 8
+}
+
+mut Point? p = Point(7)
+mut Point? other = Point(1)
+if p?.X == Drop(mut other) {
+    print(p.X + 1)
+}
+
+if Fill(mut p) == p?.X {
+    print(p.X + 1)
+}
+
+while p?.X != 9 {
+    p = Point(9)
+}
+
+print(p.X + 1)
+mut last = Make(1)
+if last?.X == 1 && (Find(1) else {
+    NotFound => {
+        last = Point(11)
+        1
+    }
+}) == 1 {
+    print(last.X ?? 0)
 }
 ```
 
