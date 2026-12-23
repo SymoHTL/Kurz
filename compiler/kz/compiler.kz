@@ -426,7 +426,8 @@ string Indented(string text) {
 // string, the count of a number's digits, their write and the take-over of a string's block), the functions it declares, and where it names an object, the
 // declaration of each function a program calls, by its name, the definition of each of its types, by its name, and the nodes
 // of its module's flags; the number of its compile unit, -1 where it has no line tables, the first number of metadata it leaves
-// free, its text, and the attribute of a probe of the stack after `uwtable` that its functions carry, "" where they carry none.
+// free, its text, the attribute of a probe of the stack after `uwtable` that its functions carry, "" where they carry none, and the
+// directory its compile unit names, "" where it names none.
 data Runtime(
     string Build,
     string Clang,
@@ -452,10 +453,11 @@ data Runtime(
     Bytes Ir,
     Map<string, string> Calls,
     Map<string, int> Numbers,
-    string Probe)
+    string Probe,
+    string Folder)
 
 // The runtime of the tests of stage 1, whose programs are read and not built: it names no function the IR defines.
-Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "")
+Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "", "")
 
 Runtime | Fail ReadRuntime(Bytes text) {
     n = text.Count
@@ -531,6 +533,7 @@ Runtime | Fail ReadRuntime(Bytes text) {
     mut nodeAt = Map<int, int>()
     mut moduleFlags = List<string>()
     mut unit = -1
+    mut folder = ""
     mut free = 0
     unitLine = "!llvm.dbg.cu = !\{!".Bytes
     flagsLine = "!llvm.module.flags = ".Bytes
@@ -635,6 +638,11 @@ Runtime | Fail ReadRuntime(Bytes text) {
                 free = id + 1
             }
 
+            // the first file the C# emitter names is the compile unit's own
+            if folder == "" {
+                folder = FolderOf(Trimmed(text, line, end))
+            }
+
             if object != "" {
                 nodeAt[id] = line
             }
@@ -692,7 +700,18 @@ Runtime | Fail ReadRuntime(Bytes text) {
         }
     }
 
-    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, digest, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls, numbers, probe)
+    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, digest, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls, numbers, probe, folder)
+}
+
+// The directory a node of a file names, `!1 = !DIFile(filename: "a.kz", directory: "/shop")`, as the node writes it, its escapes among it;
+// "" for any other node.
+string FolderOf(string node) {
+    parts = node.Split(", directory: \"")
+    if parts.Count != 2 || !parts[0].Contains(" = !DIFile(") || !parts[1].EndsWith("\")") {
+        return ""
+    }
+
+    return parts[1].Substring(0, parts[1].Bytes.Count - 2)
 }
 
 // The text of a line from `from` to `end`, without the carriage return a line of Windows ends in.
@@ -5437,7 +5456,7 @@ Bytes | Fail Generated(Emit e, Program program) {
     linked = e.Rt.Object != ""
     Declarations(e)
     if e.Rt.Unit >= 0 {
-        e.FileMeta = Metadata(e, "!DIFile(filename: \"{Escaped(e.Files[0].Path)}\", directory: \".\")")
+        e.FileMeta = Metadata(e, FileText(e, 0))
         e.TypeMeta = Metadata(e, "!DISubroutineType(types: !\{})")
         if linked {
             // a compile unit of the module's own, and the flags of the runtime's module, which name the version and the form of the
@@ -9254,9 +9273,20 @@ int FileNode(Emit e, int at) {
         return known
     }
 
-    node = Metadata(e, "!DIFile(filename: \"{Escaped(e.Files[at].Path)}\", directory: \".\")")
+    node = Metadata(e, FileText(e, at))
     e.FileNodes["{at}"] = node
     return node
+}
+
+// The text of a file's node. Its directory is the compile unit's, since LLVM keeps any other apart and a trace would write it before the
+// name: `.` in a unit of the module's own, and the one the runtime's unit names where its text is joined.
+string FileText(Emit e, int at) {
+    mut folder = "."
+    if e.Rt.Object == "" && e.Rt.Folder != "" {
+        folder = e.Rt.Folder
+    }
+
+    return "!DIFile(filename: \"{Escaped(e.Files[at].Path)}\", directory: \"{folder}\")"
 }
 
 // F10: the scope an instruction of a line stands in: its function's, or where the line is another file's, as a statement of the top-level
@@ -22843,6 +22873,14 @@ test "a raise, a print and a line of the line tables name the file they stand in
     check(AllWrite(texts, tables, "linkageName: \"f.Third.6\""))
     check(!AllWrite(texts, tables, "line: 6, ") && !AllWrite(texts, tables, "scopeLine: 6, "))
     check(!AllWrite([texts[1]], tables, "!DILexicalBlockFile("))
+    // where the runtime's text is joined, every file stands in the directory its unit names, the first file's
+    match ReadRuntime("{TestRuntime("List")}!llvm.dbg.cu = !\{!0}\n!0 = distinct !DICompileUnit()\n!1 = !DIFile(filename: \"r\", directory: \"a\\5Cb\")\r\n!12 = !DIFile(filename: \"s\", directory: \"c\")\n".Bytes) {
+        Runtime r => {
+            check(AllWrite(texts, r, "!DIFile(filename: \"a.kz\", directory: \"a\\5Cb\")"))
+            check(AllWrite(texts, r, "!DIFile(filename: \"c.kz\", directory: \"a\\5Cb\")"))
+        }
+        Fail => check(false)
+    }
 }
 
 test "a class is made, its fields read, a mut one assigned through any reference, and every reference holds its one block" {
@@ -23615,7 +23653,7 @@ test "a data type and an enum named as a name every file sees are redeclared at 
 test "a variable, a parameter and a loop's variable named as a name every file sees are not supported" {
     mut names = List<string>()
     names.Add("gauge")
-    rt = Runtime("check", "", "", names, "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "")
+    rt = Runtime("check", "", "", names, "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "", "")
     check(VerdictOn("gauge = 1\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("mut gauge = 1\ngauge = 2\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("print(F(1))\nint F(int gauge) => gauge\n", rt) == "2 not supported")
