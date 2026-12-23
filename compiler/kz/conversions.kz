@@ -1,0 +1,413 @@
+// T4, T5: `add`, `sub` or `mul`, whose overflow a test build raises as `overflow` and a release build wraps.
+Value Arithmetic(Emit e, string instruction, Value l, Value r, Type type, int line) {
+    if e.Release {
+        result = Temp(e)
+        Line(e, "  {result} = {instruction} {Ir(type)} {l.Ir}, {r.Ir}")
+        return Value(type, result, false)
+    }
+
+    return Checked(e, instruction, l, r, type, line)
+}
+
+// T5, T31: the arithmetic that raises `overflow` where the result leaves the type's range, in a test build, and in every build for
+// time values.
+Value Checked(Emit e, string instruction, Value l, Value r, Type type, int line) {
+    t = Ir(type)
+    mut sign = "s"
+    if IsInteger(type) && !IsSigned(type) {
+        sign = "u"
+    }
+
+    intrinsic = "llvm.{sign}{instruction}.with.overflow.{t}"
+    Use(e, intrinsic, "declare \{ {t}, i1 } @{intrinsic}({t}, {t})")
+    pair = Temp(e)
+    overflow = Temp(e)
+    fail = Label(e)
+    ok = Label(e)
+    Line(e, "  {pair} = call \{ {t}, i1 } @{intrinsic}({t} {l.Ir}, {t} {r.Ir})")
+    Line(e, "  {overflow} = extractvalue \{ {t}, i1 } {pair}, 1")
+    Line(e, "  br i1 {overflow}, label %{fail}, label %{ok}")
+    Open(e, fail)
+    Raise(e, "overflow", line)
+    Open(e, ok)
+    result = Temp(e)
+    Line(e, "  {result} = extractvalue \{ {t}, i1 } {pair}, 0")
+    return Value(type, result, false)
+}
+
+// T14, T25: toward zero; by zero `divide-by-zero`; the smallest value by -1 raises `overflow` for `/` in a test build and gives
+// what wrapping gives otherwise, the divisor taken as 1, since the machine traps on it; an unsigned type has no such pair.
+Value Divide(Emit e, bool quotient, Value l, Value r, Type type, int line) {
+    t = Ir(type)
+    zero = Temp(e)
+    fail = Label(e)
+    ok = Label(e)
+    Line(e, "  {zero} = icmp eq {t} {r.Ir}, 0")
+    Line(e, "  br i1 {zero}, label %{fail}, label %{ok}")
+    Open(e, fail)
+    Raise(e, "divide-by-zero", line)
+    Open(e, ok)
+    if !IsSigned(type) {
+        result = Temp(e)
+        mut instruction = "urem"
+        if quotient {
+            instruction = "udiv"
+        }
+
+        Line(e, "  {result} = {instruction} {t} {l.Ir}, {r.Ir}")
+        return Value(type, result, false)
+    }
+
+    mut least = "-2147483648"
+    if type == LongType() {
+        least = "-9223372036854775808"
+    }
+
+    isLeast = Temp(e)
+    isMinusOne = Temp(e)
+    edge = Temp(e)
+    Line(e, "  {isLeast} = icmp eq {t} {l.Ir}, {least}")
+    Line(e, "  {isMinusOne} = icmp eq {t} {r.Ir}, -1")
+    Line(e, "  {edge} = and i1 {isLeast}, {isMinusOne}")
+    if quotient && !e.Release {
+        over = Label(e)
+        fine = Label(e)
+        Line(e, "  br i1 {edge}, label %{over}, label %{fine}")
+        Open(e, over)
+        Raise(e, "overflow", line)
+        Open(e, fine)
+    }
+
+    divisor = Temp(e)
+    result = Temp(e)
+    Line(e, "  {divisor} = select i1 {edge}, {t} 1, {t} {r.Ir}")
+    if quotient {
+        Line(e, "  {result} = sdiv {t} {l.Ir}, {divisor}")
+    } else {
+        Line(e, "  {result} = srem {t} {l.Ir}, {divisor}")
+    }
+
+    return Value(type, result, false)
+}
+
+// T10, T20: a conversion to an integer type, `int(x)`, of an integer: an expression of literals folded in the target, which reaches
+// the literals inside the conversion (L17, FoldIn); a type the value widens into widens it (T23); any other keeps the value where it
+// fits, and where it does not a test build raises `overflow` and a release build wraps it, as an overflow does (T4, T5), as the C#
+// emitter's `EmitConversion` makes it: a negative value fits no unsigned type, an unsigned one with its high bit set no signed one of
+// its width, and a value cut to a narrower type fits where the cut, extended by the target's sign, gives it back, of the other
+// signedness only where it is not negative. Another count of arguments is `argument-mismatch` (T10), and a value that is no
+// integer, a `bool`, a string, a list or a value of a `data` type or an enum, `type-mismatch` (T10, T13); a call with no value and a
+// union are not read.
+Value | Fail Conversion(Emit e, Call c) {
+    Type target = Prim(c.Callee)
+    if c.Args.Count != 1 {
+        return Fail(c.Line, "argument-mismatch", "a conversion to {Article(target)} takes one value (T10)")
+    }
+
+    x = c.Args[0]
+    if Literal(x) && !HasReal(x) && IsInteger(target) {
+        f = FoldIn(x, target)
+        return Value(target, "{f.Value}", true)
+    }
+
+    mut v = Value(NoType(), "", false)
+    if Literal(x) {
+        // L17, T26: the conversion reaches the integer literals inside it, and a real literal keeps its own type
+        v = RealLiteral(e, x, target, true)
+    } else {
+        v = Evaluate(e, x, NoType())
+    }
+
+    if v.Type == VoidType() || IsUnion(v.Type) {
+        return Unsupported(c.Line, "a conversion of a call with no value or of a union")
+    }
+
+    if IsPointer(v.Type) && target == LongType() {
+        // R14: the address a pointer holds
+        Handed(e, v)
+        return Value(target, Got(e, "ptrtoint ptr {v.Ir} to i64"), false)
+    }
+
+    if IsReal(target) || IsReal(v.Type) {
+        return RealConversion(e, c, x, v, target)
+    }
+
+    if !IsInteger(v.Type) {
+        // T10, T13: a `bool`, a string, a list and a value of a `data` type or an enum are no number a conversion takes
+        return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, T13)")
+    }
+
+    if IsConstant(x) {
+        // T6: a constant, a limit among them, converted at the build, `constant-overflow` where it does not fit (`ConvertNumber`)
+        value = ConstantOf(v, c.Line)
+        if !InRange(value, target) {
+            return Fail(c.Line, "constant-overflow", "{value} does not fit {Article(target)} (T6)")
+        }
+
+        return Value(target, "{value}", true)
+    }
+
+    if Widens(v.Type, target) {
+        return Widen(e, v, target)
+    }
+
+    from = Ir(v.Type)
+    to = Ir(target)
+    if !e.Release {
+        mut misfit = ""
+        if Width(target) >= Width(v.Type) {
+            // a signed value into an unsigned type no narrower, or an unsigned one into a signed type of its width
+            misfit = Got(e, "icmp slt {from} {v.Ir}, 0")
+        } else {
+            mut back = "zext"
+            if IsSigned(target) {
+                back = "sext"
+            }
+
+            cut = Got(e, "trunc {from} {v.Ir} to {to}")
+            same = Got(e, "icmp eq {from} {Got(e, "{back} {to} {cut} to {from}")}, {v.Ir}")
+            misfit = Got(e, "xor i1 {same}, true")
+            if IsSigned(target) != IsSigned(v.Type) {
+                misfit = Got(e, "or i1 {misfit}, {Got(e, "icmp slt {from} {v.Ir}, 0")}")
+            }
+        }
+
+        fail = Label(e)
+        ok = Label(e)
+        Line(e, "  br i1 {misfit}, label %{fail}, label %{ok}")
+        Open(e, fail)
+        Raise(e, "overflow", c.Line)
+        Open(e, ok)
+    }
+
+    if Width(target) == Width(v.Type) {
+        return Value(target, v.Ir, false)
+    }
+
+    if Width(target) > Width(v.Type) {
+        // a signed value into a wider unsigned type, which only an unsigned one widens into
+        return Value(target, Got(e, "sext {from} {v.Ir} to {to}"), false)
+    }
+
+    return Value(target, Got(e, "trunc {from} {v.Ir} to {to}"), false)
+}
+
+// T10, T13, T29, T36: a conversion to a time type, `duration(d)`, as the C# checker's `ConvertKind` reads it: one value, else
+// `argument-mismatch` (T10), the type that is converted to reaching a count with a unit of time (UnitValue); of the type itself, kept
+// as it is; a `duration` into a `longduration`, its sign extended, and back, `overflow` in every build where it does not fit, as the C#
+// emitter's `TimeConversion` writes it, and `constant-overflow` for a constant (T6); a value of another time type `type-mismatch`, and
+// of any other type, a literal of a number in the type of its own (L10), `type-mismatch` too. A call with no value and a value of a
+// union are not read.
+Value | Fail TimeConversion(Emit e, Call c) {
+    Type target = Prim(After(c.Callee, 3))
+    if c.Args.Count != 1 {
+        return Fail(c.Line, "argument-mismatch", "a conversion to `{TypeName(target)}` takes one value (T10)")
+    }
+
+    x = c.Args[0]
+    mut Type want = NoType()
+    if UnitOnly(x) {
+        want = target
+    }
+
+    v = Evaluate(e, x, want)
+    if v.Type == target {
+        return v
+    }
+
+    if v.Type == VoidType() || IsUnion(v.Type) {
+        return Unsupported(c.Line, "a conversion to a time type of a call with no value or of a union")
+    }
+
+    mut rule = "T13"
+    if v.Type == InstantType() || target == InstantType() {
+        rule = "T36"
+    }
+
+    if !IsTime(TypeName(v.Type)) {
+        return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, {rule})")
+    }
+
+    if !(IsSpan(v.Type) && IsSpan(target)) && !(IsStamp(v.Type) && IsStamp(target)) {
+        return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is no `{TypeName(target)}` ({rule})")
+    }
+
+    if IsWideTime(target) {
+        return Widen(e, v, target)
+    }
+
+    if v.Fixed {
+        if !WideFits(WideOf(v.Ir), 64) {
+            return Fail(c.Line, "constant-overflow", "the constant does not fit {Article(target)} (T6, T29)")
+        }
+
+        return Value(target, v.Ir, true)
+    }
+
+    cut = Got(e, "trunc i128 {v.Ir} to i64")
+    RaiseUnless(e, Got(e, "icmp eq i128 {Got(e, "sext i64 {cut} to i128")}, {v.Ir}"), c.Line)
+    return Value(target, cut, false)
+}
+
+// T10, T23, T26: a conversion to or from a floating-point type, as the C# checker's `ConvertNumber` and its emitter's `ToFloating`
+// and `FromFloating` make it. A value that is no number is `type-mismatch` (T10, T13). Into a floating-point type: an integer as the
+// nearest value, an integer constant rounded once (ToReal), a `float` as the `double` that holds it, a `double` as the nearest
+// `float`, an infinity beyond its range, which raises nothing. Into an integer type, the fraction dropped toward zero: a constant at
+// the build (TruncatedReal), `constant-overflow` where it is NaN, an infinity or does not fit; at run time a value outside the
+// type's range, NaN among them, raises `overflow` in a test build, and a release build gives the nearest limit, NaN 0, by LLVM's
+// saturating conversion. A constant this compiler keeps no value of, an operation on real constants, which the C# checker folds,
+// is not read where an integer type takes it.
+Value | Fail RealConversion(Emit e, Call c, Expr x, Value v, Type target) {
+    if !IsNumberType(v.Type) {
+        return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, T13)")
+    }
+
+    if IsReal(target) {
+        if v.Type == DoubleType() && target == FloatType() {
+            return Value(target, Got(e, "fptrunc double {v.Ir} to float"), false)
+        }
+
+        return ToReal(e, v, target)
+    }
+
+    if IsConstant(x) {
+        if !v.Fixed {
+            return Unsupported(c.Line, "a conversion to an integer of a real constant this compiler does not fold")
+        }
+
+        value = TruncatedReal(HexValue(v.Ir), target, c.Line)
+        return Value(target, "{value}", true)
+    }
+
+    t = Ir(v.Type)
+    mut instruction = "fptoui"
+    if IsSigned(target) {
+        instruction = "fptosi"
+    }
+
+    if e.Release {
+        mut size = "f64"
+        if v.Type == FloatType() {
+            size = "f32"
+        }
+
+        intrinsic = "llvm.{instruction}.sat.{Ir(target)}.{size}"
+        Use(e, intrinsic, "declare {Ir(target)} @{intrinsic}({t})")
+        return Value(target, Got(e, "call {Ir(target)} @{intrinsic}({t} {v.Ir})"), false)
+    }
+
+    // it fits where it is greater than the least value less one and less than the greatest plus one, which no NaN is; where the
+    // floating-point type does not hold the least less one, it holds nothing between that and the least
+    ends = RangeEnds(target, v.Type == FloatType())
+    low = Got(e, "fcmp {ends[0]} {t} {v.Ir}, {RealIr(RealOf(ends[1], false).Bits)}")
+    high = Got(e, "fcmp olt {t} {v.Ir}, {RealIr(RealOf(ends[2], false).Bits)}")
+    fail = Label(e)
+    ok = Label(e)
+    Line(e, "  br i1 {Got(e, "and i1 {low}, {high}")}, label %{ok}, label %{fail}")
+    Open(e, fail)
+    Raise(e, "overflow", c.Line)
+    Open(e, ok)
+    return Value(target, Got(e, "{instruction} {t} {v.Ir} to {Ir(target)}"), false)
+}
+
+// T26: the test of a floating-point value's fit into an integer type, as the C# emitter's `FromFloating` writes it: the comparison
+// with the least value less one, `ogt`, or where the floating-point type does not hold that value with the least itself, `oge`, the
+// digits of that end, and the digits of the greatest value plus one, which `olt` compares with.
+List<string> RangeEnds(Type target, bool single) {
+    mut ends = List<string>()
+    if !IsSigned(target) {
+        ends.Add("ogt")
+        ends.Add("-1")
+        ends.Add(match Width(target) {
+            8 => "256"
+            16 => "65536"
+            32 => "4294967296"
+            else => "18446744073709551616"
+        })
+        return ends
+    }
+
+    w = Width(target)
+    if w == 64 || (w == 32 && single) {
+        ends.Add("oge")
+    } else {
+        ends.Add("ogt")
+    }
+
+    match w {
+        8 => {
+            ends.Add("-129")
+            ends.Add("128")
+        }
+        16 => {
+            ends.Add("-32769")
+            ends.Add("32768")
+        }
+        32 => {
+            if single {
+                ends.Add("-2147483648")
+            } else {
+                ends.Add("-2147483649")
+            }
+
+            ends.Add("2147483648")
+        }
+        else => {
+            ends.Add("-9223372036854775808")
+            ends.Add("9223372036854775808")
+        }
+    }
+
+    return ends
+}
+
+// T6, T26: a real constant's value, its fraction dropped toward zero, as the decimal digits of an integer of the type, as the C#
+// checker's `ConvertNumber` takes it: NaN and an infinity fit no integer type and a value outside the type's range does not fit it,
+// `constant-overflow`; a value of 2 to the 61st or more, past the bound this compiler folds a `long` in (Bound), as an integer of any
+// size (Wide).
+string | Fail TruncatedReal(long bits, Type target, int line) {
+    field = int((bits >> 52) & 2047)
+    fraction = bits & 4503599627370495
+    if field == 2047 {
+        return Fail(line, "constant-overflow", "NaN or an infinity fits no integer type (T6)")
+    }
+
+    exponent = field - 1023
+    if exponent < 0 {
+        return "0"
+    }
+
+    if exponent >= 61 {
+        if exponent >= 64 || Width(target) < 64 {
+            return Fail(line, "constant-overflow", "the value does not fit {Article(target)} (T6)")
+        }
+
+        w = Wide(bits < 0, BigShift(BigOf(fraction + 4503599627370496), exponent - 52))
+        if (IsSigned(target) && !WideFits(w, 64)) || (!IsSigned(target) && w.Negative) {
+            return Fail(line, "constant-overflow", "{WideText(w)} does not fit {Article(target)} (T6)")
+        }
+
+        return WideText(w)
+    }
+
+    mut long value = fraction + 4503599627370496
+    if exponent <= 52 {
+        for i in exponent..<52 {
+            value = value / 2
+        }
+    } else {
+        for i in 52..<exponent {
+            value = value * 2
+        }
+    }
+
+    if bits < 0 {
+        value = 0 - value
+    }
+
+    if !InRange(value, target) {
+        return Fail(line, "constant-overflow", "{value} does not fit {Article(target)} (T6)")
+    }
+
+    return "{value}"
+}

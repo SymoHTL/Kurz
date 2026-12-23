@@ -1,0 +1,242 @@
+// T32: two strings are ordered by their bytes, the runtime's `Order` compared with 0; the left one is borrowed, kept unchanged while
+// the right one runs by the refusal of an assignment of its variable in an arm of a postfix `else` (ArmAssigns, M7). D18: two
+// values of an enum that numbers its values compare by their numbers, as C# compares them; an enum that numbers none has no order
+// (`enum-number`, D20). An order of the values of another type is not read.
+Value | Fail Order(Emit e, string op, Value left, Value right, int line) {
+    if left.Type == StringType() {
+        order = Temp(e)
+        t = Temp(e)
+        Line(e, "  {order} = call i32 {Fn(e, "rt.common.Order.")}(%kz.str {left.Ir}, %kz.str {right.Ir})")
+        Line(e, "  {t} = icmp {Predicate(op)} i32 {order}, 0")
+        return Value(BoolType(), t, false)
+    }
+
+    mut name = ""
+    match left.Type {
+        EnumOf x => name = x.Name
+        else => name = ""
+    }
+
+    if name == "" {
+        return Unsupported(line, "`{op}` on {Article(left.Type)}")
+    }
+
+    if TheEnum(e, name).Flags {
+        // D13: sets have no order (section 4, issue 452)
+        return Fail(line, "type-mismatch", "`{op}` takes no `{name}` and `{name}` (T18, D13)")
+    }
+
+    if TheEnum(e, name).Values.Count == 0 || !TheEnum(e, name).Values[0].Numbered {
+        return Fail(line, "enum-number", "`{name}` numbers none of its values, so they have no order (D20)")
+    }
+
+    return Compare(e, op, left, right, left.Type)
+}
+
+// T32: the signed comparison of an order with 0 that an operator of order reads.
+string Predicate(string op) => match op {
+    "<" => "slt"
+    "<=" => "sle"
+    ">" => "sgt"
+    else => "sge"
+}
+
+// D3, D12: whether two values of one type are equal: a string by the runtime's `Same`; a `data` value by its fields, each by its
+// own type's equality, every field equal, one without fields equal to itself, one that holds a value of its own type by a function
+// of the module (`equal`, OtherHelper), as the C# emitter's `EqualBody` compares; a value of every other type by its bits.
+string Equal(Emit e, Type type, string left, string right) => EqualOf(e, type, left, right, false)
+
+// D3, M9: whether two values of one type are equal (Equal), where `ieee` holds as `==` finds them equal, as the C# emitter's `Equal`
+// with `ieee` compares: a `double` or a `float` by IEEE's `==`, NaN equal to nothing, in a list's items and in a union's case, and
+// so in the lists and the unions among them; without it, and in every field of a `data` value, by C#'s `Equals`, NaN equal to NaN,
+// so that a value equals itself (section 4, the owner, 2026-10-30, "Equals inside data/keys", "As plain double").
+string EqualOf(Emit e, Type type, string left, string right, bool ieee) {
+    if IsReal(type) {
+        t = Ir(type)
+        same = Got(e, "fcmp oeq {t} {left}, {right}")
+        if ieee {
+            return same
+        }
+
+        bothNaN = Got(e, "and i1 {Got(e, "fcmp uno {t} {left}, {left}")}, {Got(e, "fcmp uno {t} {right}, {right}")}")
+        return Got(e, "or i1 {same}, {bothNaN}")
+    }
+
+    if type == StringType() {
+        same = Temp(e)
+        Line(e, "  {same} = call i1 {Callee(e, e.Rt.Same)}(%kz.str {left}, %kz.str {right})")
+        return same
+    }
+
+    if IsUnion(type) {
+        return UnionEqual(e, type, left, right, ieee)
+    }
+
+    if IsList(type) {
+        return ListEqual(e, type, left, right, ieee)
+    }
+
+    mut record = ""
+    match type {
+        DataOf d => record = d.Name
+        else => record = ""
+    }
+
+    if record == "" || (IsClass(e, type) && ByIdentity(e, TheRecord(e, record))) {
+        // K4, K5: two instances of a class without `equal by` that has a `mut` field or holds a `weak` reference are equal where they
+        // are one, compared by their addresses (ByIdentity)
+        same = Temp(e)
+        Line(e, "  {same} = icmp eq {Ir(type)} {left}, {right}")
+        return same
+    }
+
+    if Recursive(e, type) || IsClass(e, type) {
+        // K4, K5: two instances of a class with neither a `mut` field nor a `weak` reference are equal where their fields are, and of
+        // one with `equal by` where the fields it names are, by a function of the module, since such a class can hold itself
+        same = Temp(e)
+        Line(e, "  {same} = call i1 {OtherHelper(e, "equal", type)}({Ir(type)} {left}, {Ir(type)} {right})")
+        return same
+    }
+
+    return FieldsEqual(e, type, left, right)
+}
+
+// D3, K5: whether every field that counts (FieldsThatCount) of two values of one type is equal, each by its own type's equality.
+string FieldsEqual(Emit e, Type type, string left, string right) {
+    r = TheRecord(e, TypeName(type))
+    mut all = "true"
+    for i in FieldsThatCount(e, r) {
+        a = FieldOf(e, type, left, i)
+        b = FieldOf(e, type, right, i)
+        same = Equal(e, r.Fields[i].Type, a, b)
+        if all == "true" {
+            all = same
+        } else {
+            both = Temp(e)
+            Line(e, "  {both} = and i1 {all}, {same}")
+            all = both
+        }
+    }
+
+    return all
+}
+
+// D3: two values of one union are equal when they hold one case and that case's values are equal, as Rust compares an enum's
+// values (`UnionEqual`).
+string UnionEqual(Emit e, Type type, string left, string right, bool ieee) {
+    l = Value(type, left, false)
+    r = Value(type, right, false)
+    lt = Tag(e, l)
+    rt = Tag(e, r)
+    sameTag = Temp(e)
+    Line(e, "  {sameTag} = icmp eq i8 {lt}, {rt}")
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca i1\n")
+    Line(e, "  store i1 false, ptr {slot}")
+    check = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {sameTag}, label %{check}, label %{done}")
+    Open(e, check)
+    cases = CasesOf(e, type)
+    labels = ByCase(e, l, cases)
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        if IsEmpty(cases[i]) {
+            Line(e, "  store i1 true, ptr {slot}")
+        } else {
+            a = Payload(e, l, cases[i])
+            b = Payload(e, r, cases[i])
+            same = EqualOf(e, cases[i], a.Ir, b.Ir, ieee)
+            Line(e, "  store i1 {same}, ptr {slot}")
+        }
+
+        Line(e, "  br label %{done}")
+    }
+
+    Open(e, done)
+    result = Temp(e)
+    Line(e, "  {result} = load i1, ptr {slot}")
+    return result
+}
+
+Value Compare(Emit e, string op, Value l, Value r, Type type) {
+    mut condition = match op {
+        "==" => "eq"
+        "!=" => "ne"
+        "<" => "slt"
+        "<=" => "sle"
+        ">" => "sgt"
+        else => "sge"
+    }
+
+    // T3: an unsigned type in the order of its values without a sign
+    if IsInteger(type) && !IsSigned(type) && condition.StartsWith("s") {
+        condition = "u{After(condition, 1)}"
+    }
+
+    t = Temp(e)
+    Line(e, "  {t} = icmp {condition} {Ir(type)} {l.Ir}, {r.Ir}")
+    return Value(BoolType(), t, false)
+}
+
+// T18: the right side runs only where the left leaves the answer open.
+Value | Fail EmitLogic(Emit e, Binary b) {
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca i1\n")
+    left = Evaluate(e, b.Left, NoType())
+    if IsNullable(e, left.Type) {
+        return Fail(b.Line, "nullable-unchecked", "{Article(left.Type)} under `{b.Op}` without a check (N2)")
+    }
+
+    if left.Type != BoolType() {
+        return Fail(b.Line, "type-mismatch", "`{b.Op}` takes a `bool` (T18)")
+    }
+
+    // N3: the right side runs where the left is true, of `||` where it is false, with what that shows, and after both holds what held
+    // before the right side and it kept, as the C# checker's `Logical` reads them
+    leftTrue = Showing(e, left, true)
+    leftFalse = Showing(e, left, false)
+    before = e.Known
+    Line(e, "  store i1 {left.Ir}, ptr {slot}")
+    right = Label(e)
+    done = Label(e)
+    if b.Op == "&&" {
+        Line(e, "  br i1 {left.Ir}, label %{right}, label %{done}")
+        e.Known = Both(before, leftTrue)
+    } else {
+        Line(e, "  br i1 {left.Ir}, label %{done}, label %{right}")
+        e.Known = Both(before, leftFalse)
+    }
+
+    Open(e, right)
+    Enter(e)
+    value = Evaluate(e, b.Right, NoType())
+    if IsNullable(e, value.Type) {
+        return Fail(b.Line, "nullable-unchecked", "{Article(value.Type)} under `{b.Op}` without a check (N2)")
+    }
+
+    if value.Type != BoolType() {
+        return Fail(b.Line, "type-mismatch", "`{b.Op}` takes a `bool` (T18)")
+    }
+
+    rightTrue = Showing(e, value, true)
+    rightFalse = Showing(e, value, false)
+    after = e.Known
+    e.Known = Common(before, after)
+    Leave(e)
+    Line(e, "  store i1 {value.Ir}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    t = Temp(e)
+    Line(e, "  {t} = load i1, ptr {slot}")
+    // N3, N7: what the left side showed holds past the right side where the right side kept it (KeptPastRight)
+    if b.Op == "&&" {
+        kept = Common(leftTrue, after)
+        return Shows(e, Value(BoolType(), t, false), Both(kept, rightTrue), Common(leftFalse, Both(kept, rightFalse)))
+    }
+
+    kept = Common(leftFalse, after)
+    return Shows(e, Value(BoolType(), t, false), Common(leftTrue, Both(kept, rightTrue)), Both(kept, rightFalse))
+}

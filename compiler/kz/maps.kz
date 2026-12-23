@@ -1,0 +1,1047 @@
+// ---- maps (M9, M10) --------------------------------------------------------------------------------------------------------
+
+// A value of an instruction, in a temporary of its own.
+string Got(Emit e, string instruction) {
+    t = Temp(e)
+    Line(e, "  {t} = {instruction}")
+    return t
+}
+
+// A slot of the function's allocas, of the IR type given.
+string NewSlot(Emit e, string ir) {
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca {ir}\n")
+    return slot
+}
+
+// M9: a map is the address of its block, null for a map that never took one, and the block's functions are the standard library's;
+// a slot of the block holds an entry as `{ i64, K, V }`, the hash of its key, the key and the value, where the map keeps the hash,
+// a string's or that of a class that compares by its fields (KeepsHash), and as `{ K, V }` for a key of one word, as the C#
+// emitter's `EntryType` lays it out; the type is defined once in the module.
+string EntryIr(Emit e, Type type) {
+    name = "%\"stage1.e.{TypeName(type)}\""
+    key = "entry.{TypeName(type)}"
+    if !e.CountAt.ContainsKey(key) {
+        e.CountAt[key] = 0
+        k = KeyOfMap(e, type)
+        v = ValueOfMap(e, type)
+        if KeepsHash(e, k) {
+            Global(e, "{name} = type \{ i64, {Ir(k)}, {Ir(v)} }\n")
+        } else {
+            Global(e, "{name} = type \{ {Ir(k)}, {Ir(v)} }\n")
+        }
+    }
+
+    return name
+}
+
+// M9: whether a map keeps each entry's hash in its slot, as the C# emitter's `KeepsHash` reads it for the keys of this compiler: a
+// string's, and an instance's of a class that compares by its fields (K4, K5), whose hash reads more than one word; a key of one word,
+// an instance hashed by its address among them, keeps none, and a growth hashes it again.
+bool KeepsHash(Emit e, Type key) => key == StringType() || (IsClass(e, key) && !ByIdentity(e, TheRecord(e, TypeName(key))))
+
+// M9: the address of the key (`at` 0) or of the value (`at` 1) of the entry in a slot, after the hash where the map keeps it.
+string EntryAt(Emit e, Type type, string slot, int at) {
+    mut i = at
+    if KeepsHash(e, KeyOfMap(e, type)) {
+        i = at + 1
+    }
+
+    return Got(e, "getelementptr {EntryIr(e, type)}, ptr {slot}, i32 0, i32 {i}")
+}
+
+string EntryKey(Emit e, Type type, string slot) => Got(e, "load {Ir(KeyOfMap(e, type))}, ptr {EntryAt(e, type, slot, 0)}")
+
+string EntryValue(Emit e, Type type, string slot) => Got(e, "load {Ir(ValueOfMap(e, type))}, ptr {EntryAt(e, type, slot, 1)}")
+
+// M9: the bytes a slot of the map's block takes, as LLVM lays out its entry.
+string EntrySize(Emit e, Type type) {
+    end = Got(e, "getelementptr {EntryIr(e, type)}, ptr null, i32 1")
+    return Got(e, "ptrtoint ptr {end} to i64")
+}
+
+// M9: the hash of a key under the map's block, by the standard library's `MapHash`, the fast hash or SipHash-1-3 under the block's
+// keys, as the C# emitter's `KeyHash` takes it: of a string's bytes, its count without the mark of a block (T15), of an instance that
+// compares by its fields those fields' hashes (`hash`, HashBody), and of any other key its one word (KeyWord), stored in a slot of 8
+// bytes.
+string KeyHash(Emit e, string block, string key, Type type) {
+    if type == StringType() {
+        bytes = Got(e, "extractvalue %kz.str {key}, 0")
+        whole = Got(e, "extractvalue %kz.str {key}, 1")
+        count = Got(e, "and i64 {whole}, 9223372036854775807")
+        return Got(e, "call i64 {Fn(e, "std.MapHash.")}(ptr {block}, ptr {bytes}, i64 {count})")
+    }
+
+    if KeepsHash(e, type) {
+        return Got(e, "call i64 {OtherHelper(e, "hash", type)}(ptr {block}, {Ir(type)} {key})")
+    }
+
+    slot = NewSlot(e, "i64")
+    Line(e, "  store i64 {KeyWord(e, key, type)}, ptr {slot}")
+    return Got(e, "call i64 {Fn(e, "std.MapHash.")}(ptr {block}, ptr {slot}, i64 8)")
+}
+
+// M9, K5: the hash of the instance `%a1` under the map's block `%a0`, the words of the hashes of its fields that count, in their order
+// (FieldsThatCount), written into one hash by the standard library's `HashStart`, `HashWord` and `HashEnd`, as the C# emitter's
+// `HashBody` writes them, so that two instances equal by those fields have one hash.
+void HashBody(Emit e, Type type) {
+    fields = FieldsOf(e, type)
+    state = NewSlot(e, "[5 x i64]")
+    Line(e, "  call void {Fn(e, "std.HashStart.")}(ptr %a0, ptr {state})")
+    for i in FieldsThatCount(e, TheRecord(e, TypeName(type))) {
+        word = KeyHash(e, "%a0", FieldOf(e, type, "%a1", i), fields[i].Type)
+        Line(e, "  call void {Fn(e, "std.HashWord.")}(ptr {state}, i64 {word})")
+    }
+
+    Line(e, "  ret i64 {Got(e, "call i64 {Fn(e, "std.HashEnd.")}(ptr {state})")}")
+}
+
+// M9: a key of one word as an `i64`, as the C# emitter's `Word` widens it: an `int` by its sign, a `byte`, a `bool` and a value of an
+// enum by zeros; K4: an instance that compares by identity by its address, which its count keeps while it is a key.
+string KeyWord(Emit e, string value, Type type) {
+    if type == LongType() || IsTime(TypeName(type)) {
+        return value
+    }
+
+    if IsClass(e, type) {
+        return Got(e, "ptrtoint {Ir(type)} {value} to i64")
+    }
+
+    if type == IntType() {
+        return Got(e, "sext i32 {value} to i64")
+    }
+
+    return Got(e, "zext {Ir(type)} {value} to i64")
+}
+
+// M10: the mark a loop over a map leaves among the values its statement holds, which ends the loop's count on the block (Released).
+Type WalkType() => Named("walk")
+
+// M9, M10: the walk of the slots with an entry of a map's block (OpenSlots), and the labels it goes on at and ends at.
+data SlotWalk(string Check, string Onward, string Done, string Slot)
+
+// M9, M10: the walk of the slots with an entry of a map's block, in the order of its slots, or `backward`, as the C# emitter's
+// `EachSlot` walks them: a group's 8 control bytes read as one word, its slots with an entry, whose bytes have the high bit clear,
+// marked, and taken lowest first by counting trailing zeros, or, backward, from the last group, highest first by counting leading
+// zeros, each mark cleared before the body runs with the slot's address, `Slot`. The body goes on at `Onward`, which CloseSlots
+// starts, and the walk ends at `done`, which CloseSlots opens.
+SlotWalk OpenSlots(Emit e, string block, Type type, bool backward, string done) {
+    entry = EntryIr(e, type)
+    if backward {
+        Use(e, "llvm.ctlz.i64", "declare i64 @llvm.ctlz.i64(i64, i1)")
+    } else {
+        Use(e, "llvm.cttz.i64", "declare i64 @llvm.cttz.i64(i64, i1)")
+    }
+
+    room = Got(e, "sext i32 {Got(e, "call i32 {Fn(e, "std.MapRoom.")}(ptr {block})")} to i64")
+    control = Got(e, "call ptr {Fn(e, "std.MapControl.")}(ptr {block})")
+    slots = Got(e, "call ptr {Fn(e, "std.MapSlots.")}(ptr {block})")
+    group = NewSlot(e, "i64")
+    marks = NewSlot(e, "i64")
+    if backward {
+        last = Got(e, "and i64 {Got(e, "add i64 {room}, 7")}, -8")
+        Line(e, "  store i64 {last}, ptr {group}")
+    } else {
+        // past the last group the forward walk reads
+        Line(e, "  store i64 -8, ptr {group}")
+    }
+
+    Line(e, "  store i64 0, ptr {marks}")
+    check = Label(e)
+    load = Label(e)
+    read = Label(e)
+    take = Label(e)
+    onward = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    left = Got(e, "load i64, ptr {marks}")
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {left}, 0")}, label %{load}, label %{take}")
+    Open(e, load)
+    mut step = "add"
+    mut more = "icmp slt i64"
+    mut end = room
+    if backward {
+        step = "sub"
+        more = "icmp sge i64"
+        end = "0"
+    }
+
+    at = Got(e, "{step} i64 {Got(e, "load i64, ptr {group}")}, 8")
+    Line(e, "  store i64 {at}, ptr {group}")
+    Line(e, "  br i1 {Got(e, "{more} {at}, {end}")}, label %{read}, label %{done}")
+    Open(e, read)
+    word = Got(e, "load i64, ptr {Got(e, "getelementptr i8, ptr {control}, i64 {at}")}")
+    // 255 and 128 hold no entry
+    Line(e, "  store i64 {Got(e, "and i64 {Got(e, "xor i64 {word}, -1")}, -9187201950435737472")}, ptr {marks}")
+    Line(e, "  br label %{check}")
+    Open(e, take)
+    mut i = ""
+    if backward {
+        high = Got(e, "sub i64 63, {Got(e, "call i64 @llvm.ctlz.i64(i64 {left}, i1 true)")}")
+        i = Got(e, "add i64 {Got(e, "load i64, ptr {group}")}, {Got(e, "lshr i64 {high}, 3")}")
+        Line(e, "  store i64 {Got(e, "xor i64 {left}, {Got(e, "shl i64 1, {high}")}")}, ptr {marks}")
+    } else {
+        low = Got(e, "call i64 @llvm.cttz.i64(i64 {left}, i1 true)")
+        i = Got(e, "add i64 {Got(e, "load i64, ptr {group}")}, {Got(e, "lshr i64 {low}, 3")}")
+        Line(e, "  store i64 {Got(e, "and i64 {left}, {Got(e, "sub i64 {left}, 1")}")}, ptr {marks}")
+    }
+
+    slot = Got(e, "getelementptr {entry}, ptr {slots}, i64 {i}")
+    return SlotWalk(check, onward, done, slot)
+}
+
+// M9, M10: the end of a walk of OpenSlots: the body goes on to the slot after it, and the walk's end follows.
+void CloseSlots(Emit e, SlotWalk w) {
+    Line(e, "  br label %{w.Onward}")
+    Open(e, w.Onward)
+    Line(e, "  br label %{w.Check}")
+    Open(e, w.Done)
+}
+
+// M9: a map without entries, `Map<K, V>()`, which holds no block before its first entry is written, the address 0; the type first,
+// as the C# checker reads it, so that a type nothing declares is not read whatever the arguments, as NewList reads a list's; the
+// arguments before a key no map takes (Keyed).
+Value | Fail NewMap(Emit e, Call c) {
+    type = Resolve(e, Named(c.Callee), c.Line, false) else {
+        Fail f => {
+            if f.Id != "" && c.Args.Count != 0 {
+                return Fail(c.Line, "argument-mismatch", "`Map<K, V>()` takes no arguments (M9)")
+            }
+
+            return f
+        }
+    }
+
+    if c.Args.Count != 0 {
+        return Fail(c.Line, "argument-mismatch", "`Map<K, V>()` takes no arguments (M9)")
+    }
+
+    return Value(type, "null", true)
+}
+
+// M9: the count of a map's entries, by the standard library's `MapCount`, 0 for a map without a block.
+string MapCount(Emit e, string map) => Got(e, "call i32 {Fn(e, "std.MapCount.")}(ptr {map})")
+
+// M9: whether a change of a map goes through the place: a variable that holds a map, or a field of an instance that holds one (MapOwner).
+bool IsMapPlace(Emit e, Expr target) {
+    if MapOwner(e, target) != "" {
+        return true
+    }
+
+    at = Find(e, Root(target))
+    return at >= 0 && IsMap(e.Vars[at].Type)
+}
+
+// M9: `map[key]`, the value of the key's entry or `null`, of the type `V?` (N1; a nullable `V` as it is), a value of its own the
+// caller makes a loose value of the region, counted once more than the map counts it (`map.get`), as the C# emitter's `EmitMapRead` reads it: the map before
+// its key.
+Value | Fail MapRead(Emit e, Call c, Value map) {
+    key = KeyOfMap(e, map.Type)
+    result = Nullable(e, ValueOfMap(e, map.Type))
+    k = Coerce(e, Given(e, c.Args[1], key), key, c.Line)
+    if ComparesByClause(e, key) {
+        // N9, K5: the access runs the key's `==` and its hash, a call where its class names its fields, as the C# checker's `CheckKey` reads it
+        Unchangeable(e)
+    }
+
+    t = Got(e, "call {Ir(result)} {OtherHelper(e, "map.get", map.Type)}(ptr {map.Ir}, {Ir(key)} {k.Ir})")
+    return Value(result, t, false)
+}
+
+// M9, M4: `map[key] = value` through a `mut` variable or parameter, or a `mut` field of an instance (K1), the value first, then the
+// key, then the place, which the map takes both over at (`map.set`), as the C# emitter's `EmitMapWrite` reads them; through a variable
+// without `mut` `assign-immutable`, before the value and the key, as ItemWrite reads a list's.
+Value | Fail MapWrite(Emit e, Call c) {
+    type = ListTypeOf(e, c.Args[0])
+    key = KeyOfMap(e, type)
+    item = ValueOfMap(e, type)
+    name = Root(c.Args[0])
+    found = Find(e, name)
+    if name != "" && found >= 0 && !e.Vars[found].Mut {
+        // D4, M4: the C# checker gives `assign-immutable` and reads on, so that a value or a key that is an error too gives a second
+        // error, which stage 1 does not give
+        mut second = false
+        match WrittenEntry(e, c, key, item) {
+            Value => second = false
+            Fail => second = true
+        }
+
+        if second {
+            return Unsupported(c.Line, "a write of an entry through a variable without `mut` whose value or key is an error too")
+        }
+    }
+
+    slot = ListPlace(e, c.Args[0], "assign-immutable", c.Line)
+    Enter(e)
+    value = Coerce(e, Owned(e, Given(e, c.Args[2], item)), item, c.Line)
+    k = Coerce(e, Owned(e, Given(e, c.Args[1], key)), key, c.Line)
+    Leave(e)
+    if ComparesByClause(e, key) || MapOwner(e, c.Args[0]) != "" {
+        // N9, K5: as a read of an entry ends it (MapRead), and as a write of an item into an instance's list does (ItemWrite)
+        Unchangeable(e)
+    }
+
+    Line(e, "  call void {OtherHelper(e, "map.set", type)}(ptr {slot}, {Ir(key)} {k.Ir}, {Ir(item)} {value.Ir})")
+    // N9, R3: as a write of an item (ItemWrite)
+    e.Known = Unweak(e.Known)
+    return Value(VoidType(), "", false)
+}
+
+// The value and the key of a write of an entry, read as MapWrite reads them, for their errors alone.
+Value | Fail WrittenEntry(Emit e, Call c, Type key, Type item) {
+    given = Coerce(e, Given(e, c.Args[2], item), item, c.Line)
+    k = Coerce(e, Given(e, c.Args[1], key), key, c.Line)
+    return Value(given.Type, k.Ir, false)
+}
+
+// M9, M5: a call of a member of a map a variable or a field of an instance holds: `Remove` and `Clear` change the map through its
+// place (ListPlace), `mut-required` where it is no `mut` one, after their arguments are read, as the C# checker's `CheckMapMethod`
+// reads them; `ContainsKey` reads it (MapCall).
+Value | Fail EmitMapCall(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    if id != "Remove" && id != "Clear" {
+        map = Evaluate(e, m.Args[0], NoType())
+        return MapCall(e, m, map)
+    }
+
+    type = ListTypeOf(e, m.Args[0])
+    if id == "Clear" {
+        if m.Args.Count != 1 {
+            return Fail(m.Line, "argument-mismatch", "`Clear` takes no argument (M9)")
+        }
+
+        place = ListPlace(e, m.Args[0], "mut-required", m.Line)
+        Line(e, "  call void {OtherHelper(e, "map.clear", type)}(ptr {place})")
+        return Value(VoidType(), "", false)
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`Remove` takes the key alone (M9)")
+    }
+
+    key = KeyOfMap(e, type)
+    k = Coerce(e, Handed(e, Given(e, m.Args[1], key)), key, m.Line)
+    slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
+    result = Nullable(e, ValueOfMap(e, type))
+    t = Got(e, "call {Ir(result)} {OtherHelper(e, "map.remove", type)}(ptr {slot}, {Ir(key)} {k.Ir})")
+    return Value(result, t, false)
+}
+
+// M9: `ContainsKey` of a map, whether it has an entry of the key (`map.contains`), the map read before its key, as the C# emitter's
+// `EmitMapContainsKey` reads them; a change of a map no place holds, and another member, are not read.
+Value | Fail MapCall(Emit e, Call m, Value map) {
+    id = After(m.Callee, 1)
+    if id == "Remove" || id == "Clear" {
+        return Unsupported(m.Line, "a change of a map that no variable holds")
+    }
+
+    if id != "ContainsKey" {
+        return Unsupported(m.Line, "the member `{id}` of a map")
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`ContainsKey` takes the key alone (M9)")
+    }
+
+    key = KeyOfMap(e, map.Type)
+    k = Coerce(e, Handed(e, Given(e, m.Args[1], key)), key, m.Line)
+    t = Got(e, "call i1 {OtherHelper(e, "map.contains", map.Type)}(ptr {map.Ir}, {Ir(key)} {k.Ir})")
+    return Value(BoolType(), t, false)
+}
+
+// C6, M10: `for key, value in map`, the block run for each entry in the order of the map's slots, over the map as it was when the
+// loop started, as the C# emitter's `EmitForInMap` runs it: the loop holds the map's block, so that a write to the map's variable in
+// the block copies it first (M3), and counts itself on it (`MapWalk`), which the end of the statement's region ends, at its end, a
+// `break` or a `return` (Released); the names are the entry's key and value, borrowed from that block, as a loop's variable over a
+// list is. `for e in map`, whose value is an `Entry<K, V>`, is not read.
+void | Fail EmitForInMap(Emit e, For f, Value map) {
+    if f.Second == "" {
+        return Unsupported(f.Line, "a `for` of one name over a map, whose value is an `Entry<K, V>` (C6)")
+    }
+
+    if !IsLiteral(map.Ir) && !IsHeld(e, map.Ir) {
+        Retained(e, map)
+        e.Held.Add(map)
+    }
+
+    key = KeyOfMap(e, map.Type)
+    value = ValueOfMap(e, map.Type)
+    Fresh(e, f.Id, f.Line)
+    Fresh(e, f.Second, f.Line)
+    if f.Second == f.Id {
+        return Unsupported(f.Line, "a `for` of two names that are one")
+    }
+
+    walk = Label(e)
+    exit = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {map.Ir}, null")}, label %{exit}, label %{walk}")
+    Open(e, walk)
+    // a lookup inside the loop rehashes no block it holds
+    Line(e, "  call void {Fn(e, "std.MapWalk.")}(ptr {map.Ir}, i32 1)")
+    e.Held.Add(Value(WalkType(), "walk {map.Ir}", false))
+    each = OpenSlots(e, map.Ir, map.Type, false, exit)
+    k = EntryKey(e, map.Type, each.Slot)
+    v = EntryValue(e, map.Type, each.Slot)
+    region = e.LoopRegion
+    depth = e.LoopDepth
+    e.LoopRegion = e.Regions.Count
+    e.LoopDepth = e.Depth
+    round = Rounds(e, f.Line)
+    Push(e)
+    keySlot = Declared(e, f.Id, key, false, 2, f.Line)
+    valueSlot = Declared(e, f.Second, value, false, 2, f.Line)
+    Line(e, "  store {Ir(key)} {k}, ptr {keySlot}")
+    Line(e, "  store {Ir(value)} {v}, ptr {valueSlot}")
+    EmitBlock(e, f.Body, exit, each.Onward)
+    Pop(e)
+    LoopEnded(e, round, round.Head, round.Head, 0, Flow(f.Body), f.Line)
+    e.LoopRegion = region
+    e.LoopDepth = depth
+    CloseSlots(e, each)
+}
+
+// M9: the body of a function of the module for a map's type (OtherHelper), as the C# emitter's helper of its kind writes it: `map.find`
+// and `map.far`, the probe (ProbeBody); `map.rehash`, the rehash in place; `map.get`, `map.set`, `map.remove`, `map.contains` and
+// `map.clear`, a read, a write, a removal, a test and a clear of entries; `map.switch` and `map.grow`, a block moved onto SipHash-1-3
+// and grown; and `map.text`, its text (A6).
+void MapBody(Emit e, string kind, Type type) {
+    name = "@\"stage1.{kind}.{TypeName(type)}\""
+    key = Ir(KeyOfMap(e, type))
+    if kind == "map.find" || kind == "map.far" {
+        far = kind == "map.far"
+        ProbeBody(e, type, far)
+        mut cold = ""
+        if far {
+            cold = " noinline cold"
+        }
+
+        Close(e, "define internal ptr {name}(ptr %a0, {key} %a1, i64 %a2){cold} \{")
+    } else if kind == "map.rehash" {
+        RehashBody(e, type)
+        Close(e, "define internal void {name}(ptr %a0) \{")
+    } else if kind == "map.get" {
+        GetBody(e, type)
+        Close(e, "define internal {Ir(Nullable(e, ValueOfMap(e, type)))} {name}(ptr %a0, {key} %a1) \{")
+    } else if kind == "map.set" {
+        SetBody(e, type)
+        Close(e, "define internal void {name}(ptr %a0, {key} %a1, {Ir(ValueOfMap(e, type))} %a2) \{")
+    } else if kind == "map.switch" {
+        SwitchBody(e, type)
+        Close(e, "define internal void {name}(ptr %a0) \{")
+    } else if kind == "map.grow" {
+        GrowBody(e, type)
+        Close(e, "define internal ptr {name}(ptr %a0, ptr %a1) \{")
+    } else if kind == "map.remove" {
+        RemoveBody(e, type)
+        Close(e, "define internal {Ir(Nullable(e, ValueOfMap(e, type)))} {name}(ptr %a0, {key} %a1) \{")
+    } else if kind == "map.contains" {
+        ContainsBody(e, type)
+        Close(e, "define internal i1 {name}(ptr %a0, {key} %a1) \{")
+    } else if kind == "map.clear" {
+        ClearBody(e, type)
+        Close(e, "define internal void {name}(ptr %a0) \{")
+    } else {
+        TextBody(e, type)
+        Close(e, "define internal %kz.str {name}(ptr %a0) \{")
+    }
+}
+
+// M9: the probe of the block `%a0` for the key `%a1` under its hash `%a2`, as the C# emitter's `ProbeBody` writes it: from the hash's
+// group, by groups of 8, each slot whose control byte holds the hash's top 7 bits compared, by its hash where the map keeps it and
+// then by its key (Equal), a group with a slot of 255 ending the probe with null; past 65 groups, 520 steps, the lookup hands its probe
+// to `map.far`, which runs it without that bound (`far`), out of line and cold, after it rehashes the block where `MapLongLookup` says so
+// and finds the key again under its new hash.
+void ProbeBody(Emit e, Type type, bool far) {
+    k = KeyOfMap(e, type)
+    if far {
+        rehash = Label(e)
+        kept = Label(e)
+        Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapLongLookup.")}(ptr %a0)")}, label %{rehash}, label %{kept}")
+        Open(e, rehash)
+        Line(e, "  call void {OtherHelper(e, "map.rehash", type)}(ptr %a0)")
+        again = KeyHash(e, "%a0", "%a1", k)
+        Line(e, "  ret ptr {Got(e, "call ptr {OtherHelper(e, "map.find", type)}(ptr %a0, {Ir(k)} %a1, i64 {again})")}")
+        Open(e, kept)
+    }
+
+    ones = "72340172838076673"
+    highs = "-9187201950435737472"
+    Use(e, "llvm.cttz.i64", "declare i64 @llvm.cttz.i64(i64, i1)")
+    entry = EntryIr(e, type)
+    mask = Got(e, "sub i64 {Got(e, "sext i32 {Got(e, "call i32 {Fn(e, "std.MapRoom.")}(ptr %a0)")} to i64")}, 1")
+    control = Got(e, "call ptr {Fn(e, "std.MapControl.")}(ptr %a0)")
+    slots = Got(e, "call ptr {Fn(e, "std.MapSlots.")}(ptr %a0)")
+    pattern = Got(e, "mul i64 {Got(e, "and i64 {Got(e, "lshr i64 %a2, 56")}, 127")}, {ones}")
+    at = NewSlot(e, "i64")
+    step = NewSlot(e, "i64")
+    marks = NewSlot(e, "i64")
+    Line(e, "  store i64 {Got(e, "and i64 {Got(e, "and i64 %a2, {mask}")}, -8")}, ptr {at}")
+    Line(e, "  store i64 0, ptr {step}")
+    group = Label(e)
+    check = Label(e)
+    mark = Label(e)
+    same = Label(e)
+    after = Label(e)
+    next = Label(e)
+    none = Label(e)
+    hit = Label(e)
+    Line(e, "  br label %{group}")
+    Open(e, group)
+    position = Got(e, "load i64, ptr {at}")
+    word = Got(e, "load i64, ptr {Got(e, "getelementptr i8, ptr {control}, i64 {position}")}")
+    differ = Got(e, "xor i64 {word}, {pattern}")
+    zeros = Got(e, "and i64 {Got(e, "and i64 {Got(e, "sub i64 {differ}, {ones}")}, {Got(e, "xor i64 {differ}, -1")}")}, {highs}")
+    Line(e, "  store i64 {zeros}, ptr {marks}")
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    left = Got(e, "load i64, ptr {marks}")
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {left}, 0")}, label %{after}, label %{mark}")
+    Open(e, mark)
+    i = Got(e, "add i64 {position}, {Got(e, "lshr i64 {Got(e, "call i64 @llvm.cttz.i64(i64 {left}, i1 true)")}, 3")}")
+    Line(e, "  store i64 {Got(e, "and i64 {left}, {Got(e, "sub i64 {left}, 1")}")}, ptr {marks}")
+    slot = Got(e, "getelementptr {entry}, ptr {slots}, i64 {i}")
+    if KeepsHash(e, k) {
+        Line(e, "  br i1 {Got(e, "icmp eq i64 {Got(e, "load i64, ptr {slot}")}, %a2")}, label %{same}, label %{check}")
+    } else {
+        // the key compared where its byte matches, as hashbrown compares it
+        Line(e, "  br label %{same}")
+    }
+
+    Open(e, same)
+    found = EntryKey(e, type, slot)
+    Line(e, "  br i1 {Equal(e, k, found, "%a1")}, label %{hit}, label %{check}")
+    Open(e, hit)
+    Line(e, "  ret ptr {slot}")
+    Open(e, after)
+    // the bytes of 255, as hashbrown's `match_empty`: 128 has bit 6 clear
+    empty = Got(e, "and i64 {Got(e, "and i64 {word}, {Got(e, "shl i64 {word}, 1")}")}, {highs}")
+    Line(e, "  br i1 {Got(e, "icmp ne i64 {empty}, 0")}, label %{none}, label %{next}")
+    Open(e, next)
+    stepped = Got(e, "add i64 {Got(e, "load i64, ptr {step}")}, 8")
+    Line(e, "  store i64 {stepped}, ptr {step}")
+    // the last group followed by the first
+    onward = Got(e, "and i64 {Got(e, "add i64 {position}, {stepped}")}, {mask}")
+    if !far {
+        bound = Label(e)
+        on = Label(e)
+        // 65 groups without a slot of 255: past 512 slots
+        Line(e, "  br i1 {Got(e, "icmp eq i64 {stepped}, 520")}, label %{bound}, label %{on}")
+        Open(e, bound)
+        Line(e, "  ret ptr {Got(e, "call ptr {OtherHelper(e, "map.far", type)}(ptr %a0, {Ir(k)} %a1, i64 %a2)")}")
+        Open(e, on)
+    }
+
+    Line(e, "  store i64 {onward}, ptr {at}")
+    Line(e, "  br label %{group}")
+    Open(e, none)
+    Line(e, "  ret ptr null")
+}
+
+// M9: every entry of the block `%a0` placed again under its key's hash, in place, as the C# emitter's `RehashBody` places them: every
+// entry marked as one not placed again (`MapRehashMark`), then, for each slot that holds such an entry, its key's hash under the block's
+// keys, written into the entry where the map keeps the hash, and the entry put in place (`MapRehashPlace`), as long as the slot holds an
+// entry marked so.
+void RehashBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    entry = EntryIr(e, type)
+    size = EntrySize(e, type)
+    Line(e, "  call void {Fn(e, "std.MapRehashMark.")}(ptr %a0)")
+    room = Got(e, "sext i32 {Got(e, "call i32 {Fn(e, "std.MapRoom.")}(ptr %a0)")} to i64")
+    control = Got(e, "call ptr {Fn(e, "std.MapControl.")}(ptr %a0)")
+    slots = Got(e, "call ptr {Fn(e, "std.MapSlots.")}(ptr %a0)")
+    counter = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {counter}")
+    check = Label(e)
+    body = Label(e)
+    held = Label(e)
+    next = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    i = Got(e, "load i64, ptr {counter}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {i}, {room}")}, label %{body}, label %{done}")
+    Open(e, body)
+    mark = Got(e, "load i8, ptr {Got(e, "getelementptr i8, ptr {control}, i64 {i}")}")
+    // 128: an entry not placed again under its new hash
+    Line(e, "  br i1 {Got(e, "icmp eq i8 {mark}, -128")}, label %{held}, label %{next}")
+    Open(e, held)
+    slot = Got(e, "getelementptr {entry}, ptr {slots}, i64 {i}")
+    hash = KeyHash(e, "%a0", EntryKey(e, type, slot), k)
+    if KeepsHash(e, k) {
+        Line(e, "  store i64 {hash}, ptr {slot}")
+    }
+
+    Line(e, "  call void {Fn(e, "std.MapRehashPlace.")}(ptr %a0, i64 {size}, i64 {i}, i64 {hash})")
+    // the slot holds the entry placed, none, or the one it changed places with, marked 128
+    Line(e, "  br label %{body}")
+    Open(e, next)
+    Line(e, "  store i64 {Got(e, "add i64 {i}, 1")}, ptr {counter}")
+    Line(e, "  br label %{check}")
+    Open(e, done)
+    Line(e, "  ret void")
+}
+
+// M9: an entry's value as the result of a read or a `Remove`, a value of `V?`, or as it is where `V` is nullable (AsResult).
+string AsResult(Emit e, Type type, string value) {
+    v = ValueOfMap(e, type)
+    return Convert(e, Value(v, value, false), Nullable(e, v)).Ir
+}
+
+// M9: the read of the key `%a1` in the map `%a0`, its entry's value counted once more, or `null`, as the C# emitter's `map[key]` reads it.
+void GetBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    result = Ir(Nullable(e, ValueOfMap(e, type)))
+    look = Label(e)
+    absent = Label(e)
+    present = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr %a0, null")}, label %{absent}, label %{look}")
+    Open(e, look)
+    hash = KeyHash(e, "%a0", "%a1", k)
+    slot = Got(e, "call ptr {OtherHelper(e, "map.find", type)}(ptr %a0, {Ir(k)} %a1, i64 {hash})")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {slot}, null")}, label %{absent}, label %{present}")
+    Open(e, present)
+    value = EntryValue(e, type, slot)
+    Retained(e, Value(ValueOfMap(e, type), value, false))
+    Line(e, "  ret {result} {AsResult(e, type, value)}")
+    Open(e, absent)
+    Line(e, "  ret {result} {MakeUnion(e, Nullable(e, ValueOfMap(e, type)), NullType(), "")}")
+}
+
+// M9, M3: one more count of each entry's own blocks, for a copy of a block that holds the entries the block holds too.
+void RetainEntries(Emit e, string block, Type type) {
+    k = KeyOfMap(e, type)
+    v = ValueOfMap(e, type)
+    if !Counted(e, k) && !Counted(e, v) {
+        return
+    }
+
+    each = OpenSlots(e, block, type, false, Label(e))
+    if Counted(e, k) {
+        Retained(e, Value(k, EntryKey(e, type, each.Slot), false))
+    }
+
+    if Counted(e, v) {
+        Retained(e, Value(v, EntryValue(e, type, each.Slot), false))
+    }
+
+    CloseSlots(e, each)
+}
+
+// O11, M9: the end of the program at an allocation the system refused, with the bytes `asked` holds, after the label `failed`.
+void AllocationRefused(Emit e, string failed, string asked) {
+    Open(e, failed)
+    Line(e, "  call void {Fn(e, "rt.common.AllocationFailed.")}(i64 {Got(e, "load i64, ptr {asked}")})")
+    Line(e, "  unreachable")
+}
+
+// M9, M3: the write of the value `%a2` under the key `%a1` into the map at the place `%a0`, which takes both over, as the C# emitter's
+// `SetBody` writes it: the map's first block made where it holds none, under keys the system's randomness gives (`MapKeys`, else
+// `RandomFailed`), a block other values hold copied first, the entry of the key taking the value and letting go of its old one and of
+// the key given, and a new entry put in the first slot of its probe without an entry, in a block grown where that slot is of 255 and the
+// block has no room left, under the key's hash taken again where the lookup rehashed the block; an insert whose probe passed the bound
+// moves the map onto SipHash-1-3 (`map.switch`).
+void SetBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    v = ValueOfMap(e, type)
+    size = EntrySize(e, type)
+    asked = Asked(e)
+    block = Got(e, "load ptr, ptr %a0")
+    first = Label(e)
+    held = Label(e)
+    copying = Label(e)
+    ready = Label(e)
+    failed = Label(e)
+    keyed = Label(e)
+    random = Label(e)
+    made = Label(e)
+    copied = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {block}, null")}, label %{first}, label %{held}")
+    Open(e, first)
+    // false where the system gave no randomness
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapKeys.")}()")}, label %{keyed}, label %{random}")
+    Open(e, random)
+    Line(e, "  call void {Fn(e, "rt.common.RandomFailed.")}()")
+    Line(e, "  unreachable")
+    Open(e, keyed)
+    fresh = Got(e, "call ptr {Fn(e, "std.MapNew.")}(i64 {size}, ptr {asked})")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {fresh}, null")}, label %{failed}, label %{made}")
+    Open(e, made)
+    Line(e, "  store ptr {fresh}, ptr %a0")
+    Line(e, "  br label %{ready}")
+    Open(e, held)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapShared.")}(ptr {block})")}, label %{copying}, label %{ready}")
+    Open(e, copying)
+    // which lowers the old block's count
+    other = Got(e, "call ptr {Fn(e, "std.MapCopy.")}(ptr {block}, i64 {size}, ptr {asked})")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {other}, null")}, label %{failed}, label %{copied}")
+    Open(e, copied)
+    RetainEntries(e, other, type)
+    Line(e, "  store ptr {other}, ptr %a0")
+    Line(e, "  br label %{ready}")
+    Open(e, ready)
+    current = Got(e, "load ptr, ptr %a0")
+    hash = KeyHash(e, current, "%a1", k)
+    fast = Got(e, "call i1 {Fn(e, "std.MapFastHash.")}(ptr {current})")
+    slot = Got(e, "call ptr {OtherHelper(e, "map.find", type)}(ptr {current}, {Ir(k)} %a1, i64 {hash})")
+    found = Label(e)
+    absent = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {slot}, null")}, label %{absent}, label %{found}")
+    Open(e, found)
+    StoreOver(e, Value(v, "%a2", false), EntryAt(e, type, slot, 1))
+    // the entry keeps its own key
+    Released(e, Value(k, "%a1", false))
+    Line(e, "  ret void")
+    Open(e, absent)
+    hashed = NewSlot(e, "i64")
+    Line(e, "  store i64 {hash}, ptr {hashed}")
+    rehashed = Label(e)
+    kept = Label(e)
+    moved = Got(e, "and i1 {fast}, {Got(e, "xor i1 {Got(e, "call i1 {Fn(e, "std.MapFastHash.")}(ptr {current})")}, true")}")
+    // the lookup rehashed the block onto SipHash-1-3: the key's hash under it
+    Line(e, "  br i1 {moved}, label %{rehashed}, label %{kept}")
+    Open(e, rehashed)
+    Line(e, "  store i64 {KeyHash(e, current, "%a1", k)}, ptr {hashed}")
+    Line(e, "  br label %{kept}")
+    Open(e, kept)
+    h = Got(e, "load i64, ptr {hashed}")
+    grow = Label(e)
+    add = Label(e)
+    grown = Label(e)
+    at = NewSlot(e, "ptr")
+    // null where the block has no room left
+    taken = Got(e, "call ptr {Fn(e, "std.MapEmpty.")}(ptr {current}, i64 {h}, i64 {size})")
+    Line(e, "  store ptr {taken}, ptr {at}")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {taken}, null")}, label %{grow}, label %{add}")
+    Open(e, grow)
+    mut bigger = ""
+    if KeepsHash(e, k) {
+        bigger = Got(e, "call ptr {Fn(e, "std.MapGrow.")}(ptr {current}, i64 {size}, ptr {asked})")
+    } else {
+        bigger = Got(e, "call ptr {OtherHelper(e, "map.grow", type)}(ptr {current}, ptr {asked})")
+    }
+
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {bigger}, null")}, label %{failed}, label %{grown}")
+    Open(e, grown)
+    Line(e, "  store ptr {bigger}, ptr %a0")
+    Line(e, "  store ptr {Got(e, "call ptr {Fn(e, "std.MapEmpty.")}(ptr {bigger}, i64 {h}, i64 {size})")}, ptr {at}")
+    Line(e, "  br label %{add}")
+    Open(e, add)
+    target = Got(e, "load ptr, ptr %a0")
+    PutEntry(e, type, Got(e, "load ptr, ptr {at}"), h, "%a1", "%a2")
+    Line(e, "  call void {Fn(e, "std.MapAdded.")}(ptr {target})")
+    tripped = Label(e)
+    done = Label(e)
+    // the probe passed the bound
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapTripped.")}(ptr {target})")}, label %{tripped}, label %{done}")
+    Open(e, tripped)
+    Line(e, "  call void {OtherHelper(e, "map.switch", type)}(ptr %a0)")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    Line(e, "  ret void")
+    AllocationRefused(e, failed, asked)
+}
+
+// M9: the map at the place `%a0`, whose insert's probe passed the bound on the fast hash, moved onto SipHash-1-3 under its block's
+// keys, once, as the C# emitter's `SwitchBody` moves it: a block of its slots under SipHash-1-3 (`MapSwitched`), every entry moved
+// into it under its key's new hash (MoveEntries).
+void SwitchBody(Emit e, Type type) {
+    size = EntrySize(e, type)
+    asked = Asked(e)
+    block = Got(e, "load ptr, ptr %a0")
+    made = Got(e, "call ptr {Fn(e, "std.MapSwitched.")}(ptr {block}, i64 {size}, ptr {asked})")
+    moving = Label(e)
+    failed = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {made}, null")}, label %{failed}, label %{moving}")
+    Open(e, moving)
+    MoveEntries(e, type, block, made)
+    Line(e, "  store ptr {made}, ptr %a0")
+    Line(e, "  ret void")
+    AllocationRefused(e, failed, asked)
+}
+
+// M9: the growth of a map that keeps no hash, the block in `%a0` and the place of the bytes asked for in `%a1`, as the C# emitter's
+// `GrowBody` grows it: the block `MapGrown` makes, every entry moved into it under its key's hash taken again; null where the system
+// refuses.
+void GrowBody(Emit e, Type type) {
+    made = Got(e, "call ptr {Fn(e, "std.MapGrown.")}(ptr %a0, i64 {EntrySize(e, type)}, ptr %a1)")
+    moving = Label(e)
+    failed = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {made}, null")}, label %{failed}, label %{moving}")
+    Open(e, moving)
+    MoveEntries(e, type, "%a0", made)
+    Line(e, "  ret ptr {made}")
+    Open(e, failed)
+    Line(e, "  ret ptr null")
+}
+
+// M9: every entry of the block `from` moved into the block `made`, which has room for them all, under its key's hash in that block,
+// and `from` freed without letting go of what the entries hold, which `made` holds now, as the C# emitter's `MoveEntries` moves them.
+void MoveEntries(Emit e, Type type, string from, string made) {
+    size = EntrySize(e, type)
+    each = OpenSlots(e, from, type, false, Label(e))
+    key = EntryKey(e, type, each.Slot)
+    value = EntryValue(e, type, each.Slot)
+    hash = KeyHash(e, made, key, KeyOfMap(e, type))
+    // never null: the block has the slots the entries need
+    slot = Got(e, "call ptr {Fn(e, "std.MapEmpty.")}(ptr {made}, i64 {hash}, i64 {size})")
+    PutEntry(e, type, slot, hash, key, value)
+    CloseSlots(e, each)
+    Line(e, "  call void {Fn(e, "std.MapFree.")}(ptr {from}, i64 {size})")
+}
+
+// M9: the entry of the key and the value written into the slot, with its hash where the map keeps it.
+void PutEntry(Emit e, Type type, string slot, string hash, string key, string value) {
+    if KeepsHash(e, KeyOfMap(e, type)) {
+        Line(e, "  store i64 {hash}, ptr {slot}")
+    }
+
+    Line(e, "  store {Ir(KeyOfMap(e, type))} {key}, ptr {EntryAt(e, type, slot, 0)}")
+    Line(e, "  store {Ir(ValueOfMap(e, type))} {value}, ptr {EntryAt(e, type, slot, 1)}")
+}
+
+// M9, M3: the block at the place `%a0` made one no other value holds, before a write that takes an entry out, as the C# emitter's
+// `OwnBlock` makes it: a block other values hold is copied, with a count more of each entry's own blocks.
+void OwnBlock(Emit e, Type type, string asked) {
+    block = Got(e, "load ptr, ptr %a0")
+    copying = Label(e)
+    own = Label(e)
+    failed = Label(e)
+    keep = Label(e)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapShared.")}(ptr {block})")}, label %{copying}, label %{own}")
+    Open(e, copying)
+    // which lowers the old block's count
+    copied = Got(e, "call ptr {Fn(e, "std.MapCopy.")}(ptr {block}, i64 {EntrySize(e, type)}, ptr {asked})")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {copied}, null")}, label %{failed}, label %{keep}")
+    AllocationRefused(e, failed, asked)
+    Open(e, keep)
+    RetainEntries(e, copied, type)
+    Line(e, "  store ptr {copied}, ptr %a0")
+    Line(e, "  br label %{own}")
+    Open(e, own)
+}
+
+// M9, M5: `map.Remove(key)` on the map at the place `%a0`, the value of the key's entry moved out of the map with the count the map
+// held of it, or `null`, as the C# emitter's `EmitMapRemove` takes it: only a map with the key's entry is written, a block other
+// values hold copied first (OwnBlock), the entry taken from the copy's slot at the offset the lookup found it at in the block, the
+// entry letting go of its own key, and its slot's control byte made 255 or 128 (`MapErase`).
+void RemoveBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    result = Ir(Nullable(e, ValueOfMap(e, type)))
+    asked = Asked(e)
+    block = Got(e, "load ptr, ptr %a0")
+    look = Label(e)
+    found = Label(e)
+    absent = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {block}, null")}, label %{absent}, label %{look}")
+    Open(e, look)
+    hash = KeyHash(e, block, "%a1", k)
+    slot = Got(e, "call ptr {OtherHelper(e, "map.find", type)}(ptr {block}, {Ir(k)} %a1, i64 {hash})")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {slot}, null")}, label %{absent}, label %{found}")
+    Open(e, found)
+    OwnBlock(e, type, asked)
+    current = Got(e, "load ptr, ptr %a0")
+    copied = Label(e)
+    take = Label(e)
+    at = NewSlot(e, "ptr")
+    Line(e, "  store ptr {slot}, ptr {at}")
+    // the block found in, where no other value held it
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {current}, {block}")}, label %{take}, label %{copied}")
+    Open(e, copied)
+    offset = Got(e, "sub i64 {Got(e, "ptrtoint ptr {slot} to i64")}, {Got(e, "ptrtoint ptr {block} to i64")}")
+    // the same slot of the copy, at its offset in the block
+    Line(e, "  store ptr {Got(e, "getelementptr i8, ptr {current}, i64 {offset}")}, ptr {at}")
+    Line(e, "  br label %{take}")
+    Open(e, take)
+    own = Got(e, "load ptr, ptr {at}")
+    value = EntryValue(e, type, own)
+    if Counted(e, k) {
+        Released(e, Value(k, EntryKey(e, type, own), false))
+    }
+
+    Line(e, "  call void {Fn(e, "std.MapErase.")}(ptr {current}, ptr {own}, i64 {EntrySize(e, type)})")
+    Line(e, "  ret {result} {AsResult(e, type, value)}")
+    Open(e, absent)
+    Line(e, "  ret {result} {MakeUnion(e, Nullable(e, ValueOfMap(e, type)), NullType(), "")}")
+}
+
+// M9: `map.ContainsKey(key)`, whether the map `%a0` has an entry of the key `%a1`, as C#'s `Dictionary.ContainsKey`.
+void ContainsBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    look = Label(e)
+    absent = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr %a0, null")}, label %{absent}, label %{look}")
+    Open(e, look)
+    hash = KeyHash(e, "%a0", "%a1", k)
+    slot = Got(e, "call ptr {OtherHelper(e, "map.find", type)}(ptr %a0, {Ir(k)} %a1, i64 {hash})")
+    Line(e, "  ret i1 {Got(e, "icmp ne ptr {slot}, null")}")
+    Open(e, absent)
+    Line(e, "  ret i1 false")
+}
+
+// M9, M5: `map.Clear()` through the place `%a0`, as the C# emitter's `EmitMapClear` clears it: a block other values hold is let go
+// of, and the map holds none (M3); one it alone holds lets go of its entries' own blocks and keeps its slots (`MapClear`).
+void ClearBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    v = ValueOfMap(e, type)
+    block = Got(e, "load ptr, ptr %a0")
+    held = Label(e)
+    shared = Label(e)
+    own = Label(e)
+    none = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {block}, null")}, label %{none}, label %{held}")
+    Open(e, held)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapShared.")}(ptr {block})")}, label %{shared}, label %{own}")
+    Open(e, shared)
+    Released(e, Value(type, block, false))
+    Line(e, "  store ptr null, ptr %a0")
+    Line(e, "  ret void")
+    Open(e, own)
+    if Counted(e, k) || Counted(e, v) {
+        each = OpenSlots(e, block, type, false, Label(e))
+        EntryReleased(e, type, each.Slot)
+        CloseSlots(e, each)
+    }
+
+    Line(e, "  call void {Fn(e, "std.MapClear.")}(ptr {block})")
+    Line(e, "  ret void")
+    Open(e, none)
+    Line(e, "  ret void")
+}
+
+// R1: one holder less of a map's block `%a0`, the last letting go of its entries' own blocks and freeing it (`MapFree`), as the C#
+// emitter's `MapReleaseBody` writes it: where an entry holds a part that puts a block on a work list, the parts that end at once in the
+// order of the slots, then, back to front, those that put a block on a work list, with the lists held (HoldLists).
+void MapReleaseBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    v = ValueOfMap(e, type)
+    free = Label(e)
+    kept = Label(e)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.MapRelease.")}(ptr %a0)")}, label %{free}, label %{kept}")
+    Open(e, free)
+    if HoldsPart(e, k, 1) || HoldsPart(e, v, 1) {
+        under = HoldLists(e)
+        EntryWalks(e, type)
+        DrainHeld(e, under)
+    } else if Counted(e, k) || Counted(e, v) {
+        each = OpenSlots(e, "%a0", type, false, Label(e))
+        EntryReleased(e, type, each.Slot)
+        CloseSlots(e, each)
+    }
+
+    Line(e, "  call void {Fn(e, "std.MapFree.")}(ptr %a0, i64 {EntrySize(e, type)})")
+    Line(e, "  ret void")
+    Open(e, kept)
+    Line(e, "  ret void")
+}
+
+// R1: the parts of the entries of the map `%a0` that end at once in the order of the slots, then, back to front, those that put a block
+// on a work list, as the C# emitter's `EntryWalks` lets go of them.
+void EntryWalks(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    v = ValueOfMap(e, type)
+    if HoldsPart(e, k, 0) || HoldsPart(e, v, 0) {
+        ends = OpenSlots(e, "%a0", type, false, Label(e))
+        EntryParts(e, type, ends.Slot, 0)
+        CloseSlots(e, ends)
+    }
+
+    if HoldsPart(e, k, 1) || HoldsPart(e, v, 1) {
+        back = OpenSlots(e, "%a0", type, true, Label(e))
+        EntryParts(e, type, back.Slot, 1)
+        CloseSlots(e, back)
+    }
+}
+
+// R1: the counted key and value of the entry in a slot let go of, the key first.
+void EntryReleased(Emit e, Type type, string slot) {
+    if Counted(e, KeyOfMap(e, type)) {
+        Released(e, Value(KeyOfMap(e, type), EntryKey(e, type, slot), false))
+    }
+
+    if Counted(e, ValueOfMap(e, type)) {
+        Released(e, Value(ValueOfMap(e, type), EntryValue(e, type, slot), false))
+    }
+}
+
+// R1: the parts of the entry in a slot that the walk lets go of (ReleasePart), the key's before the value's, and in the walk back to
+// front the value's first, as the C# emitter's `EntryParts` lets go of them.
+void EntryParts(Emit e, Type type, string slot, int walk) {
+    k = Value(KeyOfMap(e, type), EntryKey(e, type, slot), false)
+    v = Value(ValueOfMap(e, type), EntryValue(e, type, slot), false)
+    mut parts = List<Value>()
+    if walk == 1 {
+        parts.Add(v)
+        parts.Add(k)
+    } else {
+        parts.Add(k)
+        parts.Add(v)
+    }
+
+    for part in parts {
+        if HoldsPart(e, part.Type, walk) {
+            ReleasePart(e, part, walk)
+        }
+    }
+}
+
+// A3, A4: a piece of a text for a value (Joined): an integer's digits written in place, or the text of any other value (ShowOf).
+Piece ValuePiece(Emit e, Value v) {
+    if IsInteger(v.Type) && v.Type != ULongType() {
+        wide = Widen(e, v, LongType())
+        return Piece(wide.Ir, true, false)
+    }
+
+    shown = ShowOf(e, v)
+    return Piece(shown.Ir, false, shown.Made)
+}
+
+// A6: the text of the map `%a0`, each entry as `key: value` between `[` and `]` with `, ` between them, in the order of its slots
+// (M10), joined by the runtime's `ListText` from a buffer of the entries' texts, `[]` without entries, as the C# emitter's `MapText`
+// writes it; the walk counts itself on the block (`MapWalk`), as a loop over a map does.
+void TextBody(Emit e, Type type) {
+    k = KeyOfMap(e, type)
+    v = ValueOfMap(e, type)
+    count = Got(e, "call i32 {Fn(e, "std.MapCount.")}(ptr %a0)")
+    empty = Label(e)
+    texts = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i32 {count}, 0")}, label %{empty}, label %{texts}")
+    Open(e, empty)
+    Line(e, "  ret %kz.str {Constant(e, "[]")}")
+    Open(e, texts)
+    wide = Got(e, "sext i32 {count} to i64")
+    bytes = Got(e, "mul i64 {wide}, 16")
+    buffer = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {bytes})")
+    at = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {at}")
+    Line(e, "  call void {Fn(e, "std.MapWalk.")}(ptr %a0, i32 1)")
+    each = OpenSlots(e, "%a0", type, false, Label(e))
+    mut pieces = List<Piece>()
+    pieces.Add(ValuePiece(e, Value(k, EntryKey(e, type, each.Slot), false)))
+    pieces.Add(Piece(Constant(e, ": "), false, false))
+    pieces.Add(ValuePiece(e, Value(v, EntryValue(e, type, each.Slot), false)))
+    text = Joined(e, pieces)
+    i = Got(e, "load i64, ptr {at}")
+    Line(e, "  store %kz.str {text}, ptr {Got(e, "getelementptr %kz.str, ptr {buffer}, i64 {i}")}")
+    Line(e, "  store i64 {Got(e, "add i64 {i}, 1")}, ptr {at}")
+    CloseSlots(e, each)
+    Line(e, "  call void {Fn(e, "std.MapWalk.")}(ptr %a0, i32 -1)")
+    joined = Got(e, "call %kz.str {Fn(e, "rt.common.ListText.")}(ptr {buffer}, i64 {wide})")
+    // the entries' texts, which the joined text holds no count of
+    Line(e, "  store i64 0, ptr {at}")
+    check = Label(e)
+    body = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    j = Got(e, "load i64, ptr {at}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {j}, {wide}")}, label %{body}, label %{done}")
+    Open(e, body)
+    made = Got(e, "load %kz.str, ptr {Got(e, "getelementptr %kz.str, ptr {buffer}, i64 {j}")}")
+    Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {made})")
+    Line(e, "  store i64 {Got(e, "add i64 {j}, 1")}, ptr {at}")
+    Line(e, "  br label %{check}")
+    Open(e, done)
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr {buffer}, i64 {bytes})")
+    Line(e, "  ret %kz.str {joined}")
+}

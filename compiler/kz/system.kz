@@ -1,0 +1,380 @@
+// ---- files (S1, S6) ------------------------------------------------------------------------------------------------------------
+
+// S6: `File.ReadAll(path)`, the bytes of the file at the path or the case `IoError` (S1), as the C# emitter's `EmitPathCall` reads it:
+// the path as C reads it (the runtime's `CPath`), a NUL byte in which ends the call with `InvalidInput` and the number 0; the file read
+// whole by the function the C# emitter writes for it, `file.read.all`, which stage 1 calls in the runtime's IR as it calls the
+// runtime's own; a result below 0 the case `IoError` of the kind and the number the runtime's `ErrorKind` and `ErrorCode` give, with
+// the path, and the bytes read let go of; then the runtime's `WaitCut`, which ends a call a deadline cut (issue 750). The path is
+// borrowed for the call. A path of another type and every other member of `File` but `WriteAll` (WriteCall) are not read.
+Value | Fail FileCall(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    if id == "WriteAll" {
+        return WriteCall(e, m)
+    }
+
+    if id != "ReadAll" {
+        return Unsupported(m.Line, "the member `{id}` of `File`")
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`File.ReadAll` takes one argument, a path (S6, F13)")
+    }
+
+    path = Evaluate(e, m.Args[1], StringType())
+    if path.Type != StringType() {
+        return Unsupported(m.Line, "`File.ReadAll` of another value than a `string`")
+    }
+
+    mut cases = List<Type>()
+    cases.Add(BytesType())
+    cases.Add(RecordType("IoError"))
+    whole = UnionType(e, cases)
+    slot = NewSlot(e, Ir(whole))
+    cut = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {cut}")
+    copy = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {path.Ir})")
+    nul = Label(e)
+    named = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {copy}, null")}, label %{nul}, label %{named}")
+    Open(e, nul)
+    IoFailed(e, whole, slot, "{KindAt(e, "InvalidInput")}", "0", path.Ir, done)
+    Open(e, named)
+    list = NewSlot(e, "ptr")
+    Line(e, "  store ptr null, ptr {list}")
+    r = Got(e, "call i64 {Fn(e, "file.read.all")}(ptr {copy}, ptr {list})")
+    Line(e, "  call void {Fn(e, "rt.common.FreePath.")}(ptr {copy}, %kz.str {path.Ir})")
+    failed = Label(e)
+    read = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {r}, 0")}, label %{failed}, label %{read}")
+    Open(e, failed)
+    Line(e, "  store i64 {r}, ptr {cut}")
+    Released(e, Value(BytesType(), Got(e, "load ptr, ptr {list}"), false))
+    // the kind in the `i8` the C# emitter lays `IoKind` out in, its values all below 256 (Lower.EnumBits), widened to stage 1's `i32`
+    kind = Got(e, "zext i8 {Got(e, "call i8 {Fn(e, "rt.sys.ErrorKind.")}(i64 {r})")} to i32")
+    code = Got(e, "call i32 {Fn(e, "rt.sys.ErrorCode.")}(i64 {r})")
+    IoFailed(e, whole, slot, kind, code, path.Ir, done)
+    Open(e, read)
+    bytes = Got(e, "load ptr, ptr {list}")
+    Line(e, "  store {Ir(whole)} {MakeUnion(e, whole, BytesType(), bytes)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    failure = Got(e, "load i64, ptr {cut}")
+    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {failure}, {Site(e, m.Line)})")
+    return Value(whole, Got(e, "load {Ir(whole)}, ptr {slot}"), false)
+}
+
+// S1: the case `IoError` of the kind, the number and the path, which it holds a count of, as the C# emitter's `Fail` makes it.
+void IoFailed(Emit e, Type whole, string slot, string kind, string code, string path, string done) {
+    Retained(e, Value(StringType(), path, false))
+    error = Ir(RecordType("IoError"))
+    withKind = Got(e, "insertvalue {error} undef, i32 {kind}, 0")
+    withCode = Got(e, "insertvalue {error} {withKind}, i32 {code}, 1")
+    value = Got(e, "insertvalue {error} {withCode}, %kz.str {path}, 2")
+    Line(e, "  store {Ir(whole)} {MakeUnion(e, whole, RecordType("IoError"), value)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+}
+
+// The number of the kind of `IoKind` named, for an error that is not the system's (S1).
+long KindAt(Emit e, string name) {
+    x = TheEnum(e, "IoKind")
+    for i in 0..<x.Values.Count {
+        if x.Values[i].Id == name {
+            return Stored(x, i)
+        }
+    }
+
+    return 0
+}
+
+// S1: the text of the `IoError` in `%a0`, as the C# emitter's `IoErrorText` writes it: the words of its kind, its name's words in
+// lower case, a colon and its path, `not found: data/x.bin`, or the words alone where the path is empty; the words of `Other` with the
+// system's number after them, `other (os error 24)`.
+void IoErrorText(Emit e) {
+    x = TheEnum(e, "IoKind")
+    type = Ir(RecordType("IoError"))
+    value = Got(e, "extractvalue {type} %a0, 0")
+    path = Got(e, "extractvalue {type} %a0, 2")
+    count = Got(e, "and i64 {Got(e, "extractvalue %kz.str {path}, 1")}, 9223372036854775807")
+    empty = Got(e, "icmp eq i64 {count}, 0")
+    other = Label(e)
+    mut labels = List<string>()
+    mut arms = ""
+    for i in 0..<x.Values.Count {
+        label = Label(e)
+        labels.Add(label)
+        arms = "{arms} i32 {Stored(x, i)}, label %{label}"
+    }
+
+    Line(e, "  switch i32 {value}, label %{other} [{arms} ]")
+    for i in 0..<x.Values.Count {
+        Open(e, labels[i])
+        alone = Label(e)
+        joined = Label(e)
+        words = KindWords(x.Values[i].Id)
+        if x.Values[i].Id == "Other" {
+            // the system's number after the words, as Rust's text writes it (the owner, 2026-10-29, "Number for Other")
+            code = Got(e, "sext i32 {Got(e, "extractvalue {type} %a0, 1")} to i64")
+            Line(e, "  br i1 {empty}, label %{alone}, label %{joined}")
+            Open(e, alone)
+            mut bare = List<Piece>()
+            bare.Add(Piece(Constant(e, "other (os error "), false, false))
+            bare.Add(Piece(code, true, false))
+            bare.Add(Piece(Constant(e, ")"), false, false))
+            Line(e, "  ret %kz.str {Joined(e, bare)}")
+            Open(e, joined)
+            mut full = List<Piece>()
+            full.Add(Piece(Constant(e, "other (os error "), false, false))
+            full.Add(Piece(code, true, false))
+            full.Add(Piece(Constant(e, "): "), false, false))
+            full.Add(Piece(path, false, false))
+            Line(e, "  ret %kz.str {Joined(e, full)}")
+        } else {
+            Line(e, "  br i1 {empty}, label %{alone}, label %{joined}")
+            Open(e, alone)
+            Line(e, "  ret %kz.str {Constant(e, words)}")
+            Open(e, joined)
+            mut pieces = List<Piece>()
+            pieces.Add(Piece(Constant(e, "{words}: "), false, false))
+            pieces.Add(Piece(path, false, false))
+            Line(e, "  ret %kz.str {Joined(e, pieces)}")
+        }
+    }
+
+    Open(e, other)
+    Line(e, "  unreachable")
+}
+
+// The words of a name in lower case, split before each capital letter: `NotADirectory` is `not a directory`.
+string KindWords(string name) {
+    mut out = Bytes()
+    for b in name.Bytes {
+        if b >= 65 && b <= 90 {
+            if out.Count > 0 {
+                out.Add(byte(32))
+            }
+
+            out.Add(byte(b + 32))
+        } else {
+            out.Add(b)
+        }
+    }
+
+    return string.FromUtf8Lossy(out)
+}
+
+// S6: `File.WriteAll(path, bytes)`, `void` or the case `IoError` (S1), as the C# emitter's `EmitPathCall` writes it, as Rust's
+// `fs::write`: the path as C reads it (CPath), a NUL byte in which ends the call with `InvalidInput` and the number 0; the file
+// created or emptied by the system's `OpenFile`, the bytes written by its `WriteFile` and the file closed by its `CloseFile`, whose
+// result is not read; a result of `OpenFile` or `WriteFile` below 0 the case `IoError` of the kind and the number the system gives
+// (SystemFailed), and fewer bytes written than the count `WriteZero` with the number 0 (S4); then the runtime's `WaitCut`. The path
+// and the bytes are borrowed for the call; a path of another type and other than `Bytes` are not read.
+Value | Fail WriteCall(Emit e, Call m) {
+    if m.Args.Count != 3 {
+        return Fail(m.Line, "argument-mismatch", "`File.WriteAll` takes two arguments, a path and bytes (S6, F13)")
+    }
+
+    path = Evaluate(e, m.Args[1], StringType())
+    if path.Type != StringType() {
+        return Unsupported(m.Line, "`File.WriteAll` of another path than a `string`")
+    }
+
+    bytes = Evaluate(e, m.Args[2], BytesType())
+    if bytes.Type != BytesType() {
+        return Unsupported(m.Line, "`File.WriteAll` of other than `Bytes`")
+    }
+
+    mut cases = List<Type>()
+    cases.Add(VoidType())
+    cases.Add(RecordType("IoError"))
+    whole = UnionType(e, cases)
+    slot = NewSlot(e, Ir(whole))
+    cut = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {cut}")
+    copy = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {path.Ir})")
+    nul = Label(e)
+    named = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {copy}, null")}, label %{nul}, label %{named}")
+    Open(e, nul)
+    IoFailed(e, whole, slot, "{KindAt(e, "InvalidInput")}", "0", path.Ir, done)
+    Open(e, named)
+    opened = Got(e, "call i64 {Fn(e, "rt.sys.OpenFile.")}(ptr {copy}, i1 true)")
+    Line(e, "  call void {Fn(e, "rt.common.FreePath.")}(ptr {copy}, %kz.str {path.Ir})")
+    SystemFailed(e, whole, slot, cut, opened, path.Ir, done)
+    fd = Got(e, "trunc i64 {opened} to i32")
+    items = ItemsOf(e, bytes.Ir)
+    count = Got(e, "zext i32 {ListCount(e, bytes.Ir)} to i64")
+    written = Got(e, "call i64 {Fn(e, "rt.sys.WriteFile.")}(i32 {fd}, ptr {items}, i64 {count})")
+    Line(e, "  call i64 {Fn(e, "rt.sys.CloseFile.")}(i32 {fd})")
+    SystemFailed(e, whole, slot, cut, written, path.Ir, done)
+    fewer = Label(e)
+    full = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {written}, {count}")}, label %{fewer}, label %{full}")
+    Open(e, fewer)
+    IoFailed(e, whole, slot, "{KindAt(e, "WriteZero")}", "0", path.Ir, done)
+    Open(e, full)
+    Line(e, "  store {Ir(whole)} {MakeUnion(e, whole, VoidType(), "")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {Got(e, "load i64, ptr {cut}")}, {Site(e, m.Line)})")
+    return Value(whole, Got(e, "load {Ir(whole)}, ptr {slot}"), false)
+}
+
+// S1: a result of the system below 0 ends the call with the case `IoError` of the kind and the number the system's `ErrorKind` and
+// `ErrorCode` give, the result kept for the runtime's `WaitCut`, as the C# emitter's `FailBelowZero`; else the code after it goes on.
+void SystemFailed(Emit e, Type whole, string slot, string cut, string result, string path, string done) {
+    failed = Label(e)
+    ok = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {result}, 0")}, label %{failed}, label %{ok}")
+    Open(e, failed)
+    Line(e, "  store i64 {result}, ptr {cut}")
+    kind = Got(e, "zext i8 {Got(e, "call i8 {Fn(e, "rt.sys.ErrorKind.")}(i64 {result})")} to i32")
+    code = Got(e, "call i32 {Fn(e, "rt.sys.ErrorCode.")}(i64 {result})")
+    IoFailed(e, whole, slot, kind, code, path, done)
+    Open(e, ok)
+}
+
+// ---- commands (S17, S18) -------------------------------------------------------------------------------------------------------
+
+// S17, S18: `Command.New(program)` with `Args(words)` and `Input(bytes)` after it, in one chain that `Output()` ends, as the C#
+// emitter's `EmitCommandCall` makes it: the command, the block of a list of strings the runtime's `CommandNew` makes, each member
+// appended to it in the order of the chain by the runtime's `CommandArgs` and `CommandInput`, its argument borrowed for its call;
+// `Output()` the system's `CommandOutput`, which starts the child, waits for its end and gives the union of `ProcessOutput`,
+// `IoError` and `ExitError` with the tags of the numbers the runtime's line `; types:` names (TagOf), then the runtime's `WaitCut`;
+// the command is let go of at the statement's end. The kind of the case `IoError`, an `i8` where the C# emitter lays it out
+// (Lower.EnumBits), is widened in place to stage 1's `i32`.
+Value | Fail CommandCall(Emit e, Call m) {
+    if m.Args.Count != 1 {
+        return Fail(m.Line, "argument-mismatch", "`Output` takes no argument (S18, F13)")
+    }
+
+    slot = CommandOf(e, m.Args[0])
+    run = Got(e, "load ptr, ptr {slot}")
+    mut cases = List<Type>()
+    cases.Add(RecordType("ProcessOutput"))
+    cases.Add(RecordType("IoError"))
+    cases.Add(RecordType("ExitError"))
+    whole = UnionType(e, cases)
+    failed = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {failed}")
+    result = NewSlot(e, Ir(whole))
+    // the union in the literal structure the C# emitter's call and the runtime's definition name (UnionIr)
+    given = UnionIr(e, ShapeOf(e, whole))
+    Line(e, "  store {given} {Got(e, "call {given} {Fn(e, "rt.sys.CommandOutput.")}(ptr {run}, ptr {failed})")}, ptr {result}")
+    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {Got(e, "load i64, ptr {failed}")}, {Site(e, m.Line)})")
+    widen = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i8 {Got(e, "load i8, ptr {result}")}, {TagOf(e, RecordType("IoError"))}")}, label %{widen}, label %{done}")
+    Open(e, widen)
+    at = Got(e, "getelementptr {Ir(whole)}, ptr {result}, i32 0, i32 1")
+    Line(e, "  store i32 {Got(e, "zext i8 {Got(e, "load i8, ptr {at}")} to i32")}, ptr {at}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    Loose(e, Value(TextsType(), run, false))
+    return Value(whole, Got(e, "load {Ir(whole)}, ptr {result}"), false)
+}
+
+// S17: whether an expression is `Command.New(...)` with `Args` and `Input` after it, a chain that `Output()` can end.
+bool IsCommandChain(Expr x) {
+    mut found = false
+    match x {
+        Call c => {
+            if c.Callee == ".New" {
+                match c.Args[0] {
+                    Name n => found = n.Id == "Command"
+                    else => found = false
+                }
+            } else if c.Callee == ".Args" || c.Callee == ".Input" {
+                found = IsCommandChain(c.Args[0])
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+// S17: the slot of the command a chain makes (IsCommandChain), each member appended in its order.
+string | Fail CommandOf(Emit e, Expr x) {
+    match x {
+        Call c => return CommandStep(e, c)
+        else => return Unsupported(LineOf(x), Chainless())
+    }
+}
+
+string | Fail CommandStep(Emit e, Call c) {
+    if c.Args.Count != 2 {
+        return Unsupported(c.Line, "a member of a `Command` given other than one argument")
+    }
+
+    if c.Callee == ".New" {
+        program = Evaluate(e, c.Args[1], StringType())
+        if program.Type != StringType() {
+            return Unsupported(c.Line, "`Command.New` of another value than a `string`")
+        }
+
+        slot = NewSlot(e, "ptr")
+        Line(e, "  store ptr {Got(e, "call ptr {Fn(e, "rt.common.CommandNew.")}(%kz.str {program.Ir})")}, ptr {slot}")
+        return slot
+    }
+
+    slot = CommandOf(e, c.Args[0])
+    if c.Callee == ".Args" {
+        words = Evaluate(e, c.Args[1], TextsType())
+        if words.Type != TextsType() {
+            return Unsupported(c.Line, "`Args` of another value than a list of strings")
+        }
+
+        Line(e, "  call void {Fn(e, "rt.common.CommandArgs.")}(ptr {slot}, ptr {words.Ir})")
+        return slot
+    }
+
+    bytes = Evaluate(e, c.Args[1], BytesType())
+    if bytes.Type != BytesType() {
+        return Unsupported(c.Line, "`Input` of another value than `Bytes`")
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.CommandInput.")}(ptr {slot}, ptr {bytes.Ir})")
+    return slot
+}
+
+// The words of a `Command` that stage 1 does not read.
+string Chainless() => "a `Command` other than one chain of `Command.New`, `Args` and `Input` that `Output()` ends"
+
+// ---- hashes (H1, H2) ----------------------------------------------------------------------------------------------------------
+
+// H1, H2: `Sha256.Hash(bytes)`, the digest, a new list the standard library's `Sha256Hash` makes, and `Hex.Encode(bytes)`, its
+// lowercase hexadecimal digits, a new string whose bytes its `HexEncode` makes, null for no bytes, which is the empty string, as the
+// C# emitter's `EmitHashCall` calls them; a block the system refuses ends the program with `allocation-failed` (M9). The bytes are
+// borrowed for the call. Bytes of another type and every other member of `Sha256` and `Hex` are not read.
+Value | Fail HashCall(Emit e, Call m, string named) {
+    id = After(m.Callee, 1)
+    if !(named == "Sha256" && id == "Hash") && !(named == "Hex" && id == "Encode") {
+        return Unsupported(m.Line, "the member `{id}` of `{named}`")
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`{named}.{id}` takes one argument, its bytes (H1, H2, F13)")
+    }
+
+    bytes = Evaluate(e, m.Args[1], BytesType())
+    if bytes.Type != BytesType() {
+        return Unsupported(m.Line, "`{named}.{id}` of another value than `Bytes`")
+    }
+
+    asked = Asked(e)
+    if named == "Sha256" {
+        made = Got(e, "call ptr {Fn(e, "std.Sha256Hash.")}(ptr {bytes.Ir}, ptr {asked})")
+        Refused(e, Got(e, "icmp eq ptr {made}, null"), asked)
+        return Value(BytesType(), made, false)
+    }
+
+    text = Got(e, "call ptr {Fn(e, "std.HexEncode.")}(ptr {bytes.Ir}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    count = Got(e, "shl i64 {Got(e, "zext i32 {ListCount(e, bytes.Ir)} to i64")}, 1")
+    marked = Got(e, "or i64 {count}, -9223372036854775808")
+    made = Got(e, "insertvalue %kz.str {Got(e, "insertvalue %kz.str undef, ptr {text}, 0")}, i64 {marked}, 1")
+    none = Got(e, "icmp eq ptr {text}, null")
+    return Value(StringType(), Got(e, "select i1 {none}, %kz.str {Constant(e, "")}, %kz.str {made}"), false)
+}

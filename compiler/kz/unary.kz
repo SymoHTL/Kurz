@@ -1,0 +1,100 @@
+Value | Fail EmitUnary(Emit e, Unary u, Type want) {
+    if u.Op == "mut" {
+        return Unsupported(u.Line, "`mut` before an argument of a parameter that is not `mut`")
+    }
+
+    if u.Op == "&" {
+        return AddressOf(e, u)
+    }
+
+    if u.Op == "*" {
+        pointer = Evaluate(e, u.Operand, NoType())
+        pointee = Through(e, pointer.Type, u.Line, "`*`")
+        NeedsRaw(e, u.Line, "a read through a raw pointer", "R10")
+        return Value(pointee, Got(e, "load {Ir(pointee)}, ptr {pointer.Ir}"), false)
+    }
+
+    // L17: an operand of literals with a count of a unit of time takes the type that reaches the operation (UnitOnly)
+    mut Type reach = NoType()
+    if u.Op == "-" && UnitOnly(u.Operand) {
+        reach = want
+    }
+
+    written = Evaluate(e, u.Operand, reach)
+    v = Promoted(e, written)
+    if IsNullable(e, v.Type) {
+        // N2: as the C# checker's `Unchecked` reads an operand
+        return Fail(u.Line, "nullable-unchecked", "{Article(v.Type)} under `{u.Op}` without a check (N2)")
+    }
+
+    if u.Op == "!" {
+        if v.Type != BoolType() {
+            return Fail(u.Line, "type-mismatch", "`!` takes a `bool` (T18)")
+        }
+
+        // N3: `!` turns what its operand shows around
+        whenTrue = Showing(e, written, true)
+        whenFalse = Showing(e, written, false)
+        t = Temp(e)
+        Line(e, "  {t} = xor i1 {v.Ir}, true")
+        return Shows(e, Value(BoolType(), t, false), whenFalse, whenTrue)
+    }
+
+    if u.Op == "~" && IsFlags(e, v.Type) {
+        // D17: the names of the type that the set does not hold, and no bit that no name has, as the C# emitter turns them
+        flipped = Got(e, "xor i32 {v.Ir}, -1")
+        return Value(v.Type, Got(e, "and i32 {flipped}, {AllBits(TheEnum(e, TypeName(v.Type)))}"), false)
+    }
+
+    if u.Op == "~" {
+        // T22, T28: the bits of an integer turned, of the promoted operand, a constant folded (Flipped)
+        if !IsInteger(v.Type) {
+            return Fail(u.Line, "type-mismatch", "`~` takes no `{TypeName(v.Type)}` (T18, T22)")
+        }
+
+        if IsConstant(u.Operand) {
+            value = ConstantOf(v, u.Line)
+            flipped = Flipped(value, v.Type, u.Line)
+            return Value(v.Type, "{flipped}", true)
+        }
+
+        return Value(v.Type, Got(e, "xor {Ir(v.Type)} {v.Ir}, -1"), false)
+    }
+
+    if IsSpan(v.Type) {
+        // T29, T31: the negation of a span, a constant's at the build, `constant-overflow` where it leaves the range (T6), else raising
+        // `overflow` in every build where it does, as the C# checker folds and its emitter writes it
+        if v.Fixed {
+            w = WideOf(v.Ir)
+            flipped = Wide(!w.Negative, w.Magnitude)
+            if !WideFits(flipped, TimeWidth(v.Type)) {
+                return Fail(u.Line, "constant-overflow", "the result leaves the range of `{TypeName(v.Type)}` (T6)")
+            }
+
+            return Value(v.Type, WideText(flipped), true)
+        }
+
+        return Checked(e, "sub", Value(v.Type, "0", true), v, v.Type, u.Line)
+    }
+
+    if IsReal(v.Type) {
+        return NegatedReal(e, v)
+    }
+
+    if !IsNumber(v.Type) {
+        return Fail(u.Line, "type-mismatch", "`-` takes a number (T18)")
+    }
+
+    if !IsSigned(written.Type) && !IsNarrow(written.Type) {
+        return Unsupported(u.Line, "`-` on {Article(written.Type)}, which no rule gives a meaning")
+    }
+
+    if IsConstant(u.Operand) {
+        // T6: the negation of a constant, a limit among them, folded
+        value = ConstantOf(v, u.Line)
+        folded = Fold("-", 0, value, v.Type, u.Line)
+        return Value(v.Type, "{folded}", true)
+    }
+
+    return Arithmetic(e, "sub", Value(v.Type, "0", true), v, v.Type, u.Line)
+}

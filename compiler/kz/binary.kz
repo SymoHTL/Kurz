@@ -1,0 +1,322 @@
+Value | Fail EmitBinary(Emit e, Binary b, Type want) {
+    op = b.Op
+    if op == "&&" || op == "||" {
+        return EmitLogic(e, b)
+    }
+
+    if op == "??" {
+        return EmitCoalesce(e, b)
+    }
+
+    if IsBits(op) {
+        return EmitBits(e, b, want)
+    }
+
+    if (op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=") && IsNullName(b.Left) != IsNullName(b.Right) {
+        // N3, R10: one side the literal `null`
+        if IsNullName(b.Left) {
+            return NullTest(e, b, b.Right)
+        }
+
+        return NullTest(e, b, b.Left)
+    }
+
+    // L17: a literal operand takes the type of the other operand (Reach), two literal operands of a comparison each their own (L10's
+    // ladder), and two of another operation, one with a count of a unit of time (UnitOnly), the type that reaches the operation, as
+    // the C# checker's `Operands` gives them
+    leftLiteral = Literal(b.Left) || UnitOnly(b.Left)
+    rightLiteral = Literal(b.Right) || UnitOnly(b.Right)
+    mut reach = want
+    if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" {
+        reach = NoType()
+    }
+
+    // N9: what `EndsOf` gave before each side was read; a literal side runs no call
+    leftFrom = EndsOf(e)
+    mut rightFrom = EndsOf(e)
+    mut left = Value(IntType(), "0", true)
+    mut right = Value(IntType(), "0", true)
+    if leftLiteral && !rightLiteral {
+        right = Evaluate(e, b.Right, NoType())
+        left = Evaluate(e, b.Left, right.Type)
+    } else if rightLiteral && !leftLiteral {
+        left = Evaluate(e, b.Left, NoType())
+        right = Evaluate(e, b.Right, left.Type)
+    } else if leftLiteral {
+        left = Evaluate(e, b.Left, reach)
+        right = Evaluate(e, b.Right, reach)
+    } else {
+        left = Evaluate(e, b.Left, NoType())
+        rightFrom = EndsOf(e)
+        right = Evaluate(e, b.Right, NoType())
+    }
+
+    if left.Type == VoidType() || right.Type == VoidType() {
+        return Unsupported(b.Line, "an operand that is a call with no value")
+    }
+
+    if IsNullable(e, left.Type) || IsNullable(e, right.Type) {
+        return NullableEqual(e, b, left, right, leftFrom, rightFrom)
+    }
+
+    if IsPointer(left.Type) || IsPointer(right.Type) {
+        return PointerOperation(e, op, left, right, b.Line)
+    }
+
+    if IsReal(left.Type) || IsReal(right.Type) {
+        // T18, T23: a floating-point operand, the other a number, both as their common floating-point type (RealArithmetic)
+        return RealArithmetic(e, op, left, right, b.Line)
+    }
+
+    if IsInteger(left.Type) && IsInteger(right.Type) {
+        // T9, T28, T23: two integers in their common type (CommonInteger), judged on the types as written, `sign-mix` where none
+        type = CommonInteger(left.Type, right.Type)
+        if type == NoType() {
+            return Fail(b.Line, "sign-mix", "`{op}` between {Article(left.Type)} and {Article(right.Type)} mixes the signedness (T9)")
+        }
+
+        left = Widen(e, left, type)
+        right = Widen(e, right, type)
+    }
+
+    // T28: an operand narrower than `int` is promoted to an `int`
+    left = Promoted(e, left)
+    right = Promoted(e, right)
+
+    if IsTime(TypeName(left.Type)) || IsTime(TypeName(right.Type)) {
+        // T36, S25: `+ - * / %` go to TimeArithmetic; two values of one time type compare as their nanoseconds, a `duration` beside a
+        // `longduration` as two `longduration`s (T29); a comparison of other operands is not read
+        if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
+            return TimeArithmetic(e, b, op, left, right)
+        }
+
+        if IsSpan(left.Type) && IsSpan(right.Type) && left.Type != right.Type {
+            // T29: a `duration` beside a `longduration` compares as one, its sign extended
+            return Compare(e, op, Widen(e, left, LongDurationType()), Widen(e, right, LongDurationType()), LongDurationType())
+        }
+
+        if IsStamp(left.Type) && IsStamp(right.Type) && left.Type != right.Type {
+            return Compare(e, op, Widen(e, left, LongTimestampType()), Widen(e, right, LongTimestampType()), LongTimestampType())
+        }
+
+        if left.Type != right.Type {
+            return Unsupported(b.Line, "`{op}` on {Article(left.Type)} and {Article(right.Type)}")
+        }
+
+        return Compare(e, op, left, right, left.Type)
+    }
+
+    if IsNumber(left.Type) && IsNumber(right.Type) {
+        type = left.Type
+        l = left
+        r = right
+        if (op == "/" || op == "%") && IsConstant(b.Right) && r.Ir == "0" {
+            return Fail(b.Line, "constant-divide-by-zero", "`{op}` by a constant zero can never succeed (T25)")
+        }
+
+        if IsConstant(b.Left) && IsConstant(b.Right) && (op == "+" || op == "-" || op == "*" || op == "/" || op == "%") {
+            // T6: two constants, a limit or a conversion of a literal among them, folded as the C# checker's `Arithmetic` folds them
+            lv = ConstantOf(l, b.Line)
+            rv = ConstantOf(r, b.Line)
+            folded = Fold(op, lv, rv, type, b.Line)
+            return Value(type, "{folded}", true)
+        }
+
+        if op == "+" {
+            return Arithmetic(e, "add", l, r, type, b.Line)
+        }
+
+        if op == "-" {
+            return Arithmetic(e, "sub", l, r, type, b.Line)
+        }
+
+        if op == "*" {
+            return Arithmetic(e, "mul", l, r, type, b.Line)
+        }
+
+        if op == "/" || op == "%" {
+            return Divide(e, op == "/", l, r, type, b.Line)
+        }
+
+        return Compare(e, op, l, r, type)
+    }
+
+    if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
+        return Fail(b.Line, "type-mismatch", "`{op}` takes no {Written(left.Type)} and {Written(right.Type)} (T18, T13)")
+    }
+
+    // D3: two unions written with `|`, the one assignable to the other's (Assignable, whose first case goes to the other's first)
+    // given as a value of it; a named union beside another union is `type-mismatch` (D3, D23)
+    if left.Type != right.Type && IsUnnamed(e, left.Type) && IsUnnamed(e, right.Type) && Assignable(e, left.Type, right.Type) {
+        left = Convert(e, left, right.Type)
+    } else if left.Type != right.Type && IsUnnamed(e, left.Type) && IsUnnamed(e, right.Type) && Assignable(e, right.Type, left.Type) {
+        right = Convert(e, right, left.Type)
+    }
+
+    if left.Type != right.Type {
+        return Fail(b.Line, "type-mismatch", "`{op}` compares no {TypeName(left.Type)} and {TypeName(right.Type)} (T18, D3)")
+    }
+
+    if op != "==" && op != "!=" {
+        if IsList(left.Type) {
+            return Unsupported(b.Line, "`{op}` on lists")
+        }
+
+        return Order(e, op, left, right, b.Line)
+    }
+
+    if left.Type == BoolType() {
+        return Compare(e, op, left, right, BoolType())
+    }
+
+    if HoldsWeak(e, left.Type) {
+        return WeakEqual(b.Line, op)
+    }
+
+    if HoldsRaw(e, left.Type) {
+        return RawEqual(b.Line, op)
+    }
+
+    if ComparesMap(e, left.Type) {
+        return Fail(b.Line, "type-mismatch", "`{op}` compares no values that hold a map, which takes no `==` (M9, T18)")
+    }
+
+    // N9, K5: the comparison is a call (Unchangeable), but not one a condition counts (CallRan): it reads fields and lets go of no
+    // instance, so a path through a `weak` reference tested after it stays known, as the C# checker reads it
+    if ComparesByClause(e, left.Type) {
+        Unchangeable(e)
+    }
+
+    same = EqualOf(e, left.Type, left.Ir, right.Ir, true)
+    if op == "==" {
+        return Value(BoolType(), same, same == "true")
+    }
+
+    t = Temp(e)
+    Line(e, "  {t} = xor i1 {same}, true")
+    return Value(BoolType(), t, false)
+}
+
+// T12, T22: the wrapping operators `+% -% *%`, `& | ^` and the shifts `<< >>` on integers, as the C# checker's `CheckBinary` types
+// them and its emitter's `EmitBinary` writes them, of an expression not made of literals alone (FoldIn folds that one). A literal
+// operand takes the other operand's type, a shift's left one the type that stands there and its count an `int`; an operand that is
+// no integer is `type-mismatch`. A wrapping operator takes the wider of two types of one signedness (CommonWrapping), `& | ^` the
+// common type (CommonInteger), `sign-mix` where there is none, and a shift the type of its left operand, an `int` for a narrower one
+// (T28). Two constants fold (FoldBits); a wrapping operator checks nothing in any build, and a shift's count is taken modulo the
+// type's width, `>>` keeping the sign of a signed type.
+Value | Fail EmitBits(Emit e, Binary b, Type want) {
+    op = b.Op
+    shift = op == "<<" || op == ">>"
+    mut left = Value(IntType(), "0", true)
+    mut right = Value(IntType(), "0", true)
+    if shift {
+        mut reach = NoType()
+        if Literal(b.Left) {
+            reach = want
+        }
+
+        left = Evaluate(e, b.Left, reach)
+        right = Evaluate(e, b.Right, IntType())
+    } else if Literal(b.Left) {
+        right = Evaluate(e, b.Right, NoType())
+        left = Evaluate(e, b.Left, right.Type)
+    } else {
+        left = Evaluate(e, b.Left, NoType())
+        mut reach = NoType()
+        if Literal(b.Right) {
+            reach = left.Type
+        }
+
+        right = Evaluate(e, b.Right, reach)
+    }
+
+    if left.Type == VoidType() || right.Type == VoidType() {
+        return Unsupported(b.Line, "an operand that is a call with no value")
+    }
+
+    if IsNullable(e, left.Type) || IsNullable(e, right.Type) {
+        return Unsupported(b.Line, "`{op}` on a value that may be `null`")
+    }
+
+    if IsFlags(e, left.Type) && left.Type == right.Type && (op == "&" || op == "|" || op == "^") {
+        // D17: `|` holds the names of both sets, `&` the names they share, `^` the names one of them holds, the bits of their `i32`s
+        // combined as the C# emitter combines them; sets of two types, or a set and another value, are `type-mismatch` (T22), as
+        // this function's test of integers reads them
+        mut instruction = "xor"
+        if op == "&" {
+            instruction = "and"
+        } else if op == "|" {
+            instruction = "or"
+        }
+
+        return Value(left.Type, Got(e, "{instruction} i32 {left.Ir}, {right.Ir}"), false)
+    }
+
+    if !IsInteger(left.Type) || !IsInteger(right.Type) {
+        return Fail(b.Line, "type-mismatch", "`{op}` takes integers, not `{TypeName(left.Type)}` and `{TypeName(right.Type)}` (T12, T22)")
+    }
+
+    mut type = left.Type
+    if shift && IsNarrow(type) {
+        type = IntType()
+    } else if op == "&" || op == "|" || op == "^" {
+        type = CommonInteger(left.Type, right.Type)
+    } else if !shift {
+        type = CommonWrapping(left.Type, right.Type)
+    }
+
+    if type == NoType() {
+        return Fail(b.Line, "sign-mix", "`{op}` between {Article(left.Type)} and {Article(right.Type)} mixes the signedness (T9)")
+    }
+
+    if IsConstant(b.Left) && IsConstant(b.Right) {
+        lv = ConstantOf(left, b.Line)
+        rv = ConstantOf(right, b.Line)
+        folded = FoldBits(op, lv, rv, type, b.Line)
+        return Value(type, "{folded}", true)
+    }
+
+    l = Widen(e, left, type)
+    ir = Ir(type)
+    if shift {
+        // T22: the count resized to the type by its sign and masked to the type's width
+        width = Width(type)
+        mut count = right.Ir
+        if Width(right.Type) < width {
+            mut extend = "zext"
+            if IsSigned(right.Type) {
+                extend = "sext"
+            }
+
+            count = Got(e, "{extend} {Ir(right.Type)} {right.Ir} to {ir}")
+        } else if Width(right.Type) > width {
+            count = Got(e, "trunc {Ir(right.Type)} {right.Ir} to {ir}")
+        }
+
+        masked = Got(e, "and {ir} {count}, {width - 1}")
+        mut shifter = "shl"
+        if op == ">>" && IsSigned(type) {
+            shifter = "ashr"
+        } else if op == ">>" {
+            shifter = "lshr"
+        }
+
+        return Value(type, Got(e, "{shifter} {ir} {l.Ir}, {masked}"), false)
+    }
+
+    r = Widen(e, right, type)
+    mut instruction = "xor"
+    if op == "+%" {
+        instruction = "add"
+    } else if op == "-%" {
+        instruction = "sub"
+    } else if op == "*%" {
+        instruction = "mul"
+    } else if op == "&" {
+        instruction = "and"
+    } else if op == "|" {
+        instruction = "or"
+    }
+
+    return Value(type, Got(e, "{instruction} {ir} {l.Ir}, {r.Ir}"), false)
+}

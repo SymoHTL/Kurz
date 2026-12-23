@@ -1,0 +1,440 @@
+Value | Fail Evaluate(Emit e, Expr x, Type want) {
+    if Literal(x) {
+        reach = Reach(e, want)
+        if IsReal(reach) || HasReal(x) {
+            return RealLiteral(e, x, reach, false)
+        }
+
+        // L10: a literal alone past the range of a `long` (PastValue)
+        mut past = Value(NoType(), "", false)
+        match x {
+            Num n => {
+                if n.Past != "" {
+                    past = PastValue(n, reach)
+                }
+            }
+            else => past = Value(NoType(), "", false)
+        }
+
+        if past.Type != NoType() {
+            return past
+        }
+
+        f = FoldIn(x, reach)
+        return Value(f.Type, "{f.Value}", true)
+    }
+
+    mut v = Value(NoType(), "", false)
+    match x {
+        Num n => v = Value(IntType(), "{n.Value}", true)
+        Str s => v = Value(StringType(), Constant(e, s.Value), true)
+        Truth t => v = Value(BoolType(), "{t.Value}", true)
+        Name n => {
+            if n.Id == "null" {
+                v = NullValue(e, n, want)
+            } else {
+                v = Load(e, n)
+            }
+        }
+        Call c => {
+            if c.Callee == "[" {
+                v = Loose(e, ListLiteral(e, c, want))
+            } else if c.Callee == "duration" {
+                // L17, T29: the type that reaches a count with a unit of time types it
+                v = UnitValue(e, c, want)
+            } else {
+                whole = EmitCall(e, c)
+                v = Loose(e, Unwrap(e, whole, c.Line))
+            }
+        }
+        Unary u => v = EmitUnary(e, u, want)
+        Binary b => v = EmitBinary(e, b, want)
+        Member m => v = EmitMember(e, m)
+        MatchExpr m => v = Loose(e, EmitMatch(e, m.Line, m.Subject, m.Arms, true, want, "", ""))
+        Rescue r => v = Loose(e, EmitRescue(e, r, false))
+        Interp s => v = EmitInterp(e, s)
+    }
+
+    return Strong(e, v)
+}
+
+// A name's value: a variable in sight; a `data` type without fields, its one value (D8). The name of another type of the file
+// is `syntax`, since no value stands there (D2, D12, E4). The name of a top-level variable in a function is `unknown-name` (F16),
+// as is a lowercase name nothing declared (V10); a function's name, and another name that starts with a capital, are not read as
+// a value.
+Value | Fail Load(Emit e, Name n) {
+    if n.Id == "null" {
+        return Unsupported(n.Line, "`null` here")
+    }
+
+    at = Find(e, n.Id)
+    if n.Id == "this" {
+        if InStatic(e) {
+            return Fail(n.Line, "static-mismatch", NoThis())
+        }
+
+        if at < 0 || e.Initializing >= 0 {
+            // K7, V10: no method is around the name, or a field's value is read, whose instance is being built
+            return Fail(n.Line, "unknown-name", "`this` is the instance inside a method, and no method is around it (K7, V10)")
+        }
+
+        Whole(e, n.Line)
+        return Placed(e, This(e))
+    }
+
+    if at < 0 && StaticHere(e, n.Id) >= 0 {
+        // K7, K18: a `static` field of the class, by its name alone
+        return StaticRead(e, StaticHere(e, n.Id))
+    }
+
+    field = InReach(e, n.Id)
+    if at < 0 && InStatic(e) && IsMember(e, n.Id) {
+        method = FindFunction(e, "{e.Class}.{n.Id}")
+        if method >= 0 && IsStatic(e.Functions[method]) {
+            return Unsupported(n.Line, "a method as a value")
+        }
+
+        return Fail(n.Line, "static-mismatch", NoInstance(n.Id, e.Class))
+    }
+
+    if at < 0 && field < 0 && e.Initializing >= 0 && IsMember(e, n.Id) {
+        // D16, K7, V10: in the initializer of a field of the body, the field, one after it and a method of the type are no names, as
+        // the C# checker's copy of the initializer reads them
+        return Fail(n.Line, "unknown-name", "no `{n.Id}` is visible here (V10)")
+    }
+
+    if field >= 0 {
+        // K7: a field of the instance by its name alone (`knowledge/a-name-without-a-variable-may-be-a-field.md`)
+        Readable(e, n.Id, n.Line)
+        self = This(e)
+        if !IsClass(e, self.Type) {
+            // D16: a field of the `data` value a method runs on, read from it as a member of a `data` value is, in a `mut` method with a
+            // count of its own (Placed)
+            return Narrowed(e, n, Placed(e, Value(TheRecord(e, e.Class).Fields[field].Type, FieldOf(e, self.Type, self.Ir, field), false)))
+        }
+
+        return Narrowed(e, n, InstanceField(e, self.Type, self.Ir, field))
+    }
+
+    property = PropertyOf(e, n)
+    if property >= 0 {
+        // K7: a property of the instance by its name alone, a call on `this`
+        Whole(e, n.Line)
+        return ReadProperty(e, property, This(e), n.Id, n.Line)
+    }
+
+    if at < 0 {
+        if e.InFunction && e.TopNames.ContainsKey(n.Id) {
+            return Fail(n.Line, "unknown-name", "`{n.Id}` is a top-level variable, which a top-level function does not read (F16, V10)")
+        }
+
+        if e.RecordAt.ContainsKey(n.Id) && TheRecord(e, n.Id).Fields.Count == 0 && !TheRecord(e, n.Id).Class {
+            return Value(RecordType(n.Id), "zeroinitializer", true)
+        }
+
+        if e.RecordAt.ContainsKey(n.Id) || e.EnumAt.ContainsKey(n.Id) {
+            return Fail(n.Line, "syntax", "`{n.Id}` is a type, and no value stands here (D2, D12, E4)")
+        }
+
+        foreign = CFunctionValue(e, n)
+        if foreign.Type != NoType() {
+            return foreign
+        }
+
+        if FindFunction(e, n.Id) >= 0 || !IsLower(n.Id.Bytes[0]) {
+            return Unsupported(n.Line, "the name of a function, or a name that starts with a capital, as a value")
+        }
+
+        return Fail(n.Line, "unknown-name", "no variable `{n.Id}` is in sight (V10)")
+    }
+
+    v = e.Vars[at]
+    v.Read = true
+    StateRaw(e, v, n.Line)
+    if IsNullable(e, v.Type) && e.Known.ContainsKey(v.Slot) {
+        // N3, N7: a variable the flow before it shows not null, read as its type without `null`, its case's value read from its place,
+        // as the C# checker's `Narrowed` types it; N1: of a union laid out as an address (Niche), the place itself, and of a nullable
+        // union's cases beside `null` where they are more than one, the union of them, case by case (Payload)
+        inner = NonNull(e, v.Type)
+        if IsUnnamed(e, inner) {
+            whole = Value(v.Type, Got(e, "load {Ir(v.Type)}, ptr {v.Slot}"), false)
+            return Payload(e, whole, inner)
+        }
+
+        mut room = v.Slot
+        if Niche(e, v.Type) == "" {
+            room = Got(e, "getelementptr {Ir(v.Type)}, ptr {v.Slot}, i32 0, i32 1")
+        }
+
+        return Value(inner, Got(e, "load {Ir(inner)}, ptr {room}"), false)
+    }
+
+    t = Temp(e)
+    Line(e, "  {t} = load {Ir(v.Type)}, ptr {v.Slot}")
+    if IsWeak(v.Type) {
+        return Narrowed(e, n, Value(v.Type, t, false))
+    }
+
+    return Value(v.Type, t, false)
+}
+
+// D1, D14: a field of a `data` value, read with a dot; D12: a value of an enum, `Plan.Free`; D18: the number of a value of an
+// enum whose declaration numbers its values, `Number`, an `int`, which an enum that numbers none does not have (`enum-number`,
+// D20). Another member of a `data` value, of a value of an enum or of the name of a type of the file is `unknown-name` (D1, D12,
+// V10), but `From` of an enum's name, a function, which stands here with no call (`syntax`, D18, F11); T39: the counts of a
+// duration, `TotalSeconds` and its siblings and `WholeNanoseconds`, any other member of a duration or a timestamp `unknown-name`;
+// a member of a value of another type is not read. No count is taken of the field read, which borrows its value as a parameter and a loop's variable
+// do (R1): nothing changes the variable it is read from while the statement uses it, since stage 1 reads a `mut` argument only at a
+// call that is its statement whole or the value that declares a variable whole (WholeCall), a method changes the fields of its
+// instance and no variable, a field of an instance being read by `InstanceField`, whose read takes a count that the statement's
+// region holds, and stage 1 refuses an assignment of that variable, and a `mut` argument of it, and a change of a list it holds,
+// in an arm of a postfix `else` inside the expression that read it (ArmAssigns, M7); a `data` value is a structure in its
+// variable's own place, no block, or where IsBlock reads its type as one a block with a count, which a path copies before it
+// writes into it (D10, WritablePath), and an assignment to a field lets go of what the field held only after it stored the new
+// value (`StoreOver`) (`knowledge/a-borrow-outlives-its-source.md`).
+Value | Fail EmitMember(Emit e, Member m) {
+    if InChain(m) {
+        // N5: a link of a chain of `?.` or `?[`, a value of its own that the statement lets go of (ChainLink)
+        link = ChainLink(e, m)
+        return Loose(e, link.Value)
+    }
+
+    // K7, D16: a field in reach by its name alone stands before a type of the name (InReach)
+    mut type = ""
+    match m.Target {
+        Name n => {
+            if InReach(e, n.Id) < 0 {
+                type = n.Id
+            }
+        }
+        else => type = ""
+    }
+
+    if type != "" && NamesTwo(e, type) {
+        return Unsupported(m.Line, StaticAsType())
+    }
+
+    if type != "" && e.EnumAt.ContainsKey(type) {
+        x = TheEnum(e, type)
+        for i in 0..<x.Values.Count {
+            if x.Values[i].Id == m.Id {
+                return Value(EnumType(type), "{Stored(x, i)}", true)
+            }
+        }
+
+        if x.Flags && m.Id == "None" {
+            // D17: the set that holds nothing, which every flags type has
+            return Value(EnumType(type), "0", true)
+        }
+
+        if m.Id == "From" {
+            return Fail(m.Line, "syntax", "`{type}.From` is a function, and no value stands here (D18, F11)")
+        }
+
+        return Fail(m.Line, "unknown-name", "`{type}` has no value `{m.Id}` (D12, V10)")
+    }
+
+    if type != "" && e.RecordAt.ContainsKey(type) && TheRecord(e, type).Class {
+        // K7, K18, K19: a member of the class, named by it
+        return StaticRead(e, StaticNamed(e, type, m.Id, m.Line))
+    }
+
+    if type != "" && e.RecordAt.ContainsKey(type) && TheRecord(e, type).Fields.Count > 0 {
+        return Fail(m.Line, "unknown-name", "`{type}` is a type and has no member `{m.Id}` (D1, V10)")
+    }
+
+    if type == "string" {
+        return Unsupported(m.Line, "a member of `string` that is no call")
+    }
+
+    if IsIntegerWord(type) || type == "bool" {
+        // T2: `MaxValue` and `MinValue` of an integer type, its limits, constants; any other member of a built-in type is
+        // `unknown-name` (V10), as the C# checker reads them
+        if type != "bool" && (m.Id == "MaxValue" || m.Id == "MinValue") {
+            return Value(Prim(type), Limit(Prim(type), m.Id == "MaxValue"), true)
+        }
+
+        return Fail(m.Line, "unknown-name", "`{type}` has no member `{m.Id}` (V10)")
+    }
+
+    if IsRealWord(type) {
+        // T2: `MaxValue` and `MinValue` of a floating-point type, its greatest finite value and its negation, constants, as the C#
+        // checker's `Limit` gives them; any other member is `unknown-name` (V10), as for an integer type
+        if m.Id != "MaxValue" && m.Id != "MinValue" {
+            return Fail(m.Line, "unknown-name", "`{type}` has no member `{m.Id}` (V10)")
+        }
+
+        mut long bits = DoubleBits(9007199254740991, 971)
+        if type == "float" {
+            bits = DoubleBits(16777215, 104)
+        }
+
+        return Value(Prim(type), RealIr(SignedBits(bits, m.Id == "MinValue")), true)
+    }
+
+    if type == "instant" {
+        // S25: `instant.Now`, the monotonic clock; any other member of the type is `unknown-name` (V10), as the C# checker reads it
+        if m.Id != "Now" {
+            return Fail(m.Line, "unknown-name", "`instant` has no member `{m.Id}` (V10)")
+        }
+
+        return MonotonicNow(e)
+    }
+
+    if type == "timestamp" {
+        // S15: `timestamp.Now`, the wall clock; any other member of the type is `unknown-name` (V10), as the C# checker reads it
+        if m.Id != "Now" {
+            return Fail(m.Line, "unknown-name", "`timestamp` has no member `{m.Id}` (V10)")
+        }
+
+        return WallNow(e)
+    }
+
+    if type == "duration" {
+        // T38: the constructors of a time of a count are called; no member of the type stands with no call (V10)
+        return Fail(m.Line, "unknown-name", "`duration` has no member `{m.Id}` (V10)")
+    }
+
+    target = Evaluate(e, m.Target, NoType())
+    if IsNullable(e, target.Type) {
+        // N2: as the C# checker's `CheckMemberOf` reads a member of a nullable value
+        return Fail(m.Line, "nullable-unchecked", "`{m.Id}` is read from {Article(target.Type)} without a check (N2)")
+    }
+
+    property = PropertyIn(e, target.Type, m.Id)
+    if property >= 0 {
+        return ReadProperty(e, property, target, m.Id, m.Line)
+    }
+
+    return MemberOfValue(e, m, target)
+}
+
+// The member `m.Id` of the value `target` of `m.Target`, a field read as the flow before it shows its path (Narrowed).
+Value | Fail MemberOfValue(Emit e, Member m, Value target) {
+    if target.Type == InstantType() {
+        if m.Id != "Elapsed" {
+            return Fail(m.Line, "unknown-name", "an `instant` has no member `{m.Id}` (V10)")
+        }
+
+        // S25, T31: `instant.Now - t`, the reading taken first and the clock read after it, `overflow` in every build
+        now = MonotonicNow(e)
+        return Checked(e, "sub", now, target, DurationType(), m.Line)
+    }
+
+    if IsSpan(target.Type) {
+        // T39: `d.TotalSeconds` and its siblings, the count of nanoseconds as the nearest `double` (WideToDouble for a `longduration`)
+        // divided by the nanoseconds of the unit, as the C# emitter's `DurationTotal` writes it, and a `duration`'s `WholeNanoseconds`,
+        // the exact `long`; any other member is `unknown-name` (V10), C#'s components, `Seconds`, among them
+        scale = TotalScale(m.Id)
+        if scale > 0 {
+            mut count = ""
+            if target.Type == LongDurationType() {
+                count = WideToDouble(e, target.Ir)
+            } else {
+                count = Got(e, "sitofp i64 {target.Ir} to double")
+            }
+
+            if scale == 1 {
+                return Value(DoubleType(), count, false)
+            }
+
+            return Value(DoubleType(), Got(e, "fdiv double {count}, {RealIr(RealOf("{scale}", false).Bits)}"), false)
+        }
+
+        if m.Id == "WholeNanoseconds" && target.Type == DurationType() {
+            return Value(LongType(), target.Ir, false)
+        }
+
+        return Fail(m.Line, "unknown-name", "{Article(target.Type)} has no member `{m.Id}` (V10)")
+    }
+
+    if IsStamp(target.Type) {
+        return Fail(m.Line, "unknown-name", "{Article(target.Type)} has no member `{m.Id}` (V10)")
+    }
+
+    if IsList(target.Type) {
+        if m.Id == "Pointer" {
+            return ListPointer(e, target, m.Line)
+        }
+
+        if m.Id != "Count" {
+            return Unsupported(m.Line, "the member `{m.Id}` of a list")
+        }
+
+        return Value(IntType(), ListCount(e, target.Ir), false)
+    }
+
+    if IsMap(target.Type) {
+        if m.Id != "Count" {
+            return Unsupported(m.Line, "the member `{m.Id}` of a map")
+        }
+
+        return Value(IntType(), MapCount(e, target.Ir), false)
+    }
+
+    if target.Type == StringType() && m.Id == "Pointer" {
+        // R15: the address of the string's UTF-8 bytes
+        NeedsRaw(e, m.Line, "`s.Pointer`", "R15")
+        return Value(PtrOf("byte"), Got(e, "extractvalue %kz.str {target.Ir}, 0"), false)
+    }
+
+    if target.Type == StringType() && m.Id == "Bytes" {
+        return Loose(e, Value(BytesType(), StringBytes(e, target.Ir), false))
+    }
+
+    mut owner = ""
+    match target.Type {
+        DataOf d => owner = d.Name
+        EnumOf x => owner = x.Name
+        else => owner = ""
+    }
+
+    if owner == "" {
+        return Unsupported(m.Line, "a member of a value that is no `data` value and no value of an enum")
+    }
+
+    if e.RecordAt.ContainsKey(owner) {
+        r = TheRecord(e, owner)
+        for i in 0..<r.Fields.Count {
+            if r.Fields[i].Id == m.Id {
+                if Hidden(e, owner, r.Fields[i]) {
+                    return Fail(m.Line, "not-visible", NotVisible(owner, m.Id))
+                }
+
+                if IsClass(e, target.Type) {
+                    return Narrowed(e, m, InstanceField(e, target.Type, target.Ir, i))
+                }
+
+                return Narrowed(e, m, Value(r.Fields[i].Type, FieldOf(e, target.Type, target.Ir, i), false))
+            }
+        }
+
+        if PropertyIn(e, target.Type, m.Id) >= 0 {
+            // N5: a link of a chain (ChainLink), which the C# checker does not read either
+            return Unsupported(m.Line, "a property read after `?.` (K7, N5)")
+        }
+
+        if FindFunction(e, "{owner}.{m.Id}") >= 0 {
+            // K7, D16: a method of a class or of a `data` type
+            return Unsupported(m.Line, "a method as a value")
+        }
+
+        if e.StaticAt.ContainsKey("{owner}.{m.Id}") {
+            return Fail(m.Line, "static-mismatch", OfTheClass(m.Id, owner))
+        }
+    } else if m.Id == "Number" {
+        x = TheEnum(e, owner)
+        if x.Flags {
+            // D19: the number of a set, the sum of the bits of its names, an `int`
+            return Value(IntType(), target.Ir, target.Fixed)
+        }
+
+        if x.Values.Count == 0 || !x.Values[0].Numbered {
+            return Fail(m.Line, "enum-number", "`{owner}` numbers none of its values, so a value of it has no `Number` (D20)")
+        }
+
+        return Value(IntType(), target.Ir, target.Fixed)
+    }
+
+    return Fail(m.Line, "unknown-name", "{Article(target.Type)} has no member `{m.Id}` (V10)")
+}
