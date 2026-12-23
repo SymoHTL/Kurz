@@ -2482,11 +2482,14 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
             print(a + b)
             """;
         var program = Emit(Program);
-        int Read(string name) => Regex.Count(program.Ir, $@"= getelementptr %""c\.{name}"", ptr [^,]+, i32 0, i32 1\n  (store i64 1,|%\S+ = load i64,)");
+        // the functions that write or read the second word of the class's block as a count; an instruction of the program's own code ends in its line
+        List<string> Reads(string name) => program.Ir.ReplaceLineEndings("\n").Split("\ndefine ").Where(f => Regex.IsMatch(f, $@"= getelementptr %""c\.{name}"", ptr [^,]+, i32 0, i32 1(, !dbg !\d+)?\n  (store i64 1,|%\S+ = load i64,)"))
+            .Select(f => Regex.Match(f, @"@""?([^""(]+)").Groups[1].Value).ToList();
         Assert.Contains("@\"adopt.fill.class.", program.Ir, StringComparison.Ordinal);
         Assert.Contains("@\"copy.class.One\"", program.Ir, StringComparison.Ordinal);
-        Assert.Equal(0, Read("One"));
-        Assert.True(Read("Two") >= 5, $"{Read("Two")} reads of a weak count"); // made, copied (its read and its first count), walked and ended
+        Assert.Equal([], Reads("One"));
+        // the control: made in the top-level code, copied, walked and ended, each found in its own function, beside the weak release of `Seen.T`
+        Assert.Equal(["adopt.into.Two", "copy.class.Two", "drop.class.Two", "kz.main", "release.weak.Two"], Reads("Two").Order(StringComparer.Ordinal));
         Ran(Toolchain.Run(toolchain.Build(program, "weak-count-crossing")), 0, ["false", "12", "12"], string.Empty);
     }
 

@@ -1755,9 +1755,9 @@ library a block of C functions names (R16), the Linux runtime's own block among 
 - classes (chapter 7): an instance is the address of its block, as Rust's `Rc<T>` is the address of its
   `RcBox` (section 3): the count of the references that hold it, where a `weak` reference can point at its
   class the count of the weak ones, one for all the strong ones together, then the fields in their order
-  (K1), a class of one line of bases counting as each other's, and the instances of one generic class too,
-  so that a program without `weak` pays for no weak count (the owner, 2026-12-23, issue 901, comment
-  7985093885, "Only where weak is used (Recommended)"); construction with defaults and
+  (K1), so that a program without `weak` pays for no weak count (the owner, 2026-12-23, issue 901, comment
+  7985093885, "Only where weak is used (Recommended)"), the classes of one line of bases counting as one, and
+  the instances of one generic class too *(assumed)*; construction with defaults and
   arguments by name, each count at one, the defaults of the class's body in one function of the module
   per class, which each construction calls with the instance and a trace names by the class, so that a
   default which builds its own class recurses when it runs and is built once (K7); a field read through an instance, and by its name inside a
