@@ -5,8 +5,8 @@ metadata:
   type: reference
 ---
 
-Probed on 2026-10-01 with Claude Code CLI 2.1.283, and again on 2026-12-22 with 2.1.356, when the
-pinned model became `claude-opus-5-6`: 2.1.283 names that model `unrecognized_model` on its error
+Probed on 2026-10-01 and, for a wrong credential, on 2026-10-02 with Claude Code CLI 2.1.283, and
+again on 2026-12-22 with 2.1.356, when the pinned model became `claude-opus-5-6`: 2.1.283 names that model `unrecognized_model` on its error
 output. The raw answers of 2026-12-22 are kept as fixtures under `tools/review/fixtures/`.
 
 The call the reviewer makes (`tools/review/review.py`, `command` and `call_model`): prompt on

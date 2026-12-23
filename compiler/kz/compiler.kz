@@ -2400,6 +2400,12 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                 // L4: the value may stand on the line after the `=`, as a variable's may (ParseStatement)
                 SkipNewlines(c)
                 value = ParseExpr(c)
+                // L4: another member on the line of the value, `mut` or a type and a name after it, as the C# parser ends a statement
+                another = TypeLength(c, 0)
+                if IsWord(Peek(c), "mut") || (another > 0 && PeekAt(c, another).Kind == Tk.Word) {
+                    return Fail(Peek(c).Line, "syntax", "a field of the body of `{type}` ends where the line of its value ends (L4)")
+                }
+
                 fields.Add(Field(id.Line, written, id.Text, isMut, true, isPub))
                 mut parameters = List<Param>()
                 parameters.Add(Param(id.Line, Named(type), "this", false))
@@ -5302,8 +5308,9 @@ Type FieldType(Emit e, Type owner, string id) {
 // one, each block on the way copied first (WritablePath). A field of an instance or a variable without `mut` is `mut-required`, after
 // the errors of the arguments, as the C# checker's `MutPlace` gives it. A path past a field of an instance, which the C# checker does
 // not read either, a field of the body without `mut` on the path (D16), and an argument that gives a counted value and names the
-// variable or a field of `this`, which the method may let go of while the argument is in use, are not read, nor is a call on the value
-// of a variable or on `this` that is not its statement whole or the value of a declaration whole, whose other operands may have
+// variable or a field of `this`, which the method may let go of while the argument is in use, are not read, nor is a call in an
+// argument that names the variable, or in any where the call stands on `this`, on a path through a block (issue 891), nor a call on
+// the value of a variable or on `this` that is not its statement whole or the value of a declaration whole, whose other operands may have
 // borrowed from it: the C# checker refuses the reads that do as `changed-while-held` (M7). A field of an instance is read with a count
 // of its own (InstanceField), so a call on one stands in any expression, as the C# checker reads it.
 Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<Expr> args) {
@@ -5397,6 +5404,18 @@ Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<
     for k in 0..<args.Count {
         if k + 1 < f.Params.Count && Counted(e, f.Params[k + 1].Type) && (Mentions(args[k], root) || (self && MentionsField(e, args[k]))) {
             return Unsupported(c.Line, "an argument of a `mut` method that names the value the method changes")
+        }
+    }
+
+    // M3, issue 891: a call in an argument can store a copy of the value, which shares the block the place was found in; an
+    // interpolation, a `match` and a postfix `else` count as one (Calls)
+    for k in 0..<path.Count {
+        if IsBlock(e, owners[k]) {
+            for a in args {
+                if Calls(a) && (self || Mentions(a, root)) {
+                    return Unsupported(c.Line, "a call, an interpolation, a `match` or an `else` in an argument of a `mut` method on a path through a block, which can store a copy of the value the method changes")
+                }
+            }
         }
     }
 
@@ -11239,7 +11258,8 @@ string BodyFields(Emit e, Record r, string made, int line) {
 // are not read. The
 // value read is
 // borrowed while the fields' values run, as a field read is, and the copy counts the fields it keeps after them: nothing changes the
-// variable it is read from in the statement, since a function reaches no variable of its caller (F16), a `mut` argument stands only
+// variable it is read from in the statement but the place `this` of a `mut` method is, whose fields are read with a count of their
+// own (Placed), since a function reaches no variable of its caller (F16), a `mut` argument stands only
 // at a call that is its statement whole or the value that declares a variable whole, a method changes the fields of its instance,
 // read with a count of their own (InstanceField), and no variable, and an arm of a postfix `else` inside the expression assigns no
 // counted place declared before it (ArmAssigns, M7); a value that changes the list or the map the value is read from through its
@@ -11287,7 +11307,8 @@ Value | Fail EmitWith(Emit e, Call w) {
         }
 
         if r.Fields[i].Body {
-            // D5, D16: `with` computes the fields of the body again from the copy's
+            // D5, D16: `with` computes the fields of the body again from the copy's; one without `pub` named outside its type is
+            // `assign-immutable` too, and no `not-visible`, as the C# checker's `CheckWith` gives it
             return Fail(LineOf(w.Args[k]), "assign-immutable", "`{names[k]}` is a field of the body, which its initializer gives (D16)")
         }
 
@@ -17985,6 +18006,32 @@ bool Mentions(Expr x, string id) {
     return found
 }
 
+// M3: whether an expression holds a call, or may: a part of it that this compiler does not walk counts as one that does, and an item
+// of a list is no call.
+bool Calls(Expr x) {
+    mut found = false
+    match x {
+        Name => found = false
+        Call c => {
+            found = !c.Callee.StartsWith("[")
+            for a in c.Args {
+                if !found && Calls(a) {
+                    found = true
+                }
+            }
+        }
+        Unary u => found = Calls(u.Operand)
+        Binary b => found = Calls(b.Left) || Calls(b.Right)
+        Member m => found = Calls(m.Target)
+        Num => found = false
+        Str => found = false
+        Truth => found = false
+        else => found = true
+    }
+
+    return found
+}
+
 // The Mentions of a hole's expression, parsed again as the emitter parses it (`ParseHole`), as HoleBreaks reads one.
 bool HoleMentions(Part p, int line, string id) {
     hole = ParseHole(p, line) else {
@@ -19194,7 +19241,9 @@ test "with copies a data value with the fields it names set in the order written
     check(Writes(two, "call void @\"retain.string\"(%kz.str %t5)"))
     check(Writes(two, "call void @\"retain.string\"(%kz.str %t6)"))
     // a copy of a value in parentheses is no longer the value in them: a member after it is read from the copy
-    check(Verdict("data P(int X)\np = P(1)\nprint((p) with \{ X = 2 }.X)\n") == "ok true")
+    wrapped = "data P(int X)\np = P(1)\nprint((p) with \{ X = 2 }.X)\n"
+    check(Verdict(wrapped) == "ok true")
+    check(Writes(wrapped, "  %t3 = insertvalue %\"stage1.d.P\" %t2, i32 2, 0\n  %t4 = extractvalue %\"stage1.d.P\" %t3, 0\n"))
 }
 
 test "with of a value that is no data value is type-mismatch, of a nullable one nullable-unchecked, a field it lacks unknown-name, a comma after the last field syntax (D5, L4)" {
@@ -19294,6 +19343,12 @@ test "a field of a data type's body is given by its initializer, a function of t
     check(!Writes(copy, " %t5, 2\n  call void @\"retain.string\""))
     check(Verdict("data P(int N) \{\n    pub int M = N\n}\np = P(1)\nq = p with \{ M = 2 }\nprint(q)\n") == "5 assign-immutable")
     check(Said("data P(int N) \{\n    pub int M = N\n}\np = P(1)\nq = p with \{ M = 2 }\nprint(q)\n") == "`M` is a field of the body, which its initializer gives (D16)")
+    check(Verdict("data P(int N) \{\n    int M = N\n}\np = P(1)\nq = p with \{ M = 2 }\nprint(q)\n") == "5 assign-immutable")
+    // L4: a field ends where the line of its value ends
+    check(Verdict("data P(int N) \{\n    int A = 1 int B = 2\n}\nprint(P(1))\n") == "2 syntax")
+    check(Verdict("data P(int N) \{ int A = 1 int B() => 2 }\nprint(P(1))\n") == "1 syntax")
+    check(Verdict("data P(int N) \{ int A = 1 mut int B = 2 }\nprint(P(1))\n") == "1 syntax")
+    check(Verdict("data P(int N) \{ int A = 1 }\nprint(P(1))\n") == "ok true")
     // D10: a block's fields of the body start as zero and take their initializers' values, read from the block
     node = "data Node(int V, Node? Next) \{\n    pub int Sum = V + (Next?.Sum ?? 0)\n}\nprint(Node(1, Node(2, null)).Sum)\n"
     check(Verdict(node) == "ok true")
@@ -19325,6 +19380,7 @@ test "a field of the body without pub is read and assigned inside its type alone
     check(Verdict("data P(int N) \{\n    pub int M = N\n}\nmut p = P(1)\np.M = 3\n") == "5 assign-immutable")
     check(Said("data P(int N) \{\n    pub int M = N\n}\nmut p = P(1)\np.M = 3\n") == "`M` is a field of the body without `mut`, which its initializer alone gives (D16)")
     // M4: through a variable without `mut` the root's `assign-immutable` comes first, as the C# checker gives it
+    check(Verdict("data P(int N) \{\n    int M = N\n}\np = P(1)\np.M = 3\n") == "5 assign-immutable")
     check(Said("data P(int N) \{\n    int M = N\n}\np = P(1)\np.M = 3\n") == "`p` was declared without `mut`: nothing reachable through it changes (D4, M4)")
     check(Verdict("data P(int N) \{\n    pub mut int M = N\n}\ndata Q(P Inner)\nmut q = Q(P(1))\nq.Inner.M = 3\nprint(q)\n") == "ok true")
 }
@@ -19361,6 +19417,7 @@ test "a mut method of a data type takes the place of the value it is called on a
     // the body field a construction makes, `mut` and visible where the call stands
     check(Verdict("{counter}data W(int K) \{\n    pub mut C In = C(K, \"a\")\n}\nmut w = W(1)\nw.In.Inc(2)\nprint(w)\n") == "ok true")
     check(Verdict("{counter}data W(int K) \{\n    mut C In = C(K, \"a\")\n}\nmut w = W(1)\nw.In.Inc(2)\nprint(w)\n") == "19 not-visible")
+    check(Verdict("{counter}data W(int K) \{\n    pub C In = C(K, \"a\")\n}\nmut w = W(1)\nw.In.Inc(2)\nprint(w)\n") == "19 not supported")
     check(Said("{counter}data W(int K) \{\n    pub C In = C(K, \"a\")\n}\nmut w = W(1)\nw.In.Inc(2)\nprint(w)\n") == "a `mut` method on a field of the body without `mut`, which its initializer alone gives (M5, D16)")
 }
 
@@ -19429,7 +19486,23 @@ test "a mut method on a variable's value or on this is read as a whole statement
     check(Said("{p}{keep}k = K(1)\nmut p = P(\"a\", 1)\nx = k.Keep(p.Add(1))\nprint(x)\n") == whole)
     // M7: in an arm of `else` inside an expression, on a variable declared before it
     find = "data NotFound\nint | NotFound Find(int k) \{\n    if k == 1 \{\n        return k\n    }\n\n    return NotFound\n}\nint Same(int k) => k\n"
-    check(Said("{p}{find}mut p = P(\"a\", 1)\nx = 1 + (Find(2) else \{\n    NotFound => \{\n        p.Add(1)\n        Same(2)\n    }\n})\nprint(x)\n") == ArmAssigns())
+    check(Said("{p}{find}mut p = P(\"a\", 1)\nx = 1 + (Find(2) else \{\n    NotFound => \{\n        p.Add(1)\n        Same(2)\n    }\n})\nprint(x)\n") == "an assignment of a counted place, or a change of a list or a map, in an arm of `else` inside an expression, which the C# checker reads by M7")
+    // M3, issue 891: on a path through a block a call in an argument that names the variable, or in any argument on `this`, is not
+    // read, and an argument without a call, or a call that names another value, is
+    head = "data In(int N) \{\n    pub mut void Add(int k) \{\n        N = N + k\n    }\n}\ndata Wrap(In A, int K, Wrap? Rest) \{\n    pub mut void Run(Tree a, Tree b) \{\n"
+    rest = "    }\n}\nclass Tree(mut Wrap Item)\nint Copied(Tree a, Tree b) \{\n    b.Item = a.Item\n    return 5\n}\nint Keep(Tree t, Wrap v) \{\n    t.Item = v\n    return 5\n}\n"
+    stores = "a call, an interpolation, a `match` or an `else` in an argument of a `mut` method on a path through a block, which can store a copy of the value the method changes"
+    check(Verdict("{head}        A.Add(Copied(a, b))\n{rest}print(1)\n") == "8 not supported")
+    check(Said("{head}        A.Add(Copied(a, b))\n{rest}print(1)\n") == stores)
+    // an interpolation may call a `Text()` of the file, so it counts as a call
+    check(Said("{head}        A.Add(\"\{K}\".Bytes.Count)\n{rest}print(1)\n") == stores)
+    check(Verdict("{head}        A.Add(\"k\".Bytes.Count)\n{rest}print(1)\n") == "ok true")
+    // a value laid out in place shares nothing with its copy
+    plain = "data In(int N) \{\n    pub mut void Add(int k) \{\n        N = N + k\n    }\n}\ndata Wrap(In A, int K)\nclass Tree(mut Wrap Item)\nint Keep(Tree t, Wrap v) \{\n    t.Item = v\n    return 5\n}\n"
+    check(Verdict("{plain}one = Tree(Wrap(In(1), 2))\nmut w = Wrap(In(1), 2)\nw.A.Add(Keep(one, w))\nprint(w)\n") == "ok true")
+    kept = "{head}        A.Add(K)\n{rest}"
+    check(Said("{kept}one = Tree(Wrap(In(1), 2, null))\nmut w = Wrap(In(1), 2, null)\nw.A.Add(Keep(one, w))\n") == stores)
+    check(Verdict("{kept}one = Tree(Wrap(In(1), 2, null))\nmut w = Wrap(In(1), 2, null)\nw.A.Add(w.K)\nw.A.Add(Copied(one, one))\nprint(w)\n") == "ok true")
     check(Verdict("{p}{find}x = 1 + (Find(2) else \{\n    NotFound => \{\n        mut p = P(\"a\", 1)\n        p.Add(1)\n        Same(p.N)\n    }\n})\nprint(x)\n") == "ok true")
 }
 
@@ -19488,6 +19561,8 @@ test "in a mut method of a data type a field named alone and a path from one are
     check(Verdict(c) == "ok true")
     check(Writes(c, " = getelementptr %\"stage1.d.C\", ptr %p0, i32 0, i32 0, i32 0\n"))
     still = "data In(int N)\ndata C(In A, int K) \{\n    pub void Go() \{\n"
+    check(Verdict("{still}        A.N = 2\n    }\n}\nprint(1)\n") == "4 assign-immutable")
+    check(Verdict("{still}        K = 2\n    }\n}\nprint(1)\n") == "4 assign-immutable")
     check(Said("{still}        A.N = 2\n    }\n}\nprint(1)\n") == "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)")
     check(Said("{still}        K = 2\n    }\n}\nprint(1)\n") == "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)")
     check(Verdict("data C(int N) \{\n    pub int M = N\n\n    pub mut void Go() \{\n        M = 2\n    }\n}\nprint(1)\n") == "5 assign-immutable")

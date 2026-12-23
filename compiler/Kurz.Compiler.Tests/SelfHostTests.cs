@@ -1002,7 +1002,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/> holds it for strings, each value holding strings of 256
     /// KiB. Through the instance that holds the value, a call gives its field another value while a hole's text of a field (<c>Mix</c>),
     /// the whole value a method without <c>mut</c> was called on (<c>Is</c>), a list a <c>for</c> walks (<c>Walk</c>), a value known not
-    /// null passed to a function (<c>Read</c>) and the block a path from <c>this</c> passes (<c>Run</c>) are in use, and an argument
+    /// null passed to a function (<c>Read</c>), a value <c>with</c> copies (<c>Set</c>) and the block a path from <c>this</c> passes
+    /// (<c>Run</c>) are in use, and an argument
     /// gives an instance another instance after the receiver's place in the first was found (<c>Turn</c>); <c>Tag</c> is a field of the
     /// body with its value, in a block. This compiler's program is run under both without two of these shapes, whose values it
     /// takes no count of and uses after their free (issue 888): <c>Is</c> is called there from outside the value with another shop, so that no call
@@ -1090,6 +1091,16 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
         class Desk(mut Word Item)
 
+        data Note(string T, int K)
+
+        data Sheet(Note In) {
+            pub mut Note Set(Binder binding) {
+                return In with { K = Rebound(binding) }
+            }
+        }
+
+        class Binder(mut Sheet Item)
+
         class Outer(mut Shop In)
 
         string Grown(string seed, int times) {
@@ -1109,6 +1120,11 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         int Both(string t, Desk desk) {
             desk.Item = Word(0, Grown("v", 18))
             return t.Bytes.Count
+        }
+
+        int Rebound(Binder binding) {
+            binding.Item = Sheet(Note(Grown("y", 18), 0))
+            return 7
         }
 
         int Swapped(Outer outer) {
@@ -1139,6 +1155,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             kept = kept + tree.Item.In.S.Bytes.Count - 262144 + tree.Item.Tag.Bytes.Count - 262144
             desk = Desk(Word(1, Grown("g", 18)))
             kept = kept + desk.Item.Read(desk) - 262144
+            binder = Binder(Sheet(Note(Grown("x", 18), 1)))
+            note = binder.Item.Set(binder)
+            kept = kept + note.T.Bytes.Count - 262144 + note.K - 7
             mut page = Made("h")
             copy = page
             page.Turn(round % 7)

@@ -59,9 +59,9 @@ The four runs over pull request 8, all on 2026-10-02 and all outside CI:
 What follows from it:
 
 - The reviewer is pinned to `claude-opus-5-6` (`MODEL` in `review.py`) since 2026-12-22, the owner's
-  choice of that day; it was `claude-opus-5-5` before. Every price, time and count of findings in this
+  choice of that day; it was `claude-opus-5-5` before. Every other price, time and count of findings in this
   entry was measured on the models it names, none on `claude-opus-5-6`, so a bill counted from them is
-  an estimate for it. Changing the model means capturing the answers under `tools/review/fixtures/`
+  an estimate for it. Its first round in CI, pull request 890 on 2026-12-23 (run 51224250955), was 11 passes over 5 batches for 2.02 USD, 0.18 USD a pass. Changing the model means capturing the answers under `tools/review/fixtures/`
   again: the unit suite reads real answers of the pinned model.
 - A review costs batches times passes, and a batch needs at least two passes. An ordinary pull
   request of one batch: two passes, about 3 USD off the pipeline and about 0.5 USD in CI, about
@@ -72,7 +72,7 @@ What follows from it:
   37 passes over nine batches and 18.43 USD for 36 passes over twelve, 0.4395 and 0.5119 a pass as means
   of a run, rounded up to 0.44 and 0.52, and the report names no price per pass, so the dearest single pass is not known; why these
   runs cost more per pass than the ten before them was not established; off the pipeline a pass on `claude-opus-5-5` reported 1.34 USD on
-  2026-10-07, just under the 1.4 to 1.8 USD a pass measured off the pipeline on 2026-10-02 (above).
+  2026-10-07, just under the 1.35 to 1.75 USD a pass measured off the pipeline on 2026-10-02 (above).
   Why the two places report prices this far apart was not
   established.
 - A run outside CI can be cut to a bill named in advance: `--passes N` (1 to 5, with `--local`
