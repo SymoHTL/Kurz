@@ -94,6 +94,13 @@ public sealed class FolderTests(Toolchain toolchain) : IClassFixture<Toolchain>,
         }
 
         Assert.Equal("int Two() => 2\n", File.ReadAllText(Path.Combine(shop, "two.kz")));
+
+        // a folder whose own name ends in .kz: its program is no file a second build reads
+        var named = Path.Combine(root, "x.kz");
+        Directory.Move(shop, named);
+        Assert.Equal((0, "", ""), Kurz(null, "build", named));
+        Assert.Equal((0, "", ""), Kurz(null, "build", named));
+        Assert.True(File.Exists(Path.Combine(named, OperatingSystem.IsWindows() ? "x.exe" : "x")));
     }
 
     [Fact]
@@ -163,6 +170,18 @@ public sealed class FolderTests(Toolchain toolchain) : IClassFixture<Toolchain>,
         var ran = Toolchain.Run(toolchain.Build(compilation.Program!, "folder-keyword"));
         Assert.Equal(1, ran.Code);
         Assert.StartsWith("error: thrown at main.kz:5:\nb\n", ran.Error, StringComparison.Ordinal);
+
+        // J12, F5: neither a list that uses fill nor a use that adds an entry to it is code, so that each stands in a file beside the start
+        var entries = SourceText.FromFiles("shop",
+        [
+            SourceText.FromString("a.kz", "List<int> xs\n\nkeyword one into xs {\n    1\n}\n"),
+            SourceText.FromString("b.kz", "one\n"),
+            SourceText.FromString("c.kz", "print(xs.Count)\n"),
+        ]);
+        var filled = Builder.Compile(entries, ["keywords"], toolchain.Runtime, testBuild: true);
+        Assert.Equal([], filled.Diagnostics.Sorted.Select(d => d.At(entries)));
+        var counted = Toolchain.Run(toolchain.Build(filled.Program!, "folder-entry"));
+        Assert.Equal((0, "1"), (counted.Code, string.Concat(counted.Output)));
     }
 
     [Fact]

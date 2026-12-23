@@ -432,7 +432,7 @@ public sealed partial class Parser
         }
 
         entries[start] = new KeywordExpression(line, EndingInValue(use));
-        return new Block(line, [], use.EndLine);
+        return new Block(line, [], use.EndLine) { Entry = true };
     }
 
     /// <summary>J2: the parts of a pattern, from after the keyword's word to the template's <c>{</c>.</summary>

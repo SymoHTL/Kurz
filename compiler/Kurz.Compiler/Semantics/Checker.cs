@@ -487,12 +487,13 @@ public sealed partial class Checker
 
     /// <summary>
     /// F5: whether a statement at the top level of a file is code that runs there and no declaration: no state outside a function (R13), no
-    /// use that declares names (J17) and none that only adds an entry to its keyword's list (J12), whose block holds no statement.
+    /// list that the uses of a keyword fill (J12), no use that declares names (J17) and none that only adds an entry to such a list.
     /// </summary>
     internal static bool IsTopLevelCode(Statement s) => s switch
     {
         FunctionDeclaration or TypeDeclaration or ExternBlock or UseStatement or TestDeclaration or ConstAssertStatement or CacheDeclaration or KeywordDeclaration => false,
-        VariableDeclaration v => !IsState(v),
+        VariableDeclaration v => !IsState(v) && !v.Filled,
+        Block { Entry: true } => false,
         Block { Expands: not null } use => use.Declares is null && use.Statements.Count > 0,
         _ => true,
     };

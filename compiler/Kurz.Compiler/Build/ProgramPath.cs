@@ -37,7 +37,7 @@ public sealed record ProgramPath(string Path, bool Folder)
     /// <summary>The program's name in what the command writes about it as a whole: the path as typed, and <c>.</c> for the current folder.</summary>
     public string Name => Path.Length == 0 ? "." : Path;
 
-    /// <summary>The executable a build makes where the command line names none: beside the file, or in the folder and named after it.</summary>
+    /// <summary>The executable a build makes where the command line names none: beside the file, or in the folder and named after it, without a <c>.kz</c> at its end, as a file's is.</summary>
     public string Executable
     {
         get
@@ -48,6 +48,7 @@ public sealed record ProgramPath(string Path, bool Folder)
             }
 
             var name = System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(Name)));
+            name = name.EndsWith(Extension, StringComparison.Ordinal) ? name[..^Extension.Length] : name; // `x.kz/x.kz` would be a file of the program at its next build
             return System.IO.Path.Combine(Path, (name.Length == 0 ? "program" : name) + (OperatingSystem.IsWindows() ? ".exe" : string.Empty));
         }
     }

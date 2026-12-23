@@ -269,6 +269,9 @@ public sealed record Block(int Line, IReadOnlyList<Statement> Statements, int En
     /// <summary>J7: for a block that a use of a keyword fills, how many templates deep its template's statements stand (<see cref="AssignOrDeclare.Depth"/>).</summary>
     public int Depth { get; init; }
 
+    /// <summary>J12: the empty block that stands where a use added an entry to its keyword's list, which is no code that runs there (F5); false for any other block.</summary>
+    public bool Entry { get; init; }
+
     /// <summary>Z1: the block <c>parallel { ... }</c>, whose statements run at once and which is no scope, the names its statements declare standing after it (Z2); false for any other block.</summary>
     public bool Parallel { get; init; }
 

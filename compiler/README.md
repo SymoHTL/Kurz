@@ -173,7 +173,7 @@ compiler refuses gets its lines on standard error, one per diagnostic in the ord
 
 The file is named as the command line gave it. `build`, `run` and `test` also take a folder that holds `project.kz`, or that
 file for its folder, or, with nothing named, the current folder where it holds one: the folder's own `.kz` files are one program (F10),
-and the executable is named after the folder and written into it. `ProgramPath` (`Build/`) reads the files in the order of their
+and the executable is named after the folder, without a `.kz` at the end of its name, and written into it. `ProgramPath` (`Build/`) reads the files in the order of their
 paths and `SourceText.FromFiles` joins them into one text whose lines run on, so that the checker, the emitter and every order by a line
 read a program of several files as one of one file; `SourceText.Place` gives the file and the line in it of a line of that text, and
 what the compiler writes with a line goes through it: a diagnostic, a line a message names, the place in an error line and a trace, a log
@@ -539,7 +539,7 @@ caller.
 
 The files `build` and `ir` are given are one program (F10), read in the order given, each to its own end: what one declares the
 others see, an error, a raise and a frame of a trace name the file and its own line, and the first statement of a second file that
-holds top-level code is `second-top-level` (F5), `not supported` where a third holds some too or a variable is named once, since the
+holds top-level code is `second-top-level` (F5), `not supported` where a third holds some too or the program holds any other error, since the
 C# compiler gives a second error there. Stage 1 reads no folder: the files are named, where `kurz build` finds the ones of a folder
 that holds `project.kz` *(assumed: the files on the command line)*.
 

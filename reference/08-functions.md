@@ -399,7 +399,7 @@ There is no `Main`. Statements at the top level of a file run in order when the 
 One file of a program has them, whatever its name, and the program starts there; top-level code in a second
 file is a compile error, as in C#, because nothing says in which order two files would run (§8, the owner,
 2026-12-23, issue 904, comment 7985405154, "The one with top-level code"). *(assumed, §8: its id,
-`second-top-level`, once for each further file, at its first statement of such code; that a declaration,
+`second-top-level`, once for each further file, at its first statement of such code; that a declaration, that of a list which uses fill (J12) among them,
 state outside a function, a `test` block, a `use` line, and a use of a keyword that declares names or only
 adds an entry to a list are no top-level code; and that a folder with none is refused by `kurz build` and
 `kurz run`, `error: no top-level code in shop`, while `kurz test` runs its tests)* The id is not in the
