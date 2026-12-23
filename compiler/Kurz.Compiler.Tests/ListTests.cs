@@ -7507,8 +7507,8 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             """;
         var program = Builder.Compile(SourceText.FromString("program.kz", text), [], toolchain.Runtime, testBuild: false).Program!;
         var main = OptimisedMain(program, "allocate-out-of-line");
-        // the instance's 24 bytes, a constant at the call; the slow path of an entry put into its caller would call `HeapCurrent`
-        Assert.Contains(main, l => l.Contains(" call ", StringComparison.Ordinal) && l.Contains("std.Allocate.", StringComparison.Ordinal) && l.Contains("(i64 24)", StringComparison.Ordinal));
+        // the instance's 16 bytes, a constant at the call; the slow path of an entry put into its caller would call `HeapCurrent`
+        Assert.Contains(main, l => l.Contains(" call ", StringComparison.Ordinal) && l.Contains("std.Allocate.", StringComparison.Ordinal) && l.Contains("(i64 16)", StringComparison.Ordinal));
         Assert.DoesNotContain(main, l => l.Contains("std.HeapCurrent.", StringComparison.Ordinal));
         var define = program.Ir.Split('\n').Single(l => l.StartsWith("define internal ptr @\"std.Allocate.", StringComparison.Ordinal));
         Assert.Contains(") noinline ", define, StringComparison.Ordinal);

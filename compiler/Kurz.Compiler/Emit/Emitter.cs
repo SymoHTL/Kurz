@@ -226,6 +226,7 @@ public sealed partial class Emitter
         }
 
         layout.Register(dataOwners.Keys);
+        layout.RegisterWeak(units.SelectMany(u => u.Model.WeakTargets));
         foreach (var (u, v) in state)
         {
             unit = u;

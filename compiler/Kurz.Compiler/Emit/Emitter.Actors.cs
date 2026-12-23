@@ -47,7 +47,7 @@ public sealed partial class Emitter
 
     /// <summary>
     /// U2, U3: <c>spawn Name(args)</c>, the state constructed as an instance of a class is (K1, K7, D11) in the room the runtime's
-    /// <c>ActorNew</c> gives behind the actor's record, both its counts at one, as <see cref="EmitClassNew"/> makes them, which the
+    /// <c>ActorNew</c> gives behind the actor's record, each count its block holds at one, as <see cref="EmitClassNew"/> makes them, which the
     /// record holds to the end of the process, so that a count a lambda takes of <c>this</c> never lets go of the state; the arguments,
     /// the constructor and the defaults of the body run here, before <c>spawn</c> gives the reference, which on one thread is the new
     /// actor running its constructor while the spawner waits (U3). The record keeps the size of the actor's stack, the one its <c>stack</c>
@@ -118,8 +118,7 @@ public sealed partial class Emitter
 
             var state = fn.Value($"call ptr {RuntimeFunction("ActorNew")}(ptr {heap}, i64 {IrSize(block)}, i64 {stack}, ptr {side}, ptr {ActorName(symbol)})");
             fn.Emit($"store ptr null, ptr {left}");
-            fn.Emit($"store i64 1, ptr {state}");
-            fn.Emit($"store i64 1, ptr {fn.Value($"getelementptr {block}, ptr {state}, i32 0, i32 1")}");
+            FirstCounts(symbol, state);
             fn.Emit($"store ptr {fn.Value($"call ptr {RuntimeFunction("Building")}(ptr {state})")}, ptr {building}");
             fn.Emit($"store ptr {fn.Value($"call ptr {StdFunction("HeapUse")}(ptr {heap})")}, ptr {spawner}");
             return state;
@@ -213,8 +212,7 @@ public sealed partial class Emitter
             var heap = fn.Value($"call ptr {RuntimeFunction("ActorHeapNew")}(i64 {IrSize(block)})");
             var state = fn.Value($"call ptr {RuntimeFunction("ActorNew")}(ptr {heap}, i64 {IrSize(block)}, i64 {StackOf(symbol)}, ptr {side}, ptr {ActorName(symbol)})");
             fn.Emit($"call void {RuntimeFunction("PerStarted")}(ptr {cell}, ptr {state})");
-            fn.Emit($"store i64 1, ptr {state}");
-            fn.Emit($"store i64 1, ptr {fn.Value($"getelementptr {block}, ptr {state}, i32 0, i32 1")}");
+            FirstCounts(symbol, state);
             var building = fn.Value($"call ptr {RuntimeFunction("Building")}(ptr {state})");
             var caller = fn.Value($"call ptr {StdFunction("HeapUse")}(ptr {heap})");
             if (symbol.Fields.Any(f => f.Body?.Value is not null))
@@ -331,9 +329,7 @@ public sealed partial class Emitter
                 }
             }
 
-            var block = layout.ClassBlock(symbol);
-            fn.Emit("store i64 1, ptr %a0");
-            fn.Emit($"store i64 1, ptr {fn.Value($"getelementptr {block}, ptr %a0, i32 0, i32 1")}");
+            FirstCounts(symbol, "%a0");
             if (constructor is { } made)
             {
                 fn.Emit($"call void {Constructor(made)}({string.Join(", ", values.Select((v, i) => $"{Ir(types[i])} {v}").Prepend("ptr %a0"))})");

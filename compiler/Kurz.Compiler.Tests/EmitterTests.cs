@@ -2386,9 +2386,108 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
         Assert.Equal("%kz.obj %p0, %kz.obj %p1", Parameters("Bases"));
         Assert.Equal("ptr %p0", Parameters("Mids"));
         Assert.Contains("%kz.obj = type { ptr, ptr }", program.Ir, StringComparison.Ordinal);
-        Assert.Contains("%\"c.Holder\" = type { i64, i64, ptr, %kz.obj, ptr, %kz.obj }", program.Ir, StringComparison.Ordinal);
+        Assert.Contains("%\"c.Holder\" = type { i64, ptr, %kz.obj, ptr, %kz.obj }", program.Ir, StringComparison.Ordinal); // no `weak Holder?`, so its one count (issue 901)
         Assert.Contains("%\"c.Mid\" = type { i64, i64, i32, i32 }", program.Ir, StringComparison.Ordinal); // the counts, the base's `N`, then `M`
         Ran(Toolchain.Run(toolchain.Build(program, "class-layout")), 0, ["1", "5", "3", "8", "3", "true"], string.Empty);
+    }
+
+    [Fact]
+    public void The_block_of_an_instance_holds_a_weak_count_only_where_a_weak_reference_can_point_at_its_class()
+    {
+        // section 3, the owner, 2026-12-23, issue 901, comment 7985093885, "Only where weak is used (Recommended)": `Plain`, which no `weak`
+        // names, holds its one count; `Kid`, which one names, two, and so do its base, whose fields stand at one place in both blocks (K6),
+        // and the class beside it; `Box<int>` two, since a `weak` names `Box<string>`, an instance of the same class (T19); and the table of
+        // a class without the count holds null in the slot of its weak release
+        const string Program = """
+            class Plain(int N)
+
+            class Top(int N) {
+                pub virtual int Get() => N
+            }
+
+            class Kid(int M) : Top {
+                pub override int Get() => M
+            }
+
+            class Beside(int K) : Top {
+                pub override int Get() => K
+            }
+
+            class Root(int N) {
+                pub virtual int Get() => N
+            }
+
+            class Leaf(int M) : Root {
+                pub override int Get() => N + M
+            }
+
+            class Box<T>(T value) {
+                pub T Value() => value
+            }
+
+            class Seen(weak Kid? K, weak Box<string>? B)
+
+            int Read(Top t) => t.Get() + t.N
+
+            int ReadRoot(Root r) => r.Get() + r.N
+
+            k = Kid(1, 2)
+            s = Seen(k, Box("gone"))
+            print(Read(k) + Read(Beside(3, 4)) + Read(Top(5)))
+            print(ReadRoot(Leaf(6, 7)) + ReadRoot(Root(8)))
+            print(s.K?.M ?? 0)
+            print(s.B == null)
+            print(Box(9).Value() + Plain(10).N)
+            """;
+        var program = Emit(Program);
+        Assert.Contains("%\"c.Plain\" = type { i64, i32 }", program.Ir, StringComparison.Ordinal);
+        Assert.Contains("%\"c.Top\" = type { i64, i64, i32 }", program.Ir, StringComparison.Ordinal);
+        Assert.Contains("%\"c.Kid\" = type { i64, i64, i32, i32 }", program.Ir, StringComparison.Ordinal);
+        Assert.Contains("%\"c.Beside\" = type { i64, i64, i32, i32 }", program.Ir, StringComparison.Ordinal);
+        Assert.Contains("%\"c.Leaf\" = type { i64, i32, i32 }", program.Ir, StringComparison.Ordinal);
+        Assert.Contains("%\"c.Box<int>\" = type { i64, i64, i32 }", program.Ir, StringComparison.Ordinal);
+        Assert.Matches(@"@""table\.Leaf"" = internal constant \[[0-9]+ x ptr\] \[ptr @[^,]+, ptr null,", program.Ir);
+        Assert.Matches(@"@""table\.Kid"" = internal constant \[[0-9]+ x ptr\] \[ptr @[^,]+, ptr @", program.Ir);
+        Ran(Toolchain.Run(toolchain.Build(program, "weak-count-layout")), 0, ["20", "35", "2", "true", "19"], string.Empty);
+    }
+
+    [Fact]
+    public void An_instance_without_a_weak_count_is_made_copied_moved_and_ended_with_no_read_of_one()
+    {
+        // section 3, issue 901: the second word of `One`'s block is its first field, which no construction, copy (U12), walk of a `move` (Z5)
+        // or end reads or writes as a count; `Two`, which a `weak` names, has its weak count there in each of them, so that the search finds one
+        const string Program = """
+            class One(mut int N, mut int M)
+            class Two(mut int N, mut int M)
+            class Seen(weak Two? T)
+
+            int SumOne(One o) {
+                o.N = o.N + 1
+                return o.N + o.M
+            }
+
+            int SumTwo(Two t) {
+                t.N = t.N + 1
+                return t.N + t.M
+            }
+
+            one = One(1, 2)
+            two = Two(3, 4)
+            print(Seen(two).T == null)
+            print(SumOne(copy one) + SumTwo(copy two))
+            parallel {
+                a = SumOne(move one)
+                b = SumTwo(move two)
+            }
+            print(a + b)
+            """;
+        var program = Emit(Program);
+        int Read(string name) => Regex.Count(program.Ir, $@"= getelementptr %""c\.{name}"", ptr [^,]+, i32 0, i32 1\n  (store i64 1,|%\S+ = load i64,)");
+        Assert.Contains("@\"adopt.fill.class.", program.Ir, StringComparison.Ordinal);
+        Assert.Contains("@\"copy.class.One\"", program.Ir, StringComparison.Ordinal);
+        Assert.Equal(0, Read("One"));
+        Assert.True(Read("Two") >= 5, $"{Read("Two")} reads of a weak count"); // made, copied (its read and its first count), walked and ended
+        Ran(Toolchain.Run(toolchain.Build(program, "weak-count-crossing")), 0, ["false", "12", "12"], string.Empty);
     }
 
     [Fact]
@@ -2457,7 +2556,7 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Regex.Match(program.Ir, $@"^define [^@\n]*@""[^""]*\.{name}\.[0-9]+""\(([^)]*)\)", RegexOptions.Multiline).Groups[1].Value;
         Assert.Equal("%kz.obj %p0, %kz.obj %p1", Parameters("Both"));
         Assert.Equal("ptr %p0", Parameters("Own"));
-        Assert.Contains("%\"c.Holder\" = type { i64, i64, %kz.obj, %kz.obj }", program.Ir, StringComparison.Ordinal);
+        Assert.Contains("%\"c.Holder\" = type { i64, %kz.obj, %kz.obj }", program.Ir, StringComparison.Ordinal);
         Assert.Contains("@\"table.Dot.Shape\" = internal constant [8 x ptr] [", program.Ir, StringComparison.Ordinal);
         Assert.DoesNotContain("@\"table.Dot\" =", program.Ir, StringComparison.Ordinal);
         Ran(Toolchain.Run(toolchain.Build(program, "interface-layout")), 0, ["1", "8", "4"], string.Empty);

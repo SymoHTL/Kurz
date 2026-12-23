@@ -1142,6 +1142,13 @@ public sealed class SemanticModel
 
     internal void RecordClass(TypeDeclaration declaration, ClassSymbol symbol) => classes[declaration] = symbol;
 
+    private readonly HashSet<ClassSymbol> weakTargets = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>R3, R5: the classes the file writes <c>weak</c> before, <c>weak T?</c>, a class of <c>std/</c> and an instance of a generic class among them.</summary>
+    public IReadOnlyCollection<ClassSymbol> WeakTargets => weakTargets;
+
+    internal void RecordWeakTarget(ClassSymbol target) => weakTargets.Add(target);
+
     internal void RecordThis(FunctionSymbol method, VariableSymbol thisVariable) => receivers[method] = thisVariable;
 
     internal void RecordFieldsThis(ClassSymbol symbol, VariableSymbol thisVariable) => buildReceivers[symbol] = thisVariable;

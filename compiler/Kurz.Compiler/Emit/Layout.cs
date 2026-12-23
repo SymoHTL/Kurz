@@ -283,15 +283,37 @@ internal sealed class Layout(IrModule module)
     }
 
     /// <summary>
-    /// The IR type of the block of an instance of a class, as Rust lays out an <c>RcBox</c> (section 3): the count of the references
-    /// that hold it, the count of the weak ones, one for all the strong ones together, then the fields in their order (K1).
+    /// Section 3, R3: the classes a <c>weak</c> reference of the module can point at, read before a block is laid out: those that the
+    /// program, the runtime and <c>std/</c> write <c>weak</c> before (<see cref="SemanticModel.WeakTargets"/>), each kept as the class its
+    /// chain of bases ends in, since the block of a derived class reads as a block of its base (K6), so that every class derived from that
+    /// one counts too, and an instance of a generic class as the class it is made of, whose code can name another instance (T19).
+    /// </summary>
+    public void RegisterWeak(IEnumerable<ClassSymbol> targets) => weakRoots.UnionWith(targets.Select(Root));
+
+    private readonly HashSet<ClassSymbol> weakRoots = new(ReferenceEqualityComparer.Instance);
+
+    private static ClassSymbol Root(ClassSymbol symbol) => symbol.Declared.Chain.Last().Declared;
+
+    /// <summary>
+    /// Section 3, R3: whether the block of an instance of the class holds a weak count: only where a <c>weak</c> reference can point at the
+    /// class (the owner, 2026-12-23, issue 901, comment 7985093885, "Only where weak is used (Recommended)").
+    /// </summary>
+    public bool CountsWeak(ClassSymbol symbol) => weakRoots.Contains(Root(symbol));
+
+    /// <summary>The place of the first field in the block of an instance of the class (<see cref="ClassBlock"/>), after its one count or its two.</summary>
+    public int FirstField(ClassSymbol symbol) => CountsWeak(symbol) ? 2 : 1;
+
+    /// <summary>
+    /// The IR type of the block of an instance of a class (section 3): the count of the references that hold it, then, where a <c>weak</c>
+    /// reference can point at the class (<see cref="CountsWeak"/>), the count of the weak ones, one for all the strong ones together, as
+    /// Rust lays out an <c>RcBox</c>, then the fields in their order (K1).
     /// </summary>
     public string ClassBlock(ClassSymbol symbol)
     {
         var name = $"%\"c.{symbol.Name}\"";
         if (defined.Add(name))
         {
-            module.Global($"{name} = type {{ i64, i64{string.Concat(symbol.Fields.Select(f => ", " + Ir(f.Type)))} }}");
+            module.Global($"{name} = type {{ i64{(CountsWeak(symbol) ? ", i64" : string.Empty)}{string.Concat(symbol.Fields.Select(f => ", " + Ir(f.Type)))} }}");
         }
 
         return name;

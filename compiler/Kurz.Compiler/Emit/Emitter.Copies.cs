@@ -15,7 +15,7 @@ namespace Kurz.Compiler.Emit;
 /// arrives as a copy of its own, with a count of one, made before the message is queued, a string's block, a list's, a map's, a
 /// <c>data</c> block, an instance and the environment of a lambda among them; a value after <c>copy</c> at a call that is no crossing
 /// has every block on a path to a class instance that passes through no function value and no actor's reference copied, the instance
-/// among them, and shares by its count every other block. The copy is made by the type's helpers: a new block for each block on the way, an instance's strong and weak counts at one; a class with derived classes copies through the copy
+/// among them, and shares by its count every other block. The copy is made by the type's helpers: a new block for each block on the way, each count an instance's block holds at one; a class with derived classes copies through the copy
 /// slot of the instance's table (K6); whether a block that reaches no instance is copied is the session's, which the runtime's
 /// <c>CopyWhole</c> reads. The copies one call makes, of its
 /// arguments, share one memo, the call's session in the caller's frame, so that two paths that reach one block, in one argument or
@@ -533,7 +533,7 @@ public sealed partial class Emitter
     /// <summary>
     /// Z5 with U12: the walk at the start of a statement that takes the value in the slot with <c>move</c> (section 6, the owner, 2026-12-03,
     /// issue 717, comments 7372016977, "No copy, as Rust", and 7374631941, "Walk at start"): a block that one count holds, an instance
-    /// whose strong and weak counts are one, a list or a string whose count is one, stays where it is, and the walk goes on into its fields or
+    /// whose strong count is one, its weak count too where its block holds one, a list or a string whose count is one, stays where it is, and the walk goes on into its fields or
     /// items on the work list (<see cref="AdoptFillClass"/>, <see cref="AdoptFillList"/>); a constant list and a literal stay as they are; a
     /// block that another value also holds is copied into the statement's heap in the walk's session and the slot's count of it let go of,
     /// so that no count the statement changes is a count another thread reads. An instance of a class with derived classes, a map, a
@@ -555,10 +555,14 @@ public sealed partial class Emitter
             case ClassType c when !Layout.Fat(c.Symbol):
                 {
                     var p = fn.Value($"load ptr, ptr {slot}");
-                    var block = layout.ClassBlock(c.Symbol);
-                    var strong = fn.Value($"icmp eq i64 {fn.Value($"load i64, ptr {p}")}, 1");
-                    var weak = fn.Value($"icmp eq i64 {fn.Value($"load i64, ptr {fn.Value($"getelementptr {block}, ptr {p}, i32 0, i32 1")}")}, 1");
-                    AdoptOrCopy(slot, type, fn.Value($"and i1 {strong}, {weak}"), () => fn.Emit($"call void {RuntimeFunction("CopyPush")}(ptr {p}, ptr {p}, ptr {AdoptFillClass(c.Symbol)})"));
+                    var alone = fn.Value($"icmp eq i64 {fn.Value($"load i64, ptr {p}")}, 1");
+                    if (layout.CountsWeak(c.Symbol))
+                    {
+                        var weak = fn.Value($"icmp eq i64 {fn.Value($"load i64, ptr {WeakCount(c.Symbol, p)}")}, 1");
+                        alone = fn.Value($"and i1 {alone}, {weak}");
+                    }
+
+                    AdoptOrCopy(slot, type, alone, () => fn.Emit($"call void {RuntimeFunction("CopyPush")}(ptr {p}, ptr {p}, ptr {AdoptFillClass(c.Symbol)})"));
                     return;
                 }
 
@@ -781,21 +785,24 @@ public sealed partial class Emitter
     }
 
     /// <summary>
-    /// K1 with U12: the copy of an instance of the class, both counts at one, its fields filled from the work list; an instance held more
+    /// K1 with U12: the copy of an instance of the class, each count its block holds at one, its fields filled from the work list; an instance held more
     /// than once, by its strong or its weak count, through the memo (<see cref="Memo"/>). A class with derived classes reaches it through
     /// the copy slot of its table (<see cref="CopyThroughTable"/>).
     /// </summary>
     private string CopyClass(ClassSymbol symbol) => Helper($"copy.class.{symbol.Name}", "ptr", ["ptr"], () =>
     {
         var block = layout.ClassBlock(symbol);
-        var strong = fn.Value("load i64, ptr %a0");
-        var weak = fn.Value($"load i64, ptr {fn.Value($"getelementptr {block}, ptr %a0, i32 0, i32 1")}");
-        var shared = fn.Value($"or i1 {fn.Value($"icmp sgt i64 {strong}, 1")}, {fn.Value($"icmp sgt i64 {weak}, 1")}");
+        var shared = fn.Value($"icmp sgt i64 {fn.Value("load i64, ptr %a0")}, 1");
+        if (layout.CountsWeak(symbol))
+        {
+            var weak = fn.Value($"load i64, ptr {WeakCount(symbol, "%a0")}");
+            shared = fn.Value($"or i1 {shared}, {fn.Value($"icmp sgt i64 {weak}, 1")}");
+        }
+
         Memo(new ClassType(symbol), shared, hit => fn.Emit($"call void {RetainInstance()}(ptr {hit})"), () =>
         {
             var copy = Allocate(block);
-            fn.Emit($"store i64 1, ptr {copy}");
-            fn.Emit($"store i64 1, ptr {fn.Value($"getelementptr {block}, ptr {copy}, i32 0, i32 1")}");
+            FirstCounts(symbol, copy);
             return copy;
         }, FillClass(symbol));
     });
