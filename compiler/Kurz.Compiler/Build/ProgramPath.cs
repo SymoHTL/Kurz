@@ -30,7 +30,7 @@ public sealed record ProgramPath(string Path, bool Folder)
         }
 
         return Directory.Exists(named) ? new ProgramPath(named, true)
-            : IsProjectFile(System.IO.Path.GetFileName(named)) ? new ProgramPath(System.IO.Path.GetDirectoryName(named) ?? string.Empty, true)
+            : IsProjectFile(System.IO.Path.GetFileName(named)) ? new ProgramPath(System.IO.Path.TrimEndingDirectorySeparator(named[..^ProjectFile.Length]), true) // as typed, where `GetDirectoryName` writes `/` as `\` on Windows
             : new ProgramPath(named, false);
     }
 

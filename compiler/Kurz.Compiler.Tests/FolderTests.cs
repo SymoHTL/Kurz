@@ -71,6 +71,8 @@ public sealed class FolderTests(Toolchain toolchain) : IClassFixture<Toolchain>,
 
         // project.kz stands for its folder, and with nothing named the current folder is the program, whose files are named alone
         Assert.Equal((code, output, error), Kurz(null, "run", shop + "/project.kz"));
+        var doubled = shop.Replace("/shop", "//shop", StringComparison.Ordinal); // the folder is named as it was typed
+        Assert.StartsWith($"error: thrown at {doubled}/users.kz:5:\n", Kurz(null, "run", doubled + "/project.kz").Error, StringComparison.Ordinal);
         var here = Kurz(shop, "run");
         Assert.Equal((1, "hello Ada\n"), (here.Code, here.Output));
         Assert.Equal("error: thrown at users.kz:5:\nno name\n" + (OperatingSystem.IsLinux() ? "  at Greeting in users.kz:5\n  at main in main.kz:2\n" : string.Empty), here.Error);
