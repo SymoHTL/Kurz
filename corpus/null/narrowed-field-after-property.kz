@@ -1,0 +1,22 @@
+// expect: error nullable-unchecked at 21
+// rules: N9
+
+// a read of a property is a call, a read that a test of `null` makes among them: it can set the field a test before it showed
+class Account(mut string? Email) {
+    pub string? Last => Take()
+
+    pub string? Take() {
+        was = Email
+        Email = null
+        return was
+    }
+}
+
+a = Account("a@example.com")
+if a.Email != null {
+    if a.Last != null {
+        print("had one")
+    }
+
+    print(a.Email.Bytes.Count)
+}

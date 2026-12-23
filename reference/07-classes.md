@@ -1322,6 +1322,29 @@ b.Items.Add(1)
 print(b.Items.Count)
 ```
 
+Case: [classes/property-nullable.kz](../corpus/classes/property-nullable.kz)
+```kurz
+class Page(string? Words) {
+    pub string? Note => Words
+
+    pub int Size() {
+        return (Note ?? "").Bytes.Count
+    }
+}
+
+print(Page(null).Note ?? "none")
+note = Page("a").Note
+if note != null {
+    print(note.Bytes.Count)
+}
+
+if Page(null).Note == null {
+    print("no note")
+}
+
+print(Page("notes").Size())
+```
+
 Case: [classes/property-equality.kz](../corpus/classes/property-equality.kz)
 
 Case: [classes/property-inherited.kz](../corpus/classes/property-inherited.kz)

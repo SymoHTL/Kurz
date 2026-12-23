@@ -1,0 +1,16 @@
+// expect: error nullable-unchecked at 15
+// rules: N9
+
+// the right side of the test runs after the left side was read, and its call sets the field the test would show
+class Account(mut string? Email)
+
+string Clear(Account account) {
+    account.Email = null
+    return "a@example.com"
+}
+
+a = Account("a@example.com")
+if a.Email == Clear(a) {
+    // `Email` was equal when it was read, and is null here
+    print(a.Email.Bytes.Count)
+}

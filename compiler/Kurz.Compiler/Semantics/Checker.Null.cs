@@ -80,6 +80,12 @@ public sealed partial class Checker
     // N3, N7: what was known after the right side of each `&&` and `||`, which a path the left side showed must still be in
     private readonly Dictionary<BinaryExpression, ImmutableHashSet<NullPath>> afterRight = new(ReferenceEqualityComparer.Instance);
 
+    // N9: how many calls and assignments have ended what was known of every path a call can change, and how many had when each name or
+    // member was read and when each comparison had both its sides, so that a test shows such a path only where none came between the two
+    private int changeableEnds;
+    private readonly Dictionary<Expression, int> endsAtRead = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<BinaryExpression, int> endsAtComparison = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>
     /// N1: <c>T?</c>, the union <c>T | null</c>. A type parameter's <c>T?</c> is the type that fills it where that type is nullable
     /// already, <c>T??</c> being <c>T?</c> (section 4, the owner, 2026-10-30, "Flatten, as C#"), which <see cref="Types.Substitute"/>
@@ -109,8 +115,9 @@ public sealed partial class Checker
 
     /// <summary>
     /// The path an expression reads, where it is a variable that is no state outside a function (R13, which another function changes),
-    /// or a path of members from one; null for any other expression. A member that is no field makes a path of which nothing is ever
-    /// known, since only a nullable field's read looks a path up.
+    /// or a path of members from one; null for any other expression, a path through a property among them, whose body runs at every read
+    /// (K7), so that a test of one read shows nothing of the next (N9, issue 893). A property is known as one once it is read. Another
+    /// member that is no field makes a path of which nothing is ever known, since only a nullable field's read looks a path up.
     /// </summary>
     private NullPath? PathOf(Expression e)
     {
@@ -122,20 +129,20 @@ public sealed partial class Checker
                 return new NullPath(ThisVariable(), n.Name); // K7: a field of `this` by its name
             case ThisExpression when CurrentClass() is not null:
                 return new NullPath(ThisVariable(), string.Empty);
-            case MemberAccess m when PathOf(m.Target) is { } target:
+            case MemberAccess m when model.PropertyCallOf(m) is null && PathOf(m.Target) is { } target:
                 return target with { Fields = target.Fields.Length == 0 ? m.Member : target.Fields + "." + m.Member };
             default:
                 return null;
         }
     }
 
-    /// <summary>N3: the paths that are not null where the value of <paramref name="e"/> is not: its own, and each value a member of it was read from or a <c>?[</c> indexed, so that a test of <c>a?.b != null</c> or of <c>xs?[0] != null</c> shows <c>a</c> or <c>xs</c> too, as C# reads them.</summary>
-    private ImmutableHashSet<NullPath> NonNullPaths(Expression e)
+    /// <summary>N3: the paths that are not null where the value of <paramref name="e"/> is not: its own, and each value a member of it was read from or a <c>?[</c> indexed, so that a test of <c>a?.b != null</c> or of <c>xs?[0] != null</c> shows <c>a</c> or <c>xs</c> too, as C# reads them, but for a path that a call in <paramref name="b"/> after its read can change (<see cref="HeldTo"/>).</summary>
+    private ImmutableHashSet<NullPath> NonNullPaths(Expression e, BinaryExpression b)
     {
         var paths = ImmutableHashSet<NullPath>.Empty;
         for (var x = Unwrap(e); x is not null; x = x switch { MemberAccess m => Unwrap(m.Target), IndexExpression { Conditional: true } i => Unwrap(i.Target), _ => null })
         {
-            if (PathOf(x) is { } path)
+            if (PathOf(x) is { } path && HeldTo(b, x, path))
             {
                 paths = paths.Add(path);
             }
@@ -143,6 +150,14 @@ public sealed partial class Checker
 
         return paths;
     }
+
+    /// <summary>
+    /// N9: whether no call the comparison <paramref name="b"/> runs after its read of <paramref name="read"/> can change its path, as the
+    /// other side's in <c>a.Email == Clear(a)</c> and the index's in <c>b.Xs?[Clear(b)] != null</c> can, which set the field after the
+    /// test read it. A change of a path no call can change, a variable's, is refused where the expression has read it (M7).
+    /// </summary>
+    private bool HeldTo(BinaryExpression b, Expression read, NullPath path) =>
+        !Changeable(path) || (endsAtRead.TryGetValue(read, out var from) && endsAtComparison.TryGetValue(b, out var to) && from == to);
 
     /// <summary>
     /// N3: what a condition shows where it is true and where it is false: <c>x != null</c> and <c>x == null</c> the paths of
@@ -182,14 +197,14 @@ public sealed partial class Checker
 
             case BinaryExpression { Operator: TokenKind.EqualEqual or TokenKind.NotEqual } b when Unwrap(b.Left) is NullLiteral != Unwrap(b.Right) is NullLiteral:
                 {
-                    var paths = NonNullPaths(Unwrap(b.Left) is NullLiteral ? b.Right : b.Left);
+                    var paths = NonNullPaths(Unwrap(b.Left) is NullLiteral ? b.Right : b.Left, b);
                     return b.Operator == TokenKind.NotEqual ? (paths, none) : (none, paths);
                 }
 
             case BinaryExpression { Operator: TokenKind.EqualEqual or TokenKind.NotEqual } b:
                 {
                     // the lifted `==` (N10): equal to a value that is not nullable, a nullable side is not null, as C#'s analysis reads it (section 4)
-                    var paths = NonNullBeside(b.Left, b.Right).Union(NonNullBeside(b.Right, b.Left));
+                    var paths = NonNullBeside(b.Left, b.Right, b).Union(NonNullBeside(b.Right, b.Left, b));
                     return b.Operator == TokenKind.EqualEqual ? (paths, none) : (none, paths);
                 }
 
@@ -199,9 +214,9 @@ public sealed partial class Checker
     }
 
     /// <summary>N3, N10: the paths <paramref name="e"/> shows not null where it equals <paramref name="other"/>: those of a nullable <paramref name="e"/> beside a value whose type has no <c>null</c>.</summary>
-    private ImmutableHashSet<NullPath> NonNullBeside(Expression e, Expression other) =>
+    private ImmutableHashSet<NullPath> NonNullBeside(Expression e, Expression other, BinaryExpression b) =>
         model.HasType(e) && model.HasType(other) && Types.NonNull(model.TypeOf(e).Type) is not null && model.TypeOf(other) is { IsError: false } o && Types.NonNull(o.Type) is null && o.Type is not NullType
-            ? NonNullPaths(e)
+            ? NonNullPaths(e, b)
             : ImmutableHashSet<NullPath>.Empty;
 
     /// <summary>N7: of what the left side of <paramref name="b"/> showed, what the right side left as it was; nothing where the right side was not read.</summary>
@@ -287,7 +302,11 @@ public sealed partial class Checker
         {
             frame.Known = frame.Known.Remove(path); // a variable or a path of fields, which runs nothing that could change what is known
             var read = CheckExpression(e, null, keepCases);
-            frame.Known = known;
+            if (PathOf(e) is not null)
+            {
+                frame.Known = known; // no path once the read found a property in it, whose body ended what a call ends (N9, issue 893)
+            }
+
             return read;
         }
 
@@ -298,6 +317,7 @@ public sealed partial class Checker
     private Typed CompareNullable(BinaryExpression b, Expression other, Expression literal)
     {
         var typed = CheckNullable(other);
+        endsAtComparison[b] = changeableEnds;
         if (typed.IsError)
         {
             return new Typed(Types.Bool);

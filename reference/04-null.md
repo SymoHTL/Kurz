@@ -1343,6 +1343,10 @@ ends the narrowing, as `m[k]` does (§4, the owner, 2026-11-02, #110, comment 65
 Reading a field, `.Bytes` and `.Count` on a value, `==` on values that hold no instance of a class
 that names its fields, and a read of a map's entry by a key whose `==` runs no clause
 are none of them. *(this list is proposed)*
+A property is no field: its body runs at every read, so a read of one is a call, in a test of `null` too, and a test of a
+path through a property, `b.P.S != null`, narrows no other read of that path *(assumed, §4: K7's reading of a property's read)*.
+The order counts inside a test too: a call that the test runs after it read the path, the right side's in
+`a.Email == Clear(a)` or the index's in `b.Items?[Drop(b)] != null`, ends what the test would show of it.
 `print` is a call like any other. C# keeps such a path narrowed across the call (the .NET SDK
 10.0.204, 2026-10-08: no warning for a use after a call that sets the field to null, CS8602 for an
 unchecked use), which its analysis can afford because it only warns; here an unchecked use is an
@@ -1384,6 +1388,115 @@ int Drop(Bag b) {
 c = Bag([1])
 if c.Items != null {
     c.Items.Add(Drop(c))
+}
+```
+
+Case: [null/narrowed-through-property.kz](../corpus/null/narrowed-through-property.kz)
+```kurz
+// a property's body runs at every read, so a test of a path through one shows nothing of the next read, which here gives another box
+class Box(string? S)
+
+class Turn(mut int N) {
+    pub Box P => Fresh()
+
+    pub Box Fresh() {
+        N = N + 1
+        if N % 2 == 0 {
+            return Box(null)
+        }
+
+        return Box("abc")
+    }
+}
+
+b = Turn(0)
+if b.P.S != null {
+    // the second read of `b.P` gives a box with no string
+    print(b.P.S.Bytes.Count)
+}
+```
+
+Case: [null/narrowed-field-after-property.kz](../corpus/null/narrowed-field-after-property.kz)
+```kurz
+// a read of a property is a call, a read that a test of `null` makes among them: it can set the field a test before it showed
+class Account(mut string? Email) {
+    pub string? Last => Take()
+
+    pub string? Take() {
+        was = Email
+        Email = null
+        return was
+    }
+}
+
+a = Account("a@example.com")
+if a.Email != null {
+    if a.Last != null {
+        print("had one")
+    }
+
+    print(a.Email.Bytes.Count)
+}
+```
+
+Case: [null/equality-call-ends-narrowing.kz](../corpus/null/equality-call-ends-narrowing.kz)
+```kurz
+// the right side of the test runs after the left side was read, and its call sets the field the test would show
+class Account(mut string? Email)
+
+string Clear(Account account) {
+    account.Email = null
+    return "a@example.com"
+}
+
+a = Account("a@example.com")
+if a.Email == Clear(a) {
+    // `Email` was equal when it was read, and is null here
+    print(a.Email.Bytes.Count)
+}
+```
+
+Case: [null/conditional-index-call-ends-narrowing.kz](../corpus/null/conditional-index-call-ends-narrowing.kz)
+```kurz
+// the index of `?[` runs after the list was read, and its call sets the field that holds the list
+class Bag(mut List<int>? Items)
+
+int Drop(Bag bag) {
+    bag.Items = null
+    return 0
+}
+
+b = Bag([7])
+if b.Items?[Drop(b)] != null {
+    // `Items` was a list when it was read, and is null here
+    print(b.Items.Count)
+}
+```
+
+Case: [null/equality-call-keeps-narrowing.kz](../corpus/null/equality-call-keeps-narrowing.kz)
+```kurz
+// a call in a test ends nothing of a variable no call can change, nor of a path that the test reads after the call
+
+class Account(mut string? Email)
+
+int? Maybe() => 5
+
+int Five() => 5
+
+string Clear(Account account) {
+    account.Email = "abc"
+    return "abc"
+}
+
+x = Maybe()
+if x == Five() {
+    int y = x
+    print(y)
+}
+
+a = Account(null)
+if Clear(a) == a.Email {
+    print(a.Email.Bytes.Count)
 }
 ```
 

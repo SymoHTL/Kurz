@@ -1735,6 +1735,7 @@ public sealed partial class Checker
         var call = new CallExpression(m.Line, m, [], []);
         var typed = ResolveCall([property], call, null, out _, CallKind.Method);
         CallRan(); // N9: the body can assign a `mut` field through another reference (K2) and free the target of a `weak` one (R3)
+        model.RecordType(call, typed); // the call is no expression of the source, so nothing else records its type (issue 894)
         model.RecordPropertyRead(m, call);
         return typed;
     }
@@ -1745,6 +1746,7 @@ public sealed partial class Checker
         var call = new CallExpression(n.Line, n, [], []);
         var typed = CallImplicitMethod([property], n, call, null);
         CallRan(); // N9, as ReadProperty
+        model.RecordType(call, typed); // as ReadProperty
         model.RecordPropertyRead(n, call);
         return typed;
     }
@@ -2569,6 +2571,7 @@ public sealed partial class Checker
     private void EndChangeableNarrowing(CallExpression? by = null)
     {
         frame.Known = Unchangeable(frame.Known);
+        changeableEnds++;
         endedBy = by;
     }
 
