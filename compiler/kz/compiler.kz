@@ -6024,7 +6024,6 @@ void | Fail FieldWrite(Emit e, int line, Type type, string slot, List<string> pa
 
     // N7, N9: after its value, the assignment ends what was known of every path a call can change, and of the field's path, which a
     // value whose type has no `null` makes known not null (Assigned), as the C# checker's `AssignThroughInstance` reads them
-    Moved(e)
     Unchangeable(e)
     mut kind = 2
     if !f.Mut {
@@ -6314,7 +6313,7 @@ Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<
         changed = "{v.Slot}.{string.Join(".", path)}"
     }
 
-    Stale(e, changed)
+    EndThrough(e, changed)
     return made
 }
 
@@ -6363,7 +6362,6 @@ void | Fail Showable(Emit e, Type type, int line) {
         }
 
         // N9: the text of an instance is its `Text()`, a call (Unchangeable)
-        Moved(e)
         CallRan(e)
         return
     }
@@ -6379,7 +6377,6 @@ void | Fail Showable(Emit e, Type type, int line) {
             return Fail(line, "not-visible", "the `Text()` of `{TypeName(type)}` has no `pub` (A9)")
         }
 
-        Moved(e)
         CallRan(e)
         return
     }
@@ -8732,7 +8729,7 @@ Map<string, int> Both(Map<string, int> a, Map<string, int> b) {
     return both
 }
 
-// N3: the paths both sets hold, each stale where either holds it stale (Stale).
+// N3: the paths both sets hold, each of one kind in both (PathKind).
 Map<string, int> Common(Map<string, int> a, Map<string, int> b) {
     if a.Count == 0 {
         return a
@@ -8740,25 +8737,22 @@ Map<string, int> Common(Map<string, int> a, Map<string, int> b) {
 
     mut common = Map<string, int>()
     for k, v in a {
-        other = b[k] ?? 0
-        if other > 0 {
-            // a path is of one kind in both but where one holds it stale (3), as no path through a `weak` reference (4) is
-            common[k] = Max(v, other)
+        if b.ContainsKey(k) {
+            common[k] = v
         }
     }
 
     return common
 }
 
-// Whether two sets hold the same paths, each stale in both or in neither (Stale).
+// Whether two sets hold the same paths.
 bool Same(Map<string, int> a, Map<string, int> b) {
     if a.Count != b.Count {
         return false
     }
 
     for k, v in a {
-        other = b[k] ?? 0
-        if other == 0 || (v == 3) != (other == 3) {
+        if !b.ContainsKey(k) {
             return false
         }
     }
@@ -9599,11 +9593,17 @@ void | Fail EmitSetField(Emit e, SetField s) {
     given = Coerce(e, value, type, s.Line)
     StoreOver(e, given, WritablePath(e, v.Slot, owners, indexes).Place)
     // N7, N9: after its value, the assignment ends what was known of every path a call can change, and of the path and every path
-    // through it, which it makes known not null where it is nullable and the value is not (Assigned), as kind 1, which no call
-    // ends: a root that holds an instance goes to FieldWrite, and a path that passes a field that holds an instance is `not
-    // supported` ("an assignment through a field that holds an instance"), so the path runs through `data` values alone (PathKind)
+    // through it, which it makes known not null where it is nullable and the value is not (Assigned): as kind 2, which a call ends,
+    // through `this` of a `mut` method, its caller's place, and as kind 1, which no call ends, through a variable (PathKind), since a root
+    // that holds an instance goes to FieldWrite, and a path that passes a field that holds an instance is `not supported` ("an
+    // assignment through a field that holds an instance")
+    mut kind = 1
+    if self {
+        kind = 2
+    }
+
     Unchangeable(e)
-    Assigned(e, "{v.Slot}.{string.Join(".", s.Path)}", type, value.Type, 1)
+    Assigned(e, "{v.Slot}.{string.Join(".", s.Path)}", type, value.Type, kind)
 }
 
 // M4, M3: the place of a path of fields from a variable's slot, as the C# emitter's `WritablePath` finds it: each plain `data` value on
@@ -12647,7 +12647,6 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
 
     arguments = string.Join(", ", parts)
     At(e, c.Line)
-    Moved(e)
     if first == "new" {
         Line(e, "  call void {Symbol(e, f)}({arguments})")
         return made
@@ -12771,7 +12770,7 @@ string BodyFields(Emit e, Record r, string made, int line) {
         f = r.Fields[i]
         if f.Body && !ByConstructor(e, r.Id, f) {
             At(e, line)
-            Moved(e)
+            CallRan(e) // N9: the initializer can call any function, in a copy by `with` too
             given = Got(e, "call {Ir(f.Type)} {Symbol(e, e.Functions[FindFunction(e, "{r.Id}.{f.Id}=")])}({Ir(type)} {value})")
             if IsBlock(e, type) {
                 Line(e, "  store {Ir(f.Type)} {given}, ptr {FieldAt(e, type, value, i)}")
@@ -19112,8 +19111,9 @@ string PathOf(Emit e, Expr x) {
 }
 
 // N3, N9: the type a path declares, without `null`, whether it reads a `mut` field of an instance on its way, which a call can
-// assign through another reference (K2), and whether it runs through a `weak` reference or ends at one, whose instance a call can free
-// (R3), as the C# checker's `Steps`, `Changeable` and `ThroughWeak` read them; no type for another expression.
+// assign through another reference (K2), or starts at a `mut` parameter, `this` of a `mut` method of a `data` type among them, whose place
+// a call can assign through the instance that holds it (issue 886), and whether it runs through a `weak` reference or ends at one,
+// whose instance a call can free (R3), as the C# checker's `Steps`, `Changeable` and `ThroughWeak` read them; no type for another expression.
 data Step(Type Type, bool Changeable, bool Weak)
 
 Step StepOf(Emit e, Expr x) {
@@ -19122,11 +19122,12 @@ Step StepOf(Emit e, Expr x) {
         Name n => {
             at = Find(e, n.Id)
             if at >= 0 {
-                step = Step(e.Vars[at].Type, false, false)
+                step = Step(e.Vars[at].Type, e.Vars[at].Kind == 1 && e.Vars[at].Mut, false)
             } else if InReach(e, n.Id) >= 0 {
                 f = TheRecord(e, e.Class).Fields[InReach(e, n.Id)]
-                // D16: a `mut` field of a `data` type's body is no field of an instance, which another reference assigns
-                step = Step(f.Type, f.Mut && TheRecord(e, e.Class).Class, false)
+                // D16: a `mut` field of a `data` type's body is no field of an instance, which another reference assigns, but what a `mut`
+                // method reads through `this` is in its caller's place
+                step = Step(f.Type, ThroughPlace(e) || (f.Mut && TheRecord(e, e.Class).Class), false)
             }
         }
         Member m => {
@@ -19232,34 +19233,22 @@ Map<string, int> Unweakened(Emit e, Map<string, int> shown, int ran) {
     return Unweak(shown)
 }
 
-// N3, M5, M7: what was known of a path through the place `path`, whose type holds no `null` itself, is stale (3) once a `mut` method
-// that may have changed the value ran: the C# checker keeps it known, and its program reads a case that may be gone (issue 886), so a
-// read of such a path is not read (Narrowed), but for one a test or an assignment after the call shows not null again. A path a call
-// can change (2) is left to Unchangeable, which ends it.
-void Stale(Emit e, string path) {
-    mut known = Map<string, int>()
+// N7, M5: a call of a `mut` method on the value at `path` ends what was known of every path through it, and nothing of the path itself,
+// whose value stays one of its type, as the C# checker's `EndNarrowing` reads such a call.
+void EndThrough(Emit e, string path) {
+    mut kept = Map<string, int>()
     for k, v in e.Known {
-        if !CallEnds(v) && k.StartsWith("{path}.") {
-            known[k] = 3
-        } else {
-            known[k] = v
+        if !k.StartsWith("{path}.") {
+            kept[k] = v
         }
     }
 
-    e.Known = known
-}
-
-// N9, M5: in a `mut` method of a `data` type, what was known of a field of `this` is stale after a call of a function of the program and
-// after an assignment to a field of an instance, which may give the place `this` is another value (Stale).
-void Moved(Emit e) {
-    if e.Known.Count > 0 && ThroughPlace(e) {
-        Stale(e, e.Vars[Find(e, "this")].Slot)
-    }
+    e.Known = kept
 }
 
 // N3, N7: a read of a field of a nullable type, as the type it makes nullable where the flow before it shows its path not null, its
-// case's value read from its room, as the C# checker's `Narrowed` types it; a path known before a call that may have changed it is not
-// read (Stale). A `weak` place is read as the strong value it gives first (Strong, R3).
+// case's value read from its room, as the C# checker's `Narrowed` types it. A `weak` place is read as the strong
+// value it gives first (Strong, R3).
 Value | Fail Narrowed(Emit e, Expr read, Value place) {
     field = Strong(e, place)
     path = PathOf(e, read)
@@ -19267,16 +19256,12 @@ Value | Fail Narrowed(Emit e, Expr read, Value place) {
         return field
     }
 
-    if (e.Known[path] ?? 0) == 3 {
-        return Unsupported(LineOf(read), "a field known not null before a call that may have changed the value that holds it (issue 886)")
-    }
-
     return Payload(e, field, NonNull(e, field.Type))
 }
 
 // N3: a value a test, a `match`, `??` or `?.` reads the case of: a variable or a path of fields known not null is read as the
 // nullable type it has, so that a second test reads as the first did, as the C# checker's `CheckNullable` reads it. What was known
-// is put back whole after the read of a path, which runs no call; any other value keeps what its calls ended or left stale.
+// is put back whole after the read of a path, which runs no call; any other value keeps what its calls ended.
 Value | Fail Tested(Emit e, Expr x) {
     known = e.Known
     path = PathOf(e, x)
@@ -21987,34 +21972,49 @@ test "what a mut method reads of this holds a count of its own to the end of the
     check(!Writes("data L(int V) \{\n    pub mut void Up() \{\n        V = V + 1\n    }\n}\ndata W(L In, W? Rest)\nmut w = W(L(1), null)\nw.In.Up()\n", "  call void @\"stage1.retain.W\"(%\"stage1.d.W\" %t"))
 }
 
-test "a field known not null before a call that may have changed the value that holds it is not read, but where a test or an assignment after the call shows it again (N3, N7, M5)" {
+test "a call ends what is known of a field read through this of a mut method, and a mut method what is known of the fields of the value it is called on (N7, N9, M5)" {
     node = "data N(int V, N? Next) \{\n    pub mut void Cut() \{\n        Next = null\n    }\n\n    pub mut int Peek(Box x) \{\n"
     rest = "        return 0\n    }\n}\nclass Box(mut N Item)\nbool Touch(Box y) \{\n    y.Item = N(0, null)\n    return true\n}\nprint(1)\n"
-    stale = "a field known not null before a call that may have changed the value that holds it (issue 886)"
-    check(Said("{node}        if Next != null \{\n            Touch(x)\n            print(Next.V)\n        }\n\n{rest}") == stale)
-    check(Said("{node}        if Next != null \{\n            Cut()\n            print(Next.V)\n        }\n\n{rest}") == stale)
-    check(Said("{node}        if Next != null \{\n            x.Item = N(0, null)\n            print(Next.V)\n        }\n\n{rest}") == stale)
-    check(Said("{node}        if Next != null && Touch(x) \{\n            print(Next.V)\n        }\n\n{rest}") == stale)
-    check(Verdict("{node}        if Next != null \{\n            print(\"x\")\n            print(Next.V)\n        }\n\n{rest}") == "ok true")
+    check(Verdict("{node}        if Next != null \{\n            Touch(x)\n            print(Next.V)\n        }\n\n{rest}") == "9 nullable-unchecked")
+    check(Verdict("{node}        if Next != null \{\n            Cut()\n            print(Next.V)\n        }\n\n{rest}") == "9 nullable-unchecked")
+    check(Verdict("{node}        if Next != null \{\n            x.Item = N(0, null)\n            print(Next.V)\n        }\n\n{rest}") == "9 nullable-unchecked")
+    check(Verdict("{node}        if Next != null && Touch(x) \{\n            print(Next.V)\n        }\n\n{rest}") == "8 nullable-unchecked")
+    // `print` is a call like any other, and a use before it needs no other test
+    check(Verdict("{node}        if Next != null \{\n            print(\"x\")\n            print(Next.V)\n        }\n\n{rest}") == "9 nullable-unchecked")
+    check(Verdict("{node}        if Next != null \{\n            print(Next.V)\n        }\n\n{rest}") == "ok true")
+    check(Verdict("{node}        tail = Next\n        if tail != null \{\n            Touch(x)\n            print(tail.V)\n        }\n\n{rest}") == "ok true")
     check(Verdict("{node}        if Next != null \{\n            Touch(x)\n            Next = N(7, null)\n            print(Next.V)\n        }\n\n{rest}") == "ok true")
     check(Verdict("{node}        if Next != null \{\n            Touch(x)\n            if Next != null \{\n                print(Next.V)\n            }\n        }\n\n{rest}") == "ok true")
     // a way that keeps what was known beside one whose call may have changed it
-    check(Said("{node}        if Next != null \{\n            if x.Item.V == 1 \{\n                Touch(x)\n            }\n\n            print(Next.V)\n        }\n\n{rest}") == stale)
-    check(Said("{node}        if Next != null \{\n            if x.Item.V == 1 \{\n                V = 2\n            } else \{\n                Touch(x)\n            }\n\n            print(Next.V)\n        }\n\n{rest}") == stale)
+    check(Verdict("{node}        if Next != null \{\n            if x.Item.V == 1 \{\n                Touch(x)\n            }\n\n            print(Next.V)\n        }\n\n{rest}") == "12 nullable-unchecked")
+    check(Verdict("{node}        if Next != null \{\n            if x.Item.V == 1 \{\n                V = 2\n            } else \{\n                Touch(x)\n            }\n\n            print(Next.V)\n        }\n\n{rest}") == "14 nullable-unchecked")
     // C5: a loop whose body calls after it read, read again from its head
-    check(Said("{node}        if Next == null \{\n            return 0\n        }\n\n        mut k = 0\n        while k < 2 \{\n            print(Next.V)\n            Touch(x)\n            k = k + 1\n        }\n\n{rest}") == stale)
+    check(Verdict("{node}        if Next == null \{\n            return 0\n        }\n\n        mut k = 0\n        while k < 2 \{\n            print(Next.V)\n            Touch(x)\n            k = k + 1\n        }\n\n{rest}") == "13 nullable-unchecked")
     check(Verdict("{node}        while Next != null \{\n            print(Next.V)\n            Touch(x)\n        }\n\n{rest}") == "ok true")
     // the text of an instance and the initializer of a field of the body are calls too
-    check(Said("data N(int V, N? Next) \{\n    pub mut int Peek(Box x) \{\n        if Next != null \{\n            print(x)\n            return Next.V\n        }\n\n        return 0\n    }\n}\nclass Box(mut N Item) \{\n    pub string Text() \{\n        Item = N(0, null)\n        return \"b\"\n    }\n}\nprint(1)\n") == stale)
-    check(Said("data N(int V, N? Next) \{\n    pub mut int Peek(Box x) \{\n        if Next != null \{\n            print(x)\n            return Next.V\n        }\n\n        return 0\n    }\n}\nclass Hold(mut N Item)\ndata Box(Hold H) \{\n    pub string Text() \{\n        H.Item = N(0, null)\n        return \"b\"\n    }\n}\nprint(1)\n") == stale)
-    check(Said("data N(int V, N? Next) \{\n    pub mut int Peek(Box x) \{\n        if Next != null \{\n            p = P(x)\n            return Next.V + p.M\n        }\n\n        return 0\n    }\n}\nclass Box(mut N Item)\ndata P(Box B) \{\n    pub int M = Hit(B)\n}\nint Hit(Box y) \{\n    y.Item = N(0, null)\n    return 1\n}\nprint(1)\n") == stale)
+    check(Verdict("data N(int V, N? Next) \{\n    pub mut int Peek(Box x) \{\n        if Next != null \{\n            s = \"\{x}\"\n            return Next.V + s.Bytes.Count\n        }\n\n        return 0\n    }\n}\nclass Box(mut N Item) \{\n    pub string Text() \{\n        Item = N(0, null)\n        return \"b\"\n    }\n}\nprint(1)\n") == "5 nullable-unchecked")
+    check(Verdict("data N(int V, N? Next) \{\n    pub mut int Peek(Box x) \{\n        if Next != null \{\n            s = \"\{x}\"\n            return Next.V + s.Bytes.Count\n        }\n\n        return 0\n    }\n}\nclass Hold(mut N Item)\ndata Box(Hold H) \{\n    pub string Text() \{\n        H.Item = N(0, null)\n        return \"b\"\n    }\n}\nprint(1)\n") == "5 nullable-unchecked")
+    body = "        }\n\n        return 0\n    }\n}\nclass Box(mut N Item)\ndata P(Box B) \{\n    pub int M = Hit(B)\n}\nint Hit(Box y) \{\n    y.Item = N(0, null)\n    return 1\n}\nprint(1)\n"
+    check(Verdict("data N(int V, N? Next) \{\n    pub mut int Peek(Box x) \{\n        if Next != null \{\n            p = P(x)\n            return Next.V + p.M\n{body}") == "5 nullable-unchecked")
+    check(Verdict("data N(int V, N? Next) \{\n    pub mut int Peek(Box x, P q) \{\n        if Next != null \{\n            p = q with \{ B = x }\n            return Next.V + p.M\n{body}") == "5 nullable-unchecked")
     // N9: a path through a `mut` field of an instance ends at the call, as the C# checker ends it
     check(Verdict("data N(int V)\nclass B(mut N? X)\ndata D(B In) \{\n    pub mut int Peek() \{\n        if In.X != null \{\n            Drop(In)\n            return In.X.V\n        }\n\n        return 0\n    }\n}\nvoid Drop(B y) \{\n    y.X = null\n}\nprint(1)\n") == "7 nullable-unchecked")
     // on a variable's value: a path the call can change, and one it cannot
     two = "data N(int V, N? Next) \{\n    pub mut void Cut() \{\n        Next = null\n    }\n}\ndata T(N A, N B)\n"
-    check(Said("{two}mut n = N(1, N(2, null))\nif n.Next != null \{\n    n.Cut()\n    print(n.Next.V)\n}\n") == stale)
+    check(Verdict("{two}mut n = N(1, N(2, null))\nif n.Next != null \{\n    n.Cut()\n    print(n.Next.V)\n}\n") == "10 nullable-unchecked")
     check(Verdict("{two}mut t = T(N(1, N(2, null)), N(3, null))\nif t.A.Next != null \{\n    t.B.Cut()\n    print(t.A.Next.V)\n}\n") == "ok true")
-    check(Said("{two}mut t = T(N(1, N(2, null)), N(3, null))\nif t.A.Next != null \{\n    t.A.Cut()\n    print(t.A.Next.V)\n}\n") == stale)
+    check(Verdict("{two}mut t = T(N(1, N(2, null)), N(3, null))\nif t.A.Next != null \{\n    t.A.Cut()\n    print(t.A.Next.V)\n}\n") == "10 nullable-unchecked")
+    // issue 886: `this` written out in a `mut` method names the caller's place, and a parameter without `mut` a value no call changes
+    check(Verdict("{node}        if this.Next != null \{\n            Touch(x)\n            print(this.Next.V)\n        }\n\n{rest}") == "9 nullable-unchecked")
+    check(Verdict("{node}        if this.Next != null \{\n            print(this.Next.V)\n        }\n\n{rest}") == "ok true")
+    // a field of `this` assigned is known not null up to the next call, by its name alone and through `this`
+    for field in ["Next", "this.Next"] {
+        check(Verdict("{node}        {field} = N(7, null)\n        print({field}.V)\n\n{rest}") == "ok true")
+        check(Verdict("{node}        {field} = N(7, null)\n        Touch(x)\n        print({field}.V)\n\n{rest}") == "9 nullable-unchecked")
+    }
+
+    held = "class Box(mut N Item)\nvoid Touch(Box y) \{\n    y.Item = N(0, null)\n}\n"
+    check(Verdict("{two}{held}int Read(N n, Box x) \{\n    if n.Next != null \{\n        Touch(x)\n        return n.Next.V\n    }\n\n    return 0\n}\nprint(1)\n") == "ok true")
     // N9: a call in a value compared with `null` ends what was known of a field of an instance, as any call does (Tested)
     check(Verdict("data N(int V)\nclass B(mut N? X)\nint? Zero(B y) \{\n    y.X = null\n    return 1\n}\nb = B(N(1))\nif b.X != null && Zero(b) != null \{\n    print(b.X.V)\n}\n") == "9 nullable-unchecked")
 }

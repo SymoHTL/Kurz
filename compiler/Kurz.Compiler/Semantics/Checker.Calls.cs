@@ -2481,7 +2481,11 @@ public sealed partial class Checker
             }
         }
 
-        NarrowingEnded(receiver, declared => $"`{((MemberAccess)call.Callee).Member}` is read from {Types.A(declared)}", line); // N9
+        if (!NarrowingEnded(receiver, declared => $"`{((MemberAccess)call.Callee).Member}` is read from {Types.A(declared)}", line) // N9
+            && PathOf(receiver) is { } path)
+        {
+            EndNarrowing(path, through: true); // N7: the method can assign every field of the value
+        }
     }
 
     /// <summary>

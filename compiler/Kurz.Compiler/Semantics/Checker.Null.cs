@@ -84,7 +84,8 @@ public sealed partial class Checker
     // assignments and the `mut` arguments read, in their order; and how many of both there were when each name or member was read and
     // when each comparison had both its sides, so that a test shows a path only where none that changes it came between the two
     private int changeableEnds;
-    private readonly List<NullPath> changedPaths = [];
+    // a change of the value alone, a `mut` method's, leaves the path itself as it was and changes those through it
+    private readonly List<(NullPath Target, bool Through)> changedPaths = [];
     private readonly Dictionary<Expression, (int Ends, int Changed)> endsAtRead = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<BinaryExpression, (int Ends, int Changed)> endsAtComparison = new(ReferenceEqualityComparer.Instance);
 
@@ -162,7 +163,7 @@ public sealed partial class Checker
     /// </summary>
     private bool HeldTo(BinaryExpression b, Expression read, NullPath path) =>
         endsAtRead.TryGetValue(read, out var from) && endsAtComparison.TryGetValue(b, out var to)
-            ? (!Changeable(path) || from.Ends == to.Ends) && !changedPaths.Skip(from.Changed).Take(to.Changed - from.Changed).Any(path.Within)
+            ? (!Changeable(path) || from.Ends == to.Ends) && !changedPaths.Skip(from.Changed).Take(to.Changed - from.Changed).Any(c => Changes(c, path))
             : !Changeable(path);
 
     /// <summary>
@@ -241,12 +242,20 @@ public sealed partial class Checker
         return joined ?? otherwise;
     }
 
-    /// <summary>N7: a change of <paramref name="target"/>, an assignment or a <c>mut</c> argument, ends what was known about it and every path through it.</summary>
-    private void EndNarrowing(NullPath target)
+    /// <summary>
+    /// N7: a change of <paramref name="target"/>, an assignment or a <c>mut</c> argument, ends what was known about it and every path
+    /// through it; a call of a <c>mut</c> method on the value it holds (M5, <paramref name="through"/>) ends what was known of the paths
+    /// through it alone, since the value stays one of its type (issue 886).
+    /// </summary>
+    private void EndNarrowing(NullPath target, bool through = false)
     {
-        changedPaths.Add(target);
-        frame.Known = frame.Known.Where(p => !p.Within(target)).ToImmutableHashSet();
+        changedPaths.Add((target, through));
+        frame.Known = frame.Known.Where(p => !Changes((target, through), p)).ToImmutableHashSet();
     }
+
+    /// <summary>N7: whether a change that <see cref="EndNarrowing"/> read changes a path.</summary>
+    private static bool Changes((NullPath Target, bool Through) change, NullPath path) =>
+        path.Within(change.Target) && !(change.Through && path.Fields == change.Target.Fields);
 
     /// <summary>N7: after an assignment to <paramref name="target"/> of a nullable type, a value whose type has no <c>null</c> makes it known not null.</summary>
     private void Assigned(NullPath? target, KurzType declared, Typed value)

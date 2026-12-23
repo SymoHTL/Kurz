@@ -1,0 +1,23 @@
+// expect: error nullable-unchecked at 17
+// rules: N9
+
+class Bag(mut List<int>? Items) {
+    pub void Fill() {
+        Grow(mut Items, this)
+    }
+}
+
+int Drop(Bag b) {
+    b.Items = null
+    return 5
+}
+
+void Grow(mut List<int>? xs, Bag b) {
+    if xs != null {
+        xs.Add(Drop(b))
+    }
+}
+
+bag = Bag([1, 2, 3])
+bag.Fill()
+print(bag.Items == null)

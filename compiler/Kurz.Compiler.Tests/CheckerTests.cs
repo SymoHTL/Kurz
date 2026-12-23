@@ -4391,7 +4391,7 @@ public sealed class CheckerTests
         // N5, N9 with section 4, the owner, 2026-11-24, #624, comment 7131654435, and #628, comment 7131654741, "Refuse it
         // (Recommended)": a `mut` call after `?.` on a path a call can change, whose arguments run a call, and the same call, an item
         // and an entry written in a test's branch, are the error each gets with that call on the line before it; a path no call
-        // changes, a local variable, a path of `data` fields from one, a map one holds and a `mut` parameter, and a call with no call
+        // changes, a local variable, a path of `data` fields from one and a map one holds, and a call with no call
         // in its arguments stay allowed, the refusal's text is the one N2 gives the same call in a test's branch, and a receiver the
         // build does not read keeps its `not supported` and a variable passed as `mut` in them M7's error alone
         const string Bag = "class Bag(mut List<int>? Items, mut Map<string, List<int>> M)\n\nint Drop(Bag b) {\n    b.Items = null\n    return 5\n}\n\nc = Bag([1], Map<string, List<int>>())\n";
@@ -4430,7 +4430,9 @@ public sealed class CheckerTests
         Assert.Equal("`Drop(c)` can set `c.In` to `null`: run it into a variable before this line", Assert.Single(Check(Nested + "    c.In.Items.Add(Drop(c))\n}").Diagnostics.Items).Help);
         Clean(Nested + "    c.In.Items.Add(5)\n}");
         Assert.Equal([(ErrorIds.ChangedWhileHeld, 8)], Errors("int Pop(mut List<int>? ys) {\n    ys = null\n    return 1\n}\n\nmut List<int>? xs = [1]\nif xs != null {\n    xs.Add(Pop(mut xs))\n}"));
-        Clean("int Two() => 2\n\nvoid Grow(mut List<int>? xs) {\n    xs?.Add(Two())\n    if xs != null {\n        xs.Add(Two())\n    }\n}\n\nmut List<int>? ys = [1]\nGrow(mut ys)");
+        // issue 886: a `mut` parameter names a place of the caller's, a field of an instance among them, which the call can set to `null`
+        Assert.Equal([(ErrorIds.NullableUnchecked, 4), (ErrorIds.NullableUnchecked, 6)], Errors("int Two() => 2\n\nvoid Grow(mut List<int>? xs) {\n    xs?.Add(Two())\n    if xs != null {\n        xs.Add(Two())\n    }\n}\n\nmut List<int>? ys = [1]\nGrow(mut ys)"));
+        Clean("int Two() => 2\n\nvoid Grow(mut List<int>? xs) {\n    n = Two()\n    xs?.Add(n)\n    if xs != null {\n        xs.Add(n)\n    }\n}\n\nmut List<int>? ys = [1]\nGrow(mut ys)");
 
         const string Box = "class Box(mut List<int>? L, mut Map<string, int>? M)\n\nint Clear(Box b) {\n    b.L = null\n    return 7\n}\n\nx = Box([1], Map<string, int>())\n";
         Assert.Equal([(ErrorIds.NullableUnchecked, 10)], Errors(Box + "if x.L != null {\n    x.L[0] = Clear(x)\n}"));
@@ -6311,6 +6313,53 @@ public sealed class CheckerTests
         // K9 gives the marker to the methods of values (M5); a method of a class changes its instance without one (E4)
         Assert.Equal([(ErrorIds.Syntax, 2)], Errors("class C(mut int N) {\n    pub mut void Add() {\n        N = N + 1\n    }\n}\n\nC(0).Add()"));
         Clean("class C(mut int N) {\n    pub void Add() {\n        N = N + 1\n    }\n}\n\nC(0).Add()");
+    }
+
+    [Fact]
+    public void A_path_read_through_a_mut_parameter_stays_narrowed_up_to_the_next_call_or_assignment()
+    {
+        // N9 (the owner, 2026-12-23, #886, comment 7985093524, "Every call ends it"): the place is the caller's, and a call can assign it
+        // through the instance that holds it; `this` of a `mut` method, a `mut` parameter's field and the parameter itself
+        const string note = "void Note() {\n}\n";
+        const string node = note + "data N(int V, N? Tail) {\n    pub mut int Peek() {\n        if Tail != null {\n";
+        const string rest = "        }\n\n        return 0\n    }\n}\n\nmut n = N(1, null)\nprint(n.Peek())";
+        Clean(node + "            return Tail.V\n" + rest);
+        Assert.Equal([(ErrorIds.NullableUnchecked, 7)], Errors(node + "            Note()\n            return Tail.V\n" + rest));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 7)], Errors(node + "            V = 2\n            return Tail.V\n" + rest));
+        Clean(node + "            tail = Tail\n            Note()\n            return tail.V\n" + rest);
+        const string p = note + "data P(int V, string? S)\nvoid F(mut P p) {\n    if p.S != null {\n";
+        Clean(p + "        print(p.S.Bytes.Count)\n    }\n}\n\nmut a = P(1, null)\nF(mut a)");
+        Assert.Equal([(ErrorIds.NullableUnchecked, 7)], Errors(p + "        Note()\n        print(p.S.Bytes.Count)\n    }\n}\n\nmut a = P(1, null)\nF(mut a)"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 6)], Errors(note + "void F(mut string? s) {\n    if s != null {\n        Note()\n        print(s.Bytes.Count)\n    }\n}\n\nmut a = \"x\"\nprint(a)"));
+        // a parameter without `mut` is the function's own value
+        Clean(note + "data P(int V, string? S)\nvoid F(P p) {\n    if p.S != null {\n        Note()\n        print(p.S.Bytes.Count)\n    }\n}\n\nF(P(1, null))");
+        // D16: a copy by `with` computes the fields of the body again, and one of a type without such a field calls nothing
+        const string held = "class B(mut string? S)\nint Drop(B y) {\n    y.S = null\n    return 1\n}\n";
+        const string use = "b = B(\"x\")\nq = Q(b, 1)\nif b.S != null {\n    r = q with { K = 2 }\n    n = b.S.Bytes.Count\n    print(n + r.K)\n}";
+        Assert.Equal([(ErrorIds.NullableUnchecked, 13)], Errors(held + "data Q(B Held, int K) {\n    pub int M = Drop(Held)\n}\n" + use));
+        Clean(held + "data Q(B Held, int K)\n" + use);
+        // the copy of a value of a type derived from the one written computes the derived type's fields
+        const string derived = "data Q(B Held, int K)\ndata R(int Z) : Q {\n    pub int M = 1\n}\ndata S(int Z) {\n    pub int M = 1\n}\n";
+        Assert.Equal([(ErrorIds.NullableUnchecked, 17)], Errors(held + derived + use));
+        Clean(held + "data Q(B Held, int K)\ndata S(int Z) {\n    pub int M = 1\n}\n" + use);
+        // a field of `this` assigned is known up to the next call
+        Clean(node + "            Tail = N(7, null)\n            return Tail.V\n" + rest);
+        Assert.Equal([(ErrorIds.NullableUnchecked, 8)], Errors(node + "            Tail = N(7, null)\n            Note()\n            return Tail.V\n" + rest));
+        // what the error says to do: the call that can set the parameter to `null` goes before the line that uses it
+        Assert.Equal("`Two()` can set `xs` to `null`: run it into a variable before this line", Assert.Single(Check("int Two() => 2\n\nvoid Grow(mut List<int>? xs) {\n    if xs != null {\n        xs.Add(Two())\n    }\n}\n\nmut List<int>? ys = [1]\nGrow(mut ys)").Diagnostics.Items).Help);
+    }
+
+    [Fact]
+    public void A_mut_method_ends_what_is_known_of_the_paths_through_the_value_it_is_called_on()
+    {
+        // N7, #886: the method can assign every field of the value, which stays a value of its type
+        const string cut = "data N(int V, N? Tail) {\n    pub mut void Cut() {\n        Tail = null\n    }\n}\ndata T(N A, N B)\n";
+        Assert.Equal([(ErrorIds.NullableUnchecked, 10)], Errors(cut + "mut n = N(1, N(2, null))\nif n.Tail != null {\n    n.Cut()\n    print(n.Tail.V)\n}"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 10)], Errors(cut + "mut t = T(N(1, null), N(2, null))\nif t.A.Tail != null {\n    t.A.Cut()\n    print(t.A.Tail.V)\n}"));
+        Clean(cut + "mut t = T(N(1, null), N(2, null))\nif t.A.Tail != null {\n    t.B.Cut()\n    print(t.A.Tail.V)\n}");
+        // the value itself stays known, and after `?.` the paths through it end as after a dot
+        Clean(cut + "void F(N? given) {\n    mut n = given\n    if n != null {\n        n.Cut()\n        print(n.V)\n    }\n}\n\nF(null)");
+        Assert.Equal([(ErrorIds.NullableUnchecked, 11)], Errors(cut + "void F(N? given) {\n    mut n = given\n    if n != null && n.Tail != null {\n        n?.Cut()\n        print(n.Tail.V)\n    }\n}\n\nF(null)"));
     }
 
     [Fact]

@@ -1218,12 +1218,28 @@ freed before the next line. Assigning a nullable value to a narrowed `mut` varia
 and makes it nullable again from that line on, so a use after it needs a new check (N2). That is what lets a loop walk a chain: `node = node.Next` assigns a nullable
 value to the variable the loop has just checked. The record marks as *(assumed)* what else
 counts as such an assignment: handing the variable to a `mut` parameter (M7), as `ref` does in
-C#, and a call of a `mut` method (M5) on a value that a narrowed path runs through. The order
+C#, and a call of a `mut` method (M5) on a value that a narrowed path runs through, `n.Cut()` after
+`if n.Tail != null`, which ends what was known of every path through `n` and leaves `n` itself as it was. The order
 counts inside a test too: a `mut` argument that the test runs after it read the variable ends what the
 test would show of it, as in `a?.Email == Clear(mut a)`, and after an assignment in an arm the value
 assigned says what is known of the variable, so that one that is not `null` keeps it narrowed
 *(assumed, §4: this rule's reading of an assignment, applied inside a test)*. The cases
-assign, and two hand the variable to a `mut` parameter inside a test.
+assign, two hand the variable to a `mut` parameter inside a test, and one calls a `mut` method.
+
+Case: [null/mut-method-ends-narrowing.kz](../corpus/null/mut-method-ends-narrowing.kz)
+```kurz
+data N(int V, N? Tail) {
+    pub mut void Cut() {
+        Tail = null
+    }
+}
+
+mut n = N(1, N(2, null))
+if n.Tail != null {
+    n.Cut()
+    print(n.Tail.V)
+}
+```
 
 Case: [null/while-narrows.kz](../corpus/null/while-narrows.kz)
 
@@ -1389,10 +1405,15 @@ Case: [null/unchecked.kz](../corpus/null/unchecked.kz)
 ### N9 (decided, §4) A narrowed path that something else can change
 
 N3 narrows a path of fields. A path whose every step is a field of a `data` value, or a field that
-is neither `mut` nor `weak`, changes only through what the function itself does to it (N7). Two
+is neither `mut` nor `weak`, changes only through what the function itself does to it (N7), where it starts
+at a variable of the function's own. Three
 kinds of path can change behind its back: one through a `mut` field of a class instance, which a
-call can assign through another reference (K2), and one through a `weak` reference, whose target a
-call or an assignment can free (R3). Such a path is narrowed by a test (N7); a path with no `weak` reference in it, and only such a path,
+call can assign through another reference (K2), one through a `weak` reference, whose target a
+call or an assignment can free (R3), and one read through a `mut` parameter, `this` of a `mut` method of a
+`data` type among them, which names a place of the caller's that a call can assign through the instance that
+holds it (§4, the owner, 2026-12-23, issue 886, comment 7985093524, "Every call ends it", against ending it
+only at a call whose types reach the value, and against exclusive access as Rust's `&mut`), the parameter itself
+among them *(assumed, §4: the owner's answer names a field read through it)*. Such a path is narrowed by a test (N7); a path with no `weak` reference in it, and only such a path,
 also by an assignment of a value whose type has no `null`, `acc.Email = "x"`, as C#'s flow analysis
 reads it (the owner, 2026-10-09, against narrowing by a test only, under which a line that just set
 the field cannot use it); a path with a `weak` reference anywhere in it, the reference itself or a
@@ -1527,6 +1548,78 @@ if a.Email != null {
         print(a.Email.Bytes.Count)
     }
 }
+```
+
+Case: [null/mut-this-call-ends-narrowing.kz](../corpus/null/mut-this-call-ends-narrowing.kz)
+```kurz
+data N(int V, N? Tail) {
+    pub mut int Peek(Box x) {
+        if Tail != null {
+            Touch(x)
+            return Tail.V
+        }
+
+        return 0
+    }
+}
+
+class Box(mut N Item)
+
+void Touch(Box y) {
+    y.Item = N(0, null)
+}
+
+box = Box(N(1, N(2, null)))
+print(box.Item.Peek(box))
+```
+
+Case: [null/mut-parameter-call-ends-narrowing.kz](../corpus/null/mut-parameter-call-ends-narrowing.kz)
+```kurz
+class Bag(mut List<int>? Items) {
+    pub void Fill() {
+        Grow(mut Items, this)
+    }
+}
+
+int Drop(Bag b) {
+    b.Items = null
+    return 5
+}
+
+void Grow(mut List<int>? xs, Bag b) {
+    if xs != null {
+        xs.Add(Drop(b))
+    }
+}
+
+bag = Bag([1, 2, 3])
+bag.Fill()
+print(bag.Items == null)
+```
+
+Case: [null/mut-this-variable-keeps-narrowing.kz](../corpus/null/mut-this-variable-keeps-narrowing.kz)
+```kurz
+data N(int V, N? Tail) {
+    pub mut int Peek(Box x) {
+        tail = Tail
+        if tail != null {
+            Touch(x)
+            return tail.V
+        }
+
+        return 0
+    }
+}
+
+class Box(mut N Item)
+
+void Touch(Box y) {
+    y.Item = N(0, null)
+}
+
+box = Box(N(1, N(2, null)))
+print(box.Item.Peek(box))
+print(box.Item.V)
 ```
 
 Case: [null/equality-call-ends-narrowing.kz](../corpus/null/equality-call-ends-narrowing.kz)

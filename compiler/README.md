@@ -836,9 +836,7 @@ one with an argument of a counted type that names that variable, or a field of `
 variable, or in any argument where the call stands on `this`, since a call there can store a copy that shares the block, which the C#
 compiler's program then changes too (issue 891), one in an arm of a postfix
 `else` inside an expression on a variable declared before the arm, one on a field of the body without `mut`, on a path past a
-field of an instance, on an item of a list, on a value of a map, on a value that may be `null` and after `?.`, a read of a path
-known not null before a call that may have changed the value that holds it, where the C# compiler's program reads a case that may
-be gone (issue 886), a
+field of an instance, on an item of a list, on a value of a map, on a value that may be `null` and after `?.`, a
 thrown value whose type's body declares `Text()` and the text of a value that holds one, `From` of a `flags` type, the
 name of a `flags` type that starts with no capital, a number of a `flags` name that is no literal and no call without arguments,
 past the range of a `long`, followed by an operator, which the C# checker folds, or a call without arguments of a name that is
@@ -5393,13 +5391,15 @@ round can ask about it by the rule's id.
   through a `data` value, assumed; a write into what the field holds, `b.Xs[0] = 2` and
   `b.Xs.Add(2)`, as M5's proposed reading of K2 for paths takes it outside a lambda: the owner,
   2026-11-02, #110, comment 6573113786).
-- N9: a path through a `mut` field of an instance is narrowed up to the next call or assignment of
-  any kind, `print` and an interpolation that holds an instance among the calls (A5), so a lambda,
+- N9: a path through a `mut` field of an instance, and one that starts at a `mut` parameter, `this` of a `mut` method of a
+  `data` type among them (the owner, 2026-12-23, issue 886, comment 7985093524; the parameter itself *(assumed)*), is narrowed up to the next call or assignment of
+  any kind, a copy by `with` that computes a field of the body again (D16), `print` and an interpolation that holds an instance among the calls (A5), so a lambda,
   which runs after them, knows nothing of such a path; a path through fields without `mut` keeps its
   narrowing, as N7 reads it. A read of a property is such a call, in a test of `null` too, and a path through a property is
-  no path a test narrows (K7, issue 893). A comparison shows a path through a `mut` field only where no call and no assignment runs in it after its
+  no path a test narrows (K7, issue 893). A comparison shows a path through a `mut` field, or one that starts at a `mut` parameter, only where no call and no assignment runs in it after its
   read of the path, in the other side or in the index of a `?[` (issue 897), and any path only where no `mut` argument and no assignment in
-  an arm changes it there (N7), as in `a?.Email == Clear(mut a)`, whose chain M7 holds nothing of. An assignment ends it after its value, and a write into a list or a map
+  an arm changes it there (N7), as in `a?.Email == Clear(mut a)`, whose chain M7 holds nothing of. A call of a `mut` method on a value, after `?.` too, ends what was
+  known of the paths through that value and keeps what was known of the value itself (N7, issue 886). An assignment ends it after its value, and a write into a list or a map
   after its value and then its index or key, in the order they run (M4), so `Head = Head.Rest`
   reads a narrowed `Head`, while a call in the value ends it before the index; an assignment of a
   field that the checker refuses narrows nothing *(assumed)*. A write into a list or a map that a
