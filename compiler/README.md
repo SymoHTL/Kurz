@@ -674,8 +674,8 @@ it and a method of the type `unknown-name`; `assign-immutable` for one without `
 the place of the value, as a `mut` parameter's is, found before the arguments are read, and which assign its fields by their
 names alone: called on a `mut` variable, on a path of fields from one, and in another `mut` method of the type by the name alone and
 on a field named alone, where the call is its statement whole or the value that declares a variable whole, the bound of a `mut`
-argument, and in any expression on a `mut` field of an instance of a class; `mut-required` on a variable, a parameter, a field of
-an instance and a `this` without `mut` and on the value a call or a `with` gives, a statement that starts with such a value being `not supported`, after the errors of the arguments, and
+argument, and in any expression on a `mut` field of an instance of a class; `mut-required`, after the errors of the arguments, on a variable, a parameter, a field of
+an instance and a `this` without `mut` and on the value a call or a `with` gives, a statement that starts with such a value being `not supported`, and
 `not-visible` for one without `pub` outside its type. An instance's block holds the count of its holders, the number of its type and its fields, as a block of a
 `data` type that holds itself does (D10), where the C# emitter's holds a strong and a weak count before its fields *(assumed:
 the layout, which no program reads)*, and its last count lets go of it through its type's work list (R1). It reads `args`, the
@@ -795,7 +795,9 @@ construct and every other error, a base, generic parameters and a default among 
 property, a method named `Equals` or `GetHashCode`, a `mut` method named `Text`, a method as a value, a body after a type without parentheses, a change of the list
 or the map a field holds, named alone in a method, which the C# compiler reads in a `mut` method and refuses in another as `mut-required` or `assign-immutable`,
 a call of a `mut` method on a `mut` variable or on `this` inside a larger expression or as the value an assignment gives a variable,
-one with an argument of a counted type that names that variable, or a field of `this` where the call stands on `this`, one in an arm of a postfix
+one with an argument of a counted type that names that variable, or a field of `this` where the call stands on `this`, one on a path through a value laid out as a block with a call in an argument that names that
+variable, or in any argument where the call stands on `this`, since the call can store a copy that shares the block, which the C#
+compiler's program then changes too (issue 891), one in an arm of a postfix
 `else` inside an expression on a variable declared before the arm, one on a field of the body without `mut`, on a path past a
 field of an instance, on an item of a list, on a value of a map, on a value that may be `null` and after `?.`, a read of a path
 known not null before a call that may have changed the value that holds it, where the C# compiler's program reads a case that may
