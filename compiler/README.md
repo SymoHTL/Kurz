@@ -675,7 +675,7 @@ the place of the value, as a `mut` parameter's is, found before the arguments ar
 names alone: called on a `mut` variable, on a path of fields from one, and in another `mut` method of the type by the name alone and
 on a field named alone, where the call is its statement whole or the value that declares a variable whole, the bound of a `mut`
 argument, and in any expression on a `mut` field of an instance of a class; `mut-required` on a variable, a parameter, a field of
-an instance and a `this` without `mut` and on the value a call or a `with` gives, after the errors of the arguments, and
+an instance and a `this` without `mut` and on the value a call or a `with` gives, a statement that starts with such a value being `not supported`, after the errors of the arguments, and
 `not-visible` for one without `pub` outside its type. An instance's block holds the count of its holders, the number of its type and its fields, as a block of a
 `data` type that holds itself does (D10), where the C# emitter's holds a strong and a weak count before its fields *(assumed:
 the layout, which no program reads)*, and its last count lets go of it through its type's work list (R1). It reads `args`, the
