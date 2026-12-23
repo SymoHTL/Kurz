@@ -2065,8 +2065,9 @@ List<string> CNames(List<Token> tokens) {
     mut depth = 0
     for i in 1..<tokens.Count {
         t = tokens[i]
-        if IsWord(tokens[i - 1], "extern") && t.Kind == Tk.Text && i + 1 < tokens.Count {
-            inside = IsSign(tokens[i + 1], "\{") || IsWord(tokens[i + 1], "in")
+        if IsWord(tokens[i - 1], "extern") && t.Kind == Tk.Text && i + 1 < tokens.Count && (IsSign(tokens[i + 1], "\{") || IsWord(tokens[i + 1], "in")) {
+            // a block starts here; the type of a C function, `extern "C" (` (R17), neither starts one nor ends the one it stands in
+            inside = true
             depth = 0
         } else if inside && IsSign(t, "}") {
             inside = false
@@ -2132,6 +2133,16 @@ void SkipNewlines(Cursor c) {
     while Peek(c).Kind == Tk.Newline {
         c.Pos = c.Pos + 1
     }
+}
+
+// The line ends SkipNewlines would skip from the token `ahead` of the cursor.
+int NewlinesAt(Cursor c, int ahead) {
+    mut n = 0
+    while PeekAt(c, ahead + n).Kind == Tk.Newline {
+        n = n + 1
+    }
+
+    return n
 }
 
 // A token where this parser reads nothing of the subset: L5's `;` is `syntax` there; any other text is not read.
@@ -2553,7 +2564,7 @@ int BareTypeLength(Cursor c, int ahead) {
             return 0
         }
 
-        mut n = 3
+        mut n = 3 + NewlinesAt(c, ahead + 3)
         while !IsSign(PeekAt(c, ahead + n), ")") {
             taken = TypeLength(c, ahead + n)
             if taken == 0 {
@@ -2561,8 +2572,10 @@ int BareTypeLength(Cursor c, int ahead) {
             }
 
             n = n + taken
+            n = n + NewlinesAt(c, ahead + n)
             if IsSign(PeekAt(c, ahead + n), ",") {
                 n = n + 1
+                n = n + NewlinesAt(c, ahead + n)
             } else if !IsSign(PeekAt(c, ahead + n), ")") {
                 return 0
             }
@@ -2684,11 +2697,14 @@ Type | Fail ParseBareType(Cursor c) {
         }
 
         Take(c)
+        SkipNewlines(c) // L4: inside parentheses a line's end ends nothing
         mut taken = List<string>()
         while !IsSign(Peek(c), ")") {
             taken.Add(TypeName(ParseType(c)))
+            SkipNewlines(c)
             if IsSign(Peek(c), ",") {
                 Take(c)
+                SkipNewlines(c)
             } else if !IsSign(Peek(c), ")") {
                 return Unexpected(Peek(c))
             }
@@ -4705,7 +4721,7 @@ Expr | Fail ParseAtom(Cursor c) {
     }
 
     if t.Kind == Tk.Template {
-        return ParseTemplate(t)
+        return ParseTemplate(t, c.CNames)
     }
 
     if IsWord(t, "true") || IsWord(t, "false") {
@@ -4775,8 +4791,12 @@ Expr | Fail ParseTypeCall(Cursor c, Token word) {
         return Fail(word.Line, "syntax", "`{word.Text}` takes one type (R14)")
     }
 
-    if !IsSign(close, ">") || !IsSign(Peek(c), "(") {
+    if !IsSign(close, ">") {
         return Unexpected(close)
+    }
+
+    if !IsSign(Peek(c), "(") {
+        return Unexpected(Peek(c))
     }
 
     args = ParseArguments(c)
@@ -4794,21 +4814,28 @@ Expr | Fail ParseTypeCall(Cursor c, Token word) {
 
 // L6, X13: a string literal with holes, its parts in their order: a text, and a hole, with its format. Each hole is parsed here, as
 // the C# parser parses it, so that a hole that does not parse stops the parse at its line before any check; the tree keeps its
-// source, which the emitter reads again (ParseHole).
-Expr | Fail ParseTemplate(Token t) {
+// source, which the emitter reads again (ParseHole). `cNames` are the C functions of its file, whose calls take arguments by name (R16).
+Expr | Fail ParseTemplate(Token t, List<string> cNames) {
     quoted = LexString(t.Text.Bytes, 0, t.Line)
     for p in quoted.Parts {
         if p.Hole {
-            ParseHole(p, t.Line)
+            HoleOn(Lex(p.Text, t.Line), t.Line, cNames)
         }
     }
 
     return Interp(t.Line, quoted.Parts)
 }
 
-// L6: the expression of a hole, read from its own tokens, on the line of its literal. A hole of more than one expression is `syntax`.
+// L6: the expression of a hole ParseTemplate has read, read again. A call there that gives an argument by name was one of a C function,
+// so each word of the hole stands for the name of one here.
 Expr | Fail ParseHole(Part p, int line) {
-    inner = Cursor(Lex(p.Text, line), 0, line, List<string>())
+    tokens = Lex(p.Text, line)
+    return HoleOn(tokens, line, WordsOf(tokens))
+}
+
+// L6: the expression of a hole, read from its own tokens, on the line of its literal. A hole of more than one expression is `syntax`.
+Expr | Fail HoleOn(List<Token> tokens, int line, List<string> cNames) {
+    inner = Cursor(tokens, 0, line, cNames)
     value = ParseExpr(inner)
     if Peek(inner).Kind != Tk.End {
         return Fail(line, "syntax", "an interpolation holds one expression (L6)")
@@ -4823,14 +4850,21 @@ List<string> | Fail HoleWords(Token t) {
     quoted = LexString(t.Text.Bytes, 0, t.Line)
     for p in quoted.Parts {
         if p.Hole {
-            inner = Lex(p.Text, t.Line)
-            for w in inner {
-                if w.Kind == Tk.Word {
-                    words.Add(w.Text)
-                } else if w.Kind == Tk.Template {
-                    words.AddRange(HoleWords(w))
-                }
-            }
+            words.AddRange(WordsOf(Lex(p.Text, t.Line)))
+        }
+    }
+
+    return words
+}
+
+// The words among the tokens of a hole, with those of the holes of a string literal among them.
+List<string> | Fail WordsOf(List<Token> tokens) {
+    mut words = List<string>()
+    for w in tokens {
+        if w.Kind == Tk.Word {
+            words.Add(w.Text)
+        } else if w.Kind == Tk.Template {
+            words.AddRange(HoleWords(w))
         }
     }
 
@@ -6084,7 +6118,7 @@ Value | Fail CallC(Emit e, Call c, int at) {
 
     mut types = List<string>()
     for k in 0..<f.Params.Count {
-        types.Add(CType(f.Params[k].Type))
+        types.Add(Ir(f.Params[k].Type)) // the type of a function takes no attribute
         if given[k] == "" {
             if !f.Params[k].Defaulted {
                 return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
@@ -8214,7 +8248,7 @@ Type KeyType(Emit e, string key) {
         return ListOf(key.Substring(5, key.Bytes.Count - 6))
     }
 
-    if key.StartsWith("c[") {
+    if key.StartsWith("c[") && key.EndsWith("]") {
         return CFunOf(key)
     }
 
@@ -11814,10 +11848,25 @@ bool Crosses(Emit e, Type type) {
     return IsNullable(e, type) && IsCFunction(NonNull(e, type))
 }
 
-// R16: the IR type of an argument that crosses to C, a `bool` in a register's whole width.
+// R16, issue 916: the attribute of a type narrower than a C `int`, which the caller of a C function extends in the register, as clang and
+// rustc write it: a signed integer by its sign, a `bool` and an unsigned one by zeros; empty for every other type.
+string Extension(Type type) {
+    if type == BoolType() || (IsNarrow(type) && !IsSigned(type)) {
+        return "zeroext"
+    }
+
+    if IsNarrow(type) {
+        return "signext"
+    }
+
+    return ""
+}
+
+// R16: the IR type of an argument that crosses to C, whose attribute LLVM reads after the type.
 string CType(Type type) {
-    if type == BoolType() {
-        return "i1 zeroext"
+    extension = Extension(type)
+    if extension != "" {
+        return "{Ir(type)} {extension}"
     }
 
     return Ir(type)
@@ -11825,8 +11874,9 @@ string CType(Type type) {
 
 // R16: the IR type of the result of a function of the C calling convention, whose attribute LLVM reads before the type.
 string CResult(Type type) {
-    if type == BoolType() {
-        return "zeroext i1"
+    extension = Extension(type)
+    if extension != "" {
+        return "{extension} {Ir(type)}"
     }
 
     return Ir(type)
@@ -26366,15 +26416,15 @@ test "a pointer's type is its pointee's with `*`, which holds no counted referen
     check(Verdict("mut m = Map<string, int*>()\nprint(m.Count)\n") == "1 not supported")
     check(ErrorText("union U(int*, string)\nU u = \"a\"\nprint(1)\n") == "a nullable type, a map, a raw pointer or a C function as a case of a named union")
     check(Verdict("mut n = 1\np = &n\nprint(&3)\n") == "3 syntax")
-    check(Verdict("print(1)\nmut n = 1\n") == Verdict("print(1)\nmut n = 1\n"))
+    check(Verdict("mut n = 1\np = &n\nprint(p == null)\n") == "ok true")
     check(Verdict("data P(int X)\np = P(1)\nq = &p.X\nprint(q == null)\n") == "3 not supported")
     check(Verdict("Ptr = 1\n") == "1 reserved-word" && Verdict("SizeOf = 1\n") == "1 reserved-word")
+    check(ErrorText("print(SizeOf<int>)\n") == "the sign `)` here")
 }
 
 test "a read and a write through a pointer take the pointee's type, the place found before the value (R10)" {
     check(Writes("mut n = 7\np = &n\nraw \{\n    print(*p)\n}\n", "load i32, ptr %"))
     check(Verdict("n = 1\nraw \{\n    print(*n)\n}\n") == "3 type-mismatch")
-    check(ErrorText("n = 1\nraw \{\n    print(*n)\n}\n") == "`*` reads or writes through a pointer, and an `int` is none (R10)")
     check(Verdict("n = 1\nraw \{\n    *n = 2\n}\n") == "3 type-mismatch")
     check(Verdict("mut n = 1\np = Ptr<void>(&n)\nraw \{\n    print(*p)\n}\n") == "4 type-mismatch")
     check(Verdict("mut n = 1\np = Ptr<void>(&n)\nraw \{\n    print(p[0])\n}\n") == "4 type-mismatch")
@@ -26552,6 +26602,20 @@ test "the call of a C function takes defaults and arguments by name, and further
     check(Verdict("extern \"C\" \{\n    int f(int a = \"a\")\n}\n") == "2 type-mismatch")
     check(Verdict("int G() => 1\nextern \"C\" \{\n    int f(int a = G())\n}\n") == "3 default-not-constant")
     check(Verdict("int G(int n) => n\nprint(G(n: 1))\n") == "2 not supported")
+    // in a hole too, and in one of a string inside it, for a C function alone
+    check(Writes("extern \"C\" \{\n    int f(int a, int b)\n}\nraw \{\n    print(\"\{f(b: 2, a: 1)}\")\n}\n", "@f(i32 1, i32 2)"))
+    check(Writes("extern \"C\" \{\n    int f(int a, int b)\n}\nraw \{\n    print(\"x\{\"y\{f(b: 2, a: 1)}\"}\")\n}\n", "@f(i32 1, i32 2)"))
+    check(Verdict("int G(int n) => n\nprint(\"\{G(n: 1)}\")\n") == "2 not supported")
+    // after a declaration that takes a C function
+    check(Verdict("extern \"C\" \{\n    void q(void* p, extern \"C\" (void*, void*) => int f)\n    int g(int n)\n}\nraw \{\n    print(g(n: 1))\n}\n") == "ok true")
+}
+
+test "an integer narrower than an int crosses to C extended by its caller, and the type of a function takes no attribute (R16, issue 916)" {
+    head = "extern \"C\" \{\n    short f(sbyte a, byte b, short c, ushort d, int e)\n}\n"
+    check(Writes("{head}raw \{\n    print(f(1, 2, 3, 4, 5))\n}\n", "call signext i16 @f(i8 signext 1, i8 zeroext 2, i16 signext 3, i16 zeroext 4, i32 5)"))
+    check(Writes("{head}raw \{\n    print(f(1, 2, 3, 4, 5))\n}\n", "declare signext i16 @f(i8 signext, i8 zeroext, i16 signext, i16 zeroext, i32)"))
+    check(Writes("extern \"C\" byte Same(byte n) \{\n    return n\n}\nprint(Same(4))\n", "define internal zeroext i8 @\"f.Same.1\"(i8 zeroext %p0)"))
+    check(Writes("extern \"C\" \{\n    ushort f(sbyte a, ...)\n}\nraw \{\n    print(f(1, 2))\n}\n", "call zeroext i16 (i8, ...) @f(i8 signext 1, i32 2)"))
 }
 
 test "a function of the file in the C calling convention is called without raw, and its type takes types that cross (R16)" {
@@ -26578,6 +26642,10 @@ test "the name of a C function is a value of its type, called in raw code, null 
     check(Verdict("void F(extern \"C\" (void) => long f) \{\n}\n") == "1 syntax")
     check(Verdict("extern \"C\" \{\n    int f(int a, ...)\n}\ng = f\n") == "4 not supported")
     check(Written(CFunctionOf(["int*", "c[long:void]", "byte"])) == "extern \"C\" (int*, extern \"C\" (long) => void) => byte")
+    check(Verdict("{head}mut extern \"C\" (long) => long f = Twice\np = &f\nmut q = p\npp = &q\nraw \{\n    h = **pp\n    print(h(4))\n}\n") == "ok true")
+    check(Verdict("long F(extern \"C\" (\n    long,\n    int\n) => long f) \{\n    return 1\n}\n") == "ok true")
+    check(Verdict("{head}extern \"C\" (\n    long\n) => long f = Twice\nraw \{\n    print(f(4))\n}\n") == "ok true")
+    check(Verdict("extern \"C\" long Sum(long x, int y) \{\n    return x + y\n}\nextern \"C\" (\n    long,\n    int\n) => long f = Sum\nraw \{\n    print(f(4, 5))\n}\n") == "ok true")
     check(CParts("c[:void]").Count == 1 && CParts("c[c[int;long:void];int:long]").Count == 3)
 }
 

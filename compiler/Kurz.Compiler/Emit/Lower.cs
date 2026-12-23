@@ -130,11 +130,22 @@ internal static class Lower
         return 32;
     }
 
-    /// <summary>The type of a parameter in a declaration of the C calling convention: a <c>bool</c> is C's <c>_Bool</c>, one byte with its high bits zero, as clang declares it.</summary>
-    public static string CType(KurzType type) => type is PrimitiveType { Kind: Primitive.Bool } ? "i1 zeroext" : IrType(type);
+    /// <summary>
+    /// The attribute of a type narrower than a C <c>int</c>, which the caller of a C function extends in the register, as clang and rustc
+    /// write it (issue 916): a signed integer by its sign, an unsigned one and a <c>bool</c>, C's <c>_Bool</c>, by zeros; null for every other type.
+    /// </summary>
+    private static string? Extension(KurzType type) => type is not PrimitiveType p ? null : p.Kind switch
+    {
+        Primitive.Bool or Primitive.Byte or Primitive.UShort => "zeroext",
+        Primitive.SByte or Primitive.Short => "signext",
+        _ => null,
+    };
+
+    /// <summary>The type of a parameter in the C calling convention, its attribute (<see cref="Extension"/>) after the type.</summary>
+    public static string CType(KurzType type) => Extension(type) is { } extension ? $"{IrType(type)} {extension}" : IrType(type);
 
     /// <summary>The type of a result in the C calling convention, as <see cref="CType"/>, its attribute before the type, where LLVM reads a result's (issue 906).</summary>
-    public static string CResult(KurzType type) => type is PrimitiveType { Kind: Primitive.Bool } ? "zeroext i1" : IrType(type);
+    public static string CResult(KurzType type) => Extension(type) is { } extension ? $"{extension} {IrType(type)}" : IrType(type);
 
     /// <summary>A text that names a type inside a quoted IR identifier.</summary>
     public static string Mangle(KurzType type) => type.Text.Replace('"', '\'');

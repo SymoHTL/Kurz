@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 651;
+    private static readonly int Floor = 654;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -1626,7 +1626,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_block_raw_memory_gave_it_once()
     {
-        List<string> printed = ["exit 0", "out: ab", "out: abc", "out: abcabcabc", "out: abab", "out: [7, 8]", "out: 7", "out: 9", "out: 3000"];
+        List<string> printed = ["exit 0", "out: ab", "out: abc", "out: abcabcabc", "out: abab", "out: [7, 8]", "out: 7", "out: 9", "out: 97", "out: 120", "out: 3000"];
         foreach (var (name, runtime) in new[] { ("raw-fenced", ListTests.Fenced), ("raw-counted", ListTests.Bytes()) })
         {
             Assert.Equal(printed, BuiltByStage1(RawMemory, name, runtime, "--allow", "raw"));
@@ -1692,6 +1692,12 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             xs.Add(9)
             after = xs.Pointer
             print(after[2])
+            mut w = "{kept}x"
+            start = w.Pointer
+            print(*start)
+            w = "{w}{w}"
+            moved = w.Pointer
+            print(moved[5])
         }
 
         mut round = 0

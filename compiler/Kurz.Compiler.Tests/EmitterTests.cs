@@ -1648,6 +1648,16 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void An_integer_narrower_than_an_int_crosses_to_c_extended_by_its_caller()
+    {
+        // R16, issue 916: C code reads the whole register, so a bare `i8` of -1 arrived as 255
+        var ir = Emit("extern \"C\" {\n    short Wire(sbyte a, byte b, short c, ushort d, int e)\n}\n\nextern \"C\" byte Same(byte n) {\n    return n\n}\n\nraw {\n    print(Wire(1, 2, 3, 4, 5))\n    print(Same(4))\n}\n", "raw", "native").Ir;
+        Assert.Contains("declare signext i16 @Wire(i8 signext, i8 zeroext, i16 signext, i16 zeroext, i32)", ir, StringComparison.Ordinal);
+        Assert.Contains("call signext i16 @Wire(i8 signext 1, i8 zeroext 2, i16 signext 3, i16 zeroext 4, i32 5)", ir, StringComparison.Ordinal);
+        Assert.Matches(@"define [^\n]*zeroext i8 @[^\n]*Same[^\n]*\(i8 zeroext ", ir);
+    }
+
+    [Fact]
     public void The_lookup_of_a_map_reads_the_control_bytes_of_a_group_as_one_word()
     {
         // the control bytes of Rust's `HashMap` (hashbrown's SwissTable, its generic groups of 8): the helper loads the group's word,
