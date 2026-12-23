@@ -1603,8 +1603,8 @@ and `snapshot` (Y20) (§13, assumed there: a point of round 3 of issue 833, comm
 default), and `rows` is one right after `tags` too, where it ends the list (§13, the owner, 2026-12-17, issue 833,
 comment 7798503359), and after a comma (§13, assumed there: that answer's reason). The words after a test's name stand in any order, each at most once (§13, the owner, 2026-12-16, issue
 833, comment 7772341891, "Any order, once each"); where they stand against the test's parameters and its `rows`
-(Y17) stands open (§14). A tag is a name, as a variable's is, and the tags are names with a comma between each
-two, the list ending at the first word that follows a name with no comma, so that `skip`, `within` or `rows` after
+(Y17) stands open (§14). The tags are words with a comma between each
+two, the list ending at the first word that follows a tag with no comma, so that `skip`, `within` or `rows` after
 a tag's name with no comma between ends the list (§13, assumed there: the sample of TF20 of comment 7738928179). A
 word of a test, `within`, `skip`, `tags` or `rows`, right after `tags` ends the list, a word of a test being read as
 its word wherever the words after a test's name stand, as C# reads a reserved keyword, `class` among them, as its
@@ -1614,8 +1614,8 @@ the owner, 2026-12-17, issue 833, comment 7798503359, "Ends the tag list"); afte
 tag's name either, so that the comma has no name after it, `syntax` (§13, assumed there: the answer's reason, a word
 of a test read as its word wherever those words stand). Whether a reserved
 word of the language other than a word of a test may be a tag at all, after `tags` or after a comma, stands open, with the options a tag whatever word it is,
-`syntax` at the line of the `test`, or the end of the list (§14; issue 833, comment 7788039600): that a tag is a name, as a
-variable's is, gives the shape of the list, names and commas, and leaves that question to its answer. A declaration of `tags`, `skip`, `within`, `rows`, `snapshot`, `per` or `run` in scope does not take the word back
+`syntax` at the line of the `test`, or the end of the list (§14; issue 833, comment 7788039600): the assumed clause on the tags
+gives the shape of the list, words and commas, and leaves that question to its answer. A declaration of `tags`, `skip`, `within`, `rows`, `snapshot`, `per` or `run` in scope does not take the word back
 from its form, where C# lets one take `var` and `nameof` back for code written before them (§13, assumed there:
 the default of question B4 of the reading of the round of pull request 837, issue 39). After `tags` come the names of the test's tags, separated by
 commas, and a word of a test after its last name starts its own form; after `skip` comes its reason, a string literal of one

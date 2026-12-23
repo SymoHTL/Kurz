@@ -19194,7 +19194,9 @@ test "with copies a data value with the fields it names set in the order written
     check(Writes(two, "call void @\"retain.string\"(%kz.str %t5)"))
     check(Writes(two, "call void @\"retain.string\"(%kz.str %t6)"))
     // a copy of a value in parentheses is no longer the value in them: a member after it is read from the copy
-    check(Verdict("data P(int X)\np = P(1)\nprint((p) with \{ X = 2 }.X)\n") == "ok true")
+    wrapped = "data P(int X)\np = P(1)\nprint((p) with \{ X = 2 }.X)\n"
+    check(Verdict(wrapped) == "ok true")
+    check(Writes(wrapped, "  %t3 = insertvalue %\"stage1.d.P\" %t2, i32 2, 0\n  %t4 = extractvalue %\"stage1.d.P\" %t3, 0\n"))
 }
 
 test "with of a value that is no data value is type-mismatch, of a nullable one nullable-unchecked, a field it lacks unknown-name, a comma after the last field syntax (D5, L4)" {
