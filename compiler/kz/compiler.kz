@@ -6034,7 +6034,7 @@ string Foreign(Emit e, CFunction f) {
         parameters.Add("...")
     }
 
-    Use(e, f.Id, "declare {CResult(f.Type)} @{f.Id}({string.Join(", ", parameters)})")
+    Use(e, f.Id, "declare {Ir(f.Type)} @{f.Id}({string.Join(", ", parameters)})")
     if f.Library != "" && !Has(e.Libraries, f.Library) {
         e.Libraries.Add(f.Library)
     }
@@ -6129,7 +6129,7 @@ Value | Fail CallC(Emit e, Call c, int at) {
     }
 
     given.AddRange(further)
-    mut result = CResult(f.Type)
+    mut result = Ir(f.Type)
     if f.Variadic {
         types.Add("...")
         result = "{result} ({string.Join(", ", types)})"
@@ -6206,7 +6206,7 @@ Value | Fail CallThrough(Emit e, Call c) {
     }
 
     result = Resolve(e, WordType(parts[parts.Count - 1]), c.Line, true)
-    return CCalled(e, c, "{CResult(result)} {f.Ir}({string.Join(", ", given)})", result)
+    return CCalled(e, c, "{Ir(result)} {f.Ir}({string.Join(", ", given)})", result)
 }
 
 // R17: the value the name of a function of the C calling convention is, its address, of the type its parameters and its result make; one
@@ -9663,7 +9663,7 @@ void | Fail EmitFunction(Emit e, Function f) {
         } else {
             slot = Declared(e, p.Id, p.Type, false, 1, p.Line)
             Line(e, "  store {Ir(p.Type)} %p{k}, ptr {slot}")
-            parameters.Add("{Passed(e, f, p.Type)} %p{k}")
+            parameters.Add("{Ir(p.Type)} %p{k}")
         }
     }
 
@@ -9703,7 +9703,7 @@ void | Fail EmitFunction(Emit e, Function f) {
     Close(e, "define internal {ResultIr(e, f)} {Symbol(e, f)}({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{debug} \{")
 }
 
-// R16: the IR type of the result of a function of the file, C's for one of the C calling convention.
+// R16: the IR type of the result in the definition of a function of the file, extended (Extension) for one of the C calling convention.
 string ResultIr(Emit e, Function f) {
     if IsOwnC(e, f) {
         return CResult(f.Type)
@@ -9712,7 +9712,7 @@ string ResultIr(Emit e, Function f) {
     return Ir(f.Type)
 }
 
-// R16: the IR type of a parameter of a function of the file, C's for one of the C calling convention.
+// R16: the IR type of an argument given to a function of the file, extended (Extension) for one of the C calling convention.
 string Passed(Emit e, Function f, Type type) {
     if IsOwnC(e, f) {
         return CType(type)
@@ -11848,8 +11848,11 @@ bool Crosses(Emit e, Type type) {
     return IsNullable(e, type) && IsCFunction(NonNull(e, type))
 }
 
-// R16, issue 916: the attribute of a type narrower than a C `int`, which the caller of a C function extends in the register, as clang and
-// rustc write it: a signed integer by its sign, a `bool` and an unsigned one by zeros; empty for every other type.
+// R16, issue 916: the attribute that extends a type narrower than a C `int` in its register: a signed integer by its sign, a `bool` and
+// an unsigned one by zeros; empty for every other type. What the program gives C carries it, an argument and the result of a function of
+// the file, since C code of x86-64 Linux reads the whole register, where clang extends each. What C gives the program, a result and a
+// parameter of a function of the file, carries none, since the attribute would say that C extended it: clang extends a `bool` alone on
+// Windows and nothing on Arm, and the low bits are the value everywhere.
 string Extension(Type type) {
     if type == BoolType() || (IsNarrow(type) && !IsSigned(type)) {
         return "zeroext"
@@ -14583,7 +14586,7 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
     }
 
     t = Temp(e)
-    Line(e, "  {t} = call {ResultIr(e, f)} {Symbol(e, f)}({arguments})")
+    Line(e, "  {t} = call {Ir(f.Type)} {Symbol(e, f)}({arguments})")
     return Value(f.Type, t, false)
 }
 
@@ -26572,7 +26575,7 @@ test "a block of C functions needs the grant native, and a declaration's types c
     check(Verdict("void F() \{\n    extern \"C\" \{\n        int abs(int n)\n    }\n}\nF()\n") == "2 syntax")
     check(Verdict("extern \"C\" \{\n    void f(int n,)\n}\n") == "2 not supported" && Verdict("extern = 1\n") == "1 reserved-word")
     check(!Writes("extern \"C\" \{\n    int abs(int n)\n}\nprint(1)\n", "@abs"))
-    check(Writes("extern \"C\" \{\n    bool f(bool b)\n}\nraw \{\n    print(f(true))\n}\n", "call zeroext i1 @f(i1 zeroext true)"))
+    check(Writes("extern \"C\" \{\n    bool f(bool b)\n}\nraw \{\n    print(f(true))\n}\n", "call i1 @f(i1 zeroext true)"))
 }
 
 test "a C declaration has one name in its file (V9, R16)" {
@@ -26612,15 +26615,18 @@ test "the call of a C function takes defaults and arguments by name, and further
 
 test "an integer narrower than an int crosses to C extended by its caller, and the type of a function takes no attribute (R16, issue 916)" {
     head = "extern \"C\" \{\n    short f(sbyte a, byte b, short c, ushort d, int e)\n}\n"
-    check(Writes("{head}raw \{\n    print(f(1, 2, 3, 4, 5))\n}\n", "call signext i16 @f(i8 signext 1, i8 zeroext 2, i16 signext 3, i16 zeroext 4, i32 5)"))
-    check(Writes("{head}raw \{\n    print(f(1, 2, 3, 4, 5))\n}\n", "declare signext i16 @f(i8 signext, i8 zeroext, i16 signext, i16 zeroext, i32)"))
-    check(Writes("extern \"C\" byte Same(byte n) \{\n    return n\n}\nprint(Same(4))\n", "define internal zeroext i8 @\"f.Same.1\"(i8 zeroext %p0)"))
-    check(Writes("extern \"C\" \{\n    ushort f(sbyte a, ...)\n}\nraw \{\n    print(f(1, 2))\n}\n", "call zeroext i16 (i8, ...) @f(i8 signext 1, i32 2)"))
+    check(Writes("{head}raw \{\n    print(f(1, 2, 3, 4, 5))\n}\n", "call i16 @f(i8 signext 1, i8 zeroext 2, i16 signext 3, i16 zeroext 4, i32 5)"))
+    check(Writes("{head}raw \{\n    print(f(1, 2, 3, 4, 5))\n}\n", "declare i16 @f(i8 signext, i8 zeroext, i16 signext, i16 zeroext, i32)"))
+    // what C gives, a result and a parameter of a function of the file, says nothing of the rest of its register
+    own = "extern \"C\" byte Same(byte n) \{\n    return n\n}\nprint(Same(4))\n"
+    check(Writes(own, "define internal zeroext i8 @\"f.Same.1\"(i8 %p0)") && Writes(own, "call i8 @\"f.Same.1\"(i8 zeroext 4)"))
+    check(Writes("{own}f = Same\nraw \{\n    print(f(4))\n}\n", "= call i8 %"))
+    check(Writes("extern \"C\" \{\n    ushort f(sbyte a, ...)\n}\nraw \{\n    print(f(1, 2))\n}\n", "call i16 (i8, ...) @f(i8 signext 1, i32 2)"))
 }
 
 test "a function of the file in the C calling convention is called without raw, and its type takes types that cross (R16)" {
     own = "extern \"C\" bool Not(bool b) \{\n    return !b\n}\nprint(Not(true))\n"
-    check(Writes(own, "define internal zeroext i1 @\"f.Not.1\"(i1 zeroext %p0)") && Writes(own, "call zeroext i1 @\"f.Not.1\"(i1 zeroext true)"))
+    check(Writes(own, "define internal zeroext i1 @\"f.Not.1\"(i1 %p0)") && Writes(own, "call i1 @\"f.Not.1\"(i1 zeroext true)"))
     check(VerdictWith(own, ["raw"]) == "1 native-not-allowed" && VerdictWith(own, ["native"]) == "ok true")
     check(Verdict("extern \"C\" long F(string s) \{\n    return s.Bytes.Count\n}\nprint(F(\"a\"))\n") == "1 not supported")
     check(Verdict("extern \"C\" int F(int s) \{\n    return s\n}\nint F(long n) => 1\nprint(F(1))\n") == "1 not supported")

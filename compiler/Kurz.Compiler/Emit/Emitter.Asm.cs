@@ -578,7 +578,7 @@ public sealed partial class Emitter
         }
 
         var parameters = f.Parameters.Select(p => ParameterType(f, p.Type));
-        module.Declare($"declare dso_local {ResultType(f, f.ReturnType)} {name}({string.Join(", ", parameters)})");
+        module.Declare($"declare dso_local {Ir(f.ReturnType)} {name}({string.Join(", ", parameters)})");
     }
 
     /// <summary>R12: the symbols only a <c>naked</c> body names, kept from LLVM's removal of what no code reaches.</summary>

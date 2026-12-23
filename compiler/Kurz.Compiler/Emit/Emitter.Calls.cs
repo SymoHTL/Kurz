@@ -260,7 +260,7 @@ public sealed partial class Emitter
             f.TakesC,
             owned: false);
         var result = Types.Substitute(f.ReturnType, instanceMap);
-        var call = $"call {ResultType(f, result)} {name}({string.Join(", ", arguments)})";
+        var call = $"call {Ir(result)} {name}({string.Join(", ", arguments)})";
         return Types.IsVoid(result) ? Emitted(call) : fn.Value(call);
     }
 
@@ -372,7 +372,7 @@ public sealed partial class Emitter
             }
         }
 
-        var result = Lower.CResult(f.ReturnType);
+        var result = Ir(f.ReturnType);
         var type = declaration.Variadic ? $"{result} ({string.Join(", ", f.Parameters.Select(p => Ir(p.Type)).Append("..."))})" : result; // a type of a function holds no attribute
         var call = $"call {type} {callee}({string.Join(", ", arguments)})";
         return Types.IsVoid(f.ReturnType) ? Emitted(call) : fn.Value(call);
@@ -382,7 +382,7 @@ public sealed partial class Emitter
     private string CDeclared(FunctionSymbol f, ExternFunction declaration)
     {
         var parameters = f.Parameters.Select(p => Lower.CType(p.Type)).ToList();
-        module.Declare($"declare {Lower.CResult(f.ReturnType)} @{declaration.Name}({string.Join(", ", declaration.Variadic ? parameters.Append("...") : parameters)})");
+        module.Declare($"declare {Ir(f.ReturnType)} @{declaration.Name}({string.Join(", ", declaration.Variadic ? parameters.Append("...") : parameters)})");
         if (cLibraries.TryGetValue(f, out var library) && library is not null)
         {
             libraries.Add(library);
@@ -432,7 +432,7 @@ public sealed partial class Emitter
             arguments.Add($"{Lower.CType(type.Parameters[i])} {Convert(EmitExpression(a), TypeOf(a), type.Parameters[i], a.Line)}");
         }
 
-        var call = $"call {Lower.CResult(type.Result)} {callee}({string.Join(", ", arguments)})";
+        var call = $"call {Ir(type.Result)} {callee}({string.Join(", ", arguments)})";
         return Types.IsVoid(type.Result) ? Emitted(call) : fn.Value(call);
     }
 
