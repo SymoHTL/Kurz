@@ -718,7 +718,7 @@ file sees (A17); a top-level `return` with a value, held to `int`, which ends th
 `test` blocks, each checked as a function of no parameters whose code sees no top-level variable and no `args` (Y1, Y5) and
 emitted by no build (Y7), and `check` with a `bool` condition inside a test (Y6). It reads `Map<K, V>` (M9) of keys of an
 integer type, a `bool`, a value of an enum, a `string` or an instance of a class, which the map finds by its address where its class
-compares by identity and else by its fields that count, each of a key's type (K4, K5, K13), `mutable-key` for a class whose `equal
+compares by identity and else by its fields that count, each of a key's type (K4, K5), `mutable-key` for a class whose `equal
 by` names a `mut` field, at the line that names the map's type (K12), and of values of every type it reads but an unnamed union: its
 construction, the read of a key, a value of the nullable type `V?`, its write through a `mut` variable and a `mut` field of
 an instance, `ContainsKey`, `Count`, `Remove`, which gives the entry's value or `null`, and `Clear`, a `for` of two names over
@@ -849,7 +849,8 @@ with empty parentheses, `equal by` on a `data` type, a map's key of a class whos
 names a `mut` field or a type that is no key's, `==`, `Contains` and `IndexOf` on values that hold a `weak` reference, `equal by`
 that names a field that holds one, a map with one as its key or its value, `weak` before a union with a class among its cases and
 one as a case of a union, and a change of a list or a map on a path through a field that is `weak`, none of which the C# compiler
-reads either, of a class's body a property that is `static`, of `void`, of a type that lists cases or of a `weak` one, one read after `?.`, one named `Text` of a thrown
+reads either, a list literal with a `null` beside a `weak` variable, `[x, null]`, where no type of the list is written, which the C#
+compiler builds, of a class's body a property that is `static`, of `void`, of a type that lists cases or of a `weak` one, one read after `?.`, one named `Text` of a thrown
 instance and a write of an item into one named alone, a constructor's `mut` parameter, its `: this(...)` that comes back to it, its use of `this`
 or of a method of the instance before every field is assigned, its assignment of a `mut` field that one path reaches with the field assigned and
 another without, its assignment in a loop of a field not assigned before it, and a value of a field that reads one a constructor assigns, a `static` field of another type than those named before or whose value stage 1 folds to no
@@ -923,7 +924,7 @@ Of a map it calls the functions of the standard library the C# emitter calls, `M
 `MapRoom`, `MapControl`, `MapSlots`, `MapLongLookup`, `MapRehashMark`, `MapRehashPlace`, `MapEmpty`, `MapAdded`, `MapTripped`,
 `MapSwitched`, `MapGrow`, `MapGrown`, `MapCount`, `MapRetain`, `MapRelease`, `MapFree`, `MapShared`, `MapCopy`, `MapErase`,
 `MapClear` and `MapWalk`, of a key of a class that compares by its fields `HashStart`, `HashWord` and `HashEnd`, SipHash-1-3 over the
-words of the fields that count, in a function of the module, `stage1.hash.` with the name of the class (K5, K13), the runtime's `RandomFailed` and `ListText`, and `llvm.cttz.i64`, and writes the functions the C#
+words of the fields that count, in a function of the module, `stage1.hash.` with the name of the class (K5), the runtime's `RandomFailed` and `ListText`, and `llvm.cttz.i64`, and writes the functions the C#
 emitter writes for each type of map as functions of the module, `stage1.map.find.` and the like with the name of the type: the
 probe of a key by groups of eight slots, its far form past 65 groups, the rehash, the read, the write, the move onto SipHash-1-3,
 the growth of a block of keys that are no string, `Remove`, `ContainsKey`, `Clear` and the text, as `Emitter.Maps.cs` writes

@@ -1009,6 +1009,108 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         """;
 
     /// <summary>
+    /// R3, R1: a program stage 1 builds lets go once of every <c>weak</c> reference a call gives and of every one a loop left held, under
+    /// the fenced allocator and behind the count, as
+    /// <see cref="A_program_stage_1_builds_lets_go_of_every_weak_reference_and_every_instance_it_named_once"/> holds it for the places that
+    /// hold one: a method and a function that give one, called after <c>?.</c>, as a statement, into a variable, as an argument, before
+    /// <c>??</c> and under <c>match</c>, of an instance the call alone holds and of one that ended in it; a walk over a list of them that
+    /// a <c>return</c>, a <c>continue</c> and a <c>break</c> leave; an instance whose field names itself; and a field whose initial value
+    /// is an instance nothing else holds; this compiler's program of it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_weak_reference_a_call_gives_once()
+    {
+        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(["exit 0", "out: 2700"], BuiltByStage1(WeakResults, name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("weak-results.kz", WeakResults), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 2700"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-weak-results"))));
+    }
+
+    private const string WeakResults = """
+        class Node(string Name) {
+            pub weak Node? Me() => this
+        }
+
+        class Ring(mut weak Ring? Self, string Name)
+
+        class Box {
+            pub mut weak Node? W = Node(Grown("b", 18))
+        }
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(Node? n) => (n?.Name.Bytes.Count ?? 0) / 262144
+
+        weak Node? Make() => Node(Grown("m", 18))
+
+        int First(List<weak Node?> items) {
+            for x in items {
+                if x != null {
+                    return Size(x)
+                }
+            }
+
+            return 0
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < 300 {
+            o = Node(Grown("o", 18))
+            Node? p = o
+            p?.Me()
+            k = p?.Me()
+            kept = kept + Size(k)
+            kept = kept + Size(p?.Me())
+            kept = kept + Size(Node(Grown("n", 18)).Me())
+            Make()
+            q = Make() ?? o
+            kept = kept + Size(q)
+            match Make() {
+                Node n => kept = kept + 100
+                null => kept = kept + 1
+            }
+
+            List<weak Node?> held = [null, o, o]
+            kept = kept + First(held)
+            for x in held {
+                if x == null {
+                    continue
+                }
+
+                kept = kept + Size(x)
+                break
+            }
+
+            l = Ring(null, Grown("r", 18))
+            l.Self = l
+            l.Self = l
+            if l.Self != null {
+                kept = kept + 1
+            }
+
+            if Box().W == null {
+                kept = kept + 1
+            }
+
+            round = round + 1
+        }
+
+        print(kept)
+
+        """;
+
+    /// <summary>
     /// M9, M10, R1: a program stage 1 builds lets go of every block of a map it made, and of every string and list its entries held, once,
     /// under the fenced allocator and behind the count, as <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/>
     /// holds it for strings, every map a round changes holding a string of 256 KiB and one map of each round 20,000 entries, whose loss
