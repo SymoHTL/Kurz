@@ -663,7 +663,12 @@ instance is made, in their order, a value reading by name the fields before it, 
 and `this` `unknown-name` (V10), a method of the class hiding a function of the file of its name there; `not-visible` for one without `pub` read, assigned, changed or
 called outside its class (F9), `field-unassigned` for one with no `=` (K14), `redeclared` for a second member of a name and for a
 variable, a parameter or a loop's variable named as a member of the type around it (V9), `static-mismatch` for a member named by its
-class (K19), and `type-mismatch` for a field that is called (F11); `this`, the instance or the value inside a method; a field in
+class (K19), and `type-mismatch` for a field that is called (F11); a class's `static` fields of a number, a `bool`, a string, a
+time type or an enum, each the constant its value gives, of literals, operators, conversions of a number and other `static` fields,
+read before the code that reads it whatever their order, `static-cycle` for values that read each other in a ring, at the ring's
+first field in the file (K18, K20), and `static-state` for a `static mut` one and one that holds an instance (K18); its `static`
+methods, functions with no `this`; both read by the class's name, and by their names alone inside the class, `static-mismatch`
+through an instance and for a member of the instance in a `static` member (K7, K19); `this`, the instance or the value inside a method; a field in
 reach by its name alone and a class's method before a name every file sees, a type and a function of that name (W1, issue 827);
 and a list and a map a path of fields gives an instance of, changed through it. It reads the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
 parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
@@ -730,7 +735,7 @@ is its statement or the value that declares a variable whole (M7). In that subse
 `narrowing-conversion`, `sign-mix`, `inexact-literal`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
 `cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`,
-`equals-method`, `ambiguous-call`, `duplicate-function`, `reserved-word`, `throw-needs-value`, `static-mismatch` and `field-unassigned`, as the
+`equals-method`, `ambiguous-call`, `duplicate-function`, `reserved-word`, `throw-needs-value`, `static-mismatch`, `static-state`, `static-cycle` and `field-unassigned`, as the
 rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
 change of case given an argument that none of their forms takes, which it reads before it says `not supported` to a change
@@ -816,7 +821,8 @@ past the range of a `long`, followed by an operator, which the C# checker folds,
 no function of the file taking none and giving a value, or that is overloaded, `with` on a value laid out as a block, with its `{` on a line after it,
 with a field named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
 the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), a class
-with empty parentheses, of a class's body a property, a constructor, a `static` member, a field with no written type or of `void`
+with empty parentheses, of a class's body a property, a constructor, a `static` field of another type than those named before or whose value stage 1 folds to no
+constant, an operator on two real numbers, a comparison and a hole in it among them, a member of a name that is a `static` field's and a type's, a field with no written type or of `void`
 and a type, a method of a `data` type named as a name every file sees (W1), a write of an item of a list or a map through a path that
 may be `null`, an assignment through a field that holds an instance or into a member of a field of an instance, the text of a value
 that holds an instance and `check` outside a test among them, the three errors of those rules it leaves to the C# compiler, an enum's number that

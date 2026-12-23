@@ -1267,10 +1267,11 @@ List<Token> | Fail Lex(Bytes source, int first) {
                 return Unsupported(line, "a raw string literal")
             }
 
-            // F9, K7: `pub` at the start of a statement, where the parser reads it before a method of a class's body alone; L12: a core
+            // F9, K7, K18: `pub` and `static` at the start of a statement or after another modifier (Modifies), where the parser reads
+            // them before a member of a type's body alone; L12: a core
             // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
-            if IsRefused(word) && !named && !(word == "pub" && tokens.Count > 0 && (tokens[tokens.Count - 1].Kind == Tk.Newline || IsSign(tokens[tokens.Count - 1], "\{"))) {
+            if IsRefused(word) && !named && !((word == "pub" || word == "static") && tokens.Count > 0 && Modifies(tokens[tokens.Count - 1])) {
                 return Unsupported(line, "the word `{word}`")
             }
 
@@ -1304,6 +1305,9 @@ List<Token> | Fail Lex(Bytes source, int first) {
     tokens.Add(Token(Tk.End, "", line))
     return tokens
 }
+
+// K7: whether a modifier of a member may stand after the token: a line's end, the `{` of a body or another modifier.
+bool Modifies(Token before) => before.Kind == Tk.Newline || IsSign(before, "\{") || IsWord(before, "pub") || IsWord(before, "static") || IsWord(before, "mut")
 
 // A part of a string literal (LexString): a text, its bytes with each escape read, or a hole, the source of its expression and,
 // after the first `:` outside the brackets inside it, its format (X13).
@@ -1797,6 +1801,14 @@ data Function(int Line, Type Type, string Id, List<Param> Params, Block Body, bo
 // assigned where it is `Mut`; or of a class's body (K7), as a `data` type's.
 data Field(int Line, Type Type, string Id, bool Mut, bool Body, bool Pub)
 
+// K7, K18: a `static` field of the class `Owner`, its written type, `void` where it writes none, and the value after its `=` where it
+// is `Valued`.
+data Static(int Line, string Owner, string Id, Type Type, bool Mut, bool Pub, bool Valued, Expr Value)
+
+// K18, K20: the value of a `static` field once it is read (StaticValue): the value, and the expression another one's initial value
+// reads in its place (Constants).
+data Constancy(bool Read, Value Value, Expr Constant)
+
 // A `data` type (D1), whose fields are none where its declaration writes no parentheses (D8), or a class (K1), which may have none.
 data Record(int Line, string Id, List<Field> Fields, bool Class)
 
@@ -1814,7 +1826,7 @@ data Alias(int Line, string Id, List<Param> Cases)
 // A file read: its declarations, its top-level code, its tests (Y1), each read as a `void` function of no parameters, and whether
 // the top-level code names `args` (S13); Spans holds, for each function declared at the top level, the place of its first token and
 // of the token after its last, which the scan of unread variables reads (Lonely).
-data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main, List<Function> Tests, bool Args, List<int> Spans)
+data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main, List<Function> Tests, bool Args, List<int> Spans, List<Static> Statics)
 
 int LineOf(Expr x) {
     mut line = 0
@@ -1955,6 +1967,7 @@ Program | Fail ParseProgram(Cursor c) {
     mut named = Map<string, int>()
     mut args = false
     mut spans = List<int>()
+    mut statics = List<Static>()
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
         t = Peek(c)
@@ -1963,7 +1976,7 @@ Program | Fail ParseProgram(Cursor c) {
             test = ParseTest(c, mut named)
             tests.Add(test)
         } else if IsWord(t, "class") {
-            r = ParseClass(c, mut functions)
+            r = ParseClass(c, mut functions, mut statics)
             records.Add(r)
         } else if IsWord(t, "data") {
             r = ParseRecord(c, mut functions)
@@ -1994,7 +2007,7 @@ Program | Fail ParseProgram(Cursor c) {
         SkipNewlines(c)
     }
 
-    return Program(functions, records, enums, unions, Block(items), tests, args, spans)
+    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics)
 }
 
 // Whether a string literal stands here, with holes or without.
@@ -2422,7 +2435,7 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
 // K1, K2, K7: a class: `class`, its name, its fields in parentheses, each a type and a name that starts with a capital, `mut` before
 // one a program can assign, or its name alone, a class with no primary constructor, and a body in braces (ClassBody). A class with
 // empty parentheses, a base, interfaces or generic parameters, and a field of `void`, are not read.
-Record | Fail ParseClass(Cursor c, mut List<Function> methods) {
+Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> statics) {
     word = Take(c)
     name = Take(c)
     if !IsCapital(name) {
@@ -2469,7 +2482,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods) {
     }
 
     if IsSign(Peek(c), "\{") {
-        ClassBody(c, name.Text, mut fields, mut methods)
+        ClassBody(c, name.Text, mut fields, mut methods, mut statics)
     }
 
     return Record(word.Line, name.Text, fields, true)
@@ -2480,9 +2493,10 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods) {
 // before it or not, after the fields of the primary constructor in the order of the declarations, given by the value after its `=`, a
 // function of the file as a field of a `data` type's body is (DataBody), whose errors stand at the value's line. A name a field before
 // it has is `redeclared`, and a field with no `=` `field-unassigned` (K14), read once the body is, since a constructor of the body may
-// assign it. A property, a constructor, a `static` member, a field with no written type, a field of `void` and every other member are
-// not read.
-void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods) {
+// assign it. A `static` method takes no `this` (K19), and a `static` field goes to a list of its own (K18, StaticFields), one of
+// `static mut` with no written type among them. A property, a constructor, a field of an instance with no written type, a field of
+// `void`, a modifier written twice and every other member are not read.
+void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods, mut List<Static> statics) {
     Take(c)
     mut missing = Fail(0, "", "")
     mut body = true
@@ -2493,28 +2507,53 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
             Take(c)
             body = false
         } else {
+            // K7: the modifiers in any order, each once
             mut isPub = false
-            if IsWord(t, "pub") {
-                Take(c)
-                isPub = true
-            }
-
+            mut isStatic = false
             mut isMut = false
-            if IsWord(Peek(c), "mut") {
-                Take(c)
-                isMut = true
+            while IsWord(Peek(c), "pub") || IsWord(Peek(c), "static") || IsWord(Peek(c), "mut") {
+                word = Take(c)
+                if (isPub && word.Text == "pub") || (isStatic && word.Text == "static") || (isMut && word.Text == "mut") {
+                    return Unsupported(word.Line, "a modifier written twice before a member of a class's body")
+                }
+
+                isPub = isPub || word.Text == "pub"
+                isStatic = isStatic || word.Text == "static"
+                isMut = isMut || word.Text == "mut"
             }
 
             n = TypeLength(c, 0)
             id = PeekAt(c, n)
             after = PeekAt(c, n + 1)
-            if n > 0 && !isMut && id.Kind == Tk.Word && IsSign(after, "(") {
+            if isStatic && isMut && IsName(Peek(c)) && IsSign(PeekAt(c, 1), "=") {
+                name = Take(c)
+                Take(c)
+                SkipNewlines(c)
+                value = ParseExpr(c)
+                statics.Add(Static(name.Line, type, name.Text, VoidType(), true, isPub, true, value))
+            } else if isStatic && n > 0 && IsName(id) && !IsWord(Peek(c), "void") && (Ends(after) || IsSign(after, "}") || IsSign(after, "=")) {
+                written = ParseType(c)
+                Take(c)
+                mut Expr value = Truth(id.Line, false)
+                valued = IsSign(after, "=")
+                if valued {
+                    // L4: the value may stand on the line after the `=`
+                    Take(c)
+                    SkipNewlines(c)
+                    value = ParseExpr(c)
+                }
+
+                statics.Add(Static(id.Line, type, id.Text, written, isMut, isPub, valued, value))
+            } else if n > 0 && !isMut && id.Kind == Tk.Word && IsSign(after, "(") {
                 f = ParseFunction(c)
                 mut parameters = List<Param>()
-                parameters.Add(Param(f.Line, Named(type), "this", false))
+                if !isStatic {
+                    parameters.Add(Param(f.Line, Named(type), "this", false))
+                }
+
                 parameters.AddRange(f.Params)
                 methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub))
-            } else if n > 0 && IsName(id) && (Ends(after) || IsSign(after, "}") || IsSign(after, "=")) {
+            } else if !isStatic && n > 0 && IsName(id) && (Ends(after) || IsSign(after, "}") || IsSign(after, "=")) {
                 if IsWord(Peek(c), "void") {
                     // F4: the C# checker gives `syntax`, and `field-unassigned` beside it where the field has no `=`
                     return Unsupported(id.Line, "a field of `void`")
@@ -4160,7 +4199,9 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // (Shows), and `Head`, `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head (Looped).
 // `Bare` is what a bare `throw` throws where the emitter reads (BareCase). `Initializing` is, in the initializer of a field of a `data`
 // type's or a class's body (DataBody, ClassBody), the place of that field among its type's fields, the fields before it the names the
-// initializer reads; -1 elsewhere.
+// initializer reads; -1 elsewhere. `Statics` holds the `static` fields of the file's classes (K18), `StaticAt` the place of each in it
+// by its class and its name, `Constant` the value of each once read, at the same place, and `Reading` the places of those whose
+// initial values are being read, each reading the one after it (K20, StaticValue).
 class Emit(
     string File,
     bool Release,
@@ -4236,7 +4277,11 @@ class Emit(
     mut int HeadAt,
     mut Map<string, int> LoopNext,
     mut BareCase Bare,
-    mut int Initializing)
+    mut int Initializing,
+    mut List<Static> Statics,
+    mut Map<string, int> StaticAt,
+    mut List<Constancy> Constant,
+    mut List<int> Reading)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -4260,7 +4305,7 @@ Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
     mut once = List<int>()
     for line in Lonely(tokens, program.Spans) {
         // V5: a field of a type's body is no variable, named once or not
-        if !FieldLine(program.Records, line) {
+        if !FieldLine(program, line) {
             once.Add(line)
         }
     }
@@ -4268,9 +4313,15 @@ Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
     return Generate(file, release, rt, program, once)
 }
 
-// K7, D16: whether a field of the body of a type stands on the line.
-bool FieldLine(List<Record> records, int line) {
-    for r in records {
+// K7, D16, K18: whether a field of the body of a type, or a `static` one, stands on the line.
+bool FieldLine(Program program, int line) {
+    for s in program.Statics {
+        if s.Line == line {
+            return true
+        }
+    }
+
+    for r in program.Records {
         for f in r.Fields {
             if f.Body && f.Line == line {
                 return true
@@ -4387,7 +4438,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1)
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -4594,6 +4645,13 @@ void | Fail Declarations(Emit e) {
         e.Unions.Add(Shape(a.Id, a.Id, a.Line, List<Type>()))
     }
 
+    for i in 0..<e.Statics.Count {
+        s = e.Statics[i]
+        if !e.StaticAt.ContainsKey("{s.Owner}.{s.Id}") {
+            e.StaticAt["{s.Owner}.{s.Id}"] = i
+        }
+    }
+
     for i in 0..<e.Functions.Count {
         f = e.Functions[i]
         if e.FunctionAt.ContainsKey(f.Id) {
@@ -4622,6 +4680,10 @@ void | Fail Declarations(Emit e) {
             if FieldIndex(owner, f.Id.Split(".")[1]) >= 0 {
                 // V9: a member's name is its own in its class, as the C# checker reads a method named as a field
                 return Fail(f.Line, "redeclared", "`{f.Id.Split(".")[1]}` is a field of `{owner.Id}` already (V9)")
+            }
+
+            if e.StaticAt.ContainsKey(f.Id) {
+                return Fail(f.Line, "redeclared", "`{f.Id.Split(".")[1]}` is a `static` field of `{owner.Id}` already (V9)")
             }
 
             if !owner.Class && e.Sees.ContainsKey(f.Id.Split(".")[1]) {
@@ -4716,6 +4778,8 @@ void | Fail Declarations(Emit e) {
             e.Enums[i] = Bits(e, e.Enums[i])
         }
     }
+
+    StaticFields(e)
 }
 
 // S1, T15: the types every file sees, which no file declares (V9), read from their declarations as the C# checker's `BuiltInTypes`
@@ -5254,7 +5318,7 @@ string NotVisible(string owner, string id) => "`{id}` of `{owner}` is private to
 // and such a field stands before a type of the file and a name every file sees, as the C# checker's `ImplicitField` finds it (issue
 // 827).
 int InReach(Emit e, string id) {
-    if e.Class == "" {
+    if e.Class == "" || InStatic(e) {
         return -1
     }
 
@@ -5270,8 +5334,234 @@ int InReach(Emit e, string id) {
 // `IsMemberName` reads it.
 bool IsMember(Emit e, string id) => e.Class != "" && IsMemberOf(e, e.Class, id)
 
-// Whether a type of the file has a field or a method of the name.
-bool IsMemberOf(Emit e, string type, string id) => FieldIndex(TheRecord(e, type), id) >= 0 || FindFunction(e, "{type}.{id}") >= 0
+// Whether a type of the file has a field, a `static` one among them, or a method of the name.
+bool IsMemberOf(Emit e, string type, string id) => FieldIndex(TheRecord(e, type), id) >= 0 || FindFunction(e, "{type}.{id}") >= 0 || e.StaticAt.ContainsKey("{type}.{id}")
+
+// K7, K19: whether the code read is a `static` member's, a method's or the initial value of a field, which has no instance.
+bool InStatic(Emit e) => e.Class != "" && Find(e, "this") < 0
+
+// K7, K19: whether a function of the file is a `static` method of a class, which takes no `this`.
+bool IsStatic(Function f) => f.Id.Contains(".") && (f.Params.Count == 0 || f.Params[0].Id != "this")
+
+// K7, K18: the place of the `static` field a name alone names inside its class, -1 where none has the name.
+int StaticHere(Emit e, string id) => e.StaticAt["{e.Class}.{id}"] ?? -1
+
+// K18: a read of a `static` field, the constant its initial value is, a value of its type and no constant to the code that reads it, as a
+// C# `static readonly` field is none.
+Value StaticRead(Emit e, int at) => Value(e.Statics[at].Type, e.Constant[at].Value.Ir, false)
+
+// K7, K18, K19, F9: the place of the `static` field `T.id` names, `not-visible` for one without `pub` outside its class,
+// `static-mismatch` for a member of an instance and `unknown-name` for a name the class does not have, as the C# checker's
+// `ClassStaticMember` reads them; a `static` method with no call is not read.
+int | Fail StaticNamed(Emit e, string type, string id, int line) {
+    at = e.StaticAt["{type}.{id}"] ?? -1
+    if at >= 0 {
+        if !e.Statics[at].Pub && e.Class != type {
+            return Fail(line, "not-visible", NotVisible(type, id))
+        }
+
+        return at
+    }
+
+    method = FindFunction(e, "{type}.{id}")
+    if FieldIndex(TheRecord(e, type), id) >= 0 || (method >= 0 && !IsStatic(e.Functions[method])) {
+        return Fail(line, "static-mismatch", "`{id}` is a member of an instance of `{type}`, not of the class: read it from an instance (K7, K19)")
+    }
+
+    if method >= 0 {
+        return Unsupported(line, "a method as a value")
+    }
+
+    return Fail(line, "unknown-name", "`{type}` has no member `{id}` (V10)")
+}
+
+string NoInstance(string id, string owner) => "a `static` member has no instance: `{id}` is a member of an instance of `{owner}` (K7, K19)"
+
+string OfTheClass(string id, string owner) => "`{id}` is a `static` member of `{owner}`: read it as `{owner}.{id}` (K7, K19)"
+
+// K7, K18, K20: the `static` fields of the file's classes, in the order of their declarations: first each one's name, `redeclared` where
+// a field of its class has it, and its type, `static-state` for a `mut` one and for one that is or holds a class, whose instance lives
+// in one actor's heap, and not read but for a number, a `bool`, a string, a time and an enum's value; then each one's initial value
+// (StaticValue), as the C# checker's `ResolveStaticField` and `CheckStaticFields` read them. A `flags` type is not read.
+void | Fail StaticFields(Emit e) {
+    mut statics = List<Static>()
+    for i in 0..<e.Statics.Count {
+        s = e.Statics[i]
+        if FieldIndex(TheRecord(e, s.Owner), s.Id) >= 0 || e.StaticAt["{s.Owner}.{s.Id}"] != i {
+            return Fail(s.Line, "redeclared", "the field `{s.Id}` is declared already (V9)")
+        }
+
+        if s.Mut {
+            return Fail(s.Line, "static-state", "`{s.Id}` is a `static mut` field, state that every actor would reach: a `static` field holds an immutable value (K18)")
+        }
+
+        type = Resolve(e, s.Type, s.Line, false)
+        e.Seen = Map<string, int>()
+        if HoldsClass(e, type) {
+            return Fail(s.Line, "static-state", "the `static` field `{s.Id}` would hold an instance of a class, which lives in one actor's heap (K18)")
+        }
+
+        mut read = false
+        match type {
+            Prim => read = true
+            EnumOf => read = !IsFlags(e, type)
+            else => read = false
+        }
+
+        if !read {
+            return Unsupported(s.Line, "a `static` field of another type than a number, a `bool`, a string, a time or an enum")
+        }
+
+        statics.Add(Static(s.Line, s.Owner, s.Id, type, false, s.Pub, s.Valued, s.Value))
+        e.Constant.Add(Constancy(false, Value(NoType(), "", false), s.Value))
+    }
+
+    e.Statics = statics
+    for i in 0..<statics.Count {
+        StaticValue(e, i)
+    }
+}
+
+// K18, K20, F12: the initial value of one `static` field, a constant, in which the `static` fields it reads stand as the constants they
+// hold, each read first (Constants); one with no value is `field-unassigned` (K14), and one stage 1 folds to no constant is not read.
+void | Fail StaticValue(Emit e, int i) {
+    if e.Constant[i].Read {
+        return
+    }
+
+    s = e.Statics[i]
+    if !s.Valued {
+        return Fail(s.Line, "field-unassigned", "the `static` field `{s.Id}` takes no value: it has no `=`, and no constructor assigns a `static` field (K14, K18)")
+    }
+
+    around = e.Class
+    e.Class = s.Owner
+    e.Reading.Add(i)
+    line = LineOf(s.Value)
+    constant = Constants(e, s.Value)
+    before = e.Body.Bytes.Count
+    read = Given(e, constant, s.Type)
+    if IsReal(s.Type) && IsInteger(read.Type) {
+        // T7: the C# compiler's emitter does not read an integer's constant as the value of a field of a real type
+        return Unsupported(line, "an integer as the initial value of a `static` field of a real type")
+    }
+
+    given = Coerce(e, read, s.Type, line)
+    if e.Body.Bytes.Count != before {
+        return Unsupported(line, "an initial value of a `static` field that stage 1 folds to no constant")
+    }
+
+    e.Reading.RemoveAt(e.Reading.Count - 1)
+    e.Class = around
+    mut Expr kept = constant
+    if IsInteger(s.Type) || IsReal(s.Type) {
+        // a constant of the field's type, whose value the conversion does not change
+        kept = Call(line, TypeName(s.Type), [constant])
+    } else if read.Type != s.Type {
+        return Unsupported(line, "an initial value of a `static` field of another type than the field's")
+    }
+
+    e.Constant[i] = Constancy(true, given, kept)
+}
+
+// K18, K20, F12: an initial value with each `static` field it reads replaced by the constant that field holds: a literal, a value of an
+// enum, a limit of a type, a conversion of a number and the operators on them. A field whose initial value is being read closes a cycle,
+// `static-cycle` at the field of the cycle that stands first in the file, once (StaticCycle); a member of an instance is
+// `static-mismatch`, and another name gets the error a read of it gives. Every other expression is no constant and is not read.
+Expr | Fail Constants(Emit e, Expr x) {
+    mut Expr made = x
+    mut constant = true
+    match x {
+        Num => constant = true
+        Str => constant = true
+        Truth => constant = true
+        Name n => {
+            at = StaticHere(e, n.Id)
+            if at >= 0 {
+                made = ConstantOfStatic(e, at)
+            } else {
+                Load(e, n)
+                constant = false
+            }
+        }
+        Unary u => {
+            operand = Constants(e, u.Operand)
+            made = Unary(u.Line, u.Op, operand)
+            constant = u.Op == "-" || u.Op == "~"
+        }
+        Binary b => {
+            left = Constants(e, b.Left)
+            right = Constants(e, b.Right)
+            made = Binary(b.Line, b.Op, left, right)
+            constant = IsArithmetic(b.Op) || IsBits(b.Op)
+        }
+        Member m => {
+            owner = Root(m.Target)
+            if owner != "" && StaticHere(e, owner) < 0 && IsClass(e, RecordType(owner)) {
+                at = StaticNamed(e, owner, m.Id, m.Line)
+                made = ConstantOfStatic(e, at)
+            } else {
+                constant = IsConstant(x) || (StaticHere(e, owner) < 0 && e.EnumAt.ContainsKey(owner))
+            }
+        }
+        Call c => {
+            if (IsIntegerWord(c.Callee) || IsRealWord(c.Callee)) && c.Args.Count == 1 {
+                operand = Constants(e, c.Args[0])
+                made = Call(c.Line, c.Callee, [operand])
+            } else {
+                constant = c.Callee == "duration"
+            }
+        }
+        else => constant = false
+    }
+
+    if !constant {
+        return Unsupported(LineOf(x), "an initial value of a `static` field that is no constant")
+    }
+
+    return made
+}
+
+// K20: the constant another `static` field holds, in an initial value that reads it, its own initial value read first.
+Expr | Fail ConstantOfStatic(Emit e, int at) {
+    for k in 0..<e.Reading.Count {
+        if e.Reading[k] == at {
+            return StaticCycle(e, k)
+        }
+    }
+
+    StaticValue(e, at)
+    return e.Constant[at].Constant
+}
+
+// K20: the cycle of the initial values being read from the place `from` on, named from its field that stands first in the file, each
+// with the one its value reads, as the C# checker's `ReportStaticCycle` words it.
+Fail StaticCycle(Emit e, int from) {
+    count = e.Reading.Count - from
+    mut first = 0
+    for k in 0..<count {
+        if e.Statics[e.Reading[from + k]].Line < e.Statics[e.Reading[from + first]].Line {
+            first = k
+        }
+    }
+
+    mut names = List<string>()
+    for k in 0..<count {
+        s = e.Statics[e.Reading[from + (first + k) % count]]
+        names.Add("`{s.Owner}.{s.Id}`")
+    }
+
+    mut text = names[0]
+    for k in 1..<count + 1 {
+        if k > 1 {
+            text = "{text}, which"
+        }
+
+        text = "{text} reads {names[k % count]}"
+    }
+
+    return Fail(e.Statics[e.Reading[from + first]].Line, "static-cycle", "{text}: the initial values of `static` fields read each other in a cycle (K20)")
+}
 
 // K1, K2: a field of an instance, of a counted type with a count of its own that the statement's region lets go of, since another
 // reference may assign the field while its value is in use, as the C# emitter's `InstanceField` reads it.
@@ -5331,6 +5621,10 @@ void | Fail FieldWrite(Emit e, int line, Type type, string slot, List<string> pa
             return Unsupported(line, "an assignment to a method")
         }
 
+        if e.StaticAt.ContainsKey("{r.Id}.{path[0]}") {
+            return Fail(line, "static-mismatch", OfTheClass(path[0], r.Id))
+        }
+
         return Fail(line, "unknown-name", "{Article(type)} has no member `{path[0]}` (V10)")
     }
 
@@ -5376,10 +5670,18 @@ Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
             return Fail(c.Line, "type-mismatch", "`{name}` is a field of `{owner}` and no function, and cannot be called (F11)")
         }
 
+        if e.StaticAt.ContainsKey("{owner}.{name}") {
+            return Fail(c.Line, "static-mismatch", OfTheClass(name, owner))
+        }
+
         return Fail(c.Line, "unknown-name", "`{owner}` has no method `{name}` (V10)")
     }
 
     f = e.Functions[at]
+    if IsStatic(f) {
+        return Fail(c.Line, "static-mismatch", "`{name}` is a `static` method of `{owner}`: call it as `{owner}.{name}(...)` (K7, K19)")
+    }
+
     if !f.Pub && e.Class != owner {
         if !IsClass(e, type) {
             return Fail(c.Line, "not-visible", "the method `{name}` of `{owner}` has no `pub` and is called outside its type (F9, D16)")
@@ -5604,7 +5906,7 @@ bool DataText(Emit e, Type type) => DataMethod(e, type, "Text")
 void | Fail Showable(Emit e, Type type, int line) {
     if IsClass(e, type) {
         at = FindFunction(e, "{TypeName(type)}.Text")
-        if at < 0 {
+        if at < 0 || IsStatic(e.Functions[at]) {
             return Fail(line, "no-text", "`{TypeName(type)}` has no `Text()`, whose text a value of it shows (A4)")
         }
 
@@ -7777,7 +8079,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing)
+Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -8249,6 +8551,14 @@ void | Fail EmitAssign(Emit e, Assign a) {
         return FieldWrite(e, a.Line, self.Type, self.Slot, [a.Id], a.Value)
     }
 
+    if StaticHere(e, a.Id) >= 0 {
+        return Fail(a.Line, "assign-immutable", "`{a.Id}` is a `static` field, which holds one immutable value for the program (K18)")
+    }
+
+    if InStatic(e) && FieldIndex(TheRecord(e, e.Class), a.Id) >= 0 {
+        return Fail(a.Line, "static-mismatch", NoInstance(a.Id, e.Class))
+    }
+
     if at < 0 {
         // V8: `x = e` declares where no variable of the name is in sight
         if e.InFunction && e.TopNames.ContainsKey(a.Id) {
@@ -8308,6 +8618,16 @@ void | Fail EmitSetField(Emit e, SetField s) {
         mut path = [s.Root]
         path.AddRange(s.Path)
         return EmitSetField(e, SetField(s.Line, "this", path, s.Value))
+    }
+
+    if at < 0 && InStatic(e) && FieldIndex(TheRecord(e, e.Class), s.Root) >= 0 {
+        return Fail(s.Line, "static-mismatch", NoInstance(s.Root, e.Class))
+    }
+
+    if at < 0 && InReach(e, s.Root) < 0 && StaticHere(e, s.Root) < 0 && IsClass(e, RecordType(s.Root)) {
+        // K7, K18, K19: `T.F = value`, the error a read of the member gives first
+        StaticNamed(e, s.Root, s.Path[0], s.Line)
+        return Fail(s.Line, "assign-immutable", "`{s.Path[0]}` is a `static` field, which holds one immutable value for the program (K18)")
     }
 
     if at < 0 {
@@ -10301,6 +10621,10 @@ Value | Fail Load(Emit e, Name n) {
 
     at = Find(e, n.Id)
     if n.Id == "this" {
+        if InStatic(e) {
+            return Fail(n.Line, "static-mismatch", "a `static` member has no instance, and so no `this` (K7, K19)")
+        }
+
         if at < 0 || e.Initializing >= 0 {
             // K7, V10: no method is around the name, or a field's value is read, whose instance is being built
             return Fail(n.Line, "unknown-name", "`this` is the instance inside a method, and no method is around it (K7, V10)")
@@ -10309,7 +10633,21 @@ Value | Fail Load(Emit e, Name n) {
         return Placed(e, This(e))
     }
 
+    if at < 0 && StaticHere(e, n.Id) >= 0 {
+        // K7, K18: a `static` field of the class, by its name alone
+        return StaticRead(e, StaticHere(e, n.Id))
+    }
+
     field = InReach(e, n.Id)
+    if at < 0 && InStatic(e) && IsMember(e, n.Id) {
+        method = FindFunction(e, "{e.Class}.{n.Id}")
+        if method >= 0 && IsStatic(e.Functions[method]) {
+            return Unsupported(n.Line, "a method as a value")
+        }
+
+        return Fail(n.Line, "static-mismatch", NoInstance(n.Id, e.Class))
+    }
+
     if at < 0 && field < 0 && e.Initializing >= 0 && IsMember(e, n.Id) {
         // D16, K7, V10: in the initializer of a field of the body, the field, one after it and a method of the type are no names, as
         // the C# checker's copy of the initializer reads them
@@ -10405,6 +10743,10 @@ Value | Fail EmitMember(Emit e, Member m) {
         else => type = ""
     }
 
+    if type != "" && StaticHere(e, type) >= 0 && ReadAsType(e, type) {
+        return Unsupported(m.Line, StaticAsType())
+    }
+
     if type != "" && e.EnumAt.ContainsKey(type) {
         x = TheEnum(e, type)
         for i in 0..<x.Values.Count {
@@ -10425,12 +10767,12 @@ Value | Fail EmitMember(Emit e, Member m) {
         return Fail(m.Line, "unknown-name", "`{type}` has no value `{m.Id}` (D12, V10)")
     }
 
-    if type != "" && e.RecordAt.ContainsKey(type) && TheRecord(e, type).Class && IsMemberOf(e, type, m.Id) {
-        // K7, K19: a member of an instance, named by its class
-        return Fail(m.Line, "static-mismatch", "`{m.Id}` is a member of an instance of `{type}`, not of the class: read it from an instance (K7, K19)")
+    if type != "" && e.RecordAt.ContainsKey(type) && TheRecord(e, type).Class {
+        // K7, K18, K19: a member of the class, named by it
+        return StaticRead(e, StaticNamed(e, type, m.Id, m.Line))
     }
 
-    if type != "" && e.RecordAt.ContainsKey(type) && (TheRecord(e, type).Fields.Count > 0 || TheRecord(e, type).Class) {
+    if type != "" && e.RecordAt.ContainsKey(type) && TheRecord(e, type).Fields.Count > 0 {
         return Fail(m.Line, "unknown-name", "`{type}` is a type and has no member `{m.Id}` (D1, V10)")
     }
 
@@ -10587,6 +10929,10 @@ Value | Fail MemberOfValue(Emit e, Member m, Value target) {
         if FindFunction(e, "{owner}.{m.Id}") >= 0 {
             // K7, D16: a method of a class or of a `data` type
             return Unsupported(m.Line, "a method as a value")
+        }
+
+        if e.StaticAt.ContainsKey("{owner}.{m.Id}") {
+            return Fail(m.Line, "static-mismatch", OfTheClass(m.Id, owner))
         }
     } else if m.Id == "Number" {
         x = TheEnum(e, owner)
@@ -10970,8 +11316,22 @@ Value | Fail CallOf(Emit e, Call c) {
 
     // D16, V10: in the initializer of a field of the body a method of the type is no name; of a `data` type a function of the file of its
     // name is called there (DataBody), and of a class it hides that function (K7)
-    method = e.Class != "" && e.Initializing < 0 && FindFunction(e, "{e.Class}.{c.Callee}") >= 0
-    if e.Initializing >= 0 && FindFunction(e, "{e.Class}.{c.Callee}") >= 0 && (FindFunction(e, c.Callee) < 0 || IsClass(e, RecordType(e.Class))) {
+    named = FindFunction(e, "{e.Class}.{c.Callee}")
+    method = e.Class != "" && e.Initializing < 0 && named >= 0
+    if e.Class != "" && named >= 0 && IsStatic(e.Functions[named]) {
+        // K7, K19: a `static` method of the class by its name alone, in the value of a field too
+        return Called(e, c, e.Functions[named], c.Args, "")
+    }
+
+    if (method && InStatic(e)) || (InStatic(e) && FieldIndex(TheRecord(e, e.Class), c.Callee) >= 0) {
+        return Fail(c.Line, "static-mismatch", NoInstance(c.Callee, e.Class))
+    }
+
+    if StaticHere(e, c.Callee) >= 0 {
+        return Fail(c.Line, "type-mismatch", "`{c.Callee}` is a `static` field and no function, and cannot be called (F11)")
+    }
+
+    if e.Initializing >= 0 && named >= 0 && (FindFunction(e, c.Callee) < 0 || IsClass(e, RecordType(e.Class))) {
         return Fail(c.Line, "unknown-name", "no `{c.Callee}` is visible here (V10)")
     }
 
@@ -11167,10 +11527,19 @@ Type ArgumentType(Emit e, Expr x) {
                 if IsNullable(e, type) && e.Known.ContainsKey(PathOf(e, x)) {
                     type = NonNull(e, type)
                 }
+            } else if StaticHere(e, n.Id) >= 0 {
+                type = e.Statics[StaticHere(e, n.Id)].Type
             }
         }
         Call c => type = CallType(e, c)
         Member m => {
+            // K18: `T.F`, a `static` field in sight
+            owner = Root(m.Target)
+            held = e.StaticAt["{owner}.{m.Id}"] ?? -1
+            if Find(e, owner) < 0 && InReach(e, owner) < 0 && StaticHere(e, owner) < 0 && held >= 0 && (e.Statics[held].Pub || e.Class == owner) {
+                return e.Statics[held].Type
+            }
+
             match ArgumentType(e, m.Target) {
                 DataOf d => {
                     if e.RecordAt.ContainsKey(d.Name) {
@@ -15655,6 +16024,14 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return Fail(m.Line, "unknown-name", "`{named}` has no function `{After(m.Callee, 1)}`: a flags type's one is `From` (D19, V10)")
     }
 
+    if named != "" && StaticHere(e, named) >= 0 && ReadAsType(e, named) {
+        return Unsupported(m.Line, StaticAsType())
+    }
+
+    if named != "" && IsClass(e, RecordType(named)) {
+        return ClassCall(e, m, named, whole)
+    }
+
     if named != "" && (e.EnumAt.ContainsKey(named) || e.RecordAt.ContainsKey(named) || IsIntegerWord(named) || IsRealWord(named) || named == "bool") {
         return Unsupported(m.Line, "a call of a member of a type")
     }
@@ -15709,6 +16086,37 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
 
     target = Evaluate(e, m.Args[0], NoType())
     return MemberCallOn(e, m, target)
+}
+
+// K18, W1: whether the name of a `static` field is a type's of the file or one every file sees, which the C# checker reads before a
+// member as that type, and alone as the field.
+bool ReadAsType(Emit e, string id) => e.RecordAt.ContainsKey(id) || e.EnumAt.ContainsKey(id) || e.UnionAt.ContainsKey(id) || e.Sees.ContainsKey(id)
+
+string StaticAsType() => "a member of a name that is a `static` field's and a type's"
+
+// K7, K19, F9: `T.M(args)`, a call of a `static` method by its class's name, `not-visible` for one without `pub` outside the class; a
+// member of an instance, a name the class does not have and a `static` field get what a read of them gives (StaticNamed), and a
+// field's value, which is no function, `type-mismatch` (F11).
+Value | Fail ClassCall(Emit e, Call m, string owner, bool whole) {
+    id = After(m.Callee, 1)
+    at = FindFunction(e, "{owner}.{id}")
+    if at < 0 || !IsStatic(e.Functions[at]) {
+        StaticNamed(e, owner, id, m.Line)
+        return Fail(m.Line, "type-mismatch", "`{owner}.{id}` is a `static` field and no function, and cannot be called (F11)")
+    }
+
+    f = e.Functions[at]
+    if !f.Pub && e.Class != owner {
+        return Fail(m.Line, "not-visible", "the method `{id}` of `{owner}` has no `pub` and is called outside its class (F9)")
+    }
+
+    mut rest = List<Expr>()
+    for k in 1..<m.Args.Count {
+        rest.Add(m.Args[k])
+    }
+
+    e.Whole = whole
+    return Called(e, m, f, rest, "")
 }
 
 // The call of a member `m` on the value `target` its first argument gave, a method of an instance, a member of a list, of a map or
@@ -18840,6 +19248,115 @@ test "a mut field of a class's body is a link of a ring, and a call ends what is
     known = "class A \{\n    mut int? n = 5\n\n    void Clear() \{\n        n = null\n    }\n\n    pub int F() \{\n        if n != null \{\n"
     check(Verdict("{known}            return n\n        }\n\n        return 0\n    }\n}\nprint(A().F())\n") == "ok true")
     check(Verdict("{known}            Clear()\n            return n\n        }\n\n        return 0\n    }\n}\nprint(A().F())\n") == "11 nullable-unchecked")
+}
+
+test "a static field is read by its class's name and alone inside the class as the constant its value is, and a static method is a function that takes no instance (K7, K18, K19)" {
+    program = "class A \{\n    pub static int X = 2 + 1\n    static string s = \"q\"\n    static pub int Go(int n) => n + X\n\n    pub int Up() => Go(1) + A.Go(X)\n\n    pub static string Say() => s\n}\nprint(A.X)\nprint(A.Go(4))\nprint(A().Up())\nprint(A.Say())\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal i32 @\"f.A.Go.4\"(i32 %p0)"))
+    check(Writes(program, " = call i32 @\"f.A.Go.4\"(i32 4)\n"))
+    check(Writes(program, " = call i32 @\"f.A.Go.4\"(i32 3)\n"))
+    check(Writes(program, "%\"stage1.b.A\" = type \{ i64, i32 }\n"))
+    // K18: a read is no constant to the code that reads it, so that a value that does not fit stops the program, not the build
+    check(Verdict("class A \{\n    pub static int X = 0\n}\nprint(1 / A.X)\n") == "ok true")
+    check(Verdict("class A \{\n    pub static int X = 2147483647\n}\nprint(A.X + 1)\n") == "ok true")
+    check(Verdict("class A \{\n    pub static duration T = 9000000000s\n}\nprint(A.T + 9000000000s)\n") == "ok true")
+    check(Verdict("print(9000000000s + 9000000000s)\n") == "1 constant-overflow")
+    check(Verdict("class A \{\n    pub static int X = 1\n}\nbyte b = A.X\nprint(b)\n") == "4 narrowing-conversion")
+    // K7: the value of a field of an instance reads a `static` field and calls a `static` method
+    check(Verdict("class A \{\n    static int x = 1\n    pub int N = x + Two()\n    static int Two() => 2\n}\nprint(A().N)\n") == "ok true")
+    check(Verdict("class A \{\n    pub static int X = 1\n    pub static bool Known(int? n) => n != null && n > X\n}\nprint(A.Known(4))\n") == "ok true")
+    // F13: the type of a `static` field picks among the functions of a name
+    picks = "string F(int n) => \"i\"\nstring F(long n) => \"l\"\nclass A \{\n    pub static long L = 1\n    pub static string Go() => F(L)\n}\n"
+    check(Writes("{picks}print(A.Go())\n", "@\"f.F.2\"(i64 1)\n"))
+    check(Writes("{picks}print(F(A.L))\n", "@\"f.F.2\"(i64 1)\n"))
+}
+
+test "a member of a class and one of its instance are static-mismatch where the other is meant, and a static member has no this (K7, K19)" {
+    a = "class A \{\n    pub static int X = 1\n    pub mut int N = 2\n    pub static int S() => 1\n    pub int I() => 1\n"
+    check(Verdict("{a}}\nprint(A.N)\n") == "7 static-mismatch")
+    check(Verdict("{a}}\nprint(A.I())\n") == "7 static-mismatch")
+    check(Verdict("{a}}\nprint(A().X)\n") == "7 static-mismatch")
+    check(Verdict("{a}}\nprint(A().X())\n") == "7 static-mismatch")
+    check(Verdict("{a}}\nprint(A().S())\n") == "7 static-mismatch")
+    check(Verdict("{a}}\na = A()\na.X = 2\n") == "8 static-mismatch")
+    check(Verdict("{a}}\nA.N = 2\n") == "7 static-mismatch")
+    check(Verdict("{a}    pub static int F() => N\n}\nprint(1)\n") == "6 static-mismatch")
+    check(Verdict("{a}    pub static int F() => I()\n}\nprint(1)\n") == "6 static-mismatch")
+    check(Verdict("{a}    pub static int F() => N()\n}\nprint(1)\n") == "6 static-mismatch")
+    check(Verdict("{a}    pub static int F() => this.N\n}\nprint(1)\n") == "6 static-mismatch")
+    check(Verdict("{a}    pub static void F() \{\n        N = 1\n    }\n}\nprint(1)\n") == "7 static-mismatch")
+    check(Verdict("class B \{\n    pub mut int N = 1\n}\nclass A \{\n    B b = B()\n\n    pub static void F() \{\n        b.N = 1\n    }\n}\nprint(1)\n") == "8 static-mismatch")
+    check(Verdict("class A \{\n    int n = 1\n    pub static int X = n\n}\nprint(1)\n") == "3 static-mismatch")
+    // V9: a parameter of a `static` method takes the name of no field, of the instance or `static`
+    check(Verdict("class A \{\n    int n = 3\n    pub static int G(int n) => n\n}\nprint(A.G(5))\n") == "3 redeclared")
+    check(Verdict("class A \{\n    static int n = 3\n    pub static int G(int n) => n\n}\nprint(A.G(5))\n") == "3 redeclared")
+}
+
+test "a static member without pub is not-visible outside its class, a static field is no function and is never assigned, and a name the class lacks is unknown-name (F9, F11, K18, V10)" {
+    a = "class A \{\n    static int x = 1\n    static int f() => 1\n    pub static int Y = 1\n"
+    check(Verdict("{a}}\nprint(A.x)\n") == "6 not-visible")
+    check(Verdict("{a}}\nprint(A.f())\n") == "6 not-visible")
+    check(Verdict("{a}}\nA.x = 1\n") == "6 not-visible")
+    check(Verdict("{a}    pub static bool Same(A a) => A.x == A.f()\n}\nprint(A.Same(A()))\n") == "ok true")
+    check(Verdict("{a}}\nprint(A.Y())\n") == "6 type-mismatch")
+    check(Verdict("{a}    pub static int G() => Y()\n}\nprint(1)\n") == "5 type-mismatch")
+    check(Verdict("{a}}\nA.Y = 2\n") == "6 assign-immutable")
+    check(Verdict("{a}    pub static void G() \{\n        Y = 2\n    }\n}\nprint(1)\n") == "6 assign-immutable")
+    check(Verdict("{a}}\nprint(A.Z)\n") == "6 unknown-name")
+    check(Verdict("{a}}\nprint(A.Z())\n") == "6 unknown-name")
+    check(Said("{a}}\nx = A.f\nprint(x)\n") == "a method as a value")
+    check(Said("{a}    pub static int G() \{\n        x = f\n        return 1\n    }\n}\nprint(1)\n") != "")
+    // A4: a `static` `Text` gives an instance no text
+    check(Verdict("class A \{\n    pub static string Text() => \"t\"\n}\nprint(A())\n") == "4 no-text")
+}
+
+test "a static field holds one immutable value of a type no actor owns, static-state for a mut one and one that holds a class, and needs its value (K14, K18)" {
+    check(Verdict("class A \{\n    pub static mut int X = 1\n}\nprint(1)\n") == "2 static-state")
+    check(Verdict("class A \{\n    static mut x = 1\n}\nprint(1)\n") == "2 static-state")
+    check(Verdict("class A \{\n    pub static A X = A()\n}\nprint(1)\n") == "2 static-state")
+    check(Verdict("class A \{\n    pub static List<A> X = [A()]\n}\nprint(1)\n") == "2 static-state")
+    check(Verdict("class A \{\n    pub static int X\n}\nprint(1)\n") == "2 field-unassigned")
+    check(Verdict("class A \{\n    static int X = 1\n    static int X = 2\n}\nprint(1)\n") == "3 redeclared")
+    check(Verdict("class A(int X) \{\n    static int X = 1\n}\nprint(1)\n") == "2 redeclared")
+    check(Verdict("class A \{\n    static int X = 1\n    int X() => 1\n}\nprint(1)\n") == "3 redeclared")
+    // the types of every field are read before the value of any
+    check(Verdict("class A \{\n    static int X\n    static mut int Y = 1\n}\nprint(1)\n") == "3 static-state")
+    types = "a `static` field of another type than a number, a `bool`, a string, a time or an enum"
+    check(Said("class A \{\n    static List<int> x = [1]\n}\nprint(1)\n") == types)
+    check(Said("class A \{\n    static int? x = 1\n}\nprint(1)\n") == types)
+    check(Said("flags F \{ R, W }\nclass A \{\n    static F x = F.R\n}\nprint(1)\n") == types)
+    check(Said("class A \{\n    pub pub int N = 1\n}\nprint(1)\n") == "a modifier written twice before a member of a class's body")
+}
+
+test "the value of a static field is a constant of literals, operators, conversions and other static fields, whose cycle is one static-cycle at its first field in the file (K18, K20, F12)" {
+    program = "enum E \{ P, Q }\nclass A \{\n    pub static E V = E.Q\n    pub static int X = B.Y * 2 + int.MaxValue % 10\n    pub static long L = X\n    pub static byte C = byte(3)\n    pub static duration T = 5s\n    pub static bool T2 = true\n    pub static double D = 1\n}\nclass B \{\n    pub static int Y = -4\n}\nprint(\"\{A.X} \{A.L} \{A.C} \{A.T} \{A.V} \{A.T2} \{A.D}\")\n"
+    check(Verdict(program) == "ok true")
+    check(Writes("class A \{\n    pub static int X = B.Y * 2 + 10\n}\nclass B \{\n    pub static int Y = -4\n}\nint F(int n) => n\nprint(F(A.X))\n", "(i32 2)\n"))
+    check(Verdict("class A \{\n    static int x = 2147483647 + 1\n}\nprint(1)\n") == "2 constant-overflow")
+    check(Verdict("class A \{\n    static int z = 0\n    static int x = 1 / z\n}\nprint(1)\n") == "3 constant-divide-by-zero")
+    check(Verdict("class A \{\n    static long z = 0\n    static int x = z\n}\nprint(1)\n") == "3 narrowing-conversion")
+    check(Verdict("class A \{\n    static int x = \"s\"\n}\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("class A \{\n    static int x = B.y\n}\nclass B \{\n    static int y = 1\n}\nprint(1)\n") == "2 not-visible")
+    check(Verdict("class A \{\n    static int x = x\n}\nprint(1)\n") == "2 static-cycle")
+    // the cycle's field that stands first in the file, not the one that is read first
+    cycle = "class A \{\n    static int x = z\n    static int y = z\n    static int z = y + 1\n}\nprint(1)\n"
+    check(Verdict(cycle) == "3 static-cycle")
+    check(Said(cycle) == "`A.y` reads `A.z`, which reads `A.y`: the initial values of `static` fields read each other in a cycle (K20)")
+    no = "an initial value of a `static` field that is no constant"
+    check(Said("int F() => 1\nclass A \{\n    static int x = F()\n}\nprint(1)\n") == no)
+    check(Said("class A \{\n    static string s = \"\{1}\"\n}\nprint(1)\n") == no)
+    check(Said("class A \{\n    static bool b = 1 < 2\n}\nprint(1)\n") == no)
+    check(Said("class A \{\n    static double d = 0.5 * 3.0\n}\nprint(1)\n") == "an initial value of a `static` field that stage 1 folds to no constant")
+    check(Said("class A \{\n    static int x = 1\n    static double d = x\n}\nprint(1)\n") == "an integer as the initial value of a `static` field of a real type")
+}
+
+test "a name of a static field that a type or a name every file sees has is read alone as the field, and before a member not at all (K18, W1)" {
+    check(Verdict("enum P \{ X, Y }\nclass A \{\n    pub static int P = 1\n    pub static int G() => P\n}\nprint(A.G())\n") == "ok true")
+    twice = "a member of a name that is a `static` field's and a type's"
+    check(Said("enum P \{ X, Y }\nclass A \{\n    pub static string P = \"p\"\n    pub static bool G() => P.X == 1\n}\nprint(A.G())\n") == twice)
+    check(Said("data P(int N)\nclass A \{\n    pub static string P = \"p\"\n    pub static bool G() => P.Contains(\"p\")\n}\nprint(A.G())\n") == twice)
+    check(Verdict("class A \{\n    pub static string S = \"p\"\n    pub static bool G() => S.Contains(\"p\")\n}\nprint(A.G())\n") == "ok true")
 }
 
 test "a list or a map a path of fields gives an instance of is changed through it, nullable-unchecked where the path may be null, and an item written there is not read (K1, N2, M4)" {

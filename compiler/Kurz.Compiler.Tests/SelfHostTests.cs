@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 528;
+    private static readonly int Floor = 545;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -1181,12 +1181,13 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// gives a field of the body another value while a hole's text of it (<c>Mix</c>), a list a <c>for</c> walks (<c>Walk</c>), a value
     /// known not null passed to a function (<c>Read</c>) and a field of an instance the field holds (<c>Turn</c>) are in use; a field's
     /// value reads the field before it and the primary constructor's (<c>First</c>, <c>Second</c>), and a method gives <c>this</c>
-    /// (<c>Me</c>). This compiler's program prints the same under both.
+    /// (<c>Me</c>); a <c>static</c> method assigns the field its argument was read from, and the string of a <c>static</c> field, held
+    /// for ever, over a string that was made (<c>Stamp</c>). This compiler's program prints the same under both.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_field_of_a_class_s_body_once()
     {
-        List<string> printed = ["exit 0", "out: 262144 1 true", "out: 262144 1 true", "out: 262144 1 true", "out: 240"];
+        List<string> printed = ["exit 0", "out: 262144 1 true", "out: 262144 1 true", "out: 262144 1 true", "out: 300"];
         foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
         {
             Assert.Equal(printed, BuiltByStage1(ClassBody, name, runtime));
@@ -1202,6 +1203,15 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             pub mut string Name = Grown("n", 18)
             string First = "{Name}f"
             mut string? Note = Grown("o", 18)
+            static string seal = "s"
+            pub mut string Mark = seal
+
+            pub static int Stamp(string t, Diary diary) {
+                diary.Name = Grown("y", 18)
+                diary.Mark = Grown("m", 1)
+                diary.Mark = seal
+                return t.Bytes.Count + seal.Bytes.Count
+            }
 
             pub int Mix() {
                 text = "{Name}-{Renamed()}"
@@ -1278,6 +1288,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             kept = kept + diary.Me().Walk() - 262144
             kept = kept + diary.Read() - 262144
             kept = kept + diary.Kept() - 262144
+            kept = kept + Diary.Stamp(diary.Name, diary) - 262145 + diary.Mark.Bytes.Count
             desk = Desk(Diary())
             kept = kept + desk.Turn() - 262144
             if round % 20 == 0 {
