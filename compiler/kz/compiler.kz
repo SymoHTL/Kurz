@@ -6644,7 +6644,12 @@ bool ReachesWeak(Emit e, Type type, mut Map<string, int> walked) {
         WeakOf => return true
         ListOf l => parts = One(ItemOf(e, l))
         MapOf m => parts = [KeyType(e, m.Key), KeyType(e, m.Value)]
-        UnionOf => parts = CasesOf(e, type)
+        UnionOf u => {
+            if !walked.ContainsKey(u.Key) {
+                walked[u.Key] = 1
+                parts = CasesOf(e, type)
+            }
+        }
         DataOf => {
             if !TheRecord(e, TypeName(type)).Class && !walked.ContainsKey(TypeName(type)) {
                 walked[TypeName(type)] = 1
@@ -13181,6 +13186,8 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         return Fail(b.Line, "type-mismatch", "`{op}` compares no values that hold a map, which takes no `==` (M9, T18)")
     }
 
+    // N9, K5: the comparison is a call (Unchangeable), but not one a condition counts (CallRan): it reads fields and lets go of no
+    // instance, so a path through a `weak` reference tested after it stays known, as the C# checker reads it
     if ComparesByClause(e, left.Type) {
         Unchangeable(e)
     }
@@ -14069,15 +14076,16 @@ string EqualOf(Emit e, Type type, string left, string right, bool ieee) {
     }
 
     if record == "" || (IsClass(e, type) && ByIdentity(e, TheRecord(e, record))) {
-        // K4: two instances of a class with a `mut` field are equal where they are one, compared by their addresses
+        // K4, K5: two instances of a class without `equal by` that has a `mut` field or holds a `weak` reference are equal where they
+        // are one, compared by their addresses (ByIdentity)
         same = Temp(e)
         Line(e, "  {same} = icmp eq {Ir(type)} {left}, {right}")
         return same
     }
 
     if Recursive(e, type) || IsClass(e, type) {
-        // K4, K5: two instances of a class without a `mut` field are equal where their fields are, and of one with `equal by` where
-        // the fields it names are, by a function of the module, since such a class can hold itself
+        // K4, K5: two instances of a class with neither a `mut` field nor a `weak` reference are equal where their fields are, and of
+        // one with `equal by` where the fields it names are, by a function of the module, since such a class can hold itself
         same = Temp(e)
         Line(e, "  {same} = call i1 {OtherHelper(e, "equal", type)}({Ir(type)} {left}, {Ir(type)} {right})")
         return same
@@ -20474,6 +20482,11 @@ test "what is known of a path through a weak reference ends at a call, at the en
         check(Verdict("{v}    if {path}?.N != null \{\n        print(1)\n        if {path} != null \{\n            print({path}.N + 1)\n        }\n    }\n{end}") == "8 nullable-unchecked")
     }
 
+    // K5: a comparison by `equal by` ends what was tested before it, as a call does, and lets go of no instance, so what is tested after
+    // it in the condition holds in the block
+    k = "class A(int X)\nclass H(weak A? W)\nclass K(int Id) equal by Id\nvoid F(H h, K a, K b) \{\n"
+    check(Verdict("{k}    if h.W != null && a == b \{\n        print(h.W.X)\n    }\n}\nF(H(null), K(1), K(1))\n") == "6 nullable-unchecked")
+    check(Verdict("{k}    if a == b && h.W != null \{\n        print(h.W.X)\n    }\n}\nF(H(null), K(1), K(1))\n") == "ok true")
     // a strong path of immutable fields stays known through each of them
     s = "class A(int X)\nclass H(A? W)\nbool Yes() => true\nvoid F(H h, mut List<int> xs) \{\n"
     check(Verdict("{s}    if Yes() && h.W != null \{\n        k = 1\n        xs[0] = k\n        print(1)\n        print(h.W.X)\n    }\n}\nmut ys = [1]\nF(H(null), mut ys)\n") == "ok true")
@@ -20483,7 +20496,7 @@ test "what is known of a path through a weak reference ends at a call, at the en
     check(Verdict("class A(int X)\na = A(1)\nmut weak A? w = null\nw = a\nprint(w.X)\n") == "5 nullable-unchecked")
 }
 
-test "a list or a map reached through a weak variable is mut-required to change, one through a weak field not supported (M5, R3)" {
+test "a method that changes a list or a map reached through a weak variable is mut-required, a write of an item there and any change through a weak field not supported (M5, R3)" {
     c = "class A(mut List<int> Xs, mut Map<int, int> M)\nclass H(mut weak A? W)\n"
     check(Verdict("{c}void F(weak A? w) \{\n    if w != null \{\n        w.Xs.Add(1)\n    }\n}\nF(null)\n") == "5 mut-required")
     check(Verdict("{c}void F(weak A? w) \{\n    if w != null \{\n        w.M.Clear()\n    }\n}\nF(null)\n") == "5 mut-required")

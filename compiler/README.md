@@ -709,9 +709,9 @@ type of a variable, a parameter, a result, a field and a list's item: a value of
 holds no instance, and a read gives the instance with a count of its own, or `null` once its last holder let go of it, the item a `for`
 walks among them; `weak-value` before another type and `weak-not-nullable` without the `?` (R5); a test of `null` shows such a
 path not null, which a call, a write of an item of a list or a map and the end of a block that declares a variable end, and nothing where
-its condition runs a call, as the C# checker reads it (N3, R4); a class that holds one in a field, directly, in a list, a map or a `data`
-value, compares by identity where it names no fields with `equal by` (K4); and `mut-required` for a change of a list or a map
-through a variable that is `weak` (M5). It reads `args`, the
+its condition runs a call, as the C# checker reads it (N3, R4); a class that holds one in a field, directly, in a list, in a `data`
+value or in a map whose values are such `data` values, compares by identity where it names no fields with `equal by` (K4); and
+`mut-required` for a call of a method that changes a list or a map through a variable that is `weak` (M5). It reads `args`, the
 program's arguments, a `List<string>` without `mut`, made before the first statement of a top-level code that names it, whose
 argument that is no UTF-8 ends the process with `invalid-argument` (S13); `eprint`, which writes to standard error, a name every
 file sees (A17); a top-level `return` with a value, held to `int`, which ends the program with that exit code at once (F17); and
@@ -719,9 +719,9 @@ file sees (A17); a top-level `return` with a value, held to `int`, which ends th
 emitted by no build (Y7), and `check` with a `bool` condition inside a test (Y6). It reads `Map<K, V>` (M9) of keys of an
 integer type, a `bool`, a value of an enum, a `string` or an instance of a class, which the map finds by its address where its class
 compares by identity and else by its fields that count, each of a key's type (K4, K5), `mutable-key` for a class whose `equal
-by` names a `mut` field, at the line that names the map's type (K12), and of values of every type it reads but an unnamed union: its
-construction, the read of a key, a value of the nullable type `V?`, its write through a `mut` variable and a `mut` field of
-an instance, `ContainsKey`, `Count`, `Remove`, which gives the entry's value or `null`, and `Clear`, a `for` of two names over
+by` names a `mut` field, at the line that names the map's type (K12), and of values of every type it reads but an unnamed union and
+a `weak` reference: its construction, the read of a key, a value of the nullable type `V?`, its write through a `mut` variable and a
+`mut` field of an instance, `ContainsKey`, `Count`, `Remove`, which gives the entry's value or `null`, and `Clear`, a `for` of two names over
 it in the order of its entries (C6, M10) and its text, as a variable's value, a field of a `data` value and of a class, a
 parameter, a result and an item of a list; a nullable type `T?` of a type it reads, as the result of a function and of a map's
 read, and of a union in parentheses, `(int | string)?`, the union `int | string | null`, whose test of `null` leaves the union and

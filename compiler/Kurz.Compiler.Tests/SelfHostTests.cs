@@ -858,15 +858,16 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// R3, R4, R1: a program stage 1 builds lets go of every instance of a class a <c>weak</c> reference names, of its fields with its last
     /// strong count and of its block with its last <c>weak</c> one, each once, under the fenced allocator and behind the count, as
-    /// <see cref="A_program_stage_1_builds_lets_go_of_every_instance_it_made_once"/> holds it for the instances, every instance of a round
-    /// holding a string of 256 KiB, whose loss over the rounds alone passes the count. The program reads a <c>weak</c> field as an argument
+    /// <see cref="A_program_stage_1_builds_lets_go_of_every_instance_it_made_once"/> holds it for the instances, every <c>Owner</c> and
+    /// <c>Parent</c> of a round and the first <c>Kid</c> holding a string of 256 KiB, whose loss over the rounds alone passes the count. The program reads a <c>weak</c> field as an argument
     /// beside a call that lets go of its target's last strong count, passes a field of a narrowed <c>weak</c> field and of a narrowed
     /// <c>weak</c> variable beside such a call, assigns a <c>weak</c> variable over another, over itself and by a call whose instance ended,
     /// writes over, adds to and removes from a list of them, a copy of which stands beside it, walks it while the walk's body lets go of the
     /// target of an item, writes over and removes entries of a map whose values hold one, copies a <c>data</c> value that holds one by
-    /// <c>with</c>, and makes parents whose children name them; and it makes instances of 80 bytes, a million behind the count and a
-    /// thousand under the fence, whose blocks stand after their last strong count for a variable or a list, and are let go of with it, the
-    /// loss of the blocks alone passing the count; this compiler's program of it prints the same lines.
+    /// <c>with</c>, and makes parents whose children name them; and it makes three instances of 80 bytes in each pass
+    /// of a loop, a million passes behind the count and a thousand under the fence, the blocks of two of which stand after their last strong
+    /// count for a variable or a list, and are let go of with it, the loss of the blocks alone passing the count; this
+    /// compiler's program of it prints the same lines.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_weak_reference_and_every_instance_it_named_once()
@@ -883,7 +884,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
     /// <summary>
     /// The program of <see cref="A_program_stage_1_builds_lets_go_of_every_weak_reference_and_every_instance_it_named_once"/>, with its
-    /// number of instances of 80 bytes.
+    /// number of passes, each of which makes three instances of 80 bytes.
     /// </summary>
     private static string WeakReferences(int blocks) => $$"""
         class Owner(string Name, mut int N)
