@@ -1,0 +1,14 @@
+// expect: error nullable-unchecked at 13
+// rules: N7
+
+data N(int V, N? Tail) {
+    pub mut void Cut() {
+        Tail = null
+    }
+}
+
+mut n = N(1, N(2, null))
+if n.Tail != null {
+    n.Cut()
+    print(n.Tail.V)
+}

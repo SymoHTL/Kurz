@@ -2525,10 +2525,12 @@ public sealed partial class Checker
 
     /// <summary>
     /// N9: whether a path known not null runs through a <c>mut</c> field of an instance, which a call can assign through another
-    /// reference (K2), or through a <c>weak</c> reference, whose target a call can free (R3), so that what is known of it lasts up to the
-    /// next call and the next assignment.
+    /// reference (K2), or through a <c>weak</c> reference, whose target a call can free (R3), or starts at a <c>mut</c> parameter,
+    /// <c>this</c> of a <c>mut</c> method of a data type among them, which names a place of the caller's that a call can assign through
+    /// the instance holding it (§4, the owner, 2026-12-23, issue 886, comment 7985093524, "Every call ends it"), so that what is known of
+    /// it lasts up to the next call and the next assignment.
     /// </summary>
-    private static bool Changeable(NullPath path) => Steps(path).Any(s => s.Mut || s.Type is WeakRefType);
+    private static bool Changeable(NullPath path) => path.Root is { Kind: VariableKind.Parameter, Mut: true } || Steps(path).Any(s => s.Mut || s.Type is WeakRefType);
 
     /// <summary>N9: whether a path runs through a <c>weak</c> reference, the variable itself or a field on the way.</summary>
     private static bool ThroughWeak(NullPath path) => Steps(path).Any(s => s.Type is WeakRefType);

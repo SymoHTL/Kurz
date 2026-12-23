@@ -2152,6 +2152,11 @@ public sealed partial class Checker
             }
         }
 
+        if (dataTypes.Values.Any(x => Types.HasBaseOrIs(x, d.Symbol) && x.Fields.Any(f => f.Body is not null)))
+        {
+            CallRan(); // N9, D16: the copy computes the fields of the body again, of the type the value holds, whose initializers can call any function
+        }
+
         return new Typed(d);
     }
 }

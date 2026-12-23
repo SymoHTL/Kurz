@@ -1,0 +1,22 @@
+// expect: error nullable-unchecked at 8
+// rules: N9
+
+data N(int V, N? Tail) {
+    pub mut int Peek(Box x) {
+        if Tail != null {
+            Touch(x)
+            return Tail.V
+        }
+
+        return 0
+    }
+}
+
+class Box(mut N Item)
+
+void Touch(Box y) {
+    y.Item = N(0, null)
+}
+
+box = Box(N(1, N(2, null)))
+print(box.Item.Peek(box))
