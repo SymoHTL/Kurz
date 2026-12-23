@@ -17516,6 +17516,11 @@ Value | Fail ItemWrite(Emit e, Call c) {
     Line(e, "  {mine} = load ptr, ptr {slot}")
     Line(e, "  {place} = getelementptr {Ir(item)}, ptr {ItemsOf(e, mine)}, i64 {position}")
     StoreOver(e, given, place)
+    if ListOwner(e, c.Args[0]) != "" {
+        // N9: a write into a list a field of an instance holds ends what was known of every path a call can change
+        Unchangeable(e)
+    }
+
     // N9, R3: the write lets go of the item it takes the place of, whose count can be an instance's last
     e.Known = Unweak(e.Known)
     return Value(VoidType(), "", false)
@@ -20292,8 +20297,8 @@ Value | Fail MapWrite(Emit e, Call c) {
     value = Coerce(e, Owned(e, Given(e, c.Args[2], item)), item, c.Line)
     k = Coerce(e, Owned(e, Given(e, c.Args[1], key)), key, c.Line)
     Leave(e)
-    if ComparesByClause(e, key) {
-        // N9, K5: as a read of an entry ends it (MapRead)
+    if ComparesByClause(e, key) || MapOwner(e, c.Args[0]) != "" {
+        // N9, K5: as a read of an entry ends it (MapRead), and as a write of an item into an instance's list does (ItemWrite)
         Unchangeable(e)
     }
 
@@ -25601,6 +25606,14 @@ test "a call that runs no code of the program keeps what is known of a path thro
     for ended in ["Note(true)", "ks.Add(k)", "ks.Insert(0, k)", "ks.AddRange([k])", "print(ks.Contains(k))", "print(ks.IndexOf(k))", "k.Id = 2"] {
         check(Verdict("{head}{ended}{shown}") == "12 nullable-unchecked")
     }
+
+    // a write into a list or a map a variable holds keeps it, and one a field of an instance holds, named alone in a method too, ends it
+    held = "class A(mut string? E, mut List<int> L, mut Map<int, int> M) \{\n    pub void Put() \{\n        if E != null \{\n            L[0] = 1\n            print(E.Bytes.Count)\n        }\n    }\n}\na = A(\"x\", [1], Map<int, int>())\nmut xs = [1]\nmut m = Map<int, int>()\nif a.E != null \{\n    "
+    alone = held.Replace("L[0] = 1", "print(1)")
+    rest = "\n    print(a.E.Bytes.Count)\n}\nprint(xs.Count + m.Count)\na.Put()\n"
+    check(Verdict("{alone}xs[0] = 2{rest}") == "ok true" && Verdict("{alone}m[1] = 2{rest}") == "ok true")
+    check(Verdict("{alone}a.L[0] = 2{rest}") == "14 nullable-unchecked" && Verdict("{alone}a.M[1] = 2{rest}") == "14 nullable-unchecked")
+    check(Verdict("{held}print(1){rest}") == "5 nullable-unchecked")
 
     // a quiet call among a function's arguments, one of a chain too, leaves the function's call an end
     check(Verdict("{head}Note(xs.Contains(1)){shown}") == "12 nullable-unchecked")
