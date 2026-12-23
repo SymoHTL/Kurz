@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 596;
+    private static readonly int Floor = 651;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -1616,11 +1616,126 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         """;
 
     /// <summary>
+    /// R1, R15, X16: raw memory and a string appended to in place in a program stage 1 builds, each block let go of once, under the fenced
+    /// allocator and behind the count of <see cref="ListTests.Bytes"/>: a string and a list built by <c>FromRaw</c> from the block
+    /// <c>Allocate</c> gave, assigned over, kept by another value and returned; a pointer into a string and into a list read before an
+    /// append that moves the block, and read again from the value after it; a string appended to in its block, to a block another value
+    /// holds, which that value keeps, and by pieces that hold its own bytes; a loop that leaves such an append behind, and a
+    /// <c>return</c> out of a <c>raw</c> block, which lets go of what the block holds; this compiler's program of it prints the same lines.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_block_raw_memory_gave_it_once()
+    {
+        List<string> printed = ["exit 0", "out: ab", "out: abc", "out: abcabcabc", "out: abab", "out: [7, 8]", "out: 7", "out: 9", "out: 3000"];
+        foreach (var (name, runtime) in new[] { ("raw-fenced", ListTests.Fenced), ("raw-counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(printed, BuiltByStage1(RawMemory, name, runtime, "--allow", "raw"));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("raw.kz", RawMemory), ["raw"], ListTests.Bytes(), testBuild: true);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program, "kurz-raw"))));
+    }
+
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_block_raw_memory_gave_it_once"/>.</summary>
+    private const string RawMemory = """
+        string Text(int count, byte letter) {
+            raw {
+                p = string.Allocate(count)
+                for i in 0..<count {
+                    p[i] = letter
+                }
+
+                held = "{letter}held"
+                if held.Bytes.Count > 0 {
+                    return string.FromRaw(p, count)
+                }
+            }
+
+            return ""
+        }
+
+        List<byte> Items(int count) {
+            mut made = Bytes()
+            raw {
+                p = List<byte>.Allocate(count)
+                for i in 0..<count {
+                    p[i] = 7
+                }
+
+                made = List<byte>.FromRaw(p, count)
+            }
+
+            return made
+        }
+
+        mut s = "a"
+        s = "{s}b"
+        kept = s
+        s = "{s}c"
+        print(kept)
+        print(s)
+        s = "{s}{s}{s}"
+        print(s)
+        mut twice = "{kept}"
+        twice = "{twice}{kept}"
+        print(twice)
+
+        raw {
+            q = List<int>.Allocate(2)
+            q[0] = 7
+            *(q + 1) = 8
+            mut xs = List<int>.FromRaw(q, 2)
+            print(xs)
+            before = xs.Pointer
+            print(*before)
+            xs.Add(9)
+            after = xs.Pointer
+            print(after[2])
+        }
+
+        mut round = 0
+        mut total = 0
+        while round < 600 {
+            mut t = Text(70000, 120)
+            t = "{t}y"
+            u = t
+            t = "{t}{u}"
+            if t != u && u.Bytes.Count == 70001 && t.Bytes.Count == 140002 {
+                total = total + 1
+            }
+
+            mut b = Items(70000)
+            c = b
+            raw {
+                first = b.Pointer
+                total = total + int(*first) - 6
+                b.Add(1)
+                again = b.Pointer
+                total = total + int(again[70000])
+            }
+
+            if b.Count == 70001 && c.Count == 70000 {
+                total = total + 1
+            }
+
+            raw {
+                none = string.FromRaw(string.Allocate(70000), 0)
+                total = total + none.Bytes.Count + 1
+            }
+
+            round = round + 1
+        }
+
+        print(total)
+        """;
+
+    /// <summary>
     /// Stage 1's build of a program, with the runtime given, a test build, and its run as <see cref="Run"/> runs a case: its exit code
     /// and the lines of both its streams, or stage 1's failure to build it. The runtime's IR is the module of
     /// <see cref="Command.RuntimeHarness"/> built with that runtime, as <c>kurz runtime-ir</c> writes it, under the head of its file.
     /// </summary>
-    private List<string> BuiltByStage1(string text, string name, CheckedRuntime runtime)
+    private List<string> BuiltByStage1(string text, string name, CheckedRuntime runtime, params string[] allow)
     {
         var directory = Path.Combine(stage1.Toolchain.Directory, "stage1-" + name);
         Directory.CreateDirectory(directory);
@@ -1633,7 +1748,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             File.WriteAllText(runtimeIr, head + Command.WithoutMain(harness.Ir));
             File.WriteAllText(Path.Combine(directory, "program.kz"), text);
             var executable = Path.Combine(directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
-            var (built, _, refused) = Processes.Capture(stage1.Executable, ["build", "program.kz", "--runtime", runtimeIr, "-o", executable], directory, BuildLimit);
+            var (built, _, refused) = Processes.Capture(stage1.Executable, ["build", "program.kz", "--runtime", runtimeIr, .. allow, "-o", executable], directory, BuildLimit);
             if (built != 0)
             {
                 return [$"stage 1 did not build it: exit {built}", .. Toolchain.Lines(refused)];
@@ -1776,7 +1891,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             {
                 var (code, written, error) = Processes.Capture(stage1.Executable, words, directory, CheckLimit);
                 Assert.Equal((1, ""), (code, written));
-                Assert.Contains(Toolchain.Lines(error), l => l.EndsWith("stage1 ir [--release] <file.kz> --runtime <runtime.ll> -o <file.ll>", StringComparison.Ordinal));
+                Assert.Contains(Toolchain.Lines(error), l => l.EndsWith("stage1 ir [--release] [--allow <grant>]... <file.kz> --runtime <runtime.ll> -o <file.ll>", StringComparison.Ordinal));
             }
 
             File.WriteAllText(Path.Combine(directory, "other.ll"), "define void @f() {\n}\n");
@@ -1858,11 +1973,11 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             var source = Path.Combine(CorpusTests.Root, Stage1.SourcePath);
             var (built, _, refused) = Processes.Capture(stage1.Executable, ["build", source, "--runtime", stage1.TestIr, "-o", stage2], directory, BuildLimit);
             Assert.True(built == 0, $"stage 1 did not build its own source into stage 2: exit {built}\n{refused}");
-            List<string> Ir(string compiler, string file, string name)
+            List<string> Ir(string compiler, string file, string[] allow, string name)
             {
                 var written = Path.Combine(directory, name);
                 File.Delete(written);
-                var (code, _, error) = Processes.Capture(compiler, ["ir", file, "--runtime", stage1.TestIr, "-o", written], CorpusDirectory, CheckLimit);
+                var (code, _, error) = Processes.Capture(compiler, ["ir", file, "--runtime", stage1.TestIr, .. allow, "-o", written], CorpusDirectory, CheckLimit);
                 List<string> lines = [$"exit {code}", .. Toolchain.Lines(error), .. File.Exists(written) ? Toolchain.Lines(File.ReadAllText(written)) : []];
                 File.Delete(written);
                 return lines;
@@ -1871,7 +1986,10 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             string[] files = [source, .. read];
             var differences = new string?[files.Length];
             Parallel.For(0, files.Length, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, i =>
-                differences[i] = IrDifference(files[i], Ir(stage1.Executable, files[i], $"stage1-{i}.ll"), Ir(stage2, files[i], $"stage2-{i}.ll")));
+            {
+                var allow = i == 0 ? [] : Allow(files[i]);
+                differences[i] = IrDifference(files[i], Ir(stage1.Executable, files[i], allow, $"stage1-{i}.ll"), Ir(stage2, files[i], allow, $"stage2-{i}.ll"));
+            });
             var failures = differences.OfType<string>().ToList();
             clock.Stop();
             output.WriteLine($"stage 2 built and its IR compared with stage 1's for its own source and {read.Count} corpus cases in {clock.Elapsed.TotalSeconds:F1} s");
@@ -2026,16 +2144,16 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     }
 
     /// <summary>
-    /// Stage 1's <c>check</c> of the cases, a chunk of paths at a time, in the corpus directory, so that its lines name a case by its path
+    /// Stage 1's <c>check</c> of the cases, a chunk of paths of one set of grants (<see cref="Allow"/>) at a time, in the corpus directory, so that its lines name a case by its path
     /// there; a case it writes no line for reads clean. A check that ends otherwise than with 0 and no line or 1 and a line for each case it
     /// stopped at, a line in neither form and a line of a case it was not given are failures, and the chunk's cases get no verdict.
     /// </summary>
     private Dictionary<string, Checked> Check(IReadOnlyList<string> cases, List<string?> failures)
     {
         var verdicts = new Dictionary<string, Checked>(StringComparer.Ordinal);
-        foreach (var chunk in cases.Chunk(Chunk))
+        foreach (var chunk in cases.GroupBy(c => string.Join(' ', Allow(c)), StringComparer.Ordinal).SelectMany(g => g.Chunk(Chunk)))
         {
-            var (code, written, error) = Processes.Capture(stage1.Executable, ["check", "--runtime", stage1.TestIr, .. chunk], CorpusDirectory, CheckLimit);
+            var (code, written, error) = Processes.Capture(stage1.Executable, ["check", "--runtime", stage1.TestIr, .. Allow(chunk[0]), .. chunk], CorpusDirectory, CheckLimit);
             var lines = Toolchain.Lines(error);
             var found = new Dictionary<string, Checked>(StringComparer.Ordinal);
             var sound = code is 0 or 1 && (code == 0) == (lines.Count == 0) && written.Length == 0;
@@ -2069,6 +2187,10 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
         return verdicts;
     }
+
+    /// <summary>R7: the grants a case's header names, each as an option <c>--allow</c> of stage 1's command, which reads no header.</summary>
+    private static string[] Allow(string relativePath) =>
+        [.. CorpusTests.ReadCase(relativePath).Header.Grants.SelectMany(g => new[] { "--allow", g })];
 
     private static List<string> Of(Checked verdict) => verdict.Id is { } id ? [$"error {id} at {verdict.Line}"] : ["builds"];
 
@@ -2138,7 +2260,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         try
         {
             var executable = Path.Combine(directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
-            string[] arguments = ["build", .. release ? ["--release"] : Array.Empty<string>(), relativePath, "--runtime", release ? stage1.ReleaseIr : stage1.TestIr, "-o", executable];
+            string[] arguments = ["build", .. release ? ["--release"] : Array.Empty<string>(), relativePath, "--runtime", release ? stage1.ReleaseIr : stage1.TestIr, .. Allow(relativePath), "-o", executable];
             var (built, _, refused) = Processes.Capture(stage1.Executable, arguments, CorpusDirectory, BuildLimit);
             if (built != 0)
             {

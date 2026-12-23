@@ -646,6 +646,7 @@ public sealed partial class Checker
         }
 
         var value = CheckExpression(a.Value, Types.IsError(current) ? null : current, keepCases: Types.KeepsCases(current));
+        EndChangeableNarrowing(); // N9: the write, which runs after its value, can reach a field a pointer names
         if (Types.IsError(current) || value.IsError)
         {
             return;
