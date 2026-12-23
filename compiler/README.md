@@ -5449,7 +5449,7 @@ round can ask about it by the rule's id.
   code of the program (`RunsCode`), `print(1)` and `xs.Add(1)` among them, with no function value, no instance and no value that holds one among its
   arguments (`AssignsNothing`), and an assignment of a variable the function declares (`AssignsOwn`), end it only for a path with
   a `weak` reference in it (the owner, 2026-12-23, issue 905, comment 7985405503; the arguments, the `mut` parameter whose
-  assignment ends it and the `weak` path *(assumed)*); a path through fields without `mut` keeps its
+  assignment ends it and the `weak` path *(assumed)*); a path through fields without `mut` that starts at no `mut` parameter keeps its
   narrowing, as N7 reads it. A read of a property is such a call, in a test of `null` too, and a path through a property is
   no path a test narrows (K7, issue 893). A comparison shows a path through a `mut` field, or one that starts at a `mut` parameter, only where no call and no assignment runs in it after its
   read of the path, in the other side or in the index of a `?[` (issue 897), and any path only where no `mut` argument and no assignment in

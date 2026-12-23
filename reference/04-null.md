@@ -1219,7 +1219,7 @@ and makes it nullable again from that line on, so a use after it needs a new che
 value to the variable the loop has just checked. The record marks as *(assumed)* what else
 counts as such an assignment: handing the variable to a `mut` parameter (M7), as `ref` does in
 C#, and a call of a `mut` method (M5) on a value that a narrowed path runs through, `n.Cut()` after
-`if n.Tail != null`, which ends what was known of every path through `n` and leaves `n` itself as it was. The order
+`if n.Tail != null`, which ends what was known of every path through `n` and leaves `n` itself as it was, but where `n` is a `mut` parameter, whose check that call ends too (N9). The order
 counts inside a test too: a `mut` argument that the test runs after it read the variable ends what the
 test would show of it, as in `a?.Email == Clear(mut a)`, and after an assignment in an arm the value
 assigned says what is known of the variable, so that one that is not `null` keeps it narrowed
@@ -1406,7 +1406,8 @@ Case: [null/unchecked.kz](../corpus/null/unchecked.kz)
 
 N3 narrows a path of fields. A path whose every step is a field of a `data` value, or a field that
 is neither `mut` nor `weak`, changes only through what the function itself does to it (N7), where it starts
-at a variable of the function's own. Three
+at no `mut` parameter and at no `this` of a `mut` method of a `data` type: no call the path is not handed to ends a check of
+one from a variable of the function's own or from a parameter without `mut`. Three
 kinds of path can change behind its back: one through a `mut` field of a class instance, which a
 call can assign through another reference (K2), one through a `weak` reference, whose target a
 call or an assignment can free (R3), and one read through a `mut` parameter, `this` of a `mut` method of a
