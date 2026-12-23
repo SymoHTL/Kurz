@@ -232,12 +232,14 @@ int Build(string file, List<string> allow, Runtime runtime, string output, bool 
     }
 
     mut code = 1
-    match Compile(file, source, release, allow, runtime) {
-        Bytes ir => {
+    match Linkable(file, source, release, allow, runtime) {
+        Module made => {
+            ir = made.Ir
+            libraries = made.Libraries
             if runtime.Object != "" {
                 fault = ObjectFault(runtime)
                 if fault == "" {
-                    code = Clang(runtime, ir, output)
+                    code = Clang(runtime, ir, output, libraries)
                 } else {
                     Failure("the runtime's object is not the one its IR names", fault, "write the runtime's IR and its object again with kurz runtime-ir --object")
                 }
@@ -246,7 +248,7 @@ int Build(string file, List<string> allow, Runtime runtime, string output, bool 
                 whole.AddRange(runtime.Ir)
                 whole.Add(byte(10))
                 whole.AddRange(ir)
-                code = Clang(runtime, whole, output)
+                code = Clang(runtime, whole, output, libraries)
             }
         }
         Fail f => Report(file, f)
@@ -288,7 +290,7 @@ string ObjectFault(Runtime runtime) {
 // Hands the IR to the clang the runtime's IR names, on its standard input, with the options it names after the output, as the C#
 // compiler's build hands its IR to clang; where the runtime's IR names its object, the IR is the program's module alone, and clang
 // links the object to it, which `-x none` has it read as the file its name says.
-int Clang(Runtime runtime, Bytes ir, string output) {
+int Clang(Runtime runtime, Bytes ir, string output, List<string> libraries) {
     mut words = List<string>()
     words.Add("-x")
     words.Add("ir")
@@ -303,6 +305,11 @@ int Clang(Runtime runtime, Bytes ir, string output) {
     words.Add(output)
     for option in Words(runtime.Options) {
         words.Add(option)
+    }
+
+    for library in libraries {
+        // R16: the library a block of C functions names
+        words.Add("-l{library}")
     }
 
     mut code = 1
@@ -926,7 +933,6 @@ bool IsRefused(string word) => match word {
     "char" => true
     "asm" => true
     "naked" => true
-    "extern" => true
     "internal" => true
     "actor" => true
     "spawn" => true
@@ -1301,6 +1307,10 @@ List<Token> | Fail Lex(Bytes source, int first) {
             }
 
             at = quoted.End + 1
+        } else if c == 58 && NamesArgument(tokens) {
+            // R16, D11: `abs(n: -3)`, the name of an argument, which the call of a C function alone reads (ParseArguments)
+            tokens.Add(Token(Tk.Sign, ":", line))
+            at = at + 1
         } else {
             sign = LexSign(source, at, line)
             mut kind = Tk.Sign
@@ -1315,6 +1325,20 @@ List<Token> | Fail Lex(Bytes source, int first) {
 
     tokens.Add(Token(Tk.End, "", line))
     return tokens
+}
+
+// D11: whether a `:` after the tokens read stands after the name of an argument, a name after `(` or `,`, a line's end between them or not.
+bool NamesArgument(List<Token> tokens) {
+    if tokens.Count < 2 || tokens[tokens.Count - 1].Kind != Tk.Word {
+        return false
+    }
+
+    mut before = tokens.Count - 2
+    while before > 0 && tokens[before].Kind == Tk.Newline {
+        before = before - 1
+    }
+
+    return IsSign(tokens[before], "(") || IsSign(tokens[before], ",")
 }
 
 // K7: whether a modifier of a member may stand after the token: a line's end, the `{` of a body or another modifier.
@@ -1640,7 +1664,8 @@ string | Fail LexSign(Bytes source, int at, int line) {
         }
 
         if at + 2 < n && source[at + 2] == 46 {
-            return Unsupported(line, "the text `...`")
+            // R16: the last parameter of a C function that takes a variable count of arguments
+            return "..."
         }
 
         return ".."
@@ -1694,7 +1719,8 @@ string | Fail LexSign(Bytes source, int at, int line) {
 // `enum` of the file (D1, D12), by its name; and a union (D9, D22), by its key (Shape), the cases of a written union joined by
 // `|` where the parser reads them; and a list (M9), by the name of its item's type (ItemOf), which holds no type of the tree, so that
 // no type of the tree reaches a union through it; and a `weak` reference to an instance (R3), by the name of its class; and a raw
-// pointer (R10, R14), by the name of the type it points to, `void` for the untyped one.
+// pointer (R10, R14), by the name of the type it points to, `void` for the untyped one; and the type of a C function (R17), by a name of
+// its own, `c[long;int*:void]`, the names of its parameters' types, then its result's (CParts).
 data Prim(string Name)
 data Named(string Name)
 data DataOf(string Name)
@@ -1704,7 +1730,8 @@ data ListOf(string Key)
 data MapOf(string Key, string Value)
 data WeakOf(string Target)
 data PtrOf(string Key)
-union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf, PtrOf)
+data CFunOf(string Key)
+union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf, PtrOf, CFunOf)
 
 Type NoType() => Prim("")
 
@@ -1784,6 +1811,7 @@ string TypeName(Type type) {
         MapOf m => name = "Map<{m.Key}, {m.Value}>"
         WeakOf w => name = "weak {w.Target}?"
         PtrOf p => name = "{p.Key}*"
+        CFunOf f => name = f.Key
     }
 
     return name
@@ -1889,7 +1917,18 @@ data Alias(int Line, string Id, List<Param> Cases)
 // A file read: its declarations, its top-level code, its tests (Y1), each read as a `void` function of no parameters, and whether
 // the top-level code names `args` (S13); Spans holds, for each function declared at the top level, the place of its first token and
 // of the token after its last, which the scan of unread variables reads (Lonely).
-data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main, List<Function> Tests, bool Args, List<int> Spans, List<Static> Statics, List<State> States)
+data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main, List<Function> Tests, bool Args, List<int> Spans, List<Static> Statics, List<State> States, CBlocks C)
+
+// R16: the C functions of a file: the lines of its blocks `extern "C"`, their declarations, and the lines of the file's own functions
+// written `extern "C"`.
+data CBlocks(List<int> Lines, List<CFunction> Functions, List<int> Own)
+
+// R16: a declaration of a block of C functions, the library after `in` of its block, "" where it names none; `Variadic` where its last
+// parameter is `...`.
+data CFunction(int Line, Type Type, string Id, List<CParam> Params, bool Variadic, string Library)
+
+// R16: a parameter of a C declaration, with its default value where it is `Defaulted`.
+data CParam(int Line, Type Type, string Id, bool Mut, bool Defaulted, Expr Default)
 
 int LineOf(Expr x) {
     mut line = 0
@@ -1935,7 +1974,34 @@ int StatementLine(Stmt s) {
 
 // ---- the parser -----------------------------------------------------------------------------------------------------------
 
-class Cursor(List<Token> Tokens, mut int Pos, mut int Last)
+class Cursor(List<Token> Tokens, mut int Pos, mut int Last, List<string> CNames)
+
+// R16: the names a file's blocks of C functions declare, a name before `(` after a type inside the braces of an `extern "C"`, found before
+// the file is parsed, so that a call that stands before the block reads its arguments' names.
+List<string> CNames(List<Token> tokens) {
+    mut names = List<string>()
+    mut inside = false
+    mut depth = 0
+    for i in 1..<tokens.Count {
+        t = tokens[i]
+        if IsWord(tokens[i - 1], "extern") && t.Kind == Tk.Text && i + 1 < tokens.Count {
+            inside = IsSign(tokens[i + 1], "\{") || IsWord(tokens[i + 1], "in")
+            depth = 0
+        } else if inside && IsSign(t, "}") {
+            inside = false
+        } else if inside && IsSign(t, "(") {
+            if depth == 0 && IsName(tokens[i - 1]) {
+                names.Add(tokens[i - 1].Text)
+            }
+
+            depth = depth + 1
+        } else if inside && IsSign(t, ")") {
+            depth = depth - 1
+        }
+    }
+
+    return names
+}
 
 Token Peek(Cursor c) => c.Tokens[c.Pos]
 
@@ -2033,6 +2099,9 @@ Program | Fail ParseProgram(Cursor c) {
     mut spans = List<int>()
     mut statics = List<Static>()
     mut states = List<State>()
+    mut blocks = List<int>()
+    mut declared = List<CFunction>()
+    mut own = List<int>()
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
         t = Peek(c)
@@ -2040,6 +2109,16 @@ Program | Fail ParseProgram(Cursor c) {
         if IsWord(t, "test") && IsString(PeekAt(c, 1)) {
             test = ParseTest(c, mut named)
             tests.Add(test)
+        } else if StartsCBlock(c) {
+            blocks.Add(t.Line)
+            block = ParseCBlock(c)
+            declared.AddRange(block)
+        } else if IsWord(t, "extern") && PeekAt(c, 1).Kind == Tk.Text && !IsSign(PeekAt(c, 2), "(") {
+            spans.Add(c.Pos)
+            f = ParseCOwn(c)
+            own.Add(f.Line)
+            functions.Add(f)
+            spans.Add(c.Pos)
         } else if StartsState(c) {
             state = ParseState(c)
             states.Add(state)
@@ -2075,7 +2154,137 @@ Program | Fail ParseProgram(Cursor c) {
         SkipNewlines(c)
     }
 
-    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states)
+    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own))
+}
+
+// R16: whether a block of C functions starts here, `extern "C" {` or `extern "C" in "lib" {`.
+bool StartsCBlock(Cursor c) => IsWord(Peek(c), "extern") && PeekAt(c, 1).Kind == Tk.Text && (IsSign(PeekAt(c, 2), "\{") || IsWord(PeekAt(c, 2), "in"))
+
+// R16: a block of C functions, a declaration with no body on each line.
+List<CFunction> | Fail ParseCBlock(Cursor c) {
+    word = Take(c)
+    convention = Take(c)
+    if convention.Text != "C" {
+        return Unsupported(word.Line, "`extern` with another convention than \"C\"")
+    }
+
+    mut library = ""
+    if IsWord(Peek(c), "in") {
+        Take(c)
+        name = Take(c)
+        if name.Kind != Tk.Text || name.Text == "" {
+            return Unexpected(name)
+        }
+
+        library = name.Text
+    }
+
+    open = Take(c)
+    if !IsSign(open, "\{") || open.Line != word.Line {
+        return Unexpected(open)
+    }
+
+    mut found = List<CFunction>()
+    SkipNewlines(c)
+    while !IsSign(Peek(c), "}") {
+        f = ParseCFunction(c, library)
+        found.Add(f)
+        EndStatement(c)
+        SkipNewlines(c)
+    }
+
+    Take(c)
+    return found
+}
+
+// R16: one declaration of a block, `long write(int fd, byte* buf, long n)`, whose parameters may have default values.
+CFunction | Fail ParseCFunction(Cursor c, string library) {
+    line = Peek(c).Line
+    if IsWord(Peek(c), "pub") {
+        return Unsupported(line, "the word `pub`")
+    }
+
+    if TypeLength(c, 0) == 0 {
+        return Unexpected(Peek(c))
+    }
+
+    result = ParseType(c)
+    name = Take(c)
+    if !IsName(name) || !IsSign(Peek(c), "(") {
+        return Unexpected(name)
+    }
+
+    Take(c)
+    mut parameters = List<CParam>()
+    mut variadic = false
+    SkipNewlines(c)
+    while !IsSign(Peek(c), ")") {
+        if IsSign(Peek(c), "...") {
+            Take(c)
+            variadic = true
+            SkipNewlines(c)
+            if !IsSign(Peek(c), ")") {
+                return Unexpected(Peek(c))
+            }
+
+            break
+        }
+
+        isMut = IsWord(Peek(c), "mut")
+        if isMut {
+            Take(c)
+        }
+
+        if TypeLength(c, 0) == 0 {
+            return Unexpected(Peek(c))
+        }
+
+        type = ParseType(c)
+        id = Take(c)
+        if !IsName(id) {
+            return Unexpected(id)
+        }
+
+        mut Expr value = Truth(id.Line, false)
+        defaulted = IsSign(Peek(c), "=")
+        if defaulted {
+            Take(c)
+            value = ParseExpr(c)
+        }
+
+        parameters.Add(CParam(id.Line, type, id.Text, isMut, defaulted, value))
+        SkipNewlines(c)
+        if IsSign(Peek(c), ",") {
+            Take(c)
+            SkipNewlines(c)
+            if IsSign(Peek(c), ")") {
+                return Unexpected(Peek(c))
+            }
+        } else if !IsSign(Peek(c), ")") {
+            return Unexpected(Peek(c))
+        }
+    }
+
+    Take(c)
+    return CFunction(line, result, name.Text, parameters, variadic, library)
+}
+
+// R16: a function of the file's own in the C calling convention, `extern "C" long Twice(long x) { ... }`, read as a function whose line
+// is the word's.
+Function | Fail ParseCOwn(Cursor c) {
+    word = Take(c)
+    convention = Take(c)
+    n = TypeLength(c, 0)
+    if convention.Text != "C" || n == 0 || PeekAt(c, n).Kind != Tk.Word || !IsSign(PeekAt(c, n + 1), "(") {
+        return Unsupported(word.Line, "the word `extern` before what is no function")
+    }
+
+    f = ParseFunction(c)
+    if f.Line != word.Line {
+        return Unsupported(word.Line, "a function on another line than its `extern`")
+    }
+
+    return f
 }
 
 // R13: whether a declaration of state outside a function starts here, `static` before `mut`, with `pub`, `thread` or both before them.
@@ -2256,6 +2465,39 @@ int BareTypeLength(Cursor c, int ahead) {
         return key + value + 4
     }
 
+    if IsWord(t, "extern") {
+        // R17: `extern "C" (long) => long`
+        if PeekAt(c, ahead + 1).Kind != Tk.Text || !IsSign(PeekAt(c, ahead + 2), "(") {
+            return 0
+        }
+
+        mut n = 3
+        while !IsSign(PeekAt(c, ahead + n), ")") {
+            taken = TypeLength(c, ahead + n)
+            if taken == 0 {
+                return 0
+            }
+
+            n = n + taken
+            if IsSign(PeekAt(c, ahead + n), ",") {
+                n = n + 1
+            } else if !IsSign(PeekAt(c, ahead + n), ")") {
+                return 0
+            }
+        }
+
+        if !IsSign(PeekAt(c, ahead + n + 1), "=>") {
+            return 0
+        }
+
+        result = OneTypeLength(c, ahead + n + 2)
+        if result == 0 {
+            return 0
+        }
+
+        return n + 2 + result
+    }
+
     if IsWord(t, "weak") {
         inner = OneTypeLength(c, ahead + 1)
         if inner == 0 {
@@ -2350,6 +2592,34 @@ Type | Fail ParseBareType(Cursor c) {
         }
 
         return Named("Map<{TypeName(key)}, {TypeName(value)}>")
+    }
+
+    if IsWord(first, "extern") {
+        // R17: a function type after `extern "C"` (Resolve)
+        convention = Take(c)
+        if convention.Kind != Tk.Text || convention.Text != "C" || !IsSign(Peek(c), "(") {
+            return Unsupported(first.Line, "the word `extern` here")
+        }
+
+        Take(c)
+        mut taken = List<string>()
+        while !IsSign(Peek(c), ")") {
+            taken.Add(TypeName(ParseType(c)))
+            if IsSign(Peek(c), ",") {
+                Take(c)
+            } else if !IsSign(Peek(c), ")") {
+                return Unexpected(Peek(c))
+            }
+        }
+
+        Take(c)
+        arrow = Take(c)
+        if !IsSign(arrow, "=>") {
+            return Unexpected(arrow)
+        }
+
+        result = ParseOneType(c)
+        return Named("c[{string.Join(";", taken)}:{TypeName(result)}]")
     }
 
     if IsWord(first, "weak") {
@@ -3082,7 +3352,7 @@ List<Param> | Fail ParseParameters(Cursor c) {
         }
 
         kind = Peek(c)
-        if !IsTypeWord(kind) && !IsSign(kind, "(") && !IsWord(kind, "weak") && !(IsWord(kind, "void") && IsSign(PeekAt(c, 1), "*")) {
+        if !IsTypeWord(kind) && !IsSign(kind, "(") && !IsWord(kind, "weak") && !IsWord(kind, "extern") && !(IsWord(kind, "void") && IsSign(PeekAt(c, 1), "*")) {
             return Unexpected(Take(c))
         }
 
@@ -3196,6 +3466,17 @@ Stmt | Fail ParseStatement(Cursor c) {
         return Unsupported(t.Line, "the word `pub`")
     }
 
+    if StartsCBlock(c) {
+        // R16: a block of C functions stands at the top level of a file alone (ParseProgram)
+        ParseCBlock(c)
+        return Fail(t.Line, "syntax", "a block of C functions stands at the top level of a file, not inside a function or a block (R16, E4)")
+    }
+
+    if word == "extern" && TypeLength(c, 0) > 0 {
+        // R17: a variable of the type of a C function
+        return ParseDeclare(c)
+    }
+
     if word == "raw" {
         // R7
         Take(c)
@@ -3203,7 +3484,7 @@ Stmt | Fail ParseStatement(Cursor c) {
         return RawBlock(t.Line, body)
     }
 
-    if (word == "Ptr" || word == "SizeOf") && IsSign(PeekAt(c, 1), "=") {
+    if (word == "Ptr" || word == "SizeOf" || word == "extern") && IsSign(PeekAt(c, 1), "=") {
         // L12, as ParseDeclare reads a core word where a variable's name stands
         return Fail(t.Line, "reserved-word", "`{word}` is a core word and cannot be the name of a variable (L12)")
     }
@@ -3322,7 +3603,7 @@ Stmt | Fail ParseStatement(Cursor c) {
 
     if IsSign(after, "(") {
         Take(c)
-        arguments = ParseArguments(c)
+        arguments = ArgumentsOf(c, word)
         call = Call(t.Line, word, arguments)
         if IsWord(Peek(c), "else") {
             return Handle(t.Line, ParseRescue(c, call))
@@ -3848,7 +4129,10 @@ Block | Fail ParseBlockBody(Cursor c) {
 }
 
 // The arguments of a call, between its parentheses, inside which a line's end ends nothing (L4).
-List<Expr> | Fail ParseArguments(Cursor c) {
+List<Expr> | Fail ParseArguments(Cursor c) => ArgumentsOf(c, "")
+
+// The arguments of a call of `callee`, "" for a callee that takes none by the name of its parameter.
+List<Expr> | Fail ArgumentsOf(Cursor c, string callee) {
     Take(c)
     mut arguments = List<Expr>()
     SkipNewlines(c)
@@ -3865,6 +4149,18 @@ List<Expr> | Fail ParseArguments(Cursor c) {
             word = Take(c)
             operand = ParseExpr(c)
             arguments.Add(Unary(word.Line, "mut", operand))
+        } else if IsName(Peek(c)) && IsSign(PeekAt(c, 1), ":") {
+            // R16, D11: an argument by the name of its parameter, read as the operator `:` and the name on it, which the call of a C function
+            // takes (CArguments) and stage 1 does not read elsewhere
+            word = Take(c)
+            Take(c)
+            if !Has(c.CNames, callee) {
+                return Unsupported(word.Line, "an argument by the name of its parameter, but for a C function's")
+            }
+
+            SkipNewlines(c)
+            operand = ParseExpr(c)
+            arguments.Add(Unary(word.Line, ":{word.Text}", operand))
         } else {
             value = ParseExpr(c)
             arguments.Add(value)
@@ -4364,7 +4660,7 @@ Expr | Fail ParseAtom(Cursor c) {
 
     if t.Kind == Tk.Word && (IsName(t) || t.Text == "print") {
         if IsSign(Peek(c), "(") {
-            arguments = ParseArguments(c)
+            arguments = ArgumentsOf(c, t.Text)
             if IsSign(Peek(c), "(") {
                 return Unsupported(t.Line, "a call of what a call gives")
             }
@@ -4430,7 +4726,7 @@ Expr | Fail ParseTemplate(Token t) {
 
 // L6: the expression of a hole, read from its own tokens, on the line of its literal. A hole of more than one expression is `syntax`.
 Expr | Fail ParseHole(Part p, int line) {
-    inner = Cursor(Lex(p.Text, line), 0, line)
+    inner = Cursor(Lex(p.Text, line), 0, line, List<string>())
     value = ParseExpr(inner)
     if Peek(inner).Kind != Tk.End {
         return Fail(line, "syntax", "an interpolation holds one expression (L6)")
@@ -4712,7 +5008,11 @@ class Emit(
     List<string> Allow,
     mut int Raw,
     List<State> States,
-    mut List<Var> StateVars)
+    mut List<Var> StateVars,
+    mut CBlocks C,
+    mut Map<string, int> CAt,
+    mut List<List<Value>> CDefaults,
+    mut List<string> Libraries)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -4721,6 +5021,14 @@ class Emit(
 data BareCase(int Kind, Value Value, List<Type> Cases)
 
 Bytes | Fail Compile(string file, Bytes source, bool release, List<string> allow, Runtime rt) {
+    module = Linkable(file, source, release, allow, rt)
+    return module.Ir
+}
+
+// The module of a file, and the libraries its C functions come from (R16), which the link names.
+data Module(Bytes Ir, List<string> Libraries)
+
+Module | Fail Linkable(string file, Bytes source, bool release, List<string> allow, Runtime rt) {
     mut utf8 = false
     match string.FromUtf8(source) {
         string text => utf8 = text.Bytes.Count >= 0
@@ -4732,7 +5040,7 @@ Bytes | Fail Compile(string file, Bytes source, bool release, List<string> allow
     }
 
     tokens = Lex(source, 1)
-    program = ParseProgram(Cursor(tokens, 0, 1))
+    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens)))
     mut once = List<int>()
     for line in Lonely(tokens, program.Spans) {
         // V5, R13: a field of a type's body and state outside a function are no variables, named once or not
@@ -4775,8 +5083,17 @@ Map<string, int> | Fail Pointed(List<Token> tokens) {
 // (Recommended)").
 bool CountsWeak(Emit e, string id) => e.WeakAt.ContainsKey(id)
 
-// K7, D16, K18, R13: whether a field of the body of a type, a `static` one or state outside a function stands on the line.
+// K7, D16, K18, R13, R16: whether a field of the body of a type, a `static` one, state outside a function or a parameter of a C
+// declaration stands on the line.
 bool FieldLine(Program program, int line) {
+    for f in program.C.Functions {
+        for p in f.Params {
+            if p.Line == line {
+                return true
+            }
+        }
+    }
+
     for s in program.States {
         if s.Line == line {
             return true
@@ -4905,8 +5222,8 @@ int FirstNode(Runtime rt) {
     return rt.Free
 }
 
-Bytes | Fail Generate(string file, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>())
+Module | Fail Generate(string file, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed) {
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -4930,7 +5247,7 @@ Bytes | Fail Generate(string file, bool release, List<string> allow, Runtime rt,
         Fail f => return Alone(e, f)
     }
 
-    return made
+    return Module(made, e.Libraries)
 }
 
 // The file's declarations, its top-level code and its functions, as IR text.
@@ -5131,6 +5448,7 @@ void | Fail Declarations(Emit e) {
         }
     }
 
+    CNamed(e)
     for i in 0..<e.Functions.Count {
         f = e.Functions[i]
         if e.FunctionAt.ContainsKey(f.Id) {
@@ -5180,6 +5498,11 @@ void | Fail Declarations(Emit e) {
                 // K5: a class's equality is its fields', or those `equal by` names (K8), never a method's
                 return Fail(f.Line, "equals-method", "a class names the fields its equality reads with `equal by`, not by a method (K5, K8)")
             }
+        }
+
+        if e.CAt.ContainsKey(f.Id) {
+            // R16: a C declaration has one name
+            return Fail(SecondLine(f.Line, e.C.Functions[e.CAt[f.Id] ?? 0].Line), "redeclared", "the name `{f.Id}` is declared already, and a C declaration has one name (V9, R16)")
         }
 
         if e.RecordAt.ContainsKey(f.Id) || e.EnumAt.ContainsKey(f.Id) || e.UnionAt.ContainsKey(f.Id) {
@@ -5280,7 +5603,9 @@ void | Fail Declarations(Emit e) {
             return Unsupported(f.Line, "a property that gives a `weak` reference (K7, R3)")
         }
 
-        functions.Add(Function(f.Line, result, f.Id, parameters, f.Body, f.Pub, f.Property))
+        made = Function(f.Line, result, f.Id, parameters, f.Body, f.Pub, f.Property)
+        OwnC(e, made)
+        functions.Add(made)
     }
 
     e.Functions = functions
@@ -5320,8 +5645,379 @@ void | Fail Declarations(Emit e) {
         }
     }
 
+    CDeclared(e)
     StaticFields(e)
     FileStates(e)
+    CDefaulted(e)
+}
+
+int SecondLine(int a, int b) {
+    if a > b {
+        return a
+    }
+
+    return b
+}
+
+// R16: whether a function of the file is one of the C calling convention.
+bool IsOwnC(Emit e, Function f) => HasNumber(e.C.Own, f.Line)
+
+bool HasNumber(List<int> numbers, int number) {
+    for n in numbers {
+        if n == number {
+            return true
+        }
+    }
+
+    return false
+}
+
+// R16: a function of the file's own in the C calling convention needs the grant `allow native`; one beside another of its name, with a
+// `mut` parameter or with a type that does not cross to C is not read, as the C# checker reads none.
+void | Fail OwnC(Emit e, Function f) {
+    if !IsOwnC(e, f) {
+        return
+    }
+
+    if !Has(e.Allow, "native") {
+        return Fail(f.Line, "native-not-allowed", "a function of the C calling convention needs the grant `allow native`, which this package does not have (R16)")
+    }
+
+    mut crosses = !e.Overloaded.ContainsKey(f.Id) && (f.Type == VoidType() || Crosses(e, f.Type))
+    for p in f.Params {
+        crosses = crosses && !p.Mut && Crosses(e, p.Type)
+    }
+
+    if !crosses {
+        return Unsupported(f.Line, "a function of the C calling convention beside another of its name, with a `mut` parameter or with a type that cannot cross to C (R16)")
+    }
+}
+
+// R16: the grant `allow native` each block of C functions needs, and the one name of each declaration, `redeclared` where a type of the
+// file, another declaration or a name every file sees has it; a function's clash is found with the function (Declare).
+void | Fail CNamed(Emit e) {
+    if e.C.Lines.Count > 0 && !Has(e.Allow, "native") {
+        return Fail(e.C.Lines[0], "native-not-allowed", "a block of C functions needs the grant `allow native`, which this package does not have (R16)")
+    }
+
+    for i in 0..<e.C.Functions.Count {
+        f = e.C.Functions[i]
+        typed = e.RecordAt.ContainsKey(f.Id) || e.EnumAt.ContainsKey(f.Id) || e.UnionAt.ContainsKey(f.Id)
+        if typed && TypeLine(e, f.Id) > f.Line {
+            return Fail(TypeLine(e, f.Id), "redeclared", "the name `{f.Id}` is declared already (V9)")
+        }
+
+        if typed || e.CAt.ContainsKey(f.Id) || e.Sees.ContainsKey(f.Id) || f.Id == "print" || f.Id == "eprint" {
+            return Fail(f.Line, "redeclared", "the name `{f.Id}` is declared already, and a C declaration has one name (V9, R16)")
+        }
+
+        if f.Id == "main" || f.Id == "args" || f.Id == "test" || f.Id == "check" {
+            return Unsupported(f.Line, "a C declaration named `{f.Id}`")
+        }
+
+        e.CAt[f.Id] = i
+    }
+}
+
+// R16: the types of each C declaration, as the C# checker's `ResolveCFunctions` reads them: `native-type` at the declaration for a result
+// that does not cross to C, and at the parameter for a `mut` one and for a type that does not.
+void | Fail CDeclared(Emit e) {
+    mut made = List<CFunction>()
+    for f in e.C.Functions {
+        result = Resolve(e, f.Type, f.Line, true)
+        if result != VoidType() && !Crosses(e, result) {
+            return Fail(f.Line, "native-type", "{Article(result)} cannot cross to C (R16)")
+        }
+
+        mut parameters = List<CParam>()
+        for p in f.Params {
+            type = Resolve(e, p.Type, p.Line, true)
+            if type == VoidType() {
+                return Fail(p.Line, "syntax", "`void` is no type of a parameter (F4)")
+            }
+
+            for q in parameters {
+                if q.Id == p.Id {
+                    return Fail(p.Line, "redeclared", "the parameter `{p.Id}` is declared already (V9)")
+                }
+            }
+
+            if p.Mut {
+                return Fail(p.Line, "native-type", "a C declaration takes no `mut` parameter, and `{p.Id}` is one (R16)")
+            }
+
+            if !Crosses(e, type) {
+                return Fail(p.Line, "native-type", "{Article(type)} cannot cross to C (R16)")
+            }
+
+            parameters.Add(CParam(p.Line, type, p.Id, false, p.Defaulted, p.Default))
+        }
+
+        made.Add(CFunction(f.Line, result, f.Id, parameters, f.Variadic, f.Library))
+    }
+
+    e.C = CBlocks(e.C.Lines, made, e.C.Own)
+}
+
+// F12, D11, R16: the default values of the parameters of the C declarations, each a constant of its parameter's type.
+void | Fail CDefaulted(Emit e) {
+    for f in e.C.Functions {
+        mut values = List<Value>()
+        for p in f.Params {
+            if !p.Defaulted {
+                values.Add(Value(NoType(), "", false))
+            } else if IsNullName(p.Default) {
+                values.Add(NullValue(e, Name(p.Line, "null"), p.Type))
+            } else {
+                before = e.Body.Bytes.Count
+                if NamesState(e, p.Default) || CallsFunction(e, p.Default) {
+                    return Fail(p.Line, "default-not-constant", "a default value is a constant expression: a literal, or literals that T6 folds (F12)")
+                }
+
+                read = Given(e, Constants(e, p.Default), p.Type)
+                given = Coerce(e, read, p.Type, LineOf(p.Default))
+                if e.Body.Bytes.Count != before {
+                    return Unsupported(p.Line, "a default value that stage 1 folds to no constant")
+                }
+
+                values.Add(given)
+            }
+        }
+
+        e.CDefaults.Add(values)
+    }
+}
+
+// R16, R17: the address of a C declaration, which the module declares where it is named, its library added to the link.
+string Foreign(Emit e, CFunction f) {
+    mut parameters = List<string>()
+    for p in f.Params {
+        parameters.Add(CType(p.Type))
+    }
+
+    if f.Variadic {
+        parameters.Add("...")
+    }
+
+    Use(e, f.Id, "declare {CResult(f.Type)} @{f.Id}({string.Join(", ", parameters)})")
+    if f.Library != "" && !Has(e.Libraries, f.Library) {
+        e.Libraries.Add(f.Library)
+    }
+
+    return "@{f.Id}"
+}
+
+// R16: a call of a C declaration inside a `raw` block, an argument by the name of its parameter and a default value among its arguments
+// (D11, F12), in the order they are written, and those past the parameters in the place of `...`, each passed as it is.
+Value | Fail CallC(Emit e, Call c, int at) {
+    f = e.C.Functions[at]
+    NeedsRaw(e, c.Line, "a call of the C function `{f.Id}`", "R16")
+    mut given = List<string>()
+    for p in f.Params {
+        given.Add("")
+    }
+
+    mut further = List<string>()
+    mut named = false
+    for i in 0..<c.Args.Count {
+        a = c.Args[i]
+        mut operand = a
+        mut place = i
+        mut marked = false
+        match a {
+            Unary u => {
+                marked = u.Op == "mut"
+                if u.Op.StartsWith(":") {
+                    named = true
+                    operand = u.Operand
+                    place = -1
+                    for k in 0..<f.Params.Count {
+                        if ":{f.Params[k].Id}" == u.Op {
+                            place = k
+                        }
+                    }
+
+                    if place < 0 {
+                        return Unsupported(c.Line, "an argument by a name that is no parameter of the C function")
+                    }
+                } else if named {
+                    return Unsupported(c.Line, "an argument without a name after one with a name")
+                }
+            }
+            else => {
+                if named {
+                    return Unsupported(c.Line, "an argument without a name after one with a name")
+                }
+            }
+        }
+
+        if place >= f.Params.Count {
+            if !f.Variadic {
+                return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
+            }
+
+            if marked {
+                return Fail(LineOf(a), "mut-at-call", "an argument in the place of `...` takes no `mut` (M7, R16)")
+            }
+
+            further.Add(Further(e, operand))
+            continue
+        }
+
+        if marked {
+            return Fail(LineOf(a), "mut-at-call", "the parameter `{f.Params[place].Id}` is not `mut`: no `mut` before the argument (M7)")
+        }
+
+        if given[place] != "" {
+            return Unsupported(c.Line, "a second argument for one parameter")
+        }
+
+        value = Given(e, operand, f.Params[place].Type)
+        if !Assignable(e, value.Type, f.Params[place].Type) {
+            return Unsupported(c.Line, "an argument of another type than its parameter's")
+        }
+
+        passed = Convert(e, value, f.Params[place].Type)
+        given[place] = "{CType(f.Params[place].Type)} {passed.Ir}"
+    }
+
+    mut types = List<string>()
+    for k in 0..<f.Params.Count {
+        types.Add(CType(f.Params[k].Type))
+        if given[k] == "" {
+            if !f.Params[k].Defaulted {
+                return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
+            }
+
+            given[k] = "{CType(f.Params[k].Type)} {e.CDefaults[at][k].Ir}"
+        }
+    }
+
+    given.AddRange(further)
+    mut result = CResult(f.Type)
+    if f.Variadic {
+        types.Add("...")
+        result = "{result} ({string.Join(", ", types)})"
+    }
+
+    return CCalled(e, c, "{result} {Foreign(e, f)}({string.Join(", ", given)})", f.Type)
+}
+
+// The call instruction of a C function and the value it gives.
+Value CCalled(Emit e, Call c, string call, Type type) {
+    At(e, c.Line)
+    if type == VoidType() {
+        Line(e, "  call {call}")
+        return Value(VoidType(), "", false)
+    }
+
+    return Value(type, Got(e, "call {call}"), false)
+}
+
+// R16: an argument in the place of `...`, `native-type` for a `bool`, a `float`, a number smaller than an `int`, which C would widen,
+// and a type that does not cross to C.
+string | Fail Further(Emit e, Expr x) {
+    v = Evaluate(e, x, NoType())
+    if v.Type == VoidType() || v.Type == NoType() {
+        return Unsupported(LineOf(x), "an argument of no value in the place of `...`")
+    }
+
+    if v.Type == BoolType() || v.Type == FloatType() || (IsInteger(v.Type) && Width(v.Type) < 32) {
+        return Fail(LineOf(x), "native-type", "an argument in the place of `...` is no `bool`, `float` or number smaller than an `int`, which C would widen: convert the `{TypeName(v.Type)}` (R16)")
+    }
+
+    if !Crosses(e, v.Type) {
+        return Fail(LineOf(x), "native-type", "{Article(v.Type)} cannot cross to C (R16)")
+    }
+
+    return "{Ir(v.Type)} {v.Ir}"
+}
+
+// R17: whether a callee is a variable or a field in reach that holds a C function or may hold one.
+bool HoldsCFunction(Emit e, Call c) {
+    mut type = NoType()
+    if Find(e, c.Callee) >= 0 {
+        type = ReadType(e, e.Vars[Find(e, c.Callee)].Type)
+    } else if InReach(e, c.Callee) >= 0 {
+        type = ReadType(e, FieldType(e, RecordType(e.Class), c.Callee))
+    }
+
+    return IsCFunction(type) || (IsNullable(e, type) && IsCFunction(NonNull(e, type)))
+}
+
+// R17: a call through a value of a C function type inside a `raw` block, by position, in the C calling convention.
+Value | Fail CallThrough(Emit e, Call c) {
+    f = Load(e, Name(c.Line, c.Callee))
+    if !IsCFunction(f.Type) {
+        return Fail(c.Line, "nullable-unchecked", "{Article(f.Type)} is called without a check (N2)")
+    }
+
+    NeedsRaw(e, c.Line, "a call through a value of a C function type", "R17")
+    parts = CParts(TypeName(f.Type))
+    if c.Args.Count != parts.Count - 1 {
+        return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
+    }
+
+    mut given = List<string>()
+    for i in 0..<c.Args.Count {
+        type = Resolve(e, WordType(parts[i]), c.Line, false)
+        value = Given(e, c.Args[i], type)
+        if !Assignable(e, value.Type, type) {
+            return Unsupported(c.Line, "an argument of another type than its parameter's")
+        }
+
+        passed = Convert(e, value, type)
+        given.Add("{CType(type)} {passed.Ir}")
+    }
+
+    result = Resolve(e, WordType(parts[parts.Count - 1]), c.Line, true)
+    return CCalled(e, c, "{CResult(result)} {f.Ir}({string.Join(", ", given)})", result)
+}
+
+// R17: the value the name of a function of the C calling convention is, its address, of the type its parameters and its result make; one
+// that takes `...` has none. A name that is none of them has the type NoType.
+Value | Fail CFunctionValue(Emit e, Name n) {
+    type = CFunctionType(e, n.Id)
+    at = e.CAt[n.Id] ?? -1
+    if at >= 0 {
+        if e.C.Functions[at].Variadic {
+            return Unsupported(n.Line, "the value of a C function that takes `...` (R16, R17)")
+        }
+
+        return Value(type, Foreign(e, e.C.Functions[at]), false)
+    }
+
+    if type == NoType() {
+        return Value(type, "", false)
+    }
+
+    return Value(type, Symbol(e, e.Functions[FindFunction(e, n.Id)]), false)
+}
+
+// R17: the type of the name of a function of the C calling convention as a value, NoType for another name.
+Type CFunctionType(Emit e, string id) {
+    at = e.CAt[id] ?? -1
+    mut names = List<string>()
+    if at >= 0 {
+        for p in e.C.Functions[at].Params {
+            names.Add(TypeName(p.Type))
+        }
+
+        names.Add(TypeName(e.C.Functions[at].Type))
+        return CFunctionOf(names)
+    }
+
+    own = FindFunction(e, id)
+    if own < 0 || !IsOwnC(e, e.Functions[own]) {
+        return NoType()
+    }
+
+    for p in e.Functions[own].Params {
+        names.Add(TypeName(p.Type))
+    }
+
+    names.Add(TypeName(e.Functions[own].Type))
+    return CFunctionOf(names)
 }
 
 // S1, T15: the types every file sees, which no file declares (V9), read from their declarations as the C# checker's `BuiltInTypes`
@@ -5329,7 +6025,7 @@ void | Fail Declarations(Emit e) {
 // and `ExitError`.
 void | Fail BuiltIns(Emit e) {
     tokens = Lex(BuiltInText().Bytes, 1)
-    program = ParseProgram(Cursor(tokens, 0, 1))
+    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens)))
     for x in program.Enums {
         if !e.EnumAt.ContainsKey(x.Id) && !e.RecordAt.ContainsKey(x.Id) {
             e.EnumAt[x.Id] = e.Enums.Count
@@ -5392,8 +6088,8 @@ void | Fail Unions(Emit e) {
                 ResolveWeak(e, name, p.Line)
             }
 
-            if name.EndsWith("?") || name.StartsWith("Map<") || name.EndsWith("*") {
-                return Unsupported(p.Line, "a nullable type, a map or a raw pointer as a case of a named union")
+            if name.EndsWith("?") || name.StartsWith("Map<") || name.EndsWith("*") || name.StartsWith("c[") {
+                return Unsupported(p.Line, "a nullable type, a map, a raw pointer or a C function as a case of a named union")
             }
 
             mut type = p.Type
@@ -6186,6 +6882,10 @@ void | Fail FileStates(Emit e) {
             }
         }
 
+        if e.CAt.ContainsKey(s.Id) {
+            return Fail(SecondLine(s.Line, e.C.Functions[e.CAt[s.Id] ?? 0].Line), "redeclared", "the name `{s.Id}` is declared already, and a C declaration has one name (V9, R16)")
+        }
+
         if FindFunction(e, s.Id) >= 0 || e.Sees.ContainsKey(s.Id) || s.Id == "print" || s.Id == "eprint" || s.Id == "args" {
             return Fail(s.Line, "redeclared", "the name `{s.Id}` is declared already (V9)")
         }
@@ -6854,11 +7554,12 @@ void | Fail Showable(Emit e, Type type, int line) {
     }
 }
 
-// R10: whether a value of the type is or holds a raw pointer, each type walked once (`Seen`).
+// R10, R17: whether a value of the type is or holds a raw pointer or a C function, each type walked once (`Seen`).
 bool HoldsPointer(Emit e, Type type) {
     mut parts = List<Type>()
     match type {
         PtrOf => return true
+        CFunOf => return true
         DataOf d => {
             if !e.Seen.ContainsKey(d.Name) {
                 e.Seen[d.Name] = 1
@@ -6951,10 +7652,10 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         else => return written
     }
 
-    parts = Cases(name)
-    if parts.Count > 1 {
+    several = Cases(name)
+    if several.Count > 1 {
         mut cases = List<Type>()
-        for part in parts {
+        for part in several {
             if part == "void" && !result {
                 return Unsupported(line, "`void` as a case of a union that is no function's result")
             }
@@ -6986,6 +7687,26 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
 
     if name.StartsWith("weak ") {
         return ResolveWeak(e, name, line)
+    }
+
+    if name.StartsWith("c[") && name.EndsWith("]") {
+        // R17: the type of a C function, whose parameters and result cross to C
+        parts = CParts(name)
+        mut taken = List<string>()
+        for i in 0..<parts.Count {
+            part = Resolve(e, WordType(parts[i]), line, i == parts.Count - 1)
+            if part == VoidType() && i < parts.Count - 1 {
+                return Fail(line, "syntax", "`void` is no type of a parameter (F4)")
+            }
+
+            if part != VoidType() && !Crosses(e, part) {
+                return Unsupported(line, "a type that cannot cross to C in the type of a C function (R17)")
+            }
+
+            taken.Add(TypeName(part))
+        }
+
+        return CFunctionOf(taken)
     }
 
     if name.EndsWith("*") {
@@ -7236,8 +7957,8 @@ bool HoldsRaw(Emit e, Type type) {
     return HoldsPointer(e, type)
 }
 
-// The refusal of `==` on a value that holds a raw pointer, which the C# compiler does not read.
-Fail RawEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a raw pointer (D3, M9, R10)")
+// The refusal of `==` on a value that holds a raw pointer or a C function, which the C# compiler does not read.
+Fail RawEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a raw pointer or a C function (D3, M9, R10, R17)")
 
 // The refusal of `==` on a value that holds a `weak` reference, as the C# checker does not read it.
 Fail WeakEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a `weak` reference (D3, M9, R3)")
@@ -7289,6 +8010,10 @@ Type KeyType(Emit e, string key) {
 
     if key.StartsWith("List<") {
         return ListOf(key.Substring(5, key.Bytes.Count - 6))
+    }
+
+    if key.StartsWith("c[") {
+        return CFunOf(key)
     }
 
     if key.EndsWith("*") {
@@ -7534,7 +8259,7 @@ Type NonNull(Emit e, Type type) {
 
 // N1: the `null` of a `T?` whose `T` is held through an address, an address no value of `T` has, as the C# emitter's `Layout.Niche`
 // gives it (section 4, the owner, 2026-10-30, "Rust's niche"): a list's the address 1, since a list without items is the address 0, and
-// a block's and an instance's the address 0; such a union is the address alone. The empty string for every other union, which keeps
+// a block's, an instance's and a C function's (R17) the address 0; such a union is the address alone. The empty string for every other union, which keeps
 // its tag.
 string Niche(Emit e, Type type) {
     if !IsNullable(e, type) {
@@ -7546,7 +8271,7 @@ string Niche(Emit e, Type type) {
         return "inttoptr (i64 1 to ptr)"
     }
 
-    if IsBlock(e, inner) {
+    if IsBlock(e, inner) || IsCFunction(inner) {
         return "null"
     }
 
@@ -7676,6 +8401,7 @@ string Ir(Type type) {
         MapOf => ir = "ptr"
         WeakOf => ir = "ptr"
         PtrOf => ir = "ptr"
+        CFunOf => ir = "ptr"
         Named => ir = "void"
     }
 
@@ -7985,6 +8711,7 @@ Size Sized(Emit e, Type type) {
         MapOf => size = Size(8, 8)
         WeakOf => size = Size(8, 8)
         PtrOf => size = Size(8, 8)
+        CFunOf => size = Size(8, 8)
         Named => size = Size(0, 1)
     }
 
@@ -8527,7 +9254,7 @@ void | Fail NameAllowed(Emit e, string id, int line) {
         return Fail(line, "redeclared", "`{id}` is visible already, a member of `{e.Class}` (K7, V9)")
     }
 
-    if FindFunction(e, id) >= 0 {
+    if FindFunction(e, id) >= 0 || e.CAt.ContainsKey(id) {
         return Unsupported(line, "a variable named as a function")
     }
 
@@ -8637,7 +9364,7 @@ void | Fail EmitFunction(Emit e, Function f) {
         } else {
             slot = Declared(e, p.Id, p.Type, false, 1, p.Line)
             Line(e, "  store {Ir(p.Type)} %p{k}, ptr {slot}")
-            parameters.Add("{Ir(p.Type)} %p{k}")
+            parameters.Add("{Passed(e, f, p.Type)} %p{k}")
         }
     }
 
@@ -8674,7 +9401,25 @@ void | Fail EmitFunction(Emit e, Function f) {
         Line(e, "  unreachable")
     }
 
-    Close(e, "define internal {Ir(f.Type)} {Symbol(e, f)}({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{debug} \{")
+    Close(e, "define internal {ResultIr(e, f)} {Symbol(e, f)}({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{debug} \{")
+}
+
+// R16: the IR type of the result of a function of the file, C's for one of the C calling convention.
+string ResultIr(Emit e, Function f) {
+    if IsOwnC(e, f) {
+        return CResult(f.Type)
+    }
+
+    return Ir(f.Type)
+}
+
+// R16: the IR type of a parameter of a function of the file, C's for one of the C calling convention.
+string Passed(Emit e, Function f, Type type) {
+    if IsOwnC(e, f) {
+        return CType(type)
+    }
+
+    return Ir(type)
 }
 
 // K14: the call a constructor of a class's body starts with (ParseConstructor), `: this` or `: base`, or another callee where it writes
@@ -9517,7 +10262,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars)
+Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -10732,7 +11477,104 @@ string Article(Type type) {
 }
 
 // The name of a type as the C# compiler writes it in a message: an unnamed union's cases joined by ` | `.
-string Written(Type type) => string.Join(" | ", TypeName(type).Split("|"))
+string Written(Type type) {
+    name = TypeName(type)
+    if name.StartsWith("c[") && name.EndsWith("]") {
+        // R17: `extern "C" (long) => long`
+        parts = CParts(name)
+        mut taken = List<string>()
+        for i in 0..<parts.Count - 1 {
+            taken.Add(Written(WordType(parts[i])))
+        }
+
+        return "extern \"C\" ({string.Join(", ", taken)}) => {Written(WordType(parts[parts.Count - 1]))}"
+    }
+
+    cases = Cases(name)
+    if cases.Count < 2 {
+        return string.Join(" | ", name.Split("|"))
+    }
+
+    mut each = List<string>()
+    for c in cases {
+        each.Add(Written(WordType(c)))
+    }
+
+    return string.Join(" | ", each)
+}
+
+// R17: the names of the parameters' types in the name of a C function's type, `c[long;int*:void]`, and after them its result's.
+List<string> CParts(string name) {
+    bytes = name.Bytes
+    mut parts = List<string>()
+    mut depth = 0
+    mut start = 2
+    for i in 2..<bytes.Count - 1 {
+        b = bytes[i]
+        if b == 91 {
+            depth = depth + 1
+        } else if b == 93 {
+            depth = depth - 1
+        } else if depth == 0 && (b == 59 || b == 58) {
+            if i > start || b == 59 {
+                parts.Add(name.Substring(start, i - start))
+            }
+
+            start = i + 1
+        }
+    }
+
+    parts.Add(name.Substring(start, bytes.Count - 1 - start))
+    return parts
+}
+
+// R17: the type of a C function of the types these names name, its parameters' and then its result's.
+Type CFunctionOf(List<string> names) {
+    mut taken = List<string>()
+    for i in 0..<names.Count - 1 {
+        taken.Add(names[i])
+    }
+
+    return CFunOf("c[{string.Join(";", taken)}:{names[names.Count - 1]}]")
+}
+
+// R16, R17: whether a value of the type crosses to C: a number, a `bool`, a raw pointer, a C function and the nullable form of one.
+bool Crosses(Emit e, Type type) {
+    if IsInteger(type) || IsReal(type) || type == BoolType() || IsPointer(type) || IsCFunction(type) {
+        return true
+    }
+
+    return IsNullable(e, type) && IsCFunction(NonNull(e, type))
+}
+
+// R16: the IR type of an argument that crosses to C, a `bool` in a register's whole width.
+string CType(Type type) {
+    if type == BoolType() {
+        return "i1 zeroext"
+    }
+
+    return Ir(type)
+}
+
+// R16: the IR type of the result of a function of the C calling convention, whose attribute LLVM reads before the type.
+string CResult(Type type) {
+    if type == BoolType() {
+        return "zeroext i1"
+    }
+
+    return Ir(type)
+}
+
+// R17: whether a type is the type of a C function.
+bool IsCFunction(Type type) {
+    mut found = false
+    match type {
+        CFunOf => found = true
+        else => found = false
+    }
+
+    return found
+}
 
 // T8, T23: an integer as a value of a type it widens into, extended by its own sign (the C# emitter's `Resize`); a constant keeps its
 // value, which a constant's IR writes, so that it is the type's whatever its width.
@@ -11826,7 +12668,7 @@ Value ToReal(Emit e, Value v, Type type) {
 Value | Fail RealArithmetic(Emit e, string op, Value left, Value right, int line) {
     if !IsNumberType(left.Type) || !IsNumberType(right.Type) {
         if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
-            return Fail(line, "type-mismatch", "`{op}` takes no {TypeName(left.Type)} and {TypeName(right.Type)} (T18, T13)")
+            return Fail(line, "type-mismatch", "`{op}` takes no {Written(left.Type)} and {Written(right.Type)} (T18, T13)")
         }
 
         return Fail(line, "type-mismatch", "`{op}` compares no {TypeName(left.Type)} and {TypeName(right.Type)} (T18, D3)")
@@ -12281,6 +13123,11 @@ Value | Fail Load(Emit e, Name n) {
 
         if e.RecordAt.ContainsKey(n.Id) || e.EnumAt.ContainsKey(n.Id) {
             return Fail(n.Line, "syntax", "`{n.Id}` is a type, and no value stands here (D2, D12, E4)")
+        }
+
+        foreign = CFunctionValue(e, n)
+        if foreign.Type != NoType() {
+            return foreign
         }
 
         if FindFunction(e, n.Id) >= 0 || !IsLower(n.Id.Bytes[0]) {
@@ -12926,11 +13773,15 @@ Value Quieted(Emit e, Value v) {
     return v
 }
 
-// N9: an argument of a member the compiler writes: where its type holds an instance of a class or a `weak` reference, whose `==` can run
-// a clause of the program, the call ends what was known of every path a call can change, as the C# checker's `AssignsNothing` reads it.
+// N9: an argument of a member or a conversion the compiler writes: where its type holds an instance of a class or a `weak` reference,
+// whose `==` can run a clause of the program, or a raw pointer, the call ends what was known of every path a call can change, as the C#
+// checker's `AssignsNothing` reads it.
 Value Handed(Emit e, Value v) {
     e.Seen = Map<string, int>()
-    if HoldsClass(e, v.Type) {
+    mut ends = HoldsClass(e, v.Type)
+    e.Seen = Map<string, int>()
+    ends = ends || HoldsPointer(e, v.Type)
+    if ends {
         Unchangeable(e)
     }
 
@@ -12976,6 +13827,10 @@ Value | Fail CallOf(Emit e, Call c) {
 
     if c.Callee.StartsWith("[") {
         return EmitListForm(e, c)
+    }
+
+    if HoldsCFunction(e, c) {
+        return CallThrough(e, c)
     }
 
     // D16, V10: in the initializer of a field of the body a method of the type is no name; of a `data` type a function of the file of its
@@ -13044,9 +13899,14 @@ Value | Fail CallOf(Emit e, Call c) {
         return Called(e, c, Overload(e, c), c.Args, "")
     }
 
+    declared = e.CAt[c.Callee] ?? -1
+    if declared >= 0 && !method {
+        return CallC(e, c, declared)
+    }
+
     at = FindFunction(e, c.Callee)
     if method {
-        if at >= 0 {
+        if at >= 0 || declared >= 0 {
             return Unsupported(c.Line, "a call inside a `data` type of a name both a method of it and a function of the file have")
         }
 
@@ -13209,6 +14069,8 @@ Type ArgumentType(Emit e, Expr x) {
                 type = e.Statics[StaticHere(e, n.Id)].Type
             } else if PropertyOf(e, x) >= 0 {
                 type = e.Functions[PropertyOf(e, x)].Type
+            } else {
+                type = CFunctionType(e, n.Id)
             }
         }
         Call c => type = CallType(e, c)
@@ -13298,6 +14160,10 @@ Type CallType(Emit e, Call c) {
         return RecordType(id)
     }
 
+    if e.CAt.ContainsKey(id) && e.C.Functions[e.CAt[id] ?? 0].Type != VoidType() {
+        return e.C.Functions[e.CAt[id] ?? 0].Type
+    }
+
     at = FindFunction(e, id)
     if at < 0 || e.Overloaded.ContainsKey(id) || e.Functions[at].Property || c.Callee.Contains(".") {
         return NoType()
@@ -13372,7 +14238,7 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
             parts.Add("ptr {place}")
         } else {
             given = Convert(e, value, p.Type)
-            parts.Add("{Ir(p.Type)} {given.Ir}")
+            parts.Add("{Passed(e, f, p.Type)} {given.Ir}")
         }
     }
 
@@ -13400,7 +14266,7 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
     }
 
     t = Temp(e)
-    Line(e, "  {t} = call {Ir(f.Type)} {Symbol(e, f)}({arguments})")
+    Line(e, "  {t} = call {ResultIr(e, f)} {Symbol(e, f)}({arguments})")
     return Value(f.Type, t, false)
 }
 
@@ -13938,7 +14804,7 @@ Value | Fail RawForm(Emit e, Call c) {
     }
 
     if c.Callee.StartsWith("Ptr<") {
-        return PointerAt(e, c)
+        return Quieted(e, PointerAt(e, c))
     }
 
     if c.Callee.StartsWith("SizeOf<") {
@@ -13949,7 +14815,7 @@ Value | Fail RawForm(Emit e, Call c) {
         }
 
         PointerTo(e, type, c.Line, "`SizeOf<T>()`")
-        return Value(LongType(), "{ItemSize(e, type)}", false)
+        return Quieted(e, Value(LongType(), "{ItemSize(e, type)}", false))
     }
 
     owner = c.Callee.Split(">.")[c.Callee.Split(">.").Count - 1]
@@ -13992,7 +14858,7 @@ Value | Fail PointerAt(Emit e, Call c) {
         reach = LongType()
     }
 
-    v = Evaluate(e, x, reach)
+    v = Handed(e, Evaluate(e, x, reach))
     if IsPointer(v.Type) {
         return Value(type, v.Ir, false)
     }
@@ -14053,7 +14919,7 @@ Value | Fail ListRoom(Emit e, Call c, Type item, int skip) {
     asked = Asked(e)
     items = Got(e, "call ptr {Fn(e, "std.ListAllocate.")}(i64 {args[0]}, i64 {ItemSize(e, item)}, ptr {asked})")
     Refused(e, Got(e, "icmp eq ptr {items}, null"), asked)
-    return Value(type, items, false)
+    return Quieted(e, Value(type, items, false))
 }
 
 // R15: `List<T>.FromRaw(p, n)`, the list of the `n` items at `p`, which takes over the block `List<T>.Allocate` gave, the one count of
@@ -14072,7 +14938,7 @@ Value | Fail StringRaw(Emit e, Call c) {
     NeedsRaw(e, c.Line, "`string{c.Callee}`", "R15")
     if c.Callee == ".Allocate" {
         room = RawArguments(e, c, 1, [LongType()])
-        return Value(PtrOf("byte"), Got(e, "call ptr {Callee(e, e.Rt.Allocate)}(i64 {room[0]})"), false)
+        return Quieted(e, Value(PtrOf("byte"), Got(e, "call ptr {Callee(e, e.Rt.Allocate)}(i64 {room[0]})"), false))
     }
 
     args = RawArguments(e, c, 1, [PtrOf("byte"), LongType()])
@@ -14230,7 +15096,7 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
     }
 
     if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" {
-        return Fail(b.Line, "type-mismatch", "`{op}` takes no {TypeName(left.Type)} and {TypeName(right.Type)} (T18, T13)")
+        return Fail(b.Line, "type-mismatch", "`{op}` takes no {Written(left.Type)} and {Written(right.Type)} (T18, T13)")
     }
 
     // D3: two unions written with `|`, the one assignable to the other's (Assignable, whose first case goes to the other's first)
@@ -15443,6 +16309,7 @@ Value | Fail Conversion(Emit e, Call c) {
 
     if IsPointer(v.Type) && target == LongType() {
         // R14: the address a pointer holds
+        Handed(e, v)
         return Value(target, Got(e, "ptrtoint ptr {v.Ir} to i64"), false)
     }
 
@@ -22478,6 +23345,7 @@ test "a constant up to 2305843009213693952, the bound stage 1 folds a long in, i
     check(Writes("long Big() => -1 - 9223372036854775807\nprint(Big())\n", "ret i64 -9223372036854775808"))
     check(Verdict("long Big() => 9223372036854775807 * 1\nprint(Big())\n") == "1 not supported")
     check(Verdict("long Big() => 9223372036854775807 >> 1\nprint(Big())\n") == "1 not supported")
+    check(Verdict("long Big() => 9223372036854775807 >> 10\nprint(Big())\n") == "1 not supported")
     check(ErrorText("long Big() => ~2305843009213693953\nprint(Big())\n") == "`~` of a constant past 2305843009213693952, the bound this compiler folds a `long` in")
     check(ErrorText("print(9223372036854775808 + 1)\n") == "a literal past 2305843009213693952, the bound this compiler folds a `long` in")
     check(Verdict("print(9223372036854775808)\n") == "ok true")
@@ -25069,8 +25937,9 @@ test "a pointer's type is its pointee's with `*`, which holds no counted referen
     check(Verdict("mut n = 1\nps = [&n]\nprint(ps.Contains(&n))\n") == "3 not supported")
     check(Verdict("mut n = 1\nps = [&n]\nprint(ps == ps)\n") == "3 not supported")
     check(Verdict("data Box(int* At, int N)\nmut n = 1\nb = Box(&n, 2)\nBox? c = b\nprint(b == c)\n") == "5 not supported")
+    check(ErrorText("data Box(int* At, int N)\nbool Same(Box? a, Box? b) => a == b\nprint(Same(null, null))\n") == "`==` on values that hold a raw pointer or a C function (D3, M9, R10, R17)")
     check(Verdict("mut m = Map<string, int*>()\nprint(m.Count)\n") == "1 not supported")
-    check(Verdict("union U(int*, string)\nU u = \"a\"\nprint(1)\n") == "1 not supported")
+    check(ErrorText("union U(int*, string)\nU u = \"a\"\nprint(1)\n") == "a nullable type, a map, a raw pointer or a C function as a case of a named union")
     check(Verdict("mut n = 1\np = &n\nprint(&3)\n") == "3 syntax")
     check(Verdict("print(1)\nmut n = 1\n") == Verdict("print(1)\nmut n = 1\n"))
     check(Verdict("data P(int X)\np = P(1)\nq = &p.X\nprint(q == null)\n") == "3 not supported")
@@ -25080,6 +25949,7 @@ test "a pointer's type is its pointee's with `*`, which holds no counted referen
 test "a read and a write through a pointer take the pointee's type, the place found before the value (R10)" {
     check(Writes("mut n = 7\np = &n\nraw \{\n    print(*p)\n}\n", "load i32, ptr %"))
     check(Verdict("n = 1\nraw \{\n    print(*n)\n}\n") == "3 type-mismatch")
+    check(ErrorText("n = 1\nraw \{\n    print(*n)\n}\n") == "`*` reads or writes through a pointer, and an `int` is none (R10)")
     check(Verdict("n = 1\nraw \{\n    *n = 2\n}\n") == "3 type-mismatch")
     check(Verdict("mut n = 1\np = Ptr<void>(&n)\nraw \{\n    print(*p)\n}\n") == "4 type-mismatch")
     check(Verdict("mut n = 1\np = Ptr<void>(&n)\nraw \{\n    print(p[0])\n}\n") == "4 type-mismatch")
@@ -25132,6 +26002,18 @@ test "the memory of a string and of a list is its block's, which FromRaw takes o
     check(Verdict("raw \{\n    p = List<void>.Allocate(1)\n    print(p == null)\n}\n") == "2 type-mismatch")
     check(Verdict("raw \{\n    p = string.Allocate()\n    print(1)\n}\n") == "2 not supported")
     check(Verdict("raw \{\n    p = string.Allocate(\"a\")\n    print(1)\n}\n") == "2 not supported")
+}
+
+test "a raw form that takes no pointer keeps what is known of a path through a mut field, and one given a pointer, a write through one and a call of a C function end it (N9, R10, R14, R15, R16)" {
+    head = "extern \"C\" \{\n    int f(int a)\n}\nclass A(mut string? E)\na = A(\"x\")\nraw \{\n    p = Ptr<int>(0)\n    q = List<int>.Allocate(1)\n    b = string.Allocate(1)\n    mut ps = [p]\n    if a.E != null \{\n        "
+    shown = "\n        print(a.E.Bytes.Count)\n    }\n    print(p == q && b == null && ps.Count > 0)\n}\n"
+    for kept in ["print(SizeOf<int>())", "print(Ptr<int>(8) == p)", "print(string.Allocate(1) == b)", "print(List<int>.Allocate(1) == q)", "print(Bytes.Allocate(1) == b)", "ps.Clear()"] {
+        check(Verdict("{head}{kept}{shown}") == "ok true")
+    }
+
+    for ended in ["print(Ptr<int>(p) == q)", "print(long(p))", "ps.Add(p)", "print(string.FromRaw(b, 1))", "print(List<int>.FromRaw(q, 1))", "*q = 1", "print(f(1))"] {
+        check(Verdict("{head}{ended}{shown}") == "13 nullable-unchecked")
+    }
 }
 
 test "a string appended to itself grows in its block where nothing else holds it, and another assignment makes a block (X16)" {
@@ -25188,7 +26070,7 @@ test "state takes a constant of a type that holds no counted value, and no `pub`
     check(Verdict("pub static mut int n = 1\n") == "1 static-state")
     check(Verdict("static mut int n = \"a\"\n") == "1 type-mismatch")
     check(Verdict("static mut byte n = 1\nstatic mut long m = 1 + 2\n") == "ok true")
-    check(Verdict("data P(int X)\nstatic mut p = P(1)\n") == "2 not supported")
+    check(Verdict("data P(int X)\nstatic mut p = P(1)\n") == "2 not supported" && Verdict("data P(int X)\nstatic mut P p = P(1)\n") == "2 not supported")
 }
 
 test "the name of state is one name of its file, which a local variable of the name is not read beside (R13, V9)" {
@@ -25196,4 +26078,93 @@ test "the name of state is one name of its file, which a local variable of the n
     check(Verdict("int f() => 1\nstatic mut int f = 2\n") == "2 redeclared")
     check(Verdict("static mut int n = 1\nraw \{\n    mut n = 2\n    print(n)\n}\n") == "3 not supported")
     check(Verdict("static mut int n = 1\nraw \{\n    print(&n == null)\n}\n") == "3 not supported")
+}
+
+test "a block of C functions needs the grant native, and a declaration's types cross to C (R16)" {
+    block = "extern \"C\" \{\n    int abs(int n)\n}\nraw \{\n    print(abs(-3))\n}\n"
+    check(Writes(block, "declare i32 @abs(i32)") && Writes(block, "call i32 @abs(i32 -3)"))
+    check(VerdictWith(block, ["raw"]) == "1 native-not-allowed" && VerdictWith(block, ["native"]) == "4 raw-not-allowed")
+    check(VerdictWith("extern \"C\" \{\n    int abs(int n)\n}\nprint(abs(-3))\n", ["native"]) == "4 raw-required")
+    check(Verdict("extern \"C\" \{\n    void f(string s)\n}\n") == "2 native-type")
+    check(Verdict("extern \"C\" \{\n    string f()\n}\n") == "2 native-type")
+    check(Verdict("extern \"C\" \{\n    void f(mut int n)\n}\n") == "2 native-type")
+    check(Verdict("extern \"C\" \{\n    void f(void n)\n}\n") == "2 syntax")
+    check(Verdict("extern \"C\" \{\n    void f(int n, int n)\n}\n") == "2 redeclared")
+    check(Verdict("extern \"C\" \{\n    bool f(int* n, double d, bool b)\n}\n") == "ok true")
+    check(Verdict("void F() \{\n    extern \"C\" \{\n        int abs(int n)\n    }\n}\nF()\n") == "2 syntax")
+    check(Verdict("extern \"C\" \{\n    void f(int n,)\n}\n") == "2 not supported" && Verdict("extern = 1\n") == "1 reserved-word")
+    check(!Writes("extern \"C\" \{\n    int abs(int n)\n}\nprint(1)\n", "@abs"))
+    check(Writes("extern \"C\" \{\n    bool f(bool b)\n}\nraw \{\n    print(f(true))\n}\n", "call zeroext i1 @f(i1 zeroext true)"))
+}
+
+test "a C declaration has one name in its file (V9, R16)" {
+    abs = "extern \"C\" \{\n    int abs(int n)\n}\n"
+    check(Verdict("{abs}long abs(long n) => n\n") == "4 redeclared")
+    check(Verdict("long abs(long n) => n\n{abs}") == "3 redeclared")
+    check(Verdict("{abs}{abs}") == "5 redeclared")
+    check(Verdict("{abs}static mut int abs = 1\n") == "4 redeclared")
+    check(Verdict("extern \"C\" \{\n    int P(int n)\n}\ndata P(int X)\nprint(P(1))\n") == "4 redeclared")
+    check(Verdict("{abs}abs = 1\nprint(abs)\n") == "4 not supported")
+}
+
+test "the call of a C function takes defaults and arguments by name, and further ones in the place of `...` (D11, F12, R16)" {
+    head = "extern \"C\" \{\n    int f(int a, long b = 7, ...)\n}\nraw \{\n    print(f("
+    tail = "))\n}\n"
+    check(Writes("{head}1{tail}", "call i32 (i32, i64, ...) @f(i32 1, i64 7)"))
+    check(Writes("{head}b: 2, a: 1{tail}", "@f(i32 1, i64 2)"))
+    check(Writes("{head}1, 2, 3, 4.5{tail}", "@f(i32 1, i64 2, i32 3, double "))
+    check(Verdict("{head}1, 2, true{tail}") == "5 native-type" && Verdict("{head}1, 2, float(1){tail}") == "5 native-type")
+    check(Verdict("{head}1, 2, byte(1){tail}") == "5 native-type" && Verdict("{head}1, 2, \"a\"{tail}") == "5 native-type")
+    check(Verdict("extern \"C\" \{\n    int f(int a, ...)\n}\nmut n = 1\nraw \{\n    print(f(1, mut n))\n}\n") == "6 mut-at-call")
+    check(Verdict("extern \"C\" \{\n    int f(int a)\n}\nmut n = 1\nraw \{\n    print(f(mut n))\n}\n") == "6 mut-at-call")
+    check(Verdict("{head}{tail}") == "5 not supported" && Verdict("{head}1, c: 2{tail}") == "5 not supported")
+    check(Verdict("{head}1, a: 2{tail}") == "5 not supported" && Verdict("{head}a: 1, 2{tail}") == "5 not supported")
+    check(Verdict("extern \"C\" \{\n    int f(int a, int b)\n}\nn = 1\nraw \{\n    print(f(a: 1, -n))\n}\n") == "6 not supported")
+    check(Verdict("extern \"C\" \{\n    int f(int a)\n}\nraw \{\n    print(f(1, 2))\n}\n") == "5 not supported")
+    check(Verdict("extern \"C\" \{\n    int f(int a = \"a\")\n}\n") == "2 type-mismatch")
+    check(Verdict("int G() => 1\nextern \"C\" \{\n    int f(int a = G())\n}\n") == "3 default-not-constant")
+    check(Verdict("int G(int n) => n\nprint(G(n: 1))\n") == "2 not supported")
+}
+
+test "a function of the file in the C calling convention is called without raw, and its type takes types that cross (R16)" {
+    own = "extern \"C\" bool Not(bool b) \{\n    return !b\n}\nprint(Not(true))\n"
+    check(Writes(own, "define internal zeroext i1 @\"f.Not.1\"(i1 zeroext %p0)") && Writes(own, "call zeroext i1 @\"f.Not.1\"(i1 zeroext true)"))
+    check(VerdictWith(own, ["raw"]) == "1 native-not-allowed" && VerdictWith(own, ["native"]) == "ok true")
+    check(Verdict("extern \"C\" long F(string s) \{\n    return s.Bytes.Count\n}\nprint(F(\"a\"))\n") == "1 not supported")
+    check(Verdict("extern \"C\" int F(int s) \{\n    return s\n}\nint F(long n) => 1\nprint(F(1))\n") == "1 not supported")
+}
+
+test "the name of a C function is a value of its type, called in raw code, null in its nullable form alone (R17)" {
+    head = "extern \"C\" long Twice(long x) \{\n    return x * 2\n}\n"
+    check(Writes("{head}extern \"C\" (long) => long f = Twice\nraw \{\n    print(f(4))\n}\n", "store ptr @\"f.Twice.1\", ptr "))
+    check(Verdict("{head}f = Twice\nraw \{\n    print(f(4))\n}\n") == "ok true")
+    check(Verdict("{head}f = Twice\nprint(f(4))\n") == "5 raw-required")
+    check(Verdict("{head}(extern \"C\" (long) => long)? f = Twice\nraw \{\n    print(f(4))\n}\n") == "ok true")
+    check(Verdict("{head}void G((extern \"C\" (long) => long)? f) \{\n    raw \{\n        print(f(4))\n    }\n}\nG(Twice)\n") == "6 nullable-unchecked")
+    check(Verdict("{head}extern \"C\" (int) => long f = Twice\nraw \{\n    print(f(4))\n}\n") == "4 type-mismatch")
+    check(Verdict("{head}f = Twice\nprint(f)\n") == "5 not supported" && Verdict("{head}f = Twice\nprint(f == f)\n") == "5 not supported")
+    check(Verdict("{head}fs = [Twice]\nprint(fs.Contains(Twice))\n") == "5 not supported" && Verdict("{head}print(long(Twice))\n") == "4 type-mismatch")
+    check(Verdict("union U(extern \"C\" (long) => long, int)\nU u = 1\nprint(1)\n") == "1 not supported")
+    check(Verdict("{head}f = Twice\nraw \{\n    print(f(4, 5))\n}\n") == "6 not supported")
+    check(Verdict("void F(extern \"C\" (string) => long f) \{\n}\n") == "1 not supported")
+    check(Verdict("void F(extern \"C\" (void) => long f) \{\n}\n") == "1 syntax")
+    check(Verdict("extern \"C\" \{\n    int f(int a, ...)\n}\ng = f\n") == "4 not supported")
+    check(Written(CFunctionOf(["int*", "c[long:void]", "byte"])) == "extern \"C\" (int*, extern \"C\" (long) => void) => byte")
+    check(CParts("c[:void]").Count == 1 && CParts("c[c[int;long:void];int:long]").Count == 3)
+}
+
+test "the library a block of C functions names is linked where a function of it is named (R16)" {
+    text = "extern \"C\" in \"m\" \{\n    double cos(double x)\n}\n"
+    check(string.Join(",", Libraries("{text}raw \{\n    print(cos(0.0))\n}\n")) == "m")
+    check(Libraries("{text}print(1)\n").Count == 0)
+}
+
+List<string> Libraries(string text) {
+    mut libraries = List<string>()
+    match Linkable("t.kz", text.Bytes, false, Granted(), Unbuilt()) {
+        Module m => libraries = m.Libraries
+        Fail f => libraries.Add(f.Text)
+    }
+
+    return libraries
 }

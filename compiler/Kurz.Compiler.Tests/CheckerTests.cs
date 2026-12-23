@@ -6422,6 +6422,22 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void A_raw_form_that_takes_no_pointer_keeps_a_path_through_a_mut_field_narrowed()
+    {
+        // N9 with R10, R14 to R16: the programs of stage 1's test block "a raw form that takes no pointer keeps ..."; `@` stands between the test and the use
+        const string raw = "extern \"C\" {\n    int f(int a)\n}\nclass A(mut string? E)\na = A(\"x\")\nraw {\n    p = Ptr<int>(0)\n    q = List<int>.Allocate(1)\n    b = string.Allocate(1)\n    mut ps = [p]\n    if a.E != null {\n        @\n        print(a.E.Bytes.Count)\n    }\n    print(p == q && b == null && ps.Count > 0)\n}\n";
+        foreach (var kept in new[] { "print(SizeOf<int>())", "print(Ptr<int>(8) == p)", "print(string.Allocate(1) == b)", "print(List<int>.Allocate(1) == q)", "print(Bytes.Allocate(1) == b)", "ps.Clear()" })
+        {
+            Clean(raw.Replace("@", kept, StringComparison.Ordinal), grants: "raw native");
+        }
+
+        foreach (var ended in new[] { "print(Ptr<int>(p) == q)", "print(long(p))", "ps.Add(p)", "print(string.FromRaw(b, 1))", "print(List<int>.FromRaw(q, 1))", "*q = 1", "print(f(1))" })
+        {
+            Assert.Equal([(ErrorIds.NullableUnchecked, 13)], Errors(raw.Replace("@", ended, StringComparison.Ordinal), grants: "raw native"));
+        }
+    }
+
+    [Fact]
     public void A_path_through_a_mut_field_of_an_instance_stays_narrowed_up_to_the_next_call_or_assignment()
     {
         // N9: a test narrows it, and a call, `print` and an interpolation of an instance among them (A5), or an assignment ends that; an

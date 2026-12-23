@@ -728,7 +728,14 @@ at the block the append let go of. A string that is appended to itself, `s = "{s
 its block, through the standard library's `ListHasRoomFor` and `ListReserve`, and with one makes a block (X16). It reads `static mut` and `thread static mut` at the top level of a file (R13), a global of the
 module, one of each thread for the second, of a number, a `bool`, a time of 64 bits, a value of an enum and a raw pointer, whose first value is a constant,
 read and written in a `raw` block alone, else `raw-required`; `static-state` for one without the grant `raw`, with `pub`, without a first
-value, whose value is no constant, or whose type holds a counted reference; and `redeclared` for a name the file declares twice (V9). It reads `args`, the
+value, whose value is no constant, or whose type holds a counted reference; and `redeclared` for a name the file declares twice (V9). It reads a block of C functions, `extern "C" {` and `extern "C" in "lib" {`,
+at the top level of a file, `syntax` elsewhere and `native-not-allowed` without the grant `native`, whose declarations may have default
+values and a `...` at their end, `native-type` for a `mut` parameter and for a type that does not cross to C (R16); the call of one in a
+`raw` block, with an argument by the name of its parameter, and with further ones in the place of the `...`, `native-type` for one C would
+widen and one that does not cross; a function of the file in the C calling convention, `extern "C" long F(long x)`, called without a `raw`
+block; and the type of a C function, `extern "C" (long) => long`, with its nullable form, whose values are the names of such functions
+and which is called in a `raw` block (R17). A name that C declares is the file's one name of it, `redeclared` at the second (V9). The
+libraries the blocks name are linked where a program calls or names a function of theirs. It reads `args`, the
 program's arguments, a `List<string>` without `mut`, made before the first statement of a top-level code that names it, whose
 argument that is no UTF-8 ends the process with `invalid-argument` (S13); `eprint`, which writes to standard error, a name every
 file sees (A17); a top-level `return` with a value, held to `int`, which ends the program with that exit code at once (F17); and
@@ -778,7 +785,7 @@ is its statement or the value that declares a variable whole (M7). In that subse
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
 `cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`,
 `equals-method`, `ambiguous-call`, `duplicate-function`, `reserved-word`, `throw-needs-value`, `static-mismatch`, `static-state`, `static-cycle`, `constructor-must-chain`,
-`field-unassigned`, `equal-by-unknown`, `mutable-key`, `weak-value`, `weak-not-nullable`, `raw-not-allowed`, `raw-required` and `counted-pointee`, as the
+`field-unassigned`, `equal-by-unknown`, `mutable-key`, `weak-value`, `weak-not-nullable`, `raw-not-allowed`, `raw-required`, `counted-pointee`, `native-not-allowed`, `native-type` and `default-not-constant`, as the
 rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
 change of case given an argument that none of their forms takes, which it reads before it says `not supported` to a change
@@ -903,7 +910,9 @@ values of an unnamed union, a map as a case of a named union, a nullable type as
 whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
 pointer to a `data` value, a union or a value of an enum, `&` before a field, an item or what a pointer points to, the text of a value that holds a pointer and `==`, `Contains` and
 `IndexOf` on one, a pointer as a map's value or a case of a named union, `n + p`, state outside a function of a `data` type,
-the address of one and a variable named as one, a `raw` block without the
+the address of one and a variable named as one, a variable named as a C function, a lambda where the type of a C function stands, a
+comparison of two C functions and the text of one, the value of a C function that takes `...`, a name that starts with `_`, a call of a C function
+whose arguments do not fit its parameters, a default value of a parameter and an argument by name but for a C declaration's, a `raw` block without the
 grant that holds an error too, a time of a
 count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a count of a unit of bytes, a second method of one name, an argument of a call of a name with more than one
