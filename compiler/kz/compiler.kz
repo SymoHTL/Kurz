@@ -10812,15 +10812,14 @@ void | Fail EmitAssign(Emit e, Assign a) {
         return Unsupported(a.Line, ArmAssigns())
     }
 
-    if EmitAppend(e, a.Value, a.Id, v) {
-        Unchangeable(e)
-        Assigned(e, v.Slot, v.Type, v.Type, 1)
-        return
+    mut stored = v.Type
+    if !EmitAppend(e, a.Value, a.Id, v) {
+        value = Owned(e, Given(e, a.Value, v.Type))
+        given = Coerce(e, value, v.Type, a.Line)
+        StoreOver(e, given, v.Slot)
+        stored = value.Type
     }
 
-    value = Owned(e, Given(e, a.Value, v.Type))
-    given = Coerce(e, value, v.Type, a.Line)
-    StoreOver(e, given, v.Slot)
     // N9: the assignment of a variable the function declares, after its value, assigns no field, and ends what was known of the paths
     // through a `weak` reference alone (EndWeak); one of a `mut` parameter names a place of the caller's, a field that a path reads
     // among them, and ends what was known of every path a call can change (Unchangeable), as the C# checker's `AssignsOwn` tells them apart
@@ -10830,7 +10829,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
         Unchangeable(e)
     }
 
-    Assigned(e, v.Slot, v.Type, value.Type, 1)
+    Assigned(e, v.Slot, v.Type, stored, 1)
 }
 
 // D4, M4: a field of a `data` value assigned through the `mut` local variable that holds it, written in the variable's own place,
@@ -14720,6 +14719,8 @@ Value | Fail PointerWrite(Emit e, Call c, Value pointer) {
 
     given = Coerce(e, read, place.Type, LineOf(value))
     Line(e, "  store {Ir(place.Type)} {given.Ir}, ptr {place.Ir}")
+    // N9: a write through a pointer, `*p = v` and `p[i] = v`, can reach any place a call can change; EmitCall reads no `[]=` as a call
+    Unchangeable(e)
     return Value(VoidType(), "", false)
 }
 
@@ -26011,7 +26012,7 @@ test "a raw form that takes no pointer keeps what is known of a path through a m
         check(Verdict("{head}{kept}{shown}") == "ok true")
     }
 
-    for ended in ["print(Ptr<int>(p) == q)", "print(long(p))", "ps.Add(p)", "print(string.FromRaw(b, 1))", "print(List<int>.FromRaw(q, 1))", "*q = 1", "print(f(1))"] {
+    for ended in ["print(Ptr<int>(p) == q)", "print(long(p))", "ps.Add(p)", "print(string.FromRaw(b, 1))", "print(List<int>.FromRaw(q, 1))", "*q = 1", "q[0] = 1", "(q + 0)[0] = 1", "print(f(1))"] {
         check(Verdict("{head}{ended}{shown}") == "13 nullable-unchecked")
     }
 }
@@ -26021,6 +26022,8 @@ test "a string appended to itself grows in its block where nothing else holds it
     check(Writes("mut s = \"a\"\ns = \"\{s}b\"\nprint(s)\n", grows))
     check(Writes("mut s = \"a\"\nn = 1\ns = \"\{s}\{n}\{s}\"\nprint(s)\n", grows) && Writes("mut s = \"a\"\ns = \"\{s}\{s}\"\nprint(s)\n", "icmp ne ptr "))
     check(!Writes("mut s = \"a\"\ns = \"b\{s}\"\nprint(s)\n", grows))
+    // N9: it is the assignment of a variable the function declares, which keeps what is known of a path through a `mut` field
+    check(Verdict("class A(mut string? E)\na = A(\"x\")\nmut s = \"a\"\nif a.E != null \{\n    s = \"\{s}b\"\n    print(a.E.Bytes.Count)\n}\nprint(s)\n") == "ok true")
     check(!Writes("mut s = \"a\"\nt = \"b\"\ns = \"\{t}\{s}\"\nprint(s)\n", grows))
     check(!Writes("mut s = \"a\"\ns = \"\{s}\"\nprint(s)\n", grows))
     check(!Writes("mut n = 1\nn = 2\nt = \"\{n}b\"\nprint(t)\n", grows))

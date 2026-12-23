@@ -6431,7 +6431,7 @@ public sealed class CheckerTests
             Clean(raw.Replace("@", kept, StringComparison.Ordinal), grants: "raw native");
         }
 
-        foreach (var ended in new[] { "print(Ptr<int>(p) == q)", "print(long(p))", "ps.Add(p)", "print(string.FromRaw(b, 1))", "print(List<int>.FromRaw(q, 1))", "*q = 1", "print(f(1))" })
+        foreach (var ended in new[] { "print(Ptr<int>(p) == q)", "print(long(p))", "ps.Add(p)", "print(string.FromRaw(b, 1))", "print(List<int>.FromRaw(q, 1))", "*q = 1", "q[0] = 1", "(q + 0)[0] = 1", "print(f(1))" })
         {
             Assert.Equal([(ErrorIds.NullableUnchecked, 13)], Errors(raw.Replace("@", ended, StringComparison.Ordinal), grants: "raw native"));
         }
