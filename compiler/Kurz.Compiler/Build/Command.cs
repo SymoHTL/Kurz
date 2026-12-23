@@ -737,7 +737,8 @@ public static partial class Command
     /// gives a union of the runtime's types; a file written whole (S6), <c>rt.sys.OpenFile.</c>, <c>rt.sys.WriteFile.</c>, on Windows <c>rt.sys.WriteHandle.</c>, and
     /// <c>rt.sys.CloseFile.</c>;
     /// and the strings of a list joined (X6), <c>std.Join.</c>; a string split (X5), <c>std.Split.</c>;
-    /// and a part of a string replaced (X5), <c>std.Replace.</c>; and the text of a <c>double</c> and of a <c>float</c> (A8, A14),
+    /// and a part of a string replaced (X5), <c>std.Replace.</c>; and a string appended to in place (X16), <c>std.ListHasRoomFor.</c>,
+    /// <c>std.ListReserve.</c>, <c>std.BytesEnd.</c> and <c>std.BytesAdded.</c>; and the text of a <c>double</c> and of a <c>float</c> (A8, A14),
     /// <c>rt.common.TextOfDouble.</c> and <c>rt.common.TextOfFloat.</c>, and with a format (X13), <c>rt.common.FormatDouble.</c> and
     /// <c>rt.common.FormatFloat.</c>; and the text of a duration (A12), <c>rt.common.TextOfDuration.</c>; and the reading of the wall clock
     /// (S15), <c>rt.sys.Now.</c>, and the text of a timestamp (A16), <c>rt.common.TextOfTimestamp.</c>; and the end of a <c>throw</c> (O6),
@@ -756,6 +757,7 @@ public static partial class Command
         + "print(string.Join(s, ys))\n"
         + "print(u.Split(s))\n"
         + "print(u.Replace(s, t))\n"
+        + "mut grows = s\ngrows = \"{grows}{n}\"\nprint(grows)\n"
         + "d = n / 2.0\nf = float(d)\nprint(d)\nprint(f)\nprint(\"{d:F1}{f:F1}\")\n"
         + "match File.WriteAll(s, b) {\n    IoError x => print(x.Code)\n    else => print(0)\n}\n"
         + "match Command.New(s).Args(ys).Input(b).Output() {\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x.Code)\n    ExitError x => print(x.Program)\n}\n"

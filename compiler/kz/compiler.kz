@@ -26,6 +26,7 @@ int Main(List<string> words) {
     mut files = List<string>()
     mut runtimePath = ""
     mut output = ""
+    mut allow = List<string>()
     mut at = 1
     while at < words.Count {
         word = words[at]
@@ -34,6 +35,10 @@ int Main(List<string> words) {
         } else if word == "--runtime" && runtimePath == "" && at + 1 < words.Count {
             at = at + 1
             runtimePath = words[at]
+        } else if word == "--allow" && at + 1 < words.Count && IsGrant(words[at + 1]) && !Has(allow, words[at + 1]) {
+            // R7: a grant of the package the file stands in, which the caller reads (section 8), so that no source grants itself one
+            at = at + 1
+            allow.Add(words[at])
         } else if word == "-o" && building && output == "" && at + 1 < words.Count {
             at = at + 1
             output = words[at]
@@ -77,7 +82,7 @@ int Main(List<string> words) {
     if !building {
         mut failed = 0
         for file in files {
-            if !CheckFile(file, runtime) {
+            if !CheckFile(file, allow, runtime) {
                 failed = failed + 1
             }
         }
@@ -100,14 +105,17 @@ int Main(List<string> words) {
     }
 
     if words[0] == "ir" {
-        return WriteIr(files[0], runtime, output, release)
+        return WriteIr(files[0], allow, runtime, output, release)
     }
 
-    return Build(files[0], runtime, output, release)
+    return Build(files[0], allow, runtime, output, release)
 }
 
+// R7, R16: the grants `--allow` takes, the ones the C# compiler reads: `raw`, `native` and `keywords`.
+bool IsGrant(string word) => word == "raw" || word == "native" || word == "keywords"
+
 int Usage() {
-    eprint("usage: stage1 build [--release] <file.kz> --runtime <runtime.ll> -o <output>\n       stage1 ir [--release] <file.kz> --runtime <runtime.ll> -o <file.ll>\n       stage1 check --runtime <runtime.ll> <file.kz>...")
+    eprint("usage: stage1 build [--release] [--allow <grant>]... <file.kz> --runtime <runtime.ll> -o <output>\n       stage1 ir [--release] [--allow <grant>]... <file.kz> --runtime <runtime.ll> -o <file.ll>\n       stage1 check [--allow <grant>]... --runtime <runtime.ll> <file.kz>...")
     return 1
 }
 
@@ -148,19 +156,19 @@ Runtime | Fail LoadRuntime(string path) {
     return runtime
 }
 
-bool CheckFile(string file, Runtime runtime) {
+bool CheckFile(string file, List<string> allow, Runtime runtime) {
     mut ok = false
     match File.ReadAll(file) {
-        Bytes source => ok = Checked(file, source, runtime)
+        Bytes source => ok = Checked(file, source, allow, runtime)
         IoError x => Failure("the source cannot be read", "{x}", "name a Kurz source file that can be read")
     }
 
     return ok
 }
 
-bool Checked(string file, Bytes source, Runtime runtime) {
+bool Checked(string file, Bytes source, List<string> allow, Runtime runtime) {
     mut ok = false
-    match Compile(file, source, false, runtime) {
+    match Compile(file, source, false, allow, runtime) {
         Bytes ir => ok = ir.Count > 0
         Fail f => Report(file, f)
     }
@@ -179,11 +187,11 @@ void Report(string file, Fail f) {
 // `stage1 ir`: the IR of the module stage 1 makes of the file, nothing joined or linked to it, written to the output, which a build
 // of the compiler written in Kurz by itself compares with stage 1's (section 2, issue 763; the command and its spelling assumed);
 // 0, or 1 with the failure written.
-int WriteIr(string file, Runtime runtime, string output, bool release) {
+int WriteIr(string file, List<string> allow, Runtime runtime, string output, bool release) {
     mut code = 1
     match File.ReadAll(file) {
         Bytes source => {
-            match Compile(file, source, release, runtime) {
+            match Compile(file, source, release, allow, runtime) {
                 Bytes ir => code = Written(output, ir)
                 Fail f => Report(file, f)
             }
@@ -208,7 +216,7 @@ int Written(string output, Bytes ir) {
     return code
 }
 
-int Build(string file, Runtime runtime, string output, bool release) {
+int Build(string file, List<string> allow, Runtime runtime, string output, bool release) {
     mut source = Bytes()
     mut read = true
     match File.ReadAll(file) {
@@ -224,7 +232,7 @@ int Build(string file, Runtime runtime, string output, bool release) {
     }
 
     mut code = 1
-    match Compile(file, source, release, runtime) {
+    match Compile(file, source, release, allow, runtime) {
         Bytes ir => {
             if runtime.Object != "" {
                 fault = ObjectFault(runtime)
@@ -785,6 +793,7 @@ bool IsKeyword(string word) => match word {
     "instant" => true
     "duration" => true
     "longduration" => true
+    "longtimestamp" => true
     "timestamp" => true
     "double" => true
     "float" => true
@@ -792,6 +801,9 @@ bool IsKeyword(string word) => match word {
     "equal" => true
     "by" => true
     "weak" => true
+    "raw" => true
+    "Ptr" => true
+    "SizeOf" => true
     else => false
 }
 
@@ -871,8 +883,9 @@ bool IsRealWord(string word) => word == "double" || word == "float"
 bool IsIntegerWord(string word) => word == "int" || word == "long" || word == "byte" || word == "sbyte" || word == "short" || word == "ushort" || word == "uint" || word == "ulong"
 
 // T13, T24, T29, T36, S25: `duration`, a span of time, `timestamp`, a time of the wall clock from 1970-01-01, and `instant`, a reading
-// of the monotonic clock, each the `i64` of its nanoseconds, and `longduration`, the `i128` of a span's; `longtimestamp` is not read.
-bool IsTime(string word) => word == "instant" || word == "duration" || word == "timestamp" || word == "longduration"
+// of the monotonic clock, each the `i64` of its nanoseconds, and `longduration` and `longtimestamp`, the `i128` of a span's and of a
+// time's.
+bool IsTime(string word) => word == "instant" || word == "duration" || word == "timestamp" || word == "longduration" || word == "longtimestamp"
 
 // L14: the nanoseconds of a unit of time, 0 for a word that is none; a unit of bytes is not read.
 long UnitFactor(string unit) => match unit {
@@ -908,11 +921,9 @@ bool IsRefused(string word) => match word {
     "static" => true
     "virtual" => true
     "override" => true
-    "raw" => true
     "use" => true
     "decimal" => true
     "char" => true
-    "longtimestamp" => true
     "asm" => true
     "naked" => true
     "extern" => true
@@ -921,8 +932,6 @@ bool IsRefused(string word) => match word {
     "spawn" => true
     "send" => true
     "impl" => true
-    "Ptr" => true
-    "SizeOf" => true
     "thread" => true
     "closed" => true
     "const" => true
@@ -1578,7 +1587,8 @@ string | Fail LexSign(Bytes source, int at, int line) {
             return Cut(source, at, at + 2)
         }
 
-        if d == 37 || d == 61 || d == c || d == 62 || (c == 42 && d == 47) || (c == 47 && d == 42) {
+        // R10: `**` is two signs `*`, a pointer to a pointer, and a `*` before the `>` of a list's type closes a pointer's
+        if d == 37 || d == 61 || (d == c && c != 42) || (d == 62 && c != 42) || (c == 42 && d == 47) || (c == 47 && d == 42) {
             return Unsupported(line, "the operator `{Cut(source, at, at + 2)}`")
         }
 
@@ -1684,7 +1694,8 @@ string | Fail LexSign(Bytes source, int at, int line) {
 // none is known; a name the parser read where a type stands, before the checker finds the type it names; and a `data` type or an
 // `enum` of the file (D1, D12), by its name; and a union (D9, D22), by its key (Shape), the cases of a written union joined by
 // `|` where the parser reads them; and a list (M9), by the name of its item's type (ItemOf), which holds no type of the tree, so that
-// no type of the tree reaches a union through it; and a `weak` reference to an instance (R3), by the name of its class.
+// no type of the tree reaches a union through it; and a `weak` reference to an instance (R3), by the name of its class; and a raw
+// pointer (R10, R14), by the name of the type it points to, `void` for the untyped one.
 data Prim(string Name)
 data Named(string Name)
 data DataOf(string Name)
@@ -1693,7 +1704,8 @@ data UnionOf(string Key)
 data ListOf(string Key)
 data MapOf(string Key, string Value)
 data WeakOf(string Target)
-union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf)
+data PtrOf(string Key)
+union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf, PtrOf)
 
 Type NoType() => Prim("")
 
@@ -1719,6 +1731,18 @@ Type LongDurationType() => Prim("longduration")
 
 // T29: a span of time, a `duration` or a `longduration`.
 bool IsSpan(Type type) => type == DurationType() || type == LongDurationType()
+
+Type LongTimestampType() => Prim("longtimestamp")
+
+// T29: a time of the wall clock, a `timestamp` or a `longtimestamp`.
+bool IsStamp(Type type) => type == TimestampType() || type == LongTimestampType()
+
+// T29: a time type of 128 bits, beside which the narrow one of its pair widens.
+bool IsWideTime(Type type) => type == LongDurationType() || type == LongTimestampType()
+
+// T29: whether a time value widens into a type, its sign extended: a `duration` into a `longduration`, a `timestamp` into a
+// `longtimestamp`.
+bool TimeWidens(Type from, Type to) => (from == DurationType() && to == LongDurationType()) || (from == TimestampType() && to == LongTimestampType())
 
 Type TimestampType() => Prim("timestamp")
 
@@ -1760,6 +1784,7 @@ string TypeName(Type type) {
         ListOf l => name = ListName(l.Key)
         MapOf m => name = "Map<{m.Key}, {m.Value}>"
         WeakOf w => name = "weak {w.Target}?"
+        PtrOf p => name = "{p.Key}*"
     }
 
     return name
@@ -1821,7 +1846,9 @@ data Throw(int Line, bool Valued, Expr Value)
 data Block(List<Stmt> Items)
 data MatchStmt(int Line, Expr Subject, List<MatchArm> Arms)
 data Handle(int Line, Rescue Value)
-union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw)
+// R7: a `raw` block.
+data RawBlock(int Line, Block Body)
+union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw, RawBlock)
 
 data Param(int Line, Type Type, string Id, bool Mut)
 // A function, or a method of a class (K7), named by its class and its name, which takes the instance first as `this`, and called
@@ -1897,6 +1924,7 @@ int StatementLine(Stmt s) {
         MatchStmt a => line = a.Line
         Handle a => line = a.Line
         Throw a => line = a.Line
+        RawBlock a => line = a.Line
     }
 
     return line
@@ -2120,11 +2148,13 @@ int TypeLength(Cursor c, int ahead) {
 }
 
 // The tokens of one type: a word of a type or `void`, `List`, `<`, a type and `>`, `Map`, `<`, a type, `,`, a type and `>` (M9), or
-// a type in parentheses, each with a `?` after it (N1), and with `weak` before it (R3).
+// a type in parentheses, each with a `?` after it (N1) or a `*` for each pointer (R10), and with `weak` before it (R3).
 int OneTypeLength(Cursor c, int ahead) {
-    n = BareTypeLength(c, ahead)
-    if n > 0 && IsSign(PeekAt(c, ahead + n), "?") {
-        return n + 1
+    mut n = BareTypeLength(c, ahead)
+    mut nullable = false
+    while n > 0 && (IsSign(PeekAt(c, ahead + n), "*") || (IsSign(PeekAt(c, ahead + n), "?") && !nullable)) {
+        nullable = IsSign(PeekAt(c, ahead + n), "?")
+        n = n + 1
     }
 
     return n
@@ -2200,16 +2230,23 @@ Type | Fail ParseType(Cursor c) {
 }
 
 // One written type: a word of a type or `void`, `List<T>` or `Map<K, V>` (M9), read as the name `List<T>` or `Map<K, V>` of the type
-// it names, or a type in parentheses, a union's name in them, and with `?` after it the name with `?` after it (N1), which the checker
-// reads (Resolve).
+// it names, or a type in parentheses, a union's name in them, and with `?` after it the name with `?` after it (N1), and with `*` after
+// it the name with `*` after it, a pointer to it (R10), which the checker reads (Resolve). A pointer holds `null` itself, so a `?` after
+// one is `syntax`.
 Type | Fail ParseOneType(Cursor c) {
-    bare = ParseBareType(c)
-    if IsSign(Peek(c), "?") {
-        Take(c)
-        return Named("{TypeName(bare)}?")
+    mut type = ParseBareType(c)
+    mut last = ""
+    while IsSign(Peek(c), "*") || (IsSign(Peek(c), "?") && last != "?") {
+        suffix = Take(c)
+        if last == "*" && suffix.Text == "?" {
+            return Fail(suffix.Line, "syntax", "a pointer holds `null` itself and takes no `?` (R10)")
+        }
+
+        last = suffix.Text
+        type = Named("{TypeName(type)}{last}")
     }
 
-    return bare
+    return type
 }
 
 Type | Fail ParseBareType(Cursor c) {
@@ -2983,7 +3020,7 @@ List<Param> | Fail ParseParameters(Cursor c) {
         }
 
         kind = Peek(c)
-        if !IsTypeWord(kind) && !IsSign(kind, "(") && !IsWord(kind, "weak") {
+        if !IsTypeWord(kind) && !IsSign(kind, "(") && !IsWord(kind, "weak") && !(IsWord(kind, "void") && IsSign(PeekAt(c, 1), "*")) {
             return Unexpected(Take(c))
         }
 
@@ -3084,6 +3121,10 @@ Stmt | Fail ParseStatement(Cursor c) {
         }
     }
 
+    if IsSign(t, "*") || IsSign(t, "(") {
+        return ParsePointerWrite(c)
+    }
+
     if t.Kind != Tk.Word {
         return Unexpected(t)
     }
@@ -3091,6 +3132,23 @@ Stmt | Fail ParseStatement(Cursor c) {
     word = t.Text
     if word == "pub" {
         return Unsupported(t.Line, "the word `pub`")
+    }
+
+    if word == "raw" {
+        // R7
+        Take(c)
+        body = ParseBlockAfter(c, t.Line)
+        return RawBlock(t.Line, body)
+    }
+
+    if (word == "Ptr" || word == "SizeOf") && IsSign(PeekAt(c, 1), "=") {
+        // L12, as ParseDeclare reads a core word where a variable's name stands
+        return Fail(t.Line, "reserved-word", "`{word}` is a core word and cannot be the name of a variable (L12)")
+    }
+
+    if (word == "void" && IsSign(PeekAt(c, 1), "*")) || (IsCapital(t) && IsSign(PeekAt(c, 1), "*")) {
+        // R10: a declaration of a pointer's type, `void* p = ...` and `Bytes* p = ...`
+        return ParseDeclare(c)
     }
 
     if word == "if" {
@@ -3231,11 +3289,50 @@ Stmt | Fail ParseStatement(Cursor c) {
     return Unexpected(after)
 }
 
+// R10: `*p = value`, a write through a pointer, read as the call of `*=` with the pointer and the value, and `(p + 1)[0] = value`, the
+// call of `[]=` as ParseItemWrite reads it, whose value may stand on the line after the `=` (L4); a field written through a pointer and
+// every other statement that starts with a `*` or a `(` are not read.
+Stmt | Fail ParsePointerWrite(Cursor c) {
+    line = Peek(c).Line
+    target = ParseExpr(c)
+    equals = Take(c)
+    if !IsSign(equals, "=") {
+        return Unsupported(line, "a statement that starts with an operator or a parenthesis and assigns nothing")
+    }
+
+    mut callee = ""
+    mut args = List<Expr>()
+    match target {
+        Unary u => {
+            if u.Op == "*" {
+                callee = "*="
+                args.Add(u.Operand)
+            }
+        }
+        Call k => {
+            if k.Callee == "[]" {
+                callee = "[]="
+                args.AddRange(k.Args)
+            }
+        }
+        else => callee = ""
+    }
+
+    if callee == "" {
+        return Unsupported(line, "an assignment to another place than what a pointer points to")
+    }
+
+    SkipNewlines(c)
+    args.Add(ParseExpr(c))
+    return Run(line, Call(line, callee, args))
+}
+
 // M9, M4: `name[i] = value`, the write of an item of a list through the variable that holds it, read as the call of `[]=` with the
 // list, the position and the value, whose value may stand on the line after the `=` (L4); an item of an item, a part and a
 // statement of an item that writes nothing are not read.
 Stmt | Fail ParseItemWrite(Cursor c) {
     target = ParsePrimary(c)
+
     equals = Take(c)
     if !IsSign(equals, "=") {
         return Unsupported(equals.Line, "a statement that starts with an item of a list and writes none")
@@ -3882,7 +3979,33 @@ Expr | Fail ParseUnary(Cursor c) {
         return Unary(t.Line, t.Text, operand)
     }
 
+    if IsSign(t, "*") || IsSign(t, "&") {
+        // R10: `*p`, what a pointer points to, and `&x`, the pointer to a place, which bind as `-` does; `&` of what is no place is `syntax`
+        Take(c)
+        operand = ParseUnary(c)
+        if t.Text == "&" && !IsPlace(operand) {
+            return Fail(t.Line, "syntax", "`&` takes a variable, a field, an element or what a pointer points to (R10)")
+        }
+
+        return Unary(t.Line, t.Text, operand)
+    }
+
     return ParsePrimary(c)
+}
+
+// R10: whether an expression is a place `&` takes, as the C# parser's `IsPlace` reads it: a name, what a pointer points to, and an item
+// or a member with no `?.` or `?[` on its way.
+bool IsPlace(Expr x) {
+    mut place = false
+    match x {
+        Name n => place = n.Id != "null" && n.Id != "this" && !IsType(n.Id)
+        Unary u => place = u.Op == "*"
+        Call k => place = k.Callee == "[]" && !InChain(k.Args[0])
+        Member m => place = !InChain(x)
+        else => place = false
+    }
+
+    return place
 }
 
 // A primary expression (ParseAtom) and the members read after it with a dot, a field (D1, D14), a value of an enum (D12) and its
@@ -4093,6 +4216,17 @@ Expr | Fail ParseAtom(Cursor c) {
     if (IsWord(Peek(c), "List") || IsWord(Peek(c), "Map")) && IsSign(PeekAt(c, 1), "<") {
         line = Peek(c).Line
         type = ParseOneType(c)
+        if IsWord(PeekAt(c, 1), "FromRaw") || IsWord(PeekAt(c, 1), "Allocate") {
+            // R15: `List<T>.FromRaw(p, n)` and `List<T>.Allocate(n)`, the call of the type's name and the function's
+            dot = Take(c)
+            member = Take(c)
+            if !IsSign(dot, ".") || !IsSign(Peek(c), "(") {
+                return Unexpected(member)
+            }
+
+            return Call(line, "{TypeName(type)}.{member.Text}", ParseArguments(c))
+        }
+
         if !IsSign(Peek(c), "(") {
             return Unexpected(Peek(c))
         }
@@ -4101,6 +4235,10 @@ Expr | Fail ParseAtom(Cursor c) {
     }
 
     t = Take(c)
+    if IsWord(t, "Ptr") || IsWord(t, "SizeOf") {
+        return ParseTypeCall(c, t)
+    }
+
     if t.Kind == Tk.Word && (IsIntegerWord(t.Text) || IsRealWord(t.Text)) && IsSign(Peek(c), "(") {
         return Call(t.Line, t.Text, ParseArguments(c))
     }
@@ -4181,6 +4319,37 @@ Expr | Fail ParseAtom(Cursor c) {
     }
 
     return Unexpected(t)
+}
+
+// R14: `Ptr<T>(x)`, a pointer of the type to an address, and `SizeOf<T>()`, the bytes of a value of the type, each read as the call of
+// the word with its type; one type and that many values, else `syntax`, as the C# parser reads them.
+Expr | Fail ParseTypeCall(Cursor c, Token word) {
+    if !IsSign(Peek(c), "<") {
+        return Unsupported(word.Line, "the word `{word.Text}` without a type")
+    }
+
+    Take(c)
+    type = ParseType(c)
+    close = Take(c)
+    if IsSign(close, ",") {
+        return Fail(word.Line, "syntax", "`{word.Text}` takes one type (R14)")
+    }
+
+    if !IsSign(close, ">") || !IsSign(Peek(c), "(") {
+        return Unexpected(close)
+    }
+
+    args = ParseArguments(c)
+    mut wanted = 0
+    if word.Text == "Ptr" {
+        wanted = 1
+    }
+
+    if args.Count != wanted {
+        return Fail(word.Line, "syntax", "`{word.Text}` takes {wanted} values in its parentheses (R14)")
+    }
+
+    return Call(word.Line, "{word.Text}<{TypeName(type)}>", args)
 }
 
 // L6, X13: a string literal with holes, its parts in their order: a text, and a hole, with its format. Each hole is parsed here, as
@@ -4387,7 +4556,8 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // initial values are being read, each reading the one after it (K20, StaticValue). `Building` is whether the block read is that of a
 // constructor that calls no other (K14, Construction), `Leaves` what held at each `return` of it, and `Chains` holds for each
 // constructor whose `: this(...)` was read the one of the body it calls, both by their names among the functions (Chain). `WeakAt` holds
-// the names of the classes a `weak` reference of the file can point at (Pointed).
+// the names of the classes a `weak` reference of the file can point at (Pointed). `Fielded` is
+// whether every type of the file has its fields. `Allow` holds the grants of the file's package (R7), and `Raw` how many `raw` blocks stand around the code read.
 class Emit(
     string File,
     bool Release,
@@ -4445,6 +4615,7 @@ class Emit(
     mut Map<string, int> CountAt,
     mut Map<string, int> Blocks,
     mut List<string> Others,
+    mut bool Fielded,
     mut Map<string, int> Seen,
     mut int Unit,
     mut bool InTest,
@@ -4475,7 +4646,9 @@ class Emit(
     mut bool Building,
     mut List<Jump> Leaves,
     mut Map<string, string> Chains,
-    Map<string, int> WeakAt)
+    Map<string, int> WeakAt,
+    List<string> Allow,
+    mut int Raw)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -4483,7 +4656,7 @@ class Emit(
 // union of the cases `Cases` names; in the arm of a `void` case nothing (2), and in an arm `else` that takes a `void` case nothing (3).
 data BareCase(int Kind, Value Value, List<Type> Cases)
 
-Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
+Bytes | Fail Compile(string file, Bytes source, bool release, List<string> allow, Runtime rt) {
     mut utf8 = false
     match string.FromUtf8(source) {
         string text => utf8 = text.Bytes.Count >= 0
@@ -4504,7 +4677,7 @@ Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
         }
     }
 
-    return Generate(file, release, rt, program, once, Pointed(tokens))
+    return Generate(file, release, allow, rt, program, once, Pointed(tokens))
 }
 
 // Section 3, R3: the classes a `weak` reference of the file can point at, by their names: the word after each `weak` of the file and of the
@@ -4599,7 +4772,7 @@ List<int> | Fail Lonely(List<Token> tokens, List<int> spans) {
     for i in 1..<last {
         t = tokens[i]
         before = tokens[i - 1]
-        if IsName(t) && !IsCapital(t) && count["{region[i]} {t.Text}"] == 1 && IsSign(tokens[i + 1], "=") && (Ends(before) || IsWord(before, "mut") || IsTypeWord(before) || IsSign(before, ">")) {
+        if IsName(t) && !IsCapital(t) && count["{region[i]} {t.Text}"] == 1 && IsSign(tokens[i + 1], "=") && (Ends(before) || IsWord(before, "mut") || IsTypeWord(before) || IsSign(before, ">") || (i > 1 && IsSign(before, "*") && !Ends(tokens[i - 2]))) {
             lines.Add(t.Line)
         }
     }
@@ -4662,8 +4835,8 @@ int FirstNode(Runtime rt) {
     return rt.Free
 }
 
-Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed)
+Bytes | Fail Generate(string file, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed) {
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0)
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -4984,6 +5157,7 @@ void | Fail Declarations(Emit e) {
     }
 
     HoldsItself(e)
+    e.Fielded = true
     // K8, R3: a field that holds a `weak` reference is not read in the clause, nor by the C# checker (the record makes it `equal-by-weak`)
     for r in e.Records {
         for id in r.Clause {
@@ -5146,8 +5320,8 @@ void | Fail Unions(Emit e) {
                 ResolveWeak(e, name, p.Line)
             }
 
-            if name.EndsWith("?") || name.StartsWith("Map<") {
-                return Unsupported(p.Line, "a nullable type or a map as a case of a named union")
+            if name.EndsWith("?") || name.StartsWith("Map<") || name.EndsWith("*") {
+                return Unsupported(p.Line, "a nullable type, a map or a raw pointer as a case of a named union")
             }
 
             mut type = p.Type
@@ -6421,6 +6595,12 @@ void | Fail Showable(Emit e, Type type, int line) {
     }
 
     e.Seen = Map<string, int>()
+    if HoldsPointer(e, type) {
+        // R10: the C# checker says `not supported` to it too
+        return Unsupported(line, "the text of a value that holds a raw pointer")
+    }
+
+    e.Seen = Map<string, int>()
     if HoldsTexted(e, type) {
         return Unsupported(line, "the text of a value that holds an instance of a class or a `data` value whose type declares `Text()`")
     }
@@ -6430,6 +6610,39 @@ void | Fail Showable(Emit e, Type type, int line) {
         // stage 1 reads does not hold
         return Unsupported(line, "the text of an `ExitError`")
     }
+}
+
+// R10: whether a value of the type is or holds a raw pointer, each type walked once (`Seen`).
+bool HoldsPointer(Emit e, Type type) {
+    mut parts = List<Type>()
+    match type {
+        PtrOf => return true
+        DataOf d => {
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    parts.Add(f.Type)
+                }
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                parts = CasesOf(e, type)
+            }
+        }
+        ListOf l => parts = One(ItemOf(e, l))
+        MapOf m => parts = [KeyType(e, m.Key), KeyType(e, m.Value)]
+        else => parts = List<Type>()
+    }
+
+    for part in parts {
+        if HoldsPointer(e, part) {
+            return true
+        }
+    }
+
+    return false
 }
 
 bool HoldsClass(Emit e, Type type) => Holding(e, type, false)
@@ -6533,6 +6746,12 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         return ResolveWeak(e, name, line)
     }
 
+    if name.EndsWith("*") {
+        // R10: a pointer to the type before the `*`
+        pointee = Resolve(e, WordType(name.Substring(0, name.Bytes.Count - 1)), line, false)
+        return PointerTo(e, pointee, line, "a pointer")
+    }
+
     if name.EndsWith("?") {
         // N1: `T?`, the union of `T`, or of the cases of an unnamed union `T` written in parentheses, `(int | string)?`, and `null`
         inner = Resolve(e, WordType(name.Substring(0, name.Bytes.Count - 1)), line, false)
@@ -6570,6 +6789,11 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         // a class whose fields have no type here is read once every class has its fields (HeldKeys)
         if named == "" || !TheRecord(e, named).Class || e.Blocks.ContainsKey(named) {
             Keyed(e, key, line)
+        }
+
+        if IsPointer(value) {
+            // the C# checker says `not supported` to it too
+            return Unsupported(line, "a map whose values are raw pointers (M9, N1)")
         }
 
         if IsUnnamed(e, value) && (!IsNullable(e, value) || CasesOf(e, value).Count != 2) {
@@ -6612,6 +6836,57 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
     }
 
     return Unsupported(line, "a type that is none of the file's types and no `int`, `long`, `bool`, `string` or `byte`, nor a list of one")
+}
+
+// R10, R14: the pointer to a type that holds no counted reference, `void*` for `void`; a pointee that holds one is `counted-pointee` at
+// the line. A pointer to a `data` value or a union is not read, as the C# emitter lays none out, nor one to a value of an enum, whose
+// bytes the C# emitter counts by the enum's numbers.
+Type | Fail PointerTo(Emit e, Type pointee, int line, string what) {
+    if (IsData(pointee) || IsUnion(pointee)) && !e.Fielded {
+        return Unsupported(line, "a pointer to a `data` type or a union in the declaration of a type")
+    }
+
+    if Counted(e, pointee) {
+        return Fail(line, "counted-pointee", "{what} takes a type that holds no counted reference, and {Article(pointee)} holds one (R10)")
+    }
+
+    if IsData(pointee) || IsUnion(pointee) || (IsEnum(pointee) && !IsFlags(e, pointee)) || pointee == NoType() || pointee == NullType() {
+        return Unsupported(line, "a pointer to {Article(pointee)}")
+    }
+
+    return PtrOf(TypeName(pointee))
+}
+
+// R10: whether a value of the type is a raw pointer.
+bool IsPointer(Type type) {
+    mut found = false
+    match type {
+        PtrOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// R10: the type a pointer points to, found again from its name, `void` for the untyped pointer and for a type that is no pointer.
+Type Pointee(Emit e, Type type) {
+    mut pointee = VoidType()
+    match type {
+        PtrOf p => pointee = KeyType(e, p.Key)
+        else => pointee = VoidType()
+    }
+
+    return pointee
+}
+
+bool IsEnum(Type type) {
+    mut found = false
+    match type {
+        EnumOf => found = true
+        else => found = false
+    }
+
+    return found
 }
 
 // R3, R5: the type `weak T?` by its name (ParseBareType), a reference to an instance that does not keep it alive, as the C# checker's
@@ -6713,6 +6988,15 @@ bool HoldsWeak(Emit e, Type type) {
     return held
 }
 
+// R10: whether a value of the type holds a raw pointer (HoldsPointer), read afresh.
+bool HoldsRaw(Emit e, Type type) {
+    e.Seen = Map<string, int>()
+    return HoldsPointer(e, type)
+}
+
+// The refusal of `==` on a value that holds a raw pointer, which the C# compiler does not read.
+Fail RawEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a raw pointer (D3, M9, R10)")
+
 // The refusal of `==` on a value that holds a `weak` reference, as the C# checker does not read it.
 Fail WeakEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a `weak` reference (D3, M9, R3)")
 
@@ -6763,6 +7047,10 @@ Type KeyType(Emit e, string key) {
 
     if key.StartsWith("List<") {
         return ListOf(key.Substring(5, key.Bytes.Count - 6))
+    }
+
+    if key.EndsWith("*") {
+        return PtrOf(key.Substring(0, key.Bytes.Count - 1))
     }
 
     if e.RecordAt.ContainsKey(key) {
@@ -6887,17 +7175,17 @@ void | Fail Keyed(Emit e, Type key, int line) {
     }
 
     if kind == 2 {
-        return Unsupported(line, "a map whose keys are of another type than an `int`, a `long`, a `byte`, a `bool`, a value of an enum, a `string` or a class of such fields")
+        return Unsupported(line, "a map whose keys are of another type than an `int`, a `long`, a `byte`, a `bool`, a time of 64 bits, a value of an enum, a `string` or a class of such fields")
     }
 }
 
 // M9, K4, K5: whether a map of this compiler takes keys of the type, whose hash is the hash of the key's one word or of a string's bytes
-// (KeyHash), 0: an integer, a `bool`, a value of an enum, a `string`, and an instance of a class, hashed by its address where it
+// (KeyHash), 0: an integer, a `bool`, a time of 64 bits, a value of an enum, a `string`, and an instance of a class, hashed by its address where it
 // compares by identity and else by its fields that count, each of such a type (FieldsThatCount), each class read once (`Seen`); 1 for a
 // map, which takes no `==`; 2 for another type, and for a class held in a key whose `equal by` names a `mut` field, which section 14
 // leaves open (K12).
 int KeyKind(Emit e, Type type) {
-    if type == IntType() || type == LongType() || type == ByteType() || type == BoolType() || type == StringType() {
+    if type == IntType() || type == LongType() || type == ByteType() || type == BoolType() || type == StringType() || (IsTime(TypeName(type)) && !IsWideTime(type)) {
         return 0
     }
 
@@ -7127,6 +7415,7 @@ string PrimIr(string name) => match name {
     "duration" => "i64"
     "timestamp" => "i64"
     "longduration" => "i128"
+    "longtimestamp" => "i128"
     "double" => "double"
     "float" => "float"
     else => "void"
@@ -7144,6 +7433,7 @@ string Ir(Type type) {
         ListOf => ir = "ptr"
         MapOf => ir = "ptr"
         WeakOf => ir = "ptr"
+        PtrOf => ir = "ptr"
         Named => ir = "void"
     }
 
@@ -7326,8 +7616,8 @@ bool Assignable(Emit e, Type from, Type to) {
     }
 
     // T8, T23, T29: an integer widens into a wider one (Widens), an integer and a `float` into a floating-point type (RealWidens), and
-    // a `duration` into a `longduration`
-    return Widens(from, to) || RealWidens(from, to) || (from == DurationType() && to == LongDurationType())
+    // a time value into the wide one of its pair (TimeWidens)
+    return Widens(from, to) || RealWidens(from, to) || TimeWidens(from, to)
 }
 
 // T23, T26: whether a number widens into a floating-point type without a word, as the C# compiler's `Types.Widens` reads it: every
@@ -7417,6 +7707,7 @@ Size Sized(Emit e, Type type) {
             "duration" => Size(8, 8)
             "timestamp" => Size(8, 8)
             "longduration" => Size(16, 16)
+            "longtimestamp" => Size(16, 16)
             "double" => Size(8, 8)
             "float" => Size(4, 4)
             else => Size(0, 1)
@@ -7451,6 +7742,7 @@ Size Sized(Emit e, Type type) {
         ListOf => size = Size(8, 8)
         MapOf => size = Size(8, 8)
         WeakOf => size = Size(8, 8)
+        PtrOf => size = Size(8, 8)
         Named => size = Size(0, 1)
     }
 
@@ -8328,6 +8620,7 @@ int StatementFlow(Stmt s) {
         Throw => flow = 1
         Break => flow = 1
         Continue => flow = 1
+        RawBlock r => flow = Flow(r.Body)
         If x => flow = Branches(x.Condition, Flow(x.Then), Flow(x.Else))
         While w => {
             if Dynamic(w.Condition) {
@@ -8409,6 +8702,7 @@ int Breaks(Block b) {
         mut f = 0
         match s {
             Break => f = 1
+            RawBlock r => f = Breaks(r.Body)
             If x => {
                 inner = Max(Breaks(x.Then), Breaks(x.Else))
                 if inner > 0 && !Dynamic(x.Condition) {
@@ -8578,6 +8872,29 @@ void | Fail Scoped(Emit e, Block b, string exit, string again) {
     Pop(e)
 }
 
+// R7: a `raw` block, a block whose code may read and write raw memory, `raw-not-allowed` at its line without the grant `raw`; the C#
+// checker reads the block all the same, so that an error in it is a second one, which stage 1 does not give.
+void | Fail EmitRaw(Emit e, RawBlock r, string exit, string again) {
+    e.Raw = e.Raw + 1
+    if !Has(e.Allow, "raw") {
+        Scoped(e, r.Body, exit, again) else {
+            Fail => return Unsupported(r.Line, "a `raw` block without the grant `raw` that holds an error too")
+        }
+
+        return Fail(r.Line, "raw-not-allowed", "a `raw` block needs the grant `allow raw`, which this package does not have (R7)")
+    }
+
+    Scoped(e, r.Body, exit, again)
+    e.Raw = e.Raw - 1
+}
+
+// R10, R15: what reads or writes raw memory, `raw-required` at its line outside every `raw` block.
+void | Fail NeedsRaw(Emit e, int line, string what, string rule) {
+    if e.Raw == 0 {
+        return Fail(line, "raw-required", "{what} stands inside a `raw` block ({rule})")
+    }
+}
+
 // A statement, a region of its own (R1), whose loose values its end lets go of.
 void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
     At(e, StatementLine(s))
@@ -8657,6 +8974,7 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
             Loose(e, EmitRescue(e, h.Value, true))
         }
         Throw t => EmitThrow(e, t)
+        RawBlock r => EmitRaw(e, r, exit, again)
     }
 
     // O5: the labels this statement was given are put back, so that a loop inside it, in the block of an arm of a postfix `else`,
@@ -8954,7 +9272,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt)
+Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -9120,10 +9438,19 @@ Shown ShowOf(Emit e, Value v) {
     }
 
     if v.Type == TimestampType() {
-        // A16: a timestamp by the runtime's `TextOfTimestamp`, RFC 3339's form in UTC, from the two words of its nanoseconds since
+        // A16: a `timestamp` by the runtime's `TextOfTimestamp`, RFC 3339's form in UTC, from the two words of its nanoseconds since
         // 1970 as 128 bits, as the C# emitter's `TimeText` passes them
         text = Temp(e)
         Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfTimestamp.")}(i64 {v.Ir}, i64 {Got(e, "ashr i64 {v.Ir}, 63")})")
+        return Shown(text, true)
+    }
+
+    if v.Type == LongTimestampType() {
+        // A16, T29: a `longtimestamp` by the same function, from the two words of its 128 bits
+        low = Got(e, "trunc i128 {v.Ir} to i64")
+        high = Got(e, "trunc i128 {Got(e, "lshr i128 {v.Ir}, 64")} to i64")
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfTimestamp.")}(i64 {low}, i64 {high})")
         return Shown(text, true)
     }
 
@@ -9320,13 +9647,11 @@ Shown RecordText(Emit e, Record r, string value) {
     return Shown(Joined(e, pieces), true)
 }
 
-// The pieces in one block of the runtime's `AllocateString`, each written after the one before, as the C# emitter's `InOneBlock`,
-// `Measured` and `WritePieces` write them: a text's count without the highest bit, which marks a text that holds a block (T15),
-// and the text copied; an integer's digits counted by the runtime's `DigitCount` and written in place by its `WriteDigits`, a `-`
-// before those of a negative one, written where a number that is not negative writes its first digit over it. The count goes into
-// the block as `string.FromRaw` puts it there (the standard library's `StringTakeOver`, R15), and the string is marked as one that
-// holds a block (T15); each piece held is let go of.
-string Joined(Emit e, List<Piece> pieces) {
+// The bytes of each piece of a text (Joined) and of all of them, and of a number its magnitude, the count of its digits and of its sign.
+data Measured(List<string> Counts, List<string> Magnitudes, List<string> Digits, List<string> Signs, string Total)
+
+// The bytes of the pieces, counted before a block is asked for, as the C# emitter's `Measured` counts them.
+Measured MeasurePieces(Emit e, List<Piece> pieces) {
     mut counts = List<string>()
     mut magnitudes = List<string>()
     mut digits = List<string>()
@@ -9364,8 +9689,12 @@ string Joined(Emit e, List<Piece> pieces) {
         total = sum
     }
 
-    bytes = Temp(e)
-    Line(e, "  {bytes} = call ptr {Callee(e, e.Rt.Allocate)}(i64 {total})")
+    return Measured(counts, magnitudes, digits, signs, total)
+}
+
+// The pieces written one after the other from an address on, which has room for all their bytes, as the C# emitter's `WritePieces`
+// writes them.
+void WritePieces(Emit e, string bytes, List<Piece> pieces, Measured m) {
     Use(e, "llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)")
     mut at = "0"
     for i in 0..<pieces.Count {
@@ -9375,20 +9704,33 @@ string Joined(Emit e, List<Piece> pieces) {
             after = Temp(e)
             width = Temp(e)
             Line(e, "  store i8 45, ptr {to}")
-            Line(e, "  {after} = getelementptr i8, ptr {to}, i64 {signs[i]}")
-            Line(e, "  {width} = trunc i64 {digits[i]} to i32")
-            Line(e, "  call void {Callee(e, e.Rt.WriteDigits)}(ptr {after}, i64 {magnitudes[i]}, i32 {width})")
+            Line(e, "  {after} = getelementptr i8, ptr {to}, i64 {m.Signs[i]}")
+            Line(e, "  {width} = trunc i64 {m.Digits[i]} to i32")
+            Line(e, "  call void {Callee(e, e.Rt.WriteDigits)}(ptr {after}, i64 {m.Magnitudes[i]}, i32 {width})")
         } else {
             from = Temp(e)
             Line(e, "  {from} = extractvalue %kz.str {pieces[i].Ir}, 0")
-            Line(e, "  call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {from}, i64 {counts[i]}, i1 false)")
+            Line(e, "  call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {from}, i64 {m.Counts[i]}, i1 false)")
         }
 
         next = Temp(e)
-        Line(e, "  {next} = add i64 {at}, {counts[i]}")
+        Line(e, "  {next} = add i64 {at}, {m.Counts[i]}")
         at = next
     }
+}
 
+// The pieces in one block of the runtime's `AllocateString`, each written after the one before, as the C# emitter's `InOneBlock`
+// writes them (MeasurePieces, WritePieces): a text's count without the highest bit, which marks a text that holds a block (T15),
+// and the text copied; an integer's digits counted by the runtime's `DigitCount` and written in place by its `WriteDigits`, a `-`
+// before those of a negative one, written where a number that is not negative writes its first digit over it. The count goes into
+// the block as `string.FromRaw` puts it there (the standard library's `StringTakeOver`, R15), and the string is marked as one that
+// holds a block (T15); each piece held is let go of.
+string Joined(Emit e, List<Piece> pieces) {
+    measured = MeasurePieces(e, pieces)
+    total = measured.Total
+    bytes = Temp(e)
+    Line(e, "  {bytes} = call ptr {Callee(e, e.Rt.Allocate)}(i64 {total})")
+    WritePieces(e, bytes, pieces, measured)
     Line(e, "  call void {Callee(e, e.Rt.TakeOver)}(ptr {bytes}, i64 {total})")
     pointer = Temp(e)
     marked = Temp(e)
@@ -9477,6 +9819,12 @@ void | Fail EmitAssign(Emit e, Assign a) {
 
     if v.Depth < e.Kept && Counted(e, v.Type) {
         return Unsupported(a.Line, ArmAssigns())
+    }
+
+    if EmitAppend(e, a.Value, a.Id, v) {
+        Unchangeable(e)
+        Assigned(e, v.Slot, v.Type, v.Type, 1)
+        return
     }
 
     value = Owned(e, Given(e, a.Value, v.Type))
@@ -10106,7 +10454,7 @@ Value | Fail Coerce(Emit e, Value v, Type type, int line) {
         return Fail(line, "sign-mix", "{Article(v.Type)} where {Article(type)} is required (T23)")
     }
 
-    if v.Type == LongDurationType() && type == DurationType() {
+    if TimeWidens(type, v.Type) {
         return Fail(line, "narrowing-conversion", "{Article(v.Type)} where {Article(type)} is required (T29)")
     }
 
@@ -10146,8 +10494,8 @@ Value Widen(Emit e, Value v, Type type) {
         return ToReal(e, v, type)
     }
 
-    if v.Type == DurationType() && type == LongDurationType() {
-        // T29: a `duration` as a `longduration`, extended by its sign (the C# emitter's `TimeBits`)
+    if TimeWidens(v.Type, type) {
+        // T29: a `duration` as a `longduration` and a `timestamp` as a `longtimestamp`, extended by its sign (the C# emitter's `TimeBits`)
         if v.Fixed {
             return Value(type, v.Ir, true)
         }
@@ -10432,13 +10780,16 @@ Folded | Fail FoldIn(Expr x, Type reach) {
                 return Unsupported(n.Line, "a literal past {Bound()}, the bound this compiler folds a `long` in")
             }
 
-            f = IntegerLiteral(n, reach)
-            type = f.Type
-            value = f.Value
+            // a literal alone is folded in no operation, so that its value may be any a `long` holds
+            return IntegerLiteral(n, reach)
         }
         Unary u => {
             operand = FoldIn(u.Operand, reach)
             type = operand.Type
+            if !Fits(operand.Value, type) {
+                return Unsupported(u.Line, "`{u.Op}` of a constant past {Bound()}, the bound this compiler folds a `long` in")
+            }
+
             if u.Op == "~" {
                 flipped = Flipped(operand.Value, type, u.Line)
                 return Folded(type, flipped)
@@ -10452,6 +10803,10 @@ Folded | Fail FoldIn(Expr x, Type reach) {
         }
         Binary b => {
             left = FoldIn(b.Left, reach)
+            if (b.Op == "<<" || b.Op == ">>") && !Fits(left.Value, left.Type) {
+                return Unsupported(b.Line, "a shift of a constant past {Bound()}, the bound this compiler folds a `long` in")
+            }
+
             if b.Op == "<<" || b.Op == ">>" {
                 // T22: the count of a shift is of any integer type, as Rust's `Shl` and `Shr` take one, a literal count with no suffix
                 // reached by `int`, as L10 reaches a literal, `constant-overflow` past it, and it is taken modulo the width of the left
@@ -10476,6 +10831,11 @@ Folded | Fail FoldIn(Expr x, Type reach) {
                 type = left.Type
             }
 
+            if !Fits(left.Value, type) || !Fits(right.Value, type) {
+                far = FarSum(b.Op, left.Value, right.Value, type, b.Line)
+                return Folded(type, far)
+            }
+
             folded = Fold(b.Op, left.Value, right.Value, type, b.Line)
             return Folded(type, folded)
         }
@@ -10491,6 +10851,30 @@ Folded | Fail FoldIn(Expr x, Type reach) {
     }
 
     return Folded(type, value)
+}
+
+// T6: `+` and `-` of two constants of a `long`, one of them past the bound this compiler folds in (Bound), `constant-overflow` where
+// the result leaves the range of a `long`, asked before the sum, so that this compiler's own does not leave it; another operator, and
+// one of a `ulong`, are not read.
+long | Fail FarSum(string op, long left, long right, Type type, int line) {
+    if type != LongType() || (op != "+" && op != "-") {
+        return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
+    }
+
+    mut past = (right > 0 && left > long.MaxValue - right) || (right < 0 && left < long.MinValue - right)
+    if op == "-" {
+        past = (right < 0 && left > long.MaxValue + right) || (right > 0 && left < long.MinValue + right)
+    }
+
+    if past {
+        return Fail(line, "constant-overflow", "the result leaves the range of `long` (T6)")
+    }
+
+    if op == "-" {
+        return left - right
+    }
+
+    return left + right
 }
 
 // L10, L17: an integer literal a `long` holds, typed as the C# checker's `IntegerValue` types it: with a suffix, the first type of its
@@ -11243,10 +11627,10 @@ bool IsNumberType(Type type) => IsInteger(type) || IsReal(type)
 // `-`, a timestamp (T13, T24); two spans of which one is a `longduration` a `longduration`, the other its sign extended, and a
 // `longduration` beside an instant `type-mismatch` (T29, T36); each raises `overflow` in every build where the result leaves the range
 // of its type, as the C# emitter writes it, and two constants are folded at the build, `constant-overflow` where the result leaves
-// that range (T6). A `longduration` beside a timestamp, a `longtimestamp`, is not read. Another operator, and an operand of another
-// type beside a time value, are `type-mismatch` (T13, T18).
+// that range (T6). A `timestamp` beside a wide operand, a `longduration` or a `longtimestamp`, gives a wide result (T29). Another
+// operator, and an operand of another type beside a time value, are `type-mismatch` (T13, T18).
 Value | Fail TimeArithmetic(Emit e, Binary b, string op, Value left, Value right) {
-    wide = left.Type == LongDurationType() || right.Type == LongDurationType()
+    wide = IsWideTime(left.Type) || IsWideTime(right.Type)
     mut type = NoType()
     if IsSpan(left.Type) && IsSpan(right.Type) && (op == "+" || op == "-") {
         type = DurationType()
@@ -11254,8 +11638,10 @@ Value | Fail TimeArithmetic(Emit e, Binary b, string op, Value left, Value right
             type = LongDurationType()
         }
     } else if wide {
-        if (left.Type == TimestampType() && (op == "+" || op == "-")) || (right.Type == TimestampType() && op == "+") {
-            return Unsupported(b.Line, "a `longtimestamp`")
+        if IsStamp(left.Type) && IsStamp(right.Type) && op == "-" {
+            type = LongDurationType()
+        } else if (IsStamp(left.Type) && IsSpan(right.Type) && (op == "+" || op == "-")) || (IsSpan(left.Type) && IsStamp(right.Type) && op == "+") {
+            type = LongTimestampType()
         }
     } else if left.Type == InstantType() && right.Type == InstantType() && op == "-" {
         type = DurationType()
@@ -11299,12 +11685,21 @@ Value | Fail TimeArithmetic(Emit e, Binary b, string op, Value left, Value right
         instruction = "sub"
     }
 
-    return Checked(e, instruction, Widen(e, left, type), Widen(e, right, type), type, b.Line)
+    return Checked(e, instruction, SignedTo(e, left, type), SignedTo(e, right, type), type, b.Line)
 }
 
-// T29: the bits of a time type, 128 for a `longduration` and 64 for the others.
+// T29: a time value with the bits of the time type given, its sign extended where that one is wide, whichever pair it is of.
+Value SignedTo(Emit e, Value v, Type type) {
+    if v.Fixed || IsWideTime(v.Type) || !IsWideTime(type) {
+        return v
+    }
+
+    return Value(type, Got(e, "sext i64 {v.Ir} to i128"), false)
+}
+
+// T29: the bits of a time type, 128 for a `longduration` and a `longtimestamp` and 64 for the others.
 int TimeWidth(Type type) {
-    if type == LongDurationType() {
+    if IsWideTime(type) {
         return 128
     }
 
@@ -11847,10 +12242,15 @@ Value | Fail MemberOfValue(Emit e, Member m, Value target) {
         return Fail(m.Line, "unknown-name", "{Article(target.Type)} has no member `{m.Id}` (V10)")
     }
 
-    if target.Type == TimestampType() {
-        return Fail(m.Line, "unknown-name", "a `timestamp` has no member `{m.Id}` (V10)")
+    if IsStamp(target.Type) {
+        return Fail(m.Line, "unknown-name", "{Article(target.Type)} has no member `{m.Id}` (V10)")
     }
+
     if IsList(target.Type) {
+        if m.Id == "Pointer" {
+            return ListPointer(e, target, m.Line)
+        }
+
         if m.Id != "Count" {
             return Unsupported(m.Line, "the member `{m.Id}` of a list")
         }
@@ -11864,6 +12264,12 @@ Value | Fail MemberOfValue(Emit e, Member m, Value target) {
         }
 
         return Value(IntType(), MapCount(e, target.Ir), false)
+    }
+
+    if target.Type == StringType() && m.Id == "Pointer" {
+        // R15: the address of the string's UTF-8 bytes
+        NeedsRaw(e, m.Line, "`s.Pointer`", "R15")
+        return Value(PtrOf("byte"), Got(e, "extractvalue %kz.str {target.Ir}, 0"), false)
     }
 
     if target.Type == StringType() && m.Id == "Bytes" {
@@ -12312,6 +12718,10 @@ Value | Fail CallOf(Emit e, Call c) {
         return EmitWith(e, c)
     }
 
+    if IsRawForm(c.Callee) {
+        return RawForm(e, c)
+    }
+
     if c.Callee == ": this" {
         return Chain(e, c)
     }
@@ -12626,6 +13036,10 @@ Type CallType(Emit e, Call c) {
     if IsIntegerWord(c.Callee) || IsRealWord(c.Callee) {
         // T10: a conversion's
         return Prim(c.Callee)
+    }
+
+    if c.Callee.StartsWith("SizeOf<") {
+        return LongType()
     }
 
     mut id = c.Callee
@@ -13008,6 +13422,17 @@ Value | Fail EmitUnary(Emit e, Unary u, Type want) {
         return Unsupported(u.Line, "`mut` before an argument of a parameter that is not `mut`")
     }
 
+    if u.Op == "&" {
+        return AddressOf(e, u)
+    }
+
+    if u.Op == "*" {
+        pointer = Evaluate(e, u.Operand, NoType())
+        pointee = Through(e, pointer.Type, u.Line, "`*`")
+        NeedsRaw(e, u.Line, "a read through a raw pointer", "R10")
+        return Value(pointee, Got(e, "load {Ir(pointee)}, ptr {pointer.Ir}"), false)
+    }
+
     // L17: an operand of literals with a count of a unit of time takes the type that reaches the operation (UnitOnly)
     mut Type reach = NoType()
     if u.Op == "-" && UnitOnly(u.Operand) {
@@ -13093,6 +13518,323 @@ Value | Fail EmitUnary(Emit e, Unary u, Type want) {
     return Arithmetic(e, "sub", Value(v.Type, "0", true), v, v.Type, u.Line)
 }
 
+// ---- raw memory ----------------------------------------------------------------------------------------------------------
+
+// R10, R14: the type a pointer reads or writes, `type-mismatch` for a value that is no pointer and for a `void*`.
+Type | Fail Through(Emit e, Type pointer, int line, string form) {
+    if pointer == VoidType() || pointer == NoType() {
+        return Unsupported(line, "{form} on a call with no value")
+    }
+
+    if !IsPointer(pointer) {
+        return Fail(line, "type-mismatch", "{form} reads or writes through a pointer, and {Article(pointer)} is none (R10)")
+    }
+
+    if Pointee(e, pointer) == VoidType() {
+        return Fail(line, "type-mismatch", "nothing is read or written through a `void*` (R14)")
+    }
+
+    return Pointee(e, pointer)
+}
+
+// R10: `&x`, the address of the slot of a variable, which needs no `raw` block and no `mut`, and which reads the variable (V5); the
+// address of a field, of an item and of a place through a pointer is not read, as the C# compiler builds none.
+Value | Fail AddressOf(Emit e, Unary u) {
+    mut at = -1
+    match u.Operand {
+        Name n => {
+            at = Find(e, n.Id)
+            // the errors a read of the name has (V10, F16) stand here too
+            Load(e, n)
+        }
+        else => at = -1
+    }
+
+    if at < 0 {
+        return Unsupported(u.Line, "the address of another place than a variable (R10)")
+    }
+
+    type = PointerTo(e, e.Vars[at].Type, u.Line, "the address `&x`")
+    return Value(type, e.Vars[at].Slot, false)
+}
+
+// R10: an offset, an integer that widens into a `long`.
+bool IsOffset(Type type) => type == LongType() || (IsInteger(type) && Widens(type, LongType()))
+
+// R10: the address `n` elements after a pointer.
+string Stepped(Emit e, Value pointer, string n) => Got(e, "getelementptr {Ir(Pointee(e, pointer.Type))}, ptr {pointer.Ir}, i64 {n}")
+
+// R10: `p[i]`, the element `i` elements after `p`, the pointer read before the index: its address, for a read and for a write.
+Value | Fail Element(Emit e, Value pointer, Expr index, int line, int at) {
+    offset = Evaluate(e, index, NoType())
+    pointee = Through(e, pointer.Type, line, "an index")
+    if offset.Type == VoidType() {
+        return Unsupported(line, "an index that is a call with no value")
+    }
+
+    if !IsOffset(offset.Type) {
+        return Fail(line, "type-mismatch", "an index through a pointer is an `int` or a `long`, not {Article(offset.Type)} (R10)")
+    }
+
+    NeedsRaw(e, at, "a read or a write through a raw pointer", "R10")
+    return Value(pointee, Stepped(e, pointer, Position(e, offset)), false)
+}
+
+// R10: `p[i]`, what the element holds.
+Value | Fail ReadElement(Emit e, Call c, Value pointer) {
+    place = Element(e, pointer, c.Args[1], c.Line, c.Line)
+    return Value(place.Type, Got(e, "load {Ir(place.Type)}, ptr {place.Ir}"), false)
+}
+
+// R10: `*p = value` and `p[i] = value`, the place found before the value is read, as the C# emitter writes it; the value is of the
+// type the pointer points to, which holds no counted reference, so that the store lets go of nothing.
+Value | Fail PointerWrite(Emit e, Call c, Value pointer) {
+    mut place = pointer
+    if c.Callee == "*=" {
+        pointee = Through(e, pointer.Type, c.Line, "`*`")
+        NeedsRaw(e, c.Line, "a write through a raw pointer", "R10")
+        place = Value(pointee, pointer.Ir, false)
+    } else {
+        place = Element(e, pointer, c.Args[1], c.Line, c.Line)
+    }
+
+    value = c.Args[c.Args.Count - 1]
+    read = Given(e, value, place.Type)
+    if read.Type == VoidType() {
+        return Fail(c.Line, "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    given = Coerce(e, read, place.Type, LineOf(value))
+    Line(e, "  store {Ir(place.Type)} {given.Ir}, ptr {place.Ir}")
+    return Value(VoidType(), "", false)
+}
+
+// R10, R14: an operator with a pointer on a side: the comparisons of two pointers of one type, which `null` is of too (NullTest),
+// `p + n` and `p - n`, which count elements, and `p - q`, a `long` of them; `type-mismatch` for other operands and for the
+// arithmetic of a `void*`.
+Value | Fail PointerOperation(Emit e, string op, Value left, Value right, int line) {
+    if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" {
+        if left.Type != right.Type {
+            return Fail(line, "type-mismatch", "`{op}` compares two pointers of one pointee type, not {Article(left.Type)} and {Article(right.Type)} (R10, T1)")
+        }
+
+        return ComparePointers(e, op, left.Ir, right.Ir)
+    }
+
+    difference = op == "-" && left.Type == right.Type
+    forward = IsPointer(left.Type) && IsOffset(right.Type)
+    if op == "+" && IsPointer(right.Type) && IsOffset(left.Type) {
+        // the C# checker reads `n + p`, which the reference does not write, and its emitter says `not supported` to it
+        return Unsupported(line, "`n + p`, an offset before its pointer (R10)")
+    }
+
+    if (op != "+" && op != "-") || (!difference && !forward) {
+        return Fail(line, "type-mismatch", "`{op}` takes a pointer and an `int` or a `long`, or two pointers of one pointee type, not {Article(left.Type)} and {Article(right.Type)} (R10, T1)")
+    }
+
+    pointer = left
+    offset = right
+    if Pointee(e, pointer.Type) == VoidType() {
+        return Fail(line, "type-mismatch", "`{op}` takes no `void*`, whose elements have no size (R14)")
+    }
+
+    if difference {
+        from = Got(e, "ptrtoint ptr {right.Ir} to i64")
+        to = Got(e, "ptrtoint ptr {left.Ir} to i64")
+        bytes = Got(e, "sub i64 {to}, {from}")
+        return Value(LongType(), Got(e, "sdiv exact i64 {bytes}, {ItemSize(e, Pointee(e, pointer.Type))}"), false)
+    }
+
+    mut n = Position(e, offset)
+    if op == "-" {
+        n = Got(e, "sub i64 0, {n}")
+    }
+
+    return Value(pointer.Type, Stepped(e, pointer, n), false)
+}
+
+// R10: two addresses compared, their order that of numbers without a sign.
+Value ComparePointers(Emit e, string op, string left, string right) {
+    test = match op {
+        "==" => "eq"
+        "!=" => "ne"
+        "<" => "ult"
+        "<=" => "ule"
+        ">" => "ugt"
+        else => "uge"
+    }
+
+    return Value(BoolType(), Got(e, "icmp {test} ptr {left}, {right}"), false)
+}
+
+// R15: `l.Pointer`, the address of the list's items, and for a list with no block an address no item stands at, of the items'
+// alignment, as the C# emitter gives it.
+Value | Fail ListPointer(Emit e, Value list, int line) {
+    item = ItemType(e, list.Type)
+    type = PointerTo(e, item, line, "`l.Pointer`")
+    NeedsRaw(e, line, "`l.Pointer`", "R15")
+    items = ItemsOf(e, list.Ir)
+    dangling = Got(e, "inttoptr i64 {Measure(e, item).Align} to ptr")
+    none = Got(e, "icmp eq ptr {list.Ir}, null")
+    return Value(type, Got(e, "select i1 {none}, ptr {dangling}, ptr {items}"), false)
+}
+
+// R14, R15: whether a callee is one of the forms of raw memory that name a type (ParseTypeCall, ParseAtom) or a write through a pointer
+// (ParsePointerWrite).
+bool IsRawForm(string callee) => callee == "*=" || callee.StartsWith("Ptr<") || callee.StartsWith("SizeOf<") || (callee.StartsWith("List<") && (callee.EndsWith(">.FromRaw") || callee.EndsWith(">.Allocate")))
+
+Value | Fail RawForm(Emit e, Call c) {
+    if c.Callee == "*=" {
+        pointer = Evaluate(e, c.Args[0], NoType())
+        return PointerWrite(e, c, pointer)
+    }
+
+    if c.Callee.StartsWith("Ptr<") {
+        return PointerAt(e, c)
+    }
+
+    if c.Callee.StartsWith("SizeOf<") {
+        // R14: the bytes of a value of the type, a constant
+        type = Resolve(e, WordType(c.Callee.Substring(7, c.Callee.Bytes.Count - 8)), c.Line, false)
+        if type == VoidType() {
+            return Fail(c.Line, "type-mismatch", "`void` has no size: `SizeOf<void>()` names none (R14)")
+        }
+
+        PointerTo(e, type, c.Line, "`SizeOf<T>()`")
+        return Value(LongType(), "{ItemSize(e, type)}", false)
+    }
+
+    owner = c.Callee.Split(">.")[c.Callee.Split(">.").Count - 1]
+    name = c.Callee.Substring(0, c.Callee.Bytes.Count - owner.Bytes.Count - 1)
+    inner = name.Substring(5, name.Bytes.Count - 6)
+    if inner == "void" {
+        return Fail(c.Line, "type-mismatch", "`void` has no size: `List<void>.{owner}` counts no items (R14, R15)")
+    }
+
+    item = Resolve(e, WordType(inner), c.Line, false)
+    if owner == "Allocate" {
+        return ListRoom(e, c, item, 0)
+    }
+
+    return TakenList(e, c, item, 0)
+}
+
+// M7: whether an argument has `mut` before it.
+bool Marked(Expr a) {
+    mut marked = false
+    match a {
+        Unary u => marked = u.Op == "mut"
+        else => marked = false
+    }
+
+    return marked
+}
+
+// R14: `Ptr<T>(x)`, the pointer of the type at the address a pointer or an integer holds, which reads nothing.
+Value | Fail PointerAt(Emit e, Call c) {
+    pointee = Resolve(e, WordType(c.Callee.Substring(4, c.Callee.Bytes.Count - 5)), c.Line, false)
+    type = PointerTo(e, pointee, c.Line, "`Ptr<T>`")
+    x = c.Args[0]
+    if Marked(x) {
+        return Fail(LineOf(x), "mut-at-call", "a conversion changes nothing: no `mut` before its argument (M7)")
+    }
+
+    mut reach = NoType()
+    if Literal(x) {
+        reach = LongType()
+    }
+
+    v = Evaluate(e, x, reach)
+    if IsPointer(v.Type) {
+        return Value(type, v.Ir, false)
+    }
+
+    if v.Type == VoidType() {
+        return Unsupported(c.Line, "a pointer of a call with no value")
+    }
+
+    if !IsOffset(v.Type) {
+        return Fail(c.Line, "type-mismatch", "`Ptr<T>(x)` takes a pointer or a `long`, not {Article(v.Type)} (R14, T1)")
+    }
+
+    return Value(type, Got(e, "inttoptr i64 {Position(e, v)} to ptr"), false)
+}
+
+// R15: the arguments of `FromRaw` and `Allocate` after the first `skip`, each of its parameter's type; a count of arguments, a type and
+// a `mut` the call does not take are not read.
+List<string> | Fail RawArguments(Emit e, Call c, int skip, List<Type> wanted) {
+    if c.Args.Count - skip != wanted.Count {
+        return Unsupported(c.Line, "a call of raw memory with another count of arguments (R15)")
+    }
+
+    mut given = List<string>()
+    for i in 0..<wanted.Count {
+        v = Given(e, c.Args[i + skip], wanted[i])
+        if !Assignable(e, v.Type, wanted[i]) {
+            return Unsupported(c.Line, "an argument of another type than its parameter's")
+        }
+
+        given.Add(Convert(e, v, wanted[i]).Ir)
+    }
+
+    return given
+}
+
+// R15: the end of the program where a count of items, `n`, is past the largest `int`, as a refused allocation of `bytes` bytes ends it.
+void TooLong(Emit e, string n, long bytes) {
+    past = Label(e)
+    fits = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i64 {n}, 2147483647")}, label %{past}, label %{fits}")
+    Open(e, past)
+    mut asked = n
+    if bytes > 0 {
+        asked = Got(e, "mul i64 {n}, {bytes}")
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.AllocationFailed.")}(i64 {asked})")
+    Line(e, "  unreachable")
+    Open(e, fits)
+}
+
+// R15: `List<T>.Allocate(n)`, room for `n` items in a list's block, which `List<T>.FromRaw` takes over; a block the system refuses ends
+// the program with the bytes asked for (M9).
+Value | Fail ListRoom(Emit e, Call c, Type item, int skip) {
+    type = PointerTo(e, item, c.Line, "`List<T>.Allocate`")
+    NeedsRaw(e, c.Line, "`List<T>.Allocate`", "R15")
+    args = RawArguments(e, c, skip, [LongType()])
+    asked = Asked(e)
+    items = Got(e, "call ptr {Fn(e, "std.ListAllocate.")}(i64 {args[0]}, i64 {ItemSize(e, item)}, ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {items}, null"), asked)
+    return Value(type, items, false)
+}
+
+// R15: `List<T>.FromRaw(p, n)`, the list of the `n` items at `p`, which takes over the block `List<T>.Allocate` gave, the one count of
+// it the caller's.
+Value | Fail TakenList(Emit e, Call c, Type item, int skip) {
+    type = PointerTo(e, item, c.Line, "`List<T>.FromRaw`")
+    NeedsRaw(e, c.Line, "`List<T>.FromRaw`", "R15")
+    args = RawArguments(e, c, skip, [type, LongType()])
+    TooLong(e, args[1], ItemSize(e, item))
+    return Value(ListOf(TypeName(item)), Got(e, "call ptr {Fn(e, "std.ListTakeOver.")}(ptr {args[0]}, i64 {args[1]})"), false)
+}
+
+// R15: `string.Allocate(n)`, room for `n` bytes in a string's block, and `string.FromRaw(p, n)`, the string of the `n` bytes at `p`,
+// which takes over that block, its count marked in its highest bit as one that holds a block.
+Value | Fail StringRaw(Emit e, Call c) {
+    NeedsRaw(e, c.Line, "`string{c.Callee}`", "R15")
+    if c.Callee == ".Allocate" {
+        room = RawArguments(e, c, 1, [LongType()])
+        return Value(PtrOf("byte"), Got(e, "call ptr {Callee(e, e.Rt.Allocate)}(i64 {room[0]})"), false)
+    }
+
+    args = RawArguments(e, c, 1, [PtrOf("byte"), LongType()])
+    TooLong(e, args[1], 0)
+    Line(e, "  call void {Callee(e, e.Rt.TakeOver)}(ptr {args[0]}, i64 {args[1]})")
+    held = Got(e, "insertvalue %kz.str undef, ptr {args[0]}, 0")
+    count = Got(e, "or i64 {args[1]}, -9223372036854775808")
+    return Value(StringType(), Got(e, "insertvalue %kz.str {held}, i64 {count}, 1"), false)
+}
+
 // T2: a number type of an operation, an integer type no narrower than `int` (T28).
 bool IsNumber(Type type) => IsInteger(type) && !IsNarrow(type)
 
@@ -13157,6 +13899,10 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         return NullableEqual(e, b, left, right, leftFrom, rightFrom)
     }
 
+    if IsPointer(left.Type) || IsPointer(right.Type) {
+        return PointerOperation(e, op, left, right, b.Line)
+    }
+
     if IsReal(left.Type) || IsReal(right.Type) {
         // T18, T23: a floating-point operand, the other a number, both as their common floating-point type (RealArithmetic)
         return RealArithmetic(e, op, left, right, b.Line)
@@ -13187,6 +13933,10 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         if IsSpan(left.Type) && IsSpan(right.Type) && left.Type != right.Type {
             // T29: a `duration` beside a `longduration` compares as one, its sign extended
             return Compare(e, op, Widen(e, left, LongDurationType()), Widen(e, right, LongDurationType()), LongDurationType())
+        }
+
+        if IsStamp(left.Type) && IsStamp(right.Type) && left.Type != right.Type {
+            return Compare(e, op, Widen(e, left, LongTimestampType()), Widen(e, right, LongTimestampType()), LongTimestampType())
         }
 
         if left.Type != right.Type {
@@ -13261,6 +14011,10 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
 
     if HoldsWeak(e, left.Type) {
         return WeakEqual(b.Line, op)
+    }
+
+    if HoldsRaw(e, left.Type) {
+        return RawEqual(b.Line, op)
     }
 
     if ComparesMap(e, left.Type) {
@@ -14439,6 +15193,11 @@ Value | Fail Conversion(Emit e, Call c) {
         return Unsupported(c.Line, "a conversion of a call with no value or of a union")
     }
 
+    if IsPointer(v.Type) && target == LongType() {
+        // R14: the address a pointer holds
+        return Value(target, Got(e, "ptrtoint ptr {v.Ir} to i64"), false)
+    }
+
     if IsReal(target) || IsReal(v.Type) {
         return RealConversion(e, c, x, v, target)
     }
@@ -14539,11 +15298,11 @@ Value | Fail TimeConversion(Emit e, Call c) {
         return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, {rule})")
     }
 
-    if !IsSpan(v.Type) || !IsSpan(target) {
+    if !(IsSpan(v.Type) && IsSpan(target)) && !(IsStamp(v.Type) && IsStamp(target)) {
         return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is no `{TypeName(target)}` ({rule})")
     }
 
-    if target == LongDurationType() {
+    if IsWideTime(target) {
         return Widen(e, v, target)
     }
 
@@ -15065,6 +15824,11 @@ Value | Fail EmitListForm(Emit e, Call c) {
             return MapWrite(e, c)
         }
 
+        if IsPointer(PointerPlace(e, c.Args[0])) {
+            pointer = Evaluate(e, c.Args[0], NoType())
+            return PointerWrite(e, c, pointer)
+        }
+
         return ItemWrite(e, c)
     }
 
@@ -15079,6 +15843,10 @@ Value | Fail EmitListForm(Emit e, Call c) {
         return MapRead(e, c, list)
     }
 
+    if IsPointer(list.Type) && c.Callee == "[]" {
+        return ReadElement(e, c, list)
+    }
+
     if !IsList(list.Type) {
         return Unsupported(c.Line, "an index of a value that is no list")
     }
@@ -15088,6 +15856,41 @@ Value | Fail EmitListForm(Emit e, Call c) {
     }
 
     return ListPart(e, c, list)
+}
+
+// R10: the type of what stands before the `[` of a write, where it is found before it is read: a pointer's for a form that gives none
+// but a pointer, else a variable's, a field's or a call's of the file (ArgumentType).
+Type PointerPlace(Emit e, Expr x) {
+    mut type = ArgumentType(e, x)
+    match x {
+        Binary b => {
+            if IsPointer(PointerPlace(e, b.Left)) {
+                type = PointerPlace(e, b.Left)
+            } else if IsPointer(PointerPlace(e, b.Right)) {
+                type = PointerPlace(e, b.Right)
+            }
+        }
+        Call c => {
+            if c.Callee.StartsWith("Ptr<") {
+                type = PtrOf(c.Callee.Substring(4, c.Callee.Bytes.Count - 5))
+            }
+        }
+        Unary u => {
+            if u.Op == "*" {
+                type = Pointee(e, PointerPlace(e, u.Operand))
+            } else if u.Op == "&" {
+                type = PtrOf("void")
+            }
+        }
+        Member m => {
+            if m.Id == "Pointer" && (IsList(ArgumentType(e, m.Target)) || ArgumentType(e, m.Target) == StringType()) {
+                type = PtrOf("byte")
+            }
+        }
+        else => type = ArgumentType(e, x)
+    }
+
+    return type
 }
 
 // An index's position, an integer; another value is not read.
@@ -15636,6 +16439,10 @@ Value | Fail ListRead(Emit e, Call m, Value list) {
     id = After(m.Callee, 1)
     if (id == "IndexOf" || id == "Contains") && HoldsWeak(e, list.Type) {
         return WeakEqual(m.Line, id)
+    }
+
+    if (id == "IndexOf" || id == "Contains") && HoldsRaw(e, list.Type) {
+        return RawEqual(m.Line, id)
     }
 
     if id == "IndexOf" && m.Args.Count == 2 && !ComparesMap(e, list.Type) {
@@ -16586,7 +17393,7 @@ string OtherHelper(Emit e, string kind, Type type) {
 
 // The body of a function of OtherHelper, by the kind its key starts with.
 void OtherBody(Emit e, string key) {
-    for kind in ["release.ends", "release.listed", "upgrade", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "upgrade", "append.room", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -16609,6 +17416,12 @@ void KindBody(Emit e, string kind, Type type) {
         all = FieldsEqual(e, type, "%a0", "%a1")
         Line(e, "  ret i1 {all}")
         Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
+    if kind == "append.room" {
+        AppendRoomBody(e)
+        Close(e, "define internal ptr {name}(ptr %a0, i64 %a1) \{")
         return
     }
 
@@ -17038,52 +17851,86 @@ void Hold(Emit e, Value v, int line) {
 // (WholeCall), which no hole is, and it says `not supported` to an assignment of a counted place, and to a `mut` argument, and to
 // a change of a list in an arm of `else` inside an expression (ArmAssigns).
 Value | Fail EmitInterp(Emit e, Interp s) {
+    first = s.Parts[0]
+    if s.Parts.Count == 1 && first.Hole && !first.Formatted {
+        h = HoleOf(e, first, s.Line)
+        if h.Written.Type == StringType() {
+            Retained(e, h.Written)
+            return Loose(e, h.Written)
+        }
+
+        alone = [HolePiece(e, first, h)]
+        return Loose(e, Value(StringType(), InOne(e, s, alone), false))
+    }
+
+    pieces = Pieces(e, s)
+    return Loose(e, Value(StringType(), InOne(e, s, pieces), false))
+}
+
+// L6: the value of a hole and its line, which a call with a `void` success has none of (O10).
+data HoleValue(Value Written, int Line)
+
+HoleValue | Fail HoleOf(Emit e, Part p, int line) {
+    hole = ParseHole(p, line)
+    at = LineOf(hole)
+    written = Evaluate(e, hole, NoType())
+    if written.Type == VoidType() {
+        return Fail(at, "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    return HoleValue(written, at)
+}
+
+// L6, X13: the piece of a hole of its value, a text it makes a loose value of the region.
+Piece | Fail HolePiece(Emit e, Part p, HoleValue h) {
+    written = h.Written
+    x = Promoted(e, written)
+    if p.Formatted {
+        if IsInteger(written.Type) && written.Type != IntType() && written.Type != LongType() && written.Type != ByteType() {
+            return Unsupported(h.Line, "a format of {Article(written.Type)}")
+        }
+
+        text = Formatted(e, x, p.Format, h.Line)
+        Loose(e, Value(StringType(), text, false))
+        return Piece(text, false, false)
+    }
+
+    if IsNumber(x.Type) && x.Type != ULongType() {
+        wide = Widen(e, x, LongType())
+        return Piece(wide.Ir, true, false)
+    }
+
+    Showable(e, x.Type, h.Line)
+    shown = ShowOf(e, x)
+    if shown.Made {
+        Loose(e, Value(StringType(), shown.Ir, false))
+    }
+
+    return Piece(shown.Ir, false, false)
+}
+
+// L6: the pieces of an interpolation, made in the order written.
+List<Piece> | Fail Pieces(Emit e, Interp s) {
     mut pieces = List<Piece>()
-    mut bytes = false
     for p in s.Parts {
-        if !p.Hole {
-            pieces.Add(Piece(Constant(e, string.FromUtf8Lossy(p.Text)), false, false))
-            bytes = true
-            continue
-        }
-
-        hole = ParseHole(p, s.Line)
-        line = LineOf(hole)
-        written = Evaluate(e, hole, NoType())
-        x = Promoted(e, written)
-        if x.Type == VoidType() {
-            return Fail(line, "syntax", "a call with a `void` success used as a value (O10)")
-        }
-
-        if p.Formatted {
-            if IsInteger(written.Type) && written.Type != IntType() && written.Type != LongType() && written.Type != ByteType() {
-                return Unsupported(line, "a format of {Article(written.Type)}")
-            }
-
-            text = Formatted(e, x, p.Format, line)
-            Loose(e, Value(StringType(), text, false))
-            pieces.Add(Piece(text, false, false))
-            bytes = true
-        } else if IsNumber(x.Type) && x.Type != ULongType() {
-            wide = Widen(e, x, LongType())
-            pieces.Add(Piece(wide.Ir, true, false))
-            bytes = true
-        } else if s.Parts.Count == 1 && x.Type == StringType() {
-            Retained(e, x)
-            return Loose(e, x)
+        if p.Hole {
+            h = HoleOf(e, p, s.Line)
+            pieces.Add(HolePiece(e, p, h))
         } else {
-            Showable(e, x.Type, line)
-            shown = ShowOf(e, x)
-            if shown.Made {
-                Loose(e, Value(StringType(), shown.Ir, false))
-            }
-
-            pieces.Add(Piece(shown.Ir, false, false))
+            pieces.Add(Piece(Constant(e, string.FromUtf8Lossy(p.Text)), false, false))
         }
     }
 
-    if bytes {
-        return Loose(e, Value(StringType(), Joined(e, pieces), false))
+    return pieces
+}
+
+// The text of the pieces of an interpolation in a block of its own, whose count the caller holds. A literal, a number's digits and a
+// number with its format hold a byte whatever the program does; of other pieces alone the text may be the empty string, with no block.
+string InOne(Emit e, Interp s, List<Piece> pieces) {
+    for i in 0..<pieces.Count {
+        if pieces[i].Number || !s.Parts[i].Hole || s.Parts[i].Formatted {
+            return Joined(e, pieces)
+        }
     }
 
     mut total = "0"
@@ -17112,7 +17959,104 @@ Value | Fail EmitInterp(Emit e, Interp s) {
     Open(e, done)
     joined = Temp(e)
     Line(e, "  {joined} = load %kz.str, ptr {slot}")
-    return Loose(e, Value(StringType(), joined, false))
+    return joined
+}
+
+// X16: `s = "{s}{piece}"`, an assignment to a `string` variable of an interpolation whose first part is a hole of that variable
+// and which has a part after it, appended in place where no other value holds the variable's block, as the C# emitter's
+// `EmitAppendInPlace` appends it. Every piece is made first, in the order written. Then, where the first hole read a block, which the
+// variable holds still and no other value holds (M3), and no piece after the first holds its bytes, which a growth could free under
+// that piece, the pieces after the first are written after its bytes, in the room AppendRoom makes, and the variable keeps its one
+// count of the block; else the text is made in a block of its own (InOne) and assigned, as from a literal or the empty string, which
+// hold no block. The first hole borrows the variable's block across the holes after it, which change no local variable (EmitInterp), and a
+// `mut` parameter of a `string`, whose place a hole that calls could change, is not read. False, with nothing written, where the value
+// is no such interpolation.
+bool | Fail EmitAppend(Emit e, Expr given, string id, Var v) {
+    mut done = false
+    match given {
+        Interp s => done = AppendParts(e, s, id, v)
+        else => done = false
+    }
+
+    return done
+}
+
+bool | Fail AppendParts(Emit e, Interp s, string id, Var v) {
+    first = s.Parts[0]
+    if v.Type != StringType() || s.Parts.Count < 2 || !first.Hole || first.Formatted {
+        return false
+    }
+
+    if NameOf(ParseHole(first, s.Line)) != id {
+        return false
+    }
+
+    pieces = Pieces(e, s)
+    mut tail = List<Piece>()
+    for i in 1..<pieces.Count {
+        tail.Add(pieces[i])
+    }
+
+    measured = MeasurePieces(e, tail)
+    bytes = Got(e, "extractvalue %kz.str {pieces[0].Ir}, 0")
+    check = Label(e)
+    append = Label(e)
+    built = Label(e)
+    done = Label(e)
+    // the mark of a text that holds a block (T15)
+    marked = Got(e, "icmp slt i64 {Got(e, "extractvalue %kz.str {pieces[0].Ir}, 1")}, 0")
+    Line(e, "  br i1 {marked}, label %{check}, label %{built}")
+    Open(e, check)
+    block = Got(e, "getelementptr i8, ptr {bytes}, i64 -16")
+    alone = Got(e, "icmp eq i64 {Got(e, "load i64, ptr {block}")}, 1")
+    now = Got(e, "extractvalue %kz.str {Got(e, "load %kz.str, ptr {v.Slot}")}, 0")
+    mut test = Got(e, "and i1 {alone}, {Got(e, "icmp eq ptr {now}, {bytes}")}")
+    for i in 0..<tail.Count {
+        if s.Parts[i + 1].Hole && !tail[i].Number {
+            // `s = "{s}{s}"`
+            other = Got(e, "extractvalue %kz.str {tail[i].Ir}, 0")
+            test = Got(e, "and i1 {test}, {Got(e, "icmp ne ptr {other}, {bytes}")}")
+        }
+    }
+
+    Line(e, "  br i1 {test}, label %{append}, label %{built}")
+    Open(e, append)
+    room = Got(e, "call ptr {OtherHelper(e, "append.room", StringType())}(ptr {block}, i64 {measured.Total})")
+    WritePieces(e, Got(e, "call ptr {Fn(e, "std.BytesEnd.")}(ptr {room})"), tail, measured)
+    Line(e, "  call void {Fn(e, "std.BytesAdded.")}(ptr {room}, i64 {measured.Total})")
+    count = Got(e, "zext i32 {ListCount(e, room)} to i64")
+    pointer = Got(e, "insertvalue %kz.str undef, ptr {Got(e, "call ptr {Fn(e, "std.ListItems.")}(ptr {room})")}, 0")
+    text = Got(e, "insertvalue %kz.str {pointer}, i64 {Got(e, "or i64 {count}, -9223372036854775808")}, 1")
+    Line(e, "  store %kz.str {text}, ptr {v.Slot}")
+    Line(e, "  br label %{done}")
+    Open(e, built)
+    StoreOver(e, Value(StringType(), InOne(e, s, pieces), false), v.Slot)
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return true
+}
+
+// The name an expression is, "" where it is more than a name.
+string NameOf(Expr x) => match x {
+    Name n => n.Id
+    else => ""
+}
+
+// X16, M9: the block `%a0` of a text no other value holds, with room for `%a1` bytes after its own: the block itself, or the block
+// grown as `AddRange` grows a list's, to twice its room or to what the bytes need, by `std/`'s `ListReserve`, as the C# emitter's
+// `BuilderRoom` makes the room.
+void AppendRoomBody(Emit e) {
+    enough = Label(e)
+    grow = Label(e)
+    room = Got(e, "call i1 {Fn(e, "std.ListHasRoomFor.")}(ptr %a0, i64 %a1)")
+    Line(e, "  br i1 {room}, label %{enough}, label %{grow}")
+    Open(e, grow)
+    asked = Asked(e)
+    grown = Got(e, "call ptr {Fn(e, "std.ListReserve.")}(ptr %a0, i64 %a1, i64 1, ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {grown}, null"), asked)
+    Line(e, "  ret ptr {grown}")
+    Open(e, enough)
+    Line(e, "  ret ptr %a0")
 }
 
 // X13: the text of a number with its format, made by the runtime's `FormatHex` for `X` and `x`, of the integer's bits at its own
@@ -17270,8 +18214,21 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return Unsupported(m.Line, "a call of a member of a type")
     }
 
+    if named == "string" && (m.Callee == ".FromRaw" || m.Callee == ".Allocate") {
+        return StringRaw(e, m)
+    }
+
     if named == "string" {
         return Quieted(e, StringCall(e, m))
+    }
+
+    if named == "Bytes" && Find(e, named) < 0 && (m.Callee == ".FromRaw" || m.Callee == ".Allocate") {
+        // R15, M9: through the second name of `List<byte>`
+        if m.Callee == ".Allocate" {
+            return ListRoom(e, m, ByteType(), 1)
+        }
+
+        return TakenList(e, m, ByteType(), 1)
     }
 
     if named == "duration" || named == "timestamp" {
@@ -17773,7 +18730,7 @@ void HashBody(Emit e, Type type) {
 // M9: a key of one word as an `i64`, as the C# emitter's `Word` widens it: an `int` by its sign, a `byte`, a `bool` and a value of an
 // enum by zeros; K4: an instance that compares by identity by its address, which its count keeps while it is a key.
 string KeyWord(Emit e, string value, Type type) {
-    if type == LongType() {
+    if type == LongType() || IsTime(TypeName(type)) {
         return value
     }
 
@@ -19110,6 +20067,11 @@ Value | Fail NullValue(Emit e, Name n, Type want) {
         return NullValue(e, n, ReadType(e, want))
     }
 
+    if IsPointer(want) {
+        // R10: the address 0
+        return Value(want, "null", false)
+    }
+
     if IsNullable(e, want) {
         return Value(want, MakeUnion(e, want, NullType(), ""), false)
     }
@@ -19424,6 +20386,15 @@ void Assigned(Emit e, string path, Type declared, Type given, int kind) {
 Value | Fail NullTest(Emit e, Binary b, Expr other) {
     from = EndsOf(e)
     v = Tested(e, other)
+    if IsPointer(v.Type) {
+        // R10: a pointer holds `null` itself, the address 0
+        if IsNullName(b.Left) {
+            return ComparePointers(e, b.Op, "null", v.Ir)
+        }
+
+        return ComparePointers(e, b.Op, v.Ir, "null")
+    }
+
     if !IsNullable(e, v.Type) {
         if v.Type == VoidType() || v.Type == NoType() || IsUnion(v.Type) {
             return Unsupported(b.Line, "a comparison with `null` of a value of a union or of a call with no value")
@@ -19476,6 +20447,10 @@ Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right, EndCounts 
 
     if HoldsWeak(e, a) || HoldsWeak(e, c) {
         return WeakEqual(b.Line, b.Op)
+    }
+
+    if HoldsRaw(e, a) || HoldsRaw(e, c) {
+        return RawEqual(b.Line, b.Op)
     }
 
     if ComparesMap(e, a) || ComparesMap(e, c) {
@@ -20254,6 +21229,10 @@ List<string> Wanted() {
     keys.Add("std.ListPush.")
     keys.Add("std.ListShorten.")
     keys.Add("std.ListClear.")
+    keys.Add("std.ListHasRoomFor.")
+    keys.Add("std.ListReserve.")
+    keys.Add("std.BytesEnd.")
+    keys.Add("std.BytesAdded.")
     keys.Add("std.ListOf.")
     keys.Add("std.ListAllocate.")
     keys.Add("std.ListTakeOver.")
@@ -20297,10 +21276,13 @@ List<string> Wanted() {
 // not read.
 string Verdict(string text) => VerdictOn(text, Unbuilt())
 
+// The grants a test's program has (R7).
+List<string> Granted() => ["raw", "native"]
+
 // What `stage1 check` says of a program on the runtime given.
 string VerdictOn(string text, Runtime rt) {
     mut verdict = "ok"
-    match Compile("t.kz", text.Bytes, false, rt) {
+    match Compile("t.kz", text.Bytes, false, Granted(), rt) {
         Bytes ir => verdict = "ok {ir.Count > 0}"
         Fail f => {
             if f.Id == "" {
@@ -20686,7 +21668,7 @@ string VerdictSeeing(string names, string text) {
 // The text of the error stage 1 gives for a program, "" where it reads the program.
 string ErrorText(string text) {
     mut said = ""
-    match Compile("t.kz", text.Bytes, false, Unbuilt()) {
+    match Compile("t.kz", text.Bytes, false, Granted(), Unbuilt()) {
         Bytes => said = ""
         Fail f => said = f.Text
     }
@@ -20700,7 +21682,7 @@ bool Writes(string program, string part) => WritesOn(program, Unbuilt(), part)
 // Whether the IR stage 1 writes for a program holds the text `part` in the function whose first line is `head`.
 bool WritesWithin(string program, string head, string part) {
     mut inside = false
-    match Compile("t.kz", program.Bytes, false, Unbuilt()) {
+    match Compile("t.kz", program.Bytes, false, Granted(), Unbuilt()) {
         Bytes ir => {
             text = string.FromUtf8Lossy(ir)
             at = text.IndexOf(head) ?? -1
@@ -20726,7 +21708,7 @@ bool WritesOn(string program, Runtime rt, string part) => WritesBuilt(program, r
 // holds the text given.
 bool WritesBuilt(string program, Runtime rt, string part, bool release) {
     mut found = false
-    match Compile("t.kz", program.Bytes, release, rt) {
+    match Compile("t.kz", program.Bytes, release, Granted(), rt) {
         Bytes ir => {
             wanted = part.Bytes
             for at in 0..<ir.Count {
@@ -21234,13 +22216,21 @@ test "a constant past an int is constant-overflow, a division by a constant zero
     check(Verdict("enum Plan \{ Free = 0 }\nx = 5\nprint(x / Plan.Free.Number)\n") == "ok true")
 }
 
-test "a constant up to 2305843009213693952, the bound stage 1 folds a long in, is read, of 19 digits too, one past it that a type reaches or an operator takes is not supported, and a literal past a long that no type reaches is a ulong or constant-overflow" {
+test "a constant up to 2305843009213693952, the bound stage 1 folds a long in, is read, of 19 digits too, one past it is read alone and in a sum or a difference, constant-overflow past a long, and another operator of one is not supported" {
     check(Verdict("long Big() => 2305843009213693952\nprint(Big())\n") == "ok true")
     check(Verdict("print(long(1000000000000000000) + 1)\n") == "ok true")
     check(Verdict("print(long(2305843009213693952) - 1)\n") == "ok true")
     check(Verdict("long Big() => -2305843009213693952\nprint(Big())\n") == "ok true")
-    check(Verdict("long Big() => 9223372036854775807\nprint(Big())\n") == "1 not supported")
-    check(ErrorText("long Big() => 2305843009213693953\nprint(Big())\n") == "a constant past 2305843009213693952, the bound this compiler folds a `long` in")
+    check(Writes("long Big() => 9223372036854775807\nprint(Big())\n", "ret i64 9223372036854775807"))
+    check(Writes("long Big() => 9223372036854775806 + 1\nprint(Big())\n", "ret i64 9223372036854775807"))
+    check(Writes("long Big() => 9223372036854775807 - 1\nprint(Big())\n", "ret i64 9223372036854775806"))
+    check(Verdict("long Big() => 9223372036854775807 + 1\nprint(Big())\n") == "1 constant-overflow")
+    check(Verdict("long Big() => 1 + 9223372036854775807\nprint(Big())\n") == "1 constant-overflow")
+    check(Verdict("long Big() => -2 - 9223372036854775807\nprint(Big())\n") == "1 constant-overflow")
+    check(Writes("long Big() => -1 - 9223372036854775807\nprint(Big())\n", "ret i64 -9223372036854775808"))
+    check(Verdict("long Big() => 9223372036854775807 * 1\nprint(Big())\n") == "1 not supported")
+    check(Verdict("long Big() => 9223372036854775807 >> 1\nprint(Big())\n") == "1 not supported")
+    check(ErrorText("long Big() => ~2305843009213693953\nprint(Big())\n") == "`~` of a constant past 2305843009213693952, the bound this compiler folds a `long` in")
     check(ErrorText("print(9223372036854775808 + 1)\n") == "a literal past 2305843009213693952, the bound this compiler folds a `long` in")
     check(Verdict("print(9223372036854775808)\n") == "ok true")
     check(Verdict("print(99999999999999999999)\n") == "1 constant-overflow")
@@ -21401,7 +22391,7 @@ test "a core word where a variable's name stands is reserved-word, and a convers
     check(Verdict("int void = 1\nprint(1)\n") == "1 reserved-word")
     check(Verdict("int Ptr = 1\nprint(1)\n") == "1 reserved-word")
     check(Verdict("mut string static=\"a\"\nprint(1)\n") == "1 reserved-word")
-    check(Verdict("int Ptr == 1\nprint(1)\n") == "1 not supported")
+    check(Verdict("int Ptr == 1\nprint(1)\n") == "1 reserved-word")
     check(Verdict("void F(int Ptr) \{\n}\nF(1)\n") == "1 not supported")
     check(Verdict("int union = 1\nprint(union)\n") == "1 not supported")
     check(Verdict("print(instant(5s))\n") == "1 type-mismatch")
@@ -21453,7 +22443,7 @@ test "a `longduration` is the 128 bits of a span, which a count past a `duration
     check(Verdict("w = 110000days\nprint(w.WholeNanoseconds)\n") == "2 unknown-name")
     check(Verdict("w = 110000days\nduration d = w\nprint(d)\n") == "2 narrowing-conversion")
     check(Verdict("w = 110000days\nprint(instant.Now + w)\n") == "2 type-mismatch")
-    check(Verdict("w = 110000days\nprint(timestamp.Now + w)\n") == "2 not supported")
+    check(Verdict("w = 110000days\nprint(timestamp.Now + w)\n") == "ok true")
     check(Verdict("t = timestamp.Now\nprint(longduration(t))\n") == "2 type-mismatch")
     // `longduration` is a word, as `duration` is, and no name: alone in a value's place it is no variable, which the C# checker reads as `syntax` (T10, E4)
     check(Verdict("print(longduration)\n") == "1 not supported")
@@ -22547,7 +23537,7 @@ test "a for over a value that is no list and an index that is no integer are typ
 // The text of a program's failure, as `stage1 check` writes it after the line and the id.
 string Said(string text) {
     mut said = ""
-    match Compile("t.kz", text.Bytes, false, Unbuilt()) {
+    match Compile("t.kz", text.Bytes, false, Granted(), Unbuilt()) {
         Bytes ir => said = "ok {ir.Count > 0}"
         Fail f => said = f.Text
     }
@@ -23774,4 +24764,158 @@ test "stage 1's functions carry the probe of the stack the runtime's functions c
         Runtime r => check(r.Probe == " \"probe-stack\"=\"inline-asm\"" && WritesOn(program, r, "@kz.main() uwtable \"probe-stack\"=\"inline-asm\"") && WritesOn(program, r, "@\"f.F.2\"() uwtable \"probe-stack\"=\"inline-asm\""))
         Fail f => check(f.Text == "")
     }
+}
+
+// What `stage1 check --allow WORD...` says of a program whose package has the grants given.
+string VerdictWith(string text, List<string> allow) {
+    mut verdict = ""
+    match Compile("t.kz", text.Bytes, false, allow, Unbuilt()) {
+        Bytes ir => verdict = "ok {ir.Count > 0}"
+        Fail f => {
+            verdict = "{f.Line} {f.Id}"
+            if f.Id == "" {
+                verdict = "{f.Line} not supported"
+            }
+        }
+    }
+
+    return verdict
+}
+
+test "a raw block needs the grant raw, which the caller gives, and what reads or writes raw memory stands in one (R7)" {
+    program = "n = 1\nraw \{\n    print(n)\n}\n"
+    check(VerdictWith(program, ["raw"]) == "ok true")
+    check(VerdictWith(program, []) == "2 raw-not-allowed")
+    check(VerdictWith(program, ["native"]) == "2 raw-not-allowed")
+    check(VerdictWith("raw \{\n    print(x)\n}\n", []) == "1 not supported")
+    check(IsGrant("raw") && IsGrant("native") && IsGrant("keywords") && !IsGrant("Raw") && !IsGrant(""))
+    check(Verdict("mut n = 1\np = &n\nprint(*p)\n") == "3 raw-required")
+    check(Verdict("mut n = 1\np = &n\n*p = 2\n") == "3 raw-required")
+    check(Verdict("mut n = 1\np = &n\nraw \{\n    print(n)\n}\n*p = 2\n") == "6 raw-required")
+    check(Verdict("mut n = 1\np = &n\nraw \{\n    *p = 2\n    print(*p)\n}\n") == "ok true")
+    check(Verdict("mut n = 1\np = &n\nprint(p[0])\n") == "3 raw-required")
+    check(Verdict("mut n = 1\np = &n\np[0] = 2\n") == "3 raw-required")
+    check(Verdict("s = \"a\"\np = s.Pointer\nprint(p == null)\n") == "2 raw-required")
+    check(Verdict("xs = [1]\np = xs.Pointer\nprint(p == null)\n") == "2 raw-required")
+    check(Verdict("p = string.Allocate(1)\nprint(p == null)\n") == "1 raw-required")
+    check(Verdict("p = List<int>.Allocate(1)\nprint(p == null)\n") == "1 raw-required")
+    check(Verdict("print(string.FromRaw(null, 0))\n") == "1 raw-required")
+    check(Verdict("print(List<int>.FromRaw(null, 0))\n") == "1 raw-required")
+    check(Verdict("int F() \{\n    raw \{\n        return 1\n    }\n}\nprint(F())\n") == "ok true")
+    check(Verdict("int F(int* p) \{\n    raw \{\n        x = 1\n        return *p + x\n    }\n}\nmut n = 1\nprint(F(&n))\n") == "ok true")
+    check(Verdict("while true \{\n    raw \{\n        break\n    }\n}\nprint(1)\n") == "ok true")
+}
+
+test "a pointer's type is its pointee's with `*`, which holds no counted reference and takes no `?` (R10)" {
+    check(Verdict("void F(int* p, void* q, byte** r) \{\n    print(p == null && q == null && r == null)\n}\nF(null, null, null)\n") == "ok true")
+    check(Verdict("void F(string* p) \{\n    print(p == null)\n}\nF(null)\n") == "1 counted-pointee")
+    check(Verdict("void F(List<int>* p) \{\n    print(p == null)\n}\nF(null)\n") == "1 counted-pointee")
+    check(Verdict("s = \"a\"\np = &s\nprint(p == null)\n") == "2 counted-pointee")
+    check(Verdict("union Cell(int, string)\ndata Box(Cell* At)\nprint(Box(null).At == null)\n") == "2 not supported")
+    check(Verdict("union Cell(int, string)\nvoid F(Cell* p) \{\n    print(p == null)\n}\nF(null)\n") == "2 counted-pointee")
+    check(Verdict("data P(int X)\nvoid F(P* p) \{\n    print(p == null)\n}\nF(null)\n") == "2 not supported")
+    check(Verdict("void F(int*? p) \{\n    print(1)\n}\nF(null)\n") == "1 syntax")
+    check(Verdict("data Box(int* At, int N)\nmut n = 1\nb = Box(&n, 2)\nprint(b.At == &n)\n") == "ok true")
+    check(Verdict("mut n = 1\nprint(&n)\n") == "2 not supported")
+    check(Verdict("mut n = 1\nps = [&n]\nprint(ps)\n") == "3 not supported")
+    check(Verdict("mut n = 1\nps = [&n]\nprint(ps.Contains(&n))\n") == "3 not supported")
+    check(Verdict("mut n = 1\nps = [&n]\nprint(ps == ps)\n") == "3 not supported")
+    check(Verdict("data Box(int* At, int N)\nmut n = 1\nb = Box(&n, 2)\nBox? c = b\nprint(b == c)\n") == "5 not supported")
+    check(Verdict("mut m = Map<string, int*>()\nprint(m.Count)\n") == "1 not supported")
+    check(Verdict("union U(int*, string)\nU u = \"a\"\nprint(1)\n") == "1 not supported")
+    check(Verdict("mut n = 1\np = &n\nprint(&3)\n") == "3 syntax")
+    check(Verdict("print(1)\nmut n = 1\n") == Verdict("print(1)\nmut n = 1\n"))
+    check(Verdict("data P(int X)\np = P(1)\nq = &p.X\nprint(q == null)\n") == "3 not supported")
+    check(Verdict("Ptr = 1\n") == "1 reserved-word" && Verdict("SizeOf = 1\n") == "1 reserved-word")
+}
+
+test "a read and a write through a pointer take the pointee's type, the place found before the value (R10)" {
+    check(Writes("mut n = 7\np = &n\nraw \{\n    print(*p)\n}\n", "load i32, ptr %"))
+    check(Verdict("n = 1\nraw \{\n    print(*n)\n}\n") == "3 type-mismatch")
+    check(Verdict("n = 1\nraw \{\n    *n = 2\n}\n") == "3 type-mismatch")
+    check(Verdict("mut n = 1\np = Ptr<void>(&n)\nraw \{\n    print(*p)\n}\n") == "4 type-mismatch")
+    check(Verdict("mut n = 1\np = Ptr<void>(&n)\nraw \{\n    print(p[0])\n}\n") == "4 type-mismatch")
+    check(Verdict("mut n = 1\np = &n\nraw \{\n    *p = \"a\"\n}\n") == "4 type-mismatch")
+    check(Verdict("mut n = 1\np = &n\nraw \{\n    print(p[\"a\"])\n}\n") == "4 type-mismatch")
+    check(Verdict("mut byte n = 1\np = &n\nraw \{\n    *p = 300\n}\n") == "4 constant-overflow")
+    check(Writes("mut long n = 1\np = &n\nraw \{\n    *p = 3\n}\n", "  store i64 3, ptr %"))
+    check(Writes("mut long n = 1\np = &n\nraw \{\n    p[2] = 3\n}\n", "getelementptr i64, ptr %"))
+    check(Verdict("mut n = 1\np = &n\nraw \{\n    (p + 0)[0] = 3\n    *(p + 0) = 4\n    print(*p * 2)\n}\n") == "ok true")
+}
+
+test "pointers of one pointee compare and count elements between them, a `void*` compares alone (R10, R14)" {
+    program = "mut long n = 1\np = &n\nq = p + 2\nprint(p == q)\n"
+    check(Writes("{program}print(q - p)\n", "sdiv exact i64 "))
+    check(Writes("{program}print(p < q)\n", "icmp ult ptr ") && Writes("{program}print(p >= q)\n", "icmp uge ptr "))
+    check(Writes("{program}print(p != null)\n", "icmp ne ptr ") && Writes("{program}print(null == p)\n", "icmp eq ptr null, "))
+    check(Writes("{program}r = q - 1\nprint(r == p)\n", "sub i64 0, 1"))
+    check(Verdict("{program}r = 1 + p\nprint(r == q)\n") == "5 not supported")
+    check(Verdict("{program}r = 1 - p\nprint(r == q)\n") == "5 type-mismatch")
+    check(Verdict("{program}print(p * 2 == q)\n") == "5 type-mismatch")
+    check(Verdict("{program}print(p + q == q)\n") == "5 type-mismatch")
+    check(Verdict("{program}print(p + 1.5 == q)\n") == "5 type-mismatch")
+    check(Verdict("{program}v = Ptr<void>(p)\nprint(v == Ptr<void>(q))\n") == "ok true")
+    check(Verdict("{program}v = Ptr<void>(p)\nprint(v == p)\n") == "6 type-mismatch")
+    check(Verdict("{program}v = Ptr<void>(p)\nprint(v + 1 == v)\n") == "6 type-mismatch")
+}
+
+test "Ptr<T>(x) gives a pointer or an address another type, long(p) its address, and SizeOf<T>() the bytes of a value (R14)" {
+    check(Writes("long m = 64\np = Ptr<long>(m)\nprint(long(p))\n", "inttoptr i64 ") && Writes("long m = 64\np = Ptr<long>(m)\nprint(long(p))\n", "ptrtoint ptr "))
+    check(Verdict("p = Ptr<int>(\"a\")\nprint(p == null)\n") == "1 type-mismatch")
+    check(Verdict("p = Ptr<int>()\nprint(p == null)\n") == "1 syntax")
+    check(Verdict("p = Ptr<string>(0)\nprint(p == null)\n") == "1 counted-pointee")
+    check(Verdict("mut n = 1\np = Ptr<int>(mut n)\nprint(p == null)\n") == "2 mut-at-call")
+    check(Writes("print(SizeOf<longtimestamp>())\n", "i64 16") && Writes("print(SizeOf<short>())\n", "i64 2") && Writes("print(SizeOf<int*>())\n", "i64 8"))
+    check(Verdict("print(SizeOf<void>())\n") == "1 type-mismatch")
+    check(Verdict("print(SizeOf<string>())\n") == "1 counted-pointee")
+    check(Verdict("print(SizeOf<int>(1))\n") == "1 syntax" && Verdict("print(SizeOf<int, int>())\n") == "1 syntax")
+}
+
+test "the memory of a string and of a list is its block's, which FromRaw takes over from Allocate (R15)" {
+    text = "raw \{\n    p = string.Allocate(2)\n    p[0] = 104\n    p[1] = 105\n    print(string.FromRaw(p, 2))\n}\n"
+    check(Verdict(text) == "ok true")
+    // past the largest `int` the program ends as at a refused allocation
+    check(Writes(text, "icmp sgt i64 ") && Writes(text, "\"rt.common.AllocationFailed."))
+    list = "raw \{\n    p = List<int>.Allocate(2)\n    p[0] = 1\n    xs = List<int>.FromRaw(p, 1)\n    print(xs)\n}\n"
+    check(Writes(list, "\"std.ListAllocate.") && Writes(list, "\"std.ListTakeOver."))
+    check(Writes("xs = List<long>()\nraw \{\n    print(xs.Pointer == null)\n}\n", "inttoptr i64 8 to ptr"))
+    check(Verdict("xs = [\"a\"]\nraw \{\n    print(xs.Pointer == null)\n}\n") == "3 counted-pointee")
+    check(Verdict("raw \{\n    p = List<string>.Allocate(1)\n    print(p == null)\n}\n") == "2 counted-pointee")
+    check(Verdict("raw \{\n    p = List<void>.Allocate(1)\n    print(p == null)\n}\n") == "2 type-mismatch")
+    check(Verdict("raw \{\n    p = string.Allocate()\n    print(1)\n}\n") == "2 not supported")
+    check(Verdict("raw \{\n    p = string.Allocate(\"a\")\n    print(1)\n}\n") == "2 not supported")
+}
+
+test "a string appended to itself grows in its block where nothing else holds it, and another assignment makes a block (X16)" {
+    grows = "call ptr @\"stage1.append.room.string\"(ptr "
+    check(Writes("mut s = \"a\"\ns = \"\{s}b\"\nprint(s)\n", grows))
+    check(Writes("mut s = \"a\"\nn = 1\ns = \"\{s}\{n}\{s}\"\nprint(s)\n", grows) && Writes("mut s = \"a\"\ns = \"\{s}\{s}\"\nprint(s)\n", "icmp ne ptr "))
+    check(!Writes("mut s = \"a\"\ns = \"b\{s}\"\nprint(s)\n", grows))
+    check(!Writes("mut s = \"a\"\nt = \"b\"\ns = \"\{t}\{s}\"\nprint(s)\n", grows))
+    check(!Writes("mut s = \"a\"\ns = \"\{s}\"\nprint(s)\n", grows))
+    check(!Writes("mut n = 1\nn = 2\nt = \"\{n}b\"\nprint(t)\n", grows))
+    check(!Writes("class Box(mut string Text)\nb = Box(\"a\")\nb.Text = \"\{b.Text}b\"\nprint(b.Text)\n", grows))
+    // a `mut` parameter of a string, whose place a hole that calls could change, is not read
+    check(Verdict("void F(mut string s, string t) \{\n    s = \"\{s}\{t}\"\n}\nmut a = \"a\"\nF(mut a, \"b\")\nprint(a)\n") == "1 not supported")
+}
+
+test "a longtimestamp is the 128 bits of a time, which a timestamp widens into and a wide span beside one gives (T29)" {
+    now = "t = timestamp.Now\nw = longtimestamp(t)\nprint(t != w)\n"
+    check(Writes(now, "sext i64 ") && Writes("{now}print(w)\n", "lshr i128 "))
+    check(Verdict("{now}longtimestamp x = t\nprint(x == w)\n") == "ok true")
+    check(Verdict("{now}timestamp x = w\nprint(x)\n") == "4 narrowing-conversion")
+    check(Writes("{now}print(timestamp(w))\n", "trunc i128 "))
+    check(Writes("{now}print(t < w)\n", "icmp slt i128 ") && Writes("{now}print(t == t)\n", "icmp eq i64 "))
+    check(Verdict("{now}longduration d = w - t\nlongtimestamp x = w + 1s\nlongtimestamp y = 1s + w\nlongtimestamp z = w - 1s\nprint(d)\nprint(x == y || y == z)\n") == "ok true")
+    check(Verdict("{now}d = longduration(1s)\nlongtimestamp x = t + d\nlongtimestamp y = d + t\nprint(x == y)\n") == "ok true")
+    check(Verdict("{now}print(w + w)\n") == "4 type-mismatch" && Verdict("{now}print(1s - w)\n") == "4 type-mismatch")
+    check(Verdict("{now}print(w.Year)\n") == "4 unknown-name")
+    check(Verdict("{now}print(longduration(w))\n") == "4 type-mismatch")
+    check(Verdict("i = instant.Now\nt = timestamp.Now\nprint(i == t)\n") == "3 not supported")
+}
+
+test "a time of 64 bits is a key of a map by its nanoseconds, and a wide one is not supported (M9)" {
+    check(Verdict("mut m = Map<instant, int>()\nm[instant.Now] = 1\nprint(m.Count)\n") == "ok true")
+    check(Verdict("mut m = Map<duration, int>()\nm[1s] = 1\nprint(m.Count)\n") == "ok true")
+    check(Verdict("mut m = Map<longduration, int>()\nprint(m.Count)\n") == "1 not supported")
 }

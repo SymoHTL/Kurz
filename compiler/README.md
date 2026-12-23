@@ -520,9 +520,13 @@ file, which this compiler builds (design record, section 2: the owner, 2026-12-0
 
 Any other command line gets the usage on standard error and the exit code 1:
 
-    usage: stage1 build [--release] <file.kz> --runtime <runtime.ll> -o <output>
-           stage1 ir [--release] <file.kz> --runtime <runtime.ll> -o <file.ll>
-           stage1 check --runtime <runtime.ll> <file.kz>...
+    usage: stage1 build [--release] [--allow <grant>]... <file.kz> --runtime <runtime.ll> -o <output>
+           stage1 ir [--release] [--allow <grant>]... <file.kz> --runtime <runtime.ll> -o <file.ll>
+           stage1 check [--allow <grant>]... --runtime <runtime.ll> <file.kz>...
+
+`--allow`, once for each of `raw`, `native` and `keywords`, names a grant of the package the file stands in, which the caller reads,
+since no source grants itself one (R7) *(assumed: the option and its spelling)*; the C# compiler takes the same grants from its own
+caller.
 
 `ir`, a stable tool, takes the words of `build` and writes the IR of the module `build` makes of the file to the output, nothing
 joined or linked to it: where the runtime's IR names an object, the module `build` hands clang; where it names none, the IR
@@ -713,7 +717,15 @@ walks among them; `weak-value` before another type and `weak-not-nullable` witho
 path not null, which a call, a write of an item of a list or a map and the end of a block that declares a variable end, and nothing where
 its condition runs a call, as the C# checker reads it (N3, R4); a class that holds one in a field, directly, in a list, in a `data`
 value or in a map whose values are such `data` values, compares by identity where it names no fields with `equal by` (K4); and
-`mut-required` for a call of a method that changes a list or a map through a variable that is `weak` (M5). It reads `args`, the
+`mut-required` for a call of a method that changes a list or a map through a variable that is `weak` (M5). It reads a `raw` block, `raw-not-allowed` where its caller names no grant `raw`, and in it, else
+`raw-required` (R7), what reads or writes raw memory: `*p` and `p[i]` with an `int` or a `long`, each read and written as the type `p`
+points to, `.Pointer` of a string and of a list, `string.Allocate` and `string.FromRaw`, and `List<T>.Allocate` and `List<T>.FromRaw`,
+whose block the string or the list takes over and lets go of once (R10, R15). It reads the types `T*`, for a pointee that holds no
+counted reference, else `counted-pointee`, and `void*`; `null` and the comparisons of pointers of one type; `p + n`, `p - n`
+and `q - p`, which count elements; `&x` on a variable; `Ptr<T>(x)` of a pointer or an address, `long(p)`, and `SizeOf<T>()`, a constant
+(R10, R14). A pointer into a string or a list holds no count, as in the C# compiler: an append that moves the block leaves the pointer
+at the block the append let go of. A string that is appended to itself, `s = "{s}..."`, on a variable without a second holder grows in
+its block, through the standard library's `ListHasRoomFor` and `ListReserve`, and with one makes a block (X16). It reads `args`, the
 program's arguments, a `List<string>` without `mut`, made before the first statement of a top-level code that names it, whose
 argument that is no UTF-8 ends the process with `invalid-argument` (S13); `eprint`, which writes to standard error, a name every
 file sees (A17); a top-level `return` with a value, held to `int`, which ends the program with that exit code at once (F17); and
@@ -763,7 +775,7 @@ is its statement or the value that declares a variable whole (M7). In that subse
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
 `cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`,
 `equals-method`, `ambiguous-call`, `duplicate-function`, `reserved-word`, `throw-needs-value`, `static-mismatch`, `static-state`, `static-cycle`, `constructor-must-chain`,
-`field-unassigned`, `equal-by-unknown`, `mutable-key`, `weak-value` and `weak-not-nullable`, as the
+`field-unassigned`, `equal-by-unknown`, `mutable-key`, `weak-value`, `weak-not-nullable`, `raw-not-allowed`, `raw-required` and `counted-pointee`, as the
 rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
 change of case given an argument that none of their forms takes, which it reads before it says `not supported` to a change
@@ -793,7 +805,8 @@ a constant at the build and `constant-overflow` where it does not fit, a value a
 saturated in a release build, tested as the C# emitter tests it (T26); their print and their formats, by the runtime's functions
 of their bits, `D` and `X` `format-mismatch` (A8, A14, X13); and `==`, IEEE's at the top, in a list's items and in a union's
 case, and C#'s `Equals`, NaN equal to NaN, in a field of a `data` value (D3, M9). It reads the types
-`instant`, `duration` and `timestamp`, each the `i64` of its nanoseconds, and `longduration`, the `i128` of its nanoseconds,
+`instant`, `duration` and `timestamp`, each the `i64` of its nanoseconds and a key of a map, `longtimestamp`, the `i128` of its
+nanoseconds, into which a `timestamp` widens and which a `timestamp` and a `longduration` give, and `longduration`, the `i128` of its nanoseconds,
 the type of a count with a unit past a `duration` and of a sum or a difference with one, into which a `duration` widens and
 whose conversion to a `duration` raises `overflow` where it does not fit, its `TotalSeconds` and its siblings rounded from its
 128 bits and its text the runtime's `TextOfDuration` of its two words (T29), a count with a unit of time from `ns` to `days`, with a fraction
@@ -884,7 +897,10 @@ what the flow shows where it rests on a condition of literals other than `true` 
 way whose end this compiler does not know to be reached, an error in a loop with something known before it, whose head the C#
 checker reads again from less, `null` where no type stands or where a type holds `null` in another form, a map of keys of another type or of
 values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
-whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a `longtimestamp`, a time of a
+whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
+pointer to a `data` value, a union or a value of an enum, `&` before a field, an item or what a pointer points to, the text of a value that holds a pointer and `==`, `Contains` and
+`IndexOf` on one, a pointer as a map's value or a case of a named union, `n + p`, a `raw` block without the
+grant that holds an error too, a time of a
 count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a count of a unit of bytes, a second method of one name, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
@@ -896,7 +912,7 @@ a `match` on one and a literal arm over a case of one, a map of keys of one and 
 a `match` on a floating-point value, a number literal
 with the suffix `m` or a unit of size, with a fraction or none, a literal arm with a suffix or of a real literal, an operation on a
 literal past a `long`, an enum's number and a literal arm past one, and a constant of 64 bits past 2 to the 61st, the bound
-within which stage 1 folds constants in a `long` *(assumed: the bound)*, but for a literal alone, the count of
+within which stage 1 folds constants in a `long` *(assumed: the bound)*, but for a literal or a limit of a type alone, the sum and the difference of two constants, the count of
 `duration.FromSeconds(n)` and its siblings and a real constant converted to an integer, whose value stage 1 computes at run time *(assumed)*, a
 conversion to an integer of an operation of real constants, which the C# checker folds, a call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
 keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
