@@ -94,7 +94,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 545;
+    private static readonly int Floor = 553;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -1182,7 +1182,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// known not null passed to a function (<c>Read</c>) and a field of an instance the field holds (<c>Turn</c>) are in use; a field's
     /// value reads the field before it and the primary constructor's (<c>First</c>, <c>Second</c>), and a method gives <c>this</c>
     /// (<c>Me</c>); a <c>static</c> method assigns the field its argument was read from, and the string of a <c>static</c> field, held
-    /// for ever, over a string that was made (<c>Stamp</c>). This compiler's program prints the same under both.
+    /// for ever, over a string that was made (<c>Stamp</c>); a constructor of the body assigns a field the string it was given and one it
+    /// made, a <c>mut</c> one over the value it assigned before, and is run by another with a string made for its argument, then changes
+    /// the field again (<c>Page</c>). This compiler's program prints the same under both.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_every_field_of_a_class_s_body_once()
@@ -1260,6 +1262,28 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             pub int Turn() => Two(Second.Name, this)
         }
 
+        class Page {
+            pub string Head
+            pub mut string Text
+            pub List<string> Tags
+
+            pub Page(string head, int times) {
+                Head = head
+                Text = Grown("t", times)
+                Text = "{Text}{Head}"
+                Tags = [head, Text]
+                if times > 17 {
+                    return
+                }
+
+                Text = head
+            }
+
+            pub Page(int times) : this(Grown("p", 18), times) {
+                Text = "{Text}!"
+            }
+        }
+
         string Grown(string seed, int times) {
             mut s = seed
             for i in 0..<times {
@@ -1291,6 +1315,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             kept = kept + Diary.Stamp(diary.Name, diary) - 262145 + diary.Mark.Bytes.Count
             desk = Desk(Diary())
             kept = kept + desk.Turn() - 262144
+            page = Page(18)
+            kept = kept + page.Text.Bytes.Count - 524289 + Page(page.Head, 3).Text.Bytes.Count - page.Tags[0].Bytes.Count
             if round % 20 == 0 {
                 print("{diary.Name.Bytes.Count} {diary.Lines.Count} {desk.Second == desk.Item}")
             }

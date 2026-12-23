@@ -1271,7 +1271,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
             // them before a member of a type's body alone; L12: a core
             // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
-            if IsRefused(word) && !named && !((word == "pub" || word == "static") && tokens.Count > 0 && Modifies(tokens[tokens.Count - 1])) {
+            if IsRefused(word) && !named && !((word == "pub" || word == "static") && tokens.Count > 0 && Modifies(tokens[tokens.Count - 1])) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) {
                 return Unsupported(line, "the word `{word}`")
             }
 
@@ -1643,6 +1643,18 @@ string | Fail LexSign(Bytes source, int at, int line) {
 
     if c < 32 || c > 126 {
         return Unsupported(line, "a byte outside the printable ASCII outside a string and a comment")
+    }
+
+    if c == 58 {
+        // K14: the `:` before a constructor's call of another; no other use of the sign is read
+        mut word = at + 1
+        while word < n && source[word] == 32 {
+            word = word + 1
+        }
+
+        if word + 5 <= n && (Cut(source, word, word + 5) == "this(" || Cut(source, word, word + 5) == "base(") {
+            return ":"
+        }
     }
 
     return Unsupported(line, "the sign `{Cut(source, at, at + 1)}`")
@@ -2494,11 +2506,12 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
 // function of the file as a field of a `data` type's body is (DataBody), whose errors stand at the value's line. A name a field before
 // it has is `redeclared`, and a field with no `=` `field-unassigned` (K14), read once the body is, since a constructor of the body may
 // assign it. A `static` method takes no `this` (K19), and a `static` field goes to a list of its own (K18, StaticFields), one of
-// `static mut` with no written type among them. A property, a constructor, a field of an instance with no written type, a field of
-// `void`, a modifier written twice and every other member are not read.
+// `static mut` with no written type among them. A constructor is a function of the file too (K14, ParseConstructor). A property, a
+// field of an instance with no written type, a field of `void`, a modifier written twice and every other member are not read.
 void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods, mut List<Static> statics) {
     Take(c)
     mut missing = Fail(0, "", "")
+    mut constructed = false
     mut body = true
     while body {
         SkipNewlines(c)
@@ -2525,7 +2538,14 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
             n = TypeLength(c, 0)
             id = PeekAt(c, n)
             after = PeekAt(c, n + 1)
-            if isStatic && isMut && IsName(Peek(c)) && IsSign(PeekAt(c, 1), "=") {
+            if IsWord(Peek(c), type) && IsSign(PeekAt(c, 1), "(") {
+                if isStatic || isMut {
+                    return Unsupported(t.Line, "a constructor with a modifier other than `pub`")
+                }
+
+                methods.Add(ParseConstructor(c, type, isPub))
+                constructed = true
+            } else if isStatic && isMut && IsName(Peek(c)) && IsSign(PeekAt(c, 1), "=") {
                 name = Take(c)
                 Take(c)
                 SkipNewlines(c)
@@ -2595,10 +2615,72 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
         }
     }
 
-    if missing.Id != "" {
+    if missing.Id != "" && (!constructed || HasPrimary(Record(0, type, fields, true))) {
         return missing
     }
 }
+
+// K14: a constructor of a class's body: the class's name and its parameters, `: this(...)` with the arguments of the constructor it
+// calls first or `: base(...)`, and its block, which opens on its line (C1); read as a `void` function of the file that takes the
+// instance as a method does, under a name no member can have, its line's, whose first statement is that call. A `mut` parameter is not
+// read.
+Function | Fail ParseConstructor(Cursor c, string type, bool isPub) {
+    name = Take(c)
+    mut parameters = [Param(name.Line, Named(type), "this", false)]
+    for p in ParseParameters(c) {
+        if p.Mut {
+            return Unsupported(p.Line, "a `mut` parameter of a constructor")
+        }
+
+        parameters.Add(p)
+    }
+
+    mut items = List<Stmt>()
+    if IsSign(Peek(c), ":") {
+        Take(c)
+        word = Take(c)
+        if !(IsWord(word, "this") || IsWord(word, "base")) || !IsSign(Peek(c), "(") {
+            return Unexpected(word)
+        }
+
+        items.Add(Run(name.Line, Call(name.Line, ": {word.Text}", ParseArguments(c))))
+    }
+
+    open = Take(c)
+    if Ends(open) || IsSign(open, "=>") {
+        return Fail(name.Line, "braces-required", "the body of a constructor is a block, which opens on the line of its signature (C1)")
+    }
+
+    if !IsSign(open, "\{") {
+        return Unsupported(open.Line, "{Describe(open)} after the parameters of a constructor")
+    }
+
+    body = ParseBlockBody(c)
+    items.AddRange(body.Items)
+    return Function(name.Line, VoidType(), "{type}.new {name.Line}", parameters, Block(items), isPub)
+}
+
+// K14: whether a function of the file is a constructor of a class's body.
+bool IsConstructor(Function f) => f.Id.Contains(".new ")
+
+// K14: whether a class has a primary constructor, whose fields stand in its parentheses.
+bool HasPrimary(Record r) => r.Fields.Count > 0 && !r.Fields[0].Body
+
+// K14: the primary constructor of a class as a construction picks it among those of its body (Constructed), a function that takes a
+// value for each of its fields.
+Function Primary(Record r) {
+    mut parameters = [Param(r.Line, RecordType(r.Id), "this", false)]
+    for f in r.Fields {
+        if !f.Body {
+            parameters.Add(Param(f.Line, f.Type, f.Id, false))
+        }
+    }
+
+    return Function(r.Line, VoidType(), "{r.Id}.new 0", parameters, Block(List<Stmt>()), true)
+}
+
+// K14: whether the field is one of the body with no value of its own, which a constructor of the body assigns.
+bool ByConstructor(Emit e, string owner, Field f) => f.Body && FindFunction(e, "{owner}.{f.Id}=") < 0
 
 // An `enum` (D12): `enum`, its name and its values in braces on its line, separated by commas, each a name that starts with a
 // capital, with its number after `=` (D18) where that is an integer literal, with a `-` before it or not. An enum over several
@@ -2786,10 +2868,54 @@ Enumeration | Fail ParseFlags(Cursor c) {
     return Enumeration(word.Line, name.Text, values, true)
 }
 
-// A function's declaration: its result type, `void` among them (F4), its name and its parameters, each with its type first
-// (F1), inside whose parentheses a line's end ends nothing (L4); then its body, a block (F3), or `=>` and an expression (F2),
-// for a `void` function a call. A body that does not open on the line where the parameters end is `braces-required` at the
-// first line of the signature, the line of its result type, as C1 states for a function outside a type body and as the C#
+// The parameters of a function or a constructor in their parentheses, each with its type first (F1), a line's end inside which ends
+// nothing (L4).
+List<Param> | Fail ParseParameters(Cursor c) {
+    Take(c)
+    mut parameters = List<Param>()
+    SkipNewlines(c)
+    if IsSign(Peek(c), ")") {
+        Take(c)
+        return parameters
+    }
+
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        mut isMut = false
+        if IsWord(Peek(c), "mut") {
+            // M7: a `mut` parameter
+            Take(c)
+            isMut = true
+        }
+
+        kind = Peek(c)
+        if !IsTypeWord(kind) && !IsSign(kind, "(") {
+            return Unexpected(Take(c))
+        }
+
+        type = ParseType(c)
+        id = Take(c)
+        if !IsName(id) {
+            return Unexpected(id)
+        }
+
+        parameters.Add(Param(id.Line, type, id.Text, isMut))
+        SkipNewlines(c)
+        separator = Take(c)
+        if IsSign(separator, ")") {
+            open = false
+        } else if !IsSign(separator, ",") {
+            return Unexpected(separator)
+        }
+    }
+
+    return parameters
+}
+
+// A function's declaration: its result type, `void` among them (F4), its name and its parameters (ParseParameters); then its body, a
+// block (F3), or `=>` and an expression (F2), for a `void` function a call. A body that does not open on the line where the
+// parameters end is `braces-required` at the first line of the signature, the line of its result type, as C1 states for a function outside a type body and as the C#
 // checker gives it (probed: for `int F(int a,` and `int b)` on the line after it, with the `{` on the line after that, both
 // compilers give line 1), unlike the line where the header ends, which ParseBlockAfter gives the other constructs; the case
 // `control/brace-next-line-function.kz` holds it.
@@ -2801,44 +2927,7 @@ Function | Fail ParseFunction(Cursor c) {
         return Unsupported(name.Line, "the word `{name.Text}` as the name of a function")
     }
 
-    Take(c)
-    mut parameters = List<Param>()
-    SkipNewlines(c)
-    if IsSign(Peek(c), ")") {
-        Take(c)
-    } else {
-        mut open = true
-        while open {
-            SkipNewlines(c)
-            mut isMut = false
-            if IsWord(Peek(c), "mut") {
-                // M7: a `mut` parameter
-                Take(c)
-                isMut = true
-            }
-
-            kind = Peek(c)
-            if !IsTypeWord(kind) && !IsSign(kind, "(") {
-                return Unexpected(Take(c))
-            }
-
-            type = ParseType(c)
-            id = Take(c)
-            if !IsName(id) {
-                return Unexpected(id)
-            }
-
-            parameters.Add(Param(id.Line, type, id.Text, isMut))
-            SkipNewlines(c)
-            separator = Take(c)
-            if IsSign(separator, ")") {
-                open = false
-            } else if !IsSign(separator, ",") {
-                return Unexpected(separator)
-            }
-        }
-    }
-
+    parameters = ParseParameters(c)
     t = Peek(c)
     mut items = List<Stmt>()
     if IsSign(t, "\{") {
@@ -4201,7 +4290,9 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // type's or a class's body (DataBody, ClassBody), the place of that field among its type's fields, the fields before it the names the
 // initializer reads; -1 elsewhere. `Statics` holds the `static` fields of the file's classes (K18), `StaticAt` the place of each in it
 // by its class and its name, `Constant` the value of each once read, at the same place, and `Reading` the places of those whose
-// initial values are being read, each reading the one after it (K20, StaticValue).
+// initial values are being read, each reading the one after it (K20, StaticValue). `Building` is whether the block read is that of a
+// constructor that calls no other (K14, Construction), `Leaves` what held at each `return` of it, and `Chains` holds for each
+// constructor whose `: this(...)` was read the one of the body it calls, both by their names among the functions (Chain).
 class Emit(
     string File,
     bool Release,
@@ -4281,7 +4372,10 @@ class Emit(
     mut List<Static> Statics,
     mut Map<string, int> StaticAt,
     mut List<Constancy> Constant,
-    mut List<int> Reading)
+    mut List<int> Reading,
+    mut bool Building,
+    mut List<Jump> Leaves,
+    mut Map<string, string> Chains)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -4438,7 +4532,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>())
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -4763,6 +4857,18 @@ void | Fail Declarations(Emit e) {
     e.Functions = functions
     for i in 0..<functions.Count {
         f = functions[i]
+        if IsConstructor(f) {
+            r = TheRecord(e, f.Id.Split(".")[0])
+            mut taken = HasPrimary(r) && SameParameters(Primary(r), f)
+            for j in 0..<i {
+                taken = taken || (functions[j].Id.StartsWith("{r.Id}.new ") && SameParameters(functions[j], f))
+            }
+
+            if taken {
+                return Fail(f.Line, "duplicate-function", "`{r.Id}` has a constructor with these parameter types already (F12)")
+            }
+        }
+
         if e.Overloaded.ContainsKey(f.Id) {
             for j in 0..<i {
                 if functions[j].Id == f.Id && SameParameters(functions[j], f) {
@@ -5375,7 +5481,7 @@ int | Fail StaticNamed(Emit e, string type, string id, int line) {
     return Fail(line, "unknown-name", "`{type}` has no member `{id}` (V10)")
 }
 
-string NoInstance(string id, string owner) => "a `static` member has no instance: `{id}` is a member of an instance of `{owner}` (K7, K19)"
+string NoInstance(string id, string owner) => "a `static` member and the arguments of `: this(...)` have no instance: `{id}` is a member of an instance of `{owner}` (K7, K14, K19)"
 
 string OfTheClass(string id, string owner) => "`{id}` is a `static` member of `{owner}`: read it as `{owner}.{id}` (K7, K19)"
 
@@ -5633,20 +5739,48 @@ void | Fail FieldWrite(Emit e, int line, Type type, string slot, List<string> pa
         return Fail(line, "not-visible", NotVisible(r.Id, f.Id))
     }
 
-    if !f.Mut {
+    building = e.Building && slot == e.Vars[Find(e, "this")].Slot && ByConstructor(e, r.Id, f)
+    if !f.Mut && !building {
         return Fail(line, "assign-immutable", "the field `{f.Id}` of `{r.Id}` is not `mut` (K1)")
     }
 
     value = Owned(e, Given(e, x, f.Type))
+    first = building && e.Known.ContainsKey("-{f.Id}")
+    if building && !first && !f.Mut {
+        if e.LoopDepth > 0 && !e.Known.ContainsKey("+{f.Id}") {
+            // the C# compiler gives a second error where the loop may end with no turn
+            return Unsupported(line, "an assignment in a loop of a field a constructor assigns")
+        }
+
+        return Fail(line, "assign-immutable", "`{f.Id}` is a field without `mut`, which a constructor assigns once, and a path to this assignment assigns it already (K14)")
+    }
+
+    if building && !first && !e.Known.ContainsKey("+{f.Id}") {
+        return Unsupported(line, "an assignment of a `mut` field that one path to it reaches with the field assigned and another without")
+    }
+
     given = Coerce(e, value, f.Type, line)
     instance = Temp(e)
     Line(e, "  {instance} = load ptr, ptr {slot}")
-    StoreOver(e, given, FieldAt(e, type, instance, at))
+    if first {
+        // K14: the first assignment of the field in its constructor, which holds nothing before it
+        Line(e, "  store {Ir(f.Type)} {given.Ir}, ptr {FieldAt(e, type, instance, at)}")
+        e.Known.Remove("-{f.Id}")
+        e.Known["+{f.Id}"] = 1
+    } else {
+        StoreOver(e, given, FieldAt(e, type, instance, at))
+    }
+
     // N7, N9: after its value, the assignment ends what was known of every path a call can change, and of the field's path, which a
     // value whose type has no `null` makes known not null (Assigned), as the C# checker's `AssignThroughInstance` reads them
     Moved(e)
     Unchangeable(e)
-    Assigned(e, "{slot}.{f.Id}", f.Type, value.Type, 2)
+    mut kind = 2
+    if !f.Mut {
+        kind = 1
+    }
+
+    Assigned(e, "{slot}.{f.Id}", f.Type, value.Type, kind)
 }
 
 // K7: a call of a method on an instance, the instance read first and borrowed for the call, then the arguments as a function's, as
@@ -5806,7 +5940,10 @@ Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<
         mut self = Value(holder, "", false)
         match target {
             Member m => self = Evaluate(e, m.Target, NoType())
-            else => self = This(e)
+            else => {
+                Readable(e, path[through], c.Line)
+                self = This(e)
+            }
         }
 
         if !TheRecord(e, TypeName(holder)).Fields[indexes[through]].Mut {
@@ -7339,8 +7476,13 @@ string Declared(Emit e, string id, Type type, bool isMut, int kind, int line) {
 string Symbol(Emit e, Function f) => "@\"f.{TraceName(e, f)}.{f.Line}\""
 
 // The name a trace gives a function of the file: its own; D16, K7: of the initializer of a field of a `data` type's body the type and
-// the field, and of a class's its class, as the C# compiler names its one function of them all.
+// the field, and of a class's its class, as the C# compiler names its one function of them all; K14: of a constructor of the body
+// its class and `.new`.
 string TraceName(Emit e, Function f) {
+    if IsConstructor(f) {
+        return "{f.Id.Split(".")[0]}.new"
+    }
+
     if !f.Id.EndsWith("=") {
         return f.Id
     }
@@ -7396,7 +7538,16 @@ void | Fail EmitFunction(Emit e, Function f) {
         }
     }
 
+    e.Building = false
+    if IsConstructor(f) {
+        Construction(e, f)
+    }
+
     EmitBlock(e, f.Body, "", "")
+    if e.Building {
+        Built(e, f)
+    }
+
     if f.Type == VoidType() {
         Pop(e)
         Line(e, "  ret void")
@@ -7421,6 +7572,155 @@ void | Fail EmitFunction(Emit e, Function f) {
     }
 
     Close(e, "define internal {Ir(f.Type)} {Symbol(e, f)}({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{debug} \{")
+}
+
+// K14: what a constructor of a class's body runs before its block: the call of another, its first statement (Chain), which a class with a
+// primary constructor needs, else `constructor-must-chain`; or, with none, the values of the fields of the body in their order
+// (BodyFields), after which the block assigns the fields without one. What the flow of the block shows of each such field stands in
+// `Known` as two marks, `-Name` where no path so far assigned it and `+Name` where every path did, as the C# checker's `Building`
+// keeps them, so that a join and a loop read them as they read what is known not null (Meet, Looped).
+void | Fail Construction(Emit e, Function f) {
+    r = TheRecord(e, e.Class)
+    mut chain = ""
+    if f.Body.Items.Count > 0 {
+        match f.Body.Items[0] {
+            Run s => chain = s.Target.Callee
+            else => chain = ""
+        }
+    }
+
+    if chain == ": this" {
+        return
+    }
+
+    if HasPrimary(r) {
+        return Fail(f.Line, "constructor-must-chain", "a further constructor of `{r.Id}`, which has a primary constructor, calls it first, with `: this(...)` (K14)")
+    }
+
+    if chain == ": base" {
+        return Fail(f.Line, "syntax", "`: base(...)` in a constructor of `{r.Id}`, which has no base class (K14)")
+    }
+
+    e.Building = true
+    e.Leaves = List<Jump>()
+    for x in r.Fields {
+        if ByConstructor(e, r.Id, x) {
+            e.Known["-{x.Id}"] = 1
+        }
+    }
+
+    self = This(e)
+    BodyFields(e, r, self.Ir, f.Line)
+}
+
+// K14: after the block of a constructor that calls no other: a field without a value of its own that a path to an end of it, or to a
+// `return`, leaves unassigned is `field-unassigned` at the constructor's line; where stage 1 does not decide whether a path reaches that
+// end, it is not read.
+void | Fail Built(Emit e, Function f) {
+    e.Building = false
+    mut ends = e.Leaves
+    end = Flow(f.Body)
+    if end != 1 {
+        ends.Add(Jump(e.Known, end))
+    }
+
+    for x in TheRecord(e, e.Class).Fields {
+        for at in ends {
+            if ByConstructor(e, e.Class, x) && !at.Known.ContainsKey("+{x.Id}") {
+                if at.Way != 0 {
+                    return Unsupported(f.Line, "a constructor with an end that leaves a field unassigned, which stage 1 does not know to be reached or not")
+                }
+
+                return Fail(f.Line, "field-unassigned", "a path through this constructor of `{e.Class}` ends with `{x.Id}` unassigned: a field without `=` takes its value from every constructor that calls no other (K14)")
+            }
+        }
+    }
+}
+
+// K14: a read of a field of the instance by its name alone: in the block of a constructor `field-unassigned` before every path to it
+// assigned the field; and in the value of a field, which runs before that block, a field a constructor assigns is not read.
+void | Fail Readable(Emit e, string id, int line) {
+    r = TheRecord(e, e.Class)
+    at = FieldIndex(r, id)
+    if at < 0 || !r.Class || !(e.Building || e.Initializing >= 0) || !ByConstructor(e, r.Id, r.Fields[at]) {
+        return
+    }
+
+    if e.Initializing >= 0 {
+        return Unsupported(line, "a value of a field that reads a field a constructor assigns")
+    }
+
+    if !e.Known.ContainsKey("+{id}") {
+        return Fail(line, "field-unassigned", "`{id}` is read before this constructor assigns it on every path (K14)")
+    }
+}
+
+// K14: `this` and a method of the instance in the block of a constructor, which is not read before every field is assigned, since it
+// would reach a field with no value.
+void | Fail Whole(Emit e, int line) {
+    if !e.Building {
+        return
+    }
+
+    for x in TheRecord(e, e.Class).Fields {
+        if ByConstructor(e, e.Class, x) && !e.Known.ContainsKey("+{x.Id}") {
+            return Unsupported(line, "a use of the instance before its constructor assigns every field on every path")
+        }
+    }
+}
+
+// K14, F13: the constructor a construction picks: the primary one, or the empty one of a class with none in its body, or with
+// `body` one of the body, by the arguments' types where they are more than one (Fitting).
+Function | Fail Constructed(Emit e, Call c, Record r, bool body) {
+    mut among = List<Function>()
+    if body {
+        for f in e.Functions {
+            if f.Id.StartsWith("{r.Id}.new ") {
+                among.Add(f)
+            }
+        }
+    }
+
+    if HasPrimary(r) || among.Count == 0 {
+        among.Insert(0, Primary(r))
+    }
+
+    if among.Count == 1 {
+        return among[0]
+    }
+
+    return Fitting(e, c, among, 1)
+}
+
+// K14: the first statement of a constructor written `: this(...)`: a construction into the instance's own block by the primary
+// constructor, in a class that has one, else by another of the body (Constructed), its arguments read as a `static` member's code is,
+// since no instance exists where they stand (K7, K19). Calls that come back to the constructor they start from are not read.
+Value | Fail Chain(Emit e, Call c) {
+    r = TheRecord(e, e.Class)
+    self = This(e)
+    at = Find(e, "this")
+    line = c.Line
+    e.VarAt.Remove("this")
+    f = Constructed(e, c, r, !HasPrimary(r))
+    if f.Id.EndsWith(".new 0") {
+        Filled(e, c, r, self.Ir)
+    } else {
+        from = "{r.Id}.new {line}"
+        e.Chains[from] = f.Id
+        mut to = f.Id
+        while to != "" && to != from {
+            to = e.Chains[to] ?? ""
+        }
+
+        if to == from {
+            return Unsupported(line, "`: this(...)` calls that come back to the constructor they start from")
+        }
+
+        Called(e, c, f, c.Args, self.Ir)
+    }
+
+    e.VarAt["this"] = at
+    return Value(VoidType(), "", false)
 }
 
 // O1, O10: whether a function's success is `void`: its result, or the first case of its union.
@@ -8079,7 +8379,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading)
+Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -8153,6 +8453,7 @@ void Restored(Emit e, Emit s) {
     e.HeadAt = s.HeadAt
     e.LoopNext = s.LoopNext
     e.Bare = s.Bare
+    e.Leaves = s.Leaves
 }
 
 // Y6: `check condition` in a test, its condition read as an `if`'s (C3); a test is checked and not emitted (Y7), and a `check` in
@@ -8641,6 +8942,10 @@ void | Fail EmitSetField(Emit e, SetField s) {
     v = e.Vars[at]
     v.Read = true
     if IsClass(e, v.Type) {
+        if s.Root == "this" {
+            Whole(e, s.Line)
+        }
+
         return FieldWrite(e, s.Line, v.Type, v.Slot, s.Path, s.Value)
     }
 
@@ -8843,6 +9148,10 @@ void | Fail EmitReturn(Emit e, Return r) {
                     return Fail(r.Line, "type-mismatch", "a `void` function returns no value (F3, F4)")
                 }
             }
+        }
+
+        if e.Building {
+            e.Leaves.Add(Jump(e.Known, e.Gone))
         }
 
         Leaving(e, 0, 0)
@@ -10622,7 +10931,7 @@ Value | Fail Load(Emit e, Name n) {
     at = Find(e, n.Id)
     if n.Id == "this" {
         if InStatic(e) {
-            return Fail(n.Line, "static-mismatch", "a `static` member has no instance, and so no `this` (K7, K19)")
+            return Fail(n.Line, "static-mismatch", "a `static` member and the arguments of `: this(...)` have no instance, and so no `this` (K7, K14, K19)")
         }
 
         if at < 0 || e.Initializing >= 0 {
@@ -10630,6 +10939,7 @@ Value | Fail Load(Emit e, Name n) {
             return Fail(n.Line, "unknown-name", "`this` is the instance inside a method, and no method is around it (K7, V10)")
         }
 
+        Whole(e, n.Line)
         return Placed(e, This(e))
     }
 
@@ -10656,6 +10966,7 @@ Value | Fail Load(Emit e, Name n) {
 
     if field >= 0 {
         // K7: a field of the instance by its name alone (`knowledge/a-name-without-a-variable-may-be-a-field.md`)
+        Readable(e, n.Id, n.Line)
         self = This(e)
         if !IsClass(e, self.Type) {
             // D16: a field of the `data` value a method runs on, read from it as a member of a `data` value is, in a `mut` method with a
@@ -11310,6 +11621,10 @@ Value | Fail CallOf(Emit e, Call c) {
         return EmitWith(e, c)
     }
 
+    if c.Callee == ": this" {
+        return Chain(e, c)
+    }
+
     if c.Callee.StartsWith("[") {
         return EmitListForm(e, c)
     }
@@ -11338,6 +11653,7 @@ Value | Fail CallOf(Emit e, Call c) {
     if method && IsClass(e, RecordType(e.Class)) {
         // K7: a method of the instance by its name alone, on `this`, which stands before a function, a type and a name every file sees
         // of the name
+        Whole(e, c.Line)
         return MethodCall(e, c, This(e), c.Callee, c.Args)
     }
 
@@ -11409,6 +11725,19 @@ Value | Fail CallOf(Emit e, Call c) {
 // argument whose type stage 1 does not find before it reads it is read for its own error, which stands alone there (E1), and is not
 // read where it has none.
 Function | Fail Overload(Emit e, Call c) {
+    mut among = List<Function>()
+    for f in e.Functions {
+        if f.Id == c.Callee {
+            among.Add(f)
+        }
+    }
+
+    return Fitting(e, c, among, 0)
+}
+
+// F13: the one of the functions the call picks (Overload), each of whose first `skip` parameters the call gives no argument for: the
+// instance of a constructor (K14).
+Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
     mut types = List<Type>()
     for a in c.Args {
         operand = Unmarked(a)
@@ -11435,13 +11764,13 @@ Function | Fail Overload(Emit e, Call c) {
 
     mut fitting = List<int>()
     mut exact = List<int>()
-    for i in 0..<e.Functions.Count {
-        f = e.Functions[i]
-        if f.Id == c.Callee && f.Params.Count == types.Count {
+    for i in 0..<among.Count {
+        f = among[i]
+        if f.Params.Count == types.Count + skip {
             mut fits = true
             mut same = true
             for k in 0..<types.Count {
-                p = f.Params[k]
+                p = f.Params[k + skip]
                 if (p.Mut && types[k] != p.Type) || !Assignable(e, types[k], p.Type) {
                     fits = false
                 }
@@ -11461,11 +11790,11 @@ Function | Fail Overload(Emit e, Call c) {
     }
 
     if fitting.Count == 1 {
-        return e.Functions[fitting[0]]
+        return among[fitting[0]]
     }
 
     if fitting.Count > 1 && exact.Count == 1 {
-        return e.Functions[exact[0]]
+        return among[exact[0]]
     }
 
     if exact.Count > 1 {
@@ -11590,8 +11919,8 @@ Type ArgumentType(Emit e, Expr x) {
 }
 
 // F13: the result of a call as an argument (ArgumentType): a duration's (UnitLiteral), a conversion's (T10), a `data` type's
-// constructor's, and a function's of the file that is the one of its name and gives no unnamed union, outside a class, whose
-// methods a name alone may call.
+// constructor's, and a function's of the file, or a method's of the type around the call, that is the one of its name and gives no
+// unnamed union.
 Type CallType(Emit e, Call c) {
     if c.Callee == "duration" {
         return DurationType()
@@ -11602,16 +11931,16 @@ Type CallType(Emit e, Call c) {
         return Prim(c.Callee)
     }
 
-    if IsMember(e, c.Callee) {
-        return NoType()
+    mut id = c.Callee
+    if IsMember(e, id) {
+        // K7: a method of the type around the call stands before a function and a type of its name
+        id = "{e.Class}.{id}"
+    } else if e.RecordAt.ContainsKey(id) {
+        return RecordType(id)
     }
 
-    if e.RecordAt.ContainsKey(c.Callee) {
-        return RecordType(c.Callee)
-    }
-
-    at = FindFunction(e, c.Callee)
-    if at < 0 || e.Overloaded.ContainsKey(c.Callee) || e.Class != "" || c.Callee.Contains(".") {
+    at = FindFunction(e, id)
+    if at < 0 || e.Overloaded.ContainsKey(id) || c.Callee.Contains(".") {
         return NoType()
     }
 
@@ -11637,7 +11966,10 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         // K7, D16: an instance by its address, a `data` value as its type holds it, borrowed for the call; M5: the place of the value a
         // `mut` method changes (MutCall)
         skip = 1
-        if IsClass(e, f.Params[0].Type) || f.Params[0].Mut {
+        if first == "new" {
+            // K14: a constructor's instance, whose block is made after the arguments
+            skip = 1
+        } else if IsClass(e, f.Params[0].Type) || f.Params[0].Mut {
             parts.Add("ptr {first}")
         } else {
             parts.Add("{Ir(f.Params[0].Type)} {first}")
@@ -11685,9 +12017,25 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         }
     }
 
+    mut made = Value(VoidType(), "", false)
+    if first == "new" {
+        mut values = List<string>()
+        for x in FieldsOf(e, f.Params[0].Type) {
+            values.Add("zeroinitializer")
+        }
+
+        made = Value(f.Params[0].Type, MakeBlock(e, f.Params[0].Type, values), false)
+        parts.Insert(0, "ptr {made.Ir}")
+    }
+
     arguments = string.Join(", ", parts)
     At(e, c.Line)
     Moved(e)
+    if first == "new" {
+        Line(e, "  call void {Symbol(e, f)}({arguments})")
+        return made
+    }
+
     if f.Type == VoidType() {
         Line(e, "  call void {Symbol(e, f)}({arguments})")
         return Value(VoidType(), "", false)
@@ -11710,6 +12058,25 @@ Value | Fail EmitRecord(Emit e, Call c) {
         return Fail(c.Line, "syntax", "the value of `{r.Id}` is the bare name, with no `()` (D8)")
     }
 
+    if r.Class {
+        f = Constructed(e, c, r, true)
+        if !f.Id.EndsWith(".new 0") {
+            // K14: a constructor of the body, a function given the block that is made after its arguments (Called)
+            made = Called(e, c, f, c.Args, "new")
+            if !f.Pub && e.Class != r.Id {
+                return Fail(c.Line, "not-visible", "the constructor of `{r.Id}` at line {f.Line} has no `pub` and is called outside its class (F9, K14)")
+            }
+
+            return made
+        }
+    }
+
+    return Filled(e, c, r, "")
+}
+
+// D2, K14: the values of the primary constructor's fields and of the body's, in a value of their own, or in the block of the instance
+// `into` where a constructor calls the primary one (Chain).
+Value | Fail Filled(Emit e, Call c, Record r, string into) {
     // D16: an argument for each field of the primary constructor, which stand before the fields of the body
     mut primary = 0
     for f in r.Fields {
@@ -11746,7 +12113,13 @@ Value | Fail EmitRecord(Emit e, Call c) {
         }
     }
 
-    if block {
+    if into != "" {
+        for k in 0..<values.Count {
+            Line(e, "  store {Ir(r.Fields[k].Type)} {values[k]}, ptr {FieldAt(e, type, into, k)}")
+        }
+
+        made = into
+    } else if block {
         // D16: the fields of the body start as zero in the block, as the C# emitter's `Make` writes them
         while values.Count < r.Fields.Count {
             values.Add("zeroinitializer")
@@ -11779,7 +12152,7 @@ string BodyFields(Emit e, Record r, string made, int line) {
     mut value = made
     for i in 0..<r.Fields.Count {
         f = r.Fields[i]
-        if f.Body {
+        if f.Body && !ByConstructor(e, r.Id, f) {
             At(e, line)
             Moved(e)
             given = Got(e, "call {Ir(f.Type)} {Symbol(e, e.Functions[FindFunction(e, "{r.Id}.{f.Id}=")])}({Ir(type)} {value})")
@@ -14307,6 +14680,11 @@ string | Fail FieldListPlace(Emit e, string owner, Expr target, int line) {
     at = FieldIndex(r, ListField(target))
     if Hidden(e, owner, r.Fields[at]) {
         return Fail(line, "not-visible", NotVisible(owner, r.Fields[at].Id))
+    }
+
+    if Root(target) != "" {
+        // the field by its name alone
+        Readable(e, Root(target), line)
     }
 
     if !r.Fields[at].Mut {
@@ -19357,6 +19735,103 @@ test "a name of a static field that a type or a name every file sees has is read
     check(Said("enum P \{ X, Y }\nclass A \{\n    pub static string P = \"p\"\n    pub static bool G() => P.X == 1\n}\nprint(A.G())\n") == twice)
     check(Said("data P(int N)\nclass A \{\n    pub static string P = \"p\"\n    pub static bool G() => P.Contains(\"p\")\n}\nprint(A.G())\n") == twice)
     check(Verdict("class A \{\n    pub static string S = \"p\"\n    pub static bool G() => S.Contains(\"p\")\n}\nprint(A.G())\n") == "ok true")
+}
+
+test "a constructor of a class's body is a function given the instance's block, made after its arguments, whose block assigns the fields without a value (K14)" {
+    program = "class A \{\n    pub int N\n    pub string S\n    pub A(int n, string s) \{\n        N = n\n        S = s\n    }\n}\na = A(3, \"x\")\nprint(\"\{a.N} \{a.S}\")\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal void @\"f.A.new.4\"(%\"stage1.d.A\" %p0, i32 %p1, "))
+    check(Writes(program, "  call void @\"f.A.new.4\"(ptr %"))
+    // the values of the other fields run before the block, once
+    check(Verdict("class A \{\n    pub int N\n    pub int M = 4\n    pub A(int n) \{\n        N = n + M\n    }\n}\nprint(A(1).N)\n") == "ok true")
+    check(Said("class A \{\n    pub int N\n    pub int M = N\n    pub A(int n) \{\n        N = n\n    }\n}\nprint(A(1).N)\n") == "a value of a field that reads a field a constructor assigns")
+    // F12, F13: the constructor picked by its parameters
+    two = "class A \{\n    pub int N\n    pub A(int n) \{\n        N = n\n    }\n    pub A(string s) \{\n        N = s.Bytes.Count\n    }\n}\n"
+    check(Writes("{two}print(A(\"ab\").N)\n", "  call void @\"f.A.new.6\"(ptr %"))
+    check(Writes("{two}print(A(5).N)\n", "  call void @\"f.A.new.3\"(ptr %"))
+    check(Verdict("{two}print(A(true).N)\n") == "10 argument-mismatch")
+    check(Verdict("class A \{\n    pub A(int n) \{\n        print(n)\n    }\n    pub A(int m) \{\n        print(m)\n    }\n}\nprint(1)\n") == "5 duplicate-function")
+    check(Verdict("class A(int N) \{\n    pub A(int n) : this(n) \{\n    }\n}\nprint(1)\n") == "2 duplicate-function")
+    // F9: one without `pub` is called inside its class alone
+    own = "class A \{\n    pub int N\n    A(int n) \{\n        N = n\n    }\n\n    pub static A Of(int n) => A(n)\n}\n"
+    check(Verdict("{own}print(A.Of(2).N)\n") == "ok true")
+    check(Verdict("{own}print(A(2).N)\n") == "9 not-visible")
+    // C1, K14: its body is a block on its line
+    check(Verdict("class A \{\n    pub A(int n)\n    \{\n        print(n)\n    }\n}\nprint(1)\n") == "2 braces-required")
+    check(Verdict("class A \{\n    pub A(int n) => print(n)\n}\nprint(1)\n") == "2 braces-required")
+    check(Said("class A \{\n    pub A(mut List<int> xs) \{\n        xs.Add(1)\n    }\n}\nprint(1)\n") == "a `mut` parameter of a constructor")
+    check(Said("class A \{\n    static A(int n) \{\n        print(n)\n    }\n}\nprint(1)\n") == "a constructor with a modifier other than `pub`")
+}
+
+test "a constructor assigns each field without a value once on every path, field-unassigned at its line for a path that leaves one and at a read before it (K14)" {
+    head = "class A \{\n    pub int N\n    pub A(bool b) \{\n"
+    tail = "    }\n}\nprint(A(true).N)\n"
+    check(Verdict("{head}        print(b)\n{tail}") == "3 field-unassigned")
+    check(Verdict("{head}        if b \{\n            N = 1\n        }\n{tail}") == "3 field-unassigned")
+    check(Verdict("{head}        if b \{\n            N = 1\n        } else \{\n            N = 2\n        }\n{tail}") == "ok true")
+    check(Verdict("{head}        if b \{\n            return\n        }\n\n        N = 1\n{tail}") == "3 field-unassigned")
+    check(Verdict("{head}        if b \{\n            N = 2\n            return\n        }\n\n        N = 1\n{tail}") == "ok true")
+    check(Verdict("{head}        if b \{\n            throw \"no\"\n        }\n\n        N = 1\n{tail}") == "ok true")
+    check(Verdict("{head}        print(N)\n        N = 1\n        print(b)\n{tail}") == "4 field-unassigned")
+    check(Verdict("{head}        N = 1\n        print(\"\{N} \{b}\")\n{tail}") == "ok true")
+    // an end no path reaches leaves nothing
+    check(Verdict("{head}        if b \{\n            N = 2\n            return\n        }\n\n        throw \"no\"\n{tail}") == "ok true")
+    // M5: a `mut` method of a `data` value reads the field too
+    grown = "data P(int X) \{\n    pub mut void Up() \{\n        X = X + 1\n    }\n}\nclass A \{\n    pub mut P Q\n    pub A(int n) \{\n"
+    check(Verdict("{grown}        Q.Up()\n        Q = P(n)\n    }\n}\nprint(A(1).Q)\n") == "9 field-unassigned")
+    check(Verdict("{grown}        Q = P(n)\n        Q.Up()\n    }\n}\nprint(A(1).Q)\n") == "ok true")
+    // K1: a field without `mut` is assigned once, and in the constructor alone
+    check(Verdict("{head}        N = 1\n        N = 2\n        print(b)\n{tail}") == "5 assign-immutable")
+    check(Verdict("{head}        if b \{\n            N = 1\n        }\n\n        N = 2\n{tail}") == "8 assign-immutable")
+    check(Verdict("{head}        N = 1\n        print(b)\n    }\n\n    void F() \{\n        N = 2\n{tail}") == "9 assign-immutable")
+    check(Said("{head}        for i in 0..<2 \{\n            N = i\n            print(b)\n        }\n{tail}") == "an assignment in a loop of a field a constructor assigns")
+    // the first assignment lets go of nothing, a second one of a `mut` field of the value before it
+    lists = "class A \{\n    pub mut List<int> Xs\n    pub A(bool b) \{\n"
+    ends = "    }\n}\nprint(A(true).Xs)\n"
+    check(Verdict("{lists}        Xs.Add(1)\n        Xs = [2]\n        print(b)\n{ends}") == "4 field-unassigned")
+    check(Verdict("{lists}        Xs[0] = 1\n        Xs = [2]\n        print(b)\n{ends}") == "4 field-unassigned")
+    check(Verdict("{lists}        Xs = [2]\n        Xs.Add(1)\n        Xs = [3]\n        print(b)\n{ends}") == "ok true")
+    check(Said("{lists}        if b \{\n            Xs = [1]\n        }\n\n        Xs = [2]\n{ends}") == "an assignment of a `mut` field that one path to it reaches with the field assigned and another without")
+    // the instance itself, once every field is assigned
+    whole = "a use of the instance before its constructor assigns every field on every path"
+    check(Said("{head}        this.N = 1\n        print(b)\n{tail}") == whole)
+    check(Said("{head}        Go()\n        N = 1\n        print(b)\n    }\n\n    void Go() \{\n        print(1)\n{tail}") == whole)
+    check(Said("{head}        a = this\n        N = 1\n        print(a == a && b)\n{tail}") == whole)
+    check(Verdict("{head}        N = 1\n        Go()\n        a = this\n        print(a == a && b)\n    }\n\n    void Go() \{\n        print(1)\n{tail}") == "ok true")
+}
+
+test "a constructor written : this(...) runs another on the instance first, its arguments read with no instance, and constructor-must-chain beside a primary constructor (K14, K19)" {
+    program = "class A(int N) \{\n    pub int M = N + 1\n    pub A(string s) : this(s.Bytes.Count) \{\n        print(M)\n    }\n}\nprint(A(\"ab\").N + A(3).N)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal void @\"f.A.new.3\"(%\"stage1.d.A\" %p0, "))
+    // the primary constructor's fields are stored into the instance's own block, and no other is made
+    primary = "class A(int N) \{\n    pub A(string s) : this(7) \{\n        print(s)\n    }\n}\n"
+    check(Writes("{primary}print(1)\n", "  store i32 7, ptr %"))
+    check(Writes("{primary}print(A(1).N)\n", " = getelementptr %\"stage1.b.A\", ptr null, i32 1\n"))
+    check(!Writes("{primary}print(1)\n", " = getelementptr %\"stage1.b.A\", ptr null, i32 1\n"))
+    chain = "class A \{\n    pub int N\n    pub A(int n) \{\n        N = n\n    }\n    pub A(string s) : this(2) \{\n        print(s)\n"
+    check(Writes("{chain}        print(N)\n    }\n}\nprint(A(\"ab\").N)\n", "  call void @\"f.A.new.3\"(ptr %"))
+    check(Verdict("{chain}        N = 1\n    }\n}\nprint(1)\n") == "8 assign-immutable")
+    check(Verdict("class A(int N) \{\n    pub A(string s) \{\n        print(s)\n    }\n}\nprint(1)\n") == "2 constructor-must-chain")
+    check(Verdict("class A \{\n    pub A(string s) : base(1) \{\n        print(s)\n    }\n}\nprint(1)\n") == "2 syntax")
+    for read in ["k", "K()", "this.N"] {
+        check(Verdict("class A(int N) \{\n    int k = 1\n\n    int K() => k\n\n    pub A(string s) : this({read}) \{\n        print(s)\n    }\n}\nprint(1)\n") == "6 static-mismatch")
+    }
+
+    check(Verdict("class A(int N) \{\n    static int k = 1\n\n    static int K() => k\n\n    pub A(string s) : this(k + K()) \{\n        print(s)\n    }\n}\nprint(A(\"a\").N)\n") == "ok true")
+    // F13: a call among the arguments, of a function of the file and of a method of the class, picks among the constructors by its type
+    typed = "string Text() => \"a\"\nclass A \{\n    pub A(string s) \{\n        print(s)\n    }\n\n    static string Two() => \"b\"\n"
+    check(Verdict("{typed}    pub A(int n) : this(Text()) \{\n        print(n)\n    }\n}\nprint(1)\n") == "ok true")
+    check(Verdict("{typed}    pub A(int n) : this(Two()) \{\n        print(n)\n    }\n}\nprint(1)\n") == "ok true")
+    // `this` stands again after the arguments
+    check(Verdict("class A(int N) \{\n    pub A(string s) : this(1) \{\n        print(\"\{s}\{this.N}\")\n    }\n}\nprint(A(\"a\").N)\n") == "ok true")
+    ring = "`: this(...)` calls that come back to the constructor they start from"
+    check(Said("class A \{\n    pub A(int n) : this(n) \{\n    }\n}\nprint(1)\n") == ring)
+    check(Said("class A \{\n    pub A(int n) : this(\"a\{n}\") \{\n    }\n    pub A(string s) : this(1) \{\n        print(s)\n    }\n}\nprint(1)\n") == ring)
+    // a field no constructor assigns
+    check(Verdict("class A(int K) \{\n    pub int N\n    pub A(string s) : this(1) \{\n        print(s)\n    }\n}\nprint(1)\n") == "2 field-unassigned")
+    // no other `:` is read
+    check(Said("class A : B \{\n    int n = 1\n}\nprint(1)\n") == "the sign `:`")
 }
 
 test "a list or a map a path of fields gives an instance of is changed through it, nullable-unchecked where the path may be null, and an item written there is not read (K1, N2, M4)" {
