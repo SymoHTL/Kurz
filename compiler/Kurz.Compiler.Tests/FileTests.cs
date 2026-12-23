@@ -531,9 +531,10 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // S9, S10, U38 (issue 750, the owner, 2026-12-11, comment 7624109333, Q3; issue 39, comment 7627752831): the lookup of a name
         // runs on the pool of threads for blocking calls (`Lookup`), so that the deadline of a `within` block ends its wait. A runtime
-        // whose lookup sleeps 3 seconds first: `Connect` to a name under `within 100ms` raises `call-timeout` at its line once the
-        // deadline passed, the lookup running on in the pool's thread. A lookup made on the calling thread would hold the run to its 3
-        // seconds. On Windows the lookup is a job on the pool too (S11), which sleeps by `SleepEx`
+        // whose lookup sleeps 20 seconds first: `Connect` to a name under `within 100ms` raises `call-timeout` at its line once the
+        // deadline passed, the lookup running on in the pool's thread. A lookup made on the calling thread would hold the run to its 20
+        // seconds, twice what the test allows (issue 902). On Windows the lookup is a job on the pool too (S11), which sleeps by
+        // `SleepEx`
         const string text = """
             void | IoError Main() {
                 print("looking")
@@ -550,12 +551,12 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             """;
         const string lookup = "int looked = getaddrinfo(text, null, Ptr<void>(held + 64), Ptr<void>(held + 112))";
         const string looked = "int looked = getaddrinfo(text, null, page + 2304, page + 2352)";
-        (string, string, string)[] sleeps = [("runtime/windows/windows.kz", looked, "SleepEx(3000, 0)\n        " + looked)];
+        (string, string, string)[] sleeps = [("runtime/windows/windows.kz", looked, "SleepEx(20000, 0)\n        " + looked)];
         var windows = Compile(text, ListTests.EditedFor(Target.Windows, sleeps)); // the edit of Windows's runtime, built on every system
         Assert.True(windows.Program is not null, string.Join("; ", windows.Diagnostics.Sorted));
         var slow = Builder.HostTarget == Target.Windows
             ? ListTests.Edited(sleeps)
-            : ListTests.Edited(("runtime/linux/linux.kz", lookup, "poll(null, ulong(0), 3000)\n        " + lookup));
+            : ListTests.Edited(("runtime/linux/linux.kz", lookup, "poll(null, ulong(0), 20000)\n        " + lookup));
         var compilation = Compile(text, slow);
         Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
         var executable = toolchain.Build(compilation.Program, "lookup-within");
@@ -564,7 +565,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
         clock.Stop();
         Assert.Equal(["looking"], run.Output);
         Assert.Equal((1, "error: call-timeout at program.kz:4\n"), (run.Code, run.Error));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"the run took {clock.Elapsed}");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"the run took {clock.Elapsed}");
     }
 
     [Fact]
@@ -572,13 +573,14 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         // S10, S11, U38 (the owner, 2026-12-12, issue 775, comment 7649781445, and Q6b of comment 7649853468; issue 750, comment
         // 7624109333, Q1 to Q3): in a build for Windows an opening, a read and a write of a file under a `within` block are jobs of the
-        // pool of threads for blocking calls, as on Linux, so that the deadline ends their wait. A runtime whose pool's thread sleeps 3
+        // pool of threads for blocking calls, as on Linux, so that the deadline ends their wait. A runtime whose pool's thread sleeps 20
         // seconds before each call it makes (`JobMade`): each call under `within 100ms` raises `call-timeout` at its line once the
         // deadline passed, the call running on in the pool's thread, while the calls before the block, which the top-level code makes
-        // on its own thread with nothing else to run, sleep none. A call made on the calling thread would hold the run to its 3
-        // seconds. Built on every system against that runtime, and run on Windows alone, whose runtime it is
+        // on its own thread with nothing else to run, sleep none. A call made on the calling thread would hold the run to its 20
+        // seconds, twice what the test allows, since a run on a hosted runner took 2.48 s where it allowed 2 (issue 902).
+        // Built on every system against that runtime, and run on Windows alone, whose runtime it is
         (string, string, string)[] sleeps = [("runtime/windows/windows.kz", "    mut long result = -87\n    raw {\n        long kind = *Ptr<long>(job + 8)\n",
-            "    mut long result = -87\n    raw {\n        SleepEx(3000, 0)\n        long kind = *Ptr<long>(job + 8)\n")];
+            "    mut long result = -87\n    raw {\n        SleepEx(20000, 0)\n        long kind = *Ptr<long>(job + 8)\n")];
         var slow = ListTests.EditedFor(Target.Windows, sleeps);
         (string Text, int Line)[] programs =
         [
@@ -602,7 +604,7 @@ public sealed class FileTests(Toolchain toolchain) : IClassFixture<Toolchain>
             clock.Stop();
             Assert.Equal(["calling"], run.Output);
             Assert.Equal((1, $"error: call-timeout at program.kz:{line}\n"), (run.Code, run.Error));
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"the run took {clock.Elapsed}");
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"the run took {clock.Elapsed}");
         }
     }
 

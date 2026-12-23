@@ -5681,6 +5681,9 @@ bool IsMemberOf(Emit e, string type, string id) => FieldIndex(TheRecord(e, type)
 // K7, K19: whether the code read is a `static` member's, a method's or the initial value of a field, which has no instance.
 bool InStatic(Emit e) => e.Class != "" && Find(e, "this") < 0
 
+// K7, K14, K19: the words of `static-mismatch` for `this` where InStatic holds, read or assigned through.
+string NoThis() => "a `static` member and the arguments of `: this(...)` have no instance, and so no `this` (K7, K14, K19)"
+
 // K7, K19: whether a function of the file is a `static` method of a class, which takes no `this`.
 bool IsStatic(Function f) => f.Id.Contains(".") && (f.Params.Count == 0 || f.Params[0].Id != "this")
 
@@ -6641,7 +6644,12 @@ bool ReachesWeak(Emit e, Type type, mut Map<string, int> walked) {
         WeakOf => return true
         ListOf l => parts = One(ItemOf(e, l))
         MapOf m => parts = [KeyType(e, m.Key), KeyType(e, m.Value)]
-        UnionOf => parts = CasesOf(e, type)
+        UnionOf u => {
+            if !walked.ContainsKey(u.Key) {
+                walked[u.Key] = 1
+                parts = CasesOf(e, type)
+            }
+        }
         DataOf => {
             if !TheRecord(e, TypeName(type)).Class && !walked.ContainsKey(TypeName(type)) {
                 walked[TypeName(type)] = 1
@@ -9460,6 +9468,10 @@ void | Fail EmitSetField(Emit e, SetField s) {
         return Fail(s.Line, "static-mismatch", NoInstance(s.Root, e.Class))
     }
 
+    if s.Root == "this" && InStatic(e) {
+        return Fail(s.Line, "static-mismatch", NoThis()) // K7, K19: as a read of `this` there (Load)
+    }
+
     if at < 0 && InReach(e, s.Root) < 0 && StaticHere(e, s.Root) < 0 && IsClass(e, RecordType(s.Root)) {
         // K7, K18, K19: `T.F = value`, the error a read of the member gives first
         StaticNamed(e, s.Root, s.Path[0], s.Line)
@@ -9773,7 +9785,8 @@ string | Fail ThrownText(Emit e, Value v, int line) {
             return Unsupported(line, "the text of a thrown instance whose class has a property named `Text`")
         }
 
-        if at < 0 || e.Functions[at].Params.Count != 1 || e.Functions[at].Type != StringType() {
+        // K19: a `static` `Text` is no member of the instance, and its one parameter no `this`
+        if at < 0 || IsStatic(e.Functions[at]) || e.Functions[at].Params.Count != 1 || e.Functions[at].Type != StringType() {
             return Constant(e, TypeName(v.Type))
         }
 
@@ -11508,7 +11521,7 @@ Value | Fail Load(Emit e, Name n) {
     at = Find(e, n.Id)
     if n.Id == "this" {
         if InStatic(e) {
-            return Fail(n.Line, "static-mismatch", "a `static` member and the arguments of `: this(...)` have no instance, and so no `this` (K7, K14, K19)")
+            return Fail(n.Line, "static-mismatch", NoThis())
         }
 
         if at < 0 || e.Initializing >= 0 {
@@ -12255,6 +12268,12 @@ Value | Fail CallOf(Emit e, Call c) {
         return MethodCall(e, c, This(e), c.Callee, c.Args)
     }
 
+    if InReach(e, c.Callee) >= 0 {
+        // K7, F11: a field in reach by its name alone stands before a type, a function and a name every file sees of the name, and none
+        // that stage 1 reads holds a function
+        return Fail(c.Line, "type-mismatch", "`{c.Callee}` is a field and no function, and cannot be called (F11)")
+    }
+
     if c.Callee == "Bytes" || c.Callee.StartsWith("List<") {
         return NewList(e, c)
     }
@@ -12273,12 +12292,6 @@ Value | Fail CallOf(Emit e, Call c) {
 
     if c.Callee == "print" {
         return Unsupported(c.Line, "`print` as a value")
-    }
-
-    if InReach(e, c.Callee) >= 0 {
-        // K7, F11: a field in reach by its name alone stands before a type and a function of the name, and none that stage 1 reads
-        // holds a function
-        return Fail(c.Line, "type-mismatch", "`{c.Callee}` is a field and no function, and cannot be called (F11)")
     }
 
     if e.RecordAt.ContainsKey(c.Callee) {
@@ -13173,6 +13186,8 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         return Fail(b.Line, "type-mismatch", "`{op}` compares no values that hold a map, which takes no `==` (M9, T18)")
     }
 
+    // N9, K5: the comparison is a call (Unchangeable), but not one a condition counts (CallRan): it reads fields and lets go of no
+    // instance, so a path through a `weak` reference tested after it stays known, as the C# checker reads it
     if ComparesByClause(e, left.Type) {
         Unchangeable(e)
     }
@@ -14061,15 +14076,16 @@ string EqualOf(Emit e, Type type, string left, string right, bool ieee) {
     }
 
     if record == "" || (IsClass(e, type) && ByIdentity(e, TheRecord(e, record))) {
-        // K4: two instances of a class with a `mut` field are equal where they are one, compared by their addresses
+        // K4, K5: two instances of a class without `equal by` that has a `mut` field or holds a `weak` reference are equal where they
+        // are one, compared by their addresses (ByIdentity)
         same = Temp(e)
         Line(e, "  {same} = icmp eq {Ir(type)} {left}, {right}")
         return same
     }
 
     if Recursive(e, type) || IsClass(e, type) {
-        // K4, K5: two instances of a class without a `mut` field are equal where their fields are, and of one with `equal by` where
-        // the fields it names are, by a function of the module, since such a class can hold itself
+        // K4, K5: two instances of a class with neither a `mut` field nor a `weak` reference are equal where their fields are, and of
+        // one with `equal by` where the fields it names are, by a function of the module, since such a class can hold itself
         same = Temp(e)
         Line(e, "  {same} = call i1 {OtherHelper(e, "equal", type)}({Ir(type)} {left}, {Ir(type)} {right})")
         return same
@@ -20466,6 +20482,11 @@ test "what is known of a path through a weak reference ends at a call, at the en
         check(Verdict("{v}    if {path}?.N != null \{\n        print(1)\n        if {path} != null \{\n            print({path}.N + 1)\n        }\n    }\n{end}") == "8 nullable-unchecked")
     }
 
+    // K5: a comparison by `equal by` ends what was tested before it, as a call does, and lets go of no instance, so what is tested after
+    // it in the condition holds in the block
+    k = "class A(int X)\nclass H(weak A? W)\nclass K(int Id) equal by Id\nvoid F(H h, K a, K b) \{\n"
+    check(Verdict("{k}    if h.W != null && a == b \{\n        print(h.W.X)\n    }\n}\nF(H(null), K(1), K(1))\n") == "6 nullable-unchecked")
+    check(Verdict("{k}    if a == b && h.W != null \{\n        print(h.W.X)\n    }\n}\nF(H(null), K(1), K(1))\n") == "ok true")
     // a strong path of immutable fields stays known through each of them
     s = "class A(int X)\nclass H(A? W)\nbool Yes() => true\nvoid F(H h, mut List<int> xs) \{\n"
     check(Verdict("{s}    if Yes() && h.W != null \{\n        k = 1\n        xs[0] = k\n        print(1)\n        print(h.W.X)\n    }\n}\nmut ys = [1]\nF(H(null), mut ys)\n") == "ok true")
@@ -20475,7 +20496,7 @@ test "what is known of a path through a weak reference ends at a call, at the en
     check(Verdict("class A(int X)\na = A(1)\nmut weak A? w = null\nw = a\nprint(w.X)\n") == "5 nullable-unchecked")
 }
 
-test "a list or a map reached through a weak variable is mut-required to change, one through a weak field not supported (M5, R3)" {
+test "a method that changes a list or a map reached through a weak variable is mut-required, a write of an item there and any change through a weak field not supported (M5, R3)" {
     c = "class A(mut List<int> Xs, mut Map<int, int> M)\nclass H(mut weak A? W)\n"
     check(Verdict("{c}void F(weak A? w) \{\n    if w != null \{\n        w.Xs.Add(1)\n    }\n}\nF(null)\n") == "5 mut-required")
     check(Verdict("{c}void F(weak A? w) \{\n    if w != null \{\n        w.M.Clear()\n    }\n}\nF(null)\n") == "5 mut-required")
@@ -20736,6 +20757,7 @@ test "a member of a class and one of its instance are static-mismatch where the 
     check(Verdict("{a}    pub static int F() => I()\n}\nprint(1)\n") == "6 static-mismatch")
     check(Verdict("{a}    pub static int F() => N()\n}\nprint(1)\n") == "6 static-mismatch")
     check(Verdict("{a}    pub static int F() => this.N\n}\nprint(1)\n") == "6 static-mismatch")
+    check(Verdict("{a}    pub static void F() \{\n        this.N = 1\n    }\n}\nprint(1)\n") == "7 static-mismatch")
     check(Verdict("{a}    pub static void F() \{\n        N = 1\n    }\n}\nprint(1)\n") == "7 static-mismatch")
     check(Verdict("class B \{\n    pub mut int N = 1\n}\nclass A \{\n    B b = B()\n\n    pub static void F() \{\n        b.N = 1\n    }\n}\nprint(1)\n") == "8 static-mismatch")
     check(Verdict("class A \{\n    int n = 1\n    pub static int X = n\n}\nprint(1)\n") == "3 static-mismatch")
@@ -20752,12 +20774,14 @@ test "a static member without pub is not-visible outside its class, a static fie
     check(Verdict("{a}    pub static bool Same(A a) => A.x == A.f()\n}\nprint(A.Same(A()))\n") == "ok true")
     check(Verdict("{a}}\nprint(A.Y())\n") == "6 type-mismatch")
     check(Verdict("{a}    pub static int G() => Y()\n}\nprint(1)\n") == "5 type-mismatch")
+    // K7: a field of the instance too, before the name every file sees
+    check(Verdict("class A \{\n    int Bytes = 4\n    pub int G() \{\n        b = Bytes()\n        return b.Count\n    }\n}\nprint(A().G())\n") == "4 type-mismatch")
     check(Verdict("{a}}\nA.Y = 2\n") == "6 assign-immutable")
     check(Verdict("{a}    pub static void G() \{\n        Y = 2\n    }\n}\nprint(1)\n") == "6 assign-immutable")
     check(Verdict("{a}}\nprint(A.Z)\n") == "6 unknown-name")
     check(Verdict("{a}}\nprint(A.Z())\n") == "6 unknown-name")
     check(Said("{a}}\nx = A.f\nprint(x)\n") == "a method as a value")
-    check(Said("{a}    pub static int G() \{\n        x = f\n        return 1\n    }\n}\nprint(1)\n") != "")
+    check(Said("{a}    pub static int G() \{\n        y = f\n        return 1\n    }\n}\nprint(1)\n") == "a method as a value")
     // A4: a `static` `Text` gives an instance no text
     check(Verdict("class A \{\n    pub static string Text() => \"t\"\n}\nprint(A())\n") == "4 no-text")
 }
@@ -20793,6 +20817,7 @@ test "the value of a static field is a constant of literals, operators, conversi
     // the cycle's field that stands first in the file, not the one that is read first
     cycle = "class A \{\n    static int x = z\n    static int y = z\n    static int z = y + 1\n}\nprint(1)\n"
     check(Verdict(cycle) == "3 static-cycle")
+    // its words name the cycle alone, in the order its fields read each other, and not `x`, which reads into it
     check(Said(cycle) == "`A.y` reads `A.z`, which reads `A.y`: the initial values of `static` fields read each other in a cycle (K20)")
     no = "an initial value of a `static` field that is no constant"
     check(Said("int F() => 1\nclass A \{\n    static int x = F()\n}\nprint(1)\n") == no)
@@ -20804,7 +20829,7 @@ test "the value of a static field is a constant of literals, operators, conversi
 
 test "a name of a static field that a type or a name every file sees has is read alone as the field, and before a member not at all (K18, W1)" {
     check(Verdict("enum P \{ X, Y }\nclass A \{\n    pub static int P = 1\n    pub static int G() => P\n}\nprint(A.G())\n") == "ok true")
-    twice = StaticAsType()
+    twice = "a member of a name that is a `static` field's or a property's and a type's"
     check(Said("enum P \{ X, Y }\nclass A \{\n    pub static string P = \"p\"\n    pub static bool G() => P.X == 1\n}\nprint(A.G())\n") == twice)
     check(Said("data P(int N)\nclass A \{\n    pub static string P = \"p\"\n    pub static bool G() => P.Contains(\"p\")\n}\nprint(A.G())\n") == twice)
     check(Verdict("class A \{\n    pub static string S = \"p\"\n    pub static bool G() => S.Contains(\"p\")\n}\nprint(A.G())\n") == "ok true")
@@ -21516,6 +21541,9 @@ test "a thrown instance of a class shows what its class's Text() gives, with pub
     check(Writes("class Note(string Body)\nthrow Note(\"b\")\n", "c\"Note\""))
     check(Writes("class Note(string Body) \{\n    string Text() => \"note\"\n}\n\nthrow Note(\"b\")\n", " = call %kz.str @\"f.Note.Text.2\"(ptr "))
     check(Writes("class Note(string Body) \{\n    int Text() => 1\n}\n\nthrow Note(\"b\")\n", "c\"Note\""))
+    // K19: a `static` `Text` with one parameter, of any type, is no member of the instance
+    check(Writes("class Note(string Body) \{\n    static string Text(int n) => \"s\{n}\"\n}\n\nthrow Note(\"b\")\n", "c\"Note\""))
+    check(Writes("class Note(string Body) \{\n    pub static string Text(string s) => \"s\{s}\"\n}\n\nthrow Note(\"b\")\n", "c\"Note\""))
     check(Verdict("class Note(string Body)\ndata Box(Note N)\nthrow Box(Note(\"b\"))\n") == "3 not supported")
 }
 
@@ -23536,6 +23564,11 @@ test "Command.New with Args and Input, which Output ends, runs a program by the 
     check(ErrorText("c = Command.New(\"cc\")\nmatch c.Output() \{\n    ProcessOutput o => print(1)\n    else => print(2)\n}\n") == Chainless())
     check(Verdict("match Command.New(\"cc\").Args([\"-v\"]).Status() \{\n    ExitStatus s => print(s.Code)\n    else => print(2)\n}\n") == "1 not supported")
     check(Verdict("match Command.New(\"cc\").Output(1) \{\n    ProcessOutput o => print(1)\n    else => print(2)\n}\n") == "1 argument-mismatch")
+    // K7: a class's own method named `Command` is called by its name alone, no program run, and a `static` field of the name is no function
+    own = "class Runner \{\n    int n = 1\n\n    Runner Command(string name) \{\n        print(\"own \{name}\")\n        return this\n    }\n\n    int Output() => n\n\n    pub int Go() => Command(\"echo\").Output()\n}\n\nprint(Runner().Go())\n"
+    check(Verdict(own) == "ok true")
+    check(Writes(own, " = call %\"stage1.d.Runner\" @\"f.Runner.Command.") && !Writes(own, "CommandNew"))
+    check(Verdict("class Runner \{\n    static string Command = \"x\"\n\n    pub static int Go() \{\n        r = Command(\"echo\").Output()\n        print(r)\n        return 1\n    }\n}\n\nprint(Runner.Go())\n") == "5 type-mismatch")
 }
 
 test "File.WriteAll creates or empties a file and writes its bytes, or gives the case IoError (S4, S6)" {

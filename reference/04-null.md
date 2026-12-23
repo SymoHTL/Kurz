@@ -1219,8 +1219,10 @@ and makes it nullable again from that line on, so a use after it needs a new che
 value to the variable the loop has just checked. The record marks as *(assumed)* what else
 counts as such an assignment: handing the variable to a `mut` parameter (M7), as `ref` does in
 C#, and a call of a `mut` method (M5) on a value that a narrowed path runs through. The order
-counts inside a test too: an assignment in an arm, or a `mut` argument, that the test runs after it
-read the variable ends what the test would show of it, as in `a?.Email == Clear(mut a)`. The cases
+counts inside a test too: a `mut` argument that the test runs after it read the variable ends what the
+test would show of it, as in `a?.Email == Clear(mut a)`, and after an assignment in an arm the value
+assigned says what is known of the variable, so that one that is not `null` keeps it narrowed
+*(assumed, §4: this rule's reading of an assignment, applied inside a test)*. The cases
 assign, and two hand the variable to a `mut` parameter inside a test.
 
 Case: [null/while-narrows.kz](../corpus/null/while-narrows.kz)
@@ -1435,7 +1437,8 @@ are none of them. *(this list is proposed)*
 A property is no field: its body runs at every read, so a read of one is a call, in a test of `null` too, and a test of a
 path through a property, `b.P.S != null`, narrows no other read of that path *(assumed, §4: K7's reading of a property's read)*.
 The order counts inside a test too: a call that the test runs after it read the path, the right side's in
-`a.Email == Clear(a)` or the index's in `b.Items?[Drop(b)] != null`, ends what the test would show of it.
+`a.Email == Clear(a)` or the index's in `b.Items?[Drop(b)] != null`, ends what the test would show of it
+*(assumed, §4: this rule's reading of a call, applied inside a test)*.
 `print` is a call like any other. C# keeps such a path narrowed across the call (the .NET SDK
 10.0.204, 2026-10-08: no warning for a use after a call that sets the field to null, CS8602 for an
 unchecked use), which its analysis can afford because it only warns; here an unchecked use is an
