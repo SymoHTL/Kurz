@@ -928,12 +928,13 @@ public sealed class CommandTests : IDisposable
     [InlineData("runtime-ir", "-o", "rt.ll", "--object", "a.o", "--object", "b.o")]
     public void A_command_line_the_command_cannot_read_gets_the_usage_and_exit_1(params string[] arguments) =>
         Assert.Equal(
-            (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]\n"
-                + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
+            (1, "", "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] [<file.kz or folder>] [-o <output>]\n"
+                + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]\n"
                 + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
-                + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--format text|json] <file.kz>\n"
+                + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--format text|json] [<file.kz or folder>]\n"
                 + "       kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]\n"
-                + "       run and exec pass the words after -- to the program\n"),
+                + "       run and exec pass the words after -- to the program\n"
+                + "       a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named\n"),
             Kurz(arguments));
 
     [Theory]

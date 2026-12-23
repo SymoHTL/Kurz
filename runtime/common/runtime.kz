@@ -13659,8 +13659,8 @@ thread static mut long testWordsCount = 0
 thread static mut long testWordsRoom = 0
 
 // The run of the tests of a program under `kurz test`, which the emitted top-level code calls in place of the program's statements,
-// which do not run (Y2, D1): the `count` tests of the table `table` in its order, the order of the file, each entry 40 bytes, the
-// test's function, its name as written, a `string`'s two words, its line in the file `file` and its seed. Each test runs in an actor of its
+// which do not run (Y2, D1): the `count` tests of the table `table` in its order, the order of the file, each entry 56 bytes, the
+// test's function, its name as written, a `string`'s two words, its line in its file, its seed and its file's name. Each test runs in an actor of its
 // own, a child of the top-level code with the policy `stop`, named `test` (Q2, F2), as Rust's harness runs each test on a thread of
 // its own and catches its panic (`TestRan`). It passes where its actor answered, and fails where that actor crashed, the words of the
 // crash under its `FAILED` line (`TestCrashKept`), or where the wait found nothing left that could answer it, `deadlock at
@@ -13687,9 +13687,10 @@ thread static mut long testWordsRoom = 0
 // started from the seed its entry holds at 32, which the compiler derived from the run's seed and the test's name (Y11), writes its
 // line and its words as a run of every test writes them and no counts, and ends with 0 where it passed, else 1, which the runner
 // reads (`TestRunner` of the compiler); a program run with no `KURZ_TEST` runs every test under the run's seed *(assumed: the
-// variable, its index and the run of every test without it, the reading of the build)*. Each entry is 40 bytes: the test's function,
-// its name's two words and its line, as this comment's first sentence names them, and the test's seed.
-pub void RunTests(byte* table, long count, string file, ulong seed, bool ordered, int found, string named) {
+// variable, its index and the run of every test without it, the reading of the build)*. Each entry is 56 bytes: the test's function,
+// its name's two words and its line, as this comment's first sentence names them, the test's seed, and the two words of its file's
+// name, since the files of a folder are one program (F10).
+pub void RunTests(byte* table, long count, ulong seed, bool ordered, int found, string named) {
     mut byte* name = null
     mut byte* run = null
     mut byte* reply = null
@@ -13700,7 +13701,7 @@ pub void RunTests(byte* table, long count, string file, ulong seed, bool ordered
         index = TestNamed(found, named, count)
         end = index + 1
         raw {
-            start = *Ptr<ulong>(table + index * 40 + 32)
+            start = *Ptr<ulong>(table + index * 56 + 32)
         }
     }
 
@@ -13721,11 +13722,13 @@ pub void RunTests(byte* table, long count, string file, ulong seed, bool ordered
 
     mut long passed = 0
     mut int line = 0
+    mut string file = ""
     while index < end {
         mut string written = ""
         mut byte* test = null
         raw {
-            byte* entry = table + index * 40
+            byte* entry = table + index * 56
+            file = TextAt(*Ptr<byte*>(entry + 40), *Ptr<long>(entry + 48))
             test = *Ptr<byte*>(entry)
             written = TextAt(*Ptr<byte*>(entry + 8), *Ptr<long>(entry + 16))
             line = int(*Ptr<long>(entry + 24))

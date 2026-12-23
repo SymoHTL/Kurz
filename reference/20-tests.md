@@ -140,13 +140,12 @@ print(x.N)
 
 ### Y2 (assumed, §2, §11, §13) `kurz test`, the tests it runs and their order
 
-`kurz test file.kz` runs every `test` block of the program that file starts, of its files and never of
+`kurz test file.kz`, and `kurz test shop` for a folder that holds `project.kz` (F10), runs every `test` block of the program that file starts, of its files and never of
 `std/`'s, one at a time, in the order of the blocks in each file, and runs no top-level code of the
 program *(assumed: D1 of issue 586, comment 6992687784, said back there)*. The files, which D1 names and
 does not order, run in §4's order of a program's files, their paths relative to the program's root
 compared code point by code point (§2, the owner, 2026-11-20, issue 586, comment 7051499099, Q11 (a) of
-comment 6998786049 at its lean), an order the build, which reads one file and follows none, does not
-reach. It takes `--release`, `--lines` and `--cpu <name>` before the file, as `kurz run` takes them (§2,
+comment 6998786049 at its lean). It takes `--release`, `--lines` and `--cpu <name>` before the file, as `kurz run` takes them (§2,
 the owner, 2026-11-20, comment 7051499099: reading m of comment 6998786049, a reading of the build said
 back there, stands), `--seed <N>` there too (Y11), the options that pick the tests and the form of the output there too,
 `--filter <part>`, `--only <tag>`, `--exclude <tag>`, `--allow-skips` and `--format text|json` (Y18), and no argument after the file: `--` or another argument there is an error of its
@@ -1219,8 +1218,9 @@ file with no header, and the lines that run writes are the output its header hol
 0's meaning of that line under the command that reads it). What a folder does with a file that has no header and with a
 folder inside it, the order of its cases, and the result line of a case and the words of its failure stand open (§14).
 
-No case: a case is a single file (chapter 0), and this build reads the path it is given as a source file, so
-that a folder ends the command with `error: the source cannot be read`.
+No case: a case is a single file (chapter 0), and this build reads a folder as a program of several files
+(F10), so that a folder of case files, which holds no `project.kz`, ends the command with
+`error: no project.kz in the folder`.
 
 ### Y14 (decided, §13) `--allocator fenced` and `--allocator counted`
 

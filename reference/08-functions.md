@@ -396,10 +396,15 @@ Show(lost)
 ### F5 (decided, §8) Top-level statements
 
 There is no `Main`. Statements at the top level of a file run in order when the program starts.
-One file of a program has them; a second file with top-level statements is a compile error, as in
-C#, because nothing says in which order two files would run. *(proposed)* Its id is not in the
-error table: a case of the corpus is a single file, so no case can expect it, and the table lists
-only ids the corpus pins (E2).
+One file of a program has them, whatever its name, and the program starts there; top-level code in a second
+file is a compile error, as in C#, because nothing says in which order two files would run (§8, the owner,
+2026-12-23, issue 904, comment 7985405154, "The one with top-level code"). *(assumed, §8: its id,
+`second-top-level`, once for each further file, at its first statement of such code; that a declaration,
+state outside a function, a `test` block, a `use` line, and a use of a keyword that declares names or only
+adds an entry to a list are no top-level code; and that a folder with none is refused by `kurz build` and
+`kurz run`, `error: no top-level code in shop`, while `kurz test` runs its tests)* The id is not in the
+error table: a case of the corpus is a single file, so no case can expect it, and the table lists the ids a
+case can expect.
 
 Case: [functions/top-level.kz](../corpus/functions/top-level.kz)
 ```kurz
@@ -531,7 +536,12 @@ folder: it takes several folders, and a case of the corpus is a single file.
 ### F10 (decided, §8, §13) Folders and `use`
 
 A folder is a namespace; there is no `namespace` line. Files in one folder see each other
-without imports. `use` brings in another folder or a package: a folder of the project by its path
+without imports. A folder that holds `project.kz` is one program of its own `.kz` files, `kurz build shop`, and a file
+named alone is a program of its own (§2, the owner, 2026-12-23, issue 904, comment 7985405154, "Folder with
+project.kz"). *(assumed, §2, §8: the files are those whose names end in `.kz`, but for `project.kz` and a name that starts
+with a dot, read in the order of their paths, compared code point by code point; two of them that declare one
+name get the error one file gets, at the second; an error names its file, `shop/users.kz:3`; and while the
+build reads no line of `project.kz`, one that holds more than comments is `not supported`)* `use` brings in another folder or a package: a folder of the project by its path
 from the folder of `project.kz`, `use a/util`, and a package by the name of its line in
 `project.kz`, `use json`. A type it holds is visible unqualified, `Json.Parse<T>(text)`, and is named
 through the folder too, `json.Json`; a function at the top of the folder is reached through the

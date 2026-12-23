@@ -44,7 +44,7 @@ public sealed partial class Checker
             {
                 if (DeclaredNameClash(name, variables) is { } clash)
                 {
-                    Report(ErrorIds.Redeclared, use.Line, $"`{name}` is already declared: the use of `{use.Expands}` at line {use.Line} declares a name {clash} (J17, V9)");
+                    Report(ErrorIds.Redeclared, use.Line, $"`{name}` is already declared: the use of `{use.Expands}` at {Lined(use.Line)} declares a name {clash} (J17, V9)");
                     clashed = true;
                     continue;
                 }
@@ -149,7 +149,7 @@ public sealed partial class Checker
 
     /// <summary>J17, V9: what takes the name a use declares already, as the end of the use's <c>redeclared</c>; null where nothing does.</summary>
     private string? DeclaredNameClash(string name, HashSet<string> variables) =>
-        declaredNames.TryGetValue(name, out var other) ? $"that the use of `{other.Word}` at line {other.Line} declares"
+        declaredNames.TryGetValue(name, out var other) ? $"that the use of `{other.Word}` at {Lined(other.Line)} declares"
         : functions.ContainsKey(name) ? "that a function declares"
         : classes.TryGetValue(name, out var actor) && actor.IsActor ? "that an actor declares"
         : dataTypes.ContainsKey(name) || classes.ContainsKey(name) || interfaces.ContainsKey(name) || enums.ContainsKey(name) || flagsTypes.ContainsKey(name) || unions.ContainsKey(name) ? "that a type declares"
@@ -404,7 +404,7 @@ public sealed partial class Checker
                 }
                 else if (declaredNames.TryGetValue(n.Name, out var other) && other.Line >= use.Line && !other.Refused)
                 {
-                    found = $"a use of `{use.Expands}` whose code reads `{n.Name}`, which the use of `{other.Word}` at line {other.Line} declares, before the build makes it (J17, Q41)";
+                    found = $"a use of `{use.Expands}` whose code reads `{n.Name}`, which the use of `{other.Word}` at {Lined(other.Line)} declares, before the build makes it (J17, Q41)";
                 }
             });
 
@@ -469,8 +469,8 @@ public sealed partial class Checker
             if (found is { } f)
             {
                 var whose = declaringUses[at].Names.Contains(f.Name) ? "a name this use makes by code, stored once its code ends"
-                    : $"a name the use of `{f.Name.Word}` at line {f.Name.Line} makes by code, after this use's code runs";
-                Report(ErrorIds.UnknownName, use.Line, $"a use of `{use.Expands}` whose code calls `{f.Called}`, which reads `{f.Name.Name}` at line {f.Read.Line}, {whose}: the build follows the calls of the code that makes a use's names and refuses a read of a name not made where the call runs (J17)");
+                    : $"a name the use of `{f.Name.Word}` at {Lined(f.Name.Line)} makes by code, after this use's code runs";
+                Report(ErrorIds.UnknownName, use.Line, $"a use of `{use.Expands}` whose code calls `{f.Called}`, which reads `{f.Name.Name}` at {Lined(f.Read.Line)}, {whose}: the build follows the calls of the code that makes a use's names and refuses a read of a name not made where the call runs (J17)");
             }
         }
     }
@@ -602,5 +602,5 @@ public sealed partial class Checker
     private static string DeclaredNameAssigned(DeclaredNameSymbol name) => $"`{name.Name}` is declared by a use of `{name.Word}` and cannot be assigned (J17, V8)";
 
     /// <summary>J17, F16: the text of a declaration of a name a use declares, which no variable takes (the owner, 2026-12-04, issue 713, comment 7406714338, Q42).</summary>
-    private static string DeclaredNameTaken(DeclaredNameSymbol name) => $"`{name.Name}` is declared by the use of `{name.Word}` at line {name.Line}, and no variable takes its name (J17, F16)";
+    private string DeclaredNameTaken(DeclaredNameSymbol name) => $"`{name.Name}` is declared by the use of `{name.Word}` at {Lined(name.Line)}, and no variable takes its name (J17, F16)";
 }

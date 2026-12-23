@@ -349,13 +349,13 @@ public sealed partial class Checker
             return;
         }
 
-        var moves = string.Join(" or ", reaching.Select(s => $"`move {s.Text}` at line {s.Line}{(s.Earlier ? " in an earlier round of the loop" : "")}{(s.Attempt ? $", in the block of an `attempt`, which takes `{s.Text}` where the block starts" : "")}"));
+        var moves = string.Join(" or ", reaching.Select(s => $"`move {s.Text}` at {Lined(s.Line)}{(s.Earlier ? " in an earlier round of the loop" : "")}{(s.Attempt ? $", in the block of an `attempt`, which takes `{s.Text}` where the block starts" : "")}"));
         var loops = reaching.Select(s => TakingLoop(s.Value, variable)).ToList();
         var taking = loops.Distinct().ToList(); // two loops over one list on two branches both reach a read after them
         var through = reaching.All(s => s.Text == variable.Name) ? "" : loops.All(l => l is not null)
             ? taking.Count > 1
-                ? $", which ended the list the loops at line {string.Join(" and line ", taking)} take"
-                : $", which ended the list the loop at line {taking[0]} takes"
+                ? $", which ended the list the loops at {string.Join(" and ", taking.Select(l => Lined(l!.Value)))} take"
+                : $", which ended the list the loop at {Lined(taking[0]!.Value)} takes"
             : $", which ended every path into the value `{variable.Name}` reaches";
         var diagnostic = Diagnostic.Error(ErrorIds.UsedAfterMove, line, $"`{variable.Name}` is used after {moves}{through}; `copy` in place of `move` keeps `{variable.Name}`, or `{variable.Name}` is assigned again before this use ({(reaching.Any(s => s.Attempt) ? "U47, " : "")}U12)");
         Add(diagnostic);
@@ -403,7 +403,7 @@ public sealed partial class Checker
         if (model.IsDeclaredName(value, out var declaredName))
         {
             // J17: a text of its own that names the declaring use (the owner, 2026-12-04, issue 713, comment 7406714338, Q62)
-            reachable($"`{declaredName.Name}` is declared by the use of `{declaredName.Word}` at line {declaredName.Line} of this file, an immutable value of the top level (J17)");
+            reachable($"`{declaredName.Name}` is declared by the use of `{declaredName.Word}` at {Lined(declaredName.Line)} of this file, an immutable value of the top level (J17)");
             return null;
         }
 
@@ -528,9 +528,9 @@ public sealed partial class Checker
             if (read.Variable is not null)
             {
                 var through = ReferenceEquals(read.Variable, variable) ? "" : TakingLoop(moved.Value, read.Variable) is { } loop
-                    ? $", which ended the list the loop at line {loop} takes"
+                    ? $", which ended the list the loop at {Lined(loop)} takes"
                     : $", which ended every path into the value `{read.Variable.Name}` reaches";
-                var diagnostic = Diagnostic.Error(ErrorIds.UsedAfterMove, read.Read.Line, $"`{read.Variable.Name}` is used after `move {MovedText(moved.Value)}` at line {moved.Line}, an argument before it in the same call{through}; `copy` in place of `move` keeps `{read.Variable.Name}`, or this argument is read into a variable before the call (U12, D11)");
+                var diagnostic = Diagnostic.Error(ErrorIds.UsedAfterMove, read.Read.Line, $"`{read.Variable.Name}` is used after `move {MovedText(moved.Value)}` at {Lined(moved.Line)}, an argument before it in the same call{through}; `copy` in place of `move` keeps `{read.Variable.Name}`, or this argument is read into a variable before the call (U12, D11)");
                 Add(diagnostic);
                 movedUses.Add((diagnostic, read.Variable, moved.Line.ToString(System.Globalization.CultureInfo.InvariantCulture)));
                 return true;

@@ -1602,10 +1602,10 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
             """;
         var directory = Path.Combine(toolchain.Directory, "asm-command");
         using var error = new StringWriter();
-        Assert.False(Command.Built(Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!, toolchain.Clang, directory, Path.Combine(directory, OperatingSystem.IsWindows() ? "refused.exe" : "refused"), "program.kz", error));
+        Assert.False(Command.Built(Compile(program, toolchain.Runtime, testBuild: true, "raw").Program!, toolchain.Clang, directory, Path.Combine(directory, OperatingSystem.IsWindows() ? "refused.exe" : "refused"), SourceText.FromString("program.kz", program), error));
         Assert.Matches(@"^program\.kz:8: asm-refused: [^\n]*\nprogram\.kz:4: asm-refused: [^\n]*\n$", error.ToString());
         using var none = new StringWriter();
-        Assert.True(Command.Built(Compile(program.Replace("frobnicate", "inc", StringComparison.Ordinal), toolchain.Runtime, testBuild: true, "raw").Program!, toolchain.Clang, directory, Path.Combine(directory, OperatingSystem.IsWindows() ? "built.exe" : "built"), "program.kz", none));
+        Assert.True(Command.Built(Compile(program.Replace("frobnicate", "inc", StringComparison.Ordinal), toolchain.Runtime, testBuild: true, "raw").Program!, toolchain.Clang, directory, Path.Combine(directory, OperatingSystem.IsWindows() ? "built.exe" : "built"), SourceText.FromString("program.kz", program), none));
         Assert.Equal("", none.ToString());
     }
 

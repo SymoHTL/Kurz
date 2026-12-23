@@ -666,19 +666,19 @@ public sealed partial class Checker
         {
             "RetryCount" => (CallKind.RetryCount, (KurzType)Types.Int, "the count of `retry`"),
             "EveryInterval" => (CallKind.EveryInterval, Types.Duration, "the interval of `every`"),
-            _ => throw new InvalidOperationException($"the template of a keyword of `std/` names `{name}` at line {c.Line}, which `std/` declares as no check of a keyword and no actor"),
+            _ => throw new InvalidOperationException($"the template of a keyword of `std/` names `{name}` at {Lined(c.Line)}, which `std/` declares as no check of a keyword and no actor"),
         };
 
         if (!std.functions.TryGetValue(name, out var declared) || declared is not [{ Parameters: [{ Type: var parameter }] } function]
             || !Types.Same(parameter, type) || !Types.IsVoid(function.ReturnType) || c.Arguments is not [{ Name: null, Word: ArgumentWord.None } argument])
         {
-            throw new InvalidOperationException($"the template of a keyword of `std/` calls `{name}` at line {c.Line}, which `std/` declares as no `void {name}({type} ...)`");
+            throw new InvalidOperationException($"the template of a keyword of `std/` calls `{name}` at {Lined(c.Line)}, which `std/` declares as no `void {name}({type} ...)`");
         }
 
         var t = CheckExpression(argument.Value, type);
         if (!t.IsError && !Types.Assignable(t.Type, type))
         {
-            throw new InvalidOperationException($"{what} at line {c.Line} is {Types.A(t.Type)}, which its template binds to {Types.A(type)} (J5)");
+            throw new InvalidOperationException($"{what} at {Lined(c.Line)} is {Types.A(t.Type)}, which its template binds to {Types.A(type)} (J5)");
         }
 
         model.RecordCall(c, new CallInfo(kind, function, null, null, NoMap, [0], 1, Types.Void));
@@ -3631,7 +3631,7 @@ public sealed partial class Checker
     {
         if (candidates.Count > 1)
         {
-            var reasons = candidates.Select(x => x.Form is { } form ? $"  `{form}`: {WhyNot(x, pres)}" : $"  `{Signature(x.Function!)}` at line {x.Function!.Line}: {WhyNot(x, pres)}");
+            var reasons = candidates.Select(x => x.Form is { } form ? $"  `{form}`: {WhyNot(x, pres)}" : $"  `{Signature(x.Function!)}` at {Lined(x.Function!.Line)}: {WhyNot(x, pres)}");
             var named = candidates[0].Function is { } f ? $"the functions named `{f.Name}`" : $"the forms of `{(c.Callee is NameExpression type ? type.Name : ((MemberAccess)c.Callee).Member)}`"; // X15: a constructor's forms, `TextBuilder`'s
             Report(ErrorIds.ArgumentMismatch, c.Line, $"the call fits none of {named} (F13):\n{string.Join("\n", reasons)}");
             return;

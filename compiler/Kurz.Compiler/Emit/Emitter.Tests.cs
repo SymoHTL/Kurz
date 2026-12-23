@@ -33,14 +33,15 @@ public sealed partial class Emitter
             instances[key] = name;
             pending.Enqueue((f, NoMap, name, features, t.Line));
             var own = unchecked((long)TestRunner.SeedOf(seed, t.Name ?? string.Empty));
-            entries.Add($"{{ ptr, %kz.str, i64, i64 }} {{ ptr {name}, %kz.str {StringValue(t.Written ?? string.Empty)}, i64 {Number(t.Line)}, i64 {Number(own)} }}");
+            var (file, line) = Placed(t.Line);
+            entries.Add($"{{ ptr, %kz.str, i64, i64, %kz.str }} {{ ptr {name}, %kz.str {StringValue(t.Written ?? string.Empty)}, i64 {Number(line)}, i64 {Number(own)}, %kz.str {StringValue(file)} }}");
             var bound = t.Bound is { } b ? (long)((IntegerConstant)Model.TypeOf(b).Constant!).Value : TestRunner.DefaultBound;
-            testEntries.Add(new TestEntry(t.Written ?? string.Empty, t.Line, bound, t.Name ?? string.Empty, t.Tags ?? [], t.Skip));
+            testEntries.Add(new TestEntry(t.Written ?? string.Empty, line, bound, t.Name ?? string.Empty, t.Tags ?? [], t.Skip) { File = file == unit.File ? null : file });
         }
 
-        module.Global($"@kz.tests = internal constant [{Number(entries.Count)} x {{ ptr, %kz.str, i64, i64 }}] [{string.Join(", ", entries)}]");
+        module.Global($"@kz.tests = internal constant [{Number(entries.Count)} x {{ ptr, %kz.str, i64, i64, %kz.str }}] [{string.Join(", ", entries)}]");
         var (found, named) = EmitVariable(TestRunner.Variable, "test");
-        fn.Emit($"call void {RuntimeFunction("RunTests")}(ptr @kz.tests, i64 {Number(entries.Count)}, %kz.str {StringValue(unit.File)}, i64 {Number(unchecked((long)seed))}, i1 {(ordered ? "true" : "false")}, i32 {found}, %kz.str {named})");
+        fn.Emit($"call void {RuntimeFunction("RunTests")}(ptr @kz.tests, i64 {Number(entries.Count)}, i64 {Number(unchecked((long)seed))}, i1 {(ordered ? "true" : "false")}, i32 {found}, %kz.str {named})");
     }
 
     /// <summary>
@@ -91,7 +92,7 @@ public sealed partial class Emitter
 
         void Failed(string words)
         {
-            fn.Emit($"call void {RuntimeFunction(runtime)}(%kz.str {words}, %kz.str {StringValue(unit.File)}, i32 {Number(a.Line)})");
+            fn.Emit($"call void {RuntimeFunction(runtime)}(%kz.str {words}, {Site(a.Line)})");
             fn.Unreachable();
         }
     }

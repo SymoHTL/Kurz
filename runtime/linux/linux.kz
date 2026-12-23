@@ -502,11 +502,13 @@ thread static mut long rangeLists = 0
 thread static mut long bias = 0
 
 // What the reads found: the row of the line tables at an address, its unit, its file and its line; the
+// directory of the file whose name was last read, by its index in its unit's header, 0 the unit's own; the
 // bases of the unit of the debug information last read, its first address and its line tables' unit;
 // and the attributes of its entry last read, each -1 where the entry has none.
 thread static mut long foundUnit = 0
 thread static mut long foundFile = 0
 thread static mut long foundLine = 0
+thread static mut long foundFolder = 0
 thread static mut long stringBase = 0
 thread static mut long addressBase = 0
 thread static mut long rangeBase = 0
@@ -862,7 +864,7 @@ bool Located(long at) {
             Out(" (no line: the frame has no entry in the tables)\n")
         } else {
             Out(" at ")
-            FileBytes(title, End(title))
+            Titled(foundUnit, title)
             Out(":")
             Number(foundLine)
             Out("\n")
@@ -1174,7 +1176,7 @@ void Place(bool known, long unit, long file, long line) {
             long title = FileAt(unit, file)
             if title >= 0 {
                 Out(" in ")
-                FileBytes(title, End(title))
+                Titled(unit, title)
                 Out(":")
                 Number(line)
             }
@@ -1360,8 +1362,8 @@ bool LineAt(long at) {
     }
 }
 
-// The place of the name of file `index` of the line tables' unit at `unit`, its `DW_LNCT_path` (1), as a
-// compile error names the file: -1 where the unit names no such file.
+// The place of the name of file `index` of the line tables' unit at `unit`, its `DW_LNCT_path` (1), with
+// `foundFolder`: -1 where the unit names no such file.
 long FileAt(long unit, long index) {
     raw {
         mut long p = unit + 17 + ByteAt(unit + 17)
@@ -1370,10 +1372,34 @@ long FileAt(long unit, long index) {
     }
 }
 
+// Writes the file whose name `FileAt` last found, at `title` in the unit at `unit`, as a compile error names
+// it: LLVM keeps the path of the unit's first file whole and parts any other's at its last `/`, `shop` and
+// `users.kz` of `shop/users.kz`, so that a directory but the unit's own (0) stands before the name.
+void Titled(long unit, long title) {
+    raw {
+        long index = foundFolder
+        if index > 0 {
+            mut long p = unit + 17 + ByteAt(unit + 17)
+            long folder = Entries(mut p, index)
+            if folder >= 0 {
+                long end = End(folder)
+                FileBytes(folder, end)
+                if end > folder && ByteAt(end - 1) != 47 {
+                    Out("/")
+                }
+            }
+        }
+
+        FileBytes(title, End(title))
+    }
+}
+
 // The directories or the files of a unit's header at `p`, their format and then their entries, and `p`
-// moved past them: the place of the name of entry `index`, or -1.
+// moved past them: the place of the name of entry `index`, or -1, and in `foundFolder` the entry's
+// `DW_LNCT_directory_index` (2), 0 where it has none.
 long Entries(mut long p, long index) {
     raw {
+        foundFolder = 0
         long formatCount = Take(mut p, 1)
         long formats = p
         mut long k = 0
@@ -1395,6 +1421,8 @@ long Entries(mut long p, long index) {
                 long value = Value(mut p, form)
                 if entry == index && content == 1 {
                     found = StringOf(form, value)
+                } else if entry == index && content == 2 {
+                    foundFolder = value
                 }
 
                 j = j + 1

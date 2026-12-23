@@ -348,7 +348,7 @@ public sealed partial class Checker
             {
                 if (earlier[k].TryGetValue(v, out var read) && !takers[k].Moves.Contains(v) && handedReported.Add(read))
                 {
-                    var diagnostic = Diagnostic.Error(ErrorIds.UsedAfterMove, read.Line, $"`{v.Name}` is used in a statement of a `parallel` block, and `move {at.Name}` at line {at.Line} hands it to another statement, which alone takes it; `copy` in place of that `move` keeps `{v.Name}` (Z5, U12)");
+                    var diagnostic = Diagnostic.Error(ErrorIds.UsedAfterMove, read.Line, $"`{v.Name}` is used in a statement of a `parallel` block, and `move {at.Name}` at {Lined(at.Line)} hands it to another statement, which alone takes it; `copy` in place of that `move` keeps `{v.Name}` (Z5, U12)");
                     Add(diagnostic);
                     movedUses.Add((diagnostic, v, at.Line.ToString(System.Globalization.CultureInfo.InvariantCulture)));
                 }

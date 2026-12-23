@@ -92,6 +92,7 @@ public sealed partial class Checker
     private readonly bool allowNative;
     private readonly bool allowKeywords; // J10
     private readonly SemanticModel model = new();
+    private SourceText? source; // F10: the text the program was parsed from, which names the file and the line of each line
     private readonly IReadOnlyDictionary<string, Checker> folders; // F10: the folders a `use` of their name can bring in, the runtime's `sys` alone
     private readonly Dictionary<string, Checker> used = new(StringComparer.Ordinal); // F10: the folders the file's `use` lines brought in
     private readonly HashSet<UseStatement> uses = new(ReferenceEqualityComparer.Instance); // F10: those `use` lines
@@ -462,8 +463,44 @@ public sealed partial class Checker
 
     // ---- the passes ------------------------------------------------------------------------------
 
+    /// <summary>A line as a message's text names it, with its file in a program of several (F10, <see cref="SourceText.Lined"/>).</summary>
+    internal string Lined(int line) => source?.Lined(line) ?? $"line {line}";
+
+    /// <summary>
+    /// F5, F10: the top-level code of a program stands in one file, where it starts, as C#'s top-level statements do (CS8802); the first
+    /// statement of each further file that holds some is <c>second-top-level</c> (section 8, the owner, 2026-12-23, issue 904, comment
+    /// 7985405154, "The one with top-level code").
+    /// </summary>
+    private void RefuseSecondTopLevel(IReadOnlyList<Statement> statements)
+    {
+        if (source is not { Files.Count: > 1 } files)
+        {
+            return;
+        }
+
+        var starts = statements.Where(IsTopLevelCode).GroupBy(s => files.Place(s.Line).File).Select(g => g.First()).ToList();
+        foreach (var s in starts.Skip(1))
+        {
+            Report(ErrorIds.SecondTopLevel, s.Line, $"the program starts at {Lined(starts[0].Line)}, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)");
+        }
+    }
+
+    /// <summary>
+    /// F5: whether a statement at the top level of a file is code that runs there and no declaration: no state outside a function (R13), no
+    /// use that declares names (J17) and none that only adds an entry to its keyword's list (J12), whose block holds no statement.
+    /// </summary>
+    internal static bool IsTopLevelCode(Statement s) => s switch
+    {
+        FunctionDeclaration or TypeDeclaration or ExternBlock or UseStatement or TestDeclaration or ConstAssertStatement or CacheDeclaration or KeywordDeclaration => false,
+        VariableDeclaration v => !IsState(v),
+        Block { Expands: not null } use => use.Declares is null && use.Statements.Count > 0,
+        _ => true,
+    };
+
     private void Run(ProgramSyntax program)
     {
+        source = program.Source;
+        RefuseSecondTopLevel(program.Statements);
         foreach (var keyword in program.Keywords.Where(_ => !allowKeywords))
         {
             // J10: a package that defines keywords needs `allow keywords` (record section 9, the owner, 2026-10-30, "Definer, `allow keywords`");
@@ -1287,7 +1324,7 @@ public sealed partial class Checker
             }
         }).Statements(keyword.Template.Statements);
 
-        var report = Diagnostic.Error(ErrorIds.Syntax, written ?? keyword.Line, $"the template of `{read.Word}` changes `{read.Slot}`, a name slot it reads and does not declare, which stands for the name a use gives and is no variable of the template: {what}, as the use of `{read.Word}` at line {read.Line} shows (J7, M5)");
+        var report = Diagnostic.Error(ErrorIds.Syntax, written ?? keyword.Line, $"the template of `{read.Word}` changes `{read.Slot}`, a name slot it reads and does not declare, which stands for the name a use gives and is no variable of the template: {what}, as the use of `{read.Word}` at {Lined(read.Line)} shows (J7, M5)");
         slotChanges.Add((read.Word, report));
         Add(report);
         if (Lookup(root.Name, capture: false).Variable is { } variable)
@@ -1439,7 +1476,7 @@ public sealed partial class Checker
         static AttemptExpression? Broken(Statement s) => s is BreakStatement { Value: ElseExpression { Call: AttemptExpression a } } ? a : null;
         if (loop.Body.Statements is not [IfStatement { Then.Statements: [var last] }, var other] || Broken(last) is not { } first || Broken(other) is not { } second)
         {
-            throw new InvalidOperationException($"the `loop` of the template of `retry` at line {b.Line} is no `if` whose `break` holds an `attempt` and a `break` of an `attempt` after it, where the checker reads two");
+            throw new InvalidOperationException($"the `loop` of the template of `retry` at {Lined(b.Line)} is no `if` whose `break` holds an `attempt` and a `break` of an `attempt` after it, where the checker reads two");
         }
 
         retryFirsts[first] = first;
@@ -1727,7 +1764,7 @@ public sealed partial class Checker
         }
 
         var keyword = b.Expands is { } word && keywordsByWord.TryGetValue(word, out var declared) ? declared
-            : throw new InvalidOperationException($"the use as an expression at line {k.Line} fills no keyword the checker read");
+            : throw new InvalidOperationException($"the use as an expression at {Lined(k.Line)} fills no keyword the checker read");
 
         var refused = keywordsRefused.Contains(keyword.Word) || WithoutStd(k.Line, keyword);
         var retry = false;
@@ -3994,7 +4031,7 @@ public sealed partial class Checker
                 return CheckBlock(w.Body);
             case DecisionStatement d:
                 // U29: a decision of the block ends its path, as `return` ends a function's; the parser makes one in the block alone
-                return frame.Deciding ? Flow.Ends : throw new InvalidOperationException($"the decision `{d.Word}` at line {d.Line} outside the block of `on crash`: the parser reads it there alone");
+                return frame.Deciding ? Flow.Ends : throw new InvalidOperationException($"the decision `{d.Word}` at {Lined(d.Line)} outside the block of `on crash`: the parser reads it there alone");
             case IfStatement i:
                 {
                     // N3: each branch with what the condition shows there; after the `if`, what every branch that completes keeps

@@ -114,6 +114,7 @@ internal sealed class DebugInfo
     private readonly List<string> nodes = [];
     private readonly Dictionary<string, string> files = new(StringComparer.Ordinal);
     private readonly Dictionary<(int Line, string Scope), string> locations = [];
+    private readonly Dictionary<(string Subprogram, string File), string> scopes = []; // the scope of a file's lines in a subprogram, the subprogram itself for its own file
     private readonly string unit;
     private readonly string subroutine;
     private readonly string version;
@@ -165,14 +166,26 @@ internal sealed class DebugInfo
     {
         var f = File(file);
         var flags = optimized ? "DISPFlagDefinition | DISPFlagOptimized" : "DISPFlagDefinition";
-        return Node($"distinct !DISubprogram(name: {IrModule.Quote(name)}, linkageName: {IrModule.Quote(symbol)}, scope: {f}, file: {f}, "
+        var made = Node($"distinct !DISubprogram(name: {IrModule.Quote(name)}, linkageName: {IrModule.Quote(symbol)}, scope: {f}, file: {f}, "
             + $"line: {line.ToString(CultureInfo.InvariantCulture)}, type: {subroutine}, scopeLine: {line.ToString(CultureInfo.InvariantCulture)}, "
             + $"spFlags: {flags}, unit: {unit})");
+        scopes[(made, file)] = made;
+        return made;
     }
 
-    /// <summary>The location of a line in a subprogram, once per pair.</summary>
-    public string Location(int line, string scope)
+    /// <summary>
+    /// The location of a line in a subprogram, once per pair: a line of another file than the subprogram's, code a keyword's template of
+    /// another file of the folder gave (J1, F10), stands in a scope of that file inside the subprogram's, as clang writes the lines of an
+    /// included file.
+    /// </summary>
+    public string Location(int line, string subprogram, string file)
     {
+        if (!scopes.TryGetValue((subprogram, file), out var scope))
+        {
+            scope = Node($"!DILexicalBlockFile(scope: {subprogram}, file: {File(file)}, discriminator: 0)");
+            scopes[(subprogram, file)] = scope;
+        }
+
         if (!locations.TryGetValue((line, scope), out var id))
         {
             id = Node($"!DILocation(line: {line.ToString(CultureInfo.InvariantCulture)}, column: 0, scope: {scope})");

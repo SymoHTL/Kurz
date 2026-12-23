@@ -485,7 +485,8 @@ public sealed partial class Emitter
         }
 
         var block = fn.Value($"call ptr {RuntimeFunction("AllocateIn")}(ptr {heap}, i64 {IrSize(KnobsType)})");
-        fn.Emit($"store {KnobsType} {KnobsValue(policy, StringValue(unit.File), line, perNode: false)}, ptr {block}");
+        var place = Placed(line);
+        fn.Emit($"store {KnobsType} {KnobsValue(policy, StringValue(place.File), place.Line, perNode: false)}, ptr {block}");
         return block;
     }
 
@@ -628,7 +629,7 @@ public sealed partial class Emitter
         var positive = fn.Label("bound.positive");
         fn.CondBranch(fn.Value($"icmp sgt i64 {value}, 0"), positive, refused);
         fn.Block(refused);
-        fn.Emit($"call void {RuntimeFunction("InvalidBound")}(i64 {value}, %kz.str {StringValue(unit.File)}, i32 {Number(Checker.BoundLine(bound))})");
+        fn.Emit($"call void {RuntimeFunction("InvalidBound")}(i64 {value}, {Site(Checker.BoundLine(bound))})");
         fn.Unreachable();
         fn.Block(positive);
     }
@@ -761,7 +762,7 @@ public sealed partial class Emitter
         {
             fn.Emit($"store ptr null, ptr {MessageField(message, block, 2)}");
             var sent = Queued();
-            fn.Emit($"call void {RuntimeFunction("Enqueue")}({ReferenceWords(actor)}, ptr {sent}, i1 false, i64 0, %kz.str {StringValue(unit.File)}, i32 {Number(c.Line)})");
+            fn.Emit($"call void {RuntimeFunction("Enqueue")}({ReferenceWords(actor)}, ptr {sent}, i1 false, i64 0, {Site(c.Line)})");
             return "void";
         }
 
@@ -793,8 +794,8 @@ public sealed partial class Emitter
         fn.Emit($"call void {RuntimeFunction("ReplyWaiter")}(ptr {reply})"); // the waiter before the message is queued
         fn.Emit($"store ptr {reply}, ptr {MessageField(message, block, 2)}");
         block = Queued();
-        fn.Emit($"call void {RuntimeFunction("Enqueue")}({ReferenceWords(actor)}, ptr {block}, i1 {(bound is null ? "false" : "true")}, i64 {bound ?? "0"}, %kz.str {StringValue(unit.File)}, i32 {Number(c.Line)})");
-        fn.Emit($"call void {RuntimeFunction("Wait")}(ptr {reply}, ptr {block}, %kz.str {StringValue(unit.File)}, i32 {Number(c.Line)})");
+        fn.Emit($"call void {RuntimeFunction("Enqueue")}({ReferenceWords(actor)}, ptr {block}, i1 {(bound is null ? "false" : "true")}, i64 {bound ?? "0"}, {Site(c.Line)})");
+        fn.Emit($"call void {RuntimeFunction("Wait")}(ptr {reply}, ptr {block}, {Site(c.Line)})");
         if (Types.IsVoid(result))
         {
             return "void";
@@ -1195,8 +1196,8 @@ public sealed partial class Emitter
         fn.Emit($"call void {RuntimeFunction("ReplyWaiter")}(ptr {reply})"); // the waiter before the message is queued
         fn.Emit($"store ptr {reply}, ptr {MessageField(message, queued, 2)}");
         OwnHeapStored(message, queued, null); // built in the child's heap, which no `ActorHeap` gave
-        fn.Emit($"call void {RuntimeFunction("Enqueue")}({ReferenceWords(reference)}, ptr {queued}, i1 true, i64 9223372036854775807, %kz.str {StringValue(unit.File)}, i32 {Number(a.Line)})");
-        var crash = fn.Value($"call ptr {RuntimeFunction("Attempted")}(ptr {reply}, ptr {queued}, %kz.str {StringValue(unit.File)}, i32 {Number(a.Line)})");
+        fn.Emit($"call void {RuntimeFunction("Enqueue")}({ReferenceWords(reference)}, ptr {queued}, i1 true, i64 9223372036854775807, {Site(a.Line)})");
+        var crash = fn.Value($"call ptr {RuntimeFunction("Attempted")}(ptr {reply}, ptr {queued}, {Site(a.Line)})");
         var result = fn.Alloca(Ir(union), "attempt");
         var held = fn.Label("attempt.value");
         var fell = fn.Label("attempt.crashed");

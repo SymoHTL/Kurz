@@ -1677,8 +1677,8 @@ public sealed partial class Checker
     }
 
     /// <summary>U47, J14: the text of <c>used-after-move</c> for a read of <paramref name="variable"/> in <paramref name="taker"/> after a <c>retry</c> inside it whose body wrote <paramref name="moved"/>.</summary>
-    private static string UsedAfterRetry(VariableSymbol variable, NameExpression moved, string taker) =>
-        $"`{variable.Name}` is used after `move {moved.Name}` at line {moved.Line}, in the body of a `retry` inside {taker}, which takes `{variable.Name}` where it starts; take the value this use needs out of `{variable.Name}` before the block (U47, J14, U12)";
+    private string UsedAfterRetry(VariableSymbol variable, NameExpression moved, string taker) =>
+        $"`{variable.Name}` is used after `move {moved.Name}` at {Lined(moved.Line)}, in the body of a `retry` inside {taker}, which takes `{variable.Name}` where it starts; take the value this use needs out of `{variable.Name}` before the block (U47, J14, U12)";
 
     /// <summary>J14 with U47: whether the body of a <c>retry</c> around the code being read took <paramref name="variable"/> from outside it, a copy for each run (Q3).</summary>
     private bool RetryCopies(VariableSymbol variable)

@@ -146,7 +146,7 @@ public sealed partial class Emitter
         this.lines = test || lines;
         module = new IrModule
         {
-            Debug = this.lines ? new DebugInfo(System.Environment.CurrentDirectory, program.File, $"kurz {Command.CompilerVersion}", !test, target == Target.Windows) : null,
+            Debug = this.lines ? new DebugInfo(System.Environment.CurrentDirectory, program.Tree.Source?.Files[0].Name ?? program.File, $"kurz {Command.CompilerVersion}", !test, target == Target.Windows) : null,
             InlineProbe = target != Target.Windows,
         };
         layout = new Layout(module);
@@ -558,7 +558,8 @@ public sealed partial class Emitter
         display = name;
         if (module.Debug is { } debug)
         {
-            fn.Subprogram = debug.Subprogram(name, symbol, unit.File, line);
+            var place = Placed(line);
+            fn.Subprogram = debug.Subprogram(name, symbol, place.File, place.Line);
             At(line);
         }
     }
@@ -568,8 +569,22 @@ public sealed partial class Emitter
     {
         if (fn.Subprogram is { } scope)
         {
-            fn.Location = module.Debug!.Location(line, scope);
+            var place = Placed(line);
+            fn.Location = module.Debug!.Location(place.Line, scope, place.File);
         }
+    }
+
+    /// <summary>
+    /// The file that holds a line of the unit being emitted, as a compile error names it, and the line there: the lines of a folder's files
+    /// run on from file to file in the tree (F10, <see cref="Text.SourceText.FromFiles"/>), and every line a program shows goes through here.
+    /// </summary>
+    private (string File, int Line) Placed(int line) => unit.Tree.Source?.Place(line) ?? (unit.File, line);
+
+    /// <summary>The place of a line as the runtime's functions take it, the file's name and the line there: two arguments.</summary>
+    private string Site(int line)
+    {
+        var place = Placed(line);
+        return $"%kz.str {StringValue(place.File)}, i32 {Number(place.Line)}";
     }
 
     /// <summary>The name a trace shows for a function with these type arguments: <c>Max&lt;int&gt;</c>.</summary>
@@ -1231,7 +1246,7 @@ public sealed partial class Emitter
             EmitThrown(value, type);
         }
 
-        fn.Emit($"call void {RuntimeFunction("Throw")}(%kz.str {text}, %kz.str {StringValue(unit.File)}, i32 {Number(t.Line)})");
+        fn.Emit($"call void {RuntimeFunction("Throw")}(%kz.str {text}, {Site(t.Line)})");
         fn.Unreachable();
     }
 
@@ -1284,7 +1299,7 @@ public sealed partial class Emitter
     private void Raise(string id, int line)
     {
         var own = unit.Runtime && unit.Prefix.StartsWith("rt.", StringComparison.Ordinal);
-        fn.Emit($"call void {RuntimeFunction(own ? "RaiseOwn" : "Raise")}(%kz.str {StringValue(id)}, %kz.str {StringValue(unit.File)}, i32 {Number(line)})");
+        fn.Emit($"call void {RuntimeFunction(own ? "RaiseOwn" : "Raise")}(%kz.str {StringValue(id)}, {Site(line)})");
         fn.Unreachable();
     }
 

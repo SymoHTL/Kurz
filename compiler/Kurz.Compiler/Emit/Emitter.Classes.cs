@@ -914,8 +914,9 @@ public sealed partial class Emitter
         {
             // U1: an actor implements the interface, whose slot builds a message that names the call's place, for `call-timeout`,
             // `actor-gone` and the wait's line (U4, U37), read from the thread's site the call stores first (`ActorSlot`)
-            fn.Emit($"store %kz.str {StringValue(unit.File)}, ptr {FaceSite()}");
-            fn.Emit($"store i32 {Number(line)}, ptr {fn.Value($"getelementptr {{ %kz.str, i32 }}, ptr {FaceSite()}, i32 0, i32 1")}");
+            var place = Placed(line);
+            fn.Emit($"store %kz.str {StringValue(place.File)}, ptr {FaceSite()}");
+            fn.Emit($"store i32 {Number(place.Line)}, ptr {fn.Value($"getelementptr {{ %kz.str, i32 }}, ptr {FaceSite()}, i32 0, i32 1")}");
         }
 
         var slot = MethodSlots + face.Methods.IndexOf(method);

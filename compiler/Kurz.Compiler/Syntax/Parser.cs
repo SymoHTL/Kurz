@@ -43,7 +43,7 @@ public sealed partial class Parser
         badLines = this.tokens.Where(t => t.Kind == TokenKind.Bad).Select(t => t.Line).ToHashSet();
     }
 
-    /// <summary>Lexes and parses a whole file.</summary>
+    /// <summary>Lexes and parses a whole file, or the files of a folder (<see cref="SourceText.FromFiles"/>) as one program, the statements of each after those of the one before it (F10).</summary>
     public static ProgramSyntax Parse(SourceText source, DiagnosticBag diagnostics) => Parse(source, diagnostics, std: false);
 
     /// <summary>
@@ -53,12 +53,19 @@ public sealed partial class Parser
     internal static ProgramSyntax Parse(SourceText source, DiagnosticBag diagnostics, bool std)
     {
         using var timed = Timings.In(Phase.Parse); // `kurz build --timings` (section 2): the lexing inside counts in its own row
-        var tokens = new Lexer(source, diagnostics).Lex();
+        var tokens = source.Files.SelectMany(f => new Lexer(source, diagnostics, f).Lex()); // F10: the end of each file is a token no statement reads past
         var parser = new Parser(source, tokens, diagnostics) { stdFile = std };
         var keywords = parser.ReadKeywords(); // J1: before the statements, so that a use may stand before its declaration and in a template
-        var statements = parser.FillLists(parser.ParseStatementsUntil(TokenKind.EndOfFile)); // J12: after every use, wherever it stands
+        var read = parser.ParseStatementsUntil(TokenKind.EndOfFile);
+        while (parser.index < parser.tokens.Count - 1)
+        {
+            parser.index++;
+            read.AddRange(parser.ParseStatementsUntil(TokenKind.EndOfFile));
+        }
+
+        var statements = parser.FillLists(read); // J12: after every use, wherever it stands
         parser.HandTaken(); // J7, rule 4: the diagnostics name what a template wrote, not the names its expansions took
-        return new ProgramSyntax(statements) { Keywords = keywords, StdKeywords = std ? [] : StdDeclarations.Value, Std = std, Allows = [.. parser.allows.Values.OrderBy(m => m.Line)] };
+        return new ProgramSyntax(statements) { Source = source, Keywords = keywords, StdKeywords = std ? [] : StdDeclarations.Value, Std = std, Allows = [.. parser.allows.Values.OrderBy(m => m.Line)] };
     }
 
     private sealed class ParseError(int line, string message) : Exception(message)
@@ -106,7 +113,7 @@ public sealed partial class Parser
             }
 
             seen++;
-            if (seen == ahead)
+            if (seen == ahead || tokens[i].Kind == TokenKind.EndOfFile) // F10: the file's end is what stands after it too
             {
                 return tokens[i];
             }

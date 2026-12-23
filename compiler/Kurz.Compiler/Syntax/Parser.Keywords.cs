@@ -227,6 +227,12 @@ public sealed partial class Parser
         for (var i = 0; i < tokens.Count; i++)
         {
             var token = tokens[i];
+            if (token.Kind == TokenKind.EndOfFile)
+            {
+                depth = 0; // F10: a bracket one file leaves open hides no declaration of the file after it
+                continue;
+            }
+
             if (token.Kind is TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.LeftBrace)
             {
                 depth++;
@@ -239,7 +245,7 @@ public sealed partial class Parser
                 continue;
             }
 
-            if (depth != 0 || token is not { Kind: TokenKind.Name, Text: "keyword" } || (i > 0 && tokens[i - 1].Kind != TokenKind.Newline)
+            if (depth != 0 || token is not { Kind: TokenKind.Name, Text: "keyword" } || (i > 0 && tokens[i - 1].Kind is not (TokenKind.Newline or TokenKind.EndOfFile))
                 || tokens[i + 1].Kind is not (TokenKind.Name or TokenKind.Keyword) || tokens[i + 1].Line != token.Line)
             {
                 continue;

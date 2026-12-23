@@ -1,3 +1,5 @@
+using Kurz.Compiler.Text;
+
 namespace Kurz.Compiler.Syntax;
 
 /// <summary>
@@ -676,9 +678,15 @@ public sealed record KeywordDeclaration(int Line, string Word, IReadOnlyList<Key
     public bool Broken { get; init; }
 }
 
-/// <summary>One file: its statements and declarations in source order (F5), and the keywords it declares (J1).</summary>
+/// <summary>
+/// One file, or the files of one folder in their order (F10): its statements and declarations in source order (F5), and the keywords it
+/// declares (J1).
+/// </summary>
 public sealed record ProgramSyntax(IReadOnlyList<Statement> Statements)
 {
+    /// <summary>The text the program was parsed from, which names the file and the line of each of its lines; null for a tree no text gave.</summary>
+    internal SourceText? Source { get; init; }
+
     public IReadOnlyList<KeywordDeclaration> Keywords { get; init; } = [];
 
     /// <summary>

@@ -27,6 +27,10 @@ public sealed class Lexer
     {
     }
 
+    /// <summary>A lexer over one file of the text of a folder (<see cref="SourceText.FromFiles"/>), whose last token is that file's end.</summary>
+    public Lexer(SourceText source, DiagnosticBag diagnostics, SourcePart file)
+        : this(source, diagnostics, file.Start, file.End) => inHole = false;
+
     /// <summary>A lexer over the part of the text between two offsets: an interpolation hole (L6).</summary>
     public Lexer(SourceText source, DiagnosticBag diagnostics, int start, int end)
     {

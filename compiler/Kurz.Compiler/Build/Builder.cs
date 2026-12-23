@@ -17,6 +17,9 @@ public sealed record Compilation(DiagnosticBag Diagnostics, EmittedProgram? Prog
     /// <summary>Y4: the build of <c>kurz test</c> of a program the checker accepted with no test, which gets no IR and no diagnostic.</summary>
     public bool NoTest { get; init; }
 
+    /// <summary>F5, F10: the build of a folder the checker accepted, none of whose files has top-level code, where a program would start: no IR and no diagnostic.</summary>
+    public bool NoStart { get; init; }
+
     /// <summary>J16, K3: the lines of <c>kurz build --report</c> of a program the compiler accepted, one for each cache it declares (<see cref="Builder.CacheReport"/>).</summary>
     public IReadOnlyList<string> Report { get; init; } = [];
 }
@@ -100,8 +103,13 @@ public static partial class Builder
             return new Compilation(diagnostics, null) { NoTest = true };
         }
 
+        if (!tests && source.Folder && !tree.Statements.Any(Checker.IsTopLevelCode))
+        {
+            return new Compilation(diagnostics, null) { NoStart = true };
+        }
+
         return (cpu ?? (() => HostCpu))() is { } named
-            ? new Compilation(diagnostics, Emitter.Emit(tree, checker, runtime, source.Name, testBuild, diagnostics, lines, named, tests, seed, ordered, fineTimers)) { Report = CacheReport(checker.Model) }
+            ? new Compilation(diagnostics, Emitter.Emit(tree, checker, runtime, source.Name, testBuild, diagnostics, lines, named, tests, seed, ordered, fineTimers)) { Report = CacheReport(checker.Model, source) }
             : new Compilation(diagnostics, null);
     }
 
@@ -111,8 +119,8 @@ public static partial class Builder
     /// <c>bound computed at start</c> for a bound the program's start computes (record section 9, the owner, 2026-12-09, issue 713, comment
     /// 7544168498, K3, "Report line + warning"; assumed: the line's form).
     /// </summary>
-    internal static IReadOnlyList<string> CacheReport(SemanticModel model) => model.Caches.Select(c => string.Create(CultureInfo.InvariantCulture,
-        $"cache {c.Name} (line {c.Line}): key {c.Key}, value {c.Value}, {(c.Declaration.Max is not { } max ? $"bound {Checker.DefaultCacheBound} entries"
+    internal static IReadOnlyList<string> CacheReport(SemanticModel model, SourceText source) => model.Caches.Select(c => string.Create(CultureInfo.InvariantCulture,
+        $"cache {c.Name} ({source.Lined(c.Line)}): key {c.Key}, value {c.Value}, {(c.Declaration.Max is not { } max ? $"bound {Checker.DefaultCacheBound} entries"
             : Checker.ConstantCacheBound(model, max) ? $"bound {((IntegerConstant)model.TypeOf(max).Constant!).Value} entries"
             : "bound computed at start")}; a hit copies the value")).ToList();
 
