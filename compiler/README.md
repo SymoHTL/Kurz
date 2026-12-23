@@ -924,7 +924,7 @@ checker reads again from less, `null` where no type stands or where a type holds
 values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
 whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
 pointer to a `data` value, a union or a value of an enum, `&` before a field, an item or what a pointer points to, the text of a value that holds a pointer and `==`, `Contains` and
-`IndexOf` on one, a pointer as a map's value or a case of a named union, `n + p`, state outside a function of a `data` type,
+`IndexOf` on one, a pointer as a map's value or a case of a named union, state outside a function of a `data` type,
 the address of one and a variable named as one, a variable named as a C function, a lambda where the type of a C function stands, a
 comparison of two C functions and the text of one, the value of a C function that takes `...`, a name that starts with `_`, a call of a C function
 whose arguments do not fit its parameters, a default value of a parameter and an argument by name but for a C declaration's, a `raw` block without the

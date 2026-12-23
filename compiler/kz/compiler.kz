@@ -14992,7 +14992,7 @@ Value | Fail PointerWrite(Emit e, Call c, Value pointer) {
 }
 
 // R10, R14: an operator with a pointer on a side: the comparisons of two pointers of one type, which `null` is of too (NullTest),
-// `p + n` and `p - n`, which count elements, and `p - q`, a `long` of them; `type-mismatch` for other operands and for the
+// `p + n`, `n + p` and `p - n`, which count elements, and `p - q`, a `long` of them; `type-mismatch` for other operands and for the
 // arithmetic of a `void*`.
 Value | Fail PointerOperation(Emit e, string op, Value left, Value right, int line) {
     if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" {
@@ -15005,17 +15005,18 @@ Value | Fail PointerOperation(Emit e, string op, Value left, Value right, int li
 
     difference = op == "-" && left.Type == right.Type
     forward = IsPointer(left.Type) && IsOffset(right.Type)
-    if op == "+" && IsPointer(right.Type) && IsOffset(left.Type) {
-        // the C# checker reads `n + p`, which the reference does not write, and its emitter says `not supported` to it
-        return Unsupported(line, "`n + p`, an offset before its pointer (R10)")
-    }
-
-    if (op != "+" && op != "-") || (!difference && !forward) {
+    swapped = op == "+" && IsPointer(right.Type) && IsOffset(left.Type)
+    if (op != "+" && op != "-") || (!difference && !forward && !swapped) {
         return Fail(line, "type-mismatch", "`{op}` takes a pointer and an `int` or a `long`, or two pointers of one pointee type, not {Article(left.Type)} and {Article(right.Type)} (R10, T1)")
     }
 
-    pointer = left
-    offset = right
+    mut pointer = left
+    mut offset = right
+    if swapped {
+        pointer = right
+        offset = left
+    }
+
     if Pointee(e, pointer.Type) == VoidType() {
         return Fail(line, "type-mismatch", "`{op}` takes no `void*`, whose elements have no size (R14)")
     }
@@ -26374,7 +26375,8 @@ test "pointers of one pointee compare and count elements between them, a `void*`
     check(Writes("{program}print(p < q)\n", "icmp ult ptr ") && Writes("{program}print(p >= q)\n", "icmp uge ptr "))
     check(Writes("{program}print(p != null)\n", "icmp ne ptr ") && Writes("{program}print(null == p)\n", "icmp eq ptr null, "))
     check(Writes("{program}r = q - 1\nprint(r == p)\n", "sub i64 0, 1"))
-    check(Verdict("{program}r = 1 + p\nprint(r == q)\n") == "5 not supported")
+    check(Verdict("{program}r = 1 + p\nprint(r == q)\n") == "ok true" && Verdict("{program}r = 1.5 + p\nprint(r == q)\n") == "5 type-mismatch")
+    check(Verdict("{program}v = Ptr<void>(p)\nprint(1 + v == v)\n") == "6 type-mismatch")
     check(Verdict("{program}r = 1 - p\nprint(r == q)\n") == "5 type-mismatch")
     check(Verdict("{program}print(p * 2 == q)\n") == "5 type-mismatch")
     check(Verdict("{program}print(p + q == q)\n") == "5 type-mismatch")
