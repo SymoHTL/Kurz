@@ -101,7 +101,7 @@ public sealed partial class Emitter
                 }
 
             case NameExpression n:
-                return Instance(Model.FunctionNameOf(n), NoMap, NoFeatures); // R17: a function of the C calling convention as a value, its address, never a copy (R18)
+                return FunctionAddress(Model.FunctionNameOf(n)); // R17: a function of the C calling convention as a value
             case MemberAccess m when Model.SupportTestOf(m) is { } tested:
                 return EmitSupportTest(tested); // R18
             case MemberAccess m when Model.IsChainMember(m, out var member):
@@ -814,6 +814,13 @@ public sealed partial class Emitter
 
             case TokenKind.Plus or TokenKind.Minus when leftType is PointerType pointer:
                 return PointerArithmetic(b, pointer, rightType);
+            case TokenKind.Plus when rightType is PointerType pointer:
+                {
+                    // R10: `n + p` is `p + n`, its sides run in the order they are written
+                    var count = Convert(EmitExpression(b.Left), leftType, Types.Long, b.Left.Line);
+                    return fn.Value($"getelementptr {Ir(pointer.Pointee)}, ptr {EmitExpression(b.Right)}, i64 {count}");
+                }
+
             case TokenKind.Plus or TokenKind.Minus when Types.IsTime(type):
                 return TimeArithmetic(op, EmitExpression(b.Left), leftType, EmitExpression(b.Right), rightType, type, b.Line);
             case TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent:

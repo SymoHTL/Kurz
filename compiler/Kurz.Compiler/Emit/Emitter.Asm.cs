@@ -458,21 +458,11 @@ public sealed partial class Emitter
             return Place(Model.VariableOf(n), n.Line);
         }
 
-        var f = Model.FunctionNameOf(n);
-        if (f.CDeclaration is { } declaration)
-        {
-            var parameters = f.Parameters.Select(p => Lower.CType(p.Type)).ToList();
-            module.Declare($"declare {Lower.CType(f.ReturnType)} @{declaration.Name}({string.Join(", ", declaration.Variadic ? parameters.Append("...") : parameters)})");
-            if (cLibraries.TryGetValue(f, out var library) && library is not null)
-            {
-                libraries.Add(library);
-            }
-
-            return $"@{declaration.Name}";
-        }
-
-        return Instance(f, NoMap, NoFeatures);
+        return FunctionAddress(Model.FunctionNameOf(n));
     }
+
+    /// <summary>R17: the address of a function of the C calling convention, one the program declares or one it defines, never a copy (R18).</summary>
+    private string FunctionAddress(FunctionSymbol f) => f.CDeclaration is { } declaration ? CDeclared(f, declaration) : Instance(f, NoMap, NoFeatures);
 
     /// <summary>
     /// R11: the template of an <c>asm</c> as one text, its strings joined by line ends as Rust joins them: <c>{{</c> and <c>}}</c> write a brace,
@@ -588,7 +578,7 @@ public sealed partial class Emitter
         }
 
         var parameters = f.Parameters.Select(p => ParameterType(f, p.Type));
-        module.Declare($"declare dso_local {ParameterType(f, f.ReturnType)} {name}({string.Join(", ", parameters)})");
+        module.Declare($"declare dso_local {ResultType(f, f.ReturnType)} {name}({string.Join(", ", parameters)})");
     }
 
     /// <summary>R12: the symbols only a <c>naked</c> body names, kept from LLVM's removal of what no code reaches.</summary>

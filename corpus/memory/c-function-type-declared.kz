@@ -1,0 +1,13 @@
+// expect: output
+// | 6
+// allow: raw native
+// rules: R16, R17
+
+extern "C" {
+    int abs(int n)
+}
+
+extern "C" (int) => int f = abs
+raw {
+    print(f(-6))
+}

@@ -1638,6 +1638,16 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_bool_of_a_c_function_carries_its_attribute_where_llvm_reads_it()
+    {
+        // R16, issue 906: after a parameter's type, before a result's, and nowhere in the type of a function, which a call of a C function
+        // with `...` writes out
+        var ir = Emit("extern \"C\" {\n    bool Wire(bool on, ...)\n}\n\nraw {\n    print(Wire(true, 1))\n}\n", "raw", "native").Ir;
+        Assert.Contains("declare zeroext i1 @Wire(i1 zeroext, ...)", ir, StringComparison.Ordinal);
+        Assert.Contains("call zeroext i1 (i1, ...) @Wire(i1 zeroext true, i32 1)", ir, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_lookup_of_a_map_reads_the_control_bytes_of_a_group_as_one_word()
     {
         // the control bytes of Rust's `HashMap` (hashbrown's SwissTable, its generic groups of 8): the helper loads the group's word,

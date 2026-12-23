@@ -23066,13 +23066,16 @@ test "a read of a weak place gives a strong value of its own, null where the ins
 
 test "a class that holds a weak reference in a field, in a list too, compares by identity, equal by of one and == on a value that holds one are not supported (K4, K8, R3)" {
     c = "class O(int X)\ndata P(weak O? W)\n"
-    for last in ["weak O?", "List<weak O?>", "P", "P?", "Map<int, P>"] {
+    for last in ["weak O?", "List<weak O?>", "P", "P?", "Map<int, P>", "Map<string, List<weak O?>>"] {
         program = "{c}class T(int N, {last} F)\nbool Same(T a, T b) => a == b\nprint(1)\n"
         check(Writes(program, " = icmp eq %\"stage1.d.T\" "))
         check(!Writes(program, "stage1.equal.T"))
         check(Verdict("{c}class T(int N, {last} F) equal by N\nbool Same(T a, T b) => a == b\nprint(1)\n") == "ok true")
         check(Verdict("{c}class T(int N, {last} F) equal by N, F\nprint(1)\n") == "3 not supported")
     }
+
+    // a map with no reference in it gives no identity, and takes no `==` (M9)
+    check(Verdict("{c}class T(int N, Map<string, int> F)\nbool Same(T a, T b) => a == b\nprint(1)\n") == "4 type-mismatch")
 
     // the walk ends at an instance, which holds its reference on its own
     check(Writes("{c}class Q(weak O? W)\nclass T(int N, Q F)\nbool Same(T a, T b) => a == b\nprint(1)\n", "stage1.equal.T"))

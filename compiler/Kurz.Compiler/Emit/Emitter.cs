@@ -750,7 +750,7 @@ public sealed partial class Emitter
             : OutOfLine.Contains(qualified) ? [.. FeatureAttributes(features), "noinline"]
             : InLine.Contains(qualified) ? [.. FeatureAttributes(features), "alwaysinline"]
             : FeatureAttributes(features);
-        Begin(new IrFunction($"internal {ParameterType(f, result)} {name}({string.Join(", ", parameters)})", attributes), instanceMap, result);
+        Begin(new IrFunction($"internal {ResultType(f, result)} {name}({string.Join(", ", parameters)})", attributes), instanceMap, result);
         Trace(unit.Prefix.StartsWith("rt.", StringComparison.Ordinal) ? Symbol(name) : TraceName(f, instanceMap), Symbol(name), d.Line);
         if (f.Owner is { } of && !f.IsStatic)
         {
@@ -833,8 +833,11 @@ public sealed partial class Emitter
         }
     }
 
-    /// <summary>A parameter's or a result's type in a function's signature: of the C calling convention for a function written <c>extern "C"</c> (R16).</summary>
+    /// <summary>A parameter's type in a function's signature: of the C calling convention for a function written <c>extern "C"</c> (R16).</summary>
     private string ParameterType(FunctionSymbol f, KurzType type) => f.TakesC ? Lower.CType(type) : Ir(type);
+
+    /// <summary>A result's type in a function's signature, as <see cref="ParameterType"/> writes a parameter's.</summary>
+    private string ResultType(FunctionSymbol f, KurzType type) => f.TakesC ? Lower.CResult(type) : Ir(type);
 
     /// <summary>
     /// Returns a value of <paramref name="type"/>, which the result holds, from the function being emitted, converted to its result

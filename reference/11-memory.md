@@ -1004,6 +1004,28 @@ raw {
 print(n)
 ```
 
+Case: [memory/pointer-number-first.kz](../corpus/memory/pointer-number-first.kz)
+```kurz
+int Number() {
+    print("number")
+    return 1
+}
+
+int* Same(int* place) {
+    print("pointer")
+    return place
+}
+
+mut n = 5
+p = &n
+q = 3 + p
+print(q == p + 3)
+print(q - p)
+// the two sides run in the order they are written
+r = Number() + Same(p)
+print(r - p)
+```
+
 Case: [memory/pointer-parameter.kz](../corpus/memory/pointer-parameter.kz)
 ```kurz
 void Set(long* p, long v) {
@@ -1918,6 +1940,17 @@ print(Twice(4))
 // the header grants `allow native`, and a call of the package's own C function by its name needs no `raw` block (R16)
 ```
 
+Case: [memory/extern-own-bool.kz](../corpus/memory/extern-own-bool.kz)
+```kurz
+extern "C" bool Even(int n) => n % 2 == 0
+
+extern "C" (int) => bool even = Even
+print(Even(3))
+raw {
+    print(even(4))
+}
+```
+
 Case: [memory/extern-own-not-allowed.kz](../corpus/memory/extern-own-not-allowed.kz)
 ```kurz
 extern "C" long Twice(long x) {
@@ -1952,6 +1985,18 @@ extern "C" {
 // the two clash by their name alone, whatever their parameters, since a C declaration has one name (R16)
 ```
 
+Case: [memory/c-function-type-declared.kz](../corpus/memory/c-function-type-declared.kz)
+```kurz
+extern "C" {
+    int abs(int n)
+}
+
+extern "C" (int) => int f = abs
+raw {
+    print(f(-6))
+}
+```
+
 Case: [memory/c-function-type.kz](../corpus/memory/c-function-type.kz)
 ```kurz
 // a value of the type is the name of a function of the C calling convention (R17), which R16 states
@@ -1980,6 +2025,10 @@ value must be non-null in Rust, so that a declaration where C may give `null` ta
 *(assumed: as §13 marks them)*.
 
 Case: [memory/c-function-type.kz](../corpus/memory/c-function-type.kz)
+
+Case: [memory/c-function-type-declared.kz](../corpus/memory/c-function-type-declared.kz)
+
+Case: [memory/extern-own-bool.kz](../corpus/memory/extern-own-bool.kz)
 
 Case: [memory/c-function-type-nullable.kz](../corpus/memory/c-function-type-nullable.kz)
 ```kurz

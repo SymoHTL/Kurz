@@ -260,7 +260,7 @@ public sealed partial class Emitter
             f.TakesC,
             owned: false);
         var result = Types.Substitute(f.ReturnType, instanceMap);
-        var call = $"call {ParameterType(f, result)} {name}({string.Join(", ", arguments)})";
+        var call = $"call {ResultType(f, result)} {name}({string.Join(", ", arguments)})";
         return Types.IsVoid(result) ? Emitted(call) : fn.Value(call);
     }
 
@@ -362,14 +362,7 @@ public sealed partial class Emitter
     {
         var f = info.Function!;
         var declaration = f.CDeclaration!;
-        var parameters = f.Parameters.Select(p => Lower.CType(p.Type)).ToList();
-        var result = Lower.CType(f.ReturnType);
-        module.Declare($"declare {result} @{declaration.Name}({string.Join(", ", declaration.Variadic ? parameters.Append("...") : parameters)})");
-        if (cLibraries.TryGetValue(f, out var library) && library is not null)
-        {
-            libraries.Add(library);
-        }
-
+        var callee = CDeclared(f, declaration);
         var arguments = Arguments(c, info, j => f.Parameters[j].Type, _ => false, j => Default(declaration.Parameters[j].Default, owners[f]), cConvention: true, owned: false);
         for (var i = 0; i < c.Arguments.Count; i++)
         {
@@ -379,9 +372,23 @@ public sealed partial class Emitter
             }
         }
 
-        var type = declaration.Variadic ? $"{result} ({string.Join(", ", parameters.Append("..."))})" : result;
-        var call = $"call {type} @{declaration.Name}({string.Join(", ", arguments)})";
+        var result = Lower.CResult(f.ReturnType);
+        var type = declaration.Variadic ? $"{result} ({string.Join(", ", f.Parameters.Select(p => Ir(p.Type)).Append("..."))})" : result; // a type of a function holds no attribute
+        var call = $"call {type} {callee}({string.Join(", ", arguments)})";
         return Types.IsVoid(f.ReturnType) ? Emitted(call) : fn.Value(call);
+    }
+
+    /// <summary>R16, R17: the address of a C function the program declares, whose declaration the module and whose library the link then hold.</summary>
+    private string CDeclared(FunctionSymbol f, ExternFunction declaration)
+    {
+        var parameters = f.Parameters.Select(p => Lower.CType(p.Type)).ToList();
+        module.Declare($"declare {Lower.CResult(f.ReturnType)} @{declaration.Name}({string.Join(", ", declaration.Variadic ? parameters.Append("...") : parameters)})");
+        if (cLibraries.TryGetValue(f, out var library) && library is not null)
+        {
+            libraries.Add(library);
+        }
+
+        return $"@{declaration.Name}";
     }
 
     /// <summary>An argument in the place of a C declaration's <c>...</c>: C's default promotion widens an integer narrower than an <c>int</c>, and a <c>bool</c>, to an <c>int</c>.</summary>
@@ -425,7 +432,7 @@ public sealed partial class Emitter
             arguments.Add($"{Lower.CType(type.Parameters[i])} {Convert(EmitExpression(a), TypeOf(a), type.Parameters[i], a.Line)}");
         }
 
-        var call = $"call {Lower.CType(type.Result)} {callee}({string.Join(", ", arguments)})";
+        var call = $"call {Lower.CResult(type.Result)} {callee}({string.Join(", ", arguments)})";
         return Types.IsVoid(type.Result) ? Emitted(call) : fn.Value(call);
     }
 

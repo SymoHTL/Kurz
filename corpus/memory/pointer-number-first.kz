@@ -1,0 +1,27 @@
+// expect: output
+// | true
+// | 3
+// | number
+// | pointer
+// | 1
+// allow: raw
+// rules: R10
+
+int Number() {
+    print("number")
+    return 1
+}
+
+int* Same(int* place) {
+    print("pointer")
+    return place
+}
+
+mut n = 5
+p = &n
+q = 3 + p
+print(q == p + 3)
+print(q - p)
+// the two sides run in the order they are written
+r = Number() + Same(p)
+print(r - p)

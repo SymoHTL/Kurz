@@ -731,7 +731,7 @@ holds no instance, and a read gives the instance with a count of its own, or `nu
 walks among them; `weak-value` before another type and `weak-not-nullable` without the `?` (R5); a test of `null` shows such a
 path not null, which a call, a write of an item of a list or a map and the end of a block that declares a variable end, and nothing where
 its condition runs a call, as the C# checker reads it (N3, R4); a class that holds one in a field, directly, in a list, in a `data`
-value or in a map whose values are such `data` values, compares by identity where it names no fields with `equal by` (K4); and
+value or in a map whose values hold one, in a list or a `data` value, compares by identity where it names no fields with `equal by` (K4); and
 `mut-required` for a call of a method that changes a list or a map through a variable that is `weak` (M5). It reads a `raw` block, `raw-not-allowed` where its caller names no grant `raw`, and in it, else
 `raw-required` (R7), what reads or writes raw memory: `*p` and `p[i]` with an `int` or a `long`, each read and written as the type `p`
 points to, `.Pointer` of a string and of a list, `string.Allocate` and `string.FromRaw`, and `List<T>.Allocate` and `List<T>.FromRaw`,

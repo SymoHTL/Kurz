@@ -130,8 +130,11 @@ internal static class Lower
         return 32;
     }
 
-    /// <summary>The type of a parameter or a result in a declaration of the C calling convention: a <c>bool</c> is C's <c>_Bool</c>, one byte with its high bits zero, as clang declares it.</summary>
+    /// <summary>The type of a parameter in a declaration of the C calling convention: a <c>bool</c> is C's <c>_Bool</c>, one byte with its high bits zero, as clang declares it.</summary>
     public static string CType(KurzType type) => type is PrimitiveType { Kind: Primitive.Bool } ? "i1 zeroext" : IrType(type);
+
+    /// <summary>The type of a result in the C calling convention, as <see cref="CType"/>, its attribute before the type, where LLVM reads a result's (issue 906).</summary>
+    public static string CResult(KurzType type) => type is PrimitiveType { Kind: Primitive.Bool } ? "zeroext i1" : IrType(type);
 
     /// <summary>A text that names a type inside a quoted IR identifier.</summary>
     public static string Mangle(KurzType type) => type.Text.Replace('"', '\'');
