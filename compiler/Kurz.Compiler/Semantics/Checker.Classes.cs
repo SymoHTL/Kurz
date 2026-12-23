@@ -501,6 +501,7 @@ public sealed partial class Checker
             return Types.Error;
         }
 
+        model.RecordWeakTarget(((ClassType)target).Symbol);
         return new WeakRefType((ClassType)target);
     }
 

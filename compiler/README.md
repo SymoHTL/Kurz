@@ -702,9 +702,11 @@ names alone: called on a `mut` variable, on a path of fields from one, and in an
 on a field named alone, where the call is its statement whole or the value that declares a variable whole, the bound of a `mut`
 argument, and in any expression on a `mut` field of an instance of a class; `mut-required`, after the errors of the arguments, on a variable, a parameter, a field of
 an instance and a `this` without `mut` and on the value a call or a `with` gives, a statement that starts with such a value being `not supported`, and
-`not-visible` for one without `pub` outside its type. An instance's block holds the count of its holders, a count of its `weak`
-references, with one for all of its holders together, and its fields, as the C# emitter's does; its last holder lets go of it through its
-type's work list (R1), and the block is freed with the last of its `weak` references. It reads `weak Name?` before a class (R3), the
+`not-visible` for one without `pub` outside its type. An instance's block holds the count of its holders, where a `weak`
+reference of the file can point at its class a count of those references, with one for all of its holders together, and its fields, as the
+C# emitter's does (issue 901; the names after each `weak` of the file, the holes of its strings among them, are read before the first
+block is laid out); its last holder lets go of it through its
+type's work list (R1), and the block is freed with the last of its `weak` references, or at once where it counts none. It reads `weak Name?` before a class (R3), the
 type of a variable, a parameter, a result, a field and a list's item: a value of the class stored there counts the block and
 holds no instance, and a read gives the instance with a count of its own, or `null` once its last holder let go of it, the item a `for`
 walks among them; `weak-value` before another type and `weak-not-nullable` without the `?` (R5); a test of `null` shows such a
@@ -1722,9 +1724,12 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   none derives is called as any method of the type, which nothing overrides, and an `override` in any type
   without a base overrides nothing, `override-without-virtual`, as in a class without a base (D16, K7);
 - classes (chapter 7): an instance is the address of its block, as Rust's `Rc<T>` is the address of its
-  `RcBox` (section 3): the count of the references that hold it, the count of the weak ones, one for all
-  the strong ones together, then the fields in their order (K1); construction with defaults and
-  arguments by name, both counts at one, the defaults of the class's body in one function of the module
+  `RcBox` (section 3): the count of the references that hold it, where a `weak` reference can point at its
+  class the count of the weak ones, one for all the strong ones together, then the fields in their order
+  (K1), a class of one line of bases counting as each other's, and the instances of one generic class too,
+  so that a program without `weak` pays for no weak count (the owner, 2026-12-23, issue 901, comment
+  7985093885, "Only where weak is used (Recommended)"); construction with defaults and
+  arguments by name, each count at one, the defaults of the class's body in one function of the module
   per class, which each construction calls with the instance and a trace names by the class, so that a
   default which builds its own class recurses when it runs and is built once (K7); a field read through an instance, and by its name inside a
   method, and an assignment into a `mut` field of an instance, its value first, then the instance, then
@@ -1737,7 +1742,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   address of the instance's block and the table of the instance's class, as Rust lays out
   `Rc<dyn Trait>`, while the reference to a class nothing derives from, a derived one among them, stays
   the address alone, and no block holds a table; the table, one constant per class, holds the release of
-  an instance, the release of its weak count, its `==` and its hash where it compares by content, the
+  an instance, the release of its weak count, null where its block holds none, its `==` and its hash where it compares by content, the
   table of its base, null for a class with none, then its `virtual` methods, the base's first, each `override` in the slot of the method it overrides, and the
   address of its table for each interface it names that its base does not name (K7); a call
   of a `virtual` method through a reference that holds a table calls the slot of the instance's class, and
@@ -1792,7 +1797,7 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   counting is below;
 - actors (chapter 19), on the one thread the runtime runs, as tokio's `current_thread` runtime runs
   its tasks ("What the emitter does not emit" names what of section 6 this does not build): `spawn`
-  constructs the state as an instance of the actor's body is constructed, both its counts at one (K1,
+  constructs the state as an instance of the actor's body is constructed, its one count at one (K1,
   K7), in the first block of the actor's own heap, which the runtime's `ActorHeapNew` makes and
   `ActorNew` fills, the actor's record in the 144 bytes in front of it, the build's own layout, which no rule of the record names, as a string's block stands in front of its bytes, a multiple of 16 so that the state keeps
   the alignment of the allocator's block, as Rust's `ArcInner` pads its counts to what it holds, a
@@ -2908,7 +2913,8 @@ and so is `this`. The last count lets go of the fields in their order, as Rust d
 the owner, 2026-11-04, issue 156, comment 6643376941), a derived class's base's fields first, as they
 come first in its `Fields` *(assumed, section 3: a reading of the answer of 2026-11-05)*, then of the
 weak count all the strong ones held, whose last gives the block back to `Free`, as Rust's `Rc` and
-`Weak` do. A `weak` reference takes a weak count where it is stored and lets go of it where a strong one
+`Weak` do; the block of a class no `weak` reference can point at holds no weak count and goes back to
+`Free` at once (issue 901). A `weak` reference takes a weak count where it is stored and lets go of it where a strong one
 lets go of its count, so the block of an instance whose strong count ended stays while a `weak`
 reference to it is held, with the strong count at 0, which its read finds (R3). The last count of an instance that another release lets go of puts it on its class's work
 list, linked through its strong count, which is no count from there on, and the release that came first

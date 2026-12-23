@@ -4386,7 +4386,8 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // by its class and its name, `Constant` the value of each once read, at the same place, and `Reading` the places of those whose
 // initial values are being read, each reading the one after it (K20, StaticValue). `Building` is whether the block read is that of a
 // constructor that calls no other (K14, Construction), `Leaves` what held at each `return` of it, and `Chains` holds for each
-// constructor whose `: this(...)` was read the one of the body it calls, both by their names among the functions (Chain).
+// constructor whose `: this(...)` was read the one of the body it calls, both by their names among the functions (Chain). `WeakAt` holds
+// the names of the classes a `weak` reference of the file can point at (Pointed).
 class Emit(
     string File,
     bool Release,
@@ -4473,7 +4474,8 @@ class Emit(
     mut List<int> Reading,
     mut bool Building,
     mut List<Jump> Leaves,
-    mut Map<string, string> Chains)
+    mut Map<string, string> Chains,
+    Map<string, int> WeakAt)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -4502,8 +4504,39 @@ Bytes | Fail Compile(string file, Bytes source, bool release, Runtime rt) {
         }
     }
 
-    return Generate(file, release, rt, program, once)
+    return Generate(file, release, rt, program, once, Pointed(tokens))
 }
+
+// Section 3, R3: the classes a `weak` reference of the file can point at, by their names: the word after each `weak` of the file and of the
+// holes of its strings, read before the first block is laid out, since a type in a body is resolved after it (CountsWeak); a name of no
+// class among them is an error of its own (ResolveWeak).
+Map<string, int> | Fail Pointed(List<Token> tokens) {
+    mut words = List<string>()
+    for t in tokens {
+        if t.Kind == Tk.Word {
+            words.Add(t.Text)
+        } else if t.Kind == Tk.Template {
+            words.AddRange(HoleWords(t))
+        }
+    }
+
+    mut names = Map<string, int>()
+    mut before = ""
+    for word in words {
+        if before == "weak" {
+            names[word] = 1
+        }
+
+        before = word
+    }
+
+    return names
+}
+
+// Section 3, R3: whether the block of an instance of the class holds a weak count, only where a `weak` reference can point at the class,
+// as the C# emitter's `Layout.CountsWeak` reads it (the owner, 2026-12-23, issue 901, comment 7985093885, "Only where weak is used
+// (Recommended)").
+bool CountsWeak(Emit e, string id) => e.WeakAt.ContainsKey(id)
 
 // K7, D16, K18: whether a field of the body of a type, or a `static` one, stands on the line.
 bool FieldLine(Program program, int line) {
@@ -4629,8 +4662,8 @@ int FirstNode(Runtime rt) {
     return rt.Free
 }
 
-Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>())
+Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed) {
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed)
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -4699,8 +4732,12 @@ Bytes | Fail Generated(Emit e, Program program) {
             mut parts = ["i64", "i32"]
             if r.Class {
                 // R3: an instance's block holds the count of its `weak` references in place of the number, one for all the strong ones,
-                // which keeps the block itself, as the C# emitter's `Layout` lays it out
-                parts[1] = "i64"
+                // which keeps the block itself, and nothing there where no `weak` reference can point at its class (CountsWeak), as the
+                // C# emitter's `Layout` lays it out
+                parts.RemoveAt(1)
+                if CountsWeak(e, r.Id) {
+                    parts.Add("i64")
+                }
             }
 
             parts.AddRange(fields)
@@ -7131,10 +7168,16 @@ string FieldOf(Emit e, Type type, string value, int i) {
     return t
 }
 
-// The address of field `i` in the block of a `data` value, after its count and its type's number (the C# emitter's `FieldPointer`).
+// The address of field `i` in the block of a `data` value, after its count and its type's number (the C# emitter's `FieldPointer`), or of
+// an instance, after its counts, the strong one alone where no `weak` reference can point at its class (CountsWeak).
 string FieldAt(Emit e, Type type, string block, int i) {
+    mut first = 2
+    if IsClass(e, type) && !CountsWeak(e, TypeName(type)) {
+        first = 1
+    }
+
     p = Temp(e)
-    Line(e, "  {p} = getelementptr {BlockIr(TypeName(type))}, ptr {block}, i32 0, i32 {i + 2}")
+    Line(e, "  {p} = getelementptr {BlockIr(TypeName(type))}, ptr {block}, i32 0, i32 {i + first}")
     return p
 }
 
@@ -8911,7 +8954,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains)
+Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -12941,13 +12984,15 @@ string MakeBlock(Emit e, Type type, List<string> values) {
     Line(e, "  {size} = ptrtoint ptr {end} to i64")
     Line(e, "  {p} = call ptr {Fn(e, "rt.common.Allocate.")}(i64 {size})")
     Line(e, "  store i64 1, ptr {p}")
-    number = Temp(e)
-    Line(e, "  {number} = getelementptr {block}, ptr {p}, i32 0, i32 1")
-    if IsClass(e, type) {
-        // R3: the one weak count all the strong ones hold together
-        Line(e, "  store i64 1, ptr {number}")
-    } else {
-        Line(e, "  store i32 {TagOf(e, type)}, ptr {number}")
+    if !IsClass(e, type) || CountsWeak(e, TypeName(type)) {
+        number = Temp(e)
+        Line(e, "  {number} = getelementptr {block}, ptr {p}, i32 0, i32 1")
+        if IsClass(e, type) {
+            // R3: the one weak count all the strong ones hold together
+            Line(e, "  store i64 1, ptr {number}")
+        } else {
+            Line(e, "  store i32 {TagOf(e, type)}, ptr {number}")
+        }
     }
 
     fields = FieldsOf(e, type)
@@ -16666,7 +16711,7 @@ void FieldsWalked(Emit e, Type type, int walk) {
 void DropBody(Emit e, Type type) {
     FieldsWalked(e, type, 0)
     FieldsWalked(e, type, 1)
-    if IsClass(e, type) {
+    if IsClass(e, type) && CountsWeak(e, TypeName(type)) {
         LessWeak(e, TypeName(type))
     } else {
         FreeBlock(e, TypeName(type))
@@ -20483,6 +20528,25 @@ test "an instance's block holds its strong count and one weak count for them all
     check(Writes(program, "define internal void @\"stage1.release.weak A?\"(ptr %a0) "))
 }
 
+test "an instance's block holds a weak count only where a weak reference of the file can point at its class, one a body, a type in parentheses or a hole of a string names too (R3)" {
+    c = "class A(int X)\nclass B(int Y)\n"
+    two = "%\"stage1.b.A\" = type \{ i64, i64, i32 }\n"
+    one = "%\"stage1.b.A\" = type \{ i64, i32 }\n"
+    for named in ["weak A? w = A(1)\nprint(w == null)\n", "weak (A)? w = A(1)\nprint(w == null)\n", "List<weak A?> xs = [A(1)]\nprint(xs.Count)\n", "a = A(1)\nprint(a.X)\nprint(\"\{List<weak A?>().Count}\")\n", "class H(weak A? W)\na = A(1)\nprint(H(a).W == null)\n"] {
+        check(Verdict("{c}{named}print(B(2).Y)\n") == "ok true")
+        check(Writes("{c}{named}print(B(2).Y)\n", two))
+        check(Writes("{c}{named}print(B(2).Y)\n", "%\"stage1.b.B\" = type \{ i64, i32 }\n"))
+    }
+
+    plain = "{c}weak B? w = B(2)\nprint(w == null)\nprint(A(1).X)\n"
+    check(Writes(plain, one))
+    // its field stands after the strong count, and its end gives the block back with no weak count let go of
+    check(Writes(plain, ", i32 0, i32 1\n  store i32 1, ptr %"))
+    check(Writes(plain, ", i32 0, i32 2\n  store i32 2, ptr %"))
+    check(WritesWithin(plain, "define internal void @\"stage1.drop.A\"(ptr %a0) \{\n", " = getelementptr %\"stage1.b.A\", ptr null, i32 1\n"))
+    check(!WritesWithin(plain, "define internal void @\"stage1.drop.A\"(ptr %a0) \{\n", " = getelementptr i64, ptr %a0, i64 1\n"))
+}
+
 test "a read of a weak place gives a strong value of its own, null where the instance ended, and a value stored there counts the block alone (R3, R4)" {
     program = "class A(int X)\na = A(1)\nweak A? w = a\nprint(w == null)\n"
     check(Writes(program, " = call ptr @\"stage1.upgrade.weak A?\"(ptr %"))
@@ -20716,11 +20780,11 @@ test "this is the instance or the value inside a method, unknown-name outside on
 test "a class's body declares fields after its primary constructor's, given by their values in order, and a class needs no primary constructor (K7, K14)" {
     program = "class A \{\n    pub int X = 2\n    mut int y = X * 3\n\n    pub int Go() \{\n        y = y + 1\n        return y\n    }\n}\na = A()\nprint(a.Go() + a.X)\n"
     check(Verdict(program) == "ok true")
-    check(Writes(program, "%\"stage1.b.A\" = type \{ i64, i64, i32, i32 }\n"))
+    check(Writes(program, "%\"stage1.b.A\" = type \{ i64, i32, i32 }\n"))
     check(Writes(program, " = call i32 @\"f.A.2\"(%\"stage1.d.A\" "))
     check(Writes(program, " = call i32 @\"f.A.3\"(%\"stage1.d.A\" "))
     check(Verdict("class A\nprint(A() == A())\n") == "ok true")
-    check(Writes("class A\nprint(A() == A())\n", "%\"stage1.b.A\" = type \{ i64, i64 }\n"))
+    check(Writes("class A\nprint(A() == A())\n", "%\"stage1.b.A\" = type \{ i64 }\n"))
     check(Verdict("class A\nprint(A)\n") == "2 syntax")
     check(Verdict("class A\nprint(A(1) == A())\n") == "2 argument-mismatch")
     check(Verdict("class A()\nprint(1)\n") == "1 not supported")
@@ -20786,7 +20850,7 @@ test "a static field is read by its class's name and alone inside the class as t
     check(Writes(program, "define internal i32 @\"f.A.Go.4\"(i32 %p0)"))
     check(Writes(program, " = call i32 @\"f.A.Go.4\"(i32 4)\n"))
     check(Writes(program, " = call i32 @\"f.A.Go.4\"(i32 3)\n"))
-    check(Writes(program, "%\"stage1.b.A\" = type \{ i64, i64 }\n"))
+    check(Writes(program, "%\"stage1.b.A\" = type \{ i64 }\n"))
     // K18: a read is no constant to the code that reads it, so that a value that does not fit stops the program, not the build
     check(Verdict("class A \{\n    pub static int X = 0\n}\nprint(1 / A.X)\n") == "ok true")
     check(Verdict("class A \{\n    pub static int X = 2147483647\n}\nprint(A.X + 1)\n") == "ok true")
@@ -21928,7 +21992,7 @@ test "a mut method of a data type takes the place of the value it is called on a
     check(Verdict("{box}b = B(C(1, \"a\"), C(1, \"b\"))\nprint(b.Go() + b.Item.Inc(1) * b.Item.Inc(2))\n") == "ok true")
     held = "{box}h = H(B(C(1, \"a\"), C(1, \"b\")))\nh.In.Item.Inc(Swap(h))\n"
     check(Verdict(held) == "ok true")
-    check(Writes(held, "  %t18 = load %\"stage1.d.B\", ptr %t17\n  call void @\"stage1.retain.B\"(%\"stage1.d.B\" %t18)\n"))
+    check(Writes(held, "  %t16 = load %\"stage1.d.B\", ptr %t15\n  call void @\"stage1.retain.B\"(%\"stage1.d.B\" %t16)\n"))
     check(Verdict("{box}data W(B In)\nb = W(B(C(1, \"a\"), C(1, \"b\")))\nb.In.Item.Inc(1)\n") == "ok true")
     check(Verdict("{box}data W(C In)\nclass D(mut W Item)\nd = D(W(C(1, \"a\")))\nd.Item.In.Inc(1)\n") == "26 not supported")
     // D10: a block a path passes is copied first, as an assignment through the path copies it
@@ -22031,7 +22095,7 @@ test "what a mut method reads of this holds a count of its own to the end of the
     // `b.Item` is the place `this` is, which the call in the hole gives another value while the text of `S` is in use
     read = "data D(int N, string S) \{\n    pub mut void Mix(B b) \{\n        S = \"\{S}-\{Touch(b)}\"\n    }\n}\nclass B(mut D Item)\nstring Touch(B b) \{\n    b.Item = D(9, \"n\")\n    return \"t\"\n}\nb1 = B(D(1, \"o\"))\nb1.Item.Mix(b1)\n"
     check(Verdict(read) == "ok true")
-    check(Writes(read, "  %t12 = load %\"stage1.d.D\", ptr %p0\n  %t13 = extractvalue %\"stage1.d.D\" %t12, 1\n  call void @\"retain.string\"(%kz.str %t13)\n"))
+    check(Writes(read, "  %t11 = load %\"stage1.d.D\", ptr %p0\n  %t12 = extractvalue %\"stage1.d.D\" %t11, 1\n  call void @\"retain.string\"(%kz.str %t12)\n"))
     still = "data D(int N, string S) \{\n    pub string Mix(string t) => \"\{S}-\{t}\"\n}\nd = D(1, \"o\")\nprint(d.Mix(\"t\"))\n"
     check(Writes(still, "  %t7 = extractvalue %\"stage1.d.D\" %t6, 1\n"))
     check(!Writes(still, "  %t7 = extractvalue %\"stage1.d.D\" %t6, 1\n  call void @\"retain.string\""))
@@ -22591,8 +22655,8 @@ test "an instance is a map's key by its address, or by the hash of its fields th
     check(Writes(fields, "  call void @\"std.HashStart.\"(ptr %a0, ptr %v"))
     check(Writes(fields, "  call void @\"std.HashWord.\"(ptr %v"))
     check(Writes(fields, " = call i64 @\"std.HashEnd.\"(ptr %v"))
-    check(Writes(fields, " = getelementptr %\"stage1.b.T\", ptr %a1, i32 0, i32 3\n"))
-    check(!Writes(fields, " = getelementptr %\"stage1.b.T\", ptr %a1, i32 0, i32 2\n"))
+    check(Writes(fields, " = getelementptr %\"stage1.b.T\", ptr %a1, i32 0, i32 2\n"))
+    check(!Writes(fields, " = getelementptr %\"stage1.b.T\", ptr %a1, i32 0, i32 1\n"))
     check(Verdict("class T(int N, double D)\nm = Map<T, int>()\nprint(m.Count)\n") == "2 not supported")
     // compared by identity, whose fields no hash reads
     check(Verdict("class T(int N, mut double D)\nm = Map<T, int>()\nprint(m.Count)\n") == "ok true")

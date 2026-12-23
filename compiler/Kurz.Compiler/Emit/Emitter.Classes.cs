@@ -5,15 +5,15 @@ namespace Kurz.Compiler.Emit;
 
 /// <summary>
 /// Chapter 7: an instance of a class is the address of its block, as Rust's <c>Rc&lt;T&gt;</c> is the address of its <c>RcBox</c>
-/// (section 3): the count of the references that hold it, the count of the weak ones, one for all the strong ones together, then its
-/// fields in their order, a base's first (<see cref="Layout.ClassBlock"/>); a nullable instance of a class that nothing derives from
+/// (section 3): the count of the references that hold it, where a <c>weak</c> reference can point at its class the count of the weak
+/// ones, one for all the strong ones together (<see cref="Layout.CountsWeak"/>), then its fields in their order, a base's first (<see cref="Layout.ClassBlock"/>); a nullable instance of a class that nothing derives from
 /// is the address alone, null its <c>null</c>. A value of a class that another class derives from is the pair of the address and the
 /// table of the instance's class, as Rust's <c>Rc&lt;dyn Trait&gt;</c> is the address and its vtable (K6, <see cref="Layout.Fat"/>),
 /// and a nullable one is the pair too, its <c>null</c> the pair of zeros (N1): the table holds the helpers that end the instance and
 /// free its block, its equality and its hash where the program uses them, and its <c>virtual</c> methods, the base's first
 /// (<see cref="EmitTables"/>). The instance is counted as a list is (K2): every place that holds one holds a count, a
 /// variable lets go of it at the end of its block, and the last count lets go of the fields in their order, as Rust drops them, and
-/// then of the weak count the strong ones held; the last weak count frees the block. An instance whose last count a release lets go of
+/// then frees the block, or, where a <c>weak</c> reference can point at the class, lets go of the weak count the strong ones held, whose last frees it. An instance whose last count a release lets go of
 /// waits on a work list until that release ends (<see cref="ReleaseInstance"/>). No count is elided. A method is a function of the
 /// module whose first parameter is the instance, <c>this</c>, which it borrows from the caller as a function borrows its arguments
 /// (K7), with its table where its class has a base or derived classes. A read of a counted field through an instance takes a count of
@@ -70,7 +70,7 @@ public sealed partial class Emitter
     private readonly Queue<(ConstructorSymbol Constructor, string Name, int From)> constructorsPending = new();
 
     /// <summary>
-    /// K1, K7, K10, K14: an instance with both counts at one, filled as <see cref="Construct"/> fills it. A class with derived classes
+    /// K1, K7, K10, K14: an instance with each count its block holds at one, filled as <see cref="Construct"/> fills it. A class with derived classes
     /// gives the pair of the address and its table.
     /// </summary>
     private string EmitClassNew(CallExpression c, CallInfo info)
@@ -80,12 +80,31 @@ public sealed partial class Emitter
         var p = Construct(symbol, c, info, () =>
         {
             var allocated = Allocate(block);
-            fn.Emit($"store i64 1, ptr {allocated}");
-            fn.Emit($"store i64 1, ptr {fn.Value($"getelementptr {block}, ptr {allocated}, i32 0, i32 1")}");
+            FirstCounts(symbol, allocated);
             return allocated;
         });
         return Layout.Fat(symbol) ? Pair(p, Table(symbol)) : p;
     }
+
+    /// <summary>Section 3: the counts of a new instance of the class at one, the strong one and, where its block holds one (<see cref="Layout.CountsWeak"/>), the weak one.</summary>
+    private void FirstCounts(ClassSymbol symbol, string instance)
+    {
+        fn.Emit($"store i64 1, ptr {instance}");
+        if (layout.CountsWeak(symbol))
+        {
+            fn.Emit($"store i64 1, ptr {WeakCount(symbol, instance)}");
+        }
+    }
+
+    /// <summary>R3: the address of the weak count in the block of an instance of a class whose block holds one (<see cref="Layout.CountsWeak"/>).</summary>
+    private string WeakCount(ClassSymbol symbol, string instance) =>
+        fn.Value($"getelementptr {layout.ClassBlock(symbol)}, ptr {instance}, i32 0, i32 1");
+
+    /// <summary>
+    /// R3, K6: the weak release of a class as its tables hold it, null for a class whose block holds no weak count, through whose table no
+    /// <c>weak</c> reference reads it (<see cref="Layout.CountsWeak"/>).
+    /// </summary>
+    private string WeakSlot(ClassSymbol symbol) => layout.CountsWeak(symbol) ? ReleaseWeak(symbol) : "null";
 
     /// <summary>
     /// K1, K7, K10, K14: the arguments of the construction read, then the block <paramref name="block"/> gives filled. A constructor
@@ -687,9 +706,9 @@ public sealed partial class Emitter
     private static FunctionSymbol Implementation(ClassSymbol symbol, FunctionSymbol root) =>
         symbol.Chain.SelectMany(c => c.Methods.TryGetValue(root.Name, out var list) ? list : []).First(m => ReferenceEquals(Root(m), root));
 
-    /// <summary>The address of field <paramref name="index"/> in the block of an instance: the two counts come first.</summary>
+    /// <summary>The address of field <paramref name="index"/> in the block of an instance: its counts come first (<see cref="Layout.FirstField"/>).</summary>
     private string InstanceFieldPointer(ClassSymbol symbol, string pointer, int index) =>
-        fn.Value($"getelementptr {layout.ClassBlock(symbol)}, ptr {pointer}, i32 0, i32 {Number(index + 2)}");
+        fn.Value($"getelementptr {layout.ClassBlock(symbol)}, ptr {pointer}, i32 0, i32 {Number(index + layout.FirstField(symbol))}");
 
     /// <summary>K1, K2: a field of an instance, of a counted type with a count of its own that the region lets go of.</summary>
     private string InstanceField(string instance, ClassSymbol symbol, int index)
@@ -1113,16 +1132,13 @@ public sealed partial class Emitter
         var none = fn.Label("none");
         fn.CondBranch(fn.Value("icmp eq ptr %a0, null"), none, count);
         fn.Block(count);
-        var block = layout.ClassBlock(symbol);
-        var weakCount = fn.Value($"getelementptr {block}, ptr %a0, i32 0, i32 1");
+        var weakCount = WeakCount(symbol, "%a0");
         var weak = fn.Value($"sub i64 {fn.Value($"load i64, ptr {weakCount}")}, 1");
         fn.Emit($"store i64 {weak}, ptr {weakCount}");
         var free = fn.Label("free");
         fn.CondBranch(fn.Value($"icmp eq i64 {weak}, 0"), free, none);
         fn.Block(free);
-        var end = fn.Value($"getelementptr {block}, ptr null, i32 1");
-        fn.Emit($"call void {StdFunction("Free")}(ptr %a0, i64 {fn.Value($"ptrtoint ptr {end} to i64")})");
-        fn.Return(null);
+        FreeInstance(symbol);
         fn.Block(none);
         fn.Return(null);
     });
@@ -1267,7 +1283,7 @@ public sealed partial class Emitter
     private void PrepareTable(ClassSymbol symbol)
     {
         ReleaseInstance(symbol);
-        ReleaseWeak(symbol);
+        WeakSlot(symbol);
         if (symbol.Base is { } b)
         {
             Table(b); // the link: a class test walks from the instance's class through its bases (C4, K6)
@@ -1300,7 +1316,7 @@ public sealed partial class Emitter
         }
 
         ReleaseInstance(symbol);
-        ReleaseWeak(symbol);
+        WeakSlot(symbol);
         if (Related(symbol))
         {
             Table(symbol); // the link: a class test reads the instance's class from the table for the interface (C4, K6)
@@ -1396,7 +1412,7 @@ public sealed partial class Emitter
             var entries = new List<string>
             {
                 ReleaseInstance(symbol),
-                ReleaseWeak(symbol),
+                WeakSlot(symbol),
                 compared ? ClassEqual(symbol) : "null",
                 hashed ? ClassHash(symbol) : "null",
                 symbol.Base is { } b ? Table(b) : "null",
@@ -1432,7 +1448,7 @@ public sealed partial class Emitter
             var entries = new List<string>
             {
                 ReleaseInstance(symbol),
-                ReleaseWeak(symbol),
+                WeakSlot(symbol),
                 comparedThroughInterface.Contains(face) ? ClassEqual(symbol) : "null",
                 hashedThroughInterface.Contains(face) ? ClassHash(symbol) : "null",
                 Related(symbol) ? Table(symbol) : "null",
@@ -1446,27 +1462,39 @@ public sealed partial class Emitter
     /// <summary>
     /// The end of an instance whose last strong count was let go of: its fields let go of in their order, as Rust drops them, those
     /// that put a value on a work list in the reverse order, which ends those values in the fields' order (<see cref="ReleaseInOrder"/>),
-    /// and then the weak count all the strong ones held, whose last frees the block, as Rust's <c>Rc</c> and <c>Weak</c> do (section 3).
+    /// and then the weak count all the strong ones held, whose last frees the block, as Rust's <c>Rc</c> and <c>Weak</c> do (section 3); the
+    /// block of a class whose blocks hold no weak count is freed at once (<see cref="Layout.CountsWeak"/>).
     /// </summary>
     private string DropInstance(ClassSymbol symbol) => Helper($"drop.class.{symbol.Name}", "void", ["ptr"], () =>
     {
         var types = symbol.Fields.Select(f => f.Type).ToList();
         ReleaseInOrder(types, i => fn.Value($"load {Ir(types[i])}, ptr {InstanceFieldPointer(symbol, "%a0", i)}"));
 
-        var block = layout.ClassBlock(symbol);
-        var weakCount = fn.Value($"getelementptr {block}, ptr %a0, i32 0, i32 1");
+        if (!layout.CountsWeak(symbol))
+        {
+            FreeInstance(symbol);
+            return;
+        }
+
+        var weakCount = WeakCount(symbol, "%a0");
         var weak = fn.Value($"sub i64 {fn.Value($"load i64, ptr {weakCount}")}, 1");
         fn.Emit($"store i64 {weak}, ptr {weakCount}");
         var free = fn.Label("free");
         var held = fn.Label("held");
         fn.CondBranch(fn.Value($"icmp eq i64 {weak}, 0"), free, held);
         fn.Block(free);
-        var end = fn.Value($"getelementptr {block}, ptr null, i32 1");
-        fn.Emit($"call void {StdFunction("Free")}(ptr %a0, i64 {fn.Value($"ptrtoint ptr {end} to i64")})");
-        fn.Return(null);
+        FreeInstance(symbol);
         fn.Block(held);
         fn.Return(null);
     });
+
+    /// <summary>In a helper over the block <c>%a0</c> of an instance of the class, the block given back to <c>Free</c> with its size, then the return.</summary>
+    private void FreeInstance(ClassSymbol symbol)
+    {
+        var end = fn.Value($"getelementptr {layout.ClassBlock(symbol)}, ptr null, i32 1");
+        fn.Emit($"call void {StdFunction("Free")}(ptr %a0, i64 {fn.Value($"ptrtoint ptr {end} to i64")})");
+        fn.Return(null);
+    }
 
     /// <summary>
     /// The function that works the lists off: each instance on a class's list, each block on its family's, and each block of a list or a
