@@ -889,7 +889,7 @@ public sealed partial class Checker
         }
         else
         {
-            s.Value = t.Constant;
+            s.Value = AsField(t.Constant, s.Type); // T7: the constant of another `static` field widens to the field's type
         }
     }
 
@@ -1733,7 +1733,7 @@ public sealed partial class Checker
         }
 
         var call = new CallExpression(m.Line, m, [], []);
-        var typed = ResolveCall([property], call, null, out _, CallKind.Method);
+        var typed = StrongRead(ResolveCall([property], call, null, out _, CallKind.Method));
         CallRan(); // N9: the body can assign a `mut` field through another reference (K2) and free the target of a `weak` one (R3)
         model.RecordType(call, typed); // the call is no expression of the source, so nothing else records its type (issue 894)
         model.RecordPropertyRead(m, call);
@@ -1744,12 +1744,15 @@ public sealed partial class Checker
     private Typed ReadImplicitProperty(NameExpression n, FunctionSymbol property)
     {
         var call = new CallExpression(n.Line, n, [], []);
-        var typed = CallImplicitMethod([property], n, call, null);
+        var typed = StrongRead(CallImplicitMethod([property], n, call, null));
         CallRan(); // N9, as ReadProperty
         model.RecordType(call, typed); // as ReadProperty
         model.RecordPropertyRead(n, call);
         return typed;
     }
+
+    /// <summary>R3: the result of a call as its caller reads it, a method's and a property's (K7, issue 900): a <c>weak T?</c> as a strong <c>T?</c>.</summary>
+    private static Typed StrongRead(Typed result) => result.Type is WeakRefType ? new Typed(Types.Read(result.Type)) : result;
 
     /// <summary>K7: an assignment of a property, which has no setter.</summary>
     private void AssignProperty(ClassSymbol owner, string name, int line) =>
@@ -2183,11 +2186,21 @@ public sealed partial class Checker
         var candidates = new List<Candidate>();
         if (symbol.Declaration.PrimaryConstructor is not null || symbol.Constructors.Count == 0)
         {
-            candidates.Add(new Candidate { Slots = symbol.Constructor.Select(s => new Slot(s.Declaration.Name, s.Field.Type, false, s.Declaration.Default is not null, false)).ToList(), Result = Types.Void });
+            candidates.Add(new Candidate
+            {
+                Slots = symbol.Constructor.Select(s => new Slot(s.Declaration.Name, s.Field.Type, false, s.Declaration.Default is not null, false)).ToList(),
+                Result = Types.Void,
+                Form = ConstructorText(symbol, symbol.Constructor.Select(s => (false, s.Field.Type, s.Declaration.Name, s.Declaration.Default))),
+            });
         }
 
         var bodies = primaryOnly ? [] : symbol.Constructors.Where(k => !duplicateConstructors.Contains(k)).ToList();
-        candidates.AddRange(bodies.Select(k => new Candidate { Slots = k.Parameters.Select(p => new Slot(p.Name, p.Type, p.Mut, p.HasDefault, false)).ToList(), Result = Types.Void }));
+        candidates.AddRange(bodies.Select(k => new Candidate
+        {
+            Slots = k.Parameters.Select(p => new Slot(p.Name, p.Type, p.Mut, p.HasDefault, false)).ToList(),
+            Result = Types.Void,
+            Form = ConstructorText(symbol, k.Parameters.Select((p, i) => (p.Mut, p.Type, p.Name, k.Declaration.Parameters.ElementAtOrDefault(i)?.Default))),
+        }));
         if (c.TypeArguments.Count > 0)
         {
             Report(ErrorIds.Syntax, c.Line, $"`{symbol.Name}` takes no type arguments (T19; E4)");
@@ -2213,6 +2226,10 @@ public sealed partial class Checker
         model.RecordCall(c, new CallInfo(CallKind.ClassNew, null, null, made, NoMap, picked.Binding, picked.Slots.Count, made) { Constructor = constructor });
         return new Typed(made);
     }
+
+    /// <summary>F13: a constructor for a message, <c>A(long n, int b = 0)</c>, as <see cref="Signature"/> writes a function.</summary>
+    private static string ConstructorText(ClassSymbol symbol, IEnumerable<(bool Mut, KurzType Type, string Name, Expression? Default)> parameters) =>
+        $"{symbol.Name}({string.Join(", ", parameters.Select(p => $"{(p.Mut ? "mut " : "")}{p.Type} {p.Name}{(p.Default is { } d ? " = " + DefaultText(d) : "")}"))})";
 
     /// <summary>
     /// T19, T34: a generic class whose members name it with ever larger type arguments, <c>Node&lt;List&lt;T&gt;&gt;</c> in

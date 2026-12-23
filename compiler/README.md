@@ -1699,13 +1699,19 @@ library a block of C functions names (R16), the Linux runtime's own block among 
   from an item of a list is kept by its list, so that a `mut` argument of the call that changes the list is
   `changed-while-held` (M7), and the place of a `mut` receiver inside an instance's block is kept by the read
   of that instance, whose count holds the block to the end of the statement (K2), so that a method that
-  replaces the field holding the instance writes into a block still alive; a new value as the receiver, a
+  replaces the field holding the instance writes into a block still alive; what code reads through a `mut`
+  parameter, `this` of a `mut` method among them, names a place of its caller's, which a call can replace
+  through the instance that holds it, so a read of one given to a call that runs code of the program, to a
+  property or to a hole a method makes text takes a count to the end of the statement, and so does the
+  block of a value that holds itself in which the place of a `mut` receiver or a `mut` argument stands, taken
+  once the call's arguments ran (M7, D16, issue 888); a new value as the receiver, a
   construction or the result of a call, is a temporary of its statement (K7); a `mut` method on a value of a
   map meets the map's nullable read first, which is `nullable-unchecked` (N2); the fields of a body, after
   the primary constructor's in the value, each computed by its initializer, a function of the module whose
   one parameter is the value being made, borrowed, whose fields above it are set, at each construction, `T.Make`
   among them, and again at each `with`, whose copy lets go of the values a block's slots of the body held
-  (D16), one without `pub` read inside its type alone (F9), and one without `mut` assigned by nothing else;
+  (D16), one without `pub` read inside its type alone (F9), and one without `mut` assigned by nothing else,
+  its value changed by no `mut` method, `mut` argument, write of an item or output of an `asm` either *(assumed)*;
   a body in a relation of inheritance (D16, section 4): the value of a derived type holds each type's fields
   of the primary constructor and of the body together, the base's first, and a construction computes the
   derived type's fields of the body first and each base's after, in a class's order; a `virtual` method

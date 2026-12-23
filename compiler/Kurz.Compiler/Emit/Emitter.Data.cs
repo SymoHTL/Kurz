@@ -378,13 +378,16 @@ public sealed partial class Emitter
     /// go of the block it held. A nullable step, which the checker read known not null or after <c>?.</c> (N3, N5, issue 630), is the room
     /// of its case (<see cref="NarrowedPlace(string, KurzType, KurzType, int)"/>). <paramref name="shared"/>, for a path passed as
     /// <c>mut</c> (M7, issue 646), copies a block only where another value holds it (<see cref="OwnDataBlock"/>), so that a place taken
-    /// before on the same variable stays where it is.
+    /// before on the same variable stays where it is. <paramref name="within"/> takes the last block on a path from a <c>mut</c>
+    /// parameter, the one the place stands in, which the code the place is given to can replace through the instance that holds what
+    /// the parameter names (issue 888); a path from a variable of the function adds none, since nothing else reaches it.
     /// </summary>
-    private (string Place, KurzType Type) WritablePath(NameExpression root, List<MemberAccess> members, bool shared = false)
+    private (string Place, KurzType Type) WritablePath(NameExpression root, List<MemberAccess> members, bool shared = false, List<(string Block, DataType Type)>? within = null)
     {
         var variable = Model.VariableOf(root);
         var place = Place(variable, root.Line);
         var type = Sub(variable.Type);
+        (string Block, DataType Type)? last = null;
         foreach (var m in members)
         {
             if (Types.NonNull(type) is { } inner)
@@ -398,6 +401,7 @@ public sealed partial class Emitter
             {
                 var own = fn.Value($"call ptr {OwnDataBlock(data.Symbol)}(ptr {place})");
                 place = FieldPointer(layout.Block(data.Symbol), own, index);
+                last = (own, data);
             }
             else if (layout.IsBlock(data))
             {
@@ -406,6 +410,7 @@ public sealed partial class Emitter
                 fn.Emit($"store ptr {copy}, ptr {place}");
                 Release(old, data);
                 place = FieldPointer(layout.Block(data.Symbol), copy, index);
+                last = (copy, data);
             }
             else
             {
@@ -415,7 +420,26 @@ public sealed partial class Emitter
             type = Layout.Fields(data)[index];
         }
 
+        if (last is { } block && variable is { Kind: VariableKind.Parameter, Mut: true })
+        {
+            within?.Add(block);
+        }
+
         return (place, type);
+    }
+
+    /// <summary>
+    /// Issue 888: a count of each block a place of a call stands in, held to the end of the statement, so that a call that replaces the
+    /// value the block belongs to writes into a block still alive. It is taken once the call has its last place, since a block with a
+    /// second count is copied where a path runs through it (<see cref="OwnDataBlock"/>).
+    /// </summary>
+    private void HoldBlocks(List<(string Block, DataType Type)> within)
+    {
+        foreach (var (block, type) in within)
+        {
+            Retain(block, type);
+            Temp(block, type);
+        }
     }
 
     /// <summary>

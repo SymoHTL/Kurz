@@ -1,0 +1,20 @@
+// expect: error mut-required at 14
+// rules: D16
+
+data Counter(int N) {
+    pub mut void Add() {
+        N = N + 1
+    }
+}
+
+data Pair(int K) {
+    pub Counter First = Counter(K)
+
+    pub mut void Both() {
+        First.Add()
+    }
+}
+
+mut p = Pair(1)
+p.Both()
+print(p)

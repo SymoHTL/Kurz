@@ -81,11 +81,7 @@ public sealed partial class Checker
             case ChainValue v:
                 return chainValues[v]; // N5: read with its chain (CheckChainCall)
             case CallExpression c:
-                {
-                    var result = CheckCall(c, expected, keepCases);
-                    return result.Type is WeakRefType ? new Typed(Types.Read(result.Type)) : result; // R3: a `weak T?` result reads as a strong `T?`
-                }
-
+                return StrongRead(CheckCall(c, expected, keepCases)); // R3: a `weak T?` result reads as a strong `T?`
             case IndexExpression i:
                 return CheckIndex(i);
             case ListLiteral l when expected is not null && Types.IsError(expected):

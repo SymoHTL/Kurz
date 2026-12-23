@@ -275,14 +275,16 @@ public sealed partial class Emitter
     /// a call, is a temporary of its statement, which the statement's end lets go of, as a call's result is (K7). The place of a
     /// <c>mut</c> receiver inside an instance's block is kept so too: the instance it is taken from is read through
     /// <c>InstanceField</c>, whose count holds the block to the end of the statement, so that a method that replaces the field that held
-    /// the instance writes into a block still alive.
+    /// the instance writes into a block still alive, and the block a path of data fields from a <c>mut</c> parameter runs through is
+    /// held to there too (<see cref="HoldBlocks"/>, issue 888).
     /// </summary>
     private string EmitDataMethodCall(CallExpression c, CallInfo info)
     {
         var method = info.Function!;
         var f = method.Real!;
         var target = ((MemberAccess)Unwrap(c.Callee)).Target;
-        var receiver = f.Parameters[0].Mut ? $"ptr {CollectionPlace(target)}" : $"{Ir(f.Parameters[0].Type)} {EmitExpression(target)}";
+        var path = f.Parameters[0].Mut ? FieldPath(Unwrap(target)) : null; // M5: a path of data fields from a variable, placed after the arguments
+        var receiver = path is not null ? null : f.Parameters[0].Mut ? $"ptr {CollectionPlace(target)}" : $"{Ir(f.Parameters[0].Type)} {EmitExpression(target)}";
         var arguments = Arguments(
             c,
             info,
@@ -290,8 +292,13 @@ public sealed partial class Emitter
             j => method.Parameters[j].Mut,
             j => Default(f.Declaration!.Parameters[j + 1].Default, owners[f]),
             cConvention: false,
-            owned: false);
-        arguments.Insert(0, receiver);
+            owned: false,
+            receiver: path);
+        if (receiver is not null)
+        {
+            arguments.Insert(0, receiver);
+        }
+
         var call = $"call {Ir(f.ReturnType)} {DataMethodTarget(method, TypeOf(target))}({string.Join(", ", arguments)})";
         return Types.IsVoid(f.ReturnType) ? Emitted(call) : fn.Value(call);
     }
@@ -443,9 +450,11 @@ public sealed partial class Emitter
     /// <paramref name="making"/>, the heap of a <c>spawn</c>'s actor, which <paramref name="into"/> then names once it is made, is made by
     /// it, given the place of the argument evaluated next, just before the first argument that crosses into it, or after the last
     /// argument where none crosses, the call's session begun with it (section 6, the owner, 2026-11-23, #519, comment 7095825398,
-    /// "T87 3").
+    /// "T87 3"). <paramref name="receiver"/>, the path of data fields a <c>mut</c> method of a data type is called on, comes first, its
+    /// place taken with the <c>mut</c> arguments', after every argument ran, so that an argument that replaces the value leaves no place
+    /// in a block it freed (issue 888).
     /// </summary>
-    private List<string> Arguments(CallExpression c, CallInfo info, Func<int, KurzType> slotType, Func<int, bool> slotMut, Func<int, (Expression Value, Unit File)?> slotDefault, bool cConvention, bool owned, string? into = null, bool after = false, Func<int, string>? making = null)
+    private List<string> Arguments(CallExpression c, CallInfo info, Func<int, KurzType> slotType, Func<int, bool> slotMut, Func<int, (Expression Value, Unit File)?> slotDefault, bool cConvention, bool owned, string? into = null, bool after = false, Func<int, string>? making = null, (NameExpression Root, List<MemberAccess> Members)? receiver = null)
     {
         var values = new string?[c.Arguments.Count];
         var copies = Enumerable.Range(0, c.Arguments.Count).Count(i => info.Binding[i] >= 0 && !slotMut(info.Binding[i]) && Counted(Sub(slotType(info.Binding[i]))));
@@ -584,6 +593,13 @@ public sealed partial class Emitter
         }
 
         var arguments = new List<string>();
+        var within = new List<(string Block, DataType Type)>();
+        if (receiver is (var from, var steps))
+        {
+            var (at, stored) = WritablePath(from, steps, shared: true, within);
+            arguments.Add($"ptr {NarrowedPlace(at, stored, TypeOf(steps[^1]), c.Line).Place}"); // M5: taken as a `mut` argument's place is
+        }
+
         for (var j = 0; j < info.SlotCount; j++)
         {
             var argument = -1;
@@ -613,7 +629,7 @@ public sealed partial class Emitter
                     // variable or parameter, the place at its end, taken after the other arguments ran; a block on the path that another
                     // value holds is copied first (M4) and one the variable holds alone is written where it stands, so that the place of
                     // the first of two paths of one variable, `Two(mut p.A, mut p.B)`, stays where the second is taken
-                    arguments.Add($"ptr {WritablePath(root, members, shared: true).Place}");
+                    arguments.Add($"ptr {WritablePath(root, members, shared: true, within).Place}");
                     continue;
                 }
 
@@ -656,6 +672,7 @@ public sealed partial class Emitter
             arguments.Add($"{(cConvention ? Lower.CType(type) : Ir(type))} {value}");
         }
 
+        HoldBlocks(within);
         return arguments;
     }
 

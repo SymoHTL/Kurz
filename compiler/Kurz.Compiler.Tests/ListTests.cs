@@ -5302,6 +5302,235 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         """;
 
+    /// <summary>
+    /// M7, D16 (issue 888): what code reads through a <c>mut</c> parameter, the place of its caller's it names, stays while a call it is
+    /// given to runs, though that call replaces the value through the instance that holds it: the whole value given to a method without
+    /// <c>mut</c> and to a function, a field of it, the instance it holds, a value whose text a method makes, by <c>print</c> and in a
+    /// hole; and the block a place stands in stays while a <c>mut</c> method or a <c>mut</c> argument writes into it, one whose argument
+    /// replaces the value before the place is taken among them; and the instance a property is read from and a function value that is
+    /// called, each replaced by what it runs. Each string a round replaces is of 256 KiB, under the fenced allocator
+    /// and behind the count.
+    /// </summary>
+    [Fact]
+    public void What_is_read_through_a_mut_parameter_outlives_the_call_that_replaces_it()
+    {
+        foreach (var (name, runtime) in new[] { ("fenced", Fenced), ("counted", Bytes()) })
+        {
+            Ran(BuildAndRun(ReplacedWhileRead, runtime, "replaced-while-read-" + name), 0, ["whole 40", "field 20", "instance 20", "text 20 20", "block 40", "late 20", "property 20", "called 20"], "");
+        }
+    }
+
+    private const string ReplacedWhileRead = """
+        data Page(string S) {
+            pub mut bool Ask(Shop shop, string t) => Is(shop, t)
+
+            pub bool Is(Shop shop, string t) {
+                Replaced(shop)
+                return S == t
+            }
+        }
+
+        class Shop(mut Page Item, mut Clerk By, mut Note Paper) {
+            pub bool Given(string t) => Asked(mut Item, this, t)
+
+            pub bool Part(string t) => AskedPart(mut Item, this, t)
+
+            pub bool Served(string t) => AskedClerk(mut By, this, t)
+
+            pub int Printed() => Shown(mut Paper)
+
+            pub void Renew() {
+                Paper = Note(Grown("r", 18), null)
+            }
+        }
+
+        class Clerk(string Name) {
+            pub bool Is(Shop shop, string t) {
+                shop.By = Clerk(Grown("r", 18))
+                return Name == t
+            }
+        }
+
+        data Note(string S, weak Shop? Of) {
+            pub string Text() {
+                shop = Of
+                if shop != null {
+                    shop.Renew()
+                }
+
+                if S == Grown("n", 18) {
+                    return "y"
+                }
+
+                return ""
+            }
+        }
+
+        data Leaf(string S) {
+            pub mut void Grow(Tree tree) {
+                S = "{S}+"
+                tree.Item = Wrap(Leaf(Grown("w", 18)), null)
+                S = "{S}*"
+            }
+
+            pub mut void Add(int n) {
+                S = "{S}{n}"
+            }
+        }
+
+        data Wrap(Leaf In, Wrap? Rest) {
+            pub mut void Run(Tree tree) {
+                In.Grow(tree)
+                In.S = "{In.S}."
+            }
+
+            pub mut void Give(Tree tree) {
+                GrownIn(mut In, tree)
+                In.S = "{In.S}."
+            }
+
+            pub mut void Late(Tree tree) {
+                In.Add(Swapped(tree))
+            }
+        }
+
+        class Tree(mut Wrap Item)
+
+        class Desk(mut Lamp On, mut (Desk) => int Run) {
+            pub int Lit() => LitBy(mut On)
+
+            pub int Ran() => RanBy(mut Run, this)
+
+            pub void Renew() {
+                On = Lamp(Grown("r", 18), null)
+            }
+        }
+
+        class Lamp(string Name, weak Desk? Of) {
+            pub int Size => Dimmed(Of) + Name.Bytes.Count
+        }
+
+        int Dimmed(Desk? desk) {
+            if desk != null {
+                desk.Renew()
+            }
+
+            return 0
+        }
+
+        int LitBy(mut Lamp lamp) => lamp.Size
+
+        int RanBy(mut (Desk) => int run, Desk desk) => run(desk)
+
+        (Desk) => int Counting(string seed) {
+            return desk => Rerun(desk) + seed.Bytes.Count
+        }
+
+        int Rerun(Desk desk) {
+            desk.Run = Counting("z")
+            return 0
+        }
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        void Replaced(Shop shop) {
+            shop.Item = Page(Grown("r", 18))
+        }
+
+        bool Same(Page p, Shop shop, string t) {
+            Replaced(shop)
+            return p.S == t
+        }
+
+        bool SameText(string s, Shop shop, string t) {
+            Replaced(shop)
+            return s == t
+        }
+
+        bool Asked(mut Page p, Shop shop, string t) => Same(p, shop, t)
+
+        bool AskedPart(mut Page p, Shop shop, string t) => SameText(p.S, shop, t)
+
+        bool AskedClerk(mut Clerk c, Shop shop, string t) => c.Is(shop, t)
+
+        int Shown(mut Note n) => "{n}".Bytes.Count
+
+        void GrownIn(mut Leaf leaf, Tree tree) {
+            leaf.S = "{leaf.S}+"
+            tree.Item = Wrap(Leaf(Grown("w", 18)), null)
+            leaf.S = "{leaf.S}*"
+        }
+
+        int Swapped(Tree tree) {
+            tree.Item = Wrap(Leaf(Grown("w", 18)), null)
+            return 7
+        }
+
+        int One(bool b) {
+            if b {
+                return 1
+            }
+
+            return 0
+        }
+
+        Shop Made() => Shop(Page(Grown("b", 18)), Clerk(Grown("c", 18)), Note(Grown("n", 18), null))
+
+        mut whole = 0
+        mut field = 0
+        mut instance = 0
+        mut text = 0
+        mut left = 0
+        mut block = 0
+        mut late = 0
+        mut property = 0
+        mut called = 0
+        for round in 0..<20 {
+            asked = Made()
+            whole = whole + One(asked.Item.Ask(asked, Grown("b", 18)))
+            given = Made()
+            whole = whole + One(given.Given(Grown("b", 18)))
+            part = Made()
+            field = field + One(part.Part(Grown("b", 18)))
+            served = Made()
+            instance = instance + One(served.Served(Grown("c", 18)))
+            noted = Made()
+            noted.Paper = Note(Grown("n", 18), noted)
+            text = text + noted.Printed()
+            left = left + One(noted.Paper.S == Grown("r", 18))
+            tree = Tree(Wrap(Leaf(Grown("f", 18)), null))
+            tree.Item.Run(tree)
+            block = block + tree.Item.In.S.Bytes.Count - 262144
+            other = Tree(Wrap(Leaf(Grown("f", 18)), null))
+            other.Item.Give(other)
+            block = block + other.Item.In.S.Bytes.Count - 262144
+            last = Tree(Wrap(Leaf(Grown("f", 18)), null))
+            last.Item.Late(last)
+            late = late + last.Item.In.S.Bytes.Count - 262144
+            stand = Desk(Lamp("", null), Counting(Grown("k", 18)))
+            stand.On = Lamp(Grown("l", 18), stand)
+            property = property + stand.Lit() - 262143
+            called = called + stand.Ran() - 262143
+        }
+
+        print("whole {whole}")
+        print("field {field}")
+        print("instance {instance}")
+        print("text {text} {left}")
+        print("block {block}")
+        print("late {late}")
+        print("property {property}")
+        print("called {called}")
+
+        """;
+
     [Fact]
     public void No_block_is_read_or_written_after_it_is_freed()
     {
