@@ -74,7 +74,7 @@ public sealed partial class Checker
     // N5: the value each call after `?.` or `?[` is called on, of the type the chain makes nullable; each such call by the call it is
     // read as, with its member and the calls read before its arguments; and those of them that write the place their chain names
     private readonly Dictionary<ChainValue, Typed> chainValues = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<CallExpression, (CallExpression Chain, MemberAccess Member, int Calls)> chainCalls = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<CallExpression, (CallExpression Chain, MemberAccess Member, (int Calls, int Code) Ran)> chainCalls = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<CallExpression> placeCalls = new(ReferenceEqualityComparer.Instance);
 
     // N3, N7: what was known after the right side of each `&&` and `||`, which a path the left side showed must still be in
@@ -84,10 +84,12 @@ public sealed partial class Checker
     // assignments and the `mut` arguments read, in their order; and how many of both there were when each name or member was read and
     // when each comparison had both its sides, so that a test shows a path only where none that changes it came between the two
     private int changeableEnds;
+    // those and what ended the paths through a `weak` reference alone, a call or an assignment that assigns no field (EndWeakNarrowing)
+    private int weakEnds;
     // a change of the value alone, a `mut` method's, leaves the path itself as it was and changes those through it
     private readonly List<(NullPath Target, bool Through)> changedPaths = [];
-    private readonly Dictionary<Expression, (int Ends, int Changed)> endsAtRead = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<BinaryExpression, (int Ends, int Changed)> endsAtComparison = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Expression, (int Ends, int Weak, int Changed)> endsAtRead = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<BinaryExpression, (int Ends, int Weak, int Changed)> endsAtComparison = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
     /// N1: <c>T?</c>, the union <c>T | null</c>. A type parameter's <c>T?</c> is the type that fills it where that type is nullable
@@ -163,7 +165,7 @@ public sealed partial class Checker
     /// </summary>
     private bool HeldTo(BinaryExpression b, Expression read, NullPath path) =>
         endsAtRead.TryGetValue(read, out var from) && endsAtComparison.TryGetValue(b, out var to)
-            ? (!Changeable(path) || from.Ends == to.Ends) && !changedPaths.Skip(from.Changed).Take(to.Changed - from.Changed).Any(c => Changes(c, path))
+            ? (!Changeable(path) || (ThroughWeak(path) ? from.Weak == to.Weak : from.Ends == to.Ends)) && !changedPaths.Skip(from.Changed).Take(to.Changed - from.Changed).Any(c => Changes(c, path))
             : !Changeable(path);
 
     /// <summary>
@@ -336,7 +338,7 @@ public sealed partial class Checker
     private Typed CompareNullable(BinaryExpression b, Expression other, Expression literal)
     {
         var typed = CheckNullable(other);
-        endsAtComparison[b] = (changeableEnds, changedPaths.Count);
+        endsAtComparison[b] = (changeableEnds, weakEnds, changedPaths.Count);
         if (typed.IsError)
         {
             return new Typed(Types.Bool);
@@ -697,7 +699,7 @@ public sealed partial class Checker
     {
         // N9: a call in the chain's index or key runs before the place is taken, as one in the arguments does, so it is counted with
         // them (the owner, 2026-11-24, pull request 631, comment 7143447670, "Refuse it in the push (Recommended)")
-        var callsBefore = callsRun;
+        var before = (callsRun, codeRun);
         var target = m.Conditional ? CheckNullable(m.Target) : CheckExpression(m.Target, null);
         if (target.IsError)
         {
@@ -735,7 +737,7 @@ public sealed partial class Checker
         var receiver = new ChainValue(m.Target.Line, m.Target);
         chainValues[receiver] = new Typed(from);
         var call = c with { Callee = new MemberAccess(m.Line, receiver, m.Member, false) };
-        chainCalls[call] = (c, m, callsBefore);
+        chainCalls[call] = (c, m, before);
         var outer = sending;
         if (ReferenceEquals(c, sending))
         {
@@ -775,7 +777,7 @@ public sealed partial class Checker
     /// </summary>
     private void ChainReceiver(CallExpression call, ChainValue value, int line, string what)
     {
-        var (chain, member, callsBefore) = chainCalls[call];
+        var (chain, member, before) = chainCalls[call];
         var of = Unwrap(value.Of);
         if (!member.Conditional && of is MemberAccess && PathRoot(of) is NameExpression or ThisExpression)
         {
@@ -786,7 +788,7 @@ public sealed partial class Checker
                 return;
             }
 
-            if (callsRun > callsBefore && NullableStepOnTheWay(of) is var (step, declared))
+            if (NullableStepOnTheWay(of, before) is var (step, declared))
             {
                 Add(Diagnostic.Error(ErrorIds.NullableUnchecked, step.Line, $"`{step.Member}` is read from {Types.A(declared)} without a check (N2)") with { OwnHelp = EndedHelp(step.Target) });
                 return;
@@ -822,7 +824,7 @@ public sealed partial class Checker
             return;
         }
 
-        if (PathOf(place) is { } path && Changeable(path) && callsRun > callsBefore)
+        if (PathOf(place) is { } path && RanOver(path, before))
         {
             Add(Diagnostic.Error(ErrorIds.NullableUnchecked, member.Line, $"`{member.Member}` is read from {Types.A(model.TypeOf(of).Type)} without a check (N2)") with { OwnHelp = EndedHelp(of) });
             return;
@@ -845,10 +847,10 @@ public sealed partial class Checker
 
     /// <summary>
     /// N9: the first member, from the root, of the path to a <c>mut</c> method's receiver after <c>?.</c> that is read from a nullable
-    /// variable or field a call can change, with that step's declared type: a call in the arguments can set it to <c>null</c> before the
-    /// call takes the place (issue 630); null where no step is so.
+    /// variable or field a call that ran since <paramref name="before"/> can change, with that step's declared type: a call in the
+    /// arguments can set it to <c>null</c> before the call takes the place (issue 630); null where no step is so.
     /// </summary>
-    private (MemberAccess Step, KurzType Declared)? NullableStepOnTheWay(Expression place)
+    private (MemberAccess Step, KurzType Declared)? NullableStepOnTheWay(Expression place, (int Calls, int Code) before)
     {
         var steps = new List<MemberAccess>();
         for (var e = Unwrap(place); e is MemberAccess m; e = Unwrap(m.Target))
@@ -858,7 +860,7 @@ public sealed partial class Checker
 
         foreach (var m in steps)
         {
-            if (PathOf(m.Target) is { } path && Changeable(path) && NarrowedPathType(m.Target) is { } declared && Types.NonNull(declared) is not null)
+            if (PathOf(m.Target) is { } path && RanOver(path, before) && NarrowedPathType(m.Target) is { } declared && Types.NonNull(declared) is not null)
             {
                 return (m, declared);
             }

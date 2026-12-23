@@ -2564,12 +2564,66 @@ public sealed partial class Checker
     // N9: the call of a function or a method that ended what was known last, which a help line names, null where something else did
     private CallExpression? endedBy;
 
+    // N9: those of them that can assign a field, which a write into a path reads (RanOver)
+    private int codeRun;
+
     /// <summary>N9: a call ran, <paramref name="by"/> where it is a call of a function or a method, which ends what was known of every path a call can change, and counts for the end of a condition.</summary>
     private void CallRan(CallExpression? by = null)
     {
         callsRun++;
+        codeRun++;
         EndChangeableNarrowing(by);
     }
+
+    /// <summary>
+    /// N9: a call that runs no code of the program and assigns no field ran (<see cref="AssignsNothing"/>), <c>print(1)</c> among them: it
+    /// ends what was known of the paths through a <c>weak</c> reference alone, whose target a count it lets go of can free (section 4, the
+    /// owner, 2026-12-23, issue 905, comment 7985405503, "Only ones that matter (Recommended)").
+    /// </summary>
+    private void QuietCallRan(CallExpression by)
+    {
+        callsRun++;
+        EndWeakNarrowing(by);
+    }
+
+    /// <summary>
+    /// N9: whether a call runs no code of the program and assigns no field: one of a member or a function the compiler writes that runs
+    /// none (<see cref="RunsCode"/>), with no function value, no instance of a class and no other value whose type names one or hides
+    /// one among its arguments (section 4, assumed there).
+    /// </summary>
+    private bool AssignsNothing(CallExpression c) =>
+        !RunsCode(c) && c.Arguments.All(a => model.HasType(a.Value) && !HandsOver(model.TypeOf(a.Value).Type, [], []));
+
+    /// <summary>
+    /// The walk of <see cref="AssignsNothing"/>: whether a value of the type can hold an instance, a function value or a pointer; the type
+    /// arguments of a data type are read at each use, and its fields once, with those of every type derived from it (D6); a named union
+    /// entered already adds nothing (D22).
+    /// </summary>
+    private bool HandsOver(KurzType type, HashSet<DataSymbol> seen, HashSet<UnionSymbol> entered) => type switch
+    {
+        ClassType or InterfaceType or WeakRefType or FunctionType or CFunctionType or TypeParameterType or PointerType => true,
+        ListType l => HandsOver(l.Element, seen, entered),
+        MapType m => HandsOver(m.Key, seen, entered) || HandsOver(m.Value, seen, entered),
+        UnionType { Named: { } n } when !entered.Add(n) => false,
+        UnionType u => u.Cases.Any(c => HandsOver(c, seen, entered)),
+        DataType d => HeldArguments(d).Any(a => HandsOver(a, seen, entered))
+            || (seen.Add(d.Symbol) && (d.Symbol.Fields.Any(f => HandsOver(SubstituteData(d, f.Type), seen, entered)) || DerivedFrom(d.Symbol).Any(x => HandsOver(x, seen, entered)))),
+        _ => false,
+    };
+
+    /// <summary>The data types of the file whose base is the type, each with its own type parameters as its arguments.</summary>
+    private IEnumerable<DataType> DerivedFrom(DataSymbol symbol) =>
+        dataTypes.Values.Where(x => x.Base == symbol).Select(x => new DataType(x, x.TypeParameters.Select(t => (KurzType)new TypeParameterType(t)).ToList()));
+
+    /// <summary>
+    /// N9: whether an assignment of the variable by its name can assign no field and no place of a caller's: a variable the function
+    /// declares, no slot of a keyword's use. A <c>mut</c> parameter names a place of the caller's, a field that a path reads among them,
+    /// and state outside a function is what a <c>mut</c> parameter can name too.
+    /// </summary>
+    private static bool AssignsOwn(VariableSymbol variable) => variable is { Kind: VariableKind.Local, Slot: false };
+
+    /// <summary>N9: whether a call that can change the path ran since <paramref name="before"/>, what <see cref="callsRun"/> and <see cref="codeRun"/> were.</summary>
+    private bool RanOver(NullPath path, (int Calls, int Code) before) => ThroughWeak(path) ? callsRun > before.Calls : Changeable(path) && codeRun > before.Code;
 
     /// <summary>
     /// N9 (the owner, 2026-11-01, "Those ends stop narrowing"): what a condition shows where it is true and where it is false, less every
@@ -2591,7 +2645,21 @@ public sealed partial class Checker
     {
         frame.Known = Unchangeable(frame.Known);
         changeableEnds++;
+        weakEnds++;
         endedBy = by;
+    }
+
+    /// <summary>N9, R3: what lets go of a count and assigns no field, a variable's assignment or a call that runs no code of the program, ends what was known of the paths through a <c>weak</c> reference alone; <paramref name="by"/> is that call.</summary>
+    private void EndWeakNarrowing(CallExpression? by = null)
+    {
+        var kept = Unweak(frame.Known);
+        if (kept.Count < frame.Known.Count)
+        {
+            endedBy = by; // a help line names the call that ended what it speaks of
+        }
+
+        frame.Known = kept;
+        weakEnds++;
     }
 
     /// <summary>N9: what is known of paths that no call can change.</summary>

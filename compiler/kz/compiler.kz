@@ -4454,7 +4454,9 @@ class Emit(
     mut Map<string, int> Known,
     mut int Gone,
     mut int Ended,
+    mut int Weakened,
     mut int Ran,
+    mut bool Quiet,
     mut List<Jump> Breaks,
     mut List<Jump> Continues,
     mut string TestIr,
@@ -4628,7 +4630,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>())
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -8909,7 +8911,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Ran, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains)
+Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -8975,7 +8977,9 @@ void Restored(Emit e, Emit s) {
     e.Known = s.Known
     e.Gone = s.Gone
     e.Ended = s.Ended
+    e.Weakened = s.Weakened
     e.Ran = s.Ran
+    e.Quiet = s.Quiet
     e.Breaks = s.Breaks
     e.Continues = s.Continues
     e.TestIr = s.TestIr
@@ -9007,8 +9011,8 @@ void | Fail EmitPrint(Emit e, Print p) {
     }
 
     Showable(e, v.Type, p.Line)
-    // N9: `print` is a call (CallRan)
-    CallRan(e)
+    // N9: `print` is a call that runs no code of the program but a `Text()`, which Showable counts (QuietRan)
+    QuietRan(e)
     shown = ShowOf(e, v)
     Line(e, "  call void {Callee(e, e.Rt.Print)}(i32 {p.Fd}, %kz.str {shown.Ir}, %kz.str {e.FileText}, i32 {p.Line})")
     if shown.Made {
@@ -9435,8 +9439,15 @@ void | Fail EmitAssign(Emit e, Assign a) {
     value = Owned(e, Given(e, a.Value, v.Type))
     given = Coerce(e, value, v.Type, a.Line)
     StoreOver(e, given, v.Slot)
-    // N9: the assignment, after its value, ends what was known of every path a call can change (Unchangeable)
-    Unchangeable(e)
+    // N9: the assignment of a variable the function declares, after its value, assigns no field, and ends what was known of the paths
+    // through a `weak` reference alone (EndWeak); one of a `mut` parameter names a place of the caller's, a field that a path reads
+    // among them, and ends what was known of every path a call can change (Unchangeable), as the C# checker's `AssignsOwn` tells them apart
+    if v.Kind == 0 {
+        EndWeak(e)
+    } else {
+        Unchangeable(e)
+    }
+
     Assigned(e, v.Slot, v.Type, value.Type, 1)
 }
 
@@ -12194,11 +12205,36 @@ Type SpanReach(Emit e, Type want) {
 
 // N9: a call, which ends what was known of every path a call can change once it ran (Unchangeable), as the C# checker's `CallRan`
 // reads every call; an item, a part, a list literal, a time of a unit and a copy by `with` are no call: a copy changes no path, and
-// the calls among its values end what was known as they run (D5).
+// the calls among its values end what was known as they run (D5). A call that runs no code of the program and assigns no field, which
+// its own reading marks (`e.Quiet`, Quieted), ends what was known of the paths through a `weak` reference alone (QuietRan).
 Value | Fail EmitCall(Emit e, Call c) {
     v = CallOf(e, c)
+    quiet = e.Quiet
+    e.Quiet = false
     if c.Callee != "duration" && !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?[") && !IsWith(c.Callee) {
-        CallRan(e)
+        if quiet {
+            QuietRan(e)
+        } else {
+            CallRan(e)
+        }
+    }
+
+    return v
+}
+
+// N9: marks the call whose value `v` is as one that runs no code of the program and assigns no field, once its arguments are read
+// (EmitCall, ChainCall); an argument whose type holds an instance of a class ended what was known where it was read (Handed).
+Value Quieted(Emit e, Value v) {
+    e.Quiet = true
+    return v
+}
+
+// N9: an argument of a member the compiler writes: where its type holds an instance of a class or a `weak` reference, whose `==` can run
+// a clause of the program, the call ends what was known of every path a call can change, as the C# checker's `AssignsNothing` reads it.
+Value Handed(Emit e, Value v) {
+    e.Seen = Map<string, int>()
+    if HoldsClass(e, v.Type) {
+        Unchangeable(e)
     }
 
     return v
@@ -12217,7 +12253,8 @@ Value | Fail CallOf(Emit e, Call c) {
         // N5: a call after `?.` or in a chain, a value of its own that the caller makes loose, none of a `void` call (ChainCall)
         e.Whole = false
         call = ChainCall(e, c, false)
-        return call.Value
+        // N9: the chain counted its call, which is not counted a second time as one that can assign a field (EmitCall)
+        return Quieted(e, call.Value)
     }
 
     if c.Callee.StartsWith(".") {
@@ -12275,19 +12312,19 @@ Value | Fail CallOf(Emit e, Call c) {
     }
 
     if c.Callee == "Bytes" || c.Callee.StartsWith("List<") {
-        return NewList(e, c)
+        return Quieted(e, NewList(e, c))
     }
 
     if c.Callee.StartsWith("Map<") {
-        return NewMap(e, c)
+        return Quieted(e, NewMap(e, c))
     }
 
     if IsIntegerWord(c.Callee) || IsRealWord(c.Callee) {
-        return Conversion(e, c)
+        return Quieted(e, Conversion(e, c))
     }
 
     if c.Callee.StartsWith("as ") {
-        return TimeConversion(e, c)
+        return Quieted(e, TimeConversion(e, c))
     }
 
     if c.Callee == "print" {
@@ -13047,9 +13084,9 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         reach = NoType()
     }
 
-    // N9: what `e.Ended` was before each side was read; a literal side runs no call
-    leftFrom = e.Ended
-    mut rightFrom = e.Ended
+    // N9: what `EndsOf` gave before each side was read; a literal side runs no call
+    leftFrom = EndsOf(e)
+    mut rightFrom = EndsOf(e)
     mut left = Value(IntType(), "0", true)
     mut right = Value(IntType(), "0", true)
     if leftLiteral && !rightLiteral {
@@ -13063,7 +13100,7 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         right = Evaluate(e, b.Right, reach)
     } else {
         left = Evaluate(e, b.Left, NoType())
-        rightFrom = e.Ended
+        rightFrom = EndsOf(e)
         right = Evaluate(e, b.Right, NoType())
     }
 
@@ -15423,7 +15460,7 @@ Value | Fail EmitListCall(Emit e, Call m) {
 
     if id == "Add" {
         // M9, M7: the item first, counted for the list, then the list the variable holds as the item left it
-        value = Owned(e, Given(e, m.Args[1], item))
+        value = Owned(e, Handed(e, Given(e, m.Args[1], item)))
         given = Coerce(e, value, item, m.Line)
         slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
         Pushed(e, slot, item, given.Ir)
@@ -15433,7 +15470,7 @@ Value | Fail EmitListCall(Emit e, Call m) {
     if id == "AddRange" {
         // X9: the items of the other list, which the statement holds while they are added, each counted for the list, so that a list
         // added to itself is copied before it grows
-        other = Coerce(e, Given(e, m.Args[1], ItemList(item)), ItemList(item), m.Line)
+        other = Coerce(e, Handed(e, Given(e, m.Args[1], ItemList(item))), ItemList(item), m.Line)
         slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
         if !IsLiteral(other.Ir) && !IsHeld(e, other.Ir) {
             Retained(e, other)
@@ -15482,7 +15519,7 @@ Value | Fail EmitListCall(Emit e, Call m) {
     position = Coerce(e, index, IntType(), m.Line)
     mut value = Value(item, "", false)
     if id == "Insert" {
-        held = Owned(e, Given(e, m.Args[2], item))
+        held = Owned(e, Handed(e, Given(e, m.Args[2], item)))
         value = Coerce(e, held, item, m.Line)
     }
 
@@ -15573,7 +15610,7 @@ Value | Fail ListRead(Emit e, Call m, Value list) {
     }
 
     item = ItemType(e, list.Type)
-    wanted = Coerce(e, Given(e, m.Args[1], item), item, m.Line)
+    wanted = Coerce(e, Handed(e, Given(e, m.Args[1], item)), item, m.Line)
     e.Slots = e.Slots + 1
     slot = "%v{e.Slots}"
     Alloca(e, "  {slot} = alloca i1\n")
@@ -15615,7 +15652,7 @@ Value | Fail ListIndexOf(Emit e, Call m, Value list) {
         return Unsupported(m.Line, "`IndexOf` of a value of another type than the list's items")
     }
 
-    wanted = Coerce(e, given, item, m.Line)
+    wanted = Coerce(e, Handed(e, given), item, m.Line)
     slot = NewSlot(e, "i32")
     Line(e, "  store i32 -1, ptr {slot}")
     found = Label(e)
@@ -17189,7 +17226,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
     }
 
     if named == "string" {
-        return StringCall(e, m)
+        return Quieted(e, StringCall(e, m))
     }
 
     if named == "duration" || named == "timestamp" {
@@ -17200,7 +17237,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
             return Fail(m.Line, "unknown-name", "`{named}` has no member `{After(m.Callee, 1)}` (V10)")
         }
 
-        return TimeFrom(e, m, Prim(named), scale)
+        return Quieted(e, TimeFrom(e, m, Prim(named), scale))
     }
 
     if named == "File" {
@@ -17208,7 +17245,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
     }
 
     if named == "Sha256" || named == "Hex" {
-        return HashCall(e, m, named)
+        return Quieted(e, HashCall(e, m, named))
     }
 
     if m.Callee == ".Output" && IsCommandChain(m.Args[0]) && InReach(e, "Command") < 0 {
@@ -17229,11 +17266,11 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
     }
 
     if (named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type)) || ListOwner(e, m.Args[0]) != "" {
-        return EmitListCall(e, m)
+        return Quieted(e, EmitListCall(e, m))
     }
 
     if IsMapPlace(e, m.Args[0]) {
-        return EmitMapCall(e, m)
+        return Quieted(e, EmitMapCall(e, m))
     }
 
     target = Evaluate(e, m.Args[0], NoType())
@@ -17322,15 +17359,15 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
             return Unsupported(m.Line, "a change of a list that no variable holds")
         }
 
-        return ListRead(e, m, target)
+        return Quieted(e, ListRead(e, m, target))
     }
 
     if IsMap(target.Type) {
-        return MapCall(e, m, target)
+        return Quieted(e, MapCall(e, m, target))
     }
 
     if IsFlags(e, target.Type) && m.Callee == ".Has" {
-        return FlagsHas(e, m, target)
+        return Quieted(e, FlagsHas(e, m, target))
     }
 
     if target.Type != StringType() {
@@ -17347,6 +17384,8 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
         args.Add(x)
     }
 
+    // N9: every member of a string runs no code of the program (Quieted), and its arguments, read here, are strings and numbers
+    e.Quiet = true
     id = After(m.Callee, 1)
     if id == "Contains" || id == "StartsWith" || id == "EndsWith" || id == "Split" || id == "IndexOf" {
         if args.Count != 1 {
@@ -17910,7 +17949,7 @@ Value | Fail EmitMapCall(Emit e, Call m) {
     }
 
     key = KeyOfMap(e, type)
-    k = Coerce(e, Given(e, m.Args[1], key), key, m.Line)
+    k = Coerce(e, Handed(e, Given(e, m.Args[1], key)), key, m.Line)
     slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
     result = Nullable(e, ValueOfMap(e, type))
     t = Got(e, "call {Ir(result)} {OtherHelper(e, "map.remove", type)}(ptr {slot}, {Ir(key)} {k.Ir})")
@@ -17934,7 +17973,7 @@ Value | Fail MapCall(Emit e, Call m, Value map) {
     }
 
     key = KeyOfMap(e, map.Type)
-    k = Coerce(e, Given(e, m.Args[1], key), key, m.Line)
+    k = Coerce(e, Handed(e, Given(e, m.Args[1], key)), key, m.Line)
     t = Got(e, "call i1 {OtherHelper(e, "map.contains", map.Type)}(ptr {map.Ir}, {Ir(key)} {k.Ir})")
     return Value(BoolType(), t, false)
 }
@@ -19054,15 +19093,19 @@ bool IsNullName(Expr x) {
 // not null where the chain's value is not, so that a test of `a?.b != null` or of `xs?[0] != null` shows `a` or `xs` too (N5); a call
 // of the chain ends the walk, as it ends the C# checker's. N9: a path a call can change is shown only where no call ran since `from`, what
 // `e.Ended` was before the expression was read, since the call may have changed it after the test read it, the other side's in
-// `a.Email == Clear(a)` and the index's in `b.Xs?[Clear(b)] != null`; an expression reads each such path before its own calls.
-Map<string, int> TestPaths(Emit e, Expr x, int from) {
+// `a.Email == Clear(a)` and the index's in `b.Xs?[Clear(b)] != null`; an expression reads each such path before its own calls. A path
+// through a `weak` reference is shown only where nothing let go of a count since either (`e.Weakened`, EndWeak).
+Map<string, int> TestPaths(Emit e, Expr x, EndCounts from) {
     mut paths = Map<string, int>()
     mut Expr at = x
     mut going = true
     while going {
         path = PathOf(e, at)
-        if path != "" && (e.Ended == from || !CallEnds(PathKind(e, at))) {
-            paths[path] = PathKind(e, at)
+        if path != "" {
+            kind = PathKind(e, at)
+            if kind == 1 || (kind == 2 && e.Ended == from.Ended) || (kind == 4 && e.Weakened == from.Weakened) {
+                paths[path] = kind
+            }
         }
 
         going = InChain(at)
@@ -19190,6 +19233,7 @@ void EndNarrowing(Emit e, string path) {
 // before it (TestPaths).
 void Unchangeable(Emit e) {
     e.Ended = e.Ended + 1
+    e.Weakened = e.Weakened + 1
     mut kept = Map<string, int>()
     for k, v in e.Known {
         if !CallEnds(v) {
@@ -19209,6 +19253,27 @@ void CallRan(Emit e) {
     e.Ran = e.Ran + 1
     Unchangeable(e)
 }
+
+// N9: a call that runs no code of the program and assigns no field ran, `print(1)` among them, which ends what was known of the paths
+// through a `weak` reference alone and which a condition counts, as the C# checker's `QuietCallRan` reads it (section 4, the owner,
+// 2026-12-23, issue 905, comment 7985405503, "Only ones that matter (Recommended)").
+void QuietRan(Emit e) {
+    e.Ran = e.Ran + 1
+    EndWeak(e)
+}
+
+// N9, R3: what lets go of a count and assigns no field ends what was known of the paths through a `weak` reference alone, and counts
+// among what ended them (`e.Weakened`, TestPaths), as the C# checker's `EndWeakNarrowing` reads it.
+void EndWeak(Emit e) {
+    e.Weakened = e.Weakened + 1
+    e.Known = Unweak(e.Known)
+}
+
+// N9: how often what was known of the paths a call can change ended (`e.Ended`), and of those through a `weak` reference
+// (`e.Weakened`), before an expression was read (TestPaths).
+data EndCounts(int Ended, int Weakened)
+
+EndCounts EndsOf(Emit e) => EndCounts(e.Ended, e.Weakened)
 
 // N9, R3: what is known less every path through a `weak` reference, as the C# checker's `Unweak` gives it: the end of a block that
 // declares a variable, and a write of an item or an entry, let go of counts, which can end the instance.
@@ -19312,7 +19377,7 @@ void Assigned(Emit e, string path, Type declared, Type given, int kind) {
 // each shows (Shows); an order with `null` is `type-mismatch`, as a comparison of `null` with a value that is not nullable is, both at
 // the comparison's line, as the C# checker's `CompareNullable` reads them.
 Value | Fail NullTest(Emit e, Binary b, Expr other) {
-    from = e.Ended
+    from = EndsOf(e)
     v = Tested(e, other)
     if !IsNullable(e, v.Type) {
         if v.Type == VoidType() || v.Type == NoType() || IsUnion(v.Type) {
@@ -19343,8 +19408,8 @@ Value | Fail NullTest(Emit e, Binary b, Expr other) {
 // types compare them, as the C# checker's `Comparison` reads them after it takes the types the operands make nullable; under any other
 // operator the operand is `nullable-unchecked` at the operator's line, a variable the flow before it shows not null being read as its
 // type without `null` (Load). N3: where the two are equal, a nullable side beside one whose type has no `null` is not null (Shows), as
-// the C# checker's `NonNullBeside` reads it; `leftFrom` and `rightFrom` are what `e.Ended` was before each side was read (TestPaths).
-Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right, int leftFrom, int rightFrom) {
+// the C# checker's `NonNullBeside` reads it; `leftFrom` and `rightFrom` are what `EndsOf` gave before each side was read (TestPaths).
+Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right, EndCounts leftFrom, EndCounts rightFrom) {
     mut nullable = left.Type
     if !IsNullable(e, nullable) {
         nullable = right.Type
@@ -19725,7 +19790,15 @@ Link | Fail ChainCall(Emit e, Call c, bool keep) {
     Open(e, go)
     Enter(e)
     mut made = MemberCallOn(e, Call(c.Line, ".{id}", c.Args), Payload(e, whole, from))
-    CallRan(e)
+    // N9: as EmitCall reads a call; the mark is taken off here, since a chain is read where no EmitCall is too (ChainLink)
+    quiet = e.Quiet
+    e.Quiet = false
+    if quiet {
+        QuietRan(e)
+    } else {
+        CallRan(e)
+    }
+
     if made.Type == VoidType() {
         Leave(e)
         Line(e, "  br label %{done}")
@@ -21979,8 +22052,8 @@ test "a call ends what is known of a field read through this of a mut method, an
     check(Verdict("{node}        if Next != null \{\n            Cut()\n            print(Next.V)\n        }\n\n{rest}") == "9 nullable-unchecked")
     check(Verdict("{node}        if Next != null \{\n            x.Item = N(0, null)\n            print(Next.V)\n        }\n\n{rest}") == "9 nullable-unchecked")
     check(Verdict("{node}        if Next != null && Touch(x) \{\n            print(Next.V)\n        }\n\n{rest}") == "8 nullable-unchecked")
-    // `print` is a call like any other, and a use before it needs no other test
-    check(Verdict("{node}        if Next != null \{\n            print(\"x\")\n            print(Next.V)\n        }\n\n{rest}") == "9 nullable-unchecked")
+    // `print` of a string runs no code of the program, and a use before a call needs no other test
+    check(Verdict("{node}        if Next != null \{\n            print(\"x\")\n            print(Next.V)\n        }\n\n{rest}") == "ok true")
     check(Verdict("{node}        if Next != null \{\n            print(Next.V)\n        }\n\n{rest}") == "ok true")
     check(Verdict("{node}        tail = Next\n        if tail != null \{\n            Touch(x)\n            print(tail.V)\n        }\n\n{rest}") == "ok true")
     check(Verdict("{node}        if Next != null \{\n            Touch(x)\n            Next = N(7, null)\n            print(Next.V)\n        }\n\n{rest}") == "ok true")
@@ -22858,9 +22931,11 @@ test "a?.M(x) is null where a is, its arguments not run, and the call of M on a'
     // as `changed-while-held` (M7): no change through a nullable variable or path is read
     check(Verdict("mut Map<string, int>? m = Map<string, int>()\nif m != null \{\n    print(m?.ContainsKey(\"\{m.Remove(\"a\")}\"))\n}\n") == "3 not supported")
     check(Verdict("data Bag(Map<string, int> M)\nmut Bag? b = Bag(Map<string, int>())\nif b != null \{\n    print(b?.M.ContainsKey(\"\{b.M.Remove(\"a\")}\"))\n}\n") == "4 not supported")
-    // a test of a chain's call shows nothing of its way, and the call ends what is known of a path through a mut field (N3, N9)
+    // a test of a chain's call shows nothing of its way, and the call ends what is known of a path through a mut field where it runs
+    // code of the program (N3, N9)
+    check(Verdict("class Account(mut int? N) \{\n    pub int Two() => 2\n}\na = Account(3)\nAccount? s = a\nif a.N != null \{\n    b = s?.Two()\n    print(a.N + 1)\n    print(b)\n}\n") == "8 nullable-unchecked")
     check(Verdict("string? Find() => \"ab\"\ns = Find()\nif s?.Contains(\"a\") != null \{\n    print(s.Bytes.Count)\n}\n") == "4 nullable-unchecked")
-    check(Verdict("class Account(mut int? N)\na = Account(3)\nstring? s = \"ab\"\nif a.N != null \{\n    b = s?.Trim().Bytes.Count\n    print(a.N + 1)\n    print(b)\n}\n") == "6 nullable-unchecked")
+    check(Verdict("class Account(mut int? N)\na = Account(3)\nstring? s = \"ab\"\nif a.N != null \{\n    b = s?.Trim().Bytes.Count\n    print(a.N + 1)\n    print(b)\n}\n") == "ok true")
     // the test of `null` that skips the call, its arguments with it, and the value where the chain did not stop
     check(Writes("string? s = \"ab\"\nt = s?.Contains(\"a\")\nprint(t != null)\n", " = icmp eq i8 %t"))
     check(Writes("string? s = \"ab\"\nt = s?.Contains(\"a\")\nprint(t != null)\n", "  store %\"stage1.u.bool|null\" "))
@@ -22902,7 +22977,8 @@ test "a test of a chain of ?. shows every path on its way not null, read after a
     check(Verdict("{u}if u?.Email == null \{\n    print(u.Name)\n}\n") == "5 nullable-unchecked")
     check(Verdict("List<int>? F() => [1]\nxs = F()\nif xs?[0] != null \{\n    print(xs.Count)\n}\n") == "ok true")
     check(Verdict("List<int>? F() => [1]\nxs = F()\nif xs?[0] == null \{\n    print(xs.Count)\n}\n") == "4 nullable-unchecked")
-    check(Verdict("class C(mut string? Note)\nC? c = C(\"n\")\nif c?.Note != null \{\n    print(1)\n    print(c?.Note.Bytes.Count ?? 0)\n}\n") == "5 nullable-unchecked")
+    check(Verdict("class C(mut string? Note)\nvoid Touch() \{\n}\nC? c = C(\"n\")\nif c?.Note != null \{\n    Touch()\n    print(c?.Note.Bytes.Count ?? 0)\n}\n") == "7 nullable-unchecked")
+    check(Verdict("class C(mut string? Note)\nC? c = C(\"n\")\nif c?.Note != null \{\n    print(1)\n    print(c?.Note.Bytes.Count ?? 0)\n}\n") == "ok true")
     check(Verdict("class C(string? Note)\nC? c = C(\"n\")\nif c?.Note != null \{\n    print(1)\n    print(c?.Note.Bytes.Count ?? 0)\n}\n") == "ok true")
 }
 
@@ -22910,12 +22986,12 @@ test "what is known of a path through a mut field of an instance ends at a call 
     c = "class Account(mut int? N)\na = Account(3)\n"
     m = "class Account(mut int? N) \{\n    pub int Next() \{\n        if N != null \{\n"
     check(Verdict("class Account(int? N)\na = Account(3)\nif a.N != null \{\n    print(1)\n    print(a.N + 1)\n}\n") == "ok true")
-    check(Verdict("{c}if a.N != null \{\n    print(1)\n    print(a.N + 1)\n}\n") == "5 nullable-unchecked")
+    check(Verdict("{c}if a.N != null \{\n    print(1)\n    print(a.N + 1)\n}\n") == "ok true")
     check(Verdict("{c}if a.N != null \{\n    print(a.N + a.N)\n}\n") == "ok true")
-    check(Verdict("{c}s = \"abc\"\nif a.N != null \{\n    b = s.Contains(\"b\")\n    print(a.N + 1)\n    print(b)\n}\n") == "6 nullable-unchecked")
-    check(Verdict("{c}mut xs = [1]\nif a.N != null \{\n    xs.Add(2)\n    print(a.N + 1)\n}\n") == "6 nullable-unchecked")
+    check(Verdict("{c}s = \"abc\"\nif a.N != null \{\n    b = s.Contains(\"b\")\n    print(a.N + 1)\n    print(b)\n}\n") == "ok true")
+    check(Verdict("{c}mut xs = [1]\nif a.N != null \{\n    xs.Add(2)\n    print(a.N + 1)\n}\n") == "ok true")
     check(Verdict("class Account(mut int? N)\ndata P(int X)\na = Account(3)\nif a.N != null \{\n    p = P(1)\n    print(a.N + p.X)\n}\n") == "6 nullable-unchecked")
-    check(Verdict("{c}if a.N != null \{\n    w = long(2)\n    print(a.N + w)\n}\n") == "5 nullable-unchecked")
+    check(Verdict("{c}if a.N != null \{\n    w = long(2)\n    print(a.N + w)\n}\n") == "ok true")
     check(Verdict("{c}xs = [5, 6]\nif a.N != null \{\n    y = xs[1]\n    print(a.N + y)\n}\n") == "ok true")
     check(Verdict("{c}xs = [1, 2, 3]\nif a.N != null \{\n    ys = xs[0..1]\n    n = a.N + ys.Count\n    print(n)\n}\n") == "ok true")
     check(Verdict("{c}if a.N != null \{\n    ys = [1, 2]\n    print(a.N + ys.Count)\n}\n") == "ok true")
@@ -22923,16 +22999,48 @@ test "what is known of a path through a mut field of an instance ends at a call 
     check(Verdict("{c}if a.N != null \{\n    match 2s \{\n        else => \{\n        }\n    }\n    n = a.N + 1\n    print(n)\n}\n") == "ok true")
     check(Verdict("{c}if a.N != null \{\n    s = \"x\{1}\"\n    print(a.N + s.Bytes.Count)\n}\n") == "ok true")
     check(Verdict("class Account(mut int? N)\nclass T(int K) \{\n    pub string Text() => \"t\"\n}\na = Account(3)\nt = T(1)\nif a.N != null \{\n    s = \"\{t}\"\n    print(a.N + s.Bytes.Count)\n}\n") == "9 nullable-unchecked")
-    check(Verdict("{c}mut k = 1\nif a.N != null \{\n    k = 2\n    print(a.N + k)\n}\n") == "6 nullable-unchecked")
+    check(Verdict("{c}mut k = 1\nif a.N != null \{\n    k = 2\n    print(a.N + k)\n}\n") == "ok true")
     check(Verdict("class Account(mut int? N)\ndata User(string Name, int Age)\na = Account(3)\nmut u = User(\"x\", 1)\nif a.N != null \{\n    u.Age = 2\n    print(a.N + u.Age)\n}\n") == "7 nullable-unchecked")
     check(Verdict("class Account(mut int? N)\nclass Other(mut int K)\na = Account(3)\nb = Other(1)\nif a.N != null \{\n    b.K = 2\n    print(a.N + b.K)\n}\n") == "7 nullable-unchecked")
     check(Verdict("class Account(mut string? Email)\nmut acc = Account(null)\nacc.Email = \"xy\"\nprint(acc.Email.Bytes.Count)\n") == "ok true")
-    check(Verdict("class Account(mut int? N)\na = Account(null)\na.N = 4\nprint(0)\nprint(a.N + 1)\n") == "5 nullable-unchecked")
+    check(Verdict("class Account(mut int? N)\na = Account(null)\na.N = 4\nprint(0)\nprint(a.N + 1)\n") == "ok true")
+    check(Verdict("class Account(mut int? N)\nvoid Touch() \{\n}\na = Account(null)\na.N = 4\nTouch()\nprint(a.N + 1)\n") == "7 nullable-unchecked")
     check(Verdict("class Account(mut int? N)\nmut a = Account(3)\nif a.N != null \{\n    a = Account(null)\n    print(a.N + 1)\n}\n") == "5 nullable-unchecked")
     check(Verdict("{m}            return N + 1\n        }\n        return 0\n    }\n}\nprint(Account(3).Next())\n") == "ok true")
-    check(Verdict("{m}            print(\"x\")\n            return N + 1\n        }\n        return 0\n    }\n}\nprint(Account(4).Next())\n") == "5 nullable-unchecked")
+    check(Verdict("{m}            print(\"x\")\n            return N + 1\n        }\n        return 0\n    }\n}\nprint(Account(4).Next())\n") == "ok true")
     check(Verdict("{m}            N = null\n            return N + 1\n        }\n        return 0\n    }\n}\nprint(Account(4).Next())\n") == "5 nullable-unchecked")
     check(Verdict("class Account(mut int? N) \{\n    pub int Set() \{\n        N = 5\n        return N + 1\n    }\n}\nprint(Account(null).Set())\n") == "ok true")
+}
+
+test "a call that runs no code of the program keeps what is known of a path through a mut field, and one of a function, one given an instance and an assignment of a mut parameter end it (N9)" {
+    head = "class K(mut int Id) equal by Id\nclass A(mut string? E)\nint Note(bool b) => 1\nList<int>? Some() => [1]\na = A(\"x\")\nk = K(1)\nmut xs = [1]\nmut ks = [k]\nmut m = Map<int, int>()\nif a.E != null \{\n    "
+    shown = "\n    print(a.E.Bytes.Count)\n}\nprint(xs.Count + ks.Count + m.Count + k.Id)\nprint(Some()?.Count ?? Note(true))\n"
+    for kept in ["xs.Clear()", "xs.Insert(0, 2)", "xs.AddRange([2])", "xs.RemoveAt(0)", "xs = [2]", "ks.Clear()", "m.Remove(1)", "m.Clear()", "print(m.ContainsKey(1))", "print(xs.Contains(1))", "print(xs.IndexOf(1))", "print(\"ab\".Trim())", "print(string.Join(\",\", [\"a\"]))", "print(List<int>().Count)", "print(Map<int, int>().Count)"] {
+        check(Verdict("{head}{kept}{shown}") == "ok true")
+    }
+
+    for ended in ["Note(true)", "ks.Add(k)", "ks.Insert(0, k)", "ks.AddRange([k])", "print(ks.Contains(k))", "print(ks.IndexOf(k))", "k.Id = 2"] {
+        check(Verdict("{head}{ended}{shown}") == "12 nullable-unchecked")
+    }
+
+    // a quiet call among a function's arguments, one of a chain too, leaves the function's call an end
+    check(Verdict("{head}Note(xs.Contains(1)){shown}") == "12 nullable-unchecked")
+    check(Verdict("{head}Note(Some()?.Contains(1) ?? true){shown}") == "12 nullable-unchecked")
+    p = "class A(mut string? E)\nvoid F(mut List<int> xs, A a) \{\n    if a.E != null \{\n        xs = [1]\n        print(a.E.Bytes.Count)\n    }\n}\nmut ys = [2]\nF(mut ys, A(\"x\"))\n"
+    check(Verdict(p) == "5 nullable-unchecked")
+    // the mark of a chain read as the start of a member chain ends with it, and a chain's own quiet call is no end where it is read whole
+    w = "class A(mut string? E)\nint Note(int n) => n\nvoid F(A a, string? s, List<int>? o) \{\n    if a.E != null \{\n        "
+    x = "\n        print(a.E.Bytes.Count)\n    }\n}\nF(A(\"x\"), \"y\", [1])\nprint(Note(1))\n"
+    check(Verdict("{w}Note(s?.Trim().Bytes.Count ?? 0){x}") == "6 nullable-unchecked")
+    check(Verdict("{w}print(s?.Trim().Bytes.Count ?? 0){x}") == "ok true")
+    check(Verdict("{w}print(o?.Contains(1) ?? false){x}") == "ok true")
+    // a comparison's paths: a quiet call on the other side ends a weak path it read and no strong one
+    check(Verdict("class A(mut string? E)\na = A(\"x\")\nif a.E == \" x\".Trim() \{\n    print(a.E.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nif p.W == o && p.W.Name == \"a\" \{\n    print(1)\n}\n") == "ok true")
+    check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nif p.W == Get() && p.W.Name == \"a\" \{\n    print(1)\n}\n") == "6 nullable-unchecked")
+    // a condition's paths: a quiet call after the read keeps a strong path and not a weak one
+    check(Verdict("class A(mut int? E)\na = A(1)\nxs = [1]\nif a.E == xs.IndexOf(1) \{\n    print(1)\n}\nif a.E != null && xs.Contains(1) \{\n    print(a.E + 1)\n}\n") == "ok true")
+    check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nmut n = 0\nif p.W != null \{\n    n = 1\n    print(p.W.Name)\n}\nprint(n)\n") == "9 nullable-unchecked")
 }
 
 test "a test shows no path a call can change that it read before a call it runs, on its other side or in the index of a ?[, and shows one it read after the call and one no call can change (N3, N9)" {

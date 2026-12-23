@@ -191,16 +191,17 @@ public sealed partial class Checker
     /// Whether a hole holding the value of <paramref name="e"/> runs a <c>Text()</c> method of the program as it is made text: an
     /// instance of a class, or a value of a data type, an interface or a type parameter whose type declares one (A5, A9, A10, D16), and
     /// a value whose text holds the text of such a value, a list, a map, a nullable, a weak reference (A4 with R3) or a <c>data</c>
-    /// value whose fields hold one (A3, A4), its type arguments read at each use and its fields once for each data type.
+    /// value whose fields hold one (A3, A4), its type arguments read at each use and its fields once for each data type, with those of
+    /// every type derived from it, since a value of a base can be of any of them (D6, D16).
     /// </summary>
     private bool MadeByText(Expression e) => model.HasType(e) && TextRuns(model.TypeOf(e).Type, [], []);
 
     /// <summary>The walk of <see cref="MadeByText"/>: a named union entered already adds nothing, so one that holds itself through a list or a map ends (D22).</summary>
-    private static bool TextRuns(KurzType type, HashSet<DataSymbol> seen, HashSet<UnionSymbol> entered) => type switch
+    private bool TextRuns(KurzType type, HashSet<DataSymbol> seen, HashSet<UnionSymbol> entered) => type switch
     {
         ClassType c => c.Symbol.TextMethod is not null,
         DataType d => d.Symbol.TextMethod is not null || d.TypeArguments.Any(a => TextRuns(a, seen, entered))
-            || (seen.Add(d.Symbol) && d.Symbol.Fields.Any(f => TextRuns(f.Type, seen, entered))),
+            || (seen.Add(d.Symbol) && (d.Symbol.Fields.Any(f => TextRuns(f.Type, seen, entered)) || DerivedFrom(d.Symbol).Any(x => TextRuns(x, seen, entered)))),
         InterfaceType face => face.Symbol.TextMethod is not null,
         TypeParameterType p => p.Symbol.ClassLimit?.TextMethod is not null || p.Symbol.Limits.Any(face => face.TextMethod is not null),
         ListType l => TextRuns(l.Element, seen, entered),

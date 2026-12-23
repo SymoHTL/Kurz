@@ -1421,7 +1421,15 @@ the field cannot use it); a path with a `weak` reference anywhere in it, the ref
 2026-10-10, against narrowing such a field by the assignment as a `mut` field is, after which
 nothing strong need hold the target). The narrowing lasts only up to the
 next call and the next assignment, in the order the program runs them: a test directly followed by
-the use is fine, and a second use after a call takes a variable of its own. A path with a `weak`
+the use is fine, and a second use after a call takes a variable of its own. On a path with no `weak`
+reference in it, a call that runs no code of the program and assigns no field, `print(1)` or `xs.Add(1)`, and an
+assignment of a plain variable, `n = 1`, are no such end, while a call of a function the program declares is one
+whatever its body does (§4, the owner, 2026-12-23, issue 905, comment 7985405503, "Only ones that matter", against
+ending it at every one and against reading each called body). A call with a function value, an instance of a class or a
+value that holds one among its arguments is an end, since it can run the function or the instance's `Text()` or `==`; a
+plain variable is one the function declares itself, and an assignment of a `mut` parameter, which names a place of the
+caller's that can be the field the path reads, is an end; and a path with a `weak` reference in it ends at each of them,
+since a count let go of there can free the target *(assumed, §4: these three readings)*. A path with a `weak`
 reference in it stops being narrowed at two more ends, since a count let go of there runs code the
 function does not see and can free the target: the end of a statement or of a condition in which a
 call ran, and the end of a block that declares a variable; a use after such an end takes a variable
@@ -1438,7 +1446,7 @@ clause, which runs that `==` and the key's hash (§4, the owner, 2026-11-02, #11
 of a class and is no call (N10) *(proposed: the record names no such comparison)*. A declaration is not an assignment; an assignment into any path is one, apart from the
 write this rule takes out below, and one that assigns a value whose type has no `null` narrows a path with no `weak`
 reference in it again, as this rule says above with the owner's choice of 2026-10-09, while the case
-`null/narrowed-field-after-assignment.kz` assigns a value that may be null. One assignment is no end for
+`null/narrowed-field-after-assignment.kz` assigns a value that may be null. One assignment into a path is no end for
 a path with no `weak` reference in it: a write into an item of a list or an entry of a map that a
 variable holds, itself or through fields of `data` values, `xs[0] = 2` and `m[k] = 2`, keeps its
 narrowing, since the write runs no code of the program and the count it lets go of frees nothing that a
@@ -1460,7 +1468,9 @@ path through a property, `b.P.S != null`, narrows no other read of that path *(a
 The order counts inside a test too: a call that the test runs after it read the path, the right side's in
 `a.Email == Clear(a)` or the index's in `b.Items?[Drop(b)] != null`, ends what the test would show of it
 *(assumed, §4: this rule's reading of a call, applied inside a test)*.
-`print` is a call like any other. C# keeps such a path narrowed across the call (the .NET SDK
+`print` and a hole of a string run code of the program where the text they show is made by a `Text()` of it: of an instance, of a
+`data` value whose type, or one derived from it, declares one (D16), of a type parameter whose limit does (A10), and of a value that
+holds one of these; the text of any other value runs none *(assumed, §4: as of an instance)*. C# keeps such a path narrowed across the call (the .NET SDK
 10.0.204, 2026-10-08: no warning for a use after a call that sets the field to null, CS8602 for an
 unchecked use), which its analysis can afford because it only warns; here an unchecked use is an
 error (N2), so the narrowing ends where the promise would end.
@@ -1756,6 +1766,117 @@ if acc.Email != null {
     Clear(acc)
     print(acc.Email.Bytes.Count)
 }
+```
+
+Case: [null/narrowed-field-kept-by-plain-calls.kz](../corpus/null/narrowed-field-kept-by-plain-calls.kz)
+```kurz
+// neither `print` of a string, `Add` on a list a variable holds nor an assignment of a variable the function declares can set
+// the field to null, so what the test shows holds after each of them
+class Account(mut string? Email)
+
+void Show(Account a) {
+    mut n = 0
+    mut xs = [1]
+    if a.Email != null {
+        print("log")
+        n = a.Email.Bytes.Count
+        xs.Add(n)
+        print(a.Email.Bytes.Count)
+        n = 1
+        if a.Email.Bytes.Count == 3 && xs.Contains(3) && a.Email != "" {
+            print(xs.Count)
+        }
+    }
+
+    print(n)
+}
+
+Show(Account("abc"))
+```
+
+Case: [null/instance-argument-ends-narrowing.kz](../corpus/null/instance-argument-ends-narrowing.kz)
+```kurz
+// `Contains` on a list of instances whose class names its fields runs that `==`, which is code of the program, so a call that is
+// given an instance ends what the test shows
+class Tag(int Id) equal by Id
+
+class Account(mut string? Email)
+
+tags = [Tag(1)]
+tag = Tag(1)
+numbers = [1]
+acc = Account("a")
+if acc.Email != null {
+    if numbers.Contains(1) {
+        print(acc.Email.Bytes.Count)
+    }
+}
+
+if acc.Email != null {
+    found = tags.Contains(tag)
+    print(acc.Email.Bytes.Count)
+    print(found)
+}
+```
+
+Case: [null/data-text-ends-narrowing.kz](../corpus/null/data-text-ends-narrowing.kz)
+```kurz
+// a hole that shows a `data` value whose type declares `Text()` calls that method, so it ends what the test shows, while one whose
+// type declares none runs no code of the program
+data Plain(int N)
+
+data Marked(int N) {
+    pub string Text() => "marked"
+}
+
+class Account(mut string? Email)
+
+plain = Plain(1)
+marked = Marked(1)
+acc = Account("a")
+if acc.Email != null {
+    print("{plain}")
+    print(acc.Email.Bytes.Count)
+    print("{marked}")
+    print(acc.Email.Bytes.Count)
+}
+```
+
+Case: [null/mut-parameter-assignment-ends-narrowing.kz](../corpus/null/mut-parameter-assignment-ends-narrowing.kz)
+```kurz
+// the parameter `s` names the caller's place, which here is the field the test read, so its assignment sets that field to null
+class Account(mut string? Email) {
+    pub void Drop() {
+        Clear(mut Email, this)
+    }
+}
+
+void Clear(mut string? s, Account a) {
+    if a.Email != null {
+        print(a.Email.Bytes.Count)
+        s = null
+        print(a.Email.Bytes.Count)
+    }
+}
+
+acc = Account("a")
+acc.Drop()
+```
+
+Case: [null/weak-path-after-print.kz](../corpus/null/weak-path-after-print.kz)
+```kurz
+// `print` runs no code of the program, but a path through a `weak` reference ends at every call and every assignment
+class Owner(string Name)
+class Pet(weak Owner? Keeper)
+
+owner = Owner("Ann")
+pet = Pet(owner)
+if pet.Keeper != null {
+    print("log")
+    print(pet.Keeper.Name)
+}
+
+print(owner.Name)
 ```
 
 Case: [null/narrowed-field-after-unrelated-call.kz](../corpus/null/narrowed-field-after-unrelated-call.kz)
