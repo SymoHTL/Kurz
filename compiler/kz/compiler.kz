@@ -2400,9 +2400,9 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                 // L4: the value may stand on the line after the `=`, as a variable's may (ParseStatement)
                 SkipNewlines(c)
                 value = ParseExpr(c)
-                // L4: another member on the line of the value, a type and a name after it, as the C# parser ends a statement
+                // L4: another member on the line of the value, `mut` or a type and a name after it, as the C# parser ends a statement
                 another = TypeLength(c, 0)
-                if another > 0 && PeekAt(c, another).Kind == Tk.Word {
+                if IsWord(Peek(c), "mut") || (another > 0 && PeekAt(c, another).Kind == Tk.Word) {
                     return Fail(Peek(c).Line, "syntax", "a field of the body of `{type}` ends where the line of its value ends (L4)")
                 }
 
@@ -5407,12 +5407,13 @@ Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<
         }
     }
 
-    // M3, issue 891: a call in an argument can store a copy of the value, which shares the block the place was found in
+    // M3, issue 891: a call in an argument can store a copy of the value, which shares the block the place was found in; an
+    // interpolation, a `match` and a postfix `else` count as one (Calls)
     for k in 0..<path.Count {
         if IsBlock(e, owners[k]) {
             for a in args {
                 if Calls(a) && (self || Mentions(a, root)) {
-                    return Unsupported(c.Line, "a call in an argument of a `mut` method on a path through a block, which can store a copy of the value the method changes")
+                    return Unsupported(c.Line, "a call, an interpolation, a `match` or an `else` in an argument of a `mut` method on a path through a block, which can store a copy of the value the method changes")
                 }
             }
         }
@@ -19346,6 +19347,7 @@ test "a field of a data type's body is given by its initializer, a function of t
     // L4: a field ends where the line of its value ends
     check(Verdict("data P(int N) \{\n    int A = 1 int B = 2\n}\nprint(P(1))\n") == "2 syntax")
     check(Verdict("data P(int N) \{ int A = 1 int B() => 2 }\nprint(P(1))\n") == "1 syntax")
+    check(Verdict("data P(int N) \{ int A = 1 mut int B = 2 }\nprint(P(1))\n") == "1 syntax")
     check(Verdict("data P(int N) \{ int A = 1 }\nprint(P(1))\n") == "ok true")
     // D10: a block's fields of the body start as zero and take their initializers' values, read from the block
     node = "data Node(int V, Node? Next) \{\n    pub int Sum = V + (Next?.Sum ?? 0)\n}\nprint(Node(1, Node(2, null)).Sum)\n"
@@ -19489,8 +19491,15 @@ test "a mut method on a variable's value or on this is read as a whole statement
     // read, and an argument without a call, or a call that names another value, is
     head = "data In(int N) \{\n    pub mut void Add(int k) \{\n        N = N + k\n    }\n}\ndata Wrap(In A, int K, Wrap? Rest) \{\n    pub mut void Run(Tree a, Tree b) \{\n"
     rest = "    }\n}\nclass Tree(mut Wrap Item)\nint Copied(Tree a, Tree b) \{\n    b.Item = a.Item\n    return 5\n}\nint Keep(Tree t, Wrap v) \{\n    t.Item = v\n    return 5\n}\n"
-    stores = "a call in an argument of a `mut` method on a path through a block, which can store a copy of the value the method changes"
+    stores = "a call, an interpolation, a `match` or an `else` in an argument of a `mut` method on a path through a block, which can store a copy of the value the method changes"
+    check(Verdict("{head}        A.Add(Copied(a, b))\n{rest}print(1)\n") == "8 not supported")
     check(Said("{head}        A.Add(Copied(a, b))\n{rest}print(1)\n") == stores)
+    // an interpolation may call a `Text()` of the file, so it counts as a call
+    check(Said("{head}        A.Add(\"\{K}\".Bytes.Count)\n{rest}print(1)\n") == stores)
+    check(Verdict("{head}        A.Add(\"k\".Bytes.Count)\n{rest}print(1)\n") == "ok true")
+    // a value laid out in place shares nothing with its copy
+    plain = "data In(int N) \{\n    pub mut void Add(int k) \{\n        N = N + k\n    }\n}\ndata Wrap(In A, int K)\nclass Tree(mut Wrap Item)\nint Keep(Tree t, Wrap v) \{\n    t.Item = v\n    return 5\n}\n"
+    check(Verdict("{plain}one = Tree(Wrap(In(1), 2))\nmut w = Wrap(In(1), 2)\nw.A.Add(Keep(one, w))\nprint(w)\n") == "ok true")
     kept = "{head}        A.Add(K)\n{rest}"
     check(Said("{kept}one = Tree(Wrap(In(1), 2, null))\nmut w = Wrap(In(1), 2, null)\nw.A.Add(Keep(one, w))\n") == stores)
     check(Verdict("{kept}one = Tree(Wrap(In(1), 2, null))\nmut w = Wrap(In(1), 2, null)\nw.A.Add(w.K)\nw.A.Add(Copied(one, one))\nprint(w)\n") == "ok true")

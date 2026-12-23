@@ -795,8 +795,8 @@ construct and every other error, a base, generic parameters and a default among 
 property, a method named `Equals` or `GetHashCode`, a `mut` method named `Text`, a method as a value, a body after a type without parentheses, a change of the list
 or the map a field holds, named alone in a method, which the C# compiler reads in a `mut` method and refuses in another as `mut-required` or `assign-immutable`,
 a call of a `mut` method on a `mut` variable or on `this` inside a larger expression or as the value an assignment gives a variable,
-one with an argument of a counted type that names that variable, or a field of `this` where the call stands on `this`, one on a path through a value laid out as a block with a call in an argument that names that
-variable, or in any argument where the call stands on `this`, since the call can store a copy that shares the block, which the C#
+one with an argument of a counted type that names that variable, or a field of `this` where the call stands on `this`, one on a path through a value laid out as a block with a call, an interpolation, a `match` or a postfix `else` in an argument that names that
+variable, or in any argument where the call stands on `this`, since a call there can store a copy that shares the block, which the C#
 compiler's program then changes too (issue 891), one in an arm of a postfix
 `else` inside an expression on a variable declared before the arm, one on a field of the body without `mut`, on a path past a
 field of an instance, on an item of a list, on a value of a map, on a value that may be `null` and after `?.`, a read of a path
