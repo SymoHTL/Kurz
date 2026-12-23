@@ -791,6 +791,7 @@ bool IsKeyword(string word) => match word {
     "this" => true
     "equal" => true
     "by" => true
+    "weak" => true
     else => false
 }
 
@@ -907,7 +908,6 @@ bool IsRefused(string word) => match word {
     "static" => true
     "virtual" => true
     "override" => true
-    "weak" => true
     "raw" => true
     "use" => true
     "decimal" => true
@@ -1684,7 +1684,7 @@ string | Fail LexSign(Bytes source, int at, int line) {
 // none is known; a name the parser read where a type stands, before the checker finds the type it names; and a `data` type or an
 // `enum` of the file (D1, D12), by its name; and a union (D9, D22), by its key (Shape), the cases of a written union joined by
 // `|` where the parser reads them; and a list (M9), by the name of its item's type (ItemOf), which holds no type of the tree, so that
-// no type of the tree reaches a union through it.
+// no type of the tree reaches a union through it; and a `weak` reference to an instance (R3), by the name of its class.
 data Prim(string Name)
 data Named(string Name)
 data DataOf(string Name)
@@ -1692,7 +1692,8 @@ data EnumOf(string Name)
 data UnionOf(string Key)
 data ListOf(string Key)
 data MapOf(string Key, string Value)
-union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf)
+data WeakOf(string Target)
+union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf)
 
 Type NoType() => Prim("")
 
@@ -1758,6 +1759,7 @@ string TypeName(Type type) {
         UnionOf u => name = u.Key
         ListOf l => name = ListName(l.Key)
         MapOf m => name = "Map<{m.Key}, {m.Value}>"
+        WeakOf w => name = "weak {w.Target}?"
     }
 
     return name
@@ -2118,7 +2120,7 @@ int TypeLength(Cursor c, int ahead) {
 }
 
 // The tokens of one type: a word of a type or `void`, `List`, `<`, a type and `>`, `Map`, `<`, a type, `,`, a type and `>` (M9), or
-// a type in parentheses, each with a `?` after it (N1).
+// a type in parentheses, each with a `?` after it (N1), and with `weak` before it (R3).
 int OneTypeLength(Cursor c, int ahead) {
     n = BareTypeLength(c, ahead)
     if n > 0 && IsSign(PeekAt(c, ahead + n), "?") {
@@ -2160,6 +2162,15 @@ int BareTypeLength(Cursor c, int ahead) {
         }
 
         return key + value + 4
+    }
+
+    if IsWord(t, "weak") {
+        inner = OneTypeLength(c, ahead + 1)
+        if inner == 0 {
+            return 0
+        }
+
+        return inner + 1
     }
 
     if !IsTypeWord(t) && !IsWord(t, "void") {
@@ -2242,6 +2253,16 @@ Type | Fail ParseBareType(Cursor c) {
         return Named("Map<{TypeName(key)}, {TypeName(value)}>")
     }
 
+    if IsWord(first, "weak") {
+        // R3, R5: `weak T?`, the type after the word whole, its `?` with it (ResolveWeak)
+        if IsWord(Peek(c), "weak") {
+            return Fail(Peek(c).Line, "syntax", "`weak` is written twice (R3, R5)")
+        }
+
+        inner = ParseOneType(c)
+        return Named("weak {TypeName(inner)}")
+    }
+
     if !IsTypeWord(first) && !IsWord(first, "void") {
         return Unexpected(first)
     }
@@ -2269,7 +2290,7 @@ Alias | Fail ParseUnion(Cursor c) {
     while more {
         SkipNewlines(c)
         t = Peek(c)
-        if !IsTypeWord(t) && !IsWord(t, "void") {
+        if !IsTypeWord(t) && !IsWord(t, "void") && !IsWord(t, "weak") {
             return Unexpected(Take(c))
         }
 
@@ -2962,7 +2983,7 @@ List<Param> | Fail ParseParameters(Cursor c) {
         }
 
         kind = Peek(c)
-        if !IsTypeWord(kind) && !IsSign(kind, "(") {
+        if !IsTypeWord(kind) && !IsSign(kind, "(") && !IsWord(kind, "weak") {
             return Unexpected(Take(c))
         }
 
@@ -3125,7 +3146,7 @@ Stmt | Fail ParseStatement(Cursor c) {
         return MatchStmt(t.Line, subject, arms)
     }
 
-    if word == "mut" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) {
+    if word == "mut" || word == "weak" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) {
         return ParseDeclare(c)
     }
 
@@ -4433,6 +4454,7 @@ class Emit(
     mut Map<string, int> Known,
     mut int Gone,
     mut int Ended,
+    mut int Ran,
     mut List<Jump> Breaks,
     mut List<Jump> Continues,
     mut string TestIr,
@@ -4606,7 +4628,7 @@ int FirstNode(Runtime rt) {
 }
 
 Bytes | Fail Generate(string file, bool release, Runtime rt, Program program, List<int> lonely) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>())
+    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -4673,6 +4695,12 @@ Bytes | Fail Generated(Emit e, Program program) {
         if IsBlock(e, RecordType(r.Id)) {
             // D10: the block holds the count of its holders and its type's number before its fields, which a class may have none of
             mut parts = ["i64", "i32"]
+            if r.Class {
+                // R3: an instance's block holds the count of its `weak` references in place of the number, one for all the strong ones,
+                // which keeps the block itself, as the C# emitter's `Layout` lays it out
+                parts[1] = "i64"
+            }
+
             parts.AddRange(fields)
             Global(e, "{BlockIr(r.Id)} = type \{ {string.Join(", ", parts)} }\n")
         } else {
@@ -4917,6 +4945,15 @@ void | Fail Declarations(Emit e) {
     }
 
     HoldsItself(e)
+    // K8, R3: a field that holds a `weak` reference is not read in the clause, nor by the C# checker (the record makes it `equal-by-weak`)
+    for r in e.Records {
+        for id in r.Clause {
+            if HoldsWeak(e, r.Fields[FieldIndex(r, id)].Type) {
+                return Unsupported(r.Line, "`equal by` that names a field that holds a `weak` reference (K8, R3)")
+            }
+        }
+    }
+
     // K12, M9: the keys of the maps the fields and the unions name, read once every class has its fields (Resolve)
     for r in e.Records {
         for f in r.Fields {
@@ -4951,6 +4988,12 @@ void | Fail Declarations(Emit e) {
         result = Resolve(e, f.Type, f.Line, true)
         if f.Property && IsUnnamed(e, result) && !IsNullable(e, result) {
             return Unsupported(f.Line, "a property of a type that lists cases (K7, O2)")
+        }
+
+        if f.Property && IsWeak(result) {
+            // R3: the C# checker reads such a property as the reference and not as the strong value a read of a field gives, so that
+            // `?.`, `??`, a test of `null` and a `match` on it are `type-mismatch` there
+            return Unsupported(f.Line, "a property that gives a `weak` reference (K7, R3)")
         }
 
         functions.Add(Function(f.Line, result, f.Id, parameters, f.Body, f.Pub, f.Property))
@@ -5057,6 +5100,11 @@ void | Fail Unions(Emit e) {
 
             if name == "void" {
                 return Unsupported(p.Line, "`void` as a case of a named union")
+            }
+
+            if name.StartsWith("weak ") {
+                // R3, D9: the errors of the reference first (ResolveWeak)
+                ResolveWeak(e, name, p.Line)
             }
 
             if name.EndsWith("?") || name.StartsWith("Map<") {
@@ -5497,15 +5545,16 @@ bool Reaches(Emit e, Type type, string id, bool changed) {
     return found
 }
 
-// K4, K8: whether two instances of the class compare by identity, a class with a `mut` field and no `equal by`, as the C# checker's
-// `ComparesByIdentity` reads it; one without a `mut` field compares by its fields, one with the clause by those it names.
-bool ByIdentity(Record r) {
+// K4, K8: whether two instances of the class compare by identity, a class with no `equal by` and a `mut` field or one that holds a
+// `weak` reference (ReachesWeak), as the C# checker's `ComparesByIdentity` reads it; another compares by its fields, one with the
+// clause by those it names.
+bool ByIdentity(Emit e, Record r) {
     if r.Clause.Count > 0 {
         return false
     }
 
     for f in r.Fields {
-        if f.Mut {
+        if f.Mut || HoldsWeak(e, f.Type) {
             return true
         }
     }
@@ -5516,9 +5565,11 @@ bool ByIdentity(Record r) {
 // D3, K4, K5: the places of the fields `==` and a key's hash read of two values of the type, in their order: every field of a `data` type
 // and of a class that compares by its fields, those `equal by` names, each once, in the clause's order, and none of a class that
 // compares by identity, as the C# checker's `FieldsThatCount` gives them.
-List<int> FieldsThatCount(Record r) {
+List<int> FieldsThatCount(Emit e, Record r) => PlacesThatCount(r, r.Class && ByIdentity(e, r))
+
+List<int> PlacesThatCount(Record r, bool identity) {
     mut counted = List<int>()
-    if r.Class && ByIdentity(r) {
+    if identity {
         return counted
     }
 
@@ -5561,7 +5612,7 @@ bool Compared(Emit e, Type type, bool clause) {
                 e.Seen[d.Name] = 1
                 r = TheRecord(e, d.Name)
                 found = clause && r.Clause.Count > 0
-                for i in FieldsThatCount(r) {
+                for i in FieldsThatCount(e, r) {
                     if !found && Compared(e, r.Fields[i].Type, clause) {
                         found = true
                     }
@@ -5857,6 +5908,10 @@ Fail StaticCycle(Emit e, int from) {
 // reference may assign the field while its value is in use, as the C# emitter's `InstanceField` reads it.
 Value InstanceField(Emit e, Type type, string instance, int at) {
     field = Value(FieldsOf(e, type)[at].Type, FieldOf(e, type, instance, at), false)
+    if IsWeak(field.Type) {
+        return Strong(e, field)
+    }
+
     if Counted(e, field.Type) {
         Retained(e, field)
         return Loose(e, field)
@@ -5888,6 +5943,10 @@ bool ThroughPlace(Emit e) {
 // of: the place may be a field of an instance, which a call, or an assignment through another reference, gives another value while the
 // one read is in use; in a method without `mut` the caller keeps the value, which nothing changes, and it takes no count.
 Value Placed(Emit e, Value v) {
+    if IsWeak(v.Type) {
+        return Strong(e, v)
+    }
+
     if ThroughPlace(e) && Counted(e, v.Type) {
         Retained(e, v)
         return Loose(e, v)
@@ -6067,7 +6126,7 @@ Value | Fail ReadProperty(Emit e, int at, Value self, string id, int line) {
     }
 
     made = Called(e, Call(line, id, List<Expr>()), f, List<Expr>(), self.Ir)
-    Unchangeable(e)
+    CallRan(e)
     return Loose(e, Unwrap(e, made, line))
 }
 
@@ -6302,7 +6361,7 @@ void | Fail Showable(Emit e, Type type, int line) {
 
         // N9: the text of an instance is its `Text()`, a call (Unchangeable)
         Moved(e)
-        Unchangeable(e)
+        CallRan(e)
         return
     }
 
@@ -6318,7 +6377,7 @@ void | Fail Showable(Emit e, Type type, int line) {
         }
 
         Moved(e)
-        Unchangeable(e)
+        CallRan(e)
         return
     }
 
@@ -6368,6 +6427,8 @@ bool Holding(Emit e, Type type, bool texted) {
         }
         ListOf l => found = Holding(e, ItemOf(e, l), texted)
         MapOf m => found = Holding(e, KeyType(e, m.Key), texted) || Holding(e, KeyType(e, m.Value), texted)
+        // R3: a `weak` reference names an instance, whose text the text of the value would show
+        WeakOf => found = true
         else => found = false
     }
 
@@ -6404,6 +6465,11 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
                 return Unsupported(line, "`void` as a case of a union that is no function's result")
             }
 
+            if part.StartsWith("weak ") {
+                // R3, D9: the errors of the reference first, as the C# checker reads each case
+                ResolveWeak(e, part, line)
+            }
+
             if part.EndsWith("?") {
                 return Unsupported(line, "a nullable type as a case of a union")
             }
@@ -6422,6 +6488,10 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         }
 
         return UnionType(e, cases)
+    }
+
+    if name.StartsWith("weak ") {
+        return ResolveWeak(e, name, line)
     }
 
     if name.EndsWith("?") {
@@ -6444,6 +6514,10 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         halves = MapParts(name)
         key = Resolve(e, WordType(halves[0]), line, false)
         value = Resolve(e, WordType(halves[1]), line, false)
+        if IsWeak(key) || IsWeak(value) {
+            return Unsupported(line, "a `weak` reference as a key or a value of a map (R3)")
+        }
+
         if value == VoidType() {
             return Unsupported(line, "a map of `void` values")
         }
@@ -6501,6 +6575,103 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
     return Unsupported(line, "a type that is none of the file's types and no `int`, `long`, `bool`, `string` or `byte`, nor a list of one")
 }
 
+// R3, R5: the type `weak T?` by its name (ParseBareType), a reference to an instance that does not keep it alive, as the C# checker's
+// `ResolveWeak` reads it: before a type that is no class `weak-value`, before a class without its `?` `weak-not-nullable`; before a
+// union one of whose cases is a class it is not read.
+Type | Fail ResolveWeak(Emit e, string name, int line) {
+    mut written = name.Substring(5, name.Bytes.Count - 5)
+    nullable = written.EndsWith("?")
+    if nullable {
+        written = written.Substring(0, written.Bytes.Count - 1)
+    }
+
+    target = Resolve(e, WordType(written), line, false)
+    if target == VoidType() {
+        return Unsupported(line, "`weak` before `void`")
+    }
+
+    for c in CasesOf(e, target) {
+        if IsUnion(target) && ClassNamed(e, c) {
+            return Unsupported(line, "`weak` before a union with a class among its cases (R5, D9)")
+        }
+    }
+
+    if !ClassNamed(e, target) {
+        return Fail(line, "weak-value", "`weak` stands before `{TypeName(target)}`, a value and no instance of a class, which has nothing to free (R5, M1)")
+    }
+
+    if !nullable {
+        return Fail(line, "weak-not-nullable", "`weak {TypeName(target)}` is written without its `?`: a weak reference is null once its target is freed, `weak {TypeName(target)}?` (R5)")
+    }
+
+    return WeakOf(TypeName(target))
+}
+
+// Whether the type is a class by its declaration, read before HoldsItself numbered the blocks (IsClass).
+bool ClassNamed(Emit e, Type type) => IsData(type) && TheRecord(e, TypeName(type)).Class
+
+// R3: whether a place of the type holds a `weak` reference.
+bool IsWeak(Type type) {
+    mut found = false
+    match type {
+        WeakOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// R3: the type a read of a place of the type gives, a strong `T?` for a `weak T?`, as the C# checker's `Types.Read` gives it.
+Type ReadType(Emit e, Type type) {
+    mut read = type
+    match type {
+        WeakOf w => read = Nullable(e, RecordType(w.Target))
+        else => read = type
+    }
+
+    return read
+}
+
+// K4, K8, R3: whether a value of the type holds a `weak` reference in what `==` compares by content, the reference itself, an item of a
+// list, a case of a union or a field of a `data` type, each read once (`walked`); not through an instance, as the C# checker's
+// `Types.ReachesWeak` walks it.
+bool ReachesWeak(Emit e, Type type, mut Map<string, int> walked) {
+    mut parts = List<Type>()
+    match type {
+        WeakOf => return true
+        ListOf l => parts = One(ItemOf(e, l))
+        MapOf m => parts = [KeyType(e, m.Key), KeyType(e, m.Value)]
+        UnionOf => parts = CasesOf(e, type)
+        DataOf => {
+            if !TheRecord(e, TypeName(type)).Class && !walked.ContainsKey(TypeName(type)) {
+                walked[TypeName(type)] = 1
+                for f in TheRecord(e, TypeName(type)).Fields {
+                    parts.Add(f.Type)
+                }
+            }
+        }
+        else => parts = List<Type>()
+    }
+
+    for part in parts {
+        reached = ReachesWeak(e, part, mut walked)
+        if reached {
+            return true
+        }
+    }
+
+    return false
+}
+
+bool HoldsWeak(Emit e, Type type) {
+    mut walked = Map<string, int>()
+    held = ReachesWeak(e, type, mut walked)
+    return held
+}
+
+// The refusal of `==` on a value that holds a `weak` reference, as the C# checker does not read it.
+Fail WeakEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a `weak` reference (D3, M9, R3)")
+
 // D9: the cases of a written union, the parts of its name between the signs `|` that stand outside the brackets of a list's type.
 List<string> Cases(string name) {
     mut parts = List<string>()
@@ -6535,6 +6706,10 @@ Type KeyType(Emit e, string key) {
 
     if e.UnionAt.ContainsKey(key) {
         return UnionOf(key)
+    }
+
+    if key.StartsWith("weak ") {
+        return WeakOf(key.Substring(5, key.Bytes.Count - 6))
     }
 
     if key.StartsWith("Map<") {
@@ -6699,7 +6874,7 @@ int KeyKind(Emit e, Type type) {
             }
         }
 
-        for i in FieldsThatCount(r) {
+        for i in FieldsThatCount(e, r) {
             kind = KeyKind(e, r.Fields[i].Type)
             if kind > 0 {
                 return kind
@@ -6924,6 +7099,7 @@ string Ir(Type type) {
         UnionOf u => ir = "%\"stage1.u.{u.Key}\""
         ListOf => ir = "ptr"
         MapOf => ir = "ptr"
+        WeakOf => ir = "ptr"
         Named => ir = "void"
     }
 
@@ -7063,6 +7239,11 @@ List<Type> Flat(Emit e, Type type) {
 bool Assignable(Emit e, Type from, Type to) {
     if from == to {
         return true
+    }
+
+    if IsWeak(to) {
+        // R3: a `T`, a `T?` or `null` where a `weak T?` stands
+        return from == NullType() || Assignable(e, from, ReadType(e, to))
     }
 
     if IsUnnamed(e, from) {
@@ -7219,6 +7400,7 @@ Size Sized(Emit e, Type type) {
         }
         ListOf => size = Size(8, 8)
         MapOf => size = Size(8, 8)
+        WeakOf => size = Size(8, 8)
         Named => size = Size(0, 1)
     }
 
@@ -7388,6 +7570,10 @@ List<string> ByCase(Emit e, Value v, List<Type> cases) {
 Value Convert(Emit e, Value v, Type target) {
     if v.Type == target {
         return v
+    }
+
+    if IsWeak(target) {
+        return Weakened(e, v, target)
     }
 
     if !IsUnion(target) {
@@ -7727,11 +7913,18 @@ void | Fail Pop(Emit e) {
     }
 
     Leaving(e, e.Regions.Count, e.Depth - 1)
+    mut declared = false
     for v in e.Vars {
         if v.Live && v.Depth == e.Depth {
             v.Live = false
             e.VarAt.Remove(v.Id)
+            declared = declared || v.Id != ""
         }
+    }
+
+    if declared && e.Known.Count > 0 {
+        // N9, R3: the counts of the block's variables are let go of; a value held with no name (Hold) is none the C# checker declares
+        e.Known = Unweak(e.Known)
     }
 
     e.Depth = e.Depth - 1
@@ -8430,11 +8623,12 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
 // them.
 void | Fail EmitIf(Emit e, If x, string exit, string again) {
     Enter(e)
+    ran = e.Ran
     condition = Condition(e, x.Condition)
     Leave(e)
     tested = e.Known
-    whenTrue = Showing(e, condition, true)
-    whenFalse = Showing(e, condition, false)
+    whenTrue = Unweakened(e, Showing(e, condition, true), ran)
+    whenFalse = Unweakened(e, Showing(e, condition, false), ran)
     gone = e.Gone
     thenWay = Taken(x.Condition, 0)
     otherWay = Taken(x.Condition, 1)
@@ -8540,6 +8734,7 @@ Map<string, int> Common(Map<string, int> a, Map<string, int> b) {
     for k, v in a {
         other = b[k] ?? 0
         if other > 0 {
+            // a path is of one kind in both but where one holds it stale (3), as no path through a `weak` reference (4) is
             common[k] = Max(v, other)
         }
     }
@@ -8578,13 +8773,14 @@ void | Fail EmitWhile(Emit e, While w, string exit, string again) {
     // `break-outside-loop` at the jump, as Rust refuses one with no label in a `while`'s condition (E0590)
     e.Exit = "while-condition"
     e.Again = "while-condition"
+    ran = e.Ran
     condition = Condition(e, w.Condition)
     e.Exit = exit
     e.Again = again
     Leave(e)
     tested = e.Known
-    whenFalse = Showing(e, condition, false)
-    e.Known = Both(tested, Showing(e, condition, true))
+    whenFalse = Unweakened(e, Showing(e, condition, false), ran)
+    e.Known = Both(tested, Unweakened(e, Showing(e, condition, true), ran))
     gone = e.Gone
     way = Taken(w.Condition, 0)
     e.Gone = Unreached(gone, way)
@@ -8711,7 +8907,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains)
+Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Ran, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -8777,6 +8973,7 @@ void Restored(Emit e, Emit s) {
     e.Known = s.Known
     e.Gone = s.Gone
     e.Ended = s.Ended
+    e.Ran = s.Ran
     e.Breaks = s.Breaks
     e.Continues = s.Continues
     e.TestIr = s.TestIr
@@ -8808,8 +9005,8 @@ void | Fail EmitPrint(Emit e, Print p) {
     }
 
     Showable(e, v.Type, p.Line)
-    // N9: `print` is a call (Unchangeable)
-    Unchangeable(e)
+    // N9: `print` is a call (CallRan)
+    CallRan(e)
     shown = ShowOf(e, v)
     Line(e, "  call void {Callee(e, e.Rt.Print)}(i32 {p.Fd}, %kz.str {shown.Ir}, %kz.str {e.FileText}, i32 {p.Line})")
     if shown.Made {
@@ -9597,7 +9794,45 @@ string | Fail ThrownText(Emit e, Value v, int line) {
 Value | Fail Given(Emit e, Expr x, Type want) {
     // L10, L17, T6: an expression of literals is folded in the type that reaches it (Reach, FoldIn), or with none in L10's ladder,
     // whose `long` past an `int` `Coerce` gives `type-mismatch` where the type holds no `long`
-    return Kept(e, x, want)
+    v = Kept(e, x, want)
+    if IsWeak(want) && !IsWeak(v.Type) && Assignable(e, v.Type, want) {
+        return Weakened(e, v, want)
+    }
+
+    return v
+}
+
+// R3: a value of `T`, `T?` or `null` where a `weak T?` stands: the address of the instance's block, held once more by its weak count, a
+// loose value of the region, and the strong value left to the region that made it or to what it was read from, so that an instance
+// nothing else holds ends with the statement. The regions know a value by its name in the IR, so the reference takes one of its own.
+Value Weakened(Emit e, Value v, Type want) {
+    if IsLiteral(v.Ir) {
+        return Value(want, "null", false)
+    }
+
+    reference = Value(want, Got(e, "getelementptr i8, ptr {v.Ir}, i64 0"), false)
+    Retained(e, reference)
+    return Loose(e, reference)
+}
+
+// R3: the strong `T?` a `weak T?` gives when it is read, a value of its own: the instance held once more, or `null` where it has
+// ended (`upgrade`).
+Value Upgraded(Emit e, Value v) {
+    if IsLiteral(v.Ir) {
+        return Value(ReadType(e, v.Type), "null", false)
+    }
+
+    return Value(ReadType(e, v.Type), Got(e, "call ptr {OtherHelper(e, "upgrade", v.Type)}(ptr {v.Ir})"), false)
+}
+
+// R3: a value read from a place or given by a call, a `weak` one as the strong value it gives, a loose value that holds the instance to
+// the end of the statement, as the C# checker's `Types.Read` types it.
+Value Strong(Emit e, Value v) {
+    if !IsWeak(v.Type) {
+        return v
+    }
+
+    return Loose(e, Upgraded(e, v))
 }
 
 // O2, O4: a call whose result is an unnamed union, kept whole where the type that stands there keeps its cases (KeepsCases), and
@@ -9614,7 +9849,7 @@ Value | Fail Kept(Emit e, Expr x, Type want) {
             if IsUnnamed(e, whole.Type) && KeepsCases(e, want, whole.Type) {
                 v = Loose(e, whole)
             } else {
-                v = Loose(e, Unwrap(e, whole, c.Line))
+                v = Strong(e, Loose(e, Unwrap(e, whole, c.Line)))
             }
         }
         else => v = Evaluate(e, x, want)
@@ -11258,7 +11493,7 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
         Interp s => v = EmitInterp(e, s)
     }
 
-    return v
+    return Strong(e, v)
 }
 
 // A name's value: a variable in sight; a `data` type without fields, its one value (D8). The name of another type of the file
@@ -11368,6 +11603,10 @@ Value | Fail Load(Emit e, Name n) {
 
     t = Temp(e)
     Line(e, "  {t} = load {Ir(v.Type)}, ptr {v.Slot}")
+    if IsWeak(v.Type) {
+        return Narrowed(e, n, Value(v.Type, t, false))
+    }
+
     return Value(v.Type, t, false)
 }
 
@@ -11946,7 +12185,7 @@ Type SpanReach(Emit e, Type want) {
 Value | Fail EmitCall(Emit e, Call c) {
     v = CallOf(e, c)
     if c.Callee != "duration" && !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?[") && !IsWith(c.Callee) {
-        Unchangeable(e)
+        CallRan(e)
     }
 
     return v
@@ -12204,14 +12443,14 @@ Type ArgumentType(Emit e, Expr x) {
         Name n => {
             at = Find(e, n.Id)
             if at >= 0 {
-                type = e.Vars[at].Type
+                type = ReadType(e, e.Vars[at].Type)
                 if IsNullable(e, type) && e.Known.ContainsKey(e.Vars[at].Slot) {
                     // N3: a variable the flow before it shows not null, of its type without `null` (Load)
                     type = NonNull(e, type)
                 }
             } else if InReach(e, n.Id) >= 0 {
                 // K7: a field of the instance by its name alone, as a member is
-                type = FieldType(e, RecordType(e.Class), n.Id)
+                type = ReadType(e, FieldType(e, RecordType(e.Class), n.Id))
                 if IsNullable(e, type) && e.Known.ContainsKey(PathOf(e, x)) {
                     type = NonNull(e, type)
                 }
@@ -12236,7 +12475,7 @@ Type ArgumentType(Emit e, Expr x) {
                         r = TheRecord(e, d.Name)
                         at = FieldIndex(r, m.Id)
                         if at >= 0 {
-                            type = r.Fields[at].Type
+                            type = ReadType(e, r.Fields[at].Type)
                             if IsNullable(e, type) && e.Known.ContainsKey(PathOf(e, x)) {
                                 // N3: a field the flow before it shows not null, of its type without `null` (Narrowed)
                                 type = NonNull(e, type)
@@ -12276,7 +12515,7 @@ Type ArgumentType(Emit e, Expr x) {
         else => type = NoType()
     }
 
-    if IsNullable(e, type) {
+    if IsNullable(e, type) || IsWeak(type) {
         return NoType()
     }
 
@@ -12655,7 +12894,13 @@ string MakeBlock(Emit e, Type type, List<string> values) {
     Line(e, "  store i64 1, ptr {p}")
     number = Temp(e)
     Line(e, "  {number} = getelementptr {block}, ptr {p}, i32 0, i32 1")
-    Line(e, "  store i32 {TagOf(e, type)}, ptr {number}")
+    if IsClass(e, type) {
+        // R3: the one weak count all the strong ones hold together
+        Line(e, "  store i64 1, ptr {number}")
+    } else {
+        Line(e, "  store i32 {TagOf(e, type)}, ptr {number}")
+    }
+
     fields = FieldsOf(e, type)
     for i in 0..<values.Count {
         Line(e, "  store {Ir(fields[i].Type)} {values[i]}, ptr {FieldAt(e, type, p, i)}")
@@ -12920,6 +13165,10 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         return Compare(e, op, left, right, BoolType())
     }
 
+    if HoldsWeak(e, left.Type) {
+        return WeakEqual(b.Line, op)
+    }
+
     if ComparesMap(e, left.Type) {
         return Fail(b.Line, "type-mismatch", "`{op}` compares no values that hold a map, which takes no `==` (M9, T18)")
     }
@@ -13080,7 +13329,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
                 kept = ChainCall(e, c, true)
                 v = Loose(e, kept.Value)
             } else {
-                v = Loose(e, EmitCall(e, c))
+                v = Strong(e, Loose(e, EmitCall(e, c)))
             }
         }
         else => v = Evaluate(e, subject, NoType())
@@ -13811,7 +14060,7 @@ string EqualOf(Emit e, Type type, string left, string right, bool ieee) {
         else => record = ""
     }
 
-    if record == "" || (IsClass(e, type) && ByIdentity(TheRecord(e, record))) {
+    if record == "" || (IsClass(e, type) && ByIdentity(e, TheRecord(e, record))) {
         // K4: two instances of a class with a `mut` field are equal where they are one, compared by their addresses
         same = Temp(e)
         Line(e, "  {same} = icmp eq {Ir(type)} {left}, {right}")
@@ -13833,7 +14082,7 @@ string EqualOf(Emit e, Type type, string left, string right, bool ieee) {
 string FieldsEqual(Emit e, Type type, string left, string right) {
     r = TheRecord(e, TypeName(type))
     mut all = "true"
-    for i in FieldsThatCount(r) {
+    for i in FieldsThatCount(e, r) {
         a = FieldOf(e, type, left, i)
         b = FieldOf(e, type, right, i)
         same = Equal(e, r.Fields[i].Type, a, b)
@@ -14779,6 +15028,10 @@ Value | Fail ListItem(Emit e, Call c, Value list) {
     Line(e, "  {place} = getelementptr {Ir(item)}, ptr {items}, i64 {position}")
     Line(e, "  {x} = load {Ir(item)}, ptr {place}")
     v = Value(item, x, false)
+    if IsWeak(item) {
+        return Upgraded(e, v)
+    }
+
     Retained(e, v)
     return v
 }
@@ -14872,6 +15125,20 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
     }
 
     if owner != "" {
+        // R3, M4: through a `weak` variable the C# checker finds no place, and through a `weak` field it does not read the change
+        match target {
+            Member m => {
+                if StepOf(e, m.Target).Weak {
+                    if id == "mut-required" && Find(e, Root(m.Target)) >= 0 && IsWeak(e.Vars[Find(e, Root(m.Target))].Type) && PathOf(e, m.Target) == e.Vars[Find(e, Root(m.Target))].Slot {
+                        return Fail(line, id, "`{Bare(m.Id)}` is reached through a `weak` reference, and no path of fields of `data` values from a `mut` variable reaches it (M5, M4, R3)")
+                    }
+
+                    return Unsupported(line, "a change of a list or a map reached through a `weak` reference (R3, M5)")
+                }
+            }
+            else => owner = owner
+        }
+
         place = FieldListPlace(e, owner, target, line)
         if id == "assign-immutable" && PlaceType(e, target) == NoType() {
             // N3, M4: the C# checker reads a change by a member there and no write of an item
@@ -14964,6 +15231,8 @@ Value | Fail ItemWrite(Emit e, Call c) {
     Line(e, "  {mine} = load ptr, ptr {slot}")
     Line(e, "  {place} = getelementptr {Ir(item)}, ptr {ItemsOf(e, mine)}, i64 {position}")
     StoreOver(e, given, place)
+    // N9, R3: the write lets go of the item it takes the place of, whose count can be an instance's last
+    e.Known = Unweak(e.Known)
     return Value(VoidType(), "", false)
 }
 
@@ -15268,6 +15537,10 @@ bool IsChange(string id) => id == "Add" || id == "AddRange" || id == "Insert" ||
 // it is (ListIndexOf); every other member is not read, nor a change of a list no variable holds.
 Value | Fail ListRead(Emit e, Call m, Value list) {
     id = After(m.Callee, 1)
+    if (id == "IndexOf" || id == "Contains") && HoldsWeak(e, list.Type) {
+        return WeakEqual(m.Line, id)
+    }
+
     if id == "IndexOf" && m.Args.Count == 2 && !ComparesMap(e, list.Type) {
         return ListIndexOf(e, m, list)
     }
@@ -15403,14 +15676,22 @@ void | Fail EmitForIn(Emit e, For f) {
     e.LoopDepth = e.Depth
     round = Rounds(e, f.Line)
     Push(e)
-    slot = Declared(e, f.Id, item, false, 2, f.Line)
+    slot = Declared(e, f.Id, ReadType(e, item), false, 2, f.Line)
     wide = Temp(e)
     at = Temp(e)
     x = Temp(e)
     Line(e, "  {wide} = sext i32 {i} to i64")
     Line(e, "  {at} = getelementptr {Ir(item)}, ptr {items}, i64 {wide}")
     Line(e, "  {x} = load {Ir(item)}, ptr {at}")
-    Line(e, "  store {Ir(item)} {x}, ptr {slot}")
+    if IsWeak(item) {
+        // R3: a `weak` item is read as the strong value it gives, which the round holds to its end
+        strong = Upgraded(e, Value(item, x, false))
+        Hold(e, strong, f.Line)
+        Line(e, "  store ptr {strong.Ir}, ptr {slot}")
+    } else {
+        Line(e, "  store {Ir(item)} {x}, ptr {slot}")
+    }
+
     EmitBlock(e, f.Body, done, again)
     Pop(e)
     LoopEnded(e, round, round.Head, round.Head, 0, Flow(f.Body), f.Line)
@@ -15719,7 +16000,7 @@ Value MadeText(Emit e, string bytes, string made, Value same) {
 // with a field that holds one, a union with a case that holds one. A literal string holds none, which the count of its bytes says at
 // run time (T15).
 bool Counted(Emit e, Type type) {
-    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) {
+    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) {
         return true
     }
 
@@ -15838,6 +16119,9 @@ void CountBody(Emit e, string kind, Type type) {
     v = Value(type, "%a0", false)
     if IsBlock(e, type) {
         BlockCount(e, kind, type)
+    } else if IsWeak(type) {
+        name = TypeName(type)
+        WeakCount(e, kind, name.Substring(5, name.Bytes.Count - 6))
     } else if IsMap(type) {
         if kind == "retain" {
             Retained(e, v)
@@ -16205,7 +16489,7 @@ string OtherHelper(Emit e, string kind, Type type) {
 
 // The body of a function of OtherHelper, by the kind its key starts with.
 void OtherBody(Emit e, string key) {
-    for kind in ["release.ends", "release.listed", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "upgrade", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -16228,6 +16512,12 @@ void KindBody(Emit e, string kind, Type type) {
         all = FieldsEqual(e, type, "%a0", "%a1")
         Line(e, "  ret i1 {all}")
         Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
+    if kind == "upgrade" {
+        UpgradeBody(e)
+        Close(e, "define internal ptr {name}(ptr %a0) \{")
         return
     }
 
@@ -16324,12 +16614,70 @@ void FieldsWalked(Emit e, Type type, int walk) {
 void DropBody(Emit e, Type type) {
     FieldsWalked(e, type, 0)
     FieldsWalked(e, type, 1)
-    end = Temp(e)
-    size = Temp(e)
-    Line(e, "  {end} = getelementptr {BlockIr(TypeName(type))}, ptr null, i32 1")
-    Line(e, "  {size} = ptrtoint ptr {end} to i64")
-    Line(e, "  call void {Fn(e, "std.Free.")}(ptr %a0, i64 {size})")
+    if IsClass(e, type) {
+        LessWeak(e, TypeName(type))
+    } else {
+        FreeBlock(e, TypeName(type))
+    }
+
     Line(e, "  ret void")
+}
+
+// D10: the block `%a0` of the type given back to the standard library's `Free` with its size.
+void FreeBlock(Emit e, string id) {
+    end = Got(e, "getelementptr {BlockIr(id)}, ptr null, i32 1")
+    size = Got(e, "ptrtoint ptr {end} to i64")
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr %a0, i64 {size})")
+}
+
+// R3: one weak count less of the block `%a0` of an instance of the class, the one its strong counts held together or a `weak`
+// reference's; the last one gives the block back.
+void LessWeak(Emit e, string id) {
+    place = Got(e, "getelementptr i64, ptr %a0, i64 1")
+    left = Got(e, "sub i64 {Got(e, "load i64, ptr {place}")}, 1")
+    Line(e, "  store i64 {left}, ptr {place}")
+    last = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {left}, 0")}, label %{last}, label %{done}")
+    Open(e, last)
+    FreeBlock(e, id)
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+// R3: a `weak` reference held once more (`retain`) or once less, which counts the block of its instance alone; `null` holds none.
+void WeakCount(Emit e, string kind, string id) {
+    some = Label(e)
+    none = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr %a0, null")}, label %{none}, label %{some}")
+    Open(e, some)
+    if kind == "retain" {
+        place = Got(e, "getelementptr i64, ptr %a0, i64 1")
+        Line(e, "  store i64 {Got(e, "add i64 {Got(e, "load i64, ptr {place}")}, 1")}, ptr {place}")
+    } else {
+        LessWeak(e, id)
+    }
+
+    Line(e, "  br label %{none}")
+    Open(e, none)
+    Line(e, "  ret void")
+}
+
+// R3: the instance a `weak` reference names, held once more, or `null` where the reference is `null` or the instance's strong count is
+// 0, whose fields are gone while the block stands for its `weak` references.
+void UpgradeBody(Emit e) {
+    some = Label(e)
+    live = Label(e)
+    none = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr %a0, null")}, label %{none}, label %{some}")
+    Open(e, some)
+    count = Got(e, "load i64, ptr %a0")
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {count}, 0")}, label %{none}, label %{live}")
+    Open(e, live)
+    Line(e, "  store i64 {Got(e, "add i64 {count}, 1")}, ptr %a0")
+    Line(e, "  ret ptr %a0")
+    Open(e, none)
+    Line(e, "  ret ptr null")
 }
 
 // M3, M4: a new block with the bytes of a block, whose one count the caller holds and which holds a count of each counted value in its
@@ -17265,7 +17613,7 @@ string EntryIr(Emit e, Type type) {
 // M9: whether a map keeps each entry's hash in its slot, as the C# emitter's `KeepsHash` reads it for the keys of this compiler: a
 // string's, and an instance's of a class that compares by its fields (K4, K5), whose hash reads more than one word; a key of one word,
 // an instance hashed by its address among them, keeps none, and a growth hashes it again.
-bool KeepsHash(Emit e, Type key) => key == StringType() || (IsClass(e, key) && !ByIdentity(TheRecord(e, TypeName(key))))
+bool KeepsHash(Emit e, Type key) => key == StringType() || (IsClass(e, key) && !ByIdentity(e, TheRecord(e, TypeName(key))))
 
 // M9: the address of the key (`at` 0) or of the value (`at` 1) of the entry in a slot, after the hash where the map keeps it.
 string EntryAt(Emit e, Type type, string slot, int at) {
@@ -17315,7 +17663,7 @@ void HashBody(Emit e, Type type) {
     fields = FieldsOf(e, type)
     state = NewSlot(e, "[5 x i64]")
     Line(e, "  call void {Fn(e, "std.HashStart.")}(ptr %a0, ptr {state})")
-    for i in FieldsThatCount(TheRecord(e, TypeName(type))) {
+    for i in FieldsThatCount(e, TheRecord(e, TypeName(type))) {
         word = KeyHash(e, "%a0", FieldOf(e, type, "%a1", i), fields[i].Type)
         Line(e, "  call void {Fn(e, "std.HashWord.")}(ptr {state}, i64 {word})")
     }
@@ -17509,6 +17857,8 @@ Value | Fail MapWrite(Emit e, Call c) {
     }
 
     Line(e, "  call void {OtherHelper(e, "map.set", type)}(ptr {slot}, {Ir(key)} {k.Ir}, {Ir(item)} {value.Ir})")
+    // N9, R3: as a write of an item (ItemWrite)
+    e.Known = Unweak(e.Known)
     return Value(VoidType(), "", false)
 }
 
@@ -18656,6 +19006,11 @@ Value | Fail HashCall(Emit e, Call m, string named) {
 // N6, N1: the literal `null`, a value of the nullable type that stands where it is given; where no type stands, or a type that holds
 // `null` in another form, it is not read, and where a type without `null` stands it is `type-mismatch`, as the C# checker reads it.
 Value | Fail NullValue(Emit e, Name n, Type want) {
+    if IsWeak(want) {
+        // R3: `null` where a `weak T?` stands, which Given makes the reference's
+        return NullValue(e, n, ReadType(e, want))
+    }
+
     if IsNullable(e, want) {
         return Value(want, MakeUnion(e, want, NullType(), ""), false)
     }
@@ -18691,7 +19046,7 @@ Map<string, int> TestPaths(Emit e, Expr x, int from) {
     mut going = true
     while going {
         path = PathOf(e, at)
-        if path != "" && (e.Ended == from || PathKind(e, at) != 2) {
+        if path != "" && (e.Ended == from || !CallEnds(PathKind(e, at))) {
             paths[path] = PathKind(e, at)
         }
 
@@ -18740,21 +19095,22 @@ string PathOf(Emit e, Expr x) {
     return path
 }
 
-// N3, N9: the type a path declares, without `null`, and whether it reads a `mut` field of an instance on its way, which a call can
-// assign through another reference (K2), as the C# checker's `Steps` and `Changeable` read them; no type for another expression.
-data Step(Type Type, bool Changeable)
+// N3, N9: the type a path declares, without `null`, whether it reads a `mut` field of an instance on its way, which a call can
+// assign through another reference (K2), and whether it runs through a `weak` reference or ends at one, whose instance a call can free
+// (R3), as the C# checker's `Steps`, `Changeable` and `ThroughWeak` read them; no type for another expression.
+data Step(Type Type, bool Changeable, bool Weak)
 
 Step StepOf(Emit e, Expr x) {
-    mut step = Step(NoType(), false)
+    mut step = Step(NoType(), false, false)
     match x {
         Name n => {
             at = Find(e, n.Id)
             if at >= 0 {
-                step = Step(e.Vars[at].Type, false)
+                step = Step(e.Vars[at].Type, false, false)
             } else if InReach(e, n.Id) >= 0 {
                 f = TheRecord(e, e.Class).Fields[InReach(e, n.Id)]
                 // D16: a `mut` field of a `data` type's body is no field of an instance, which another reference assigns
-                step = Step(f.Type, f.Mut && TheRecord(e, e.Class).Class)
+                step = Step(f.Type, f.Mut && TheRecord(e, e.Class).Class, false)
             }
         }
         Member m => {
@@ -18768,22 +19124,30 @@ Step StepOf(Emit e, Expr x) {
             if owner != "" && e.RecordAt.ContainsKey(owner) && FieldIndex(TheRecord(e, owner), Bare(m.Id)) >= 0 {
                 r = TheRecord(e, owner)
                 f = r.Fields[FieldIndex(r, Bare(m.Id))]
-                step = Step(f.Type, before.Changeable || (r.Class && f.Mut))
+                step = Step(f.Type, before.Changeable || (r.Class && f.Mut), before.Weak)
             }
         }
-        else => step = Step(NoType(), false)
+        else => step = Step(NoType(), false, false)
     }
 
-    if IsNullable(e, step.Type) {
-        return Step(NonNull(e, step.Type), step.Changeable)
+    held = step.Weak || IsWeak(step.Type)
+    read = ReadType(e, step.Type)
+    if IsNullable(e, read) {
+        return Step(NonNull(e, read), step.Changeable, held)
     }
 
-    return step
+    return Step(read, step.Changeable, held)
 }
 
-// N9: what a path known not null is kept as: 2 where a call can change it (StepOf), 1 otherwise.
+// N9: what a path known not null is kept as: 4 where it runs through a `weak` reference, which a call ends and so does whatever lets go
+// of a count (Unweak), 2 where a call can change it (StepOf), 1 otherwise.
 int PathKind(Emit e, Expr x) {
-    if StepOf(e, x).Changeable {
+    step = StepOf(e, x)
+    if step.Weak {
+        return 4
+    }
+
+    if step.Changeable {
         return 2
     }
 
@@ -18811,12 +19175,45 @@ void Unchangeable(Emit e) {
     e.Ended = e.Ended + 1
     mut kept = Map<string, int>()
     for k, v in e.Known {
-        if v != 2 {
+        if !CallEnds(v) {
             kept[k] = v
         }
     }
 
     e.Known = kept
+}
+
+// Whether a call ends what is known of a path of the kind (PathKind).
+bool CallEnds(int kind) => kind == 2 || kind == 4
+
+// N9: a call ran, which ends what was known of every path a call can change (Unchangeable) and which a condition counts (Unweakened), as
+// the C# checker's `CallRan` reads it.
+void CallRan(Emit e) {
+    e.Ran = e.Ran + 1
+    Unchangeable(e)
+}
+
+// N9, R3: what is known less every path through a `weak` reference, as the C# checker's `Unweak` gives it: the end of a block that
+// declares a variable, and a write of an item or an entry, let go of counts, which can end the instance.
+Map<string, int> Unweak(Map<string, int> known) {
+    mut kept = Map<string, int>()
+    for k, v in known {
+        if v != 4 {
+            kept[k] = v
+        }
+    }
+
+    return kept
+}
+
+// N9: what a condition shows, less every path through a `weak` reference where a call ran in it since `ran`, what `e.Ran` was before it:
+// a count let go of at the condition's end can end the instance before the block runs, as the C# checker's `ConditionTests` reads it.
+Map<string, int> Unweakened(Emit e, Map<string, int> shown, int ran) {
+    if e.Ran == ran {
+        return shown
+    }
+
+    return Unweak(shown)
 }
 
 // N3, M5, M7: what was known of a path through the place `path`, whose type holds no `null` itself, is stale (3) once a `mut` method
@@ -18826,7 +19223,7 @@ void Unchangeable(Emit e) {
 void Stale(Emit e, string path) {
     mut known = Map<string, int>()
     for k, v in e.Known {
-        if v != 2 && k.StartsWith("{path}.") {
+        if !CallEnds(v) && k.StartsWith("{path}.") {
             known[k] = 3
         } else {
             known[k] = v
@@ -18846,8 +19243,9 @@ void Moved(Emit e) {
 
 // N3, N7: a read of a field of a nullable type, as the type it makes nullable where the flow before it shows its path not null, its
 // case's value read from its room, as the C# checker's `Narrowed` types it; a path known before a call that may have changed it is not
-// read (Stale).
-Value | Fail Narrowed(Emit e, Expr read, Value field) {
+// read (Stale). A `weak` place is read as the strong value it gives first (Strong, R3).
+Value | Fail Narrowed(Emit e, Expr read, Value place) {
+    field = Strong(e, place)
     path = PathOf(e, read)
     if !IsNullable(e, field.Type) || path == "" || !e.Known.ContainsKey(path) {
         return field
@@ -18965,6 +19363,10 @@ Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right, int leftFr
         c = NonNull(e, c)
     }
 
+    if HoldsWeak(e, a) || HoldsWeak(e, c) {
+        return WeakEqual(b.Line, b.Op)
+    }
+
     if ComparesMap(e, a) || ComparesMap(e, c) {
         return Unsupported(b.Line, "`{b.Op}` on nullable values that hold a map")
     }
@@ -19048,7 +19450,7 @@ Value | Fail EmitCoalesce(Emit e, Binary b) {
                     return Unsupported(b.Line, "`??` after a call whose result is a union of outcomes")
                 }
 
-                left = Loose(e, whole)
+                left = Strong(e, Loose(e, whole))
             }
         }
         else => left = Tested(e, b.Left)
@@ -19235,7 +19637,7 @@ Link | Fail ChainLink(Emit e, Expr x) {
     mut v = Value(NoType(), "", false)
     if item.Callee != "" {
         v = ListItem(e, Call(line, "[]", item.Args), payload)
-        own = ItemType(e, from)
+        own = v.Type
     } else {
         read = MemberOfValue(e, Member(line, target, Bare(id)), payload)
         own = read.Type
@@ -19321,8 +19723,8 @@ Link | Fail ChainCall(Emit e, Call c, bool keep) {
     Line(e, "  br i1 {none}, label %{stop}, label %{go}")
     Open(e, go)
     Enter(e)
-    made = MemberCallOn(e, Call(c.Line, ".{id}", c.Args), Payload(e, whole, from))
-    Unchangeable(e)
+    mut made = MemberCallOn(e, Call(c.Line, ".{id}", c.Args), Payload(e, whole, from))
+    CallRan(e)
     if made.Type == VoidType() {
         Leave(e)
         Line(e, "  br label %{done}")
@@ -19330,6 +19732,10 @@ Link | Fail ChainCall(Emit e, Call c, bool keep) {
         Line(e, "  br label %{done}")
         Open(e, done)
         return Link(made, VoidType())
+    }
+
+    if IsWeak(made.Type) {
+        made = Owned(e, Strong(e, Loose(e, made)))
     }
 
     called = made.Type
@@ -19889,9 +20295,9 @@ test "two instances of a class with a mut field are equal where they are one, of
 test "equal by names the fields the equality of a class's instances reads, a mut one among them, in the clause's order, each once (K5, K8)" {
     a = Field(1, IntType(), "A", true, false, true)
     b = Field(1, StringType(), "B", false, false, true)
-    check(FieldsThatCount(Record(1, "K", [a, b], true, ["B", "A", "B"])) == [1, 0])
-    check(FieldsThatCount(Record(1, "K", [a, b], true, List<string>())) == List<int>())
-    check(FieldsThatCount(Record(1, "K", [a, b], false, List<string>())) == [0, 1])
+    check(PlacesThatCount(Record(1, "K", [a, b], true, ["B", "A", "B"]), false) == [1, 0])
+    check(PlacesThatCount(Record(1, "K", [a, b], true, List<string>()), true) == List<int>())
+    check(PlacesThatCount(Record(1, "K", [a, b], false, List<string>()), false) == [0, 1])
     program = "class U(int Id, mut string Name) equal by Id\na = U(1, \"a\")\nprint(a == U(1, \"b\"))\n"
     check(Verdict(program) == "ok true")
     check(Writes(program, " = call i1 @\"stage1.equal.U\"(%\"stage1.d.U\" "))
@@ -19965,6 +20371,119 @@ test "a counted field read through an instance holds a count to the statement's 
     check(Writes(program, "  store ptr %a0, ptr @\"stage1.pending.Box\"\n"))
 }
 
+test "weak T? is a type of a variable, a field, a parameter, a result and an item, weak-value before a value's type, weak-not-nullable without its ? (R3, R5)" {
+    c = "class A(int X)\ndata D(int X)\n"
+    check(Verdict("{c}a = A(1)\nweak A? w = a\nprint(w?.X ?? 0)\n") == "ok true")
+    check(Verdict("{c}mut weak A? w = null\nw = A(1)\nprint(w == null)\n") == "ok true")
+    check(Verdict("{c}class H(weak A? W)\nweak A? Same(weak A? w) => w\nprint(Same(A(1)) == null)\nprint(H(null).W == null)\n") == "ok true")
+    check(Verdict("{c}List<weak A?> xs = [A(1), null]\nprint(xs[0] == null)\n") == "ok true")
+    check(Verdict("{c}weak D? w = null\nprint(w == null)\n") == "3 weak-value")
+    check(Verdict("{c}weak List<A>? w = null\nprint(w == null)\n") == "3 weak-value")
+    check(Verdict("{c}weak int w = 1\nprint(w == null)\n") == "3 weak-value")
+    check(Verdict("{c}weak A w = A(1)\nprint(w == null)\n") == "3 weak-not-nullable")
+    check(Verdict("{c}weak weak A? w = null\n") == "3 syntax")
+    check(Verdict("{c}a = 3\nweak A? w = a\nprint(w == null)\n") == "4 type-mismatch")
+    check(Verdict("{c}class B(int X)\nweak A? w = B(1)\nprint(w == null)\n") == "4 type-mismatch")
+    check(Verdict("{c}a = A(1)\nweak A? w = a\nA b = w\nprint(b.X)\n") == "5 nullable-unchecked")
+    // a union with a class among its cases, a case of a union and a key or a value of a map are not read
+    check(Verdict("{c}class B(int X)\nweak (A | B)? w = null\nprint(1)\n") == "4 not supported")
+    check(Verdict("{c}int | weak A? F() => 1\nprint(1)\n") == "3 not supported")
+    check(Verdict("{c}union U(int, weak A?)\nprint(1)\n") == "3 not supported")
+    check(Verdict("{c}union U(int, weak D?)\nprint(1)\n") == "3 weak-value")
+    check(Verdict("class A(int X) \{\n    pub weak A? Me => this\n}\nprint(A(1).X)\n") == "2 not supported")
+    check(Verdict("class A(int X) \{\n    pub weak A? Me() => this\n}\nprint(A(1).Me() == null)\n") == "ok true")
+    check(Verdict("{c}m = Map<int, weak A?>()\nprint(m.Count)\n") == "3 not supported")
+    check(ErrorText("{c}int F(Map<weak A?, int> m) => m.Count\nprint(1)\n") == "a `weak` reference as a key or a value of a map (R3)")
+}
+
+test "an instance's block holds its strong count and one weak count for them all, which its end lets go of, and the last weak count frees it, a data value's block its type's number (R3, D10)" {
+    program = "class A(int X)\ndata N(int V, N? Next)\na = A(1)\nweak A? w = a\nprint(w == null)\nprint(N(1, null).V)\n"
+    check(Writes(program, "%\"stage1.b.A\" = type \{ i64, i64, i32 }\n"))
+    check(Writes(program, "%\"stage1.b.N\" = type \{ i64, i32, i32, "))
+    check(Writes(program, ", i32 0, i32 1\n  store i64 1, ptr %"))
+    less = " = getelementptr i64, ptr %a0, i64 1\n"
+    check(WritesWithin(program, "define internal void @\"stage1.release.weak A?\"(ptr %a0) ", less))
+    check(WritesWithin(program, "define internal void @\"stage1.drop.A\"(ptr %a0) \{\n", less))
+    check(!WritesWithin(program, "define internal void @\"stage1.drop.N\"(ptr %a0) \{\n", less))
+    check(Writes(program, "define internal void @\"stage1.retain.weak A?\"(ptr %a0) "))
+    check(Writes(program, "define internal void @\"stage1.release.weak A?\"(ptr %a0) "))
+}
+
+test "a read of a weak place gives a strong value of its own, null where the instance ended, and a value stored there counts the block alone (R3, R4)" {
+    program = "class A(int X)\na = A(1)\nweak A? w = a\nprint(w == null)\n"
+    check(Writes(program, " = call ptr @\"stage1.upgrade.weak A?\"(ptr %"))
+    check(Writes(program, " = icmp eq i64 %"))
+    check(Writes(program, "  ret ptr %a0\n"))
+    check(Writes(program, "  call void @\"stage1.retain.weak A?\"(ptr %"))
+    // what the read gave is let go of at the end of its statement, as the instance's own holder is
+    check(Writes(program, "  call void @\"stage1.release.A|null\"(%\"stage1.u.A|null\" %"))
+    // a null reference is counted nowhere
+    check(!Writes("class A(int X)\nweak A? w = null\nprint(w == null)\n", "  call void @\"stage1.retain.weak A?\"("))
+    // the variable of a loop over weak items is the strong value, which each round holds and lets go of
+    loop = "class A(int X)\nList<weak A?> xs = [A(1)]\nfor x in xs \{\n    if x != null \{\n        print(0)\n        print(x.X)\n    }\n}\n"
+    check(Verdict(loop) == "ok true")
+    check(Writes(loop, " = call ptr @\"stage1.upgrade.weak A?\"(ptr %"))
+}
+
+test "a class that holds a weak reference in a field, in a list too, compares by identity, equal by of one and == on a value that holds one are not supported (K4, K8, R3)" {
+    c = "class O(int X)\ndata P(weak O? W)\n"
+    for last in ["weak O?", "List<weak O?>", "P", "P?", "Map<int, P>"] {
+        program = "{c}class T(int N, {last} F)\nbool Same(T a, T b) => a == b\nprint(1)\n"
+        check(Writes(program, " = icmp eq %\"stage1.d.T\" "))
+        check(!Writes(program, "stage1.equal.T"))
+        check(Verdict("{c}class T(int N, {last} F) equal by N\nbool Same(T a, T b) => a == b\nprint(1)\n") == "ok true")
+        check(Verdict("{c}class T(int N, {last} F) equal by N, F\nprint(1)\n") == "3 not supported")
+    }
+
+    // the walk ends at an instance, which holds its reference on its own
+    check(Writes("{c}class Q(weak O? W)\nclass T(int N, Q F)\nbool Same(T a, T b) => a == b\nprint(1)\n", "stage1.equal.T"))
+    check(Verdict("{c}bool Same(P a, P b) => a == b\nprint(1)\n") == "3 not supported")
+    check(Verdict("{c}bool Same(P? a, P b) => a == b\nprint(1)\n") == "3 not supported")
+    check(Verdict("{c}bool Same(List<weak O?> a, O b) => a.Contains(b)\nprint(1)\n") == "3 not supported")
+    check(Verdict("{c}int Same(List<weak O?> a, O b) => a.IndexOf(b) ?? 0\nprint(1)\n") == "3 not supported")
+    // two reads of references are two strong values
+    check(Verdict("{c}bool Same(weak O? a, O b) => a == b\nprint(1)\n") == "ok true")
+}
+
+test "what is known of a path through a weak reference ends at a call, at the end of a block that declares a variable, after a write of an item and where a call ran in the condition (N3, N9, R3)" {
+    c = "class A(int X, int? N)\nclass H(weak A? W)\nbool Yes() => true\n"
+    v = "{c}void F(weak A? w, H h, mut List<int> xs, mut Map<int, int> m) \{\n"
+    end = "}\nmut ys = [1]\nmut n = Map<int, int>()\nF(null, H(null), mut ys, mut n)\n"
+    for path in ["w", "h.W"] {
+        check(Verdict("{v}    if {path} != null \{\n        print({path}.X + {path}.X)\n    }\n{end}") == "ok true")
+        check(Verdict("{v}    if {path} != null \{\n        print(1)\n        print({path}.X)\n    }\n{end}") == "7 nullable-unchecked")
+        check(Verdict("{v}    if {path} != null \{\n        xs[0] = 2\n        print({path}.X)\n    }\n{end}") == "7 nullable-unchecked")
+        check(Verdict("{v}    if {path} != null \{\n        m[0] = 2\n        print({path}.X)\n    }\n{end}") == "7 nullable-unchecked")
+        check(Verdict("{v}    if {path} != null && Yes() \{\n        print({path}.X)\n    }\n{end}") == "6 nullable-unchecked")
+        check(Verdict("{v}    if Yes() && {path} != null \{\n        print({path}.X)\n    }\n{end}") == "6 nullable-unchecked")
+        check(Verdict("{v}    while Yes() && {path} != null \{\n        print({path}.X)\n    }\n{end}") == "6 nullable-unchecked")
+        check(Verdict("{v}    if {path} != null \{\n        if xs == xs \{\n            k = 1\n            if k == 1 \{\n            }\n        }\n\n        print({path}.X)\n    }\n{end}") == "12 nullable-unchecked")
+        check(Verdict("{v}    if {path} != null \{\n        if xs == xs \{\n        }\n\n        print({path}.X)\n    }\n{end}") == "ok true")
+        // a path past the reference, a field of its instance that no call assigns
+        check(Verdict("{v}    if {path} != null && {path}.N != null \{\n        print({path}.N + 1)\n    }\n{end}") == "ok true")
+        check(Verdict("{v}    if {path} != null && {path}.N != null \{\n        print(1)\n        print({path}.X)\n    }\n{end}") == "7 nullable-unchecked")
+        // which a call ends with the reference, whatever a second test shows of the reference alone
+        check(Verdict("{v}    if {path}?.N != null \{\n        print(1)\n        if {path} != null \{\n            print({path}.N + 1)\n        }\n    }\n{end}") == "8 nullable-unchecked")
+    }
+
+    // a strong path of immutable fields stays known through each of them
+    s = "class A(int X)\nclass H(A? W)\nbool Yes() => true\nvoid F(H h, mut List<int> xs) \{\n"
+    check(Verdict("{s}    if Yes() && h.W != null \{\n        k = 1\n        xs[0] = k\n        print(1)\n        print(h.W.X)\n    }\n}\nmut ys = [1]\nF(H(null), mut ys)\n") == "ok true")
+    // N9: the other side's call ends the instance after the test read it, so `==` with a value shows nothing
+    check(Verdict("class A(int X)\nclass H(mut weak A? W)\nA Drop(H h) \{\n    h.W = null\n    return A(1)\n}\nvoid F(H h) \{\n    if h.W == Drop(h) \{\n        print(h.W.X)\n    }\n}\nF(H(null))\n") == "9 nullable-unchecked")
+    // an assignment makes no weak path known
+    check(Verdict("class A(int X)\na = A(1)\nmut weak A? w = null\nw = a\nprint(w.X)\n") == "5 nullable-unchecked")
+}
+
+test "a list or a map reached through a weak variable is mut-required to change, one through a weak field not supported (M5, R3)" {
+    c = "class A(mut List<int> Xs, mut Map<int, int> M)\nclass H(mut weak A? W)\n"
+    check(Verdict("{c}void F(weak A? w) \{\n    if w != null \{\n        w.Xs.Add(1)\n    }\n}\nF(null)\n") == "5 mut-required")
+    check(Verdict("{c}void F(weak A? w) \{\n    if w != null \{\n        w.M.Clear()\n    }\n}\nF(null)\n") == "5 mut-required")
+    check(Verdict("{c}void F(weak A? w) \{\n    if w != null \{\n        w.Xs[0] = 1\n    }\n}\nF(null)\n") == "5 not supported")
+    check(Verdict("{c}void F(H h) \{\n    if h.W != null \{\n        h.W.Xs.Add(1)\n    }\n}\nF(H(null))\n") == "5 not supported")
+    check(Verdict("{c}void F(A? w) \{\n    if w != null \{\n        w.Xs.Add(1)\n    }\n}\nF(null)\n") == "ok true")
+}
+
 test "check takes a bool in a test, is not read in other code, and is a name before =" {
     check(Verdict("test \"t\" \{\n    check 1\n}\n") == "2 type-mismatch")
     check(Verdict("check 1 == 1\n") == "1 not supported")
@@ -20035,6 +20554,25 @@ string ErrorText(string text) {
 // Whether the IR stage 1 writes for a program holds the text given.
 bool Writes(string program, string part) => WritesOn(program, Unbuilt(), part)
 
+// Whether the IR stage 1 writes for a program holds the text `part` in the function whose first line is `head`.
+bool WritesWithin(string program, string head, string part) {
+    mut inside = false
+    match Compile("t.kz", program.Bytes, false, Unbuilt()) {
+        Bytes ir => {
+            text = string.FromUtf8Lossy(ir)
+            at = text.IndexOf(head) ?? -1
+            if at >= 0 {
+                rest = text.Substring(at, text.Bytes.Count - at)
+                body = rest.Substring(0, rest.IndexOf("\n}\n") ?? 0)
+                inside = body.Contains(part)
+            }
+        }
+        Fail => inside = false
+    }
+
+    return inside
+}
+
 // Whether the IR stage 1 writes for a program in a test build, or in a release build where `release` holds, holds the text given.
 bool WritesIn(string program, string part, bool release) => WritesBuilt(program, Unbuilt(), part, release)
 
@@ -20099,11 +20637,11 @@ test "this is the instance or the value inside a method, unknown-name outside on
 test "a class's body declares fields after its primary constructor's, given by their values in order, and a class needs no primary constructor (K7, K14)" {
     program = "class A \{\n    pub int X = 2\n    mut int y = X * 3\n\n    pub int Go() \{\n        y = y + 1\n        return y\n    }\n}\na = A()\nprint(a.Go() + a.X)\n"
     check(Verdict(program) == "ok true")
-    check(Writes(program, "%\"stage1.b.A\" = type \{ i64, i32, i32, i32 }\n"))
+    check(Writes(program, "%\"stage1.b.A\" = type \{ i64, i64, i32, i32 }\n"))
     check(Writes(program, " = call i32 @\"f.A.2\"(%\"stage1.d.A\" "))
     check(Writes(program, " = call i32 @\"f.A.3\"(%\"stage1.d.A\" "))
     check(Verdict("class A\nprint(A() == A())\n") == "ok true")
-    check(Writes("class A\nprint(A() == A())\n", "%\"stage1.b.A\" = type \{ i64, i32 }\n"))
+    check(Writes("class A\nprint(A() == A())\n", "%\"stage1.b.A\" = type \{ i64, i64 }\n"))
     check(Verdict("class A\nprint(A)\n") == "2 syntax")
     check(Verdict("class A\nprint(A(1) == A())\n") == "2 argument-mismatch")
     check(Verdict("class A()\nprint(1)\n") == "1 not supported")
@@ -20169,7 +20707,7 @@ test "a static field is read by its class's name and alone inside the class as t
     check(Writes(program, "define internal i32 @\"f.A.Go.4\"(i32 %p0)"))
     check(Writes(program, " = call i32 @\"f.A.Go.4\"(i32 4)\n"))
     check(Writes(program, " = call i32 @\"f.A.Go.4\"(i32 3)\n"))
-    check(Writes(program, "%\"stage1.b.A\" = type \{ i64, i32 }\n"))
+    check(Writes(program, "%\"stage1.b.A\" = type \{ i64, i64 }\n"))
     // K18: a read is no constant to the code that reads it, so that a value that does not fit stops the program, not the build
     check(Verdict("class A \{\n    pub static int X = 0\n}\nprint(1 / A.X)\n") == "ok true")
     check(Verdict("class A \{\n    pub static int X = 2147483647\n}\nprint(A.X + 1)\n") == "ok true")

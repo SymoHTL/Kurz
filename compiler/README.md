@@ -702,9 +702,16 @@ names alone: called on a `mut` variable, on a path of fields from one, and in an
 on a field named alone, where the call is its statement whole or the value that declares a variable whole, the bound of a `mut`
 argument, and in any expression on a `mut` field of an instance of a class; `mut-required`, after the errors of the arguments, on a variable, a parameter, a field of
 an instance and a `this` without `mut` and on the value a call or a `with` gives, a statement that starts with such a value being `not supported`, and
-`not-visible` for one without `pub` outside its type. An instance's block holds the count of its holders, the number of its type and its fields, as a block of a
-`data` type that holds itself does (D10), where the C# emitter's holds a strong and a weak count before its fields *(assumed:
-the layout, which no program reads)*, and its last count lets go of it through its type's work list (R1). It reads `args`, the
+`not-visible` for one without `pub` outside its type. An instance's block holds the count of its holders, a count of its `weak`
+references, with one for all of its holders together, and its fields, as the C# emitter's does; its last holder lets go of it through its
+type's work list (R1), and the block is freed with the last of its `weak` references. It reads `weak Name?` before a class (R3), the
+type of a variable, a parameter, a result, a field and a list's item: a value of the class stored there counts the block and
+holds no instance, and a read gives the instance with a count of its own, or `null` once its last holder let go of it, the item a `for`
+walks among them; `weak-value` before another type and `weak-not-nullable` without the `?` (R5); a test of `null` shows such a
+path not null, which a call, a write of an item of a list or a map and the end of a block that declares a variable end, and nothing where
+its condition runs a call, as the C# checker reads it (N3, R4); a class that holds one in a field, directly, in a list, a map or a `data`
+value, compares by identity where it names no fields with `equal by` (K4); and `mut-required` for a change of a list or a map
+through a variable that is `weak` (M5). It reads `args`, the
 program's arguments, a `List<string>` without `mut`, made before the first statement of a top-level code that names it, whose
 argument that is no UTF-8 ends the process with `invalid-argument` (S13); `eprint`, which writes to standard error, a name every
 file sees (A17); a top-level `return` with a value, held to `int`, which ends the program with that exit code at once (F17); and
@@ -752,7 +759,7 @@ is its statement or the value that declares a variable whole (M7). In that subse
 `unreachable-arm`, `match-not-exhaustive`, `unlisted-case`, `unknown-escape`, `unknown-format`, `format-mismatch`,
 `cannot-infer`, `mut-required`, `mut-at-call`, `nullable-unchecked`, `union-cycle`, `reference-cycle`, `no-text`, `not-visible`,
 `equals-method`, `ambiguous-call`, `duplicate-function`, `reserved-word`, `throw-needs-value`, `static-mismatch`, `static-state`, `static-cycle`, `constructor-must-chain`,
-`field-unassigned`, `equal-by-unknown` and `mutable-key`, as the
+`field-unassigned`, `equal-by-unknown`, `mutable-key`, `weak-value` and `weak-not-nullable`, as the
 rules it reads raise them, among them `syntax` for a hole that holds no expression or more than one, or a bracket that closes
 none; `argument-mismatch` for a member given a count of arguments none of its forms takes, and for a search, a trim, a split and a
 change of case given an argument that none of their forms takes, which it reads before it says `not supported` to a change
@@ -839,7 +846,10 @@ no function of the file taking none and giving a value, or that is overloaded, `
 with a field named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
 the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), a class
 with empty parentheses, `equal by` on a `data` type, a map's key of a class whose fields that count hold a class whose `equal by`
-names a `mut` field or a type that is no key's, of a class's body a property that is `static`, of `void` or of a type that lists cases, one read after `?.`, one named `Text` of a thrown
+names a `mut` field or a type that is no key's, `==`, `Contains` and `IndexOf` on values that hold a `weak` reference, `equal by`
+that names a field that holds one, a map with one as its key or its value, `weak` before a union with a class among its cases and
+one as a case of a union, and a change of a list or a map on a path through a field that is `weak`, none of which the C# compiler
+reads either, of a class's body a property that is `static`, of `void`, of a type that lists cases or of a `weak` one, one read after `?.`, one named `Text` of a thrown
 instance and a write of an item into one named alone, a constructor's `mut` parameter, its `: this(...)` that comes back to it, its use of `this`
 or of a method of the instance before every field is assigned, its assignment of a `mut` field that one path reaches with the field assigned and
 another without, its assignment in a loop of a field not assigned before it, and a value of a field that reads one a constructor assigns, a `static` field of another type than those named before or whose value stage 1 folds to no
