@@ -22017,6 +22017,8 @@ test "a test shows no path a call can change that it read before a call it runs,
     check(Verdict("class User(string? Email)\nstring Get() => \"x\"\nu = User(\"x\")\nif u.Email == Get() \{\n    print(u.Email.Bytes.Count)\n}\n") == "ok true")
     check(Verdict("{b}if b.Items?[Drop(b)] != null \{\n    print(b.Items.Count)\n}\n") == "8 nullable-unchecked")
     check(Verdict("{b}if b.Items?[Drop(b)] == null \{\n    print(0)\n} else \{\n    print(b.Items.Count)\n}\n") == "10 nullable-unchecked")
+    check(Verdict("{b}n = 7\nif b.Items?[Drop(b)] == n \{\n    print(b.Items.Count)\n}\n") == "9 nullable-unchecked")
+    check(Verdict("{b}n = 7\nif b.Items?[0] == n \{\n    print(b.Items.Count)\n}\n") == "ok true")
     check(Verdict("{b}Drop(b)\nif b.Items?[0] != null \{\n    print(b.Items.Count)\n}\n") == "ok true")
 }
 
