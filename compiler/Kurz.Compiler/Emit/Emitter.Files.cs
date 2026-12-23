@@ -112,7 +112,7 @@ public sealed partial class Emitter
     /// takes (issue 750; design record, section 6: the owner, 2026-12-11, comment 7624109333, Q1, "call-timeout, stopped").
     /// </summary>
     private void CutAfter(string failure, int line) =>
-        fn.Emit($"call void {RuntimeFunction("WaitCut")}(i64 {failure}, %kz.str {StringValue(unit.File)}, i32 {Number(line)})");
+        fn.Emit($"call void {RuntimeFunction("WaitCut")}(i64 {failure}, {Site(line)})");
 
     /// <summary>
     /// The IR name of a <c>pub</c> function of the runtime of the target, which a call into the runtime's <c>sys</c> needs: of the
@@ -1698,7 +1698,7 @@ public sealed partial class Emitter
     private string? EmitSleep(CallExpression c, CallInfo info)
     {
         var time = Arguments(c, info, _ => Types.Duration, _ => false, _ => null, cConvention: false, owned: false).Single()[(Ir(Types.Duration).Length + 1)..];
-        fn.Emit($"call void {RuntimeFunction("Slept")}(i64 {time}, %kz.str {StringValue(unit.File)}, i32 {Number(c.Line)})");
+        fn.Emit($"call void {RuntimeFunction("Slept")}(i64 {time}, {Site(c.Line)})");
         return null;
     }
 

@@ -3605,7 +3605,7 @@ public sealed partial class Emitter
         fn.Block(outside);
         Raise(ErrorIds.IndexOutOfRange, line);
         fn.Block(inside);
-        fn.Emit($"call void {RuntimeFunction("NotCharBoundary")}(i64 {cut}, %kz.str {StringValue(unit.File)}, i32 {Number(line)})");
+        fn.Emit($"call void {RuntimeFunction("NotCharBoundary")}(i64 {cut}, {Site(line)})");
         fn.Unreachable();
         fn.Block(stands);
     }

@@ -27,6 +27,7 @@ namespace Kurz.Compiler.Semantics;
 /// </summary>
 public sealed class CallLoops
 {
+    private readonly Checker program;
     private readonly ThrowSets sets;
     private readonly List<Point> points = [];
     private readonly int types;
@@ -40,6 +41,7 @@ public sealed class CallLoops
     public CallLoops(Checker program, Checker? std)
     {
         ArgumentNullException.ThrowIfNull(program);
+        this.program = program;
         sets = new ThrowSets(program, std, reach: true);
         var code = sets.ActorsCode();
         var methods = new Dictionary<FunctionSymbol, int>(ReferenceEqualityComparer.Instance);
@@ -562,7 +564,7 @@ public sealed class CallLoops
     // T52, T55, T56: the hops of the loop, then what two chains in it do, then what to change, `send` or the code first and `vouch` last
     private string Text(IReadOnlyList<Hop> loop)
     {
-        var said = string.Join(", and ", loop.Select(h => h.Said(points[h.To].Actor)));
+        var said = string.Join(", and ", loop.Select(h => h.Said(points[h.To].Actor, program)));
         if (loop is [var only] && points[only.From].Type == points[only.To].Type)
         {
             var one = points[only.To].Actor.Name;
@@ -587,13 +589,13 @@ public sealed class CallLoops
     {
         public bool Wait => Reached.Site.Kind == SiteKind.Wait;
 
-        public string Said(ClassSymbol to) => Reached.Site.Kind switch
+        public string Said(ClassSymbol to, Checker program) => Reached.Site.Kind switch
         {
             // U1: a hop through an interface names the interface's method beside the actor's (#519, comment 7211645920, Q7 (a), chosen 2026-11-27, comment 7215317481)
             SiteKind.Wait => $"{Entry.Name} waits on `{to.Name}.{Reached.Site.Method!.Name}`{(Reached.Site.Face is { Interface: { } face } m ? $" through `{face.Name}.{m.Name}`" : "")}",
             SiteKind.Start => $"{Entry.Name} starts `{to.Name}` by a message to its name",
             _ => $"{Entry.Name} spawns `{to.Name}`",
         }
-            + $" (line {Reached.Site.Line}{(Reached.Through is { } through ? $", in {through}" : "")})";
+            + $" ({(Reached.Site.File == 0 ? program.Lined(Reached.Site.Line) : $"line {Reached.Site.Line}")}{(Reached.Through is { } through ? $", in {through}" : "")})";
     }
 }

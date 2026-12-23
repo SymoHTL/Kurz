@@ -186,7 +186,7 @@ public sealed partial class Emitter
     {
         var argument = c.Arguments[0].Value;
         var text = Text(EmitExpression(argument), TypeOf(argument), argument.Line);
-        fn.Emit($"call void {RuntimeFunction("Print")}(i32 {fd}, %kz.str {text}, %kz.str {StringValue(unit.File)}, i32 {Number(c.Line)})");
+        fn.Emit($"call void {RuntimeFunction("Print")}(i32 {fd}, %kz.str {text}, {Site(c.Line)})");
         return null;
     }
 

@@ -171,7 +171,14 @@ compiler refuses gets its lines on standard error, one per diagnostic in the ord
     hello.kz:2: assign-immutable: `x` was declared without `mut` (V7)
     hello.kz:3: unknown-name: no `y` is visible here (V10)
 
-The file is named as the command line gave it. The command grants a program neither `raw` nor
+The file is named as the command line gave it. `build`, `run` and `test` also take a folder that holds `project.kz`, or that
+file for its folder, or, with nothing named, the current folder where it holds one: the folder's own `.kz` files are one program (F10),
+and the executable is named after the folder, without a `.kz` at the end of its name, and written into it. `ProgramPath` (`Build/`) reads the files in the order of their
+paths and `SourceText.FromFiles` joins them into one text whose lines run on, so that the checker, the emitter and every order by a line
+read a program of several files as one of one file; `SourceText.Place` gives the file and the line in it of a line of that text, and
+what the compiler writes with a line goes through it: a diagnostic, a line a message names, the place in an error line and a trace, a log
+entry's category, a test's line and the line tables. The parser reads each file to its own end, so that no construct runs on into the
+next file. `FolderTests` holds these on programs of several files, since a corpus case is one. A `use` of another folder is `not supported`. The command grants a program neither `raw` nor
 `native` (R7, R16): a program that needs them is refused with the grant's error. It refuses to
 write over its source and over a directory, as rustc does, and those refusals, an output in a
 directory that is not there, a source it cannot read, a machine it has no runtime for and a clang
@@ -441,12 +448,13 @@ each failure exits with 1, and `CommandTests` holds each of these, with the link
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: kurz --version [--verbose]
-           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]
-           kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]
+           kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] [<file.kz or folder>] [-o <output>]
+           kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]
            kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] "<program text>" [-- <argument>...]
-           kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--format text|json] <file.kz>
+           kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--format text|json] [<file.kz or folder>]
            kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]
            run and exec pass the words after -- to the program
+           a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named
 
 ### Readings the record leaves open to the command
 
@@ -511,8 +519,8 @@ ask about it.
 
 ## The compiler written in Kurz
 
-`kz/compiler.kz` is stage 1 of the compiler written in Kurz, one file, since the checker reads no program of more than one
-file, which this compiler builds (design record, section 2: the owner, 2026-12-03 and 2026-12-11, issue 763):
+`kz/compiler.kz` is stage 1 of the compiler written in Kurz, one file, which this compiler builds (design record, section 2: the
+owner, 2026-12-03 and 2026-12-11, issue 763):
 
     kurz build compiler/kz/compiler.kz -o stage1
     kurz runtime-ir -o runtime.ll --object runtime.o
@@ -520,15 +528,22 @@ file, which this compiler builds (design record, section 2: the owner, 2026-12-0
 
 Any other command line gets the usage on standard error and the exit code 1:
 
-    usage: stage1 build [--release] [--allow <grant>]... <file.kz> --runtime <runtime.ll> -o <output>
-           stage1 ir [--release] [--allow <grant>]... <file.kz> --runtime <runtime.ll> -o <file.ll>
+    usage: stage1 build [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <output>
+           stage1 ir [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>
            stage1 check [--allow <grant>]... --runtime <runtime.ll> <file.kz>...
+           the files of build and ir are one program, and each file of check is one of its own
 
-`--allow`, once for each of `raw`, `native` and `keywords`, names a grant of the package the file stands in, which the caller reads,
+`--allow`, once for each of `raw`, `native` and `keywords`, names a grant of the package the files stand in, which the caller reads,
 since no source grants itself one (R7) *(assumed: the option and its spelling)*; the C# compiler takes the same grants from its own
 caller.
 
-`ir`, a stable tool, takes the words of `build` and writes the IR of the module `build` makes of the file to the output, nothing
+The files `build` and `ir` are given are one program (F10), read in the order given, each to its own end: what one declares the
+others see, an error, a raise and a frame of a trace name the file and its own line, and the first statement of a second file that
+holds top-level code is `second-top-level` (F5), `not supported` where a third holds some too or the program holds any other error, since the
+C# compiler gives a second error there. Stage 1 reads no folder: the files are named, where `kurz build` finds the ones of a folder
+that holds `project.kz` *(assumed: the files on the command line)*.
+
+`ir`, a stable tool, takes the words of `build` and writes the IR of the module `build` makes of the files to the output, nothing
 joined or linked to it: where the runtime's IR names an object, the module `build` hands clang; where it names none, the IR
 `build` joins to the runtime's text. Stage 1 builds its own source into stage 2, which writes the same IR for a file as stage 1
 does: `SelfHostTests` holds that, byte for byte, with the exit codes and the lines on standard error, for stage 1's source and every
@@ -541,11 +556,11 @@ measured on Arm, at the cost that a compare near 75 s on Arm turns `compiler-arm
 command, its spelling and the compare *(assumed)*, and the compare in `SelfHostTests`, in every run of the compiler's tests: the
 owner, 2026-12-17, pull request 855, comment 7798503066, on comment 7790062233, "In SelfHostTests (Recommended)"). It refuses a command line without the file, without
 `--runtime` or without `-o` with the usage, a runtime's IR that cannot be read, that is not in the form `kurz runtime-ir` writes
-or is of the other build with the lines `error:`, `note:` and `help:` that `build` writes, an output that is the source with
+or is of the other build with the lines `error:`, `note:` and `help:` that `build` writes, an output that is one of the sources with
 `error: the IR would be written over its source`, and an output that cannot be written with `error: the IR cannot be written`;
 each exits with 1. `SelfHostTests` holds the IR it writes and its refusals.
 
-`build` reads the file, checks it and writes its IR. Where the IR of `--runtime`, which `kurz runtime-ir` wrote for the same
+`build` reads the files, checks them and writes their IR. Where the IR of `--runtime`, which `kurz runtime-ir` wrote for the same
 build, `--release` for a release build, names an object in its `; object:` line, in a release build as in a test build (the
 owner, 2026-12-14, issue 39, comment 7690979429, "Link in both, as Rust"), `build` writes a module of its own, its
 functions, a declaration of each function of the runtime it calls, read from the line that defines that function in the IR, and
@@ -557,7 +572,7 @@ the program; with 1 and one line on standard error, the first problem it met, wh
 lines `error:`, `note:` and `help:` where the source or the runtime's IR cannot be read, where that IR is not in the form
 `kurz runtime-ir` writes or is of the other build, where the object it names cannot be read or holds other bytes than those
 whose SHA-256 it names, `error: the runtime's object is not the one its IR names` with the note that names the object and the
-help `write the runtime's IR and its object again with kurz runtime-ir --object`, where the output is the source, where clang
+help `write the runtime's IR and its object again with kurz runtime-ir --object`, where the output is one of the sources, where clang
 cannot be started and where clang refuses the program, with clang's lines under `note:`. `check` reads each file as `build` does and builds nothing
 *(assumed: the command)*: it writes the line of each file it stops at, and exits with 0 where it read every file clean, else 1.
 
@@ -4054,9 +4069,9 @@ ask about it.
 ## What the compiler says about a program
 
 A diagnostic is one of three kinds. A compile error carries an id from the table of
-`reference/12-errors.md`, or the one id a rule names and keeps out of the table, L1's
-`invalid-source` (the table lists the ids a case can expect, and no case can be a file that is not
-UTF-8), and the line the reference's E1 names; a corpus case pins both and never the message,
+`reference/12-errors.md`, or one of the two ids a rule names and keeps out of the table, L1's
+`invalid-source` and F5's `second-top-level` (the table lists the ids a case can expect, and no case can be a file that is not
+UTF-8 or a program of two files), and the line the reference's E1 names; a corpus case pins both and never the message,
 which is free to improve. The front end raises ten ids of the table, `syntax`, `semicolon`,
 `reserved-word`, `braces-required`, `unknown-escape`, `block-indentation`, and the keywords'
 `keyword-redefined`, `keyword-no-match`, `keyword-depth` and `keyword-jump`, and `invalid-source`.
@@ -4289,7 +4304,7 @@ pattern, an optional part inside another, a group inside a group, a type slot in
 and a limit on a type slot (J2), and to a
 `break` or `continue` of a use's block that a loop of the template would take, at the jump (J6). The
 command has no `expand` (J13), `std/` declares no keyword with `into` and the build reads no package (J14), so the
-entries of a list are the uses of the one file the build reads (J12, Q32 (a)). The line of the expansion that rule 4 of the record's section 9 adds to
+entries of a list are the uses of the files of the one folder the build reads, in the order of their paths (J12, Q14 (a), Q32 (a)). The line of the expansion that rule 4 of the record's section 9 adds to
 an error is not written: an error inside an expansion names the use's line alone. `KeywordTests` holds
 each of these shapes in a program of its own, with a chain of 65 keywords and no use, `keyword-depth` at
 the use in the first template, beside a chain of 64 whose use builds and prints. The words of the
@@ -4535,7 +4550,7 @@ class instance or through a `weak` reference, with the two more ends of such a p
 a `weak` reference, the end at a write into a list or a map that a variable holds), 5 (data types: D1 to D20, of D16 the methods of a body, each with a body as a method of a class has one, `syntax` without (K7, F2), its `Text()` and its fields, with their initializers, under inheritance too, `virtual` and `override` among its methods, and D22 to D24, a named union, its cases, its errors and the methods of its body), 6 (values: M1 to M7,
 M9 for lists and maps, and M11), 7 (classes: K1 to K20, for a class with its primary constructor or none and the constructors of its body,
 its base class in both forms, its interfaces, its fields, of the primary constructor and of its body with their defaults, its methods, its `static` fields and methods, `virtual`, `override` and `prot` among them, `this`, `==` and `equal by`,
-and an interface with the signatures of its methods, a value of one and a call through it), 8 (functions, without F9 and F10 across the files of a program: it reads one file, but for the runtime's `use sys`, whose `pub` functions it checks), 9 (outcomes), 10 (control
+and an interface with the signatures of its methods, a value of one and a call through it), 8 (functions, without F9 and F10 across the folders of a program: it reads the files of one folder, and the runtime's `use sys`, whose `pub` functions it checks), 9 (outcomes), 10 (control
 flow), 11's raw forms (R7, R10 to R17, R19), `weak` (R3, R5), its cycle rule judged by the types of the fields (R2, R4, R8) and, for a field whose type can hold a function value, by the lambdas of the program (R9), a class of `std/` the prelude names (W1) being a step of a ring of the file only through such a field, since its other fields name no class of the file and `std/`'s checker judges its own, and intrinsics (R18: `Vector128<T>` and `Vector256<T>` with
 the lane operations the emitter emits, `IsSupported` of every class of C#'s under `X86` and `Arm`, the
 functions of the classes the emitter emits, `X86.Sha`'s named as the owner chose (2026-11-01, #39),
@@ -4598,9 +4613,8 @@ not fit (F13), and for a name with one function the error of that function: `arg
 below), or the id of the argument that does not fit, `narrowing-conversion` among them. A `match`
 and a postfix `else`, after a call or after a loop over a file's lines, are checked for the cases they cover (C4, C9, O5, O8, S16), and a case the
 calling function does not list after the first case of its return type propagates as
-`unlisted-case` (O1 to O3, O9); a cycle of `data` bases is `base-cycle` (D6), where the order in
-which D6 reads the files of a program, the order of their paths, is not reached, since the checker
-reads one file. One defect, one diagnostic (E1): a value the checker could not type has
+`unlisted-case` (O1 to O3, O9); a cycle of `data` bases is `base-cycle` (D6), the files of a
+program read in the order of their paths. One defect, one diagnostic (E1): a value the checker could not type has
 the error type, which fits anywhere and is reported nowhere again.
 
 It raises these ids of the table: `type-mismatch`, `narrowing-conversion`, `sign-mix`,

@@ -4041,7 +4041,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var run = BuildAndRun(text, Burning("std/std.kz", at), "actor-fault-allocator");
         var (crashes, rest) = Logged(run.Error);
         Assert.Empty(crashes);
-        Ran((run.Code, run.Output, rest), 1, [], $"error: stack-overflow at std.kz:{BurnLine("std/std.kz", at)}\n");
+        Ran((run.Code, run.Output, rest), 1, [], $"error: stack-overflow at std/std.kz:{BurnLine("std/std.kz", at)}\n");
     }
 
     [Fact]
@@ -4084,7 +4084,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var run = BuildAndRun(text, Burning("runtime/common/runtime.kz", at), "actor-fault-scheduler");
         var (crashes, rest) = Logged(run.Error);
         Assert.Empty(crashes);
-        Ran((run.Code, run.Output, rest), 1, [], $"error: stack-overflow at runtime.kz:{BurnLine("runtime/common/runtime.kz", at)}\n");
+        Ran((run.Code, run.Output, rest), 1, [], $"error: stack-overflow at runtime/common/runtime.kz:{BurnLine("runtime/common/runtime.kz", at)}\n");
     }
 
     [Fact]
@@ -4126,7 +4126,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var run = BuildAndRun(text, Burning("runtime/common/runtime.kz", at), "actor-fault-copy");
         var (crashes, rest) = Logged(run.Error);
         Assert.Empty(crashes);
-        Ran((run.Code, run.Output, rest), 1, [], $"error: stack-overflow at runtime.kz:{BurnLine("runtime/common/runtime.kz", at)}\n");
+        Ran((run.Code, run.Output, rest), 1, [], $"error: stack-overflow at runtime/common/runtime.kz:{BurnLine("runtime/common/runtime.kz", at)}\n");
     }
 
     /// <summary>
@@ -4185,7 +4185,7 @@ public sealed class ActorTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var run = BuildAndRun(text, ListTests.Edited(edits), "actor-fault-heap-list");
         var (crashes, rest) = Logged(run.Error);
         Assert.Empty(crashes);
-        Ran((run.Code, run.Output, rest), 1, [], $"error: stack-overflow at runtime.kz:{LineOf("runtime/common/runtime.kz", edits, "    return Burn(n - 1) * 3 + n")}\n");
+        Ran((run.Code, run.Output, rest), 1, [], $"error: stack-overflow at runtime/common/runtime.kz:{LineOf("runtime/common/runtime.kz", edits, "    return Burn(n - 1) * 3 + n")}\n");
     }
 
     /// <summary>

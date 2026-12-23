@@ -58,12 +58,13 @@ namespace Kurz.Compiler.Build;
 public static partial class Command
 {
     /// <summary>What the command prints for a command line it cannot read.</summary>
-    public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] <file.kz> [-o <output>]\n"
-        + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] <file.kz> [-- <argument>...]\n"
+    public const string Usage = "usage: kurz --version [--verbose]\n       kurz build [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--report] [--timings] [--fine-timers] [<file.kz or folder>] [-o <output>]\n"
+        + "       kurz run [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [<file.kz or folder>] [-- <argument>...]\n"
         + "       kurz exec [--release] [--lines] [--cpu <name>] [--warnings-as-errors] \"<program text>\" [-- <argument>...]\n"
-        + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--format text|json] <file.kz>\n"
+        + "       kurz test [--release] [--lines] [--cpu <name>] [--warnings-as-errors] [--seed <N>] [--jobs <N>] [--filter <part>] [--only <tag>]... [--exclude <tag>]... [--allow-skips] [--format text|json] [<file.kz or folder>]\n"
         + "       kurz runtime-ir [--release] -o <file.ll> [--object <file.o>]\n"
-        + "       run and exec pass the words after -- to the program\n";
+        + "       run and exec pass the words after -- to the program\n"
+        + "       a folder that holds project.kz is one program of its .kz files, and the current folder is taken where none is named\n";
 
     private const string OnThePath = " on the path";
 
@@ -186,14 +187,14 @@ public static partial class Command
             }
         }
 
-        if (sourcePath is null)
+        if (ProgramPath.Of(sourcePath) is not { } program)
         {
             error.Write(Usage);
             return 1;
         }
 
-        outputPath ??= Builder.ExecutableBeside(sourcePath);
-        if (SamePath(sourcePath, outputPath))
+        outputPath ??= program.Executable;
+        if (program.Holds(outputPath))
         {
             error.Write($"error: the executable would be written over its source\n  note: both are {outputPath}\n  help: name another output with -o\n");
             return 1;
@@ -221,7 +222,7 @@ public static partial class Command
         var reported = new List<string>();
         var timings = timed ? new Timings() : null;
         using var timing = Timings.On(timings);
-        if (Read(sourcePath, error) is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), fatal, error, report: reported, fineTimers: fine) is not { } program)
+        if (program.Read(error) is not { } source || Compile(source, target, release, lines, CpuOf(cpu, find, error), fatal, error, report: reported, fineTimers: fine) is not { } emitted)
         {
             return 1;
         }
@@ -236,7 +237,7 @@ public static partial class Command
         var work = Directory.CreateTempSubdirectory("kurz-build-");
         try
         {
-            if (!Built(program, clang, work.FullName, outputPath, source.Name, error, split: timed))
+            if (!Built(emitted, clang, work.FullName, outputPath, source, error, split: timed))
             {
                 return 1;
             }
@@ -291,7 +292,7 @@ public static partial class Command
             }
         }
 
-        return sourcePath is null ? Usage1(error) : BuildAndRun(() => Read(sourcePath, error), program, release, lines, cpu, fatal, error, find, host, places);
+        return ProgramPath.Of(sourcePath) is not { } named ? Usage1(error) : BuildAndRun(() => named.Read(error), program, release, lines, cpu, fatal, error, find, host, places);
     }
 
     /// <summary>
@@ -394,7 +395,7 @@ public static partial class Command
             }
         }
 
-        if (sourcePath is null)
+        if (ProgramPath.Of(sourcePath) is not { } program)
         {
             return Usage1(error);
         }
@@ -406,7 +407,7 @@ public static partial class Command
         }
 
         var options = new TestOptions(filter, only, exclude, allowSkips, format == "json");
-        return BuildAndRun(() => Read(sourcePath, error), [], release, lines, cpu, fatal, error, find, host, places, tests: true, drawn, (jobs ?? Environment.ProcessorCount, output, options));
+        return BuildAndRun(() => program.Read(error), [], release, lines, cpu, fatal, error, find, host, places, tests: true, drawn, (jobs ?? Environment.ProcessorCount, output, options));
     }
 
     /// <summary>
@@ -525,7 +526,7 @@ public static partial class Command
         using (place)
         {
             var executable = Path.Combine(place.Directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
-            if (!Built(emitted, clang, place.Directory, executable, source.Name, error))
+            if (!Built(emitted, clang, place.Directory, executable, source, error))
             {
                 return 1;
             }
@@ -547,11 +548,11 @@ public static partial class Command
 
     /// <summary>
     /// Has clang build the program (<see cref="Builder.Build"/>); false with the failure written where it does not: each <c>asm</c> the
-    /// assembler refuses as the command writes a compile error, <c>asm-refused</c> at its line of the source named
-    /// <paramref name="sourceName"/> (R11, R12), and any other failure as clang's. Where <paramref name="split"/> holds, clang is called
+    /// assembler refuses as the command writes a compile error, <c>asm-refused</c> at its line of
+    /// <paramref name="source"/> (R11, R12), and any other failure as clang's. Where <paramref name="split"/> holds, clang is called
     /// twice, as <c>--timings</c> times the calls.
     /// </summary>
-    internal static bool Built(EmittedProgram program, Clang clang, string workingDirectory, string outputPath, string sourceName, TextWriter error, bool split = false)
+    internal static bool Built(EmittedProgram program, Clang clang, string workingDirectory, string outputPath, SourceText source, TextWriter error, bool split = false)
     {
         try
         {
@@ -562,7 +563,7 @@ public static partial class Command
         {
             foreach (var d in e.Refused)
             {
-                error.Write(d.At(sourceName) + "\n");
+                error.Write(d.At(source) + "\n");
             }
 
             return false;
@@ -588,30 +589,6 @@ public static partial class Command
         }
     }
 
-    /// <summary>The source at the path, or null where it cannot be read or is no text, with the failure written.</summary>
-    private static SourceText? Read(string sourcePath, TextWriter error)
-    {
-        using var timed = Timings.In(Phase.Read);
-        byte[] bytes;
-        try
-        {
-            bytes = File.ReadAllBytes(sourcePath);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            error.Write($"error: the source cannot be read\n  note: {e.Message}\n  help: name a Kurz source file that can be read\n");
-            return null;
-        }
-
-        var source = SourceText.FromBytes(sourcePath, bytes, out var invalid);
-        if (source is null)
-        {
-            error.Write(invalid!.At(sourcePath) + "\n");
-        }
-
-        return source;
-    }
-
     /// <summary>
     /// The program the compiler emits for the source and the CPU <paramref name="cpu"/> gives, or null where it refused it, with its lines
     /// written, named by the source's name, or where the CPU failed; in the build of <c>kurz test</c> (<paramref name="tests"/>), null for a
@@ -628,12 +605,17 @@ public static partial class Command
         {
             var failing = fatal && d.Kind == DiagnosticKind.Warning;
             linted |= failing;
-            error.Write((failing ? Diagnostic.Error(d.Id, d.Line, d.Message) : d).At(source.Name) + "\n");
+            error.Write((failing ? Diagnostic.Error(d.Id, d.Line, d.Message) : d).At(source) + "\n");
         }
 
         if (compilation.NoTest)
         {
-            error.Write($"error: no test in {source.Name}\n  help: write a test as `test \"name\" {{ ... }}` at the top level of the file\n");
+            error.Write($"error: no test in {source.Name}\n  help: write a test as `test \"name\" {{ ... }}` at the top level of {(source.Folder ? "a file of the folder" : "the file")}\n");
+        }
+
+        if (compilation.NoStart)
+        {
+            error.Write($"error: no top-level code in {source.Name}\n  note: the program starts at the statements at the top level of one of its files, and none has any\n  help: write them in one file of the folder\n");
         }
 
         return linted ? null : compilation.Program;
@@ -1006,7 +988,7 @@ public static partial class Command
         $"error: clang did not build the program\n  note: {e.Message.Replace("\n", "\n    ", StringComparison.Ordinal)}\n  help: check that the clang found runs; the compiler accepted the program, so a clang that runs and fails on it is the compiler's defect\n";
 
     /// <summary>Whether the two paths name one file, as the file system compares names: without regard to case on Windows.</summary>
-    private static bool SamePath(string a, string b) =>
+    internal static bool SamePath(string a, string b) =>
         string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>The lines of a search that refused the clang it found, or found none.</summary>

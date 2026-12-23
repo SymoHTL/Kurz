@@ -34,9 +34,9 @@ public sealed partial class Checker
         TopLevelInferred(statements, variables);
         foreach (var d in statements.OfType<CacheDeclaration>())
         {
-            if ((DeclaredNameClash(d.Name, variables) ?? (caches.TryGetValue(d.Name, out var before) ? $"that the cache at line {before.Line} declares" : null)) is { } clash)
+            if ((DeclaredNameClash(d.Name, variables) ?? (caches.TryGetValue(d.Name, out var before) ? $"that the cache at {Lined(before.Line)} declares" : null)) is { } clash)
             {
-                Report(ErrorIds.Redeclared, d.Line, $"`{d.Name}` is already declared: the cache at line {d.Line} declares a name {clash} (J16, V9)");
+                Report(ErrorIds.Redeclared, d.Line, $"`{d.Name}` is already declared: the cache at {Lined(d.Line)} declares a name {clash} (J16, V9)");
                 continue;
             }
 
@@ -61,7 +61,7 @@ public sealed partial class Checker
     }
 
     /// <summary>J16: the end of <c>redeclared</c> for a name a cache takes, which no variable and no parameter takes (F16).</summary>
-    private static string CacheTaken(CacheSymbol cache) => $"`{cache.Name}` is the cache declared at line {cache.Line}, and no variable takes its name (J16, F16)";
+    private string CacheTaken(CacheSymbol cache) => $"`{cache.Name}` is the cache declared at {Lined(cache.Line)}, and no variable takes its name (J16, F16)";
 
     /// <summary>
     /// J16: the types and the values of each cache's declaration, read once the names of J17 are made and before the bodies: the key a

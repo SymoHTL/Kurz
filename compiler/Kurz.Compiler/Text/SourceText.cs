@@ -1,7 +1,11 @@
+using System.Globalization;
 using System.Text;
 using Kurz.Compiler.Build;
 
 namespace Kurz.Compiler.Text;
+
+/// <summary>One file of a <see cref="SourceText"/>: its name as a diagnostic shows it, its text's start and end there, and the line of the text its first line is.</summary>
+public sealed record SourcePart(string Name, int Start, int End, int FirstLine);
 
 /// <summary>
 /// One source file as the compiler reads it (L1): UTF-8, a byte-order mark at the start skipped, and
@@ -16,10 +20,11 @@ public sealed class SourceText
 
     private readonly int[] lineStarts;
 
-    private SourceText(string name, string text)
+    private SourceText(string name, string text, IReadOnlyList<SourcePart>? files = null)
     {
         Name = name;
         Text = text;
+        Files = files ?? [new SourcePart(name, 0, text.Length, 1)];
         var starts = new List<int> { 0 };
         for (var i = 0; i < text.Length; i++)
         {
@@ -65,6 +70,47 @@ public sealed class SourceText
             invalidSource = Diagnostic.Error(ErrorIds.InvalidSource, LineOfFirstBadByte(bytes), "the file is not valid UTF-8");
             return null;
         }
+    }
+
+    /// <summary>The files of the text in their order, one but for the text of a folder (<see cref="FromFiles"/>).</summary>
+    public IReadOnlyList<SourcePart> Files { get; }
+
+    /// <summary>
+    /// F10: the files of one folder as one text, named <paramref name="name"/>, whose offsets and lines run on from file to file, so that a
+    /// line of it names one line of one file (<see cref="Place"/>) and what reads the program orders its lines as the files stand. A line
+    /// break stands after each file, so that the end of a file is on a line of its own file.
+    /// </summary>
+    public static SourceText FromFiles(string name, IReadOnlyList<SourceText> files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        var text = new StringBuilder();
+        var parts = new List<SourcePart>();
+        var line = 1;
+        foreach (var file in files)
+        {
+            parts.Add(new SourcePart(file.Name, text.Length, text.Length + file.Text.Length, line));
+            text.Append(file.Text).Append('\n');
+            line += file.LineCount;
+        }
+
+        return new SourceText(name, text.ToString(), parts) { Folder = true };
+    }
+
+    /// <summary>Whether the text is a folder's (<see cref="FromFiles"/>), which one file can make too, and no single file's.</summary>
+    public bool Folder { get; private init; }
+
+    /// <summary>A line as the text of a message or a report names it: <c>line 3</c>, and with its file, <c>line 3 of shop/users.kz</c>, where the text has several.</summary>
+    public string Lined(int line)
+    {
+        var (file, at) = Place(line);
+        return string.Create(CultureInfo.InvariantCulture, $"line {at}{(Files.Count > 1 ? $" of {file}" : string.Empty)}");
+    }
+
+    /// <summary>The file that holds a line of the text, by its name, and the line in that file; line 0, which no text has, stays 0 in the first file.</summary>
+    public (string File, int Line) Place(int line)
+    {
+        var part = Files.LastOrDefault(f => f.FirstLine <= line) ?? Files[0];
+        return (part.Name, line - part.FirstLine + 1);
     }
 
     /// <summary>The 1-based line that holds the character at <paramref name="offset"/>.</summary>

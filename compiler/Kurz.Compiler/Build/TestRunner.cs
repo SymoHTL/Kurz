@@ -16,10 +16,13 @@ namespace Kurz.Compiler.Build;
 /// </summary>
 public sealed record TestEntry(string Written, int Line, long Bound, string Name, IReadOnlyList<string> Tags, string? Skip)
 {
-    public bool Equals(TestEntry? other) =>
-        other is not null && (Written, Line, Bound, Name, Skip) == (other.Written, other.Line, other.Bound, other.Name, other.Skip) && Tags.SequenceEqual(other.Tags);
+    /// <summary>F10: the file of the test in a program of several files, as a compile error names it; null where it is the one the run names.</summary>
+    public string? File { get; init; }
 
-    public override int GetHashCode() => HashCode.Combine(Written, Line, Bound, Name, Skip, Tags.Count);
+    public bool Equals(TestEntry? other) =>
+        other is not null && (Written, Line, Bound, Name, Skip, File) == (other.Written, other.Line, other.Bound, other.Name, other.Skip, other.File) && Tags.SequenceEqual(other.Tags);
+
+    public override int GetHashCode() => HashCode.Combine(Written, Line, Bound, Name, Skip, File, Tags.Count);
 }
 
 /// <summary>
@@ -118,7 +121,7 @@ public static class TestRunner
             var clock = Stopwatch.StartNew();
             // a wait for a process takes at most int.MaxValue milliseconds, some 24 days, which a longer bound waits
             var run = Processes.Bounded(executable, [], workingDirectory, TimeSpan.FromTicks(Math.Min(tests[i].Bound / 100, int.MaxValue * TimeSpan.TicksPerMillisecond)), variables, whole: true);
-            return Read(run, tests[i], file, seed) with { Ms = clock.ElapsedMilliseconds };
+            return Read(run, tests[i], tests[i].File ?? file, seed) with { Ms = clock.ElapsedMilliseconds };
         }, (k, result) => ready(picked[k], result));
     }
 

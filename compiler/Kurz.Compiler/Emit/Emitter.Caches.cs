@@ -96,7 +96,7 @@ public sealed partial class Emitter
         var taken = fn.Label("cache.positive");
         fn.CondBranch(positive, taken, refused);
         fn.Block(refused);
-        fn.Emit($"call void {RuntimeFunction("CacheRefused")}(i32 {kind}, i64 {value}, %kz.str {StringValue(cache.Name)}, %kz.str {StringValue(unit.File)}, i32 {Number(cache.Line)})");
+        fn.Emit($"call void {RuntimeFunction("CacheRefused")}(i32 {kind}, i64 {value}, %kz.str {StringValue(cache.Name)}, {Site(cache.Line)})");
         fn.Unreachable();
         fn.Block(taken);
     }
@@ -117,7 +117,7 @@ public sealed partial class Emitter
         var result = fn.Alloca(Ir(value), "cache.value");
         var fill = fn.Alloca("ptr", "cache.fill", "null");
         var id = fn.Value($"load i64, ptr {cacheGlobals[cache]}");
-        var given = fn.Value($"call i32 {RuntimeFunction("CacheJoined")}(i64 {id}, ptr {types}, i64 {hash}, ptr {slot}, ptr {result}, ptr {fill}, %kz.str {StringValue(unit.File)}, i32 {Number(c.Line)})");
+        var given = fn.Value($"call i32 {RuntimeFunction("CacheJoined")}(i64 {id}, ptr {types}, i64 {hash}, ptr {slot}, ptr {result}, ptr {fill}, {Site(c.Line)})");
         var run = fn.Label("cache.fill");
         var done = fn.Label("cache.given");
         fn.CondBranch(fn.Value($"icmp ne i32 {given}, 0"), done, run);

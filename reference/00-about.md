@@ -99,7 +99,7 @@ corpus line of issue 586, comment 6993110710); the runner runs it with the seed 
 and builds it, where it is marked `// threads: 1`, with its ready actors first in, first out under that seed, on Linux and on
 Windows alike (Y11; §2, assumed there). `kurz test` takes a folder of case files with this header (Y13; §13, the owner, 2026-12-15, issue 833, TF3 of
 comment 7735492945, "Case files run by kurz test"), the header a contract of the toolchain, and reads the header of a
-single file that has one (Y13; §13, assumed there); this build reads one source file and no folder, and its `kurz test`
+single file that has one (Y13; §13, assumed there); this build reads one source file or the folder of a program (F10), no folder of case files, and its `kurz test`
 reads no header: a limit of this build.
 A case whose output follows one thread's order of its ready actors, first in, first out, carries the line `// threads: 1`, with which the runner
 runs it on one thread, while a case of `kurz test` without the line shows the order its seed 0 draws (Y11) (U35; §6, the owner, 2026-11-17, #519, comment 6946657505, Q5, "// threads: 1

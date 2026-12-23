@@ -1676,8 +1676,7 @@ print(Table.B)
 print(Table.A)
 ```
 
-No case: the place of a cycle across the files of a program, since the compiler reads one file of a
-program and a case is one file.
+No case: the place of a cycle across the files of a program, since a case is one file.
 
 ### K14 (decided, §4) Further constructors and fields without `mut`
 

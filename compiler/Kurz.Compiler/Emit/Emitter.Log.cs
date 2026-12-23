@@ -74,7 +74,7 @@ public sealed partial class Emitter
         fn.Block(check);
         fn.Terminate($"switch i8 {fn.Value($"load i8, ptr {state}")}, label %{resolve} [ i8 1, label %{done} i8 2, label %{on} ]");
         fn.Block(resolve);
-        var category = StringValue(site.Category ?? Path.GetFileNameWithoutExtension(unit.File));
+        var category = StringValue(site.Category ?? Path.GetFileNameWithoutExtension(Placed(c.Line).File));
         var enabled = fn.Value($"call i1 {RuntimeFunction("LogEnabled")}(%kz.str {category}, i32 {level})");
         fn.Emit($"store i8 {fn.Value($"select i1 {enabled}, i8 2, i8 1")}, ptr {state}");
         fn.CondBranch(enabled, on, done);

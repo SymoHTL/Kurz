@@ -27,7 +27,7 @@ public sealed partial class Checker
 
         if (tests.FirstOrDefault(x => x.Test.Name == t.Name).Test is { } first)
         {
-            Report(ErrorIds.Syntax, t.Line, $"a second test named {t.Written}, whose first stands at line {first.Line}: a test's name is its own (Y1)");
+            Report(ErrorIds.Syntax, t.Line, $"a second test named {t.Written}, whose first stands at {Lined(first.Line)}: a test's name is its own (Y1)");
         }
 
         var declaration = new FunctionDeclaration(t.Line, Modifiers.None, new Syntax.VoidType(t.Line), $"test {t.Written}", [], [], null, t.Body);

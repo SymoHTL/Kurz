@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Kurz.Compiler.Text;
 
 namespace Kurz.Compiler;
 
@@ -68,6 +69,14 @@ public sealed record Diagnostic(DiagnosticKind Kind, string Id, int Line, string
         _ => $"{file}:{Line}: not supported: {Message}",
     } + (Help is { } help ? $"\n  help: {help}" : string.Empty);
 
+    /// <summary>The diagnostic as the command writes it, <see cref="At(string)"/>, named by the file of <paramref name="source"/> that holds its line, and by the line there.</summary>
+    public string At(SourceText source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var (file, line) = source.Place(Line);
+        return (this with { Line = line }).At(file);
+    }
+
     /// <summary>The diagnostic as one line: <c>4: error syntax: ...</c>, <c>4: warning md5-insecure: ...</c>, or <c>4: not supported: ...</c>.</summary>
     public override string ToString() => Kind switch
     {
@@ -130,9 +139,9 @@ public sealed partial class DiagnosticBag
 }
 
 /// <summary>
-/// The ids of the error table in reference/12-errors.md, spelled as the table spells them, and the one
-/// id a rule names and keeps out of the table, L1's <c>invalid-source</c>: the table lists the ids a
-/// corpus case can expect, and no case can be a file that is not UTF-8. A compile error the compiler
+/// The ids of the error table in reference/12-errors.md, spelled as the table spells them, and the two
+/// ids a rule names and keeps out of the table, L1's <c>invalid-source</c> and F5's <c>second-top-level</c>: the table lists the ids a
+/// corpus case can expect, and no case can be a file that is not UTF-8 or a program of two files. A compile error the compiler
 /// reports carries one of these, and a run-time error of a produced program one of the run-time ids.
 /// </summary>
 public static class ErrorIds
@@ -211,6 +220,7 @@ public static class ErrorIds
     public const string NoPrimaryConstructor = "no-primary-constructor";
     public const string ConstructorMustChain = "constructor-must-chain";
     public const string FieldUnassigned = "field-unassigned";
+    public const string SecondTopLevel = "second-top-level"; // F5: a second file of a folder with top-level code
     public const string Syntax = "syntax";
     public const string InexactLiteral = "inexact-literal";
     public const string MissingMember = "missing-member";

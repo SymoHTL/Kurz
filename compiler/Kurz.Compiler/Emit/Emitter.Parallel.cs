@@ -148,8 +148,9 @@ public sealed partial class Emitter
             fn.Emit($"call void {RuntimeFunction("ReplyWaiter")}(ptr {reply})"); // the waiter before the message is queued
             fn.Emit($"store ptr {reply}, ptr {MessageField(message, queued, 2)}");
             OwnHeapStored(message, queued, null); // built in the child's heap, which no `ActorHeap` gave
-            var queuedAt = fn.Value($"select i1 {bounded}, i32 {Number(p.Line)}, i32 {Number(statement.Line)}"); // Z15: a deadline of the block passed raises at the block's line
-            fn.Emit($"call void {RuntimeFunction("ParallelQueued")}({ReferenceWords(reference)}, ptr {queued}, %kz.str {StringValue(unit.File)}, i32 {queuedAt}, i64 {now})");
+            var queuedIn = Placed(statement.Line);
+            var queuedAt = fn.Value($"select i1 {bounded}, i32 {Number(Placed(p.Line).Line)}, i32 {Number(queuedIn.Line)}"); // Z15: a deadline of the block passed raises at the block's line
+            fn.Emit($"call void {RuntimeFunction("ParallelQueued")}({ReferenceWords(reference)}, ptr {queued}, %kz.str {StringValue(queuedIn.File)}, i32 {queuedAt}, i64 {now})");
             started.Add(new StartedStatement(reply, replyType, values, queued, heap, statement.Line, taken.Count > 0));
         }
 
@@ -159,7 +160,7 @@ public sealed partial class Emitter
         foreach (var w in started)
         {
             At(w.Line);
-            kinds.Add(fn.Value($"call i32 {RuntimeFunction("ParallelWaited")}(ptr {w.Reply}, ptr {w.Message}, %kz.str {StringValue(unit.File)}, i32 {Number(w.Line)})"));
+            kinds.Add(fn.Value($"call i32 {RuntimeFunction("ParallelWaited")}(ptr {w.Reply}, ptr {w.Message}, {Site(w.Line)})"));
         }
 
         fn.Location = location;
@@ -527,7 +528,7 @@ public sealed partial class Emitter
         var on = fn.Label("turn.on");
         fn.CondBranch(fn.Value($"icmp ne i64 {fn.Value("load atomic i64, ptr %stop monotonic, align 8")}, 0"), check, on);
         fn.Block(check);
-        fn.Emit($"call void {RuntimeFunction("ParallelTurn")}(%kz.str {StringValue(unit.File)}, i32 {Number(line)})");
+        fn.Emit($"call void {RuntimeFunction("ParallelTurn")}({Site(line)})");
         fn.Branch(on);
         fn.Block(on);
     }
@@ -540,7 +541,7 @@ public sealed partial class Emitter
     private void TimedOutAt(string stop, int line)
     {
         At(line);
-        fn.Emit($"call void {RuntimeFunction("TimedOut")}(i64 {stop}, %kz.str {StringValue(unit.File)}, i32 {Number(line)})");
+        fn.Emit($"call void {RuntimeFunction("TimedOut")}(i64 {stop}, {Site(line)})");
         fn.Unreachable();
     }
 

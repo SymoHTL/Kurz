@@ -1891,7 +1891,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             {
                 var (code, written, error) = Processes.Capture(stage1.Executable, words, directory, CheckLimit);
                 Assert.Equal((1, ""), (code, written));
-                Assert.Contains(Toolchain.Lines(error), l => l.EndsWith("stage1 ir [--release] [--allow <grant>]... <file.kz> --runtime <runtime.ll> -o <file.ll>", StringComparison.Ordinal));
+                Assert.Contains(Toolchain.Lines(error), l => l.EndsWith("stage1 ir [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>", StringComparison.Ordinal));
             }
 
             File.WriteAllText(Path.Combine(directory, "other.ll"), "define void @f() {\n}\n");
@@ -1904,6 +1904,47 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             Assert.Equal(1, overCode);
             Assert.Equal("error: the IR would be written over its source", Toolchain.Lines(over)[0]);
             Assert.Equal("print(1)\n", File.ReadAllText(Path.Combine(directory, "program.kz")));
+        }
+        finally
+        {
+            Toolchain.Remove([directory]);
+        }
+    }
+
+    /// <summary>
+    /// F5, F10 (issue 904): the files <c>stage1 build</c> is given are one program: a function stands in another file than its call, the
+    /// line of a raise and each frame of its trace name their own file, an error names the file it stands in, and a second file with
+    /// top-level code is <c>second-top-level</c>; an output that is any of the sources is refused, and that source stays as it was.
+    /// </summary>
+    [Fact]
+    public void Stage_1_builds_the_files_it_is_given_into_one_program()
+    {
+        var directory = Path.Combine(stage1.Toolchain.Directory, "stage1-files");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "half.kz"), "// a line\nint Half(int n) {\n    return 8 / n\n}\n");
+            File.WriteAllText(Path.Combine(directory, "start.kz"), "\n\n\n\n\nprint(Half(2))\nprint(Half(0))\n");
+            File.WriteAllText(Path.Combine(directory, "second.kz"), "\nprint(1)\n");
+            File.WriteAllText(Path.Combine(directory, "wrong.kz"), "int Wrong() {\n    return missing\n}\n");
+            var program = Path.Combine(directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
+            string[] Words(params string[] files) => ["build", .. files, "--runtime", stage1.TestIr, "-o", program];
+            Assert.Equal((0, "", ""), Processes.Capture(stage1.Executable, Words("half.kz", "start.kz"), directory, CheckLimit));
+            var (code, written, error) = Processes.Capture(program, [], directory, CheckLimit);
+            Assert.Equal((1, "4"), (code, written.Trim()));
+            Assert.Equal(["error: divide-by-zero at half.kz:3", "  at Half in half.kz:3", "  at main in start.kz:7"], Toolchain.Lines(error));
+
+            var (secondCode, _, second) = Processes.Capture(stage1.Executable, Words("half.kz", "start.kz", "second.kz"), directory, CheckLimit);
+            Assert.Equal(1, secondCode);
+            Assert.StartsWith("second.kz:2: second-top-level: the program starts at line 6 of start.kz, ", second, StringComparison.Ordinal);
+            var (wrongCode, _, wrong) = Processes.Capture(stage1.Executable, Words("half.kz", "start.kz", "wrong.kz"), directory, CheckLimit);
+            Assert.Equal(1, wrongCode);
+            Assert.StartsWith("wrong.kz:2: unknown-name: ", wrong, StringComparison.Ordinal);
+
+            var (overCode, _, over) = Processes.Capture(stage1.Executable, ["build", "half.kz", "start.kz", "--runtime", stage1.TestIr, "-o", "start.kz"], directory, CheckLimit);
+            Assert.Equal(1, overCode);
+            Assert.Equal("error: the executable would be written over its source", Toolchain.Lines(over)[0]);
+            Assert.Equal("\n\n\n\n\nprint(Half(2))\nprint(Half(0))\n", File.ReadAllText(Path.Combine(directory, "start.kz")));
         }
         finally
         {

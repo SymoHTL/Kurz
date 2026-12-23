@@ -1,5 +1,5 @@
-// The compiler written in Kurz, stage 1 (compiler/README.md, "The compiler written in Kurz"). It reads one file of a subset of
-// Kurz: `print` of an `int`, a `long`, a `bool`, a `string`, a value of an `enum` and a `data` value; declarations, inferred,
+// The compiler written in Kurz, stage 1 (compiler/README.md, "The compiler written in Kurz"). It reads the files of a program
+// of a subset of Kurz: `print` of an `int`, a `long`, a `bool`, a `string`, a value of an `enum` and a `data` value; declarations, inferred,
 // typed and `mut`; `+`, `-`, `*`, `/` and `%` with their overflow, which a test build raises and a release build wraps;
 // comparisons and logic; `if`, `while` and `for` over a range; functions and their calls; `data` types, their values, fields,
 // equality and fields assigned through a `mut` variable, and enums, their values, equality, numbers and order. In that subset it
@@ -42,7 +42,7 @@ int Main(List<string> words) {
         } else if word == "-o" && building && output == "" && at + 1 < words.Count {
             at = at + 1
             output = words[at]
-        } else if word != "" && !word.StartsWith("-") && (!building || files.Count == 0) {
+        } else if word != "" && !word.StartsWith("-") {
             files.Add(word)
         } else {
             return Usage()
@@ -55,7 +55,7 @@ int Main(List<string> words) {
         return Usage()
     }
 
-    if building && output == files[0] {
+    if building && files.Contains(output) {
         mut made = "executable"
         if words[0] == "ir" {
             made = "IR"
@@ -105,17 +105,17 @@ int Main(List<string> words) {
     }
 
     if words[0] == "ir" {
-        return WriteIr(files[0], allow, runtime, output, release)
+        return WriteIr(files, allow, runtime, output, release)
     }
 
-    return Build(files[0], allow, runtime, output, release)
+    return Build(files, allow, runtime, output, release)
 }
 
 // R7, R16: the grants `--allow` takes, the ones the C# compiler reads: `raw`, `native` and `keywords`.
 bool IsGrant(string word) => word == "raw" || word == "native" || word == "keywords"
 
 int Usage() {
-    eprint("usage: stage1 build [--release] [--allow <grant>]... <file.kz> --runtime <runtime.ll> -o <output>\n       stage1 ir [--release] [--allow <grant>]... <file.kz> --runtime <runtime.ll> -o <file.ll>\n       stage1 check [--allow <grant>]... --runtime <runtime.ll> <file.kz>...")
+    eprint("usage: stage1 build [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <output>\n       stage1 ir [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>\n       stage1 check [--allow <grant>]... --runtime <runtime.ll> <file.kz>...\n       the files of build and ir are one program, and each file of check is one of its own")
     return 1
 }
 
@@ -156,47 +156,113 @@ Runtime | Fail LoadRuntime(string path) {
     return runtime
 }
 
-bool CheckFile(string file, List<string> allow, Runtime runtime) {
-    mut ok = false
-    match File.ReadAll(file) {
-        Bytes source => ok = Checked(file, source, allow, runtime)
-        IoError x => Failure("the source cannot be read", "{x}", "name a Kurz source file that can be read")
-    }
+// A file of a program: its path as the command names it, and its bytes.
+data Source(string Path, Bytes Text)
 
-    return ok
-}
+// F10: where a file stands in the program's lines: the lines of a program's files are counted on, the first line of a file after the
+// last one of the file before it, as the C# compiler's `SourceText.FromFiles` counts them, so that a line names its file too.
+data FilePart(string Path, int First)
 
-bool Checked(string file, Bytes source, List<string> allow, Runtime runtime) {
-    mut ok = false
-    match Compile(file, source, false, allow, runtime) {
-        Bytes ir => ok = ir.Count > 0
-        Fail f => Report(file, f)
-    }
-
-    return ok
-}
-
-void Report(string file, Fail f) {
-    if f.Id == "" {
-        eprint("{file}:{f.Line}: not supported: {f.Text}")
-    } else {
-        eprint("{file}:{f.Line}: {f.Id}: {f.Text}")
-    }
-}
-
-// `stage1 ir`: the IR of the module stage 1 makes of the file, nothing joined or linked to it, written to the output, which a build
-// of the compiler written in Kurz by itself compares with stage 1's (section 2, issue 763; the command and its spelling assumed);
-// 0, or 1 with the failure written.
-int WriteIr(string file, List<string> allow, Runtime runtime, string output, bool release) {
-    mut code = 1
-    match File.ReadAll(file) {
-        Bytes source => {
-            match Compile(file, source, release, allow, runtime) {
-                Bytes ir => code = Written(output, ir)
-                Fail f => Report(file, f)
+// The files the command names, read, in their order, or the failure of the first that cannot be read, written.
+List<Source> | Fail Sources(List<string> files) {
+    mut sources = List<Source>()
+    mut read = true
+    for file in files {
+        if read {
+            match File.ReadAll(file) {
+                Bytes text => sources.Add(Source(file, text))
+                IoError x => {
+                    Failure("the source cannot be read", "{x}", "name a Kurz source file that can be read")
+                    read = false
+                }
             }
         }
-        IoError x => Failure("the source cannot be read", "{x}", "name a Kurz source file that can be read")
+    }
+
+    if !read {
+        return Fail(0, "", "")
+    }
+
+    return sources
+}
+
+// Where each file stands in the program's lines.
+List<FilePart> Parts(List<Source> sources) {
+    mut parts = List<FilePart>()
+    mut first = 1
+    for s in sources {
+        parts.Add(FilePart(s.Path, first))
+        for b in s.Text {
+            if b == 10 {
+                first = first + 1
+            }
+        }
+
+        first = first + 1
+    }
+
+    return parts
+}
+
+// The place among the files of the one that holds a line of the program.
+int PartAt(List<FilePart> parts, int line) {
+    mut at = 0
+    while at + 1 < parts.Count && parts[at + 1].First <= line {
+        at = at + 1
+    }
+
+    return at
+}
+
+// A line of the program as its file counts it.
+int OwnLine(List<FilePart> parts, int line) => line - parts[PartAt(parts, line)].First + 1
+
+// A line as the text of a message names it, with its file in a program of several, as the C# compiler's `SourceText.Lined` does.
+string Lined(List<FilePart> parts, int line) {
+    if parts.Count == 1 {
+        return "line {line}"
+    }
+
+    return "line {OwnLine(parts, line)} of {parts[PartAt(parts, line)].Path}"
+}
+
+bool CheckFile(string file, List<string> allow, Runtime runtime) {
+    mut ok = false
+    match Sources([file]) {
+        List<Source> sources => {
+            match CompileAll(sources, false, allow, runtime) {
+                Bytes ir => ok = ir.Count > 0
+                Fail f => Report(Parts(sources), f)
+            }
+        }
+        Fail => ok = false
+    }
+
+    return ok
+}
+
+void Report(List<FilePart> parts, Fail f) {
+    place = "{parts[PartAt(parts, f.Line)].Path}:{OwnLine(parts, f.Line)}"
+    if f.Id == "" {
+        eprint("{place}: not supported: {f.Text}")
+    } else {
+        eprint("{place}: {f.Id}: {f.Text}")
+    }
+}
+
+// `stage1 ir`: the IR of the module stage 1 makes of the files, one program, nothing joined or linked to it, written to the output,
+// which a build of the compiler written in Kurz by itself compares with stage 1's (section 2, issue 763; the command and its spelling
+// assumed); 0, or 1 with the failure written.
+int WriteIr(List<string> files, List<string> allow, Runtime runtime, string output, bool release) {
+    mut code = 1
+    match Sources(files) {
+        List<Source> sources => {
+            match CompileAll(sources, release, allow, runtime) {
+                Bytes ir => code = Written(output, ir)
+                Fail f => Report(Parts(sources), f)
+            }
+        }
+        Fail => code = 1
     }
 
     return code
@@ -216,23 +282,19 @@ int Written(string output, Bytes ir) {
     return code
 }
 
-int Build(string file, List<string> allow, Runtime runtime, string output, bool release) {
-    mut source = Bytes()
-    mut read = true
-    match File.ReadAll(file) {
-        Bytes bytes => source = bytes
-        IoError x => {
-            Failure("the source cannot be read", "{x}", "name a Kurz source file that can be read")
-            read = false
-        }
+int Build(List<string> files, List<string> allow, Runtime runtime, string output, bool release) {
+    mut sources = List<Source>()
+    match Sources(files) {
+        List<Source> read => sources = read
+        Fail => sources = List<Source>()
     }
 
-    if !read {
+    if sources.Count == 0 {
         return 1
     }
 
     mut code = 1
-    match Linkable(file, source, release, allow, runtime) {
+    match Linkable(sources, release, allow, runtime) {
         Module made => {
             ir = made.Ir
             libraries = made.Libraries
@@ -251,7 +313,7 @@ int Build(string file, List<string> allow, Runtime runtime, string output, bool 
                 code = Clang(runtime, whole, output, libraries)
             }
         }
-        Fail f => Report(file, f)
+        Fail f => Report(Parts(sources), f)
     }
 
     return code
@@ -364,7 +426,8 @@ string Indented(string text) {
 // string, the count of a number's digits, their write and the take-over of a string's block), the functions it declares, and where it names an object, the
 // declaration of each function a program calls, by its name, the definition of each of its types, by its name, and the nodes
 // of its module's flags; the number of its compile unit, -1 where it has no line tables, the first number of metadata it leaves
-// free, its text, and the attribute of a probe of the stack after `uwtable` that its functions carry, "" where they carry none.
+// free, its text, the attribute of a probe of the stack after `uwtable` that its functions carry, "" where they carry none, and the
+// directory its compile unit names, "" where it names none.
 data Runtime(
     string Build,
     string Clang,
@@ -390,10 +453,11 @@ data Runtime(
     Bytes Ir,
     Map<string, string> Calls,
     Map<string, int> Numbers,
-    string Probe)
+    string Probe,
+    string Folder)
 
 // The runtime of the tests of stage 1, whose programs are read and not built: it names no function the IR defines.
-Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "")
+Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "", "")
 
 Runtime | Fail ReadRuntime(Bytes text) {
     n = text.Count
@@ -469,6 +533,7 @@ Runtime | Fail ReadRuntime(Bytes text) {
     mut nodeAt = Map<int, int>()
     mut moduleFlags = List<string>()
     mut unit = -1
+    mut folder = ""
     mut free = 0
     unitLine = "!llvm.dbg.cu = !\{!".Bytes
     flagsLine = "!llvm.module.flags = ".Bytes
@@ -573,6 +638,11 @@ Runtime | Fail ReadRuntime(Bytes text) {
                 free = id + 1
             }
 
+            // the first file the C# emitter names is the compile unit's own
+            if folder == "" {
+                folder = FolderOf(Trimmed(text, line, end))
+            }
+
             if object != "" {
                 nodeAt[id] = line
             }
@@ -630,7 +700,18 @@ Runtime | Fail ReadRuntime(Bytes text) {
         }
     }
 
-    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, digest, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls, numbers, probe)
+    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, digest, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls, numbers, probe, folder)
+}
+
+// The directory a node of a file names, `!1 = !DIFile(filename: "a.kz", directory: "/shop")`, as the node writes it, its escapes among it;
+// "" for any other node.
+string FolderOf(string node) {
+    parts = node.Split(", directory: \"")
+    if parts.Count != 2 || !parts[0].Contains(" = !DIFile(") || !parts[1].EndsWith("\")") {
+        return ""
+    }
+
+    return parts[1].Substring(0, parts[1].Bytes.Count - 2)
 }
 
 // The text of a line from `from` to `end`, without the carriage return a line of Windows ends in.
@@ -2087,14 +2168,15 @@ string Describe(Token t) {
     return "the end of a line"
 }
 
-Program | Fail ParseProgram(Cursor c) {
+// The declarations and the top-level code of one file; `named` holds the tests of the program read before it, by their names (Y1), and
+// `parts` where the program's files stand.
+Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart> parts) {
     mut functions = List<Function>()
     mut records = List<Record>()
     mut enums = List<Enumeration>()
     mut unions = List<Alias>()
     mut items = List<Stmt>()
     mut tests = List<Function>()
-    mut named = Map<string, int>()
     mut args = false
     mut spans = List<int>()
     mut statics = List<Static>()
@@ -2107,7 +2189,7 @@ Program | Fail ParseProgram(Cursor c) {
         t = Peek(c)
         n = TypeLength(c, 0)
         if IsWord(t, "test") && IsString(PeekAt(c, 1)) {
-            test = ParseTest(c, mut named)
+            test = ParseTest(c, mut named, parts)
             tests.Add(test)
         } else if StartsCBlock(c) {
             blocks.Add(t.Line)
@@ -2377,7 +2459,7 @@ bool | Fail NamesArgs(Cursor c, int start) {
 // Y1: `test "name" { ... }` at the top level, read as a `void` function of no parameters named `test`, which the build checks and
 // does not emit: a name with a hole, the empty name and a name an earlier test has are `syntax`, the first two at the line of the
 // `test`, as E4 reads them, and its block opens on the line of its name (C1).
-Function | Fail ParseTest(Cursor c, mut Map<string, int> named) {
+Function | Fail ParseTest(Cursor c, mut Map<string, int> named, List<FilePart> parts) {
     t = Take(c)
     name = Take(c)
     if name.Kind == Tk.Template {
@@ -2389,7 +2471,7 @@ Function | Fail ParseTest(Cursor c, mut Map<string, int> named) {
     }
 
     if named.ContainsKey(name.Text) {
-        return Fail(t.Line, "syntax", "a test named so stands on line {named[name.Text] ?? 0} (Y1)")
+        return Fail(t.Line, "syntax", "a test named so stands on {Lined(parts, named[name.Text] ?? 0)} (Y1)")
     }
 
     named[name.Text] = t.Line
@@ -4917,7 +4999,7 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // the names of the classes a `weak` reference of the file can point at (Pointed). `Fielded` is
 // whether every type of the file has its fields. `Allow` holds the grants of the file's package (R7), and `Raw` how many `raw` blocks stand around the code read.
 class Emit(
-    string File,
+    List<FilePart> Files,
     bool Release,
     Runtime Rt,
     mut List<Function> Functions,
@@ -4963,6 +5045,8 @@ class Emit(
     mut int Here,
     mut int Located,
     mut int FileMeta,
+    mut Map<string, int> FileNodes,
+    mut int ScopeFile,
     mut int TypeMeta,
     mut List<Value> Held,
     mut List<int> Regions,
@@ -5020,36 +5104,148 @@ class Emit(
 // union of the cases `Cases` names; in the arm of a `void` case nothing (2), and in an arm `else` that takes a `void` case nothing (3).
 data BareCase(int Kind, Value Value, List<Type> Cases)
 
-Bytes | Fail Compile(string file, Bytes source, bool release, List<string> allow, Runtime rt) {
-    module = Linkable(file, source, release, allow, rt)
+// The IR of a program of one file.
+Bytes | Fail Compile(string file, Bytes source, bool release, List<string> allow, Runtime rt) => CompileAll([Source(file, source)], release, allow, rt)
+
+// F10: the IR of a program of the files given.
+Bytes | Fail CompileAll(List<Source> sources, bool release, List<string> allow, Runtime rt) {
+    module = Linkable(sources, release, allow, rt)
     return module.Ir
 }
 
-// The module of a file, and the libraries its C functions come from (R16), which the link names.
+// The module of a program, and the libraries its C functions come from (R16), which the link names.
 data Module(Bytes Ir, List<string> Libraries)
 
-Module | Fail Linkable(string file, Bytes source, bool release, List<string> allow, Runtime rt) {
-    mut utf8 = false
-    match string.FromUtf8(source) {
-        string text => utf8 = text.Bytes.Count >= 0
-        InvalidUtf8 => utf8 = false
-    }
-
-    if !utf8 {
-        return Unsupported(1, "a file that is no UTF-8")
-    }
-
-    tokens = Lex(source, 1)
-    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens)))
-    mut once = List<int>()
-    for line in Lonely(tokens, program.Spans) {
-        // V5, R13: a field of a type's body and state outside a function are no variables, named once or not
-        if !FieldLine(program, line) {
-            once.Add(line)
+// F10: the module of a program of the files given, or its first error, at its line among the program's (Parts): each file is read to
+// its own end, so that no construct starts in one file and ends in another, and what they declare is one program's. The names of the C
+// functions are every file's before the first is parsed (CNames): the files whose words can be read, up to the first that cannot, whose
+// error comes in its turn.
+Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, Runtime rt) {
+    parts = Parts(sources)
+    mut lexed = List<List<Token>>()
+    mut cNames = List<string>()
+    for i in 0..<sources.Count {
+        if lexed.Count == i {
+            match Lex(sources[i].Text, parts[i].First) {
+                List<Token> read => {
+                    lexed.Add(read)
+                    cNames.AddRange(CNames(read))
+                }
+                Fail => { }
+            }
         }
     }
 
-    return Generate(file, release, allow, rt, program, once, Pointed(tokens))
+    mut named = Map<string, int>()
+    mut once = List<int>()
+    mut pointed = Map<string, int>()
+    mut starts = List<int>()
+    mut whole = Program(List<Function>(), List<Record>(), List<Enumeration>(), List<Alias>(), Block(List<Stmt>()), List<Function>(), false, List<int>(), List<Static>(), List<State>(), CBlocks(List<int>(), List<CFunction>(), List<int>()))
+    // every file is text before any is parsed, as the C# compiler reads them
+    for i in 0..<sources.Count {
+        source = sources[i].Text
+        first = parts[i].First
+        mut utf8 = false
+        match string.FromUtf8(source) {
+            string text => utf8 = text.Bytes.Count >= 0
+            InvalidUtf8 => utf8 = false
+        }
+
+        if !utf8 {
+            return Unsupported(first, "a file that is no UTF-8")
+        }
+    }
+
+    for i in 0..<sources.Count {
+        source = sources[i].Text
+        first = parts[i].First
+        if lexed.Count == i {
+            failed = Lex(source, first)
+            lexed.Add(failed)
+        }
+
+        tokens = lexed[i]
+        program = ParseProgram(Cursor(tokens, 0, first, cNames), mut named, parts)
+        for line in Lonely(tokens, program.Spans) {
+            // V5, R13: a field of a type's body and state outside a function are no variables, named once or not
+            if !FieldLine(program, line) {
+                once.Add(line)
+            }
+        }
+
+        for name, one in Pointed(tokens) {
+            pointed[name] = one
+        }
+
+        if program.Main.Items.Count > 0 {
+            starts.Add(StatementLine(program.Main.Items[0]))
+        }
+
+        if i == 0 {
+            whole = program
+        } else {
+            whole = JoinedProgram(whole, program)
+        }
+    }
+
+    made = Generate(parts, release, allow, rt, whole, once, pointed) else {
+        Fail f => return BesideStart(starts, f)
+    }
+    SecondStart(starts, parts)
+    return made
+}
+
+// F10: the program of the files before and of one more; `Spans` are places among one file's tokens, which nothing reads after them.
+Program JoinedProgram(Program a, Program b) {
+    mut functions = a.Functions
+    functions.AddRange(b.Functions)
+    mut records = a.Records
+    records.AddRange(b.Records)
+    mut enums = a.Enums
+    enums.AddRange(b.Enums)
+    mut unions = a.Unions
+    unions.AddRange(b.Unions)
+    mut items = a.Main.Items
+    items.AddRange(b.Main.Items)
+    mut tests = a.Tests
+    tests.AddRange(b.Tests)
+    mut statics = a.Statics
+    statics.AddRange(b.Statics)
+    mut states = a.States
+    states.AddRange(b.States)
+    mut blocks = a.C.Lines
+    blocks.AddRange(b.C.Lines)
+    mut declared = a.C.Functions
+    declared.AddRange(b.C.Functions)
+    mut own = a.C.Own
+    own.AddRange(b.C.Own)
+    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own))
+}
+
+// F5, F10: the top-level code of a program stands in one file, where it starts, and the first statement of a second file that holds
+// some is `second-top-level` (section 8, the owner, 2026-12-23, issue 904, comment 7985405154, "The one with top-level code
+// (Recommended)"); the C# compiler gives that error for each further file and beside every other error of the program, so this one gives
+// it where no other error is found, and says `not supported` where a third file holds some too.
+void | Fail SecondStart(List<int> starts, List<FilePart> parts) {
+    if starts.Count < 2 {
+        return
+    }
+
+    if starts.Count > 2 {
+        return Unsupported(starts[1], "`second-top-level` in a program that holds a third file with top-level code")
+    }
+
+    return Fail(starts[1], "second-top-level", "the program starts at {Lined(parts, starts[0])}, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)")
+}
+
+// The verdict on a program with another error: that error, or `not supported` where a second file holds top-level code too, since the C#
+// compiler gives both.
+Fail BesideStart(List<int> starts, Fail f) {
+    if starts.Count < 2 || f.Id == "" {
+        return f
+    }
+
+    return Unsupported(starts[1], "`second-top-level` in a program that holds a second error")
 }
 
 // Section 3, R3: the classes a `weak` reference of the file can point at, by their names: the word after each `weak` of the file and of the
@@ -5155,6 +5351,11 @@ List<int> | Fail Lonely(List<Token> tokens, List<int> spans) {
     }
 
     mut lines = List<int>()
+    if tokens.Count < 2 {
+        // a file that holds nothing, whose one token is its end
+        return lines
+    }
+
     last = tokens.Count - 1
     for i in 1..<last {
         t = tokens[i]
@@ -5222,8 +5423,8 @@ int FirstNode(Runtime rt) {
     return rt.Free
 }
 
-Module | Fail Generate(string file, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed) {
-    e = Emit(file, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>())
+Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed) {
+    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -5255,7 +5456,7 @@ Bytes | Fail Generated(Emit e, Program program) {
     linked = e.Rt.Object != ""
     Declarations(e)
     if e.Rt.Unit >= 0 {
-        e.FileMeta = Metadata(e, "!DIFile(filename: \"{Escaped(e.File)}\", directory: \".\")")
+        e.FileMeta = Metadata(e, FileText(e, 0))
         e.TypeMeta = Metadata(e, "!DISubroutineType(types: !\{})")
         if linked {
             // a compile unit of the module's own, and the flags of the runtime's module, which name the version and the form of the
@@ -5307,7 +5508,7 @@ Bytes | Fail Generated(Emit e, Program program) {
         }
     }
 
-    e.FileText = Constant(e, e.File)
+    e.FileText = Constant(e, e.Files[0].Path)
     e.TrueText = Constant(e, "true")
     e.FalseText = Constant(e, "false")
     main = Subprogram(e, "main", "kz.main", 1)
@@ -6025,7 +6226,8 @@ Type CFunctionType(Emit e, string id) {
 // and `ExitError`.
 void | Fail BuiltIns(Emit e) {
     tokens = Lex(BuiltInText().Bytes, 1)
-    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens)))
+    mut named = Map<string, int>()
+    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens)), mut named, e.Files)
     for x in program.Enums {
         if !e.EnumAt.ContainsKey(x.Id) && !e.RecordAt.ContainsKey(x.Id) {
             e.EnumAt[x.Id] = e.Enums.Count
@@ -8997,7 +9199,7 @@ void Line(Emit e, string text) {
     e.Body = ""
     if e.Scope >= 0 && text.StartsWith("  ") {
         if e.Located < 0 {
-            e.Located = Metadata(e, "!DILocation(line: {e.Here}, column: 0, scope: !{e.Scope})")
+            e.Located = Metadata(e, "!DILocation(line: {OwnLine(e.Files, e.Here)}, column: 0, scope: !{ScopeAt(e, e.Here)})")
         }
 
         body = "{body}{text}, !dbg !{e.Located}\n"
@@ -9050,10 +9252,73 @@ string Subprogram(Emit e, string name, string symbol, int line) {
         return ""
     }
 
-    e.Scope = Metadata(e, "distinct !DISubprogram(name: \"{name}\", linkageName: \"{symbol}\", scope: !{e.FileMeta}, file: !{e.FileMeta}, line: {line}, type: !{e.TypeMeta}, scopeLine: {line}, spFlags: DISPFlagDefinition, unit: !{e.Unit})")
+    e.ScopeFile = PartAt(e.Files, line)
+    file = FileNode(e, e.ScopeFile)
+    own = OwnLine(e.Files, line)
+    e.Scope = Metadata(e, "distinct !DISubprogram(name: \"{name}\", linkageName: \"{symbol}\", scope: !{file}, file: !{file}, line: {own}, type: !{e.TypeMeta}, scopeLine: {own}, spFlags: DISPFlagDefinition, unit: !{e.Unit})")
     e.Here = line
     e.Located = -1
     return " !dbg !{e.Scope}"
+}
+
+// F10: the node of a file of the program in the line tables, by its place among them, each made at its first use but the first file's,
+// which the compile unit names.
+int FileNode(Emit e, int at) {
+    if at == 0 {
+        return e.FileMeta
+    }
+
+    known = e.FileNodes["{at}"] ?? -1
+    if known >= 0 {
+        return known
+    }
+
+    node = Metadata(e, FileText(e, at))
+    e.FileNodes["{at}"] = node
+    return node
+}
+
+// The text of a file's node. Its directory is the compile unit's, since LLVM keeps any other apart and a trace would write it before the
+// name: `.` in a unit of the module's own, and the one the runtime's unit names where its text is joined.
+string FileText(Emit e, int at) {
+    mut folder = "."
+    if e.Rt.Object == "" && e.Rt.Folder != "" {
+        folder = e.Rt.Folder
+    }
+
+    return "!DIFile(filename: \"{Escaped(e.Files[at].Path)}\", directory: \"{folder}\")"
+}
+
+// F10: the scope an instruction of a line stands in: its function's, or where the line is another file's, as a statement of the top-level
+// code of a file after the first is, whose function `main` stands at the program's first line, a node of that function's in the file, as
+// the C# emitter's `Location` writes it.
+int ScopeAt(Emit e, int line) {
+    at = PartAt(e.Files, line)
+    if at == e.ScopeFile {
+        return e.Scope
+    }
+
+    key = "{e.Scope} {at}"
+    known = e.FileNodes[key] ?? -1
+    if known >= 0 {
+        return known
+    }
+
+    node = Metadata(e, "!DILexicalBlockFile(scope: !{e.Scope}, file: !{FileNode(e, at)}, discriminator: 0)")
+    e.FileNodes[key] = node
+    return node
+}
+
+// The place a raise or a write by code passes to the runtime: the constant of the name of the file that holds the line, and the line as
+// that file counts it (F10).
+string Site(Emit e, int line) {
+    at = PartAt(e.Files, line)
+    mut file = e.FileText
+    if at > 0 {
+        file = Constant(e, e.Files[at].Path)
+    }
+
+    return "%kz.str {file}, i32 {OwnLine(e.Files, line)}"
 }
 
 string Temp(Emit e) {
@@ -10262,7 +10527,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.File, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries)
+Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -10308,6 +10573,8 @@ void Restored(Emit e, Emit s) {
     e.Here = s.Here
     e.Located = s.Located
     e.FileMeta = s.FileMeta
+    e.FileNodes = s.FileNodes
+    e.ScopeFile = s.ScopeFile
     e.TypeMeta = s.TypeMeta
     e.Held = s.Held
     e.Regions = s.Regions
@@ -10365,7 +10632,7 @@ void | Fail EmitPrint(Emit e, Print p) {
     // N9: `print` is a call that runs no code of the program but a `Text()`, which Showable counts (QuietRan)
     QuietRan(e)
     shown = ShowOf(e, v)
-    Line(e, "  call void {Callee(e, e.Rt.Print)}(i32 {p.Fd}, %kz.str {shown.Ir}, %kz.str {e.FileText}, i32 {p.Line})")
+    Line(e, "  call void {Callee(e, e.Rt.Print)}(i32 {p.Fd}, %kz.str {shown.Ir}, {Site(e, p.Line)})")
     if shown.Made {
         Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {shown.Ir})")
     }
@@ -11150,7 +11417,7 @@ void | Fail EmitThrow(Emit e, Throw t) {
     }
 
     text = ThrownText(e, v, t.Line)
-    Line(e, "  call void {Fn(e, "rt.common.Throw.")}(%kz.str {text}, %kz.str {e.FileText}, i32 {t.Line})")
+    Line(e, "  call void {Fn(e, "rt.common.Throw.")}(%kz.str {text}, {Site(e, t.Line)})")
     Line(e, "  unreachable")
     Ended(e)
 }
@@ -11420,7 +11687,7 @@ Value | Fail Condition(Emit e, Expr x) {
 }
 
 void Raise(Emit e, string id, int line) {
-    Line(e, "  call void {Callee(e, e.Rt.Raise)}(%kz.str {Constant(e, id)}, %kz.str {e.FileText}, i32 {line})")
+    Line(e, "  call void {Callee(e, e.Rt.Raise)}(%kz.str {Constant(e, id)}, {Site(e, line)})")
     Line(e, "  unreachable")
 }
 
@@ -14287,7 +14554,7 @@ Value | Fail EmitRecord(Emit e, Call c) {
             // K14: a constructor of the body, a function given the block that is made after its arguments (Called)
             made = Called(e, c, f, c.Args, "new")
             if !f.Pub && e.Class != r.Id {
-                return Fail(c.Line, "not-visible", "the constructor of `{r.Id}` at line {f.Line} has no `pub` and is called outside its class (F9, K14)")
+                return Fail(c.Line, "not-visible", "the constructor of `{r.Id}` at {Lined(e.Files, f.Line)} has no `pub` and is called outside its class (F9, K14)")
             }
 
             return made
@@ -19712,7 +19979,7 @@ Value CutOf(Emit e, Value text, Value start, Value length, int line) {
     Open(e, outside)
     Raise(e, "index-out-of-range", line)
     Open(e, inside)
-    Line(e, "  call void {Fn(e, "rt.common.NotCharBoundary.")}(i64 {cut}, %kz.str {e.FileText}, i32 {line})")
+    Line(e, "  call void {Fn(e, "rt.common.NotCharBoundary.")}(i64 {cut}, {Site(e, line)})")
     Line(e, "  unreachable")
     Open(e, whole)
     t = Temp(e)
@@ -20854,7 +21121,7 @@ Value | Fail FileCall(Emit e, Call m) {
     Line(e, "  br label %{done}")
     Open(e, done)
     failure = Got(e, "load i64, ptr {cut}")
-    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {failure}, %kz.str {e.FileText}, i32 {m.Line})")
+    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {failure}, {Site(e, m.Line)})")
     return Value(whole, Got(e, "load {Ir(whole)}, ptr {slot}"), false)
 }
 
@@ -21011,7 +21278,7 @@ Value | Fail WriteCall(Emit e, Call m) {
     Line(e, "  store {Ir(whole)} {MakeUnion(e, whole, VoidType(), "")}, ptr {slot}")
     Line(e, "  br label %{done}")
     Open(e, done)
-    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {Got(e, "load i64, ptr {cut}")}, %kz.str {e.FileText}, i32 {m.Line})")
+    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {Got(e, "load i64, ptr {cut}")}, {Site(e, m.Line)})")
     return Value(whole, Got(e, "load {Ir(whole)}, ptr {slot}"), false)
 }
 
@@ -21056,7 +21323,7 @@ Value | Fail CommandCall(Emit e, Call m) {
     // the union in the literal structure the C# emitter's call and the runtime's definition name (UnionIr)
     given = UnionIr(e, ShapeOf(e, whole))
     Line(e, "  store {given} {Got(e, "call {given} {Fn(e, "rt.sys.CommandOutput.")}(ptr {run}, ptr {failed})")}, ptr {result}")
-    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {Got(e, "load i64, ptr {failed}")}, %kz.str {e.FileText}, i32 {m.Line})")
+    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {Got(e, "load i64, ptr {failed}")}, {Site(e, m.Line)})")
     widen = Label(e)
     done = Label(e)
     Line(e, "  br i1 {Got(e, "icmp eq i8 {Got(e, "load i8, ptr {result}")}, {TagOf(e, RecordType("IoError"))}")}, label %{widen}, label %{done}")
@@ -22480,6 +22747,142 @@ test "a test is checked as a function of no parameters and not emitted, its name
     check(Verdict("n = 1\ntest \"top\" \{\n    check n == 1\n}\nprint(n)\n") == "3 unknown-name")
 }
 
+// The files `a.kz`, `b.kz` and so on of a program, of the texts given.
+List<Source> Several(List<string> texts) {
+    names = ["a.kz", "b.kz", "c.kz"]
+    mut sources = List<Source>()
+    for i in 0..<texts.Count {
+        sources.Add(Source(names[i], texts[i].Bytes))
+    }
+
+    return sources
+}
+
+// What stage 1 says of a program of several files: `ok`, or the file, the line and the id of its failure, and its text.
+string VerdictOfAll(List<string> texts) {
+    sources = Several(texts)
+    parts = Parts(sources)
+    mut verdict = "ok"
+    match CompileAll(sources, false, Granted(), Unbuilt()) {
+        Bytes ir => verdict = "ok {ir.Count > 0}"
+        Fail f => {
+            mut id = f.Id
+            if id == "" {
+                id = "not supported"
+            }
+
+            verdict = "{parts[PartAt(parts, f.Line)].Path} {OwnLine(parts, f.Line)} {id}: {f.Text}"
+        }
+    }
+
+    return verdict
+}
+
+// Whether the IR stage 1 writes for a program of several files on the runtime given holds the text given.
+bool AllWrite(List<string> texts, Runtime rt, string part) {
+    mut found = false
+    match CompileAll(Several(texts), false, List<string>(), rt) {
+        Bytes ir => found = string.FromUtf8Lossy(ir).Contains(part)
+        Fail => found = false
+    }
+
+    return found
+}
+
+test "the files of a program see each other's declarations in any order, and each is read to its own end (F10)" {
+    check(VerdictOfAll(["print(Twice(P(3).X))\nprint(Kind.B)\n", "int Twice(int n) => n * Two()\n", "data P(int X)\nenum Kind \{ A, B }\nint Two() => 2\n"]) == "ok true")
+    check(VerdictOfAll(["int Twice(int n) => n * 2\n", "print(Twice(3))\n"]) == "ok true")
+    check(VerdictOfAll(["print(1)\n", "class Node(weak Leaf? Up)\n", "class Leaf(int N)\n"]) == "ok true")
+    // a named union, a `static` field, `args` and a test each in a file after the first
+    program = ["int First() => 1\n", "union Shape(Dot, Bar)\ndata Dot(int X)\ndata Bar(int Y)\nclass Total(int N) \{\n    pub static int Base = 4\n}\n", "Shape s = Dot(1)\nprint(\"\{s}\{Total.Base + First()}\{args.Count}\")\n"]
+    check(VerdictOfAll(program) == "ok true")
+    check(AllWrite(program, Unbuilt(), "rt.sys.Arguments."))
+    check(VerdictOfAll(["print(1)\n", "test \"t\" \{\n    check missing\n}\n"]).StartsWith("b.kz 2 unknown-name: "))
+    // state outside a function, a C function called by the name of its parameter and one written in the C calling convention, each
+    // in a file after the one that names it (R13, R16)
+    check(VerdictOfAll(["raw \{\n    count = count + abs(value: -3)\n    print(count)\n}\nprint(Own(4))\n", "static mut int count = 5\nextern \"C\" \{\n    int abs(int value)\n}\n", "extern \"C\" int Own(int x) => x + 1\n"]) == "ok true")
+    check(VerdictOfAll(["extern \"C\" (int) => int f = Own\nraw \{\n    print(f(4))\n}\n", "extern \"C\" int Own(int x) => x + 1\n"]) == "ok true")
+    check(VerdictOfAll(["raw \{\n    print(abs(other: -3))\n}\n", "extern \"C\" \{\n    int abs(int value)\n}\n"]).StartsWith("a.kz 2 "))
+    check(AllWrite(["class Leaf(int N)\nprint(Leaf(1).N)\n", "class Node(weak Leaf? Up)\n", "int F() => 1\n"], Unbuilt(), "%\"stage1.b.Leaf\" = type \{ i64, i64, i32 }"))
+    // the brace the first file lacks is not the one the second holds, and a file with no newline at its end ends all the same
+    check(VerdictOfAll(["void F() \{\n    print(1)\n", "}\nF()\n"]).StartsWith("a.kz 3 "))
+    check(VerdictOfAll(["int One() => 1", "print(One())"]) == "ok true")
+    // a file that holds nothing, one that holds no word, and a program that is one
+    check(VerdictOfAll(["", "print(1)\n", "\n// nothing\n"]) == "ok true")
+    check(Verdict("") == "ok true")
+}
+
+test "an error of a program of several files stands at the line of its own file, and a text that names a line names its file" {
+    check(VerdictOfAll(["print(1)\nprint(2)\n", "int F() \{\n    return missing\n}\n"]).StartsWith("b.kz 2 unknown-name: "))
+    check(VerdictOfAll(["print(1)\n", "", "int F() => missing\n"]).StartsWith("c.kz 1 unknown-name: "))
+    check(VerdictOfAll(["test \"adds\" \{\n    check true\n}\n", "\ntest \"adds\" \{\n    check true\n}\n"]) == "b.kz 2 syntax: a test named so stands on line 1 of a.kz (Y1)")
+    check(VerdictOfAll(["print(1)\nint F(int n) => n\n", "int F(int m) => m\n"]).StartsWith("b.kz 1 duplicate-function: "))
+    check(VerdictOfAll(["print(C().N)\n", "class C(int N) \{\n    C() : this(1) \{\n    }\n}\n"]).Contains(" at line 2 of b.kz has no `pub`"))
+    check(Lined([FilePart("t.kz", 1)], 7) == "line 7")
+    check(VerdictOfAll(["print(1)\n", "int F() \{\n    x = 1\n    return 2\n}\n"]).StartsWith("b.kz 2 unused-variable: "))
+    // a second error in another file, which the C# compiler gives too (Alone)
+    check(VerdictOfAll(["print(missing)\n", "int F() \{\n    return 2\n}\n"]).StartsWith("a.kz 1 unknown-name: "))
+    check(VerdictOfAll(["print(missing)\n", "int F() \{\n    x = 1\n    return 2\n}\n"]).StartsWith("a.kz 1 not supported: "))
+}
+
+test "the top-level code stands in one file, and a second file with some is second-top-level at its first statement (F5, F10)" {
+    check(VerdictOfAll(["int F() => 1\n", "\nprint(F())\nprint(2)\n", "int G() => 1\n\nprint(G())\n"]) == "c.kz 3 second-top-level: the program starts at line 2 of b.kz, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)")
+    // the C# compiler gives an error for each further file, so that two are more than the first this compiler gives
+    check(VerdictOfAll(["print(1)\n", "print(2)\n", "print(3)\n"]).StartsWith("b.kz 1 not supported: "))
+    check(VerdictOfAll(["x = 1\n", "print(2)\n"]).StartsWith("b.kz 1 not supported: "))
+    check(VerdictOfAll(["int F() \{\n}\nprint(1)\n", "print(2)\n"]).StartsWith("b.kz 1 not supported: "))
+    check(VerdictOfAll(["print(missing)\n", "print(2)\n"]).StartsWith("b.kz 1 not supported: "))
+    // a file that is no text is said before an error of any other file, which the C# compiler does not read then
+    mut broken = Several(["print(\n"])
+    mut torn = Bytes()
+    torn.Add(255)
+    broken.Add(Source("b.kz", torn))
+    match CompileAll(broken, false, Granted(), Unbuilt()) {
+        Bytes => check(false)
+        Fail f => check(f.Text == "a file that is no UTF-8")
+    }
+
+    // what this compiler does not read is said at its own line
+    check(VerdictOfAll(["int F(int x) => x\nprint(F(x: 1))\n", "print(2)\n"]).StartsWith("a.kz 2 not supported: an argument by the name"))
+    check(VerdictOfAll(["x = 1\nprint(missing)\n", "print(2)\n"]).StartsWith("a.kz 2 not supported: "))
+    // a test, a type and a function are declarations, and no code that starts a program
+    check(VerdictOfAll(["print(1)\n", "test \"t\" \{\n    check true\n}\ndata P(int X)\nint F() => 1\n"]) == "ok true")
+}
+
+test "a raise, a print and a line of the line tables name the file they stand in and its own line (F10)" {
+    texts = ["int Half(int n) => 8 / n\n", "\nprint(Half(2))\n", "int Third(int n) => 9 / n\n"]
+    check(AllWrite(texts, Unbuilt(), "constant [4 x i8] c\"a.kz\""))
+    check(AllWrite(texts, Unbuilt(), "constant [4 x i8] c\"c.kz\""))
+    // three files, each with a constant of its name: the first file's is the first constant, and a print of the second passes line 2
+    check(AllWrite(texts, Unbuilt(), "i64 4 }, i32 2)"))
+    check(!AllWrite(texts, Unbuilt(), "i64 4 }, i32 4)"))
+    mut tables = Unbuilt()
+    match ReadRuntime("{TestRuntime("List")}!llvm.dbg.cu = !\{!0}\n!0 = distinct !DICompileUnit()\n!12 = !\{}\n".Bytes) {
+        Runtime r => tables = r
+        Fail => check(false)
+    }
+
+    // `main` stands in the first file, whose scope a node of the second takes for its statement; a function stands in its own
+    check(AllWrite(texts, tables, "!DIFile(filename: \"a.kz\", directory: \".\")"))
+    check(AllWrite(texts, tables, "!DILexicalBlockFile(scope: !"))
+    check(AllWrite(texts, tables, "!DILocation(line: 2, column: 0, scope: !"))
+    check(!AllWrite(texts, tables, "line: 3, "))
+    check(!AllWrite(texts, tables, "line: 5, "))
+    // the function of the third file, whose first line is the program's sixth
+    check(AllWrite(texts, tables, "!DIFile(filename: \"c.kz\", directory: \".\")"))
+    check(AllWrite(texts, tables, "linkageName: \"f.Third.6\""))
+    check(!AllWrite(texts, tables, "line: 6, ") && !AllWrite(texts, tables, "scopeLine: 6, "))
+    check(!AllWrite([texts[1]], tables, "!DILexicalBlockFile("))
+    // where the runtime's text is joined, every file stands in the directory its unit names, the first file's
+    match ReadRuntime("{TestRuntime("List")}!llvm.dbg.cu = !\{!0}\n!0 = distinct !DICompileUnit()\n!1 = !DIFile(filename: \"r\", directory: \"a\\5Cb\")\r\n!12 = !DIFile(filename: \"s\", directory: \"c\")\n".Bytes) {
+        Runtime r => {
+            check(AllWrite(texts, r, "!DIFile(filename: \"a.kz\", directory: \"a\\5Cb\")"))
+            check(AllWrite(texts, r, "!DIFile(filename: \"c.kz\", directory: \"a\\5Cb\")"))
+        }
+        Fail => check(false)
+    }
+}
+
 test "a class is made, its fields read, a mut one assigned through any reference, and every reference holds its one block" {
     program = "class Counter(mut int Count)\na = Counter(0)\nb = a\na.Count = 5\nprint(b.Count)\n"
     check(Verdict(program) == "ok true")
@@ -23250,7 +23653,7 @@ test "a data type and an enum named as a name every file sees are redeclared at 
 test "a variable, a parameter and a loop's variable named as a name every file sees are not supported" {
     mut names = List<string>()
     names.Add("gauge")
-    rt = Runtime("check", "", "", names, "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "")
+    rt = Runtime("check", "", "", names, "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "", "")
     check(VerdictOn("gauge = 1\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("mut gauge = 1\ngauge = 2\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("print(F(1))\nint F(int gauge) => gauge\n", rt) == "2 not supported")
@@ -26164,7 +26567,7 @@ test "the library a block of C functions names is linked where a function of it 
 
 List<string> Libraries(string text) {
     mut libraries = List<string>()
-    match Linkable("t.kz", text.Bytes, false, Granted(), Unbuilt()) {
+    match Linkable([Source("t.kz", text.Bytes)], false, Granted(), Unbuilt()) {
         Module m => libraries = m.Libraries
         Fail f => libraries.Add(f.Text)
     }

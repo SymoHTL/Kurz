@@ -412,7 +412,7 @@ public sealed partial class Emitter
         var negative = fn.Label("negative");
         fn.CondBranch(fn.Value($"icmp sge i32 {value}, 0"), fine, negative);
         fn.Block(negative);
-        fn.Emit($"call void {RuntimeFunction("NegativeCount")}(%kz.str {StringValue(name)}, i64 {fn.Value($"sext i32 {value} to i64")}, %kz.str {StringValue(unit.File)}, i32 {Number(line)})");
+        fn.Emit($"call void {RuntimeFunction("NegativeCount")}(%kz.str {StringValue(name)}, i64 {fn.Value($"sext i32 {value} to i64")}, {Site(line)})");
         fn.Unreachable();
         fn.Block(fine);
     }

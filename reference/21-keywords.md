@@ -1650,8 +1650,8 @@ adds an entry stands at the top level of a file, and the entries are read in the
 paths, then of the uses in each file (§9, Q12 (a), Q13 (a), Q14 (a)). The list is a top-level variable of
 the keyword's package, a list of the template value's type, which code reads as any list, and the build
 fills it from the uses it reads (§9, the owner, 2026-11-28, issue 667, comment 7240123573, Q27 (a)).
-While the build reads one file, the file is the keyword's package (§9, the owner, 2026-11-29, issue 667,
-comment 7253278614, Q32 (a)). The author declares the list at the top level with its type and no value,
+While the build reads no package, the one file it reads is the keyword's package (§9, the owner, 2026-11-29, issue 667,
+comment 7253278614, Q32 (a)), and the files of a folder that is a program (F10) are together *(assumed, §9)*. The author declares the list at the top level with its type and no value,
 `List<Route> routes`, and it is read-only, so that a change of it is the error a change of a variable
 without `mut` is (§9, Q33 (a), Q39 (a), and Q40 of comment 7255855111). That form declares a list only
 where an `into` names it, and elsewhere it is an error (§9, Q40, "else an error"): `List<int> xs` that no
@@ -3114,7 +3114,7 @@ pull request 747, comment 7543424866, Q-b).
 Every declaring use is made before any top-level code runs, in the order of the files' paths and then of
 their lines (two paths compared by their bytes, as the package writes them, with `/` between their parts
 *(assumed, §9: the owner's instruction of 2026-12-09, issue 39, comment 7543506745, which takes Q-f (a) of
-comment 7533279169; this build reads one file)*), so the top-level code reads the name before the use's line too (§9, Q41): the use's code runs
+comment 7533279169)*), so the top-level code reads the name before the use's line too (§9, Q41): the use's code runs
 once there, the statements beside the declaration among them (§9, Q55), for any value of plain data (§9,
 Q60), when the program starts and never in the build. A making that fails, a `throw` or a crash, stops the
 program before the first line of the top-level code, with the exit and the text such a failure has in the
