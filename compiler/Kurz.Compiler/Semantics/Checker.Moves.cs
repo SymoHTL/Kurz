@@ -403,7 +403,7 @@ public sealed partial class Checker
         if (model.IsDeclaredName(value, out var declaredName))
         {
             // J17: a text of its own that names the declaring use (the owner, 2026-12-04, issue 713, comment 7406714338, Q62)
-            reachable($"`{declaredName.Name}` is declared by the use of `{declaredName.Word}` at {Lined(declaredName.Line)} of this file, an immutable value of the top level (J17)");
+            reachable($"`{declaredName.Name}` is declared by the use of `{declaredName.Word}` at {Lined(declaredName.Line)}, an immutable value of the top level (J17)");
             return null;
         }
 

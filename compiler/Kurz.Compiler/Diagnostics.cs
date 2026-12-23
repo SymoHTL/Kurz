@@ -140,8 +140,8 @@ public sealed partial class DiagnosticBag
 
 /// <summary>
 /// The ids of the error table in reference/12-errors.md, spelled as the table spells them, and the two
-/// ids a rule names and keeps out of the table, L1's <c>invalid-source</c> and F5's <c>second-top-level</c>: the table lists the ids a
-/// corpus case can expect, and no case can be a file that is not UTF-8 or a program of two files. A compile error the compiler
+/// ids a rule names and keeps out of the table, L1's <c>invalid-source</c> and F5's <c>second-top-level</c>: of the compile errors the
+/// table lists the ids a corpus case can expect, and no case can be a file that is not UTF-8 or a program of two files. A compile error the compiler
 /// reports carries one of these, and a run-time error of a produced program one of the run-time ids.
 /// </summary>
 public static class ErrorIds

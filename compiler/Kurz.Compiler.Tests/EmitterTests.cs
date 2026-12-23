@@ -967,7 +967,7 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Assert.DoesNotMatch(@"call void @""?rt\.common\.ThreadsRead\b", plain.Ir);
             InOrder(arch, "Cores", Body(@"rt\.sys\.Cores"), @"call void @GetSystemInfo\(ptr %", @"sext i32 32 to i64", @"load i32, ptr %",
                 @"call ptr @GetCurrentProcess\(\)", @"call i32 @GetProcessGroupAffinity\(ptr %[\w.]+, ptr %[\w.]+, ptr null\)", @"call i32 @GetLastError\(\)",
-                @"icmp eq i32 %[\w.]+, 122\b", @"load i16, ptr %v\.groups\b", @"icmp sgt i32 %[\w.]+, %[\w.]+", @"call i32 @GetActiveProcessorCount\(i16 -1\)",
+                @"icmp eq i32 %[\w.]+, 122\b", @"load i16, ptr %v\.groups\b", @"icmp sgt i32 %[\w.]+, %[\w.]+", @"call i32 @GetActiveProcessorCount\(i16 zeroext -1\)",
                 @"call ptr @GetCurrentProcess\(\)",
                 @"call i32 @GetProcessAffinityMask\(ptr %[\w.]+, ptr %[\w.]+, ptr %[\w.]+\)",
                 @"call i32 @QueryInformationJobObject\(ptr null, i32 15, ptr %[\w.]+, i32 8, ptr null\)", @"\b9999\b", @"\b10000\b", @"ret i32 1\b");
@@ -1635,6 +1635,29 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
             Assert.All(defines, d => Assert.Contains(" uwtable", d, StringComparison.Ordinal));
             Assert.All(defines, d => Assert.Equal(target == Target.Linux, d.Contains(" \"probe-stack\"=\"inline-asm\"", StringComparison.Ordinal)));
         }
+    }
+
+    [Fact]
+    public void A_bool_of_a_c_function_carries_its_attribute_where_llvm_reads_it()
+    {
+        // R16, issue 906: after a parameter's type, and nowhere in the type of a function, which a call of a C function with `...` writes
+        // out; a result C gives carries none (issue 916)
+        var ir = Emit("extern \"C\" {\n    bool Wire(bool on, ...)\n}\n\nraw {\n    print(Wire(true, 1))\n}\n", "raw", "native").Ir;
+        Assert.Contains("declare i1 @Wire(i1 zeroext, ...)", ir, StringComparison.Ordinal);
+        Assert.Contains("call i1 (i1, ...) @Wire(i1 zeroext true, i32 1)", ir, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_integer_narrower_than_an_int_crosses_to_c_extended_by_its_caller()
+    {
+        // R16, issue 916: C code of x86-64 Linux reads the whole register, so a bare `i8` of -1 arrived as 255. What C gives, a result and a
+        // parameter of the program's function, says nothing of the rest of its register, since C extends neither on Windows and on Arm
+        var ir = Emit("extern \"C\" {\n    short Wire(sbyte a, byte b, short c, ushort d, int e)\n}\n\nextern \"C\" byte Same(byte n) {\n    return n\n}\n\nraw {\n    print(Wire(1, 2, 3, 4, 5))\n    print(Same(4))\n    f = Same\n    print(f(5))\n}\n", "raw", "native").Ir;
+        Assert.Contains("declare i16 @Wire(i8 signext, i8 zeroext, i16 signext, i16 zeroext, i32)", ir, StringComparison.Ordinal);
+        Assert.Contains("call i16 @Wire(i8 signext 1, i8 zeroext 2, i16 signext 3, i16 zeroext 4, i32 5)", ir, StringComparison.Ordinal);
+        Assert.Matches(@"define [^\n]*zeroext i8 @[^\n]*Same[^\n]*\(i8 %p0\)", ir);
+        Assert.Matches(@"= call i8 @[^\n]*Same[^\n]*\(i8 zeroext 4\)", ir);
+        Assert.Matches(@"= call i8 %[^\n]*\(i8 zeroext 5\)", ir);
     }
 
     [Fact]

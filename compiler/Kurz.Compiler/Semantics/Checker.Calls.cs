@@ -3631,7 +3631,7 @@ public sealed partial class Checker
     {
         if (candidates.Count > 1)
         {
-            var reasons = candidates.Select(x => x.Form is { } form ? $"  `{form}`: {WhyNot(x, pres)}" : $"  `{Signature(x.Function!)}` at {Lined(x.Function!.Line)}: {WhyNot(x, pres)}");
+            var reasons = candidates.Select(x => x.Form is { } form ? $"  `{form}`: {WhyNot(x, pres)}" : $"  `{Signature(x.Function!)}` at {DeclaredAt(x.Function!.Line, x.Function.Declaration is { } d && std is not null && std.model.HasFunction(d))}: {WhyNot(x, pres)}");
             var named = candidates[0].Function is { } f ? $"the functions named `{f.Name}`" : $"the forms of `{(c.Callee is NameExpression type ? type.Name : ((MemberAccess)c.Callee).Member)}`"; // X15: a constructor's forms, `TextBuilder`'s
             Report(ErrorIds.ArgumentMismatch, c.Line, $"the call fits none of {named} (F13):\n{string.Join("\n", reasons)}");
             return;

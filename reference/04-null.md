@@ -1219,7 +1219,7 @@ and makes it nullable again from that line on, so a use after it needs a new che
 value to the variable the loop has just checked. The record marks as *(assumed)* what else
 counts as such an assignment: handing the variable to a `mut` parameter (M7), as `ref` does in
 C#, and a call of a `mut` method (M5) on a value that a narrowed path runs through, `n.Cut()` after
-`if n.Tail != null`, which ends what was known of every path through `n` and leaves `n` itself as it was. The order
+`if n.Tail != null`, which ends what was known of every path through `n` and leaves `n` itself as it was, but where `n` is a `mut` parameter, whose check that call ends too (N9). The order
 counts inside a test too: a `mut` argument that the test runs after it read the variable ends what the
 test would show of it, as in `a?.Email == Clear(mut a)`, and after an assignment in an arm the value
 assigned says what is known of the variable, so that one that is not `null` keeps it narrowed
@@ -1406,7 +1406,8 @@ Case: [null/unchecked.kz](../corpus/null/unchecked.kz)
 
 N3 narrows a path of fields. A path whose every step is a field of a `data` value, or a field that
 is neither `mut` nor `weak`, changes only through what the function itself does to it (N7), where it starts
-at a variable of the function's own. Three
+at no `mut` parameter and at no `this` of a `mut` method of a `data` type: no call the path is not handed to ends a check of
+one from a variable of the function's own or from a parameter without `mut`. Three
 kinds of path can change behind its back: one through a `mut` field of a class instance, which a
 call can assign through another reference (K2), one through a `weak` reference, whose target a
 call or an assignment can free (R3), and one read through a `mut` parameter, `this` of a `mut` method of a
@@ -1423,10 +1424,11 @@ nothing strong need hold the target). The narrowing lasts only up to the
 next call and the next assignment, in the order the program runs them: a test directly followed by
 the use is fine, and a second use after a call takes a variable of its own. On a path with no `weak`
 reference in it, a call that runs no code of the program and assigns no field, `print(1)` or `xs.Add(1)`, and an
-assignment of a plain variable, `n = 1`, are no such end, while a call of a function the program declares is one
+assignment of a plain variable that the path does not start at, `n = 1`, are no such end (one of the variable it starts at ends it, N7), while a call of a function the program declares is one
 whatever its body does (§4, the owner, 2026-12-23, issue 905, comment 7985405503, "Only ones that matter", against
 ending it at every one and against reading each called body). A call with a function value, an instance of a class or a
-value that holds one among its arguments is an end, since it can run the function or the instance's `Text()` or `==`; a
+value that holds one among its arguments is an end, since it can run the function or the instance's `Text()` or `==`, and
+so is one with an argument whose type is a type parameter or holds one, `ts.Add(t)`, which can be an instance; a
 plain variable is one the function declares itself, and an assignment of a `mut` parameter, which names a place of the
 caller's that can be the field the path reads, is an end; and a path with a `weak` reference in it ends at each of them,
 since a count let go of there can free the target *(assumed, §4: these three readings)*. A path with a `weak`

@@ -148,9 +148,11 @@ public sealed partial class Emitter
             fn.Emit($"call void {RuntimeFunction("ReplyWaiter")}(ptr {reply})"); // the waiter before the message is queued
             fn.Emit($"store ptr {reply}, ptr {MessageField(message, queued, 2)}");
             OwnHeapStored(message, queued, null); // built in the child's heap, which no `ActorHeap` gave
-            var queuedIn = Placed(statement.Line);
-            var queuedAt = fn.Value($"select i1 {bounded}, i32 {Number(Placed(p.Line).Line)}, i32 {Number(queuedIn.Line)}"); // Z15: a deadline of the block passed raises at the block's line
-            fn.Emit($"call void {RuntimeFunction("ParallelQueued")}({ReferenceWords(reference)}, ptr {queued}, %kz.str {StringValue(queuedIn.File)}, i32 {queuedAt}, i64 {now})");
+            var (blockIn, blockAt) = Placed(p.Line);
+            var (statementIn, statementAt) = Placed(statement.Line);
+            var queuedAt = fn.Value($"select i1 {bounded}, i32 {Number(blockAt)}, i32 {Number(statementAt)}"); // Z15: a deadline of the block passed raises at the block's line
+            var queuedIn = blockIn == statementIn ? StringValue(blockIn) : fn.Value($"select i1 {bounded}, %kz.str {StringValue(blockIn)}, %kz.str {StringValue(statementIn)}");
+            fn.Emit($"call void {RuntimeFunction("ParallelQueued")}({ReferenceWords(reference)}, ptr {queued}, %kz.str {queuedIn}, i32 {queuedAt}, i64 {now})");
             started.Add(new StartedStatement(reply, replyType, values, queued, heap, statement.Line, taken.Count > 0));
         }
 

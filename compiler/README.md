@@ -537,10 +537,11 @@ Any other command line gets the usage on standard error and the exit code 1:
 since no source grants itself one (R7) *(assumed: the option and its spelling)*; the C# compiler takes the same grants from its own
 caller.
 
-The files `build` and `ir` are given are one program (F10), read in the order given, each to its own end: what one declares the
+The files `build` and `ir` are given are one program (F10), read in the order given, which the caller makes the order of their paths, the one `kurz build`
+reads a folder's files in (F10), for both compilers to place an error in the same file, each to its own end: what one declares the
 others see, an error, a raise and a frame of a trace name the file and its own line, and the first statement of a second file that
-holds top-level code is `second-top-level` (F5), `not supported` where a third holds some too or the program holds any other error, since the
-C# compiler gives a second error there. Stage 1 reads no folder: the files are named, where `kurz build` finds the ones of a folder
+holds top-level code is `second-top-level` (F5), `not supported` where a third holds some too or the check finds any other error, since the
+C# compiler gives a second error there; no error of the check stands beside a `syntax` error of a file, in both. Stage 1 reads no folder: the files are named, where `kurz build` finds the ones of a folder
 that holds `project.kz` *(assumed: the files on the command line)*.
 
 `ir`, a stable tool, takes the words of `build` and writes the IR of the module `build` makes of the files to the output, nothing
@@ -731,7 +732,7 @@ holds no instance, and a read gives the instance with a count of its own, or `nu
 walks among them; `weak-value` before another type and `weak-not-nullable` without the `?` (R5); a test of `null` shows such a
 path not null, which a call, a write of an item of a list or a map and the end of a block that declares a variable end, and nothing where
 its condition runs a call, as the C# checker reads it (N3, R4); a class that holds one in a field, directly, in a list, in a `data`
-value or in a map whose values are such `data` values, compares by identity where it names no fields with `equal by` (K4); and
+value or in a map whose values hold one, in a list or a `data` value, compares by identity where it names no fields with `equal by` (K4); and
 `mut-required` for a call of a method that changes a list or a map through a variable that is `weak` (M5). It reads a `raw` block, `raw-not-allowed` where its caller names no grant `raw`, and in it, else
 `raw-required` (R7), what reads or writes raw memory: `*p` and `p[i]` with an `int` or a `long`, each read and written as the type `p`
 points to, `.Pointer` of a string and of a list, `string.Allocate` and `string.FromRaw`, and `List<T>.Allocate` and `List<T>.FromRaw`,
@@ -785,8 +786,8 @@ of a postfix `else`, each from what held before them, whose ends a path reaches 
 an instance and of a `data` value whose type declares `Text()` among them, and an assignment after its value end what was known of a path through a `mut` field of an
 instance, as the C# checker's `CallRan` reads them (N9), but for a call that runs no code of the program and is given no instance,
 `print(1)` among them, and an assignment of a variable the function declares, which end it for a path through a `weak` reference
-alone (`QuietRan`, `EndWeak`), and so do a comparison that reaches a class with an `equal by` and an access
-of a map keyed by one, which the C# checker reads as calls (K5); the arm of `null` in a `match`, which over a type that holds no `null`
+alone (`QuietRan`, `EndWeak`); a comparison that reaches a class with an `equal by` and an access
+of a map keyed by one end it for every path through a `mut` field, as calls of code of the program, which the C# checker reads them as (K5); the arm of `null` in a `match`, which over a type that holds no `null`
 no value reaches, with no error, and a second one `unreachable-arm` (N1, O8); the text of a value that may be `null`, `null`
 where it is, in a hole with a format too (A4, X13); a string's `IndexOf` and a list's `IndexOf` of an item, an `int?` that is
 `null` where none is found, and `argument-mismatch` for an integer the items' type does not take (X1, X9, N1, F14); a nullable
@@ -924,7 +925,7 @@ checker reads again from less, `null` where no type stands or where a type holds
 values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a map's other members, a `for` of one name over a map,
 whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
 pointer to a `data` value, a union or a value of an enum, `&` before a field, an item or what a pointer points to, the text of a value that holds a pointer and `==`, `Contains` and
-`IndexOf` on one, a pointer as a map's value or a case of a named union, `n + p`, state outside a function of a `data` type,
+`IndexOf` on one, a pointer as a map's value or a case of a named union, state outside a function of a `data` type,
 the address of one and a variable named as one, a variable named as a C function, a lambda where the type of a C function stands, a
 comparison of two C functions and the text of one, the value of a C function that takes `...`, a name that starts with `_`, a call of a C function
 whose arguments do not fit its parameters, a default value of a parameter and an argument by name but for a C declaration's, a `raw` block without the
@@ -4070,7 +4071,7 @@ ask about it.
 
 A diagnostic is one of three kinds. A compile error carries an id from the table of
 `reference/12-errors.md`, or one of the two ids a rule names and keeps out of the table, L1's
-`invalid-source` and F5's `second-top-level` (the table lists the ids a case can expect, and no case can be a file that is not
+`invalid-source` and F5's `second-top-level` (of the compile errors the table lists the ids a case can expect, and no case can be a file that is not
 UTF-8 or a program of two files), and the line the reference's E1 names; a corpus case pins both and never the message,
 which is free to improve. The front end raises ten ids of the table, `syntax`, `semicolon`,
 `reserved-word`, `braces-required`, `unknown-escape`, `block-indentation`, and the keywords'
@@ -5444,14 +5445,14 @@ round can ask about it by the rule's id.
   2026-11-02, #110, comment 6573113786).
 - N9: a path through a `mut` field of an instance, and one that starts at a `mut` parameter, `this` of a `mut` method of a
   `data` type among them (the owner, 2026-12-23, issue 886, comment 7985093524; the parameter itself *(assumed)*), is narrowed up to the next call or assignment of
-  any kind, a copy by `with` that computes a field of the body again (D16), `print` and an interpolation that holds an instance among the calls (A5), so a lambda,
+  any kind, a copy by `with` that computes a field of the body again (D16), `print` and an interpolation of an instance, of a `data` value whose type or one derived from it declares `Text()`, or of a type parameter whose limit does, among the calls (A5), so a lambda,
   which runs after them, knows nothing of such a path; but a call of a function or a member the compiler writes that runs no
   code of the program (`RunsCode`), `print(1)` and `xs.Add(1)` among them, with no function value, no instance and no value that holds one among its
   arguments (`AssignsNothing`), and an assignment of a variable the function declares (`AssignsOwn`), end it only for a path with
   a `weak` reference in it (the owner, 2026-12-23, issue 905, comment 7985405503; the arguments, the `mut` parameter whose
-  assignment ends it and the `weak` path *(assumed)*); a path through fields without `mut` keeps its
+  assignment ends it and the `weak` path *(assumed)*); a path through fields without `mut` that starts at no `mut` parameter keeps its
   narrowing, as N7 reads it. A read of a property is such a call, in a test of `null` too, and a path through a property is
-  no path a test narrows (K7, issue 893). A comparison shows a path through a `mut` field, or one that starts at a `mut` parameter, only where no call and no assignment runs in it after its
+  no path a test narrows (K7, issue 893). A comparison shows a path through a `mut` field, or one that starts at a `mut` parameter, only where no call and no assignment that ends the check of such a path, as the sentence before has it, any one for a path with a `weak` reference, runs in it after its
   read of the path, in the other side or in the index of a `?[` (issue 897), and any path only where no `mut` argument and no assignment in
   an arm changes it there (N7), as in `a?.Email == Clear(mut a)`, whose chain M7 holds nothing of. A call of a `mut` method on a value, after `?.` too, ends what was
   known of the paths through that value and keeps what was known of the value itself (N7, issue 886). An assignment ends it after its value, and a write into a list or a map

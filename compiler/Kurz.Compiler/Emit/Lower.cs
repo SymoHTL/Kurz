@@ -130,8 +130,25 @@ internal static class Lower
         return 32;
     }
 
-    /// <summary>The type of a parameter or a result in a declaration of the C calling convention: a <c>bool</c> is C's <c>_Bool</c>, one byte with its high bits zero, as clang declares it.</summary>
-    public static string CType(KurzType type) => type is PrimitiveType { Kind: Primitive.Bool } ? "i1 zeroext" : IrType(type);
+    /// <summary>
+    /// The attribute that extends a type narrower than a C <c>int</c> in its register (issue 916): a signed integer by its sign, an unsigned
+    /// one and a <c>bool</c>, C's <c>_Bool</c>, by zeros; null for every other type. What the program gives C carries it, an argument and the
+    /// result of a function of the program, since C code of x86-64 Linux reads the whole register, where clang extends each. What C gives
+    /// the program, a result and a parameter of a function of the program, is written as its <see cref="IrType"/>, since the attribute would say that C
+    /// extended it: clang extends a <c>bool</c> alone on Windows and nothing on Arm, and the low bits are the value everywhere.
+    /// </summary>
+    private static string? Extension(KurzType type) => type is not PrimitiveType p ? null : p.Kind switch
+    {
+        Primitive.Bool or Primitive.Byte or Primitive.UShort => "zeroext",
+        Primitive.SByte or Primitive.Short => "signext",
+        _ => null,
+    };
+
+    /// <summary>The type of an argument that crosses to C, at a call and in the declaration the call names, its attribute (<see cref="Extension"/>) after the type.</summary>
+    public static string CType(KurzType type) => Extension(type) is { } extension ? $"{IrType(type)} {extension}" : IrType(type);
+
+    /// <summary>The type of the result in the definition of a function of the C calling convention, as <see cref="CType"/>, its attribute before the type, where LLVM reads a result's (issue 906).</summary>
+    public static string CResult(KurzType type) => Extension(type) is { } extension ? $"{extension} {IrType(type)}" : IrType(type);
 
     /// <summary>A text that names a type inside a quoted IR identifier.</summary>
     public static string Mangle(KurzType type) => type.Text.Replace('"', '\'');

@@ -13659,7 +13659,7 @@ thread static mut long testWordsCount = 0
 thread static mut long testWordsRoom = 0
 
 // The run of the tests of a program under `kurz test`, which the emitted top-level code calls in place of the program's statements,
-// which do not run (Y2, D1): the `count` tests of the table `table` in its order, the order of the file, each entry 56 bytes, the
+// which do not run (Y2, D1): the `count` tests of the table `table` in its order, that of the files' paths and in each the file's own, each entry 56 bytes, the
 // test's function, its name as written, a `string`'s two words, its line in its file, its seed and its file's name. Each test runs in an actor of its
 // own, a child of the top-level code with the policy `stop`, named `test` (Q2, F2), as Rust's harness runs each test on a thread of
 // its own and catches its panic (`TestRan`). It passes where its actor answered, and fails where that actor crashed, the words of the

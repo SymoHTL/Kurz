@@ -466,6 +466,9 @@ public sealed partial class Checker
     /// <summary>A line as a message's text names it, with its file in a program of several (F10, <see cref="SourceText.Lined"/>).</summary>
     internal string Lined(int line) => source?.Lined(line) ?? $"line {line}";
 
+    /// <summary>The line of a declaration as a message's text names it: of the program's, <see cref="Lined"/>, and of one <c>std/</c> declares, whose lines are no lines of the program, with its own file.</summary>
+    private string DeclaredAt(int line, bool ofStd) => ofStd && std?.source is { } theirs ? $"line {line} of {theirs.Name}" : Lined(line);
+
     /// <summary>
     /// F5, F10: the top-level code of a program stands in one file, where it starts, as C#'s top-level statements do (CS8802); the first
     /// statement of each further file that holds some is <c>second-top-level</c> (section 8, the owner, 2026-12-23, issue 904, comment

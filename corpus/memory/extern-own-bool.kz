@@ -1,0 +1,13 @@
+// expect: output
+// | false
+// | true
+// allow: raw native
+// rules: R16, R17
+
+extern "C" bool Even(int n) => n % 2 == 0
+
+extern "C" (int) => bool even = Even
+print(Even(3))
+raw {
+    print(even(4))
+}

@@ -951,7 +951,8 @@ as §3 marks them)*. `p - q` takes two pointers of one pointee type, others bein
 divides the distance in bytes by the size of the pointee; `p - n` wraps as `p + n` does; `&x` of a
 variable that is not `mut` gives a pointer through which a write is a misuse of `raw` code, and so is
 a read or a write through a pointer whose value a sweep or a return freed, outside the guarantees
-(R7) *(assumed: as §3 marks them)*. A pointer can be `null` (`int* p = null`), and `p == null` compares outside `raw`; N2's check does
+(R7) *(assumed: as §3 marks them)*. `n + p` is `p + n`, and its two sides run in the order they are
+written *(assumed: as §3 marks it)*. A pointer can be `null` (`int* p = null`), and `p == null` compares outside `raw`; N2's check does
 not apply to it, since a pointer type is no `T?`, and a read or a write through `null` is a misuse of
 `raw` code. A pointer points to a number, a `bool`, another pointer or `extern "C"` data; a pointer
 to a class, a list, a string or a `data` value that holds counted references, `&x` of a variable of
@@ -1002,6 +1003,28 @@ raw {
     *p = 7
 }
 print(n)
+```
+
+Case: [memory/pointer-number-first.kz](../corpus/memory/pointer-number-first.kz)
+```kurz
+int Number() {
+    print("number")
+    return 1
+}
+
+int* Same(int* place) {
+    print("pointer")
+    return place
+}
+
+mut n = 5
+p = &n
+q = 3 + p
+print(q == p + 3)
+print(q - p)
+// the two sides run in the order they are written
+r = Number() + Same(p)
+print(r - p)
 ```
 
 Case: [memory/pointer-parameter.kz](../corpus/memory/pointer-parameter.kz)
@@ -1918,6 +1941,17 @@ print(Twice(4))
 // the header grants `allow native`, and a call of the package's own C function by its name needs no `raw` block (R16)
 ```
 
+Case: [memory/extern-own-bool.kz](../corpus/memory/extern-own-bool.kz)
+```kurz
+extern "C" bool Even(int n) => n % 2 == 0
+
+extern "C" (int) => bool even = Even
+print(Even(3))
+raw {
+    print(even(4))
+}
+```
+
 Case: [memory/extern-own-not-allowed.kz](../corpus/memory/extern-own-not-allowed.kz)
 ```kurz
 extern "C" long Twice(long x) {
@@ -1952,6 +1986,18 @@ extern "C" {
 // the two clash by their name alone, whatever their parameters, since a C declaration has one name (R16)
 ```
 
+Case: [memory/c-function-type-declared.kz](../corpus/memory/c-function-type-declared.kz)
+```kurz
+extern "C" {
+    int abs(int n)
+}
+
+extern "C" (int) => int f = abs
+raw {
+    print(f(-6))
+}
+```
+
 Case: [memory/c-function-type.kz](../corpus/memory/c-function-type.kz)
 ```kurz
 // a value of the type is the name of a function of the C calling convention (R17), which R16 states
@@ -1980,6 +2026,10 @@ value must be non-null in Rust, so that a declaration where C may give `null` ta
 *(assumed: as §13 marks them)*.
 
 Case: [memory/c-function-type.kz](../corpus/memory/c-function-type.kz)
+
+Case: [memory/c-function-type-declared.kz](../corpus/memory/c-function-type-declared.kz)
+
+Case: [memory/extern-own-bool.kz](../corpus/memory/extern-own-bool.kz)
 
 Case: [memory/c-function-type-nullable.kz](../corpus/memory/c-function-type-nullable.kz)
 ```kurz

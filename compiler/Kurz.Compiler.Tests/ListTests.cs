@@ -5316,7 +5316,7 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
     {
         foreach (var (name, runtime) in new[] { ("fenced", Fenced), ("counted", Bytes()) })
         {
-            Ran(BuildAndRun(ReplacedWhileRead, runtime, "replaced-while-read-" + name), 0, ["whole 40", "field 20", "instance 20", "text 20 20", "block 40", "late 20", "property 20", "called 20"], "");
+            Ran(BuildAndRun(ReplacedWhileRead, runtime, "replaced-while-read-" + name), 0, ["y", "whole 40", "field 20", "instance 20", "text 20 20", "block 40", "late 20", "property 20", "called 20"], "");
         }
     }
 
@@ -5338,6 +5338,10 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             pub bool Served(string t) => AskedClerk(mut By, this, t)
 
             pub int Printed() => Shown(mut Paper)
+
+            pub void Said() {
+                SaidBy(mut Paper)
+            }
 
             pub void Renew() {
                 Paper = Note(Grown("r", 18), null)
@@ -5462,6 +5466,10 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
 
         int Shown(mut Note n) => "{n}".Bytes.Count
 
+        void SaidBy(mut Note n) {
+            print(n)
+        }
+
         void GrownIn(mut Leaf leaf, Tree tree) {
             leaf.S = "{leaf.S}+"
             tree.Item = Wrap(Leaf(Grown("w", 18)), null)
@@ -5520,6 +5528,9 @@ public sealed class ListTests(Toolchain toolchain) : IClassFixture<Toolchain>
             called = called + stand.Ran() - 262143
         }
 
+        said = Made()
+        said.Paper = Note(Grown("n", 18), said)
+        said.Said()
         print("whole {whole}")
         print("field {field}")
         print("instance {instance}")

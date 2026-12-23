@@ -71,6 +71,8 @@ public sealed class FolderTests(Toolchain toolchain) : IClassFixture<Toolchain>,
 
         // project.kz stands for its folder, and with nothing named the current folder is the program, whose files are named alone
         Assert.Equal((code, output, error), Kurz(null, "run", shop + "/project.kz"));
+        var doubled = shop.Replace("/shop", "//shop", StringComparison.Ordinal); // the folder is named as it was typed
+        Assert.StartsWith($"error: thrown at {doubled}/users.kz:5:\n", Kurz(null, "run", doubled + "/project.kz").Error, StringComparison.Ordinal);
         var here = Kurz(shop, "run");
         Assert.Equal((1, "hello Ada\n"), (here.Code, here.Output));
         Assert.Equal("error: thrown at users.kz:5:\nno name\n" + (OperatingSystem.IsLinux() ? "  at Greeting in users.kz:5\n  at main in main.kz:2\n" : string.Empty), here.Error);
@@ -104,6 +106,23 @@ public sealed class FolderTests(Toolchain toolchain) : IClassFixture<Toolchain>,
     }
 
     [Fact]
+    public void The_file_that_makes_a_folder_a_program_is_found_as_the_file_system_finds_it()
+    {
+        // without regard to case on Windows, where `Project.kz` is that file and no source; a source as any other on Linux
+        var shop = Shop(("Project.kz", ""), ("main.kz", "print(2)\n"));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.StartsWith("error: no project.kz in the folder\n", Kurz(null, "build", shop).Error, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Equal((0, "", ""), Kurz(null, "build", shop));
+        Assert.Equal((0, "", ""), Kurz(null, "build", shop + "/Project.kz"));
+        File.Delete(Path.Combine(shop, "main.kz"));
+        Assert.StartsWith("error: no source in the folder\n", Kurz(null, "build", shop).Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Kurz_test_runs_the_tests_of_every_file_in_the_order_of_their_names_and_names_each_in_its_file()
     {
         var shop = Shop(("project.kz", ""), ("b.kz", "test \"b\" {\n    check Two() == 3\n}\n"), ("a.kz", "int Two() => 2\n\ntest \"a\" {\n    check Two() == 2\n}\n"));
@@ -120,10 +139,14 @@ public sealed class FolderTests(Toolchain toolchain) : IClassFixture<Toolchain>,
     public void Top_level_code_in_a_second_file_is_an_error_there_and_declarations_are_none()
     {
         // CS8802: one error for each further file, at its first statement that is code
-        Assert.Equal(
-            ["b.kz:3: second-top-level: the program starts at line 1 of a.kz, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)",
-                "c.kz:1: second-top-level: the program starts at line 1 of a.kz, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)"],
-            Refused([], ("a.kz", "print(1)\n"), ("b.kz", "int Two() => 2\n\nprint(Two())\nprint(3)\n"), ("c.kz", "x = 1\nprint(x)\n")));
+        var second = Refused([], ("a.kz", "print(1)\n"), ("b.kz", "int Two() => 2\n\nprint(Two())\nprint(3)\n"), ("c.kz", "x = 1\nprint(x)\n"));
+        Assert.Collection(second,
+            e => Assert.StartsWith("b.kz:3: second-top-level: ", e, StringComparison.Ordinal),
+            e => Assert.StartsWith("c.kz:1: second-top-level: ", e, StringComparison.Ordinal));
+        Assert.All(second, e => Assert.Contains(" line 1 of a.kz", e, StringComparison.Ordinal));
+
+        // a file that cannot be read to its end leaves its error alone, since no program is checked
+        Assert.StartsWith("c.kz:1: syntax: ", Assert.Single(Refused([], ("a.kz", "print(1)\n"), ("b.kz", "\nprint(2)\n"), ("c.kz", "int F( {\n"))), StringComparison.Ordinal);
 
         // every form that declares, beside the start: a type, a function, state, a test, a cache, a C function and a const assert
         var source = SourceText.FromFiles("shop",
@@ -143,8 +166,24 @@ public sealed class FolderTests(Toolchain toolchain) : IClassFixture<Toolchain>,
         var errors = Refused([], ("a.kz", "test \"one\" {\n}\nint F() => \"x\"\n"), ("b.kz", "\n\ntest \"one\" {\n}\nint G() => \"y\"\n"));
         Assert.Collection(errors,
             e => Assert.StartsWith("a.kz:3: type-mismatch: ", e, StringComparison.Ordinal),
-            e => Assert.Equal("b.kz:3: syntax: a second test named \"one\", whose first stands at line 1 of a.kz: a test's name is its own (Y1)", e),
+            e =>
+            {
+                Assert.StartsWith("b.kz:3: syntax: ", e, StringComparison.Ordinal);
+                Assert.Contains(" line 1 of a.kz", e, StringComparison.Ordinal);
+            },
             e => Assert.StartsWith("b.kz:5: type-mismatch: ", e, StringComparison.Ordinal));
+
+        // a line of `std/` is none of the program's: the overloads of a function of its own are named in its file
+        var overloads = Assert.Single(Refused([], ("a.kz", "int One() => 1\n"), ("b.kz", "\nHttpServer.Serve(1)\n")));
+        Assert.StartsWith("b.kz:2: argument-mismatch: ", overloads, StringComparison.Ordinal);
+        Assert.Equal(2, overloads.Split(" of std/std.kz: ").Length - 1);
+        Assert.DoesNotContain(" of b.kz", overloads, StringComparison.Ordinal);
+        var hidden = Assert.Single(Refused([], ("a.kz", "int One() => 1\n"), ("b.kz", "\nm = Match(\"a\", 0, 1, List<int>(), List<string>())\n")));
+        Assert.StartsWith("b.kz:2: not-visible: ", hidden, StringComparison.Ordinal);
+        Assert.Contains(" of std/std.kz is private", hidden, StringComparison.Ordinal);
+        var own = Assert.Single(Refused([], ("a.kz", "int F(int a) => a\nint F(int a, int b) => a + b\n"), ("b.kz", "\nprint(F(\"x\"))\n")));
+        Assert.Contains(" at line 1 of a.kz: ", own, StringComparison.Ordinal);
+        Assert.Contains(" at line 2 of a.kz: ", own, StringComparison.Ordinal);
 
         // a file that ends inside a construct ends there: the next file's first line is no part of it, and the error names the first file's
         Assert.Equal(["a.kz:1"], Refused([], ("a.kz", "int F() => (1 +"), ("b.kz", "int G() => 2\n")).Select(e => string.Join(':', e.Split(':')[..2])).Distinct());

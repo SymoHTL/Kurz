@@ -3194,6 +3194,7 @@ public sealed class CheckerTests
     [InlineData("long* p = null\nprint(p)", "", "2: the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)")]
     [InlineData("long* p = null\nprint(\"at {p}\")", "", "2: the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)")]
     [InlineData("data Block(long* Next)\n\nprint(Block(null))", "", "3: the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)")]
+    [InlineData("data Pair<T>(T First, T Second)\n\nvoid F(Pair<Pair<int*>> p) {\n    print(\"{p}\")\n}\n\nprint(1)", "", "4: the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)")]
     [InlineData("extern \"C\" long Twice(long x) {\n    return x * 2\n}\n\nextern \"C\" (long) => long f = Twice\nprint(f)", "native", "6: the text of a raw pointer or of a C function value, which no rule gives (A4, R10, R17)")]
     public void A_raw_form_no_rule_gives_an_id_is_not_supported(string program, string grants, string first)
     {
@@ -5801,11 +5802,14 @@ public sealed class CheckerTests
 
     /// <summary>
     /// K18 (the owner, 2026-11-15, issue 519, comment 6891937666, "Written type, Rust"): a <c>static</c> field whose written type holds an
-    /// interface's type or a function type, through a list's items, a map's values or a data value's fields, is <c>static-state</c>.
+    /// interface's type, a function type or a type parameter, through a list's items, a map's values or a data value's fields, is <c>static-state</c>.
     /// </summary>
     [Theory]
     [InlineData("interface I {\n}\n\nclass C {\n    pub static List<I>? Items = null\n}\n\nprint(1)", 5)] // a list's items
     [InlineData("class C {\n    pub static Map<string, () => int>? Fs = null\n}\n\nprint(1)", 2)] // a map's values
+    [InlineData("data Pair<T>(T First, T Second)\n\nclass C {\n    pub static Pair<Pair<() => int>>? Fs = null\n}\n\nprint(1)", 4)] // a data type in its own type argument
+    [InlineData("interface I {\n}\n\ndata Pair<T>(T First, T Second)\n\nclass C {\n    pub static Pair<Pair<I>>? Held = null\n}\n\nprint(1)", 7)] // an interface there
+    [InlineData("data Pair<T>(T First, T Second)\n\nclass C<U>(U V) {\n    pub static Pair<Pair<U>>? Held = null\n}\n\nprint(1)", 4)] // a type parameter there
     [InlineData("interface I {\n}\n\ndata D(I X)\n\nclass C {\n    pub static D? Held = null\n}\n\nprint(1)", 7)] // a data value's fields
     public void A_static_field_whose_written_type_holds_an_interface_or_a_function_type_is_static_state(string program, int line) =>
         Assert.Equal([(ErrorIds.StaticState, line)], Errors(program));
@@ -6405,7 +6409,7 @@ public sealed class CheckerTests
         Clean(list + "if a.L?.Count == xs.RemoveAt(0) {\n    print(a.L.Count)\n}");
         Assert.Equal([(ErrorIds.NullableUnchecked, 11)], Errors(list + "if a.L?.Count == Drop(a) {\n    print(a.L.Count)\n}\nprint(xs)"));
 
-        // an assignment of a `mut` parameter names a place of the caller's, which here is the field the test read; one of a `static` field is a field's
+        // an assignment of a `mut` parameter names a place of the caller's, which here is the field the test read
         Assert.Equal([(ErrorIds.NullableUnchecked, 10)], Errors("class A(mut string? E) {\n    pub void Go() {\n        F(mut E, this)\n    }\n}\n\nvoid F(mut string? s, A a) {\n    if a.E != null {\n        s = null\n        print(a.E.Bytes.Count)\n    }\n}\n\nA(\"x\").Go()"));
 
         // a path through a `weak` reference ends as before: the count a call or an assignment lets go of can be the target's last
@@ -6438,7 +6442,7 @@ public sealed class CheckerTests
     }
 
     [Fact]
-    public void A_path_through_a_mut_field_of_an_instance_stays_narrowed_up_to_the_next_call_or_assignment()
+    public void A_path_through_a_mut_field_of_an_instance_stays_narrowed_up_to_the_next_call_or_assignment_that_can_change_it()
     {
         // N9: a test narrows it, and a call, `print` and an interpolation of an instance among them (A5), or an assignment ends that; an
         // assignment of a value without `null` narrows it again; a field without `mut` stays narrowed, and a lambda knows nothing of such a path
