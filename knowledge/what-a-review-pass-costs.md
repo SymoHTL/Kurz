@@ -72,7 +72,7 @@ What follows from it:
   37 passes over nine batches and 18.43 USD for 36 passes over twelve, 0.4395 and 0.5119 a pass as means
   of a run, rounded up to 0.44 and 0.52, and the report names no price per pass, so the dearest single pass is not known; why these
   runs cost more per pass than the ten before them was not established; off the pipeline a pass on `claude-opus-5-5` reported 1.34 USD on
-  2026-10-07, just under the 1.4 to 1.8 USD a pass measured off the pipeline on 2026-10-02 (above).
+  2026-10-07, just under the 1.35 to 1.75 USD a pass measured off the pipeline on 2026-10-02 (above).
   Why the two places report prices this far apart was not
   established.
 - A run outside CI can be cut to a bill named in advance: `--passes N` (1 to 5, with `--local`
