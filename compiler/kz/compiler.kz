@@ -21488,8 +21488,8 @@ bool IsNullName(Expr x) {
 // PathKind keeps it; none for an expression that reads no path. The value a member was read from is known not null where the member
 // is read, so the paths of the values on its way add nothing, but in a chain of `?.` or `?[` (InChain), where each value on its way is
 // not null where the chain's value is not, so that a test of `a?.b != null` or of `xs?[0] != null` shows `a` or `xs` too (N5); a call
-// of the chain ends the walk, as it ends the C# checker's. N9: a path a call can change is shown only where no call ran since `from`, what
-// `e.Ended` was before the expression was read, since the call may have changed it after the test read it, the other side's in
+// of the chain ends the walk, as it ends the C# checker's. N9: a path a call can change is shown only where nothing that can assign a field ran since
+// `from`, what EndsOf gave before the expression was read (`e.Ended`; a call that QuietRan counts leaves it as it was), since that may have changed it after the test read it, the other side's in
 // `a.Email == Clear(a)` and the index's in `b.Xs?[Clear(b)] != null`; an expression reads each such path before its own calls. A path
 // through a `weak` reference is shown only where nothing let go of a count since either (`e.Weakened`, EndWeak).
 Map<string, int> TestPaths(Emit e, Expr x, EndCounts from) {
@@ -25630,7 +25630,10 @@ test "a call that runs no code of the program keeps what is known of a path thro
     check(Verdict("class A(mut string? E)\na = A(\"x\")\nif a.E == \" x\".Trim() \{\n    print(a.E.Bytes.Count)\n}\n") == "ok true")
     check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nif p.W == o && p.W.Name == \"a\" \{\n    print(1)\n}\n") == "ok true")
     check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nif p.W == Get() && p.W.Name == \"a\" \{\n    print(1)\n}\n") == "6 nullable-unchecked")
+    check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nxs = [o]\nif p.W == xs[\"\".Trim().Bytes.Count] && p.W.Name == \"a\" \{\n    print(1)\n}\n") == "7 nullable-unchecked")
     // a condition's paths: a quiet call after the read keeps a strong path and not a weak one
+    check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nxs = [1]\nif p.W != null && xs.Contains(1) \{\n    print(p.W.Name)\n}\n") == "8 nullable-unchecked")
+    // the first line is the strong path's, the second an assignment of a variable of the function, which ends a weak path in the block
     check(Verdict("class A(mut int? E)\na = A(1)\nxs = [1]\nif a.E == xs.IndexOf(1) \{\n    print(1)\n}\nif a.E != null && xs.Contains(1) \{\n    print(a.E + 1)\n}\n") == "ok true")
     check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nmut n = 0\nif p.W != null \{\n    n = 1\n    print(p.W.Name)\n}\nprint(n)\n") == "9 nullable-unchecked")
 }

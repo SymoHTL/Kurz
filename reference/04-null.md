@@ -1424,10 +1424,11 @@ nothing strong need hold the target). The narrowing lasts only up to the
 next call and the next assignment, in the order the program runs them: a test directly followed by
 the use is fine, and a second use after a call takes a variable of its own. On a path with no `weak`
 reference in it, a call that runs no code of the program and assigns no field, `print(1)` or `xs.Add(1)`, and an
-assignment of a plain variable, `n = 1`, are no such end, while a call of a function the program declares is one
+assignment of a plain variable that the path does not start at, `n = 1`, are no such end (one of the variable it starts at ends it, N7), while a call of a function the program declares is one
 whatever its body does (§4, the owner, 2026-12-23, issue 905, comment 7985405503, "Only ones that matter", against
 ending it at every one and against reading each called body). A call with a function value, an instance of a class or a
-value that holds one among its arguments is an end, since it can run the function or the instance's `Text()` or `==`; a
+value that holds one among its arguments is an end, since it can run the function or the instance's `Text()` or `==`, and
+so is one with an argument whose type is a type parameter or holds one, `ts.Add(t)`, which can be an instance; a
 plain variable is one the function declares itself, and an assignment of a `mut` parameter, which names a place of the
 caller's that can be the field the path reads, is an end; and a path with a `weak` reference in it ends at each of them,
 since a count let go of there can free the target *(assumed, §4: these three readings)*. A path with a `weak`

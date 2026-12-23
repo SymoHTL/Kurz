@@ -2578,8 +2578,8 @@ public sealed partial class Checker
 
     /// <summary>
     /// N9: a call that runs no code of the program and assigns no field ran (<see cref="AssignsNothing"/>), <c>print(1)</c> among them: it
-    /// ends what was known of the paths through a <c>weak</c> reference alone, whose target a count it lets go of can free (section 4, the
-    /// owner, 2026-12-23, issue 905, comment 7985405503, "Only ones that matter (Recommended)").
+    /// keeps what was known of a path with no <c>weak</c> reference in it (section 4, the owner, 2026-12-23, issue 905, comment
+    /// 7985405503, "Only ones that matter (Recommended)") and ends it for the others, whose target a count it lets go of can free (assumed there).
     /// </summary>
     private void QuietCallRan(CallExpression by)
     {

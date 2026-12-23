@@ -785,8 +785,8 @@ of a postfix `else`, each from what held before them, whose ends a path reaches 
 an instance and of a `data` value whose type declares `Text()` among them, and an assignment after its value end what was known of a path through a `mut` field of an
 instance, as the C# checker's `CallRan` reads them (N9), but for a call that runs no code of the program and is given no instance,
 `print(1)` among them, and an assignment of a variable the function declares, which end it for a path through a `weak` reference
-alone (`QuietRan`, `EndWeak`), and so do a comparison that reaches a class with an `equal by` and an access
-of a map keyed by one, which the C# checker reads as calls (K5); the arm of `null` in a `match`, which over a type that holds no `null`
+alone (`QuietRan`, `EndWeak`); a comparison that reaches a class with an `equal by` and an access
+of a map keyed by one end it for every path through a `mut` field, as calls of code of the program, which the C# checker reads them as (K5); the arm of `null` in a `match`, which over a type that holds no `null`
 no value reaches, with no error, and a second one `unreachable-arm` (N1, O8); the text of a value that may be `null`, `null`
 where it is, in a hole with a format too (A4, X13); a string's `IndexOf` and a list's `IndexOf` of an item, an `int?` that is
 `null` where none is found, and `argument-mismatch` for an integer the items' type does not take (X1, X9, N1, F14); a nullable
@@ -5444,14 +5444,14 @@ round can ask about it by the rule's id.
   2026-11-02, #110, comment 6573113786).
 - N9: a path through a `mut` field of an instance, and one that starts at a `mut` parameter, `this` of a `mut` method of a
   `data` type among them (the owner, 2026-12-23, issue 886, comment 7985093524; the parameter itself *(assumed)*), is narrowed up to the next call or assignment of
-  any kind, a copy by `with` that computes a field of the body again (D16), `print` and an interpolation that holds an instance among the calls (A5), so a lambda,
+  any kind, a copy by `with` that computes a field of the body again (D16), `print` and an interpolation of an instance, of a `data` value whose type or one derived from it declares `Text()`, or of a type parameter whose limit does, among the calls (A5), so a lambda,
   which runs after them, knows nothing of such a path; but a call of a function or a member the compiler writes that runs no
   code of the program (`RunsCode`), `print(1)` and `xs.Add(1)` among them, with no function value, no instance and no value that holds one among its
   arguments (`AssignsNothing`), and an assignment of a variable the function declares (`AssignsOwn`), end it only for a path with
   a `weak` reference in it (the owner, 2026-12-23, issue 905, comment 7985405503; the arguments, the `mut` parameter whose
   assignment ends it and the `weak` path *(assumed)*); a path through fields without `mut` that starts at no `mut` parameter keeps its
   narrowing, as N7 reads it. A read of a property is such a call, in a test of `null` too, and a path through a property is
-  no path a test narrows (K7, issue 893). A comparison shows a path through a `mut` field, or one that starts at a `mut` parameter, only where no call and no assignment runs in it after its
+  no path a test narrows (K7, issue 893). A comparison shows a path through a `mut` field, or one that starts at a `mut` parameter, only where no call and no assignment that ends the check of such a path, as the sentence before has it, any one for a path with a `weak` reference, runs in it after its
   read of the path, in the other side or in the index of a `?[` (issue 897), and any path only where no `mut` argument and no assignment in
   an arm changes it there (N7), as in `a?.Email == Clear(mut a)`, whose chain M7 holds nothing of. A call of a `mut` method on a value, after `?.` too, ends what was
   known of the paths through that value and keeps what was known of the value itself (N7, issue 886). An assignment ends it after its value, and a write into a list or a map
