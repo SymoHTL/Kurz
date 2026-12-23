@@ -1,0 +1,231 @@
+// ---- its own tests --------------------------------------------------------------------------------------------------------
+
+// What `stage1 check` says of a program: `ok`, or the line and the id of its failure, `not supported` for a construct it does
+// not read.
+string Verdict(string text) => VerdictOn(text, Unbuilt())
+
+// The grants a test's program has (R7).
+List<string> Granted() => ["raw", "native"]
+
+// What `stage1 check` says of a program on the runtime given.
+string VerdictOn(string text, Runtime rt) {
+    mut verdict = "ok"
+    match Compile("t.kz", text.Bytes, false, Granted(), rt) {
+        Bytes ir => verdict = "ok {ir.Count > 0}"
+        Fail f => {
+            if f.Id == "" {
+                verdict = "{f.Line} not supported"
+            } else {
+                verdict = "{f.Line} {f.Id}"
+            }
+        }
+    }
+
+    return verdict
+}
+
+test "a program of the subset is read" {
+    check(Verdict("x = 1\nmut long y = 2\ny = y * x\nprint(y)\nprint(Twice(3) == 6 && true)\nint Twice(int n) => n * 2\n") == "ok true")
+}
+
+test "an assignment to an immutable variable is assign-immutable at its line" {
+    check(Verdict("x = 1\nx = 2\nprint(x)\n") == "2 assign-immutable")
+}
+
+test "a declaration of a name in sight is redeclared" {
+    check(Verdict("x = 1\nmut x = 2\nprint(x)\n") == "2 redeclared")
+}
+
+test "a function reads no top-level variable and declares none of their names" {
+    check(Verdict("n = 1\nprint(n)\nint F() => n\n") == "3 unknown-name")
+    check(Verdict("n = 1\nprint(n)\nint F(int n) => 1\n") == "3 redeclared")
+    check(Verdict("data P(int X)\nmut p = P(1)\nvoid F() \{\n    p.X = 2\n}\nF()\nprint(p)\n") == "4 unknown-name")
+}
+
+test "a name nothing declared is unknown-name" {
+    check(Verdict("print(y)\n") == "1 unknown-name")
+}
+
+test "args is the arguments of a top-level code that names it, made before its first statement, and a function and a test do not see it" {
+    program = "print(1)\nprint(args.Count)\n"
+    check(Writes(program, " = call i32 @\"rt.sys.Arguments.\"(i32 1, ptr %v"))
+    check(Writes(program, "  call void @\"rt.common.InvalidArgument.\"()\n"))
+    check(!Writes("print(1)\n", "rt.sys.Arguments."))
+    check(Writes("x = 1\nif x > 1 \{\n    print(args)\n}\n", "rt.sys.Arguments."))
+    check(Writes("print(\"\{args.Count} given\")\n", "rt.sys.Arguments."))
+    check(Verdict("int F() => args.Count\nprint(F())\n") == "1 unknown-name")
+    check(Verdict("test \"t\" \{\n    print(args.Count)\n}\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("int F(int args) => args\nprint(F(1))\n") == "ok true")
+}
+
+test "args is declared without mut: a declaration of its name is redeclared, an assignment to it assign-immutable, a change mut-required" {
+    check(Verdict("List<string> args = [\"a\"]\nprint(args)\n") == "1 redeclared")
+    check(Verdict("args.Add(\"x\")\n") == "1 mut-required")
+    check(Verdict("args = [\"a\"]\nprint(args)\n") == "1 assign-immutable")
+}
+
+test "eprint writes the text of its value to standard error, and a declaration of its name is redeclared" {
+    check(Writes("eprint(1)\n", "  call void @print(i32 2, %kz.str "))
+    check(Writes("print(1)\n", "  call void @print(i32 1, %kz.str "))
+    // a `void` function's body after `=>` is a statement, `eprint` among its calls
+    check(Writes("void Warn(string s) => eprint(s)\nWarn(\"x\")\n", "  call void @print(i32 2, %kz.str "))
+    check(Verdict("void Warn(string s) => eprint(s)\nWarn(\"x\")\n") == "ok true")
+    check(Verdict("void eprint(string text) \{\n    print(text)\n}\nprint(1)\n") == "1 redeclared")
+    check(Verdict("eprint = 1\nprint(eprint)\n") == "1 redeclared")
+}
+
+test "a top-level return with a value ends the program with it through the runtime's Exit, held to an int, and a bare one returns" {
+    check(Writes("x = 1\nif x > 0 \{\n    return 3\n}\nprint(x)\n", "  call void @\"rt.sys.Exit.\"(i32 3)\n  unreachable\n"))
+    check(Verdict("x = 1\nif x > 0 \{\n    return\n}\nprint(x)\n") == "ok true")
+    check(Verdict("x = 1\nif x > 0 \{\n    return \"stop\"\n}\n") == "3 type-mismatch")
+    check(Verdict("long code = 3\nif code > 0 \{\n    return code\n}\n") == "3 narrowing-conversion")
+}
+
+test "a test is checked as a function of no parameters and not emitted, its name of one line, of at least one character, given once" {
+    program = "test \"adds\" \{\n    check 1 + 1 == 2\n}\nprint(1)\n"
+    check(Verdict(program) == "ok true")
+    check(!Writes(program, "f.test."))
+    check(Verdict("test \"counts\" \{\n    n = 1\n    n = 2\n    print(n)\n}\nprint(1)\n") == "3 assign-immutable")
+    check(Verdict("test \"\" \{\n    check true\n}\n") == "1 syntax")
+    check(Verdict("test \"a\" \{\n    check true\n}\ntest \"a\" \{\n    check true\n}\n") == "4 syntax")
+    check(Verdict("void F() \{\n    test \"inside\" \{\n        print(1)\n    }\n}\nF()\n") == "2 syntax")
+    check(Verdict("n = 1\ntest \"top\" \{\n    check n == 1\n}\nprint(n)\n") == "3 unknown-name")
+}
+
+// The files `a.kz`, `b.kz` and so on of a program, of the texts given.
+List<Source> Several(List<string> texts) {
+    names = ["a.kz", "b.kz", "c.kz"]
+    mut sources = List<Source>()
+    for i in 0..<texts.Count {
+        sources.Add(Source(names[i], texts[i].Bytes))
+    }
+
+    return sources
+}
+
+// What stage 1 says of a program of several files: `ok`, or the file, the line and the id of its failure, and its text.
+string VerdictOfAll(List<string> texts) {
+    sources = Several(texts)
+    parts = Parts(sources)
+    mut verdict = "ok"
+    match CompileAll(sources, false, Granted(), Unbuilt()) {
+        Bytes ir => verdict = "ok {ir.Count > 0}"
+        Fail f => {
+            mut id = f.Id
+            if id == "" {
+                id = "not supported"
+            }
+
+            verdict = "{parts[PartAt(parts, f.Line)].Path} {OwnLine(parts, f.Line)} {id}: {f.Text}"
+        }
+    }
+
+    return verdict
+}
+
+// Whether the IR stage 1 writes for a program of several files on the runtime given holds the text given.
+bool AllWrite(List<string> texts, Runtime rt, string part) {
+    mut found = false
+    match CompileAll(Several(texts), false, List<string>(), rt) {
+        Bytes ir => found = string.FromUtf8Lossy(ir).Contains(part)
+        Fail => found = false
+    }
+
+    return found
+}
+
+test "the files of a program see each other's declarations in any order, and each is read to its own end (F10)" {
+    check(VerdictOfAll(["print(Twice(P(3).X))\nprint(Kind.B)\n", "int Twice(int n) => n * Two()\n", "data P(int X)\nenum Kind \{ A, B }\nint Two() => 2\n"]) == "ok true")
+    check(VerdictOfAll(["int Twice(int n) => n * 2\n", "print(Twice(3))\n"]) == "ok true")
+    check(VerdictOfAll(["print(1)\n", "class Node(weak Leaf? Up)\n", "class Leaf(int N)\n"]) == "ok true")
+    // a named union, a `static` field, `args` and a test each in a file after the first
+    program = ["int First() => 1\n", "union Shape(Dot, Bar)\ndata Dot(int X)\ndata Bar(int Y)\nclass Total(int N) \{\n    pub static int Base = 4\n}\n", "Shape s = Dot(1)\nprint(\"\{s}\{Total.Base + First()}\{args.Count}\")\n"]
+    check(VerdictOfAll(program) == "ok true")
+    check(AllWrite(program, Unbuilt(), "rt.sys.Arguments."))
+    check(VerdictOfAll(["print(1)\n", "test \"t\" \{\n    check missing\n}\n"]).StartsWith("b.kz 2 unknown-name: "))
+    // state outside a function, a C function called by the name of its parameter and one written in the C calling convention, each
+    // in a file after the one that names it (R13, R16)
+    check(VerdictOfAll(["raw \{\n    count = count + abs(value: -3)\n    print(count)\n}\nprint(Own(4))\n", "static mut int count = 5\nextern \"C\" \{\n    int abs(int value)\n}\n", "extern \"C\" int Own(int x) => x + 1\n"]) == "ok true")
+    check(VerdictOfAll(["extern \"C\" (int) => int f = Own\nraw \{\n    print(f(4))\n}\n", "extern \"C\" int Own(int x) => x + 1\n"]) == "ok true")
+    check(VerdictOfAll(["raw \{\n    print(abs(other: -3))\n}\n", "extern \"C\" \{\n    int abs(int value)\n}\n"]).StartsWith("a.kz 2 "))
+    check(AllWrite(["class Leaf(int N)\nprint(Leaf(1).N)\n", "class Node(weak Leaf? Up)\n", "int F() => 1\n"], Unbuilt(), "%\"stage1.b.Leaf\" = type \{ i64, i64, i32 }"))
+    // the brace the first file lacks is not the one the second holds, and a file with no newline at its end ends all the same
+    check(VerdictOfAll(["void F() \{\n    print(1)\n", "}\nF()\n"]).StartsWith("a.kz 3 "))
+    check(VerdictOfAll(["int One() => 1", "print(One())"]) == "ok true")
+    // a file that holds nothing, one that holds no word, and a program that is one
+    check(VerdictOfAll(["", "print(1)\n", "\n// nothing\n"]) == "ok true")
+    check(Verdict("") == "ok true")
+}
+
+test "an error of a program of several files stands at the line of its own file, and a text that names a line names its file" {
+    check(VerdictOfAll(["print(1)\nprint(2)\n", "int F() \{\n    return missing\n}\n"]).StartsWith("b.kz 2 unknown-name: "))
+    check(VerdictOfAll(["print(1)\n", "", "int F() => missing\n"]).StartsWith("c.kz 1 unknown-name: "))
+    check(VerdictOfAll(["test \"adds\" \{\n    check true\n}\n", "\ntest \"adds\" \{\n    check true\n}\n"]) == "b.kz 2 syntax: a test named so stands on line 1 of a.kz (Y1)")
+    check(VerdictOfAll(["print(1)\nint F(int n) => n\n", "int F(int m) => m\n"]).StartsWith("b.kz 1 duplicate-function: "))
+    check(VerdictOfAll(["print(C().N)\n", "class C(int N) \{\n    C() : this(1) \{\n    }\n}\n"]).Contains(" at line 2 of b.kz has no `pub`"))
+    check(Lined([FilePart("t.kz", 1)], 7) == "line 7")
+    check(VerdictOfAll(["print(1)\n", "int F() \{\n    x = 1\n    return 2\n}\n"]).StartsWith("b.kz 2 unused-variable: "))
+    // a second error in another file, which the C# compiler gives too (Alone)
+    check(VerdictOfAll(["print(missing)\n", "int F() \{\n    return 2\n}\n"]).StartsWith("a.kz 1 unknown-name: "))
+    check(VerdictOfAll(["print(missing)\n", "int F() \{\n    x = 1\n    return 2\n}\n"]).StartsWith("a.kz 1 not supported: "))
+}
+
+test "the top-level code stands in one file, and a second file with some is second-top-level at its first statement (F5, F10)" {
+    check(VerdictOfAll(["int F() => 1\n", "\nprint(F())\nprint(2)\n", "int G() => 1\n\nprint(G())\n"]) == "c.kz 3 second-top-level: the program starts at line 2 of b.kz, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)")
+    // the C# compiler gives an error for each further file, so that two are more than the first this compiler gives
+    check(VerdictOfAll(["print(1)\n", "print(2)\n", "print(3)\n"]).StartsWith("b.kz 1 not supported: "))
+    check(VerdictOfAll(["x = 1\n", "print(2)\n"]).StartsWith("b.kz 1 not supported: "))
+    check(VerdictOfAll(["int F() \{\n}\nprint(1)\n", "print(2)\n"]).StartsWith("b.kz 1 not supported: "))
+    check(VerdictOfAll(["print(missing)\n", "print(2)\n"]).StartsWith("b.kz 1 not supported: "))
+    // a file that is no text is said before an error of any other file, which the C# compiler does not read then
+    mut broken = Several(["print(\n"])
+    mut torn = Bytes()
+    torn.Add(255)
+    broken.Add(Source("b.kz", torn))
+    match CompileAll(broken, false, Granted(), Unbuilt()) {
+        Bytes => check(false)
+        Fail f => check(f.Text == "a file that is no UTF-8")
+    }
+
+    // what this compiler does not read is said at its own line
+    check(VerdictOfAll(["int F(int x) => x\nprint(F(x: 1))\n", "print(2)\n"]).StartsWith("a.kz 2 not supported: an argument by the name"))
+    check(VerdictOfAll(["x = 1\nprint(missing)\n", "print(2)\n"]).StartsWith("a.kz 2 not supported: "))
+    // a file that cannot be read to its end leaves its error alone, since no program is checked
+    check(VerdictOfAll(["print(1)\n", "\nprint(2)\n", "int F() => (1;)\n"]).StartsWith("c.kz 1 syntax: "))
+    // a test, a type and a function are declarations, and no code that starts a program
+    check(VerdictOfAll(["print(1)\n", "test \"t\" \{\n    check true\n}\ndata P(int X)\nint F() => 1\n"]) == "ok true")
+}
+
+test "a raise, a print and a line of the line tables name the file they stand in and its own line (F10)" {
+    texts = ["int Half(int n) => 8 / n\n", "\nprint(Half(2))\n", "int Third(int n) => 9 / n\n"]
+    check(AllWrite(texts, Unbuilt(), "constant [4 x i8] c\"a.kz\""))
+    check(AllWrite(texts, Unbuilt(), "constant [4 x i8] c\"c.kz\""))
+    // three files, each with a constant of its name: the first file's is the first constant, and a print of the second passes line 2
+    check(AllWrite(texts, Unbuilt(), "i64 4 }, i32 2)"))
+    check(!AllWrite(texts, Unbuilt(), "i64 4 }, i32 4)"))
+    mut tables = Unbuilt()
+    match ReadRuntime("{TestRuntime("List")}!llvm.dbg.cu = !\{!0}\n!0 = distinct !DICompileUnit()\n!12 = !\{}\n".Bytes) {
+        Runtime r => tables = r
+        Fail => check(false)
+    }
+
+    // `main` stands in the first file, whose scope a node of the second takes for its statement; a function stands in its own
+    check(AllWrite(texts, tables, "!DIFile(filename: \"a.kz\", directory: \".\")"))
+    check(AllWrite(texts, tables, "!DILexicalBlockFile(scope: !"))
+    check(AllWrite(texts, tables, "!DILocation(line: 2, column: 0, scope: !"))
+    check(!AllWrite(texts, tables, "line: 4, "))
+    // the function of the third file, whose first line is the program's sixth
+    check(AllWrite(texts, tables, "!DIFile(filename: \"c.kz\", directory: \".\")"))
+    check(AllWrite(texts, tables, "linkageName: \"f.Third.6\""))
+    check(!AllWrite(texts, tables, "line: 6, ") && !AllWrite(texts, tables, "scopeLine: 6, "))
+    alone = ["\nprint(2)\n"]
+    check(AllWrite(alone, tables, "!DILocation(line: 2, column: 0, scope: !") && !AllWrite(alone, tables, "!DILexicalBlockFile("))
+    // where the runtime's text is joined, every file stands in the directory its unit names, the first file's
+    match ReadRuntime("{TestRuntime("List")}!llvm.dbg.cu = !\{!0}\n!0 = distinct !DICompileUnit()\n!1 = !DIFile(filename: \"r\", directory: \"a\\5Cb\")\r\n!12 = !DIFile(filename: \"s\", directory: \"c\")\n".Bytes) {
+        Runtime r => {
+            check(AllWrite(texts, r, "!DIFile(filename: \"a.kz\", directory: \"a\\5Cb\")"))
+            check(AllWrite(texts, r, "!DIFile(filename: \"c.kz\", directory: \"a\\5Cb\")"))
+        }
+        Fail => check(false)
+    }
+}

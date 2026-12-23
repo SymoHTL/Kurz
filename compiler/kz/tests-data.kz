@@ -1,0 +1,538 @@
+test "a data value is made, its fields are read, and it is compared and printed" {
+    check(Verdict("data User(int Id, string Name)\nu = User(1, \"Ann\")\nprint(u.Id)\nprint(u.Name)\nprint(u == User(1, \"Ann\"))\nprint(u != u)\nprint(u)\n") == "ok true")
+    check(Verdict("data Point(long X, int Y)\nPoint Make(int x) => Point(x, 2)\nPoint p = Make(1)\nprint(p.X + p.Y)\n") == "ok true")
+    check(Verdict("data Address(string City)\ndata Customer(string Name, Address Home)\nc = Customer(\"Ann\", Address(\"Graz\"))\nprint(c.Home.City)\n") == "ok true")
+}
+
+test "a data type without fields is its bare name, its one value, and the name of another type is no value" {
+    check(Verdict("data Empty\ne = Empty\nprint(e == Empty)\nprint(e)\n") == "ok true")
+    check(Verdict("data Empty\nprint(Empty())\n") == "2 syntax")
+    check(Verdict("data Point(int X)\nprint(Point)\n") == "2 syntax")
+    check(Verdict("enum Plan \{ Free }\nprint(Plan)\n") == "2 syntax")
+}
+
+test "a data value made with other than an argument for each field is argument-mismatch" {
+    check(Verdict("data Point(int X)\nprint(Point(1, 2))\n") == "2 argument-mismatch")
+    check(Verdict("data Point(int X)\nprint(Point())\n") == "2 argument-mismatch")
+    check(Verdict("data Point(int X)\nprint(Point(1))\n") == "ok true")
+}
+
+test "a field is assigned through a mut variable and is assign-immutable through another" {
+    check(Verdict("data Point(int X, int Y)\nmut p = Point(1, 2)\np.X = 3\nprint(p.X)\n") == "ok true")
+    check(Verdict("data Point(int X, int Y)\np = Point(1, 2)\np.X = 3\nprint(p.X)\n") == "3 assign-immutable")
+    check(Verdict("data A(string City)\ndata C(A Home)\nmut c = C(A(\"Graz\"))\nc.Home.City = \"Wien\"\nprint(c.Home.City)\n") == "ok true")
+    check(Verdict("data Point(int X)\nvoid Move(Point p) \{\n    p.X = 1\n}\nMove(Point(0))\n") == "3 assign-immutable")
+    check(Verdict("data Point(int X)\np = Point(1)\np.Y = 3\nprint(p.X)\n") == "3 not supported")
+}
+
+test "with copies a data value with the fields it names set in the order written, the copy counting each counted field it keeps (D5)" {
+    program = "data U(int Id, string Name, string Note)\na = U(1, \"x\", \"y\")\nb = a with \{ Note = \"z\", Id = 2 }\nprint(b.Name)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "  %t5 = extractvalue %\"stage1.d.U\" %t4, 1\n  call void @\"retain.string\"(%kz.str %t5)\n  %t6 = insertvalue %\"stage1.d.U\" %t4, %kz.str "))
+    check(!Writes(program, " %t4, 2\n  call void @\"retain.string\""))
+    check(Writes(program, ", 2\n  %t7 = insertvalue %\"stage1.d.U\" %t6, i32 2, 0\n  store %\"stage1.d.U\" %t7, ptr "))
+    check(Verdict("data U(int Id, string Name)\na = U(1, \"x\")\nc = a with \{ }\nprint(c)\n") == "ok true")
+    // R1: a value read from another variable's field is counted once more where the copy takes it
+    borrowed = "data U(int Id, string Name)\nu = U(1, \"x\")\nc = U(2, \"y\")\nb = u with \{ Name = c.Name }\nprint(b)\n"
+    check(Writes(borrowed, "  call void @\"retain.string\"(%kz.str %t7)\n  %t8 = insertvalue %\"stage1.d.U\" %t5, %kz.str %t7, 1\n"))
+    // N3: `with` is no call, so a path through a `mut` field of an instance stays shown not null across it
+    check(Verdict("class B(mut string? S)\ndata P(int X)\nb = B(\"x\")\np = P(1)\nif b.S != null \{\n    q = p with \{ X = 2 }\n    n = b.S.Bytes\n    print(q.X)\n    print(n)\n}\n") == "ok true")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{\n    X = 2\n}\nprint(q)\n") == "ok true")
+    // R1: one variable given to two fields is read twice, each read a value of its own that the copy counts once more
+    two = "data P(string A, string B)\n\nstring Make(int k) \{\n    return \"v\{k}\"\n}\n\ns = Make(1)\np = P(\"a\", \"b\")\nq = p with \{ A = s, B = s }\nprint(q.A)\n"
+    check(Writes(two, "call void @\"retain.string\"(%kz.str %t5)"))
+    check(Writes(two, "call void @\"retain.string\"(%kz.str %t6)"))
+    // a copy of a value in parentheses is no longer the value in them: a member after it is read from the copy
+    wrapped = "data P(int X)\np = P(1)\nprint((p) with \{ X = 2 }.X)\n"
+    check(Verdict(wrapped) == "ok true")
+    check(Writes(wrapped, "  %t3 = insertvalue %\"stage1.d.P\" %t2, i32 2, 0\n  %t4 = extractvalue %\"stage1.d.P\" %t3, 0\n"))
+}
+
+test "with of a value that is no data value is type-mismatch, of a nullable one nullable-unchecked, a field it lacks unknown-name, a comma after the last field syntax (D5, L4)" {
+    check(Verdict("x = 1\ny = x with \{ Id = 2 }\nprint(y)\n") == "2 type-mismatch")
+    check(Verdict("class C(int X)\nc = C(1)\nd = c with \{ X = 2 }\nprint(d.X)\n") == "3 type-mismatch")
+    check(Verdict("data P(int X)\nP? F() => null\nq = F() with \{ X = 2 }\nprint(q)\n") == "3 nullable-unchecked")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ Y = 2 }\nprint(q)\n") == "3 unknown-name")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X = \"a\" }\nprint(q)\n") == "3 type-mismatch")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X = 2, }\nprint(q)\n") == "3 syntax")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{\n    X = 2,\n}\nprint(q)\n") == "5 syntax")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X = 1, X = 2 }\nprint(q)\n") == "3 not supported")
+    check(Verdict("data L(int V, L? Tail)\na = L(1, null)\nb = a with \{ V = 2 }\nprint(b.V)\n") == "3 not supported")
+    check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X =\n    2 }\nprint(q)\n") == "4 not supported")
+}
+
+test "a value of with that changes the list its copied value is read from is not read, one that reads it is (M7)" {
+    // M7: the C# checker refuses it as `changed-while-held`, where the copied item would be read across the change
+    check(Verdict("data R(string K)\nmut rows = [R(\"a\"), R(\"b\")]\nx = rows[1] with \{ K = rows.RemoveAt(0).K }\nprint(x)\n") == "3 not supported")
+    check(Verdict("data R(string K)\nmut rows = [R(\"a\"), R(\"b\")]\nx = rows[1] with \{ K = \"\{rows.Count}\" }\nprint(x)\nrows.Clear()\n") == "ok true")
+}
+
+test "a member that is no field, no value and no number is unknown-name" {
+    check(Verdict("data Point(int X)\nmut p = Point(1)\np.Y = 3\nprint(p.X)\n") == "3 unknown-name")
+    check(Verdict("data Point(int X)\np = Point(1)\nprint(p.Y)\n") == "3 unknown-name")
+    check(Verdict("data Point(int X)\nprint(Point.X)\n") == "2 unknown-name")
+    check(Verdict("data Empty\nprint(Empty.X)\n") == "2 unknown-name")
+    check(Verdict("enum Plan \{ Free }\nprint(Plan.Free.Foo)\n") == "2 unknown-name")
+    check(Verdict("enum Plan \{ Free, Pro }\nprint(Plan.Gold)\n") == "2 unknown-name")
+    check(Verdict("enum Plan \{ Free = 1 }\nprint(Plan.From)\n") == "2 syntax")
+    check(Verdict("enum Plan \{ Free }\nmut p = Plan.Free\np.Number = 1\nprint(p)\n") == "3 enum-number")
+}
+
+test "a second field, type or function of one name is redeclared at the later line" {
+    check(Verdict("data A(int X, int X)\nprint(1)\n") == "1 redeclared")
+    check(Verdict("data A(int X)\ndata A(int Y)\nprint(1)\n") == "2 redeclared")
+    check(Verdict("data A(int X)\nenum A \{ B }\nprint(1)\n") == "2 redeclared")
+    check(Verdict("data A(int X)\nint A() => 1\nprint(1)\n") == "2 redeclared")
+    check(Verdict("int A() => 1\ndata A(int X)\nprint(1)\n") == "1 not supported")
+}
+
+test "values of two types compared, or a field given another type, are type-mismatch" {
+    check(Verdict("data A(int X)\ndata B(int X)\nprint(A(1) == B(1))\n") == "3 type-mismatch")
+    check(Verdict("data A(int X)\nprint(A(\"one\").X)\n") == "2 type-mismatch")
+    check(Verdict("data A(int X)\nint n = A(1)\nprint(n)\n") == "2 type-mismatch")
+}
+
+test "a base, a default, a body without parentheses, generic parameters and a union that holds itself through lists alone are not supported" {
+    check(Verdict("data A(int X)\ndata B(int Y) : A\nprint(1)\n") == "2 not supported")
+    check(Verdict("data A(int X = 1)\nprint(1)\n") == "1 not supported")
+    check(Verdict("data A(int X) \{\n}\nprint(A(1).X)\n") == "ok true")
+    check(Verdict("data A \{\n}\nprint(1)\n") == "1 not supported")
+    check(Verdict("data A<T>(T X)\nprint(1)\n") == "1 not supported")
+    check(Verdict("union Tree(int, List<Tree>)\nprint(1)\n") == "1 not supported")
+    check(Verdict("union T(int, List<U>)\nunion U(string, T)\nprint(1)\n") == "1 not supported")
+}
+
+test "a data type's body declares methods, read as functions that take the value first as this, its pub Text() is its text, and a field without = is field-unassigned (D16, A4, A9)" {
+    program = "data User(int Id, string Name) \{\n    pub string Text() => \"\{Name} (\{Id})\"\n\n    pub int Plus(int k) => Id + k\n}\n\nu = User(1, \"Ann\")\nprint(u)\nprint(\"got \{u}\")\nprint(u.Plus(100))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal %kz.str @\"f.User.Text.2\"(%\"stage1.d.User\" %p0)"))
+    check(Writes(program, " = call %kz.str @\"f.User.Text.2\"(%\"stage1.d.User\" "))
+    check(Writes(program, " = call i32 @\"f.User.Plus.4\"(%\"stage1.d.User\" "))
+    check(Verdict("data P(int N) \{\n    string Text() => \"p\"\n}\nprint(P(1))\n") == "4 not-visible")
+    check(Verdict("data P(int N) \{\n    int Twice() => N * 2\n}\nprint(P(1).Twice())\n") == "4 not-visible")
+    check(Verdict("data P(int N) \{\n    int Twice() => N * 2\n\n    pub int Four() => Twice() * 2\n}\nprint(P(1).Four())\n") == "ok true")
+    check(Verdict("data P(int N) \{\n    string Extra\n}\nprint(1)\n") == "2 field-unassigned")
+    check(Verdict("data P(int N) \{\n    int N() => 1\n}\nprint(1)\n") == "2 redeclared")
+    check(Said("data P(int N) \{\n    int N() => 1\n}\nprint(1)\n") == "`N` is a field of `P` already (V9, D16)")
+    check(Verdict("data P(int N) \{\n    int N\n}\nprint(1)\n") == "2 redeclared")
+    // V9: a field of the body named as a method before it, `redeclared` at the method's line, as the C# checker gives it first
+    check(Verdict("data P(int N) \{\n    int Foo() => 1\n    string Foo\n}\nprint(1)\n") == "2 redeclared")
+    check(Said("data P(int N) \{\n    int Foo() => 1\n    string Foo\n}\nprint(1)\n") == "`Foo` is a field of `P` already (V9, D16)")
+    // the value a method reads its field from, loaded as its type holds it, and the field read from it as a `data` value's is
+    twice = "data P(int N) \{\n    pub int Twice() => N * 2\n}\nprint(P(1).Twice())\n"
+    check(Writes(twice, " = load %\"stage1.d.P\", ptr "))
+    check(Writes(twice, " = extractvalue %\"stage1.d.P\" "))
+    check(Verdict("data P(int N) \{\n    pub int M() => 1\n\n    pub int M() => 2\n}\nprint(1)\n") == "4 not supported")
+    // a type laid out as a block passes its address, and a method of it is called after `?.`
+    check(Verdict("data Node(int V, Node? Next) \{\n    pub int Sum() => V + (Next?.Sum() ?? 0)\n}\nprint(Node(1, Node(2, null)).Sum())\n") == "ok true")
+}
+
+test "a field of a data type's body is given by its initializer, a function of the value made so far, after a construction and after with, and its value's text and equality hold it (D16, D5)" {
+    program = "data Order(int Price, int Count) \{\n    pub int Total = Price * Count\n    string Note = \"\{Total} in all\"\n}\n\no = Order(3, 2)\nprint(o)\nprint(o.Total)\np = o with \{ Price = 5 }\nprint(p)\nprint(o == Order(3, 2))\nprint(o == p)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal i32 @\"f.Order.Total.2\"(%\"stage1.d.Order\" %p0)"))
+    check(Writes(program, "  %t2 = insertvalue %\"stage1.d.Order\" %t1, i32 2, 1\n  %t3 = call i32 @\"f.Order.Total.2\"(%\"stage1.d.Order\" %t2)\n  %t4 = insertvalue %\"stage1.d.Order\" %t2, i32 %t3, 2\n  %t5 = call %kz.str @\"f.Order.Note.3\"(%\"stage1.d.Order\" %t4)\n  %t6 = insertvalue %\"stage1.d.Order\" %t4, %kz.str %t5, 3\n"))
+    // L4: the value may stand on the line after the `=`
+    check(Verdict("data P(int N) \{\n    pub int M =\n        N + 1\n}\nprint(P(1))\n") == "ok true")
+    // D11: an argument for each field of the primary constructor alone
+    check(Verdict("data P(int N) \{\n    pub int M = N\n}\nprint(P(1, 2))\n") == "4 argument-mismatch")
+    check(Verdict("data P(int N) \{\n    pub int M = N\n}\nprint(P())\n") == "4 argument-mismatch")
+    // D5: `with` counts the fields of the primary constructor it keeps, and computes those of the body again over the values the copy
+    // shares with its source, which it holds no count of
+    copy = "data P(int N, string S) \{\n    pub string T = \"\{S}!\"\n}\n\na = P(1, \"x\")\nb = a with \{ N = 2 }\nprint(b.T)\n"
+    check(Verdict(copy) == "ok true")
+    check(Writes(copy, "  %t6 = extractvalue %\"stage1.d.P\" %t5, 1\n  call void @\"retain.string\"(%kz.str %t6)\n  %t7 = insertvalue %\"stage1.d.P\" %t5, i32 2, 0\n  %t8 = call %kz.str @\"f.P.T.2\"(%\"stage1.d.P\" %t7)\n  %t9 = insertvalue %\"stage1.d.P\" %t7, %kz.str %t8, 2\n"))
+    check(!Writes(copy, " %t5, 2\n  call void @\"retain.string\""))
+    check(Verdict("data P(int N) \{\n    pub int M = N\n}\np = P(1)\nq = p with \{ M = 2 }\nprint(q)\n") == "5 assign-immutable")
+    check(Said("data P(int N) \{\n    pub int M = N\n}\np = P(1)\nq = p with \{ M = 2 }\nprint(q)\n") == "`M` is a field of the body, which its initializer gives (D16)")
+    check(Verdict("data P(int N) \{\n    int M = N\n}\np = P(1)\nq = p with \{ M = 2 }\nprint(q)\n") == "5 assign-immutable")
+    // L4: a field ends where the line of its value ends
+    check(Verdict("data P(int N) \{\n    int A = 1 int B = 2\n}\nprint(P(1))\n") == "2 syntax")
+    check(Verdict("data P(int N) \{ int A = 1 int B() => 2 }\nprint(P(1))\n") == "1 syntax")
+    check(Verdict("data P(int N) \{ int A = 1 mut int B = 2 }\nprint(P(1))\n") == "1 syntax")
+    check(Verdict("data P(int N) \{ int A = 1 }\nprint(P(1))\n") == "ok true")
+    // D10: a block's fields of the body start as zero and take their initializers' values, read from the block
+    node = "data Node(int V, Node? Next) \{\n    pub int Sum = V + (Next?.Sum ?? 0)\n}\nprint(Node(1, Node(2, null)).Sum)\n"
+    check(Verdict(node) == "ok true")
+    check(Writes(node, "  store i32 zeroinitializer, ptr %t7\n  %t8 = call i32 @\"f.Node.Sum.2\"(%\"stage1.d.Node\" %t3)\n  %t9 = getelementptr %\"stage1.b.Node\", ptr %t3, i32 0, i32 4\n  store i32 %t8, ptr %t9\n"))
+}
+
+test "in the initializer of a field of the body the fields before it are names, the field itself, a field after it and a method of the type unknown-name, and a function of the file of a method's name is called (D16, V10)" {
+    check(Verdict("data P(int N, int K) \{\n    pub int M = N + K\n    pub int L = M * 2\n}\nprint(P(1, 2).L)\n") == "ok true")
+    check(Verdict("data P(int N) \{\n    pub int M = N + L\n    pub int L = 1\n}\nprint(P(1))\n") == "2 unknown-name")
+    check(Said("data P(int N) \{\n    pub int M = N + L\n    pub int L = 1\n}\nprint(P(1))\n") == "no `L` is visible here (V10)")
+    check(Verdict("data P(int N) \{\n    pub int M = M + 1\n}\nprint(P(1).M)\n") == "2 unknown-name")
+    check(Verdict("data P(int N) \{\n    pub int M = Twice()\n\n    int Twice() => N * 2\n}\nprint(P(1).M)\n") == "2 unknown-name")
+    check(Verdict("data P(int N) \{\n    pub int M = Twice\n\n    int Twice() => N * 2\n}\nprint(P(1).M)\n") == "2 unknown-name")
+    file = "int Twice(int k) => k * 3\n\ndata P(int N) \{\n    pub int M = Twice(N)\n\n    int Twice() => N * 2\n}\nprint(P(2).M)\n"
+    check(Verdict(file) == "ok true")
+    check(Writes(file, " = call i32 @\"f.Twice.1\"(i32 "))
+    // in a method, a name that a method of the type and a function of the file both have is not read (CallOf)
+    check(Verdict("int Twice(int k) => k * 3\n\ndata P(int N) \{\n    pub int Six() => Twice()\n\n    int Twice() => N * 2\n}\nprint(P(2).Six())\n") == "4 not supported")
+}
+
+test "a field of the body without pub is read and assigned inside its type alone, not-visible outside it, and one without mut assign-immutable through a mut variable (D16, F9, M4)" {
+    check(Verdict("data P(int N) \{\n    int M = N + 1\n}\np = P(1)\nprint(p.M)\n") == "5 not-visible")
+    check(Said("data P(int N) \{\n    int M = N + 1\n}\np = P(1)\nprint(p.M)\n") == "`M` of `P` is private to its type: a field of the body is visible outside it with `pub` (F9, D16)")
+    check(Verdict("data P(int N) \{\n    int M = N + 1\n}\nP? p = P(1)\nprint(p?.M)\n") == "5 not-visible")
+    check(Verdict("data P(int N) \{\n    int M = N + 1\n}\ndata Q(int K) \{\n    pub int Peek(P p) => p.M\n}\nprint(Q(1).Peek(P(2)))\n") == "5 not-visible")
+    check(Verdict("data P(int N) \{\n    int M = N + 1\n\n    pub bool Same(P o) => M == o.M\n}\nprint(P(1).Same(P(1)))\n") == "ok true")
+    check(Verdict("data P(int N) \{\n    mut int M = N\n}\nmut p = P(1)\np.M = 3\n") == "5 not-visible")
+    check(Verdict("data P(int N) \{\n    int M = N\n}\ndata Q(P Inner)\nmut q = Q(P(1))\nq.Inner.M = 3\nprint(q)\n") == "6 not-visible")
+    check(Verdict("data P(int N) \{\n    pub int M = N\n}\nmut p = P(1)\np.M = 3\n") == "5 assign-immutable")
+    check(Said("data P(int N) \{\n    pub int M = N\n}\nmut p = P(1)\np.M = 3\n") == "`M` is a field of the body without `mut`, which its initializer alone gives (D16)")
+    // M4: through a variable without `mut` the root's `assign-immutable` comes first, as the C# checker gives it
+    check(Verdict("data P(int N) \{\n    int M = N\n}\np = P(1)\np.M = 3\n") == "5 assign-immutable")
+    check(Said("data P(int N) \{\n    int M = N\n}\np = P(1)\np.M = 3\n") == "`p` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+    check(Verdict("data P(int N) \{\n    pub mut int M = N\n}\ndata Q(P Inner)\nmut q = Q(P(1))\nq.Inner.M = 3\nprint(q)\n") == "ok true")
+}
+
+test "a mut field of a data type's body is no link of a ring of classes, and no field another reference assigns across a call (D16, R2, N9)" {
+    check(Verdict("class A(B Inner)\ndata B(int X) \{\n    pub mut A? Back = null\n}\na = A(B(1))\nprint(a.Inner.X)\n") == "ok true")
+    check(Verdict("data P(int N) \{\n    pub mut string? S = null\n\n    pub int Len() \{\n        if S != null \{\n            Tick()\n            return S.Bytes.Count\n        }\n\n        return 0\n    }\n}\nvoid Tick() \{\n    print(\"tick\")\n}\nmut p = P(1)\np.S = \"abc\"\nprint(p.Len())\n") == "ok true")
+}
+
+test "a mut method of a data type takes the place of the value it is called on and changes it there, a variable's, a path's or a field's of an instance, found before the arguments (M5, M6, M7, D16)" {
+    counter = "data C(int N, string S) \{\n    pub mut int Inc(int k) \{\n        N = N + k\n        return N\n    }\n\n    pub mut void Twice(string t) \{\n        Inc(1)\n        Inc(N)\n        S = t\n    }\n\n    pub int Get() => N\n}\n"
+    program = "{counter}mut c = C(1, \"a\")\nx = c.Inc(2)\nc.Inc(c.N)\nc.Inc(c.Get())\nc.Twice(\"b\")\nprint(x)\nprint(c)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal i32 @\"f.C.Inc.2\"(ptr %p0, i32 %p1)"))
+    check(Writes(program, " = call i32 @\"f.C.Inc.2\"(ptr %v1, i32 2)"))
+    check(Writes(program, " = call i32 @\"f.C.Inc.2\"(ptr %p0, i32 1)"))
+    check(Writes(program, "  call void @\"f.C.Twice.7\"(ptr %v1, %kz.str "))
+    path = "{counter}data W(int K, C In)\nmut w = W(1, C(1, \"a\"))\nw.In.Inc(2)\nprint(w)\n"
+    check(Verdict(path) == "ok true")
+    check(Writes(path, " = getelementptr %\"stage1.d.W\", ptr %v1, i32 0, i32 1\n"))
+    // K1, K7: a `mut` field of an instance, through a variable and by its name alone in a method of its class, in any expression, the
+    // field of an instance another call gives read before the arguments
+    box = "{counter}class B(mut C Item, C Still) \{\n    pub int Go() => Item.Inc(1) + Item.Inc(2)\n}\nclass H(mut B In)\nint Swap(H y) \{\n    y.In = B(C(5, \"n\"), C(6, \"n\"))\n    return 1\n}\n"
+    check(Verdict("{box}b = B(C(1, \"a\"), C(1, \"b\"))\nprint(b.Go() + b.Item.Inc(1) * b.Item.Inc(2))\n") == "ok true")
+    held = "{box}h = H(B(C(1, \"a\"), C(1, \"b\")))\nh.In.Item.Inc(Swap(h))\n"
+    check(Verdict(held) == "ok true")
+    check(Writes(held, "  %t16 = load %\"stage1.d.B\", ptr %t15\n  call void @\"stage1.retain.B\"(%\"stage1.d.B\" %t16)\n"))
+    check(Verdict("{box}data W(B In)\nb = W(B(C(1, \"a\"), C(1, \"b\")))\nb.In.Item.Inc(1)\n") == "ok true")
+    check(Verdict("{box}data W(C In)\nclass D(mut W Item)\nd = D(W(C(1, \"a\")))\nd.Item.In.Inc(1)\n") == "26 not supported")
+    // D10: a block a path passes is copied first, as an assignment through the path copies it
+    node = "data Node(int V, Node? Next) \{\n    pub mut void Up() \{\n        V = V + 1\n    }\n}\ndata T(Node Head, T? Rest)\nmut t = T(Node(1, null), null)\nu = t\nt.Head.Up()\nprint(t)\nprint(u)\n"
+    check(Verdict(node) == "ok true")
+    check(Writes(node, " = call ptr @\"stage1.copy.T\"(ptr "))
+    // the body field a construction makes, `mut` and visible where the call stands
+    check(Verdict("{counter}data W(int K) \{\n    pub mut C In = C(K, \"a\")\n}\nmut w = W(1)\nw.In.Inc(2)\nprint(w)\n") == "ok true")
+    check(Verdict("{counter}data W(int K) \{\n    mut C In = C(K, \"a\")\n}\nmut w = W(1)\nw.In.Inc(2)\nprint(w)\n") == "19 not-visible")
+    check(Verdict("{counter}data W(int K) \{\n    pub C In = C(K, \"a\")\n}\nmut w = W(1)\nw.In.Inc(2)\nprint(w)\n") == "19 not supported")
+    check(Said("{counter}data W(int K) \{\n    pub C In = C(K, \"a\")\n}\nmut w = W(1)\nw.In.Inc(2)\nprint(w)\n") == "a `mut` method on a field of the body without `mut`, which its initializer alone gives (M5, D16)")
+}
+
+test "a mut method on a value no mut place holds is mut-required, after the errors of its arguments, and one without pub not-visible outside its type (M5, F9, D16)" {
+    c = "data C(int N) \{\n    pub mut int Inc(int k) \{\n        N = N + k\n        return N\n    }\n\n    mut void Own() \{\n    }\n}\nC Make() => C(1)\n"
+    check(Verdict("{c}c = C(1)\nc.Inc(1)\n") == "12 mut-required")
+    check(Said("{c}c = C(1)\nc.Inc(1)\n") == "`Inc` changes the value it is called on, and `c` was declared without `mut` (M5)")
+    check(Verdict("{c}c = C(1)\nc.Inc(1 +\n    \"a\")\n") == "12 type-mismatch")
+    check(Verdict("{c}mut cs = [C(1)]\nfor c in cs \{\n    c.Inc(1)\n}\n") == "13 mut-required")
+    check(Verdict("{c}void F(C c) \{\n    c.Inc(1)\n}\nF(C(1))\n") == "12 mut-required")
+    check(Verdict("{c}class B(C Item)\nb = B(C(1))\nb.Item.Inc(1)\n") == "13 mut-required")
+    check(Said("{c}class B(C Item)\nb = B(C(1))\nb.Item.Inc(1)\n") == "`Inc` changes the value it is called on, and `Item` of `B` is a field without `mut` (M5, K1)")
+    check(Verdict("{c}class B(C Item)\nb = B(C(1))\nprint(b.Item.Inc(1 + \"a\"))\n") == "13 type-mismatch")
+    check(Verdict("{c}print(Make().Inc(1))\n") == "11 mut-required")
+    check(Said("{c}print(Make().Inc(1))\n") == "`Inc` changes the value it is called on, and only a value reachable through a `mut` variable changes (M5)")
+    check(Verdict("{c}print(Make().Inc(1 + \"a\"))\n") == "11 type-mismatch")
+    check(Verdict("{c}c = C(1)\nprint((c with \{ N = 2 }).Inc(1))\n") == "12 mut-required")
+    check(Verdict("{c}c = C(1)\nc.Own()\n") == "12 not-visible")
+    // a method without `mut` changes nothing of the value it was called on
+    still = "data C(int N) \{\n    pub mut void Inc() \{\n        N = N + 1\n    }\n\n    pub void Go() \{\n        Inc()\n    }\n}\n"
+    check(Verdict("{still}print(1)\n") == "7 mut-required")
+    check(Said("{still}print(1)\n") == "`Inc` changes the value it is called on, and a method without `mut` changes nothing of the value it was called on (M5, D16)")
+    // D16: in the initializer of a field of the body, whose `this` is not `mut`, a field before it, one after it no name (V10)
+    check(Verdict("{c}data W(C In) \{\n    pub int M = In.Inc(1)\n}\nprint(1)\n") == "12 mut-required")
+    check(Verdict("{c}data W(int K) \{\n    pub int M = In.Inc(1)\n    pub C In = C(1)\n}\nprint(1)\n") == "12 unknown-name")
+    check(Verdict("{c}class B(mut C Item)\ndata W(B In) \{\n    pub int M = In.Item.Inc(1)\n}\nprint(1)\n") == "ok true")
+    // W1: a field named as a name every file sees is the field
+    see = "{c}data W(C HttpError) \{\n    pub mut void Go() \{\n        HttpError.Inc(1)\n    }\n\n    pub mut void Set() \{\n        HttpError.N = 1\n    }\n}\nprint(1)\n"
+    check(VerdictSeeing("List HttpError", see) == "ok true")
+    check(VerdictSeeing("List", see) == "ok true")
+    check(VerdictSeeing("List HttpError", "data W(int HttpError) \{\n    pub mut void Set() \{\n        HttpError = 1\n    }\n}\nprint(1)\n") == "ok true")
+    // an item of a list, after `?.`, a value known not null, and a field of an instance a call gives are not read
+    none = "a `mut` method on an item of a list or a value of a map, on a value that may be `null` or on a value no variable or field of an instance holds"
+    check(Said("{c}mut cs = [C(1)]\nprint(cs[0].Inc(1))\n") == none)
+    check(Verdict("{c}mut C? c = C(1)\nprint(c?.Inc(1))\n") == "12 not supported")
+    check(Said("{c}mut C? c = C(1)\nif c != null \{\n    c.Inc(1)\n}\n") == none)
+    check(Said("{c}class B(mut C Item)\nB Give() => B(C(1))\nprint(Give().Item.Inc(1))\n") == none)
+    check(Verdict("data P(int N) \{\n    pub mut string Text() => \"p\"\n}\nprint(1)\n") == "2 not supported")
+}
+
+test "a mut method on a variable's value or on this is read as a whole statement or a declaration's whole value, with no counted argument that names the value (M7)" {
+    p = "data P(string S, int N) \{\n    pub mut string Set(string t) \{\n        S = t\n        return S\n    }\n\n    pub mut int Add(int k) \{\n        N = N + k\n        return N\n    }\n}\n"
+    check(Verdict("{p}mut p = P(\"a\", 1)\np.Set(\"b\")\nx = p.Set(\"c\")\nstring y = p.Set(\"\{1}\")\nprint(\"\{x}\{y}\")\n") == "ok true")
+    whole = "a call of a `mut` method on the value of a variable or on `this` that is not its statement whole or the whole value of a declaration"
+    check(Said("{p}mut p = P(\"a\", 1)\nprint(\"\{p.S}\{p.Set(\"b\")}\")\n") == whole)
+    check(Said("{p}mut p = P(\"a\", 1)\nprint(p.Add(p.Add(1)))\n") == whole)
+    check(Said("{p}mut p = P(\"a\", 1)\nx = p.Add(p.Add(1))\n") == whole)
+    check(Said("{p}mut p = P(\"a\", 1)\nx = p.Add(1) + 1\n") == whole)
+    names = "an argument of a `mut` method that names the value the method changes"
+    check(Said("{p}mut p = P(\"a\", 1)\np.Set(p.S)\n") == names)
+    check(Said("{p}mut p = P(\"a\", 1)\np.Set(\"\{p.S}\")\n") == names)
+    check(Verdict("{p}mut p = P(\"a\", 1)\nmut q = P(\"b\", 1)\np.Set(q.S)\np.Set(\"\{q.N}\")\np.Add(p.N)\nprint(p)\nq.Add(1)\n") == "ok true")
+    own = "data P(string S, int N) \{\n    pub mut string Set(string t) \{\n        S = t\n        return S\n    }\n\n    pub mut void Go() \{\n"
+    check(Verdict("{own}        x = Set(\"a\")\n        Set(x)\n    }\n}\nprint(1)\n") == "ok true")
+    check(Said("{own}        Set(S)\n    }\n}\nprint(1)\n") == names)
+    check(Said("{own}        x = \"\{S}\{Set(\"a\")}\"\n        Set(x)\n    }\n}\nprint(1)\n") == whole)
+    check(Said("{own}        x = Set(Set(\"a\"))\n        Set(x)\n    }\n}\nprint(1)\n") == whole)
+    // a call after `?.` and one of a function are no whole statement of the calls among their arguments
+    keep = "data K(int N) \{\n    pub int Keep(int k) => N + k\n}\n"
+    check(Said("{p}{keep}K? o = K(1)\nmut p = P(\"a\", 1)\nx = o?.Keep(p.Add(1))\nprint(x)\n") == whole)
+    check(Said("{p}string? o = \"ab\"\nmut p = P(\"a\", 1)\nx = o?.Trim().Contains(p.Set(\"b\"))\nprint(x)\n") == whole)
+    // nor is one of a string's member, of its target or of its argument
+    check(Said("{p}mut p = P(\"a\", 1)\nx = p.Set(\"b\").Contains(\"b\")\nprint(x)\n") == whole)
+    check(Said("{p}mut p = P(\"a\", 1)\nx = \"ab\".Contains(p.Set(\"b\"))\nprint(x)\n") == whole)
+    check(Said("{p}int Same(int k) => k\nmut p = P(\"a\", 1)\nx = Same(p.Add(1))\nprint(x)\n") == whole)
+    check(Said("{p}{keep}k = K(1)\nmut p = P(\"a\", 1)\nx = k.Keep(p.Add(1))\nprint(x)\n") == whole)
+    // M7: in an arm of `else` inside an expression, on a variable declared before it
+    find = "data NotFound\nint | NotFound Find(int k) \{\n    if k == 1 \{\n        return k\n    }\n\n    return NotFound\n}\nint Same(int k) => k\n"
+    check(Said("{p}{find}mut p = P(\"a\", 1)\nx = 1 + (Find(2) else \{\n    NotFound => \{\n        p.Add(1)\n        Same(2)\n    }\n})\nprint(x)\n") == "an assignment of a counted place, or a change of a list or a map, in an arm of `else` inside an expression, which the C# checker reads by M7")
+    // M3, issue 891: on a path through a block a call in an argument that names the variable, or in any argument on `this`, is not
+    // read, and an argument without a call, or a call that names another value, is
+    head = "data In(int N) \{\n    pub mut void Add(int k) \{\n        N = N + k\n    }\n}\ndata Wrap(In A, int K, Wrap? Rest) \{\n    pub mut void Run(Tree a, Tree b) \{\n"
+    rest = "    }\n}\nclass Tree(mut Wrap Item)\nint Copied(Tree a, Tree b) \{\n    b.Item = a.Item\n    return 5\n}\nint Keep(Tree t, Wrap v) \{\n    t.Item = v\n    return 5\n}\n"
+    stores = "a call, an interpolation, a `match` or an `else` in an argument of a `mut` method on a path through a block, which can store a copy of the value the method changes"
+    check(Verdict("{head}        A.Add(Copied(a, b))\n{rest}print(1)\n") == "8 not supported")
+    check(Said("{head}        A.Add(Copied(a, b))\n{rest}print(1)\n") == stores)
+    // an interpolation may call a `Text()` of the file, so it counts as a call
+    check(Said("{head}        A.Add(\"\{K}\".Bytes.Count)\n{rest}print(1)\n") == stores)
+    check(Verdict("{head}        A.Add(\"k\".Bytes.Count)\n{rest}print(1)\n") == "ok true")
+    // a value laid out in place shares nothing with its copy
+    plain = "data In(int N) \{\n    pub mut void Add(int k) \{\n        N = N + k\n    }\n}\ndata Wrap(In A, int K)\nclass Tree(mut Wrap Item)\nint Keep(Tree t, Wrap v) \{\n    t.Item = v\n    return 5\n}\n"
+    check(Verdict("{plain}one = Tree(Wrap(In(1), 2))\nmut w = Wrap(In(1), 2)\nw.A.Add(Keep(one, w))\nprint(w)\n") == "ok true")
+    kept = "{head}        A.Add(K)\n{rest}"
+    check(Said("{kept}one = Tree(Wrap(In(1), 2, null))\nmut w = Wrap(In(1), 2, null)\nw.A.Add(Keep(one, w))\n") == stores)
+    check(Verdict("{kept}one = Tree(Wrap(In(1), 2, null))\nmut w = Wrap(In(1), 2, null)\nw.A.Add(w.K)\nw.A.Add(Copied(one, one))\nprint(w)\n") == "ok true")
+    check(Verdict("{p}{find}x = 1 + (Find(2) else \{\n    NotFound => \{\n        mut p = P(\"a\", 1)\n        p.Add(1)\n        Same(p.N)\n    }\n})\nprint(x)\n") == "ok true")
+}
+
+test "what a mut method reads of this holds a count of its own to the end of the statement, and so does the block a path from this passes (M5, R1)" {
+    // `b.Item` is the place `this` is, which the call in the hole gives another value while the text of `S` is in use
+    read = "data D(int N, string S) \{\n    pub mut void Mix(B b) \{\n        S = \"\{S}-\{Touch(b)}\"\n    }\n}\nclass B(mut D Item)\nstring Touch(B b) \{\n    b.Item = D(9, \"n\")\n    return \"t\"\n}\nb1 = B(D(1, \"o\"))\nb1.Item.Mix(b1)\n"
+    check(Verdict(read) == "ok true")
+    check(Writes(read, "  %t11 = load %\"stage1.d.D\", ptr %p0\n  %t12 = extractvalue %\"stage1.d.D\" %t11, 1\n  call void @\"retain.string\"(%kz.str %t12)\n"))
+    still = "data D(int N, string S) \{\n    pub string Mix(string t) => \"\{S}-\{t}\"\n}\nd = D(1, \"o\")\nprint(d.Mix(\"t\"))\n"
+    check(Writes(still, "  %t7 = extractvalue %\"stage1.d.D\" %t6, 1\n"))
+    check(!Writes(still, "  %t7 = extractvalue %\"stage1.d.D\" %t6, 1\n  call void @\"retain.string\""))
+    whole = "data D(int N, string S) \{\n    pub int Get() => N\n\n    pub mut int Ask() => Get()\n}\nmut d = D(1, \"o\")\nx = d.Ask()\nprint(x)\n"
+    check(Verdict(whole) == "ok true")
+    check(Writes(whole, " = load %\"stage1.d.D\", ptr %p0\n  call void @\"stage1.retain.D\"(%\"stage1.d.D\" %t"))
+    block = "data L(int V) \{\n    pub mut void Up() \{\n        V = V + 1\n    }\n}\ndata W(L In, W? Rest) \{\n    pub mut void Go() \{\n        In.Up()\n    }\n}\nmut w = W(L(1), null)\nw.Go()\nprint(w)\n"
+    check(Verdict(block) == "ok true")
+    check(Writes(block, "  call void @\"stage1.retain.W\"(%\"stage1.d.W\" %t"))
+    // a variable's block no other reference reaches, with no count of its own
+    check(!Writes("data L(int V) \{\n    pub mut void Up() \{\n        V = V + 1\n    }\n}\ndata W(L In, W? Rest)\nmut w = W(L(1), null)\nw.In.Up()\n", "  call void @\"stage1.retain.W\"(%\"stage1.d.W\" %t"))
+}
+
+test "a call ends what is known of a field read through this of a mut method, and a mut method what is known of the fields of the value it is called on (N7, N9, M5)" {
+    node = "data N(int V, N? Next) \{\n    pub mut void Cut() \{\n        Next = null\n    }\n\n    pub mut int Peek(Box x) \{\n"
+    rest = "        return 0\n    }\n}\nclass Box(mut N Item)\nbool Touch(Box y) \{\n    y.Item = N(0, null)\n    return true\n}\nprint(1)\n"
+    check(Verdict("{node}        if Next != null \{\n            Touch(x)\n            print(Next.V)\n        }\n\n{rest}") == "9 nullable-unchecked")
+    check(Verdict("{node}        if Next != null \{\n            Cut()\n            print(Next.V)\n        }\n\n{rest}") == "9 nullable-unchecked")
+    check(Verdict("{node}        if Next != null \{\n            x.Item = N(0, null)\n            print(Next.V)\n        }\n\n{rest}") == "9 nullable-unchecked")
+    check(Verdict("{node}        if Next != null && Touch(x) \{\n            print(Next.V)\n        }\n\n{rest}") == "8 nullable-unchecked")
+    // `print` of a string runs no code of the program, and a use before a call needs no other test
+    check(Verdict("{node}        if Next != null \{\n            print(\"x\")\n            print(Next.V)\n        }\n\n{rest}") == "ok true")
+    check(Verdict("{node}        if Next != null \{\n            print(Next.V)\n        }\n\n{rest}") == "ok true")
+    check(Verdict("{node}        tail = Next\n        if tail != null \{\n            Touch(x)\n            print(tail.V)\n        }\n\n{rest}") == "ok true")
+    check(Verdict("{node}        if Next != null \{\n            Touch(x)\n            Next = N(7, null)\n            print(Next.V)\n        }\n\n{rest}") == "ok true")
+    check(Verdict("{node}        if Next != null \{\n            Touch(x)\n            if Next != null \{\n                print(Next.V)\n            }\n        }\n\n{rest}") == "ok true")
+    // a way that keeps what was known beside one whose call may have changed it
+    check(Verdict("{node}        if Next != null \{\n            if x.Item.V == 1 \{\n                Touch(x)\n            }\n\n            print(Next.V)\n        }\n\n{rest}") == "12 nullable-unchecked")
+    check(Verdict("{node}        if Next != null \{\n            if x.Item.V == 1 \{\n                V = 2\n            } else \{\n                Touch(x)\n            }\n\n            print(Next.V)\n        }\n\n{rest}") == "14 nullable-unchecked")
+    // C5: a loop whose body calls after it read, read again from its head
+    check(Verdict("{node}        if Next == null \{\n            return 0\n        }\n\n        mut k = 0\n        while k < 2 \{\n            print(Next.V)\n            Touch(x)\n            k = k + 1\n        }\n\n{rest}") == "13 nullable-unchecked")
+    check(Verdict("{node}        while Next != null \{\n            print(Next.V)\n            Touch(x)\n        }\n\n{rest}") == "ok true")
+    // the text of an instance and the initializer of a field of the body are calls too
+    check(Verdict("data N(int V, N? Next) \{\n    pub mut int Peek(Box x) \{\n        if Next != null \{\n            s = \"\{x}\"\n            return Next.V + s.Bytes.Count\n        }\n\n        return 0\n    }\n}\nclass Box(mut N Item) \{\n    pub string Text() \{\n        Item = N(0, null)\n        return \"b\"\n    }\n}\nprint(1)\n") == "5 nullable-unchecked")
+    check(Verdict("data N(int V, N? Next) \{\n    pub mut int Peek(Box x) \{\n        if Next != null \{\n            s = \"\{x}\"\n            return Next.V + s.Bytes.Count\n        }\n\n        return 0\n    }\n}\nclass Hold(mut N Item)\ndata Box(Hold H) \{\n    pub string Text() \{\n        H.Item = N(0, null)\n        return \"b\"\n    }\n}\nprint(1)\n") == "5 nullable-unchecked")
+    body = "        }\n\n        return 0\n    }\n}\nclass Box(mut N Item)\ndata P(Box B) \{\n    pub int M = Hit(B)\n}\nint Hit(Box y) \{\n    y.Item = N(0, null)\n    return 1\n}\nprint(1)\n"
+    check(Verdict("data N(int V, N? Next) \{\n    pub mut int Peek(Box x) \{\n        if Next != null \{\n            p = P(x)\n            return Next.V + p.M\n{body}") == "5 nullable-unchecked")
+    check(Verdict("data N(int V, N? Next) \{\n    pub mut int Peek(Box x, P q) \{\n        if Next != null \{\n            p = q with \{ B = x }\n            return Next.V + p.M\n{body}") == "5 nullable-unchecked")
+    // N9: a path through a `mut` field of an instance ends at the call, as the C# checker ends it
+    check(Verdict("data N(int V)\nclass B(mut N? X)\ndata D(B In) \{\n    pub mut int Peek() \{\n        if In.X != null \{\n            Drop(In)\n            return In.X.V\n        }\n\n        return 0\n    }\n}\nvoid Drop(B y) \{\n    y.X = null\n}\nprint(1)\n") == "7 nullable-unchecked")
+    // on a variable's value: a path the call can change, and one it cannot
+    two = "data N(int V, N? Next) \{\n    pub mut void Cut() \{\n        Next = null\n    }\n}\ndata T(N A, N B)\n"
+    check(Verdict("{two}mut n = N(1, N(2, null))\nif n.Next != null \{\n    n.Cut()\n    print(n.Next.V)\n}\n") == "10 nullable-unchecked")
+    check(Verdict("{two}mut t = T(N(1, N(2, null)), N(3, null))\nif t.A.Next != null \{\n    t.B.Cut()\n    print(t.A.Next.V)\n}\n") == "ok true")
+    check(Verdict("{two}mut t = T(N(1, N(2, null)), N(3, null))\nif t.A.Next != null \{\n    t.A.Cut()\n    print(t.A.Next.V)\n}\n") == "10 nullable-unchecked")
+    // issue 886: `this` written out in a `mut` method names the caller's place, and a parameter without `mut` a value no call changes
+    check(Verdict("{node}        if this.Next != null \{\n            Touch(x)\n            print(this.Next.V)\n        }\n\n{rest}") == "9 nullable-unchecked")
+    check(Verdict("{node}        if this.Next != null \{\n            print(this.Next.V)\n        }\n\n{rest}") == "ok true")
+    // a field of `this` assigned is known not null up to the next call, by its name alone and through `this`
+    for field in ["Next", "this.Next"] {
+        check(Verdict("{node}        {field} = N(7, null)\n        print({field}.V)\n\n{rest}") == "ok true")
+        check(Verdict("{node}        {field} = N(7, null)\n        Touch(x)\n        print({field}.V)\n\n{rest}") == "9 nullable-unchecked")
+    }
+
+    held = "class Box(mut N Item)\nvoid Touch(Box y) \{\n    y.Item = N(0, null)\n}\n"
+    check(Verdict("{two}{held}int Read(N n, Box x) \{\n    if n.Next != null \{\n        Touch(x)\n        return n.Next.V\n    }\n\n    return 0\n}\nprint(1)\n") == "ok true")
+    // N9: a call in a value compared with `null` ends what was known of a field of an instance, as any call does (Tested)
+    check(Verdict("data N(int V)\nclass B(mut N? X)\nint? Zero(B y) \{\n    y.X = null\n    return 1\n}\nb = B(N(1))\nif b.X != null && Zero(b) != null \{\n    print(b.X.V)\n}\n") == "9 nullable-unchecked")
+}
+
+test "in a mut method of a data type a field named alone and a path from one are assigned in the place this is, in one without mut assign-immutable (M5, M6, D16)" {
+    c = "data In(int N, string S)\ndata C(In A, int K) \{\n    pub mut void Go() \{\n        K = 2\n        A.N = K\n        A = In(A.N + 1, \"b\")\n    }\n}\nmut c = C(In(1, \"a\"), 1)\nc.Go()\nprint(c)\n"
+    check(Verdict(c) == "ok true")
+    check(Writes(c, " = getelementptr %\"stage1.d.C\", ptr %p0, i32 0, i32 0, i32 0\n"))
+    still = "data In(int N)\ndata C(In A, int K) \{\n    pub void Go() \{\n"
+    check(Verdict("{still}        A.N = 2\n    }\n}\nprint(1)\n") == "4 assign-immutable")
+    check(Verdict("{still}        K = 2\n    }\n}\nprint(1)\n") == "4 assign-immutable")
+    check(Said("{still}        A.N = 2\n    }\n}\nprint(1)\n") == "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)")
+    check(Said("{still}        K = 2\n    }\n}\nprint(1)\n") == "a method without `mut` changes no field of the value it was called on: mark it `mut` (M5, M6, D16)")
+    check(Verdict("data C(int N) \{\n    pub int M = N\n\n    pub mut void Go() \{\n        M = 2\n    }\n}\nprint(1)\n") == "5 assign-immutable")
+    check(Verdict("data C(List<int> Items) \{\n    pub mut void Go() \{\n        Items = [1]\n    }\n}\nmut c = C([2])\nc.Go()\nprint(c)\n") == "ok true")
+}
+
+test "Equals, a change of a list a field holds, a property, a method as a value, a thrown value whose type declares Text() and a value that holds one in its text are not read, and a field assigned in a method without mut is assign-immutable (D16, M5, K5, O7)" {
+    check(Verdict("data P(List<int> Items) \{\n    pub mut void Up() \{\n        Items.Add(1)\n    }\n}\nprint(1)\n") == "3 not supported")
+    check(Verdict("data P(int N) \{\n    pub bool Equals(P o) => true\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data P(int N) \{\n    pub int Twice => N * 2\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("data P(int N) \{\n    pub void Set() \{\n        N = 2\n    }\n}\nprint(1)\n") == "3 assign-immutable")
+    // a change of a list a field holds, named alone in a method, which the C# checker refuses as `mut-required` for a member and as
+    // `assign-immutable` for a write of an item, is no change through an instance's field (FieldOwner)
+    check(Verdict("data P(List<int> Items) \{\n    pub void Grow() \{\n        Items.Add(1)\n    }\n}\nprint(1)\n") == "3 not supported")
+    check(Verdict("data P(List<int> Items) \{\n    pub void Set() \{\n        Items[0] = 2\n    }\n}\nprint(1)\n") == "3 not supported")
+    check(Verdict("data P(int N) \{\n    pub int Twice() => N * 2\n}\nf = P(1).Twice\n") == "4 not supported")
+    check(Said("data P(int N) \{\n    pub int Twice() => N * 2\n}\nf = P(1).Twice\n") == "a method as a value")
+    check(Verdict("data P(int N) \{\n    pub string Text() => \"p\"\n}\nthrow P(1)\n") == "4 not supported")
+    check(Verdict("data P(int N) \{\n    pub string Text() => \"p\"\n}\ndata Q(P Inner)\nprint(Q(P(1)))\n") == "5 not supported")
+}
+
+test "a data type that holds a value of its own type, directly, through a union, through another type or through a list, is read" {
+    check(Verdict("data Node(int X, Node Rest)\nprint(1)\n") == "ok true")
+    check(Verdict("data A(B Inner)\ndata B(A Outer)\nprint(1)\n") == "ok true")
+    check(Verdict("data Node(int X, List<Node> Rest)\nprint(1)\n") == "ok true")
+    check(Verdict("data A(List<B> X)\ndata B(A Outer)\nprint(1)\n") == "ok true")
+    check(Verdict("union T(int, Box)\ndata Box(List<T> Items)\nT t = Box([1, Box(List<T>())])\nprint(t)\n") == "ok true")
+    check(Verdict("union T(int, Box)\ndata Box(T Inner)\nT t = Box(Box(1))\nprint(t == t)\n") == "ok true")
+    end = "data End\ndata Node(int V, Node | End Rest)\n"
+    check(Verdict("{end}mut n = Node(1, End)\nn = Node(2, n)\nprint(n.V)\nprint(n)\nprint(n == n)\nmatch n.Rest \{\n    Node m => print(m.V)\n    End => print(0)\n}\n") == "ok true")
+    check(Verdict("{end}mut n = Node(1, End)\nn.V = 2\nn.Rest = Node(3, End)\nprint(n)\n") == "ok true")
+    check(Verdict("{end}n = Node(1, End)\nn.V = 2\nprint(n)\n") == "4 assign-immutable")
+    check(Verdict("{end}n = Node(\"1\", End)\nprint(n)\n") == "3 type-mismatch")
+    check(Verdict("{end}data Tree(int V)\nprint(Node(1, End) == Tree(1))\n") == "4 type-mismatch")
+    // 40 types, each with two fields of the type after it, checked within 10 s: the walk that keeps the types walked took under
+    // 1 ms in `kurz test` on Linux (2026-12-14), and 22 ms for 400 such types, so that 10 s holds a loaded runner; a walk that
+    // keeps none walks 2^39 paths from the first, and took 717 ms at 22 types, about twice as long for each type more, so about
+    // two days at 40, which `SelfHostTests` ends at the two minutes it gives `kurz test`
+    mut nested = ""
+    for i in 0..<39 {
+        nested = "{nested}data T{i}(T{i + 1} Left, T{i + 1} Right)\n"
+    }
+
+    nested = "{nested}data T39(int X)\nprint(1)\n"
+    instant start = instant.Now
+    verdict = Verdict(nested)
+    check(start.Elapsed < 10s)
+    check(verdict == "ok true")
+}
+
+test "a data type that holds itself through its fields and the cases of unions is a block, one that holds itself through a list a plain value" {
+    chain = "data End\ndata Node(int V, Node | End Rest)\nprint(Node(1, End))\n"
+    check(Writes(chain, "%\"stage1.d.Node\" = type ptr\n"))
+    check(Writes(chain, "%\"stage1.b.Node\" = type \{ i64, i32, i32, %\"stage1.u.Node|End\" }\n"))
+    check(Writes(chain, "%\"stage1.u.Node|End\" = type \{ i8, [1 x i64] }\n"))
+    check(!Writes(chain, "%\"stage1.d.End\" = type ptr\n"))
+    both = "data End\ndata A(int X, B | End Inner)\ndata B(A Outer)\nprint(1)\n"
+    check(Writes(both, "%\"stage1.d.A\" = type ptr\n"))
+    check(Writes(both, "%\"stage1.d.B\" = type ptr\n"))
+    tree = "data Tree(int V, List<Tree> Kids)\nprint(Tree(1, List<Tree>()))\n"
+    check(Writes(tree, "%\"stage1.d.Tree\" = type \{ i32, ptr }\n"))
+    check(!Writes(tree, "stage1.b.Tree"))
+    plain = "data End\ndata Node(int V, Node | End Rest)\ndata Holder(Node First)\nprint(1)\n"
+    check(Writes(plain, "%\"stage1.d.Holder\" = type \{ %\"stage1.d.Node\" }\n"))
+    // a type that holds a value of a type that holds itself is no block: that type is
+    outer = "data A(B Inner)\ndata B(B Next)\nprint(1)\n"
+    check(Writes(outer, "%\"stage1.d.A\" = type \{ %\"stage1.d.B\" }\n"))
+    check(Writes(outer, "%\"stage1.d.B\" = type ptr\n"))
+    // a block's `type ptr` line stands before every structure, one of a type declared before it among them, which clang refuses
+    // to read before that line ("forward references to non-struct type")
+    later = "data A(int X, B Inner)\ndata B(int V, B | Leaf Rest)\ndata Leaf\na = A(1, B(2, Leaf))\nprint(a.X)\n"
+    check(Writes(later, "%\"stage1.d.B\" = type ptr\n%\"stage1.d.A\" = type \{ i32, %\"stage1.d.B\" }\n"))
+}
+
+test "a block is made by the runtime's Allocate with one count and its type's number, and its fields are read from it" {
+    program = "data End\ndata Node(int V, Node | End Rest)\nn = Node(7, End)\nprint(n.V)\n"
+    check(Writes(program, " = getelementptr %\"stage1.b.Node\", ptr null, i32 1\n"))
+    check(Writes(program, " = call ptr @\"rt.common.Allocate.\"(i64 "))
+    check(Writes(program, "  store i64 1, ptr "))
+    check(Writes(program, "  store i32 7, ptr "))
+    check(Writes(program, ", i32 0, i32 2\n"))
+    check(Writes(program, ", i32 0, i32 3\n"))
+    check(Writes(program, " = load i32, ptr "))
+}
+
+test "the equality and the text of a data type that holds itself are functions of the module, through a list too" {
+    chain = "data End\ndata Node(int V, Node | End Rest)\nn = Node(1, End)\nprint(n == n)\nprint(n)\n"
+    check(Writes(chain, "define internal i1 @\"stage1.equal.Node\"(%\"stage1.d.Node\" %a0, %\"stage1.d.Node\" %a1) \{\n"))
+    check(Writes(chain, "define internal %kz.str @\"stage1.text.Node\"(%\"stage1.d.Node\" %a0) \{\n"))
+    tree = "data Tree(int V, List<Tree> Kids)\nt = Tree(1, List<Tree>())\nprint(t == t)\nprint(t)\n"
+    check(Writes(tree, "define internal i1 @\"stage1.equal.Tree\"("))
+    check(Writes(tree, "define internal %kz.str @\"stage1.text.Tree\"("))
+    flat = "data P(int X)\np = P(1)\nprint(p == p)\nprint(p)\n"
+    check(!Writes(flat, "@\"stage1.equal.P\""))
+    check(!Writes(flat, "@\"stage1.text.P\""))
+}
+
+test "a path of fields through a block copies the block before it writes into it" {
+    program = "data End\ndata Node(int V, Node | End Rest)\ndata Holder(string Name, Node First)\nmut h = Holder(\"a\", Node(1, End))\nh.First.V = 5\nprint(h)\n"
+    check(Writes(program, " = call ptr @\"stage1.copy.Node\"(ptr "))
+    check(Writes(program, "define internal ptr @\"stage1.copy.Node\"(ptr %a0) \{\n"))
+    check(Writes(program, "  call void @llvm.memcpy.p0.p0.i64(ptr "))
+    flat = "data P(int X)\ndata Q(P Inner)\nmut q = Q(P(1))\nq.Inner.X = 2\nprint(q)\n"
+    check(Writes(flat, " = getelementptr %\"stage1.d.Q\", ptr %v1, i32 0, i32 0, i32 0\n"))
+    check(!Writes(flat, "stage1.copy."))
+}
+
+test "the last count of a block puts it on its type's work list, which one function works off, and a block is freed with its size" {
+    program = "data End\ndata Node(string Text, Node | End Rest)\nn = Node(\"a\", Node(\"b\", End))\nprint(n.Text)\n"
+    check(Writes(program, "@\"stage1.releasing\" = internal thread_local global i1 false\n"))
+    check(Writes(program, "@\"stage1.pending.Node\" = internal thread_local global ptr null\n"))
+    check(Writes(program, "define internal void @\"stage1.drain\"() \{\n"))
+    check(Writes(program, "define internal void @\"stage1.drop.Node\"(ptr %a0) \{\n"))
+    check(Writes(program, "  call void @\"std.Free.\"(ptr %a0, i64 "))
+    check(Writes(program, "  store ptr %a0, ptr @\"stage1.pending.Node\"\n"))
+    flat = "data P(string X)\np = P(\"a\")\nprint(p)\n"
+    check(!Writes(flat, "stage1.drain"))
+    check(!Writes(flat, "stage1.releasing"))
+}
+
+test "a list or a map that holds one of its own type goes on the work list of its type at its last holder, as a block does" {
+    chain = "data L(int V, List<L> Rest)\nmut head = L(0, [])\nhead = L(1, [head])\nprint(head.V)\n"
+    check(Writes(chain, "@\"stage1.pending.List<L>\" = internal thread_local global ptr null\n"))
+    check(Writes(chain, "define internal void @\"stage1.drop.List<L>\"(ptr %a0) \{\n"))
+    check(Writes(chain, "  store ptr %a0, ptr @\"stage1.pending.List<L>\"\n"))
+    through = "data End\ndata U(int V, List<U | End> Rest)\nhead = U(0, [])\nprint(head.V)\n"
+    check(Writes(through, "  store ptr %a0, ptr @\"stage1.pending.List<"))
+    flat = "data P(int V, List<int> Items)\np = P(1, [2])\nprint(p.V)\n"
+    check(!Writes(flat, "stage1.pending"))
+    check(!Writes(flat, "stage1.drain"))
+    mapped = "data M(int V, Map<int, M> Rest)\nhead = M(0, Map<int, M>())\nprint(head.V)\n"
+    check(Writes(mapped, "define internal void @\"stage1.drop.Map<int, M>\"(ptr %a0) \{\n"))
+    check(Writes(mapped, "  store ptr %a0, ptr @\"stage1.pending.Map<int, M>\"\n"))
+    check(Writes(mapped, "  call void @\"std.MapFree.\"(ptr %a0, i64 "))
+    plain = "data Q(int V, Map<int, string> Names)\nq = Q(1, Map<int, string>())\nprint(q.V)\n"
+    check(!Writes(plain, "stage1.pending"))
+}
+
+test "a named union that lists itself is union-cycle at the union of the cycle read last, through the unions it passes" {
+    cat = "data Cat\n\n"
+    check(Verdict("{cat}union A(Cat, B)\nunion B(int, A)\nprint(1)\n") == "4 union-cycle")
+    // E2 pins the id and the line; the text is held only to name each union of the cycle, its way among them
+    two = ErrorText("{cat}union A(Cat, B)\nunion B(int, A)\nprint(1)\n")
+    check(two.StartsWith("`B` ") && two.Contains("`A`"))
+    three = ErrorText("{cat}union A(Cat, B)\nunion B(int, C)\nunion C(string, A)\nprint(1)\n")
+    check(three.StartsWith("`C` ") && three.Contains("`A`") && three.Contains("`B`"))
+    check(Verdict("{cat}union A(Cat, B)\nunion B(int, A)\nunion C(string, A)\nprint(1)\n") == "4 union-cycle")
+    check(Verdict("{cat}union Pet(Cat, Herd)\nunion Herd(Pet, Cat)\nprint(1)\n") == "4 union-cycle")
+    check(Verdict("{cat}union A(Cat, B)\nunion B(int, A)\nunion C(string, D)\nunion D(bool, C)\nprint(1)\n") == "6 not supported")
+    check(Verdict("{cat}union Pet(Pet)\nprint(1)\n") == "3 not supported")
+    check(Verdict("{cat}union A(Cat, B)\nunion B(int, Cat)\nprint(1)\n") == "ok true")
+}
+
+test "a field of void is syntax" {
+    check(Verdict("print(1)\ndata Box(void Content)\n") == "2 syntax")
+}

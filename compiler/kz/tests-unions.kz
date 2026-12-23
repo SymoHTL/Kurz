@@ -1,0 +1,151 @@
+test "an integer literal past a long is a ulong where it fits one, else constant-overflow, and a count of a time is read whole (L10, T38)" {
+    check(Verdict("ulong most = 18446744073709551615\nprint(most)\n") == "ok true")
+    check(Writes("print(9223372036854775808)\n", "9223372036854775808"))
+    check(Writes("print(0xFFFF_FFFF_FFFF_FFFF)\n", "18446744073709551615"))
+    check(Verdict("print(18446744073709551616)\n") == "1 constant-overflow")
+    check(Verdict("long big = 9223372036854775808\nprint(big)\n") == "1 constant-overflow")
+    check(Verdict("print(9223372036854775808L)\n") == "ok true")
+    check(Verdict("print(18446744073709551616UL)\n") == "1 constant-overflow")
+    check(Verdict("print(-9223372036854775809)\n") == "1 constant-overflow")
+    check(Verdict("print(9223372036854775808 + 1)\n") == "1 not supported")
+    check(Verdict("double d = 18446744073709551616\nprint(d)\n") == "ok true")
+    check(Writes("double d = 18446744073709551616\nprint(d)\n", "0x43F0000000000000"))
+    check(Verdict("enum E \{ A = 9223372036854775808 }\nprint(E.A)\n") == "1 not supported")
+    check(Verdict("print(duration.FromNanoseconds(9223372036854775295UL))\n") == "ok true")
+    check(Verdict("print(duration.FromNanoseconds(9223372036854775807UL))\n") == "1 constant-overflow")
+    check(Verdict("print(duration.FromNanoseconds(9223372036854775807))\n") == "ok true")
+    check(Verdict("print(duration.FromMicroseconds(9223372036854775807))\n") == "1 constant-overflow")
+    check(Verdict("print(duration.FromNanoseconds(-9223372036854775808))\n") == "ok true")
+}
+
+test "functions of one name are told apart by their parameters, and a call picks the one its arguments fit (F12 to F14)" {
+    sizes = "print(Size(1))\nprint(Size(1, 2))\nprint(Size(\"ab\"))\nint Size(int n) => n\nint Size(int n, int m) => n + m\nint Size(string s) => s.Bytes.Count\n"
+    check(Verdict(sizes) == "ok true")
+    check(Writes(sizes, "call i32 @\"f.Size.6\"(%kz.str"))
+    check(Writes(sizes, "call i32 @\"f.Size.5\"(i32 1, i32 2)"))
+    check(Writes("print(Pick(1))\nint Pick(long n) => 1\nint Pick(int n) => 2\n", "call i32 @\"f.Pick.3\"(i32 1)"))
+    check(Writes("mut long w = 1\nprint(Pick(w))\nint Pick(long n) => 1\nint Pick(int n) => 2\n", "call i32 @\"f.Pick.3\"(i64 %"))
+    check(Writes("x = 1\nprint(Pick(x + 1))\nint Pick(long n) => 1\nint Pick(int n) => 2\n", "call i32 @\"f.Pick.4\"(i32 %"))
+    check(Writes("x = 1\nprint(Pick(long(x)))\nint Pick(long n) => 1\nint Pick(int n) => 2\n", "call i32 @\"f.Pick.3\"(i64 %"))
+    check(Verdict("int Twice(int n) => n\nint Twice(int m) => m\nprint(Twice(1))\n") == "2 duplicate-function")
+    check(Verdict("print(Two(true))\nint Two(int n) => n\nint Two(string s) => s.Bytes.Count\n") == "1 argument-mismatch")
+    check(Verdict("x = 1\nprint(Both(x, x))\nlong Both(long a, int b) => a + b\nlong Both(int a, long b) => a + b\n") == "2 ambiguous-call")
+    check(Verdict("print(Two(nothing))\nint Two(int n) => n\nint Two(string s) => s.Bytes.Count\n") == "1 unknown-name")
+    check(Verdict("print(Two(Flag(nothing)))\nint Two(int n) => n\nint Two(string s) => s.Bytes.Count\nbool Flag(int n) => n > 0\n") == "1 argument-mismatch")
+}
+
+test "a range of literals whose end lies before its start is reversed-range" {
+    check(Verdict("for i in 5..1 \{\n    print(i)\n}\n") == "1 reversed-range")
+    check(Verdict("for i in 1..5 \{\n    print(i)\n}\n") == "ok true")
+}
+
+test "a range of two literal ends of an integer type other than an int and a long is not supported, where the C# checker gives the range their common type" {
+    // C8: a loop of an `int` over `0U..3000000000U` writes its end as an `i32`, a negative number, and raises reversed-range-at-run-time
+    check(Verdict("for i in 0U..5U \{\n    print(i)\n}\n") == "1 not supported")
+    check(Verdict("for i in 0..5UL \{\n    print(i)\n}\n") == "1 not supported")
+    check(Verdict("for i in 0U..3000000000U \{\n    print(i)\n    break\n}\n") == "1 not supported")
+    check(Verdict("for i in 0..5L \{\n    print(i)\n}\n") == "ok true")
+}
+
+test "a union is written, given a value of a case, compared and printed" {
+    check(Verdict("int | string a = 1\nint | string b = \"x\"\nprint(a == b)\nprint(a)\nprint(b)\n") == "ok true")
+    check(Verdict("long | string a = 1\nprint(a)\n") == "ok true")
+    check(Verdict("int | string a = true\nprint(a)\n") == "1 type-mismatch")
+    check(Verdict("int | string a = 1\nprint(a == 1)\n") == "2 type-mismatch")
+    check(Verdict("int | string a = 1\nstring | int b = \"x\"\nprint(a == b)\n") == "3 type-mismatch")
+    check(Verdict("int | bool | string a = 1\nint | string b = \"x\"\nprint(a == b)\n") == "ok true")
+    check(Verdict("int | string a = 3000000000\nprint(a)\n") == "1 constant-overflow")
+}
+
+test "a union's room is its largest case in words of its largest alignment, after a tag of one byte" {
+    check(Writes("int | string a = 1\nprint(a)\n", " = type \{ i8, [2 x i64] }"))
+    check(Writes("int | bool a = 1\nprint(a)\n", " = type \{ i8, [1 x i32] }"))
+    check(Writes("data P(int X, long Y)\nint | P a = 1\nprint(a)\n", " = type \{ i8, [2 x i64] }"))
+}
+
+test "a data type and a union are sized once for the build, so 40 data types in a chain, each holding two of the one after it, and a union of the first are read at once" {
+    // issue 838: 40 types, each with two fields of the type after it, and a union of the first, checked within 10 s: with the sizes
+    // kept for the build it took 1.9 to 5.5 ms in `kurz test` on Linux (2026-12-17); a walk that keeps none sizes the last type 2^39
+    // times, and stage 1's check took 13.7 s at 27 types and 27.3 s at 28, twice as long for each type more, about 31 hours at 40,
+    // where it did not end within 300 s, and `kurz test` ends it at the 60 s it gives a test with no `within` of its own
+    mut tree = ""
+    for i in 0..<39 {
+        tree = "{tree}data T{i}(T{i + 1} Left, T{i + 1} Right)\n"
+    }
+
+    tree = "{tree}data T39(int X)\nunion U(T0, int)\nprint(1)\n"
+    instant start = instant.Now
+    verdict = Verdict(tree)
+    check(start.Elapsed < 10s)
+    check(verdict == "ok true")
+    // the room of `U`: the first type's 2^39 values of `T39`, 4 bytes each, in words of 4 bytes
+    check(Writes(tree, "%\"stage1.u.U\" = type \{ i8, [549755813888 x i32] }\n"))
+}
+
+test "a test's function is written into an empty text, so 3000 test blocks after a module of 40 MB are read at once" {
+    // issue 866: a data type of a name of 8001 letters, 2500 assignments of its value, whose IR names the type twice each, and
+    // 3000 test blocks, checked within 5 s: with the loop over the tests giving the module's text to its local the block took 183
+    // and 200 ms in `kurz test` on Linux (2026-12-17); where each test's `Close` copies the module's text, 40 MB once for each
+    // test, it took 37.1 s, and stage 1's check of the program 43.1 s against 188 ms
+    mut name = "D"
+    for i in 0..<8000 {
+        name = "{name}x"
+    }
+
+    mut program = "data {name}(int A)\nd = {name}(1)\nmut x = d\n"
+    for i in 0..<2500 {
+        program = "{program}x = d\n"
+    }
+
+    program = "{program}print(x)\n"
+    for i in 0..<3000 {
+        program = "{program}test \"t{i}\" \{\n    check(true)\n}\n"
+    }
+
+    instant start = instant.Now
+    verdict = Verdict(program)
+    check(start.Elapsed < 5s)
+    check(verdict == "ok true")
+}
+
+test "a named union holds its cases, and a case of a union of unions widens to it" {
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nunion Pet(Cat, Dog)\nPet p = Cat(\"Tom\")\nprint(p)\nint | Pet q = Dog(3)\nprint(q)\n") == "ok true")
+    check(Verdict("data Cat(string Name)\nunion Pet(Cat, Dog)\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nunion Pet(Cat, Dog, Cat)\nprint(1)\n") == "3 union-case-twice")
+    check(Verdict("data Cat(string Name)\nunion Pet(Cat)\nprint(1)\n") == "2 union-one-case")
+    check(Verdict("union Pet(Cat, Dog)\nprint(1)\n") == "1 not supported")
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nunion Pet(Cat, Dog)\nCat | Dog p = Cat(\"Tom\")\nPet q = p\nprint(q)\n") == "5 type-mismatch")
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nunion Pet(Cat, Dog)\nPet p = Dog(3)\nstring | Pet q = Dog(3)\nprint(p == q)\n") == "6 type-mismatch")
+    check(Verdict("data Cat(string Name)\ndata Dog(int Age)\nCat | Dog p = Dog(3)\nCat | Dog | string q = Dog(3)\nprint(p == q)\n") == "ok true")
+    check(Verdict("union U(V, bool)\nunion V(W, int)\nunion W(V, string)\nprint(1)\n") == "3 union-cycle")
+    check(Verdict("union U(V, bool)\nunion V(List<W>, int)\nunion W(V, string)\nprint(1)\n") == "2 not supported")
+}
+
+test "a match takes type arms with a name or none, literal arms, else and else with a name, and block arms" {
+    check(Verdict("int | string v = 1\nmatch v \{\n    int n => print(n)\n    string => \{\n        print(2)\n    }\n}\n") == "ok true")
+    check(Verdict("n = 2\nmatch n \{\n    1 => print(1)\n    else m => print(m)\n}\n") == "ok true")
+    check(Verdict("int | bool | string v = 1\nmatch v \{\n    true => print(1)\n    else w => print(w)\n}\n") == "ok true")
+    check(Verdict("enum Plan \{ Free, Pro }\np = Plan.Pro\nmatch p \{\n    Plan.Free => print(1)\n    Plan.Pro => print(2)\n}\n") == "ok true")
+}
+
+test "a match whose arms leave a case is match-not-exhaustive, an arm the arms before it cover unreachable-arm" {
+    check(Verdict("int | string v = 1\nmatch v \{\n    int n => print(n)\n}\n") == "2 match-not-exhaustive")
+    check(Verdict("b = true\nmatch b \{\n    true => print(1)\n}\n") == "2 match-not-exhaustive")
+    check(Verdict("b = true\nmatch b \{\n    true => print(1)\n    false => print(2)\n}\n") == "ok true")
+    check(Verdict("int | string v = 1\nmatch v \{\n    int => print(1)\n    string => print(2)\n    else => print(3)\n}\n") == "5 unreachable-arm")
+    check(Verdict("int | string v = 1\nmatch v \{\n    int => print(1)\n    1 => print(2)\n    else => print(3)\n}\n") == "4 unreachable-arm")
+    check(Verdict("n = 1\nmatch n \{\n    1 => print(1)\n    1 => print(2)\n    else => print(3)\n}\n") == "4 unreachable-arm")
+    check(Verdict("int | string v = 1\nmatch v \{\n    bool => print(1)\n    else => print(3)\n}\n") == "3 type-mismatch")
+    check(Verdict("int | string v = 1\nmatch v \{\n    else => print(3)\n    int => print(1)\n}\n") == "4 syntax")
+    check(Verdict("enum Never \{}\nvoid Show(Never n) \{\n    match n \{\n    }\n}\nprint(1)\n") == "ok true")
+    check(Verdict("enum Never \{}\nvoid Show(Never n) \{\n    match n \{\n        else => print(1)\n    }\n}\nprint(1)\n") == "4 unreachable-arm")
+}
+
+test "a match gives a value, of the type that stands there or of its first arm" {
+    check(Verdict("enum Never \{}\n\nint Pick(Never n) => match n \{\n}\n\nprint(1)\n") == "3 syntax")
+    check(Verdict("n = 1\nx = match n \{\n    1 => \"one\"\n    else => \"more\"\n}\nprint(x)\n") == "ok true")
+    check(Verdict("n = 1\nlong x = match n \{\n    1 => 1\n    else => n\n}\nprint(x)\n") == "ok true")
+    check(Verdict("n = 1\nx = match n \{\n    1 => 1\n    else => \"a\"\n}\nprint(x)\n") == "4 type-mismatch")
+    check(Verdict("n = 1\nx = match n \{\n    1 => \{\n        print(1)\n    }\n    else => 2\n}\nprint(x)\n") == "3 syntax")
+    check(Verdict("n = 1\nx = match n \{\n    1 => \{\n        print(1)\n    }\n    else => \{\n        print(2)\n    }\n}\nprint(x)\n") == "3 not supported")
+}

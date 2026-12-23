@@ -7,7 +7,7 @@ metadata:
 
 ## What happened
 
-Stage 1 of the compiler written in Kurz (`compiler/kz/compiler.kz`) wrote every function it defines with
+Stage 1 of the compiler written in Kurz (`compiler/kz/`) wrote every function it defines with
 `uwtable "probe-stack"="inline-asm"`, the attributes the C# emitter gives a function on Linux, where the second asks LLVM for the
 inline probe of each page of a frame larger than a page (`IrModule.InlineProbe` in `compiler/Kurz.Compiler/Emit/Ir.cs`). On
 Windows the C# emitter gives a function `uwtable` alone: there the backend calls `__chkstk` for such a frame, and the attribute

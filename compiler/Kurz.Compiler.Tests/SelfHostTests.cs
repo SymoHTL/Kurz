@@ -12,7 +12,7 @@ using Xunit.Abstractions;
 namespace Kurz.Compiler.Tests;
 
 /// <summary>
-/// Stage 1, the compiler written in Kurz (<c>compiler/kz/compiler.kz</c>; compiler/README.md, "The compiler written in Kurz"), built
+/// Stage 1, the compiler written in Kurz (<c>compiler/kz/</c>; compiler/README.md, "The compiler written in Kurz"), built
 /// once with this compiler as a test build, and the IR of the runtime and of <c>std/</c> that <c>kurz runtime-ir --object</c> writes for a
 /// test build and for a release build, each with its object, compiled once, which stage 1 links its own module to. A machine without the clang of the pinned major fails every test
 /// that needs it with the command's lines on the search (<see cref="Toolchain"/>, the owner, 2026-12-11, issue 763, Q9).
@@ -33,12 +33,15 @@ public sealed class Stage1 : IDisposable
         ReleaseIr = RuntimeIr(release: true);
     }
 
-    /// <summary>Stage 1's file, relative to the repository's root: the name a build of it gives its lines.</summary>
-    internal const string SourcePath = "compiler/kz/compiler.kz";
+    /// <summary>The folder of stage 1's source, whose files are one program (F10), relative to the repository's root.</summary>
+    internal const string SourcePath = "compiler/kz";
+
+    /// <summary>The files of stage 1's source by their whole paths, as its own command line takes them, which reads no folder: every one but <c>project.kz</c>, which holds no code.</summary>
+    internal static IReadOnlyList<string> Files() => [.. new ProgramPath(Path.Combine(CorpusTests.Root, SourcePath), true).Files().Skip(1)];
 
     internal static SourceText Source() =>
-        SourceText.FromBytes(SourcePath, File.ReadAllBytes(Path.Combine(CorpusTests.Root, SourcePath)), out var invalid)
-            ?? throw new InvalidOperationException($"{SourcePath}: {invalid}");
+        SourceText.FromFiles(SourcePath, Files().Select(f => $"{SourcePath}/{Path.GetFileName(f)}").Select(f =>
+            SourceText.FromBytes(f, File.ReadAllBytes(Path.Combine(CorpusTests.Root, f)), out var invalid) ?? throw new InvalidOperationException($"{f}: {invalid}")).ToList());
 
     public Toolchain Toolchain { get; }
 
@@ -1966,9 +1969,17 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     [Fact]
     public void Stage_1_reads_its_own_source_whole()
     {
-        var source = Path.Combine(CorpusTests.Root, Stage1.SourcePath);
-        var (code, written, error) = Processes.Capture(stage1.Executable, ["check", "--runtime", stage1.TestIr, source], CorpusDirectory, CheckLimit);
-        Assert.True((code, written, error) == (0, "", ""), $"stage 1 does not read its own source whole: exit {code}, {written}{error}");
+        // `ir` and not `check`, which reads each file it is given as a program of its own
+        var output = Path.Combine(stage1.Toolchain.Directory, "stage1-source.ll");
+        try
+        {
+            var (code, written, error) = Processes.Capture(stage1.Executable, ["ir", .. Stage1.Files(), "--runtime", stage1.TestIr, "-o", output], CorpusDirectory, CheckLimit);
+            Assert.True((code, written, error) == (0, "", ""), $"stage 1 does not read its own source whole: exit {code}, {written}{error}");
+        }
+        finally
+        {
+            File.Delete(output);
+        }
     }
 
     [Fact]
@@ -2018,25 +2029,24 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         {
             var clock = Stopwatch.StartNew();
             var stage2 = Path.Combine(directory, OperatingSystem.IsWindows() ? "stage2.exe" : "stage2");
-            var source = Path.Combine(CorpusTests.Root, Stage1.SourcePath);
-            var (built, _, refused) = Processes.Capture(stage1.Executable, ["build", source, "--runtime", stage1.TestIr, "-o", stage2], directory, BuildLimit);
+            var (built, _, refused) = Processes.Capture(stage1.Executable, ["build", .. Stage1.Files(), "--runtime", stage1.TestIr, "-o", stage2], directory, BuildLimit);
             Assert.True(built == 0, $"stage 1 did not build its own source into stage 2: exit {built}\n{refused}");
-            List<string> Ir(string compiler, string file, string[] allow, string name)
+            List<string> Ir(string compiler, string[] files, string[] allow, string name)
             {
                 var written = Path.Combine(directory, name);
                 File.Delete(written);
-                var (code, _, error) = Processes.Capture(compiler, ["ir", file, "--runtime", stage1.TestIr, .. allow, "-o", written], CorpusDirectory, CheckLimit);
+                var (code, _, error) = Processes.Capture(compiler, ["ir", .. files, "--runtime", stage1.TestIr, .. allow, "-o", written], CorpusDirectory, CheckLimit);
                 List<string> lines = [$"exit {code}", .. Toolchain.Lines(error), .. File.Exists(written) ? Toolchain.Lines(File.ReadAllText(written)) : []];
                 File.Delete(written);
                 return lines;
             }
 
-            string[] files = [source, .. read];
-            var differences = new string?[files.Length];
-            Parallel.For(0, files.Length, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, i =>
+            string[][] programs = [[.. Stage1.Files()], .. read.Select(c => new[] { c })];
+            var differences = new string?[programs.Length];
+            Parallel.For(0, programs.Length, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, i =>
             {
-                var allow = i == 0 ? [] : Allow(files[i]);
-                differences[i] = IrDifference(files[i], Ir(stage1.Executable, files[i], allow, $"stage1-{i}.ll"), Ir(stage2, files[i], allow, $"stage2-{i}.ll"));
+                var allow = i == 0 ? [] : Allow(programs[i][0]);
+                differences[i] = IrDifference(i == 0 ? Stage1.SourcePath : programs[i][0], Ir(stage1.Executable, programs[i], allow, $"stage1-{i}.ll"), Ir(stage2, programs[i], allow, $"stage2-{i}.ll"));
             });
             var failures = differences.OfType<string>().ToList();
             clock.Stop();

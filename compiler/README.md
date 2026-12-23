@@ -519,10 +519,11 @@ ask about it.
 
 ## The compiler written in Kurz
 
-`kz/compiler.kz` is stage 1 of the compiler written in Kurz, one file, which this compiler builds (design record, section 2: the
-owner, 2026-12-03 and 2026-12-11, issue 763):
+`kz/` is stage 1 of the compiler written in Kurz, one program of the files of that folder (F10), which this compiler builds (design
+record, section 2: the owner, 2026-12-03 and 2026-12-11, issue 763). `compiler.kz` holds the compiler, and the files whose names start
+with `tests` its own `test` blocks:
 
-    kurz build compiler/kz/compiler.kz -o stage1
+    kurz build compiler/kz -o stage1
     kurz runtime-ir -o runtime.ll --object runtime.o
     stage1 build hello.kz --runtime runtime.ll -o hello
 
@@ -1071,7 +1072,7 @@ A hole is kept as the source of its expression, which the parser reads once wher
 not parse is `syntax` before any check, as the C# parser finds it, and the emitter reads again where it makes the hole, and a call
 of a member is the
 call of `.` and the member's name with the value as its first argument, as Rust reads a method's call, so that the tree's types
-reach `Expr` in no more ways than the constructs stage 1 read without them: the C# compiler's check of `compiler.kz` grew with the ways its types reach `Expr`, from 7.1 to 86.2 seconds, as issue 821 gives them, for a list
+reach `Expr` in no more ways than the constructs stage 1 read without them: the C# compiler's check of stage 1 grew with the ways its types reach `Expr`, from 7.1 to 86.2 seconds, as issue 821 gives them, for a list
 of them in `Member` and parts that hold one in `Str`, before pull request 826 (issue 821,
 `knowledge/a-tree-whose-types-reach-a-union-by-many-paths-slows-the-checker.md`).
 
