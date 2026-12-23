@@ -1432,10 +1432,8 @@ class Account(mut string? Email) {
 a = Account("a@example.com")
 if a.Email != null {
     if a.Last != null {
-        print("had one")
+        print(a.Email.Bytes.Count)
     }
-
-    print(a.Email.Bytes.Count)
 }
 ```
 
