@@ -519,8 +519,8 @@ ask about it.
 
 ## The compiler written in Kurz
 
-`kz/compiler.kz` is stage 1 of the compiler written in Kurz, one file, since the checker reads no program of more than one
-file, which this compiler builds (design record, section 2: the owner, 2026-12-03 and 2026-12-11, issue 763):
+`kz/compiler.kz` is stage 1 of the compiler written in Kurz, one file, which this compiler builds (design record, section 2: the
+owner, 2026-12-03 and 2026-12-11, issue 763):
 
     kurz build compiler/kz/compiler.kz -o stage1
     kurz runtime-ir -o runtime.ll --object runtime.o
@@ -528,15 +528,22 @@ file, which this compiler builds (design record, section 2: the owner, 2026-12-0
 
 Any other command line gets the usage on standard error and the exit code 1:
 
-    usage: stage1 build [--release] [--allow <grant>]... <file.kz> --runtime <runtime.ll> -o <output>
-           stage1 ir [--release] [--allow <grant>]... <file.kz> --runtime <runtime.ll> -o <file.ll>
+    usage: stage1 build [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <output>
+           stage1 ir [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>
            stage1 check [--allow <grant>]... --runtime <runtime.ll> <file.kz>...
+           the files of build and ir are one program, and each file of check is one of its own
 
-`--allow`, once for each of `raw`, `native` and `keywords`, names a grant of the package the file stands in, which the caller reads,
+`--allow`, once for each of `raw`, `native` and `keywords`, names a grant of the package the files stand in, which the caller reads,
 since no source grants itself one (R7) *(assumed: the option and its spelling)*; the C# compiler takes the same grants from its own
 caller.
 
-`ir`, a stable tool, takes the words of `build` and writes the IR of the module `build` makes of the file to the output, nothing
+The files `build` and `ir` are given are one program (F10), read in the order given, each to its own end: what one declares the
+others see, an error, a raise and a frame of a trace name the file and its own line, and the first statement of a second file that
+holds top-level code is `second-top-level` (F5), `not supported` where a third holds some too or a variable is named once, since the
+C# compiler gives a second error there. Stage 1 reads no folder: the files are named, where `kurz build` finds the ones of a folder
+that holds `project.kz` *(assumed: the files on the command line)*.
+
+`ir`, a stable tool, takes the words of `build` and writes the IR of the module `build` makes of the files to the output, nothing
 joined or linked to it: where the runtime's IR names an object, the module `build` hands clang; where it names none, the IR
 `build` joins to the runtime's text. Stage 1 builds its own source into stage 2, which writes the same IR for a file as stage 1
 does: `SelfHostTests` holds that, byte for byte, with the exit codes and the lines on standard error, for stage 1's source and every
@@ -549,11 +556,11 @@ measured on Arm, at the cost that a compare near 75 s on Arm turns `compiler-arm
 command, its spelling and the compare *(assumed)*, and the compare in `SelfHostTests`, in every run of the compiler's tests: the
 owner, 2026-12-17, pull request 855, comment 7798503066, on comment 7790062233, "In SelfHostTests (Recommended)"). It refuses a command line without the file, without
 `--runtime` or without `-o` with the usage, a runtime's IR that cannot be read, that is not in the form `kurz runtime-ir` writes
-or is of the other build with the lines `error:`, `note:` and `help:` that `build` writes, an output that is the source with
+or is of the other build with the lines `error:`, `note:` and `help:` that `build` writes, an output that is one of the sources with
 `error: the IR would be written over its source`, and an output that cannot be written with `error: the IR cannot be written`;
 each exits with 1. `SelfHostTests` holds the IR it writes and its refusals.
 
-`build` reads the file, checks it and writes its IR. Where the IR of `--runtime`, which `kurz runtime-ir` wrote for the same
+`build` reads the files, checks them and writes their IR. Where the IR of `--runtime`, which `kurz runtime-ir` wrote for the same
 build, `--release` for a release build, names an object in its `; object:` line, in a release build as in a test build (the
 owner, 2026-12-14, issue 39, comment 7690979429, "Link in both, as Rust"), `build` writes a module of its own, its
 functions, a declaration of each function of the runtime it calls, read from the line that defines that function in the IR, and
@@ -565,7 +572,7 @@ the program; with 1 and one line on standard error, the first problem it met, wh
 lines `error:`, `note:` and `help:` where the source or the runtime's IR cannot be read, where that IR is not in the form
 `kurz runtime-ir` writes or is of the other build, where the object it names cannot be read or holds other bytes than those
 whose SHA-256 it names, `error: the runtime's object is not the one its IR names` with the note that names the object and the
-help `write the runtime's IR and its object again with kurz runtime-ir --object`, where the output is the source, where clang
+help `write the runtime's IR and its object again with kurz runtime-ir --object`, where the output is one of the sources, where clang
 cannot be started and where clang refuses the program, with clang's lines under `note:`. `check` reads each file as `build` does and builds nothing
 *(assumed: the command)*: it writes the line of each file it stops at, and exits with 0 where it read every file clean, else 1.
 
