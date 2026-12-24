@@ -147,6 +147,26 @@ function at that point and becomes its result.
 
 Case: [outcomes/unwrap.kz](../corpus/outcomes/unwrap.kz)
 
+Case: [outcomes/item-is-no-outcome.kz](../corpus/outcomes/item-is-no-outcome.kz)
+```kurz
+data Wrong(int N)
+
+int | Wrong First(List<int | Wrong> kept) {
+    one = kept[0] // an item is no call: the case `Wrong` stays in the function
+    int | Wrong two = kept[1]
+    print("read {one}, {two} and {kept[0]}")
+    return 7
+}
+
+match First([Wrong(3), 4]) {
+    int n => print("number {n}")
+    Wrong w => print("wrong {w.N}")
+}
+
+List<int | Wrong> all = [1, 1, Wrong(1)]
+print("{all[0] == all[1]} {all[0] == all[2]}")
+```
+
 Case: [outcomes/void-case-passed-on.kz](../corpus/outcomes/void-case-passed-on.kz)
 ```kurz
 data Bad

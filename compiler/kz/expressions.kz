@@ -44,7 +44,11 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
                 v = UnitValue(e, c, want)
             } else {
                 whole = EmitCall(e, c)
-                v = Loose(e, Unwrap(e, whole, c.Line))
+                if ReadsItem(c) {
+                    v = Loose(e, whole)
+                } else {
+                    v = Loose(e, Unwrap(e, whole, c.Line))
+                }
             }
         }
         Unary u => v = EmitUnary(e, u, want)
