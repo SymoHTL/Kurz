@@ -872,7 +872,7 @@ Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
             return Unsupported(Peek(c).Line, "the body of a `data` type without parentheses")
         }
 
-        return Record(word.Line, name.Text, fields, false, List<string>())
+        return Record(word.Line, name.Text, fields, false, List<string>(), NoKin())
     }
 
     Take(c)
@@ -914,7 +914,7 @@ Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
         return Unsupported(word.Line, "`equal by` on a `data` type (K8)")
     }
 
-    return Record(word.Line, name.Text, fields, false, List<string>())
+    return Record(word.Line, name.Text, fields, false, List<string>(), NoKin())
 }
 
 // D16: the body of a `data` type in braces, as the C# checker's `DeclareDataBodies` reads it: a method, `pub` or not, written as a
@@ -967,7 +967,7 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                     return Unsupported(f.Line, "a method named `{f.Id}` of a `data` type, which section 14 leaves open (D16, K5)")
                 }
 
-                if FieldIndex(Record(0, type, fields, false, List<string>()), f.Id) >= 0 {
+                if FieldIndex(Record(0, type, fields, false, List<string>(), NoKin()), f.Id) >= 0 {
                     return Fail(f.Line, "redeclared", "`{f.Id}` is a field of `{type}` already (V9, D16)")
                 }
 
@@ -982,7 +982,7 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                     return Unsupported(id.Line, "a field of `void` in the body of a `data` type")
                 }
 
-                if FieldIndex(Record(0, type, fields, false, List<string>()), id.Text) >= 0 {
+                if FieldIndex(Record(0, type, fields, false, List<string>(), NoKin()), id.Text) >= 0 {
                     return Fail(id.Line, "redeclared", "the field `{id.Text}` is declared already (V9)")
                 }
 
@@ -1024,8 +1024,9 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
 }
 
 // K1, K2, K7: a class: `class`, its name, its fields in parentheses, each a type and a name that starts with a capital, `mut` before
-// one a program can assign, or its name alone, a class with no primary constructor, and a body in braces (ClassBody). A class with
-// empty parentheses, a base, interfaces or generic parameters, and a field of `void`, are not read.
+// one a program can assign, or its name alone, a class with no primary constructor, and a body in braces (ClassBody). K6, K10: after `:`
+// the class it inherits from, with the arguments of its constructor in parentheses or without. A class with empty parentheses, a second
+// type after `:`, a generic one, or generic parameters, and a field of `void`, are not read.
 Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> statics) {
     word = Take(c)
     name = Take(c)
@@ -1034,7 +1035,8 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
     }
 
     mut open = IsSign(Peek(c), "(")
-    if !open && !IsSign(Peek(c), "\{") && !Ends(Peek(c)) && !IsWord(Peek(c), "equal") {
+    listed = open
+    if !open && !IsSign(Peek(c), "\{") && !Ends(Peek(c)) && !IsWord(Peek(c), "equal") && !IsSign(Peek(c), ":") {
         return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the name of a class")
     }
 
@@ -1072,12 +1074,34 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
         }
     }
 
-    clause = ParseClause(c)
-    if IsSign(Peek(c), "\{") {
-        ClassBody(c, name.Text, mut fields, mut methods, mut statics)
+    mut above = Token(Tk.Word, "", 0)
+    mut given = false
+    mut passed = List<Expr>()
+    if IsSign(Peek(c), ":") {
+        Take(c)
+        above = Take(c)
+        if !IsCapital(above) {
+            return Unsupported(above.Line, "{Describe(above)} as the base of a class")
+        }
+
+        given = IsSign(Peek(c), "(")
+        if given {
+            passed = ParseArguments(c)
+        }
+
+        if !Ends(Peek(c)) && !IsSign(Peek(c), "\{") && !IsWord(Peek(c), "equal") {
+            return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the base of a class, where an interface stands (K6)")
+        }
     }
 
-    return Record(word.Line, name.Text, fields, true, clause)
+    clause = ParseClause(c)
+    mut virtuals = List<string>()
+    mut overrides = List<string>()
+    if IsSign(Peek(c), "\{") {
+        ClassBody(c, name.Text, mut fields, mut methods, mut statics, mut virtuals, mut overrides)
+    }
+
+    return Record(word.Line, name.Text, fields, true, clause, Heir(above.Text, above.Line, listed, given, passed, List<Field>(), virtuals, overrides))
 }
 
 // K8, K15: `equal by` after a class's head, the names of the fields its equality and its hash read, one or more with a comma between,
@@ -1119,7 +1143,9 @@ List<string> | Fail ParseClause(Cursor c) {
 // `static mut` with no written type among them. A constructor is a function of the file too (K14, ParseConstructor), and so is a
 // property, `Type Name => value`, a method with no parameters that every read calls (ReadProperty), a `mut` one `syntax`. A `static`
 // property and one of `void`, a field of an instance with no written type, a field of `void`, a modifier written twice and every other member are not read.
-void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods, mut List<Static> statics) {
+// The names of the methods marked `virtual` or `override` go to lists of their own; both marks on one method, one on a private `virtual`
+// method, which no derived class sees, and one on a member that is no method of an instance, are not read, as the C# checker reads none.
+void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods, mut List<Static> statics, mut List<string> virtuals, mut List<string> overrides) {
     Take(c)
     mut missing = Fail(0, "", "")
     mut constructed = false
@@ -1135,8 +1161,17 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
             mut isPub = false
             mut isStatic = false
             mut isMut = false
-            while IsWord(Peek(c), "pub") || IsWord(Peek(c), "static") || IsWord(Peek(c), "mut") {
+            mut mark = ""
+            while IsWord(Peek(c), "pub") || IsWord(Peek(c), "static") || IsWord(Peek(c), "mut") || IsWord(Peek(c), "virtual") || IsWord(Peek(c), "override") {
                 word = Take(c)
+                if word.Text == "virtual" || word.Text == "override" {
+                    if mark != "" {
+                        return Unsupported(word.Line, "`virtual` and `override` on one method, or one of them twice (K7)")
+                    }
+
+                    mark = word.Text
+                }
+
                 if (isPub && word.Text == "pub") || (isStatic && word.Text == "static") || (isMut && word.Text == "mut") {
                     return Unsupported(word.Line, "a modifier written twice before a member of a class's body")
                 }
@@ -1155,6 +1190,10 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
             n = TypeLength(c, 0)
             id = PeekAt(c, n)
             after = PeekAt(c, n + 1)
+            if mark != "" && (isStatic || (mark == "virtual" && !isPub) || !(n > 0 && id.Kind == Tk.Word && IsSign(after, "("))) {
+                return Unsupported(t.Line, "`{mark}` before a member that is no method of an instance, or `virtual` before a private one (K7, F9)")
+            }
+
             if IsWord(Peek(c), type) && IsSign(PeekAt(c, 1), "(") {
                 if isStatic || isMut {
                     return Unsupported(t.Line, "a constructor with a modifier other than `pub`")
@@ -1189,6 +1228,12 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
                 }
 
                 parameters.AddRange(f.Params)
+                if mark == "virtual" {
+                    virtuals.Add(f.Id)
+                } else if mark == "override" {
+                    overrides.Add(f.Id)
+                }
+
                 methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false))
             } else if n > 0 && IsName(id) && IsSign(after, "=>") {
                 if isStatic || IsWord(Peek(c), "void") {
@@ -1212,7 +1257,7 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
                     return Unsupported(id.Line, "a field of `void`")
                 }
 
-                if FieldIndex(Record(0, type, fields, true, List<string>()), id.Text) >= 0 {
+                if FieldIndex(Record(0, type, fields, true, List<string>(), NoKin()), id.Text) >= 0 {
                     return Fail(id.Line, "redeclared", "the field `{id.Text}` is declared already (V9)")
                 }
 
@@ -1248,7 +1293,7 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
         }
     }
 
-    if missing.Id != "" && (!constructed || HasPrimary(Record(0, type, fields, true, List<string>()))) {
+    if missing.Id != "" && (!constructed || HasPrimary(Record(0, type, fields, true, List<string>(), NoKin()))) {
         return missing
     }
 }
@@ -1296,17 +1341,15 @@ Function | Fail ParseConstructor(Cursor c, string type, bool isPub) {
 // K14: whether a function of the file is a constructor of a class's body.
 bool IsConstructor(Function f) => f.Id.Contains(".new ")
 
-// K14: whether a class has a primary constructor, whose fields stand in its parentheses.
-bool HasPrimary(Record r) => r.Fields.Count > 0 && !r.Fields[0].Body
+// K14: whether a class has a primary constructor, whose fields stand in its parentheses; one with a base holds the base's fields first.
+bool HasPrimary(Record r) => (r.Kin.Base == "" && r.Fields.Count > 0 && !r.Fields[0].Body) || (r.Kin.Base != "" && r.Kin.Listed)
 
 // K14: the primary constructor of a class as a construction picks it among those of its body (Constructed), a function that takes a
-// value for each of its fields.
-Function Primary(Record r) {
+// value for each of its fields, or, of one with a base, for each parameter it takes (Taken).
+Function Primary(Emit e, Record r) {
     mut parameters = [Param(r.Line, RecordType(r.Id), "this", false)]
-    for f in r.Fields {
-        if !f.Body {
-            parameters.Add(Param(f.Line, f.Type, f.Id, false))
-        }
+    for f in Taken(e, r) {
+        parameters.Add(Param(f.Line, f.Type, f.Id, false))
     }
 
     return Function(r.Line, VoidType(), "{r.Id}.new 0", parameters, Block(List<Stmt>()), true, false)

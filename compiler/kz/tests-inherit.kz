@@ -1,0 +1,99 @@
+// Classes that derive from another (K6, K7, K10, K11, K13 to K17).
+
+string Pets() => "class Animal(string Name) \{\n    pub virtual string Sound() => \"...\"\n    pub string Say() => Sound()\n}\nclass Dog(int Legs) : Animal \{\n    pub override string Sound() => \"woof\"\n}\n"
+
+test "a value of a class another derives from is the pair of an address and a table, one of a class none derives from an address (K6)" {
+    program = "{Pets()}Animal a = Dog(\"rex\", 4)\nprint(a.Name)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "%stage1.obj = type [2 x ptr]\n"))
+    check(Writes(program, "%\"stage1.d.Animal\" = type %stage1.obj\n"))
+    check(Writes(program, "%\"stage1.d.Dog\" = type ptr\n"))
+    // the base's fields first, then its own
+    check(Writes(program, "%\"stage1.b.Dog\" = type \{ i64, %kz.str, i32 }\n"))
+    // no class derives from another: no pair and no table
+    check(!Writes("class Dog(int Legs)\nprint(Dog(4).Legs)\n", "stage1.obj") && !Writes("class Dog(int Legs)\nprint(Dog(4).Legs)\n", "stage1.table"))
+}
+
+test "a `virtual` method is called through the table, another one directly (K7)" {
+    program = "{Pets()}Animal a = Dog(\"rex\", 4)\nprint(a.Say())\n"
+    check(Writes(program, "ptr @\"f.Dog.Sound.6\""))
+    check(!Writes(program, "call %kz.str @\"f.Animal.Sound.2\""))
+    check(Writes(program, "call %kz.str @\"f.Animal.Say.3\""))
+}
+
+test "an instance goes where one of its base stands, and never the other way (K6, T1)" {
+    check(Verdict("{Pets()}Dog d = Animal(\"x\")\nprint(d.Name)\n") == "8 type-mismatch")
+    check(Verdict("{Pets()}mut all = [Dog(\"x\", 1)]\nall.Add(Animal(\"y\"))\nprint(all.Count)\n") == "9 type-mismatch")
+    check(Verdict("{Pets()}mut all = List<Animal>()\nall.Add(Dog(\"x\", 1))\nprint(all[0].Say())\n") == "ok true")
+    check(Verdict("{Pets()}Animal? Get() => Dog(\"x\", 1)\nprint(Get()?.Name ?? \"-\")\n") == "ok true")
+    check(Verdict("{Pets()}print(Dog(\"x\", 1).Tail)\n") == "8 unknown-name")
+}
+
+test "a method against the one of its base: `virtual`, `override` and one result (K7)" {
+    base = "class A(int X) \{\n    pub virtual int F(int a) => a\n    pub int G(int a) => a\n    pub int P => X\n}\n"
+    check(Verdict("{base}class B(int Y) : A \{\n    pub int F(int a) => 1\n}\nprint(1)\n") == "7 hides-member")
+    check(Verdict("{base}class B(int Y) : A \{\n    pub override int G(int a) => 1\n}\nprint(1)\n") == "7 override-without-virtual")
+    check(Verdict("{base}class B(int Y) : A \{\n    pub override int F(string a) => 1\n}\nprint(1)\n") == "7 override-without-virtual")
+    check(Verdict("{base}class B(int Y) : A \{\n    pub override long F(int a) => 1\n}\nprint(1)\n") == "7 override-return-type")
+    check(Verdict("{base}class B(int Y) : A \{\n    pub int P(int a) => 1\n}\nprint(1)\n") == "7 hides-member")
+    check(Verdict("{base}class B(int P) : A\nprint(1)\n") == "6 hides-member")
+    check(Verdict("{base}class B(int Y) : A \{\n    pub int X() => 1\n}\nprint(1)\n") == "7 redeclared")
+    check(Verdict("class A(int X) \{\n    pub override int F() => 1\n}\nprint(1)\n") == "2 override-without-virtual")
+    // a private method of the base is no method the class sees, and is called in the base alone (F9)
+    check(Verdict("class A(int X) \{\n    int H() => X\n    pub int T() => H()\n}\nclass B(int Y) : A \{\n    pub int H() => Y\n}\nprint(B(1, 2).T() + B(1, 2).H())\n") == "ok true")
+    check(Verdict("class A(int X) \{\n    int H() => X\n}\nclass B(int Y) : A\nprint(B(1, 2).H())\n") == "5 not-visible")
+}
+
+test "a field named as one of the base is that field, or `base-field-clash` (K11, K16, K17)" {
+    check(Verdict("class A(string N)\nclass B(int N) : A\nprint(1)\n") == "2 base-field-clash")
+    check(Verdict("class A(string N, int M)\nclass B(int M) : A\nprint(1)\n") == "2 base-field-clash")
+    check(Verdict("class A(string N)\nclass B(string N) : A(\"x\")\nprint(1)\n") == "2 base-field-clash")
+    check(Verdict("class A(string N)\nclass B(string N, int M) : A(N)\nprint(B(\"x\", 1).N)\n") == "ok true")
+    check(Writes("class A(string N)\nclass B(string N, int M) : A(N)\nprint(B(\"x\", 1).N)\n", "%\"stage1.b.B\" = type \{ i64, %kz.str, i32 }\n"))
+}
+
+test "a constructor of the base runs before the class's own (K10, K14)" {
+    check(Verdict("class A(string N)\nclass B : A\nprint(1)\n") == "2 argument-mismatch")
+    check(Verdict("class A(string N)\nclass B : A \{\n    pub B() \{ }\n}\nprint(1)\n") == "3 argument-mismatch")
+    check(Verdict("class A(string N)\nclass B : A \{\n    pub B() : base(\"x\") \{ }\n}\nprint(B().N)\n") == "ok true")
+    check(Verdict("class A \{\n    pub A(int n) \{\n        print(n)\n    }\n}\nclass B(int M) : A\nprint(1)\n") == "6 no-primary-constructor")
+    check(Verdict("class A \{\n    A(int n) \{\n        print(n)\n    }\n}\nclass B : A \{\n    pub B() : base(1) \{ }\n}\nprint(1)\n") == "7 not-visible")
+    check(Verdict("class A(string N)\nclass B(int M) : A(M)\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("class A(string N)\nclass B(int M) : A(\"a\", \"b\")\nprint(1)\n") == "2 argument-mismatch")
+    check(Verdict("class A(string N)\nclass B(int M) : A\nprint(B(\"a\").M)\n") == "3 argument-mismatch")
+}
+
+test "two instances are equal where their classes are one and its fields that count are equal (K13, K15)" {
+    program = "class A(string N)\nclass B(int M) : A\nbool Same(A a, A b) => a == b\nprint(Same(B(\"x\", 1), A(\"x\")))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "ptr @\"stage1.equal.B\""))
+    // a class that compares by identity holds no comparison
+    check(Writes("class A(mut string N)\nclass B(int M) : A\nbool Same(A a, A b) => a == b\nprint(Same(B(\"x\", 1), A(\"x\")))\n", "@\"stage1.table.B\" = internal constant [2 x ptr] [ptr @\"stage1.last.B\", ptr null]\n"))
+    // one beside one of its base, and never two of sibling classes
+    check(Verdict("class A(string N)\nclass B(int M) : A\nprint(B(\"x\", 1) == A(\"x\"))\nprint(A(\"x\") != B(\"x\", 1))\n") == "ok true")
+    check(Verdict("class A(string N)\nclass B(int M) : A\nclass C(int K) : A\nprint(B(\"x\", 1) == C(\"x\", 1))\n") == "4 type-mismatch")
+    check(Verdict("class A(string N)\nclass B(Map<string, int> M) : A\nbool Same(A a, A b) => a == b\nprint(1)\n") == "3 type-mismatch")
+    check(Verdict("class A(string N) equal by N\nclass B(int M) : A equal by Q\nprint(1)\n") == "2 equal-by-unknown")
+}
+
+test "a release of a class no program makes an instance of has the lists it works off (R1)" {
+    program = "class A(string N)\nclass B(int M) : A\nMap<string, A> m = Map<string, A>()\nprint(m.Count)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal void @\"stage1.drain\"() \{\n"))
+}
+
+test "what stage 1 does not read of a class that derives from another is said so (K6, K7, R3, C4)" {
+    check(Verdict("class B(int M) : A\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("data A(int N)\nclass B(int M) : A\nprint(1)\n") == "2 not supported")
+    check(Verdict("class A(int N) : B\nclass B(int M) : A\nprint(1)\n") == "1 not supported")
+    check(Verdict("class A(int N)\nclass B(int M) : A, C\nprint(1)\n") == "2 not supported")
+    check(Verdict("class A(int N)\nclass B(int M) : A \{\n    int Z = 1\n}\nprint(1)\n") == "3 not supported")
+    check(Verdict("class A(int N) \{\n    pub static int Z() => 1\n}\nclass B(int M) : A\nprint(1)\n") == "2 not supported")
+    check(Verdict("class A(int N) \{\n    pub int F() => 1\n}\nclass B(int M) : A \{\n    pub int F(int a) => a\n}\nprint(1)\n") == "5 not supported")
+    check(Verdict("class A(int N) \{\n    virtual int F() => 1\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("class A(int N) \{\n    pub virtual override int F() => 1\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("class A(int N)\nclass B(int M) : A\nclass C(weak A? P)\nprint(1)\n") == "3 not supported")
+    check(Verdict("class A(int N)\nclass B(int M) : A\nvoid F(A a) \{\n    match a \{\n        B b => print(b.M)\n        else => print(0)\n    }\n}\nF(B(1, 2))\n") == "5 not supported")
+    check(Verdict("class A \{\n    pub A() \{\n        F()\n    }\n    pub void F() \{\n        print(1)\n    }\n}\nclass B : A\nprint(1)\n") == "3 not supported")
+    check(Verdict("class A(int N, mut A? Next)\nclass B(int M) : A\nprint(1)\n") == "1 not supported")
+}

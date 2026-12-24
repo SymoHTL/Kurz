@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 724;
+    private static readonly int Floor = 743;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1124,6 +1124,141 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
         print(kept)
 
+        """;
+
+    /// <summary>
+    /// K6, K7, R1: a program stage 1 builds lets go once of every instance of a class that derives from another, and of every string its fields and
+    /// its base's hold, under the fenced allocator and behind the count, as <see cref="A_program_stage_1_builds_lets_go_of_every_instance_it_made_once"/>
+    /// holds it for the other classes: one held as its base by a variable, assigned over, by an item, a field, a case, a map's value and a value
+    /// that may be <c>null</c>, made by the base's constructor in each of its forms, whose <c>virtual</c> methods give new strings, and two
+    /// compared as their base; thirty rounds under the fence and three hundred behind the count, and this compiler's program of it prints
+    /// the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_instance_of_a_derived_class_once()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 585), ("counted", ListTests.Bytes(), 300, 5850) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Heirs(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("heirs.kz", Heirs(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 5850"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-heirs"))));
+    }
+
+    private static string Heirs(int rounds) => $$"""
+        class Animal(mut string Name) {
+            pub virtual string Sound() => Grown("s", 18)
+            pub int Loud() => Size(Sound()) + Size(Name)
+        }
+
+        class Dog(string Bark) : Animal {
+            pub override string Sound() => "{Bark}{Name}"
+            pub string Text() => Bark
+        }
+
+        class Shape(string Id)
+        class Square(string Side) : Shape
+
+        class Pup(mut Shape? Toy) : Dog
+
+        class Named(string Title, List<string> Tags) : Animal("{Title}{Title}") {
+            pub override string Sound() => Tags[0]
+        }
+
+        class Cat : Animal {
+            pub List<string> Toys() => [Name, Name]
+            pub Cat(string seed) : base(Grown(seed, 18)) {
+                Name = "{Name}{seed}"
+            }
+        }
+
+        data Pen(Animal First, Animal? Second)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(string s) => s.Bytes.Count / 262144
+
+        Animal Pick(int n) {
+            if n % 2 == 0 {
+                return Dog(Grown("d", 18), Grown("b", 18))
+            }
+
+            return Cat("c")
+        }
+
+        Animal? Maybe(int n) {
+            if n % 3 == 0 {
+                return null
+            }
+
+            return Pick(n)
+        }
+
+        Animal | string Either(int n) {
+            if n % 2 == 0 {
+                return Grown("e", 18)
+            }
+
+            return Pick(n)
+        }
+
+        bool Same(Shape a, Shape b) => a == b
+
+        mut round = 0
+        mut kept = 0
+        while round < {{rounds}} {
+            mut Animal a = Pick(round)
+            kept = kept + a.Loud()
+            a = Pup(Grown("p", 18), Grown("q", 18), Square(Grown("t", 18), a.Name))
+            kept = kept + a.Loud()
+            a.Name = Grown("n", 18)
+            mut all = [a, Pick(round + 1)]
+            all.Add(Dog(Grown("x", 18), Grown("y", 18)))
+            all.RemoveAt(0)
+            for x in all {
+                kept = kept + x.Loud()
+            }
+
+            p = Pen(a, Maybe(round))
+            q = p with { Second = Pick(round) }
+            kept = kept + Size(q.Second?.Name ?? "") + Size(p.Second?.Sound() ?? "")
+            match Either(round) {
+                Animal b => kept = kept + b.Loud()
+                string s => kept = kept + Size(s)
+            }
+
+            mut byName = Map<string, Animal>()
+            byName["a"] = a
+            byName["a"] = Pick(round)
+            byName["b"] = Named(Grown("z", 17), [Grown("w", 18), "v"])
+            kept = kept + (byName["b"]?.Loud() ?? 0)
+            byName.Remove("b")
+            kept = kept + Size(byName["a"]?.Name ?? "")
+            pup = Pup(Grown("p", 18), "", null)
+            pup.Toy = Square(Grown("t", 18), "u")
+            pup.Toy = Shape(Grown("t", 18))
+            pup.Toy = null
+            kept = kept + Size("{pup}{pup.Name}")
+            if Same(Square(Grown("i", 18), "1"), Square(Grown("i", 18), "1")) {
+                kept = kept + 1
+            }
+
+            if Same(Square(Grown("i", 18), "1"), Shape(Grown("i", 18))) {
+                kept = kept + 1000000
+            }
+
+            round = round + 1
+        }
+
+        print(kept)
         """;
 
     /// <summary>

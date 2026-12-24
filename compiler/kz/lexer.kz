@@ -586,12 +586,12 @@ List<Token> | Fail Lex(Bytes source, int first) {
                 return Unsupported(line, "a raw string literal")
             }
 
-            // F9, K7, K18: `pub` and `static` at the start of a statement or after another modifier (Modifies), where the parser reads
+            // F9, K7, K18: `pub`, `static`, `virtual` and `override` at the start of a statement or after another modifier (Modifies), where the parser reads
             // them before a member of a type's body alone; F10: `use` there, which the parser reads as a statement; L12: a core
             // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`; K8: the
             // words of `equal by` after the head of a type (IsClauseWord)
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
-            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static" || word == "use") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
+            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
                 return Unsupported(line, "the word `{word}`")
             }
 
@@ -614,8 +614,9 @@ List<Token> | Fail Lex(Bytes source, int first) {
             }
 
             at = quoted.End + 1
-        } else if c == 58 && NamesArgument(tokens) {
-            // R16, D11: `abs(n: -3)`, the name of an argument, which the call of a C function alone reads (ParseArguments)
+        } else if c == 58 && (NamesArgument(tokens) || HeadsClass(tokens)) {
+            // R16, D11: `abs(n: -3)`, the name of an argument, which the call of a C function alone reads (ParseArguments); K6: the `:` before
+            // the base of a class (ParseClass)
             tokens.Add(Token(Tk.Sign, ":", line))
             at = at + 1
         } else {
@@ -655,10 +656,30 @@ bool NamesArgument(List<Token> tokens) {
     return IsSign(tokens[before], "(") || IsSign(tokens[before], ",")
 }
 
-// K7: whether a modifier of a member may stand after the token: a line's end, the `{` of a body or another modifier.
-bool Modifies(Token before) => before.Kind == Tk.Newline || IsWord(before, "thread") || IsSign(before, "\{") || IsWord(before, "pub") || IsWord(before, "static") || IsWord(before, "mut")
+// K6: whether the tokens read end with the head of a class, `class Id` or `class Id(...)`, after which `:` names its base.
+bool HeadsClass(List<Token> tokens) {
+    mut at = tokens.Count - 1
+    if at >= 0 && IsSign(tokens[at], ")") {
+        mut open = 1
+        while at > 0 && open > 0 {
+            at = at - 1
+            if IsSign(tokens[at], ")") {
+                open = open + 1
+            } else if IsSign(tokens[at], "(") {
+                open = open - 1
+            }
+        }
 
-// K8: whether the word is the `equal` of `equal by` after a class's name or the `)` of a type's fields, or the `by` after it, which the
+        at = at - 1
+    }
+
+    return at > 0 && tokens[at].Kind == Tk.Word && IsWord(tokens[at - 1], "class")
+}
+
+// K7: whether a modifier of a member may stand after the token: a line's end, the `{` of a body or another modifier.
+bool Modifies(Token before) => before.Kind == Tk.Newline || IsWord(before, "thread") || IsSign(before, "\{") || IsWord(before, "pub") || IsWord(before, "static") || IsWord(before, "mut") || IsWord(before, "virtual") || IsWord(before, "override")
+
+// K8: whether the word is the `equal` of `equal by` after a class's name, its base's or the `)` of a type's fields, or the `by` after it, which the
 // parser reads after a class's head alone (ParseClause).
 bool IsClauseWord(List<Token> tokens, string word) {
     if tokens.Count < 2 {
@@ -670,7 +691,7 @@ bool IsClauseWord(List<Token> tokens, string word) {
         return IsWord(before, "equal")
     }
 
-    return word == "equal" && (IsSign(before, ")") || IsWord(tokens[tokens.Count - 2], "class"))
+    return word == "equal" && (IsSign(before, ")") || IsWord(tokens[tokens.Count - 2], "class") || IsSign(tokens[tokens.Count - 2], ":"))
 }
 
 // A part of a string literal (LexString): a text, its bytes with each escape read, or a hole, the source of its expression and,

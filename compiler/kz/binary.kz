@@ -151,6 +151,11 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         left = Convert(e, left, right.Type)
     } else if left.Type != right.Type && IsUnnamed(e, left.Type) && IsUnnamed(e, right.Type) && Assignable(e, right.Type, left.Type) {
         right = Convert(e, right, left.Type)
+    } else if Inherits(e, left.Type, right.Type) {
+        // K13: an instance beside one of a class it derives from, compared as that class
+        left = Convert(e, left, right.Type)
+    } else if Inherits(e, right.Type, left.Type) {
+        right = Convert(e, right, left.Type)
     }
 
     if left.Type != right.Type {

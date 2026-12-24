@@ -28,12 +28,26 @@ void | Fail EmitFunction(Emit e, Function f) {
             }
         }
 
-        Fresh(e, p.Id, p.Line)
+        if !IsPrimary(f) {
+            // K10: the parameters of the constructor of a class with a base are its fields (Maker)
+            Fresh(e, p.Id, p.Line)
+        }
+
         if p.Mut {
             // M7: the place of the caller's variable, which the function changes in place
             e.VarAt[p.Id] = e.Vars.Count
             e.Vars.Add(Var(p.Id, p.Type, true, 1, p.Line, e.Depth, "%p{k}", false, true))
             parameters.Add("ptr %p{k}")
+        } else if p.Id == "this" && IsClass(e, p.Type) && Related(e, e.Class) {
+            // K6: the pair of an instance's address and its class's table, which a method of a class no other derives from takes apart
+            slot = Declared(e, p.Id, p.Type, false, 1, p.Line)
+            mut self = "%p{k}"
+            if !Fat(e, p.Type) {
+                self = Got(e, "extractvalue %stage1.obj %p{k}, 0")
+            }
+
+            Line(e, "  store {Ir(p.Type)} {self}, ptr {slot}")
+            parameters.Add("%stage1.obj %p{k}")
         } else {
             slot = Declared(e, p.Id, p.Type, false, 1, p.Line)
             Line(e, "  store {Ir(p.Type)} %p{k}, ptr {slot}")
@@ -42,6 +56,7 @@ void | Fail EmitFunction(Emit e, Function f) {
     }
 
     e.Building = false
+    e.Making = IsConstructor(f) && e.Derived.ContainsKey(e.Class)
     if IsConstructor(f) {
         Construction(e, f)
     }
@@ -119,12 +134,26 @@ Fail MustChain(Function f, Record r) => Fail(f.Line, "constructor-must-chain", "
 void | Fail Construction(Emit e, Function f) {
     r = TheRecord(e, e.Class)
     chain = ChainOf(f)
-    if chain == ": this" {
+    if chain == ": this" || IsPrimary(f) {
         return
     }
 
     if HasPrimary(r) {
         return MustChain(f, r)
+    }
+
+    if chain == ": base" && r.Kin.Base != "" {
+        return
+    }
+
+    if r.Kin.Base != "" {
+        // K14: C#'s implied `base()`, which runs before the block
+        if !TakesNothing(e, TheRecord(e, r.Kin.Base)) {
+            return NothingFits(f.Line, r.Id, r.Kin.Base)
+        }
+
+        BaseCall(e, Call(f.Line, ": base", List<Expr>()))
+        return
     }
 
     if chain == ": base" {
@@ -188,6 +217,12 @@ void | Fail Readable(Emit e, string id, int line) {
 // K14: `this` and a method of the instance in the block of a constructor, which is not read before every field is assigned, since it
 // would reach a field with no value.
 void | Fail Whole(Emit e, int line) {
+    if e.Making {
+        // K6, K14: an override could read a field of the derived class, which its constructor has not given yet; the C# checker says `not
+        // supported` to it too
+        return Unsupported(line, "`this` or a method of the instance in a constructor of a class another one derives from (K14)")
+    }
+
     if !e.Building {
         return
     }
@@ -209,10 +244,12 @@ Function | Fail Constructed(Emit e, Call c, Record r, bool body) {
                 among.Add(f)
             }
         }
+    } else if r.Kin.Base != "" {
+        among.Add(e.Functions[PrimaryOf(e, r.Id)])
     }
 
-    if HasPrimary(r) || among.Count == 0 {
-        among.Insert(0, Primary(r))
+    if r.Kin.Base == "" && (HasPrimary(r) || among.Count == 0) {
+        among.Insert(0, Primary(e, r))
     }
 
     if among.Count == 1 {
@@ -233,7 +270,7 @@ Value | Fail Chain(Emit e, Call c) {
     e.VarAt.Remove("this")
     f = Constructed(e, c, r, !HasPrimary(r))
     if f.Id.EndsWith(".new 0") {
-        Filled(e, c, r, self.Ir)
+        Filled(e, c, r, Placement(e, self.Type, self.Ir))
     } else {
         from = "{r.Id}.new {line}"
         e.Chains[from] = f.Id
@@ -246,7 +283,7 @@ Value | Fail Chain(Emit e, Call c) {
             return Unsupported(line, "`: this(...)` calls that come back to the constructor they start from")
         }
 
-        Called(e, c, f, c.Args, self.Ir)
+        Called(e, c, f, c.Args, Viewed(e, self))
     }
 
     e.VarAt["this"] = at
@@ -971,7 +1008,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced, e.Stated, e.Uses)
+Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced, e.Stated, e.Uses, e.Derived, e.Making)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.

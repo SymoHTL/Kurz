@@ -200,8 +200,14 @@ data State(int Line, string Id, Type Type, bool Thread, bool Pub, bool Valued, E
 data Constancy(bool Read, Value Value, Expr Constant)
 
 // A `data` type (D1), whose fields are none where its declaration writes no parentheses (D8), or a class (K1), which may have none; the
-// names its `equal by` gives, none where it has no such clause (K8, K15).
-data Record(int Line, string Id, List<Field> Fields, bool Class, List<string> Clause)
+// names its `equal by` gives, none where it has no such clause (K8, K15), and what the declaration says of its base (K6), whose fields and
+// clause come first in `Fields` and `Clause` where the declarations are read (InheritFields).
+data Record(int Line, string Id, List<Field> Fields, bool Class, List<string> Clause, Heir Kin)
+
+// K6, K7, K10: the base a class names after `:`, "" for none, and its line; whether the class lists fields in parentheses, and whether
+// arguments are `Given` after the base's name, and these; the fields it lists, which InheritFields sets; and the names of its methods
+// marked `virtual` and `override`.
+data Heir(string Base, int Line, bool Listed, bool Given, List<Expr> Args, List<Field> Own, List<string> Virtual, List<string> Override)
 
 // A value of an `enum` (D12), with the number its declaration writes after `=` where it writes one (D18); a name of a `flags` type
 // (D13), with the number written for it (D19), the line of that number, and what its declarations read of it (Bits): the error its

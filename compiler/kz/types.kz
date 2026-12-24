@@ -266,6 +266,10 @@ Type | Fail ResolveWeak(Emit e, string name, int line) {
         return Fail(line, "weak-value", "`weak` stands before `{TypeName(target)}`, a value and no instance of a class, which has nothing to free (R5, M1)")
     }
 
+    if Fat(e, target) {
+        return Unsupported(line, "a `weak` reference to a class another one derives from (R3, K6)")
+    }
+
     if !nullable {
         return Fail(line, "weak-not-nullable", "`weak {TypeName(target)}` is written without its `?`: a weak reference is null once its target is freed, `weak {TypeName(target)}?` (R5)")
     }
@@ -559,6 +563,10 @@ int KeyKind(Emit e, Type type) {
         return 1
     }
 
+    if Fat(e, type) {
+        return 2
+    }
+
     if IsClass(e, type) {
         r = TheRecord(e, TypeName(type))
         if e.Seen.ContainsKey(r.Id) {
@@ -658,7 +666,8 @@ Type NonNull(Emit e, Type type) {
 
 // N1: the `null` of a `T?` whose `T` is held through an address, an address no value of `T` has, as the C# emitter's `Layout.Niche`
 // gives it (section 4, the owner, 2026-10-30, "Rust's niche"): a list's the address 1, since a list without items is the address 0, and
-// a block's, an instance's and a C function's (R17) the address 0; such a union is the address alone. The empty string for every other union, which keeps
+// a block's, an instance's and a C function's (R17) the address 0; such a union is the address alone, or the pair of an instance of a
+// class another one derives from (Fat), whose `null` is the address 0 and no table. The empty string for every other union, which keeps
 // its tag.
 string Niche(Emit e, Type type) {
     if !IsNullable(e, type) {
@@ -668,6 +677,10 @@ string Niche(Emit e, Type type) {
     inner = NonNull(e, type)
     if IsList(inner) {
         return "inttoptr (i64 1 to ptr)"
+    }
+
+    if Fat(e, inner) {
+        return "zeroinitializer"
     }
 
     if IsBlock(e, inner) || IsCFunction(inner) {
@@ -986,7 +999,8 @@ bool Assignable(Emit e, Type from, Type to) {
 
     // T8, T23, T29: an integer widens into a wider one (Widens), an integer and a `float` into a floating-point type (RealWidens), and
     // a time value into the wide one of its pair (TimeWidens)
-    return Widens(from, to) || RealWidens(from, to) || TimeWidens(from, to)
+    // K6: an instance of a class goes where one of a class it derives from stands
+    return Widens(from, to) || RealWidens(from, to) || TimeWidens(from, to) || Inherits(e, from, to)
 }
 
 // T23, T26: whether a number widens into a floating-point type without a word, as the C# compiler's `Types.Widens` reads it: every
@@ -1087,6 +1101,10 @@ Size Sized(Emit e, Type type) {
         }
         EnumOf => size = Size(4, 4)
         DataOf d => {
+            if Fat(e, type) {
+                return Size(16, 8)
+            }
+
             if IsBlock(e, type) {
                 return Size(8, 8)
             }
@@ -1105,8 +1123,8 @@ Size Sized(Emit e, Type type) {
         }
         UnionOf => {
             if Niche(e, type) != "" {
-                // N1: an address alone (Niche)
-                return Size(8, 8)
+                // N1: an address alone, or an instance's pair (Niche)
+                return Measure(e, NonNull(e, type))
             }
 
             room = Room(e, type)
@@ -1148,6 +1166,10 @@ Size Room(Emit e, Type type) {
 // A union's structure in the IR: its tag, an `i8`, and its room; of a union laid out as an address (Niche), `ptr`.
 string UnionIr(Emit e, Shape s) {
     if Niche(e, UnionOf(s.Key)) != "" {
+        if Fat(e, NonNull(e, UnionOf(s.Key))) {
+            return "%stage1.obj"
+        }
+
         return "ptr"
     }
 
@@ -1255,7 +1277,13 @@ Value Payload(Emit e, Value v, Type c) {
 string Tag(Emit e, Value v) {
     niche = Niche(e, v.Type)
     if niche != "" {
-        none = Got(e, "icmp eq ptr {v.Ir}, {niche}")
+        mut none = ""
+        if niche == "zeroinitializer" {
+            none = Got(e, "icmp eq ptr {Got(e, "extractvalue {Ir(v.Type)} {v.Ir}, 0")}, null")
+        } else {
+            none = Got(e, "icmp eq ptr {v.Ir}, {niche}")
+        }
+
         return Got(e, "select i1 {none}, i8 {TagOf(e, NullType())}, i8 {TagOf(e, NonNull(e, v.Type))}")
     }
 
@@ -1292,6 +1320,15 @@ Value Convert(Emit e, Value v, Type target) {
 
     if IsWeak(target) {
         return Weakened(e, v, target)
+    }
+
+    if Inherits(e, v.Type, target) {
+        // K6: an instance as one of a class it derives from, its class's table beside its address, which a pair holds already
+        if Fat(e, v.Type) {
+            return Value(target, v.Ir, false)
+        }
+
+        return Value(target, Paired(e, v.Type, v.Ir), false)
     }
 
     if !IsUnion(target) {

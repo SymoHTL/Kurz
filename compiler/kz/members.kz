@@ -2,7 +2,7 @@
 Value This(Emit e) {
     self = e.Vars[Find(e, "this")]
     mut kind = "ptr"
-    if !IsClass(e, self.Type) {
+    if !IsClass(e, self.Type) || Fat(e, self.Type) {
         kind = Ir(self.Type)
     }
 
@@ -111,7 +111,7 @@ void | Fail FieldWrite(Emit e, int line, Type type, string slot, List<string> pa
 // K7: a call of a method on an instance, the instance read first and borrowed for the call, then the arguments as a function's, as
 // the C# emitter's `EmitMethodCall` makes it; a method without `pub` is called inside its class alone (F9), a name the class does
 // not declare is `unknown-name` (V10).
-Value | Fail MethodCall(Emit e, Call c, Value instance, string name, List<Expr> args) => Called(e, c, MethodOf(e, c, instance.Type, name), args, instance.Ir)
+Value | Fail MethodCall(Emit e, Call c, Value instance, string name, List<Expr> args) => Called(e, c, MethodOf(e, c, instance.Type, name), args, Viewed(e, instance))
 
 // The method of the name of a class or of a `data` type, in sight where the call stands (F9).
 Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
@@ -141,11 +141,11 @@ Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
         return Fail(c.Line, "static-mismatch", "`{name}` is a `static` method of `{owner}`: call it as `{owner}.{name}(...)` (K7, K19)")
     }
 
-    if f.Property && (f.Pub || e.Class == owner) {
+    if f.Property && (f.Pub || e.Class == OwnerOf(f)) {
         return Fail(c.Line, "type-mismatch", "`{name}` is a property of `{owner}`, whose value is no function, and cannot be called (K7, F11)")
     }
 
-    if !f.Pub && e.Class != owner {
+    if !f.Pub && e.Class != OwnerOf(f) {
         if !IsClass(e, type) {
             return Fail(c.Line, "not-visible", "the method `{name}` of `{owner}` has no `pub` and is called outside its type (F9, D16)")
         }
@@ -198,11 +198,11 @@ int PropertyIn(Emit e, Type owner, string id) {
 // `ReadProperty` read it; one without `pub` is read inside its class alone (F9).
 Value | Fail ReadProperty(Emit e, int at, Value self, string id, int line) {
     f = e.Functions[at]
-    if !f.Pub && e.Class != TypeName(self.Type) {
+    if !f.Pub && e.Class != OwnerOf(f) {
         return Fail(line, "not-visible", NotVisible(TypeName(self.Type), id))
     }
 
-    made = Called(e, Call(line, id, List<Expr>()), f, List<Expr>(), self.Ir)
+    made = Called(e, Call(line, id, List<Expr>()), f, List<Expr>(), Viewed(e, self))
     CallRan(e)
     return Loose(e, Unwrap(e, made, line))
 }
@@ -331,7 +331,7 @@ Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<
             return Fail(c.Line, "mut-required", "`{name}` changes the value it is called on, and `{path[through]}` of `{TypeName(holder)}` is a field without `mut` (M5, K1)")
         }
 
-        return Called(e, c, f, args, FieldAt(e, holder, self.Ir, indexes[through]))
+        return Called(e, c, f, args, FieldAt(e, holder, Placement(e, holder, self.Ir), indexes[through]))
     }
 
     self = root == "this"
