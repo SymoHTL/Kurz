@@ -384,6 +384,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return ClassCall(e, m, named, whole)
     }
 
+    if m.Callee == ".Parse" && (IsIntegerWord(named) || IsRealWord(named)) {
+        return Quieted(e, ParseCall(e, m, Prim(named)))
+    }
+
     if named != "" && (e.EnumAt.ContainsKey(named) || e.RecordAt.ContainsKey(named) || IsIntegerWord(named) || IsRealWord(named) || named == "bool") {
         return Unsupported(m.Line, "a call of a member of a type")
     }

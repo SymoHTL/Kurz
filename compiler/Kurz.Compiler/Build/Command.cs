@@ -729,6 +729,7 @@ public static partial class Command
     /// <c>rt.sys.FileSize.</c>; and a file and a socket as values (S2 to S5, S9, S24, S27), the functions of a handle's count, of its calls in
     /// flight, of its close and of its reader's lock, the calls of the system on it and the list of the handles of a heap (issue 799); and the
     /// lines of a file and standard input (S16, S22), <c>lines.pull</c>, <c>stdin.pull</c>, <c>read.rest</c> and the heap of standard input; and
+    /// a number read from a string (X7), <c>std.ParseInteger.</c>, <c>parse.double</c> and <c>parse.float</c>; and
     /// the end of a <c>throw</c> (O6), <c>rt.common.Throw.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(ulong(n))\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
@@ -759,6 +760,9 @@ public static partial class Command
         + "print(u.Replace(s, t))\n"
         + "c = 'x'\nprint(c)\nprint(u.Trim(c))\nprint(u.ToLowerAscii())\n"
         + "match File.Size(s) {\n    long r => print(r)\n    IoError x => print(x.Code)\n}\n"
+        + "match long.Parse(s) {\n    long r => print(r)\n    ParseError x => print(x)\n}\n"
+        + "match double.Parse(s) {\n    double r => print(r)\n    ParseError x => print(x)\n}\n"
+        + "match float.Parse(s) {\n    float r => print(r)\n    ParseError x => print(x)\n}\n"
         + "mut grows = s\ngrows = \"{grows}{n}\"\nprint(grows)\n"
         + "d = n / 2.0\nf = float(d)\nprint(d)\nprint(f)\nprint(\"{d:F1}{f:F1}\")\n"
         + "match File.WriteAll(s, b) {\n    IoError x => print(x.Code)\n    else => print(0)\n}\n"

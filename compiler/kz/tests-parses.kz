@@ -1,0 +1,35 @@
+// a `match` on a parse of `type`, whose arms print the number and the error
+string Parsing(string type, string text) => "match {type}.Parse({text}) \{\n    {type} n => print(n)\n    ParseError e => print(e)\n}\n"
+
+test "a number type's `Parse` calls the standard library within the type's limits (X7, O1)" {
+    whole = Parsing("long", "\"12\"")
+    check(Verdict(whole) == "ok true" && Writes(whole, ", i64 9223372036854775807, i64 9223372036854775808, ptr "))
+    small = Parsing("sbyte", "\"12\"")
+    check(Verdict(small) == "ok true" && Writes(small, ", i64 127, i64 128, ptr ") && Writes(small, " = trunc i64 "))
+    // an unsigned type takes no magnitude below 0
+    check(Writes(Parsing("byte", "\"1\""), ", i64 255, i64 0, ptr ") && Writes(Parsing("ulong", "\"1\""), ", i64 18446744073709551615, i64 0, ptr "))
+    check(Writes(Parsing("double", "\"1\""), " = call i32 @\"parse.double\"(ptr ") && Writes(Parsing("float", "\"1\""), " = call i32 @\"parse.float\"(ptr "))
+    check(!Writes(Parsing("double", "\"1\""), "std.ParseInteger") && Verdict(Parsing("float", "\"1\"")) == "ok true")
+}
+
+test "the case of a string that holds no number is taken or passed on (X7, O3, O9)" {
+    check(Verdict("n = int.Parse(\"1\")\nprint(n)\n") == "1 unlisted-case")
+    check(Verdict("n = int.Parse(\"1\") else \{ ParseError e => 0 }\nprint(n + 1)\n") == "ok true")
+    check(Verdict("int | ParseError Twice(string s) \{\n    n = int.Parse(s)\n    return n * 2\n}\nprint(Twice(\"4\") else \{ else => 0 })\n") == "ok true")
+    kinds = "match int.Parse(\"x\") \{\n    int n => print(n)\n    ParseError e => print(e.Kind == ParseKind.InvalidDigit)\n}\n"
+    check(Verdict(kinds) == "ok true" && !Writes(kinds, "stage1.parse.text"))
+    check(Writes(Parsing("int", "\"1\""), "@\"stage1.parse.text.ParseError\"("))
+}
+
+test "a parse given to a name with more than one function, one of which may keep its whole result, is not read (X7, O4)" {
+    two = "void Show(long n) \{\n    print(n)\n}\nvoid Show(long | ParseError x) \{\n    print(1)\n}\n"
+    check(Verdict("{two}Show(long.Parse(\"1\"))\n") == "7 not supported")
+    check(Verdict("{two}Show(long.Parse(1))\n") == "7 type-mismatch")
+    check(Verdict("{two}Show(5L)\n") == "ok true")
+}
+
+test "a wrong call of `Parse` is the C# checker's error (X7, D11, T1, V9)" {
+    check(Verdict("n = int.Parse() else \{ else => 0 }\nprint(n)\n") == "1 argument-mismatch" && Verdict("n = int.Parse(\"1\", 2) else \{ else => 0 }\nprint(n)\n") == "1 argument-mismatch")
+    check(Verdict("n = int.Parse(1) else \{ else => 0 }\nprint(n)\n") == "1 type-mismatch")
+    check(VerdictSeeing("ParseError ParseKind", "data ParseError(int At)\nprint(ParseError(1).At)\n") == "1 redeclared" && VerdictSeeing("ParseError ParseKind", "enum ParseKind \{ A }\nprint(ParseKind.A)\n") == "1 redeclared")
+}

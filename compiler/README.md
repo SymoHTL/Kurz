@@ -423,7 +423,8 @@ kernel32's `WriteFile` takes that name (R16), and `rt.sys.CloseFile.`, and uses 
 functions of a handle's count, `retain.File` and `release.File`, of its calls in flight, `enter.handle`, `leave.handle`, `close.handle` and
 `woken.socket`, of its reader's lock, `lock.reader` and `unlock.reader`, the calls of the system on it, `rt.sys.ReadFile.` among them, which is
 `rt.sys.ReadHandle.` on Windows, and the list of the handles of a heap, `rt.common.HandleListed.` and `std.HandleUnlisted.` (S5, issue 799), and reads that file's lines, standard input's and what is left of it,
-so that it holds `lines.pull`, `stdin.pull` and `read.rest`, and `rt.common.StdinAllocate.` and `rt.common.StdinFree.`, the heap of standard input's buffer (S16, S22, issue 771), and throws, `throw s`, so that it holds
+so that it holds `lines.pull`, `stdin.pull` and `read.rest`, and `rt.common.StdinAllocate.` and `rt.common.StdinFree.`, the heap of standard input's buffer (S16, S22, issue 771), and reads a `long`, a `double` and a `float` from a string,
+so that it holds `std.ParseInteger.`, `parse.double` and `parse.float` (X7), and throws, `throw s`, so that it holds
 `rt.common.Throw.`, the end of a `throw` (O6). The runtime's functions keep their names, which carry
 the line of their declaration (`rt.common.Print.292`), and stage 1 reads them from the text. The command fails as `build` does
 where it finds no clang of the pinned major and where the runtime has no directory for the machine, with `error: the output is
@@ -997,7 +998,8 @@ without its time; `Read`, `Fill`, `Consume`, `Seek`, `Write` and `Close` of a `F
 the functions of the runtime the C# emitter calls; a copy of one is the same open file, closed when the last goes, and one has no text (`no-text`) and
 no `==`, order or hash (`type-mismatch`); the lines of a file, `for line in f.Lines()`, with an `else` after the loop whose arms take the cases `IoError` and
 `InvalidUtf8` of a read that fails, or the function giving them (S16), and standard input, `Stdin.Lines()` in such a loop, `Stdin.ReadLine()`, `Stdin.Read(mut into, max)` and
-`Stdin.ReadAll()`, a descriptor that is not open being its end (S22); `Sha256.Hash` and `Hex.Encode`
+`Stdin.ReadAll()`, a descriptor that is not open being its end (S22); `Parse` of an integer type, `double` and `float`, the number the string holds or the case `ParseError`,
+whose text is the words of its kind (X7); `Sha256.Hash` and `Hex.Encode`
 of bytes (H1, H2); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
 that is not UTF-8 (T15); `string.Join` of a string or a `char` and a list of strings (X6); and a string's `Split` of a string or a `char` and `Replace` of
 two strings, of a `char` and a string or of two `char`s (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
@@ -1119,7 +1121,7 @@ within which stage 1 folds constants in a `long` *(assumed: the bound)*, but for
 conversion to an integer of an operation of real constants, which the C# checker folds, a call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
 keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
-call on a type's name other than the calls this section names on `duration`, `timestamp`, `string`, `File`, `Stdin`, `TcpListener`, `TcpStream`, `Sha256`, `Hex` and
+call on a type's name other than the calls this section names on a number type, `duration`, `timestamp`, `string`, `File`, `Stdin`, `TcpListener`, `TcpStream`, `Sha256`, `Hex` and
 `Command`, an `else` after a loop over the fields of a type, two arms or an arm with a value's pattern in an `else` after a loop over a list, a map or a range, a lambda that takes a variable that holds a file or a socket, a list or a map whose items hold both a file or a
 socket and an instance or a function, whose release closes the handles first (R1), two
 variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a

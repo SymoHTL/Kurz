@@ -1,0 +1,104 @@
+// ---- a number read from a string (X7) ------------------------------------------------------------------------------------------
+
+// X7: `long.Parse(s)`, and the same call on each integer type, `double` and `float`, the number the string's bytes give or the case
+// `ParseError` of the kind the standard library gives, as the C# checker's `CheckParse` reads it and its emitter's `EmitParse` writes
+// it: an integer from `ParseInteger`, held to the type's limits, whose magnitude the result -2 negates; the bits of a `double` and a
+// `float` from the runtime text's `parse.double` and `parse.float`, which keep the room of their slow path on their own stack. A result
+// below 0 is a number, any other the index of the kind. The string is borrowed for the call. An argument that is a call with no value,
+// `null` or a value of a union is not read.
+Value | Fail ParseCall(Emit e, Call m, Type number) {
+    if m.Args.Count == 1 {
+        return Fail(m.Line, "argument-mismatch", "the parameter `s` gets no argument and has no default (D11)")
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "the call passes {m.Args.Count - 1} arguments to 1 parameter (D11)")
+    }
+
+    line = LineOf(m.Args[1])
+    text = Evaluate(e, m.Args[1], StringType())
+    if text.Type == VoidType() || text.Type == NullType() || IsUnion(text.Type) {
+        return Unsupported(line, "`{TypeName(number)}.Parse` given a call with no value, `null` or a union")
+    }
+
+    if text.Type != StringType() {
+        return Fail(line, "type-mismatch", "{Article(text.Type)} where a `string` is required (T1)")
+    }
+
+    error = RecordType("ParseError")
+    mut cases = List<Type>()
+    cases.Add(number)
+    cases.Add(error)
+    result = UnionType(e, cases)
+    bytes = TextBytes(e, text)
+    count = TextCount(e, text)
+    whole = IsInteger(number)
+    mut bits = "i64"
+    mut call = ""
+    if !whole && TypeName(number) == "float" {
+        bits = "i32"
+    }
+
+    place = NewSlot(e, bits)
+    if whole {
+        mut least = "0"
+        if IsSigned(number) {
+            least = After(Limit(number, false), 1)
+        }
+
+        call = "call i32 {Fn(e, "std.ParseInteger.")}(ptr {bytes}, i64 {count}, i64 {Limit(number, true)}, i64 {least}, ptr {place})"
+    } else {
+        call = "call i32 {Fn(e, "parse.{TypeName(number)}")}(ptr {bytes}, i64 {count}, ptr {place})"
+    }
+
+    kind = Got(e, call)
+    slot = NewSlot(e, Ir(result))
+    read = Label(e)
+    failed = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i32 {kind}, 0")}, label %{read}, label %{failed}")
+    Open(e, read)
+    mut value = Got(e, "load {bits}, ptr {place}")
+    if whole {
+        value = Got(e, "select i1 {Got(e, "icmp eq i32 {kind}, -2")}, i64 {Got(e, "sub i64 0, {value}")}, i64 {value}")
+        if Ir(number) != "i64" {
+            value = Got(e, "trunc i64 {value} to {Ir(number)}")
+        }
+    } else {
+        value = Got(e, "bitcast {bits} {value} to {Ir(number)}")
+    }
+
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, number, value)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, failed)
+    // `ParseKind` numbers none of its values, so that each is stored as its index, the one the standard library gives (D18)
+    refused = Got(e, "insertvalue {Ir(error)} undef, i32 {kind}, 0")
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, error, refused)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false)
+}
+
+// X7: the text of the `ParseError` in `%a0`, as the C# emitter's `ParseErrorText` writes it: the words of its kind in lower case,
+// `too large`, since it holds none of the input.
+void ParseErrorText(Emit e) {
+    x = TheEnum(e, "ParseKind")
+    value = Got(e, "extractvalue {Ir(RecordType("ParseError"))} %a0, 0")
+    other = Label(e)
+    mut labels = List<string>()
+    mut arms = ""
+    for i in 0..<x.Values.Count {
+        label = Label(e)
+        labels.Add(label)
+        arms = "{arms} i32 {Stored(x, i)}, label %{label}"
+    }
+
+    Line(e, "  switch i32 {value}, label %{other} [{arms} ]")
+    for i in 0..<x.Values.Count {
+        Open(e, labels[i])
+        Line(e, "  ret %kz.str {Constant(e, KindWords(x.Values[i].Id))}")
+    }
+
+    Open(e, other)
+    Line(e, "  unreachable")
+}

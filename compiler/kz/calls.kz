@@ -292,7 +292,16 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
         }
 
         if type == NoType() {
-            Evaluate(e, operand, NoType())
+            match Evaluate(e, operand, NoType()) {
+                Value read => type = read.Type
+                Fail x => {
+                    // O4: a case the argument's own call leaves unhandled is no error where a parameter keeps the whole result
+                    if x.Id != "unlisted-case" {
+                        return x
+                    }
+                }
+            }
+
             return Unsupported(c.Line, "a call of a name with more than one function, of an argument whose type stage 1 does not find before it reads it")
         }
 
