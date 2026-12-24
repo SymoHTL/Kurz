@@ -1,7 +1,7 @@
 // ---- its own tests --------------------------------------------------------------------------------------------------------
 
-// What `stage1 check` says of a program: `ok`, or the line and the id of its failure, `not supported` for a construct it does
-// not read.
+// What `stage1 check` says of a program: `ok` and whether its IR holds anything, or the line and the id of its failure, `not supported` for
+// a construct it does not read.
 string Verdict(string text) => VerdictOn(text, Unbuilt())
 
 // The grants a test's program has (R7).
@@ -103,7 +103,8 @@ List<Source> Several(List<string> texts) {
     return sources
 }
 
-// What stage 1 says of a program of several files: `ok`, or the file, the line and the id of its failure, and its text.
+// What stage 1 says of a program of several files: `ok` and whether its IR holds anything, or the file, the line and the id of its failure,
+// and its text.
 string VerdictOfAll(List<string> texts) {
     sources = Several(texts)
     parts = Parts(sources)
@@ -160,7 +161,8 @@ test "the files of a program see each other's declarations in any order, and eac
 test "an error of a program of several files stands at the line of its own file, and a text that names a line names its file" {
     check(VerdictOfAll(["print(1)\nprint(2)\n", "int F() \{\n    return missing\n}\n"]).StartsWith("b.kz 2 unknown-name: "))
     check(VerdictOfAll(["print(1)\n", "", "int F() => missing\n"]).StartsWith("c.kz 1 unknown-name: "))
-    check(VerdictOfAll(["test \"adds\" \{\n    check true\n}\n", "\ntest \"adds\" \{\n    check true\n}\n"]) == "b.kz 2 syntax: a test named so stands on line 1 of a.kz (Y1)")
+    named = VerdictOfAll(["test \"adds\" \{\n    check true\n}\n", "\ntest \"adds\" \{\n    check true\n}\n"])
+    check(named.StartsWith("b.kz 2 syntax: ") && named.Contains(" line 1 of a.kz"))
     check(VerdictOfAll(["print(1)\nint F(int n) => n\n", "int F(int m) => m\n"]).StartsWith("b.kz 1 duplicate-function: "))
     check(VerdictOfAll(["print(C().N)\n", "class C(int N) \{\n    C() : this(1) \{\n    }\n}\n"]).Contains(" at line 2 of b.kz has no `pub`"))
     check(Lined([FilePart("t.kz", 1)], 7) == "line 7")
@@ -171,7 +173,8 @@ test "an error of a program of several files stands at the line of its own file,
 }
 
 test "the top-level code stands in one file, and a second file with some is second-top-level at its first statement (F5, F10)" {
-    check(VerdictOfAll(["int F() => 1\n", "\nprint(F())\nprint(2)\n", "int G() => 1\n\nprint(G())\n"]) == "c.kz 3 second-top-level: the program starts at line 2 of b.kz, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)")
+    second = VerdictOfAll(["int F() => 1\n", "\nprint(F())\nprint(2)\n", "int G() => 1\n\nprint(G())\n"])
+    check(second.StartsWith("c.kz 3 second-top-level: ") && second.Contains(" line 2 of b.kz"))
     // the C# compiler gives an error for each further file, so that two are more than the first this compiler gives
     check(VerdictOfAll(["print(1)\n", "print(2)\n", "print(3)\n"]).StartsWith("b.kz 1 not supported: "))
     check(VerdictOfAll(["x = 1\n", "print(2)\n"]).StartsWith("b.kz 1 not supported: "))

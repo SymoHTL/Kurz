@@ -137,7 +137,7 @@ data Rescue(int Line, Call Target, List<MatchArm> Arms)
 
 // L6, X13: a string literal with holes, its parts in their order (LexString), each hole the source of its expression, which the
 // emitter reads (ParseHole). A hole is kept as its source, so that no type of the tree but those before holds an `Expr`: the C#
-// compiler's check of this file grows with the ways its types reach `Expr`, and a list of them in `Member` and parts that hold one
+// compiler's check of this tree grows with the ways its types reach `Expr`, and a list of them in `Member` and parts that hold one
 // in `Str` took it from 7 to 86 seconds.
 data Interp(int Line, List<Part> Parts)
 union Expr(Num, Str, Truth, Name, Call, Unary, Binary, Member, MatchExpr, Rescue, Interp)
