@@ -444,7 +444,13 @@ int Breaks(Block b, string label, bool inner) {
 
                 f = Max(f, HeldBreaks(w.Condition, label, true))
             }
-            For l => f = Max(Breaks(l.Body, label, true), Max(HeldBreaks(l.From, label, inner), HeldBreaks(l.To, label, inner)))
+            For l => {
+                f = Max(Breaks(l.Body, label, true), Max(HeldBreaks(l.From, label, inner), HeldBreaks(l.To, label, inner)))
+                // S16: an arm of its `else` stands after the loop
+                for arm in l.Arms {
+                    f = Max(f, Max(Breaks(arm.Body, label, inner), HeldBreaks(arm.Result, label, inner)))
+                }
+            }
             else => f = 0
         }
 

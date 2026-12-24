@@ -67,7 +67,7 @@ test "a wrong call on a handle is the C# checker's error (V10, M7, D11, O9)" {
     check(Verdict(OnListener("h.Seek(0){Ending()}")) == "2 unknown-name" && Verdict(OnListener("print(h.Address)")) == "2 unknown-name" && Verdict(OnFile("print(h.Port)")) == "2 unknown-name")
     check(Verdict(OnStream("h.SetNoDelay(true){Ending()}")) == "2 unknown-name" && Verdict(OnStream("h.SetAcceptTimeout(1s){Ending()}")) == "2 unknown-name")
     check(Verdict(OnFile(Filled("h.Read(into, 3) else \{ IoError x => 0 }"))) == "3 mut-at-call" && Verdict(OnFile(Filled("h.Read(mut into) else \{ IoError x => 0 }"))) == "3 argument-mismatch")
-    check(Verdict(OnFile("h.Close()")) == "2 unlisted-case" && Verdict(OnFile("for line in h.Lines() \{\n    print(line)\n}")) == "2 not supported")
+    check(Verdict(OnFile("h.Close()")) == "2 unlisted-case")
 }
 
 test "a count or an offset below 0 ends the program before the call takes the handle (S3, S24, S27)" {

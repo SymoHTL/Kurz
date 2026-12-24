@@ -2402,7 +2402,8 @@ Stmt | Fail ParseFor(Cursor c) {
     range = Peek(c)
     if !IsSign(range, "..") && !IsSign(range, "..<") {
         body = ParseBlockAfter(c, c.Last)
-        return For(word.Line, name.Text, second, from, Num(0, 0, "", "", ""), false, 0, body, "")
+        line = ElseAt(c)
+        return For(word.Line, name.Text, second, from, Num(0, 0, "", "", ""), false, 0, body, "", ElseArms(c, line), line)
     }
 
     Take(c)
@@ -2411,7 +2412,28 @@ Stmt | Fail ParseFor(Cursor c) {
     to = ParseAdditive(c)
     c.Headers = c.Headers - 1
     body = ParseBlockAfter(c, c.Last)
-    return For(word.Line, name.Text, second, from, to, range.Text == "..", range.Line, body, "")
+    line = ElseAt(c)
+    return For(word.Line, name.Text, second, from, to, range.Text == "..", range.Line, body, "", ElseArms(c, line), line)
+}
+
+// S16: the line of an `else` on the line where the block of a `for` closes, 0 with none.
+int ElseAt(Cursor c) {
+    word = Peek(c)
+    if IsWord(word, "else") {
+        return word.Line
+    }
+
+    return 0
+}
+
+// S16: the arms of the `else` of a `for`, which handles the failures of the loop's reads as the postfix `else` of a call does (O5).
+List<MatchArm> | Fail ElseArms(Cursor c, int line) {
+    if line == 0 {
+        return List<MatchArm>()
+    }
+
+    Take(c)
+    return ParseArms(c, line, 2)
 }
 
 // C1, C4, C9, O5: the arms of a `match` or of a postfix `else`, between braces that open on the line of `match` or `else`,

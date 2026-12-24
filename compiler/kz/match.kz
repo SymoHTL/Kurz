@@ -370,6 +370,12 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
         return Unwrap(e, v, r.Line)
     }
 
+    return ArmsTaken(e, r.Arms, r.Line, v, statement, exit, again)
+}
+
+// O5, S16: the arms of an `else` on `line`, which take the cases of the outcome `v` after its first: a call's (EmitRescue) or a loop's
+// over the lines of a file (EmitForLines).
+Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, bool statement, string exit, string again) {
     cases = CasesOf(e, v.Type)
     success = cases[0]
     mut rest = List<Type>()
@@ -378,7 +384,7 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
     }
 
     if !statement && success == VoidType() {
-        return Unsupported(r.Line, "a call with a `void` success and an `else`, used as a value")
+        return Unsupported(line, "a call with a `void` success and an `else`, used as a value")
     }
 
     mut slot = ""
@@ -408,7 +414,7 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
     mut flows = [0]
     mut handled = List<Type>()
     mut hasElse = false
-    for arm in r.Arms {
+    for arm in arms {
         Open(e, skip)
         At(e, arm.Line)
         body = Label(e)
@@ -516,7 +522,7 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
 
     met = Meet(ways, flows, start)
     if !met.Sure {
-        return Unsupported(r.Line, Undecided())
+        return Unsupported(line, Undecided())
     }
 
     e.Known = met.Known
@@ -530,7 +536,7 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
         }
     }
 
-    Pass(e, v, untaken, r.Line)
+    Pass(e, v, untaken, line)
     Open(e, done)
     if success == VoidType() {
         return Value(VoidType(), "", false)

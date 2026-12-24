@@ -424,6 +424,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return FileCall(e, m)
     }
 
+    if named == "Stdin" {
+        return StdinCall(e, m, whole)
+    }
+
     if named == "TcpListener" || named == "TcpStream" {
         return SocketCall(e, m, named)
     }

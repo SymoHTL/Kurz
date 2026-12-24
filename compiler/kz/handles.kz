@@ -89,6 +89,11 @@ Io IoBegun(Emit e, Type success) {
     mut cases = List<Type>()
     cases.Add(success)
     cases.Add(RecordType("IoError"))
+    return IoOver(e, success, cases)
+}
+
+// The outcome of a call that gives one of the cases, the first of them its success.
+Io IoOver(Emit e, Type success, List<Type> cases) {
     whole = UnionType(e, cases)
     slot = NewSlot(e, Ir(whole))
     cut = NewSlot(e, "i64")
@@ -356,7 +361,7 @@ List<Param> | Fail HandleParams(Emit e, Call m, Type type) {
     }
 
     if id == "Lines" && type == FileType() {
-        return Unsupported(m.Line, "`f.Lines()` (S16)")
+        return Fail(m.Line, "syntax", "`f.Lines()` stands as the collection of a `for` loop alone (S16)")
     }
 
     return Fail(m.Line, "unknown-name", "{Article(type)} has no member `{id}` (S3 to S5, S9, S24, S27, V10)")
@@ -484,14 +489,18 @@ Io HandleEntered(Emit e, Io o, string handle, string kinds) {
     marked = Label(e)
     Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "enter.handle")}(ptr {handle})")}, label %{open}, label %{marked}")
     Open(e, marked)
-    mut result = "-9" // `EBADF`
-    if e.Rt.Windows {
-        result = "-6" // `ERROR_INVALID_HANDLE`
-    }
-
-    IoRefused(e, o, result, HandlePath(e, handle), kinds)
+    IoRefused(e, o, ClosedResult(e), HandlePath(e, handle), kinds)
     Open(e, open)
     return o with { Done = Label(e) }
+}
+
+// The system's error of a descriptor that is not open, `EBADF` and on Windows `ERROR_INVALID_HANDLE`, as a call's result.
+string ClosedResult(Emit e) {
+    if e.Rt.Windows {
+        return "-6"
+    }
+
+    return "-9"
 }
 
 void HandleLeft(Emit e, Io inner, Io outer, string handle) {
@@ -567,7 +576,7 @@ void ReadInto(Emit e, Io o, string handle, string kinds, string block, string ma
     Open(e, straight)
     Unlocked(e, word)
     end = Got(e, "call ptr {Fn(e, "std.BytesEnd.")}(ptr {block})")
-    r = Woken(e, handle, Got(e, "call i64 {Fn(e, "rt.sys.ReadFile.")}(i32 {HandleDescriptor(e, handle)}, ptr {end}, i64 {more})"), kinds, true)
+    r = EndAtClosed(e, handle, Woken(e, handle, Got(e, "call i64 {Fn(e, "rt.sys.ReadFile.")}(i32 {HandleDescriptor(e, handle)}, ptr {end}, i64 {more})"), kinds, true))
     IoChecked(e, o, r, HandlePath(e, handle), kinds, "")
     Line(e, "  call void {Fn(e, "std.BytesAdded.")}(ptr {block}, i64 {r})")
     IoGiven(e, o, Got(e, "trunc i64 {r} to i32"))
@@ -635,11 +644,17 @@ ReaderFill BufferFilled(Emit e, Io o, string handle, string kinds, string word) 
     made = Label(e)
     Line(e, "  br i1 {Got(e, "icmp eq ptr {Got(e, "load ptr, ptr {slot}")}, null")}, label %{none}, label %{made}")
     Open(e, none)
-    Line(e, "  store ptr {Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {ReaderBytes()})")}, ptr {slot}")
+    mut maker = "rt.common.Allocate."
+    if handle == StdinName() {
+        // S22: in the heap of standard input, which outlives the code that fills the buffer first (issue 771)
+        maker = "rt.common.StdinAllocate."
+    }
+
+    Line(e, "  store ptr {Got(e, "call ptr {Fn(e, maker)}(i64 {ReaderBytes()})")}, ptr {slot}")
     Line(e, "  br label %{made}")
     Open(e, made)
     buffer = Got(e, "load ptr, ptr {slot}")
-    r = Woken(e, handle, Got(e, "call i64 {Fn(e, "rt.sys.ReadFile.")}(i32 {HandleDescriptor(e, handle)}, ptr {buffer}, i64 {ReaderBytes()})"), kinds, true)
+    r = EndAtClosed(e, handle, Woken(e, handle, Got(e, "call i64 {Fn(e, "rt.sys.ReadFile.")}(i32 {HandleDescriptor(e, handle)}, ptr {buffer}, i64 {ReaderBytes()})"), kinds, true))
     IoChecked(e, o, r, HandlePath(e, handle), kinds, word)
     return ReaderFill(buffer, r)
 }

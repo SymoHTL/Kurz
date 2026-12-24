@@ -317,7 +317,7 @@ Stmt | Fail ParseLabelled(Cursor c) {
     mut Stmt made = s
     match s {
         While w => made = While(w.Line, w.Condition, w.Body, label.Text, w.Kind)
-        For f => made = For(f.Line, f.Id, f.Second, f.From, f.To, f.Inclusive, f.RangeLine, f.Body, label.Text)
+        For f => made = For(f.Line, f.Id, f.Second, f.From, f.To, f.Inclusive, f.RangeLine, f.Body, label.Text, f.Arms, f.ElseLine)
         else => made = s
     }
 

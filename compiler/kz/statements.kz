@@ -969,6 +969,10 @@ Value | Fail Kept(Emit e, Expr x, Type want) {
 void | Fail EmitFor(Emit e, For f) {
     walked = FieldsOf(e, f)
     if walked != "" {
+        if f.ElseLine > 0 {
+            return Unsupported(f.ElseLine, "an `else` after a loop over the fields of a type")
+        }
+
         return EmitFields(e, f, walked)
     }
 
@@ -979,6 +983,8 @@ void | Fail EmitFor(Emit e, For f) {
     if f.Second != "" {
         return Unsupported(f.Line, "a `for` of two names over a range")
     }
+
+    Caseless(e, f)
 
     mut from = Value(IntType(), "0", true)
     mut to = Value(IntType(), "0", true)

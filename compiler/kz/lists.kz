@@ -1084,12 +1084,23 @@ Value | Fail ListIndexOf(Emit e, Call m, Value list) {
 // is `nullable-unchecked` (N2) and one of another type `type-mismatch` (C6, C8); a call that gives no value, and two names over another
 // value than a map, are not read.
 void | Fail EmitForIn(Emit e, For f) {
-    list = Evaluate(e, f.From, NoType())
+    if CallsLines(f.From) {
+        match f.From {
+            Call m => return EmitForCall(e, f, m)
+            else => return
+        }
+    }
+
+    EmitForOver(e, f, Evaluate(e, f.From, NoType()))
+}
+
+void | Fail EmitForOver(Emit e, For f, Value list) {
     if list.Type == VoidType() {
         return Unsupported(f.Line, "a `for` over a call with no value")
     }
 
     if IsMap(list.Type) {
+        Caseless(e, f)
         return EmitForInMap(e, f, list)
     }
 
@@ -1106,6 +1117,7 @@ void | Fail EmitForIn(Emit e, For f) {
         return Fail(f.Line, "type-mismatch", "a `for` loop walks a list or a range, not {Article(list.Type)} (C6, C8)")
     }
 
+    Caseless(e, f)
     if !IsLiteral(list.Ir) && !IsHeld(e, list.Ir) {
         Retained(e, list)
         e.Held.Add(list)
