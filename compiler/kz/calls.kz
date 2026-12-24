@@ -213,7 +213,9 @@ Value | Fail CallOf(Emit e, Call c) {
         g = e.Generics[e.GenericAt[Stem(c.Callee)] ?? 0]
         if g.Data {
             // T19, T27: a value of a generic `data` type, whose fields give the type arguments the call does not write
-            made = Signature(e, g, Bindings(e, c, g))
+            bound = Bindings(e, c, g)
+            WithinLimits(e, g, bound, c.Line)
+            made = Signature(e, g, bound)
             return EmitRecord(e, Call(c.Line, TypeName(made.Type), c.Args))
         }
 
@@ -281,6 +283,11 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
         if type == NoType() {
             Evaluate(e, operand, NoType())
             return Unsupported(c.Line, "a call of a name with more than one function, of an argument whose type stage 1 does not find before it reads it")
+        }
+
+        if NamesLimited(e, type) {
+            // T19: a copy would weigh the type the call gives, which another of the functions may take
+            return Unsupported(c.Line, "a call of a name with more than one function, of an argument whose type names a type parameter with a limit (F13, T19)")
         }
 
         types.Add(type)

@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 906;
+    private static readonly int Floor = 931;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and

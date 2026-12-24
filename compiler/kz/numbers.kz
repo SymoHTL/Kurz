@@ -64,6 +64,10 @@ Value | Fail Coerce(Emit e, Value v, Type type, int line) {
         return Convert(e, v, type)
     }
 
+    if ByTextAlone(e, v.Type, type) {
+        return Unsupported(line, "a value of `{TypeName(v.Type)}` where its limit `{TypeName(type)}` is required, which a type meets by its text alone (T19, A10)")
+    }
+
     if IsNullable(e, v.Type) && !IsNullable(e, type) && Assignable(e, NonNull(e, v.Type), type) {
         // N2: a value that may be `null` where the type it makes nullable would fit, as the C# compiler's `Types.MismatchId` gives it
         return Fail(line, "nullable-unchecked", "{Article(v.Type)} where {Article(type)} stands, without a check (N2)")

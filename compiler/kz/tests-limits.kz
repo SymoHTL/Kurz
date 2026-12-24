@@ -1,0 +1,100 @@
+// The limits of type parameters (T19, A10).
+
+string Shaped() => "interface Shape \{\n    int Area()\n}\nclass Square(int Side) : Shape \{\n    pub int Area() => Side * Side\n}\n"
+
+string Kennel() => "class Animal(string Name) \{\n    pub virtual string Sound() => \"quiet\"\n    pub string Kind => \"pet\"\n    string Secret() => \"s\"\n}\nclass Dog(string Name) : Animal \{\n    pub override string Sound() => \"woof\"\n}\n"
+
+string Texts() => "interface Texty \{\n    string Text()\n}\n"
+
+string TwoOf(string first, string second) => "interface A \{\n    int M({first})\n}\ninterface B \{\n    int M({second})\n}\n"
+
+test "a value of a type parameter has the methods of its limits, which each copy calls on the type it is made for (T19)" {
+    program = "{Shaped()}int AreaOf<T: Shape>(T item) => item.Area()\nprint(AreaOf(Square(3)))\nShape s = Square(2)\nprint(AreaOf(s))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "@\"f.AreaOf<Square>.7\"("))
+    check(Writes(program, "@\"f.AreaOf<Shape>.7\"("))
+    check(Verdict("{Shaped()}int F<T: Shape>(T x) => x.Nope()\nprint(1)\n") == "7 unknown-name")
+    check(Verdict("{Shaped()}int F<T>(T x) => x.Area()\nprint(1)\n") == "7 unknown-name")
+    check(Verdict("{Shaped()}int F<T: Shape>(T x) => x.Area\nprint(1)\n") == "7 not supported")
+    check(Verdict("{Kennel()}string F<T: Animal>(T x) => x.Sound()\nprint(F(Dog(\"d\")))\n") == "ok true")
+    check(Verdict("{Kennel()}string F<T: Animal>(T x) => x.Secret()\nprint(1)\n") == "9 not-visible")
+}
+
+test "a field and a property of a class limit are not read through a value of the type parameter (T19)" {
+    check(Verdict("{Kennel()}string F<T: Animal>(T x) => x.Name\nprint(1)\n") == "9 not supported")
+    check(Verdict("{Kennel()}string F<T: Animal>(T x) => x.Kind\nprint(1)\n") == "9 not supported")
+    check(Verdict("{Kennel()}string F<T: Animal>(T x) => x.Name()\nprint(1)\n") == "9 not supported")
+    check(Verdict("{Kennel()}void F<T: Animal>(T x) \{\n    x.Name = \"a\"\n}\nprint(1)\n") == "10 not supported")
+}
+
+test "a method two limits declare is picked by neither (F13, T19)" {
+    check(Verdict("{TwoOf("", "")}int F<T: A + B>(T x) => x.M()\nprint(1)\n") == "7 ambiguous-call")
+    check(Verdict("{TwoOf("", "")}int F<T: A + B>(T x) => 1\nprint(1)\n") == "ok true")
+    check(Verdict("{TwoOf("int n", "int n")}int F<T: A + B>(T x) => x.M(1)\nprint(1)\n") == "7 not supported")
+    check(Verdict("{TwoOf("int n", "string n")}int F<T: A + B>(T x) => x.M(1)\nprint(1)\n") == "7 not supported")
+    // a method of the class that nothing outside it sees gives way to the interface's
+    check(Verdict("interface A \{\n    int M()\n}\nclass K \{\n    int M() => 1\n    pub int N() => M()\n}\nint F<T: K + A>(T x) => x.M()\nprint(1)\n") == "ok true")
+}
+
+test "a value of a type parameter stands where a limit of it is required (T19)" {
+    check(Verdict("{Shaped()}Shape F<T: Shape>(T x) => x\nprint(F(Square(2)).Area())\n") == "ok true")
+    check(Verdict("{Kennel()}Animal F<T: Dog>(T x) => x\nprint(F(Dog(\"d\")).Sound())\n") == "ok true")
+    check(Verdict("class K \{\n}\nK F<T: K>(T x) => x\nprint(1)\n") == "ok true")
+    check(Verdict("{Kennel()}Dog F<T: Animal>(T x) => x\nprint(1)\n") == "9 type-mismatch")
+    check(Verdict("{Shaped()}Square F<T: Shape>(T x) => x\nprint(1)\n") == "7 type-mismatch")
+    check(Verdict("{Shaped()}int F<T: Shape>(T x, Shape y) => x == y ? 1 : 2\nprint(1)\n") == "7 type-mismatch")
+    check(Verdict("{Shaped()}string F<T: Shape>(T x) => \"\{x}\"\nprint(1)\n") == "7 no-text")
+    check(Verdict("{Shaped()}int F<T: Square>(weak T? x) => 1\nprint(1)\n") == "7 not supported")
+    // a copy would weigh the class the call gives, which the second function takes
+    check(Verdict("{Shaped()}int P(Shape s) => 1\nint P(Square s) => 2\nint F<T: Shape>(T x) => P(x)\nprint(1)\n") == "9 not supported")
+}
+
+test "a type argument that does not meet a limit is `type-mismatch` at the call, after the count of the arguments and `cannot-infer` (T19, T27)" {
+    area = "{Shaped()}int F<T: Shape>(T a, T b) => 1\n"
+    check(Verdict("{area}print(F(1, 2))\n") == "8 type-mismatch")
+    check(Verdict("{area}print(F<int>(1, 2))\n") == "8 type-mismatch")
+    check(Verdict("{area}print(F<int>(1))\n") == "8 argument-mismatch")
+    check(Verdict("{area}print(F(1, \"a\"))\n") == "8 cannot-infer")
+    check(Verdict("{area}int G<U>(U x) => F(x, x)\nprint(1)\n") == "8 type-mismatch")
+    check(Verdict("{area}int G<U: Shape>(U x) => F(x, x)\nprint(1)\n") == "ok true")
+    check(Verdict("{area}int G<U: Square>(U x) => F(x, x)\nprint(1)\n") == "ok true")
+    check(Verdict("{Kennel()}void F<T: Dog>(T x) \{\n}\nF(Animal(\"a\"))\n") == "11 type-mismatch")
+    check(Verdict("{Kennel()}void F<T: Animal>(T x) \{\n}\nF(Dog(\"a\"))\n") == "ok true")
+}
+
+test "a use of a generic `data` type meets the limits of its type parameters (T19)" {
+    box = "{Shaped()}data Box<T: Shape>(T Item)\n"
+    check(Verdict("{box}print(Box(Square(2)).Item.Area())\n") == "ok true")
+    check(Verdict("{box}b = Box(5)\nprint(b.Item)\n") == "8 type-mismatch")
+    check(Verdict("{box}int F(Box<int> b) => 1\nprint(1)\n") == "8 type-mismatch")
+    check(Verdict("{box}int F<U>(Box<U> b) => 1\nprint(1)\n") == "8 type-mismatch")
+    check(Verdict("{box}int F<U: Shape>(Box<U> b) => b.Item.Area()\nprint(F(Box(Square(2))))\n") == "ok true")
+    check(Verdict("{box}data Outer<U>(Box<U> In)\nprint(1)\n") == "8 type-mismatch")
+}
+
+test "every type that has a text meets an interface whose one method is `string Text()` (A10, T19)" {
+    show = "{Texts()}string Show<T: Texty>(T x) => x.Text()\n"
+    check(Verdict("{show}print(Show(1))\nprint(Show(\"a\"))\nprint(Show(true))\n") == "ok true")
+    check(Verdict("{show}data P(int X)\nprint(Show(P(1)))\n") == "ok true")
+    check(Verdict("{show}class K \{\n}\nprint(Show(K()))\n") == "7 type-mismatch")
+    check(Verdict("{show}class K \{\n    pub string Text() => \"k\"\n}\nprint(Show(K()))\n") == "ok true")
+    check(Verdict("{show}string G<U>(U x) => Show(x)\nprint(1)\n") == "5 type-mismatch")
+    check(Verdict("{show}string G<U: Texty>(U x) => \"\{x}\{Show(x)}\"\nprint(G(4))\n") == "ok true")
+    check(Verdict("{Texts()}Texty F<T: Texty>(T x) => x\nprint(1)\n") == "4 not supported")
+    check(Verdict("{Texts()}Texty? F<T: Texty>(T x) => x\nprint(1)\n") == "4 type-mismatch")
+    check(Verdict("{Texts()}int F<T>(T x) => 1\nprint(F(1))\nint n = 1\nprint(n.Text())\n") == "7 not supported")
+}
+
+test "a limit names an interface or a class, and each once (T19)" {
+    check(Verdict("int F<T: int>(T x) => 1\nprint(1)\n") == "1 limit-not-interface")
+    check(Verdict("data P(int X)\nint F<T: P>(T x) => 1\nprint(1)\n") == "2 limit-not-interface")
+    check(Verdict("{Shaped()}int F<T: Shape?>(T x) => 1\nprint(1)\n") == "7 limit-not-interface")
+    check(Verdict("int F<T, U: T>(T x, U y) => 1\nprint(1)\n") == "1 limit-not-interface")
+    check(Verdict("{Shaped()}int F<T: Shape + Shape>(T x) => 1\nprint(1)\n") == "7 syntax")
+    check(Verdict("{Shaped()}int F<T: Shape & Shape>(T x) => 1\nprint(1)\n") == "7 syntax")
+    check(Verdict("{Shaped()}int F<T: Shape Shape>(T x) => 1\nprint(1)\n") == "7 syntax")
+    check(Verdict("{Shaped()}int F<\n    T: Shape,\n    U: Square + Shape\n>(T x, U y) => x.Area()\nprint(1)\n") == "ok true")
+    check(Verdict("{Shaped()}int F<T: Shape + Square>(T x) => 1\nprint(1)\n") == "7 not supported")
+    check(Verdict("class K \{\n}\n{Shaped()}int F<T: K + Square>(T x) => 1\nprint(1)\n") == "9 not supported")
+    check(Verdict("int F<T: Crosses>(T x) => 1\nprint(1)\n") == "1 not supported")
+}

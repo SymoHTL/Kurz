@@ -40,6 +40,7 @@ void | Fail Declarations(Emit e) {
     Lineages(e)
     CNamed(e)
     GenericNames(e)
+    Limits(e)
     for i in 0..<e.Functions.Count {
         f = e.Functions[i]
         if e.FunctionAt.ContainsKey(f.Id) {

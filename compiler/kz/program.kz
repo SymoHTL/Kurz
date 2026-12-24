@@ -147,7 +147,7 @@ class Emit(
     Map<string, int> Uses,
     mut Map<string, int> Derived,
     mut bool Making,
-    List<Generic> Generics,
+    mut List<Generic> Generics,
     mut Map<string, int> GenericAt,
     mut Map<string, int> Opaque,
     mut Map<string, string> Bound,

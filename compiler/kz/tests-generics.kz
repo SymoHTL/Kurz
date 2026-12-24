@@ -30,7 +30,7 @@ test "the body of a generic function is checked on its text, called or not (T19,
     check(Verdict("int F<T>(T x) => x.Count\nprint(1)\n") == "1 unknown-name")
     check(Verdict("T F<T>(T x, bool b) \{\n    if b \{\n        return x\n    }\n}\nprint(1)\n") == "1 missing-return")
     check(Verdict("bool Same<T>(List<T> a, List<T> b) => a == b\nprint(1)\n") == "1 not supported")
-    check(Verdict("bool Less<T>(T a, T b) => a < b\nprint(1)\n") == "1 not supported")
+    check(Verdict("bool Less<T>(T a, T b) => a < b\nprint(1)\n") == "1 type-mismatch")
 }
 
 test "arguments that are no literals give a type parameter one type, and the literals take it (T27)" {

@@ -738,7 +738,11 @@ for each list of type arguments, declared where the program names it first, whos
 whose type arguments a call that makes a value takes from the fields. The errors are `cannot-infer`, for a generic type written without
 its type arguments too, and for arguments of a class and of its base, `Pick(Dog(), Animal())`, for which T27 infers the base and which
 the C# compiler refuses against that rule (issue 929), as this one does with it, `syntax` for another count of them, `argument-mismatch`, and `growing-type-argument` (T34) at the call that
-passes a function its own type parameter inside another type. It reads
+passes a function its own type parameter inside another type. It reads the limits of a type parameter (T19), interfaces and a class before them,
+of a function and of a `data` type: a value of the type parameter has the methods of its limits, and stands where a limit, or a type above it, is
+required, each copy calls the method of the type it is made for, and an interface whose one method is `string Text()` is met by every type
+that has a text (A10). The errors are `limit-not-interface`, `type-mismatch` for a type argument that does not meet a limit and for an operator on a value
+of a type parameter, `syntax` for a limit named twice, and `ambiguous-call` for a method without parameters that two limits declare (F13). It reads
 the type of a function (F11), a lambda (F7), its body an expression or a block, its parameters typed by the type around it or written, its
 result the one that type gives or its body's first value, and a call of the function a variable holds. A lambda takes the variables of the
 code around it that it reads, by value, `this` among them (F15), and what was known not to be `null` there is known in it (N3). The errors are
@@ -951,7 +955,9 @@ runtime's IR wherever it stands and gives each type it names that number as its 
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
 construct and every other error, a base and a default of a `data` type among them, of generics a class, a method, a union and an interface with type
-parameters, a type parameter with a limit, a default or a constant (T19, T35), one read as a type or named in a hole (T33), one with the name of
+parameters, a type parameter with a default or a constant (T35), `Crosses`, a generic type and a class after another limit as a limit (T19), a field or a property of
+a class limit, a method with parameters that two limits declare, a call of a name with more than one function whose argument's type names a type parameter with
+a limit, `weak` before a type parameter, one read as a type or named in a hole (T33), one with the name of
 a type of the file, a generic function or `data` type in a folder a program uses, a generic function or type beside another declaration of its name, a list literal given
 to a parameter that is neither a type parameter nor a list of one, a list literal or another argument whose type this compiler does not find before it
 reads it, where a call takes a type argument from it, a generic `data` type with a body, without fields or

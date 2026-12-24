@@ -283,6 +283,10 @@ Type | Fail ResolveWeak(Emit e, string name, int line) {
         return Fail(line, "weak-value", "`weak` stands before `{TypeName(target)}`, a value and no instance of a class, which has nothing to free (R5, M1)")
     }
 
+    if e.Opaque.ContainsKey(TypeName(target)) {
+        return Unsupported(line, "`weak` before a type parameter, which the C# checker does not read as a class either (R5, T19)")
+    }
+
     if Fat(e, target) {
         return Unsupported(line, "a `weak` reference to a class another one derives from (R3, K6)")
     }

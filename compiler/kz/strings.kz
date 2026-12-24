@@ -535,6 +535,19 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
         return MethodCall(e, m, target, After(m.Callee, 1), rest)
     }
 
+    if m.Callee == ".Text" && m.Args.Count == 1 && e.Drafting == "" && e.Bound.Count > 0 {
+        // T19, A10: the method of a limit a type meets by its text alone, in a copy whose type has no method of the name: its text as
+        // `print` makes it, with a count of its own, as the C# emitter's `EmitMethodCall` gives it
+        Showable(e, target.Type, m.Line)
+        shown = ShowOf(e, target)
+        text = Value(StringType(), shown.Ir, false)
+        if shown.Made {
+            return text
+        }
+
+        return Owned(e, text)
+    }
+
     change = After(m.Callee, 1)
     if ((IsList(target.Type) && IsChange(change)) || (IsMap(target.Type) && (change == "Remove" || change == "Clear"))) && PropertyOf(e, m.Args[0]) >= 0 {
         // K7, M5: a change of the value a property gives, `mut-required` after its arguments

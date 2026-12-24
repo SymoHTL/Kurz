@@ -15,13 +15,14 @@ bool Related(Emit e, string id) => e.Derived.ContainsKey(id) || TheRecord(e, id)
 bool Fat(Emit e, Type type) => e.Derived.Count > 0 && IsData(type) && e.Derived.ContainsKey(TypeName(type))
 
 // K6: whether the class `from` derives from the class `to`, through one base or more, or implements the interface `to`.
+// T19: a type parameter derives so from its class limit, which no class of the file need derive from (Limited).
 bool Inherits(Emit e, Type from, Type to) {
-    if from == to || !IsData(from) || !Fat(e, to) {
+    if from == to || !IsData(from) || (!Fat(e, to) && !e.Opaque.ContainsKey(TypeName(from))) {
         return false
     }
 
     if IsFace(e, TypeName(to)) {
-        return Implements(e, TypeName(from), TypeName(to))
+        return Implements(e, TypeName(from), TypeName(to)) && !ByTextAlone(e, from, to)
     }
 
     mut at = TypeName(from)

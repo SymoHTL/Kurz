@@ -42,6 +42,7 @@ void | Fail FieldWrite(Emit e, int line, Type type, string slot, List<string> pa
         return Unsupported(line, "an assignment to a member of a field of an instance")
     }
 
+    OfLimit(e, type, path[0], false, line)
     r = TheRecord(e, TypeName(type))
     at = FieldIndex(r, path[0])
     if at < 0 {
@@ -117,6 +118,7 @@ Value | Fail MethodCall(Emit e, Call c, Value instance, string name, List<Expr> 
 // The method of the name of a class or of a `data` type, in sight where the call stands (F9).
 Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
     owner = TypeName(type)
+    OfLimit(e, type, name, true, c.Line)
     at = FindFunction(e, "{owner}.{name}")
     if at < 0 {
         r = TheRecord(e, owner)
