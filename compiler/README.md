@@ -1008,7 +1008,8 @@ no `==`, order or hash (`type-mismatch`); the lines of a file, `for line in f.Li
 whose text is the words of its kind (X7); `Environment.Args()`, a new list of the program's arguments with its name first, one that is not UTF-8 raising
 `invalid-argument` at the call (S13), `Environment.Variable(name)`, the value or the case `EnvError`, whose text is the words of its kind, a colon and the name (S14),
 `Environment.Exit(code)`, after which no path goes on (S23), and `Environment.Sleep(time)` (S28), any other name of `Environment` `unknown-name` (V10); `Sha256.Hash` and `Hex.Encode`
-of bytes (H1, H2), and `Hex.Decode` of a string, the bytes or the case `HexError`, whose text is the words of its kind and the position (H7); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
+of bytes (H1, H2), and `Hex.Decode` of a string, the bytes or the case `HexError`, whose text is the words of its kind and the position (H7); `Hint.BlackBox(value)`,
+the value itself, its type the argument's own, `[]` and a lambda `cannot-infer` and `null` `type-mismatch`, written as the C# compiler writes it, any other name of `Hint` `unknown-name` (F18); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
 that is not UTF-8 (T15); `string.Join` of a string or a `char` and a list of strings (X6); and a string's `Split` of a string or a `char` and `Replace` of
 two strings, of a `char` and a string or of two `char`s (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
 in one chain, `Command.New(program)`, with `Args` of a list of strings and `Input` of bytes after it, in any number and order,
@@ -1126,7 +1127,7 @@ with the suffix `m`, a literal arm with a suffix or of a real literal, an enum's
 conversion to an integer of an operation of real constants, which the C# checker folds, a call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
 keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
-call on a type's name other than the calls this section names on a number type, `duration`, `timestamp`, `string`, `File`, `Directory`, `Stdin`, `TcpListener`, `TcpStream`, `Environment`, `Sha256`, `Hex` and
+call on a type's name other than the calls this section names on a number type, `duration`, `timestamp`, `string`, `File`, `Directory`, `Stdin`, `TcpListener`, `TcpStream`, `Environment`, `Hint`, `Sha256`, `Hex` and
 `Command`, an `else` after a loop over the fields of a type, two arms or an arm with a value's pattern in an `else` after a loop over a list, a map or a range, a lambda that takes a variable that holds a file or a socket, a list or a map whose items hold both a file or a
 socket and an instance or a function, whose release closes the handles first (R1), two
 variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a

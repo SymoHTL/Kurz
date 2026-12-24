@@ -436,6 +436,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return EnvironmentCall(e, m)
     }
 
+    if named == "Hint" {
+        return Quieted(e, HintCall(e, m))
+    }
+
     if named == "Hex" && m.Callee == ".Decode" {
         return Quieted(e, HexRead(e, m))
     }

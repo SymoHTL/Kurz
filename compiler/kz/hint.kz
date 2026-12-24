@@ -1,0 +1,53 @@
+// ---- the hint to the optimiser (F18) --------------------------------------------------------------------------------------------
+
+// F18: `Hint.BlackBox(value)`, the value itself, which the optimiser cannot see through, as the C# checker's `CheckHintFunction` reads it
+// and the C# emitter's `EmitBlackBox` writes it: a call of `T BlackBox<T>(T value)`, whose one argument gives `T` its type (T27), as the
+// value of a variable written with no type gives the variable's; the value stored in a slot of its own, an empty `asm sideeffect` given
+// the slot's address with a clobber of memory, and the value read back, which takes over the argument's count. A name `Hint` does not
+// have is `unknown-name` (V10).
+Value | Fail HintCall(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    if id != "BlackBox" {
+        return Fail(m.Line, "unknown-name", "`Hint` has no function `{id}` (F18, V10)")
+    }
+
+    mut given = List<Expr>()
+    for k in 1..<m.Args.Count {
+        given.Add(m.Args[k])
+    }
+
+    mut parameters = List<Param>()
+    parameters.Add(Param(m.Line, WordType("T"), "value", false))
+    bare = Matched(m.Line, given, parameters, 0).Args[0]
+    if IsNull(bare) {
+        return Fail(m.Line, "type-mismatch", "`null` has no type of its own to give `T` of `Hint.BlackBox` (T27, N1)")
+    }
+
+    mut typeless = false
+    match bare {
+        Lambda => typeless = true
+        else => typeless = false
+    }
+
+    if typeless {
+        return Fail(m.Line, "cannot-infer", "a lambda gives `T` of `Hint.BlackBox` no type (F7, T27)")
+    }
+
+    value = Given(e, bare, NoType())
+    if value.Type == VoidType() {
+        return Fail(m.Line, "syntax", "a call with a `void` success used as a value (E4, O10)")
+    }
+
+    v = Owned(e, value)
+    ir = Ir(v.Type)
+    slot = NewSlot(e, ir)
+    Line(e, "  store {ir} {v.Ir}, ptr {slot}")
+    Line(e, "  call void asm sideeffect \"\", \"r,~\{memory}\"(ptr {slot}) nounwind")
+    e.Seen = Map<string, int>()
+    if HoldsFunction(e, v.Type) {
+        // N9: a function too can change what was known, as the C# checker's `HandsOver` counts one
+        Unchangeable(e)
+    }
+
+    return Handed(e, Value(v.Type, Got(e, "load {ir}, ptr {slot}"), false))
+}
