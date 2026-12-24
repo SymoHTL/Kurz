@@ -696,7 +696,14 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
         RawBlock r => EmitRaw(e, r, exit, again)
         Expansion x => {
             ReadsNoVariable(e, x)
-            Scoped(e, x.Body, exit, again)
+            if x.Reads {
+                // J7: an error may be the template's, at its line there, or the use's
+                Scoped(e, x.Body, exit, again) else {
+                    Fail => return Unsupported(x.Line, "a use of a keyword whose template reads a name slot, with an error in it")
+                }
+            } else {
+                Scoped(e, x.Body, exit, again)
+            }
         }
         Asm a => EmitAsm(e, a)
     }

@@ -108,9 +108,100 @@ string Ungranted(string text) {
     return verdict
 }
 
+test "an optional part binds its slots and fills its groups where the use writes its first word, and nothing where it does not (J2, J5)" {
+    k = "void to(int n) \{\n    print(n)\n}\n\nkeyword k <int n> [to <int m>] [then <block b>] \{\n    print(n)\n    [to(m)\n    print(m)]\n    b\n}\n"
+    check(Verdict("{k}k 1\nk 1 to 2\nk 1 then \{\n    print(3)\n}\nk 1 to 2 then \{\n    print(4)\n}\n") == "ok true")
+    check(Verdict("{k}k 1 then \{\n    print(3)\n} to 2\n") == "13 keyword-no-match")
+    check(Verdict("{k}k 1 to\n") == "11 keyword-no-match")
+    check(Verdict("{k}k 1 to \"a\"\n") == "11 type-mismatch")
+    // the pattern, and where its expression slots end
+    check(Verdict("keyword k <int n> [] \{\n    print(n)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> [<int m>] \{\n    print(n)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> [to <int m> \{\n    print(n)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> [to <int n>] \{\n    print(n)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> [to <name t>] <int m> \{\n    print(n + m)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <block b> [to <int m>] else <block c> \{\n    b\n    c\n}\n") == "1 syntax")
+    check(Verdict("keyword k <block b> [else <block c>] \{\n    b\n    c\n}\nk \{\n    print(1)\n} else \{\n    print(2)\n}\n") == "ok true")
+}
+
+test "a template is read with every set of its optional parts left out, an error of one its declaration's (J2)" {
+    // a slot read outside the group of its part, whether or not a use follows and whatever else has its name
+    check(Verdict("int m() => 1\nkeyword k <int n> [to <int m>] \{\n    print(n + m)\n}\n") == "3 unknown-name")
+    check(Verdict("keyword k <int n> [to <int m>] \{\n    print(n + m)\n}\nk 1\n") == "2 unknown-name")
+    // a name of the template that a group alone declares
+    p = "void to(int n) \{\n    print(n)\n}\n\n"
+    check(Verdict("{p}keyword k <int n> [to <int m>] \{\n    [to(m)\n    held = m]\n    print(n + held)\n}\nk 1 to 2\n") == "8 unknown-name")
+    // one that a group alone reads
+    check(Verdict("{p}keyword k <int n> [to <int m>] \{\n    held = n\n    [to(m + held)]\n}\nk 1 to 2\n") == "6 unused-variable")
+    // more than eight parts that a group names or that hold an expression slot
+    check(Verdict("keyword k <int n> [a <int p>] [c <int q>] [d <int r>] [e <int s>] [f <int t>] [g <int u>] [h <int v>] [i <int w>] [j <int x>] \{\n    print(n)\n    [a(p)]\n    [c(q)]\n    [d(r)]\n    [e(s)]\n    [f(t)]\n    [g(u)]\n    [h(v)]\n    [i(w)]\n    [j(x)]\n}\n") == "1 not supported")
+}
+
+test "a group starts with the first word of one optional part, is no index, and ends at its bracket (J2)" {
+    p = "int to(int n) => n\n"
+    check(Verdict("{p}keyword k <List<int> xs> [to <block b>] \{\n    print(xs[to(0)])\n    b\n}\nk [4]\nk [5] to \{\n    print(1)\n}\n") == "ok true")
+    check(Verdict("keyword k <block a> [to <block b>] \{\n    a\n    [else \{\n        b\n    }]\n}\n") == "3 syntax")
+    check(Verdict("{p}keyword k <block a> [to <block b>] \{\n    [to(1)\n    a\n    b\n}\n") == "3 syntax")
+    check(Verdict("{p}keyword k [to <block a>] [to <block b>] \{\n    a\n    b\n    print([to(1)].Count)\n}\n") == "5 syntax")
+    check(Verdict("void to(List<int> n) \{\n    print(n.Count)\n}\n\nint on(int n) => n\n\nkeyword k [to <block a>] [on <block b>] \{\n    [to([on(1)])]\n    a\n    b\n}\n") == "8 not supported")
+    // a list that starts with another word is a list, over lines too
+    check(Verdict("keyword k <int n> [to <block b>] \{\n    xs = [n,\n        n]\n    print(xs)\n    b\n}\nk 1\n") == "ok true")
+}
+
+test "a quoted token is the one sign or word it holds, which a use writes bare (J2, J3)" {
+    k = "keyword k \"[\" <int n> \"]\" \{\n    print(n)\n}\n"
+    check(Verdict("{k}k [1]\n") == "ok true")
+    check(Verdict("{k}k 1\n") == "4 keyword-no-match")
+    check(Verdict("keyword k <int n> \"to\" <int m> \{\n    print(n + m)\n}\nk 1 to 2\n") == "ok true")
+    check(Verdict("keyword k <int n> \"\" \{\n    print(n)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> \", ,\" \{\n    print(n)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> \"+\" <int m> \{\n    print(n + m)\n}\n") == "1 syntax")
+    check(Verdict("keyword k <int n> [to <name t>] \"(\" <int m> \")\" \{\n    print(n + m)\n}\n") == "1 syntax")
+    // an optional part whose first word is quoted, and one that starts with a sign
+    check(Verdict("void to(int n) \{\n    print(n)\n}\n\nkeyword k [\"to\" <int n>] \{\n    [to(n)\n    print(n)]\n}\nk to 3\nk\n") == "ok true")
+    check(Verdict("keyword k <block b> [\",\" <int n>] \{\n    b\n}\n") == "1 syntax")
+}
+
+test "a detached block stands in a lambda of the template too, and a jump that would leave it is keyword-jump (J6)" {
+    k = "void Go(() => void f) \{\n    f()\n}\n\nkeyword k <detached block b> \{\n    Go(() => \{\n        b\n    })\n}\n"
+    check(Verdict("{k}x = 4\nk \{\n    for i in 0..<9 \{\n        if i > 2 \{\n            break\n        }\n\n        print(i + x)\n    }\n}\n") == "ok true")
+    check(Verdict("{k}int F() \{\n    k \{\n        return 1\n    }\n\n    return 0\n}\nprint(F())\n") == "12 keyword-jump")
+    check(Verdict("{k}for q in 0..<2 \{\n    k \{\n        if q > 0 \{\n            break\n        }\n    }\n}\n") == "13 keyword-jump")
+    check(Verdict("{k}for q in 0..<2 \{\n    k \{\n        continue\n    }\n}\n") == "12 keyword-jump")
+    // outside a lambda too
+    check(Verdict("keyword k <detached block b> \{\n    b\n}\nfor q in 0..<2 \{\n    k \{\n        continue\n    }\n}\n") == "6 keyword-jump")
+    check(Verdict("{k}k \{\n    k \{\n        print(1)\n    }\n}\n") == "11 not supported")
+    // a block that is not detached
+    check(Verdict("void Go(() => void f) \{\n    f()\n}\n\nkeyword k <block b> \{\n    Go(() => \{\n        b\n    })\n}\n") == "7 not supported")
+}
+
+test "a name slot the template reads stands for what the use's name names (J7)" {
+    k = "keyword k <name c> \{\n    i = 1\n    print(c + i)\n}\n"
+    check(Verdict("{k}i = 5\nk i\n") == "ok true")
+    check(Verdict("{k}void F(int n) \{\n    k n\n}\nF(2)\n") == "ok true")
+    check(Verdict("int Twice(int n) => n * 2\nkeyword k <name f> \{\n    print(f(3))\n}\nk Twice\n") == "ok true")
+    // an error in the use is the template's or the use's, and a template no use reads is not read
+    check(Verdict("{k}k gone\n") == "5 not supported")
+    check(Verdict(k) == "1 not supported")
+    check(Verdict("keyword k <int n> [to <name c>] \{\n    print(n)\n    [to(c)]\n}\nk 1\n") == "1 not supported")
+    // one the template assigns, or reads before it declares it
+    check(Verdict("keyword k <name c> \{\n    c[0] = 1\n}\n") == "2 not supported")
+    check(Verdict("void F(mut int n) \{\n    n = 1\n}\n\nkeyword k <name c> \{\n    F(mut c)\n}\n") == "6 not supported")
+    // a call of a member may change what the use names, in a hole too; a call of the slot itself and a member read change nothing
+    check(Verdict("keyword k <name c> \{\n    c.Add(1)\n}\n") == "2 not supported")
+    check(Verdict("keyword k <name c> \{\n    print(1)\n    print(\"\{c.RemoveAt(0)}\")\n}\n") == "3 not supported")
+    check(Verdict("keyword k <name c> \{\n    print(c.Count)\n}\nxs = [7]\nk xs\n") == "ok true")
+    check(Verdict("keyword k <name c> <block b> \{\n    print(c)\n    if true \{\n        mut c = 2\n        print(c)\n    }\n\n    b\n}\n") == "2 not supported")
+    // one that a template with a block declares at its outermost level with `mut`, a variable of the block (J7, J17)
+    e = "keyword k <int n> [as <name i>] <block b> \{\n    mut i = 0\n    while i < n \{\n        b\n        i = i + 1\n    }\n}\n"
+    check(Verdict("{e}k 2 as v \{\n    print(v)\n}\nk 2 \{\n    print(1)\n}\n") == "ok true")
+    check(Verdict("keyword k <name t> \{\n    mut t = 1\n    print(t)\n}\n") == "2 not supported")
+}
+
 test "the forms of a keyword stage 1 does not read are not supported at their line (J2, J6, J11, J12, J17)" {
-    check(Verdict("keyword k <int n> [to <int m>] \{\n    print(n)\n}\n") == "1 not supported")
-    check(Verdict("keyword k <detached block b> \{\n    b\n}\n") == "1 not supported")
+    check(Verdict("keyword k <int n> [to <int m> [by2 <int s>]] \{\n    print(n)\n}\n") == "1 not supported")
+    check(Verdict("keyword k <int... n> \{\n    print(n)\n}\n") == "1 not supported")
+    check(Verdict("keyword k <int n> \"5\" \{\n    print(n)\n}\n") == "1 not supported")
     check(Verdict("keyword k <type T> \{\n    print(1)\n}\n") == "1 not supported")
     check(Verdict("keyword k <int n> into2 <name t> \{\n    t = n\n}\n") == "2 not supported")
     check(Verdict("keyword k <int n> \{\n    print(n)\n}\nx = k 1\n") == "4 not supported")

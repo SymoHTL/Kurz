@@ -133,8 +133,8 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
         n = TypeLength(c, 0)
         if c.Words.Starts.ContainsKey("{c.Pos}") {
             spans.Add(c.Pos)
-            f = DeclareKeyword(c)
-            functions.Add(f)
+            checks = DeclareKeyword(c)
+            functions.AddRange(checks)
             spans.Add(c.Pos)
         } else if IsWord(t, "test") && IsString(PeekAt(c, 1)) {
             test = ParseTest(c, mut named, parts)
@@ -223,6 +223,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
         SkipNewlines(c)
     }
 
+    ReadNames(c)
     return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics)
 }
 
@@ -1800,7 +1801,7 @@ Stmt | Fail ParseStatement(Cursor c) {
     if c.Fills.ContainsKey(t.Text) {
         // J4: a block slot of the template being read, where the use's block stands
         Take(c)
-        return Expansion(t.Line, c.Given[c.Fills[t.Text] ?? 0], List<string>())
+        return Expansion(t.Line, c.Given[c.Fills[t.Text] ?? 0], List<string>(), false)
     }
 
     if c.Words.At.ContainsKey(t.Text) {

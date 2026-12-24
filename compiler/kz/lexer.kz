@@ -621,11 +621,17 @@ List<Token> | Fail Lex(Bytes source, int first) {
     mut open = List<string>()
     mut depth = 0
     mut keyed = false // J1: whether a keyword's declaration starts before
+    // J2: the first words of the optional parts of the declaration's pattern, whose `[` in its template opens a group, code whose lines end
+    // as those between braces do; whether the lexer stands in the pattern, and how many brackets are open around the template
+    mut parted = List<string>()
+    mut heading = false
+    mut outside = 0
     while at < n {
         c = source[at]
         if c == 10 {
             if open.Count == 0 || open[open.Count - 1] == "\{" {
                 tokens.Add(Token(Tk.Newline, "", line))
+                heading = false
             }
 
             line = line + 1
@@ -659,6 +665,17 @@ List<Token> | Fail Lex(Bytes source, int first) {
             // J1, J2: `keyword` first on its line, and `as`, a fixed word of a pattern and of its uses
             keys = word == "keyword" && (tokens.Count == 0 || tokens[tokens.Count - 1].Kind == Tk.Newline)
             keyed = keyed || keys
+            if keys {
+                heading = true
+                parted = List<string>()
+            } else if tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], "[") {
+                if heading {
+                    parted.Add(word)
+                } else if parted.Contains(word) && tokens[tokens.Count - 1].Line == line && !AfterValue(tokens, tokens.Count - 1) {
+                    open[open.Count - 1] = "\{"
+                }
+            }
+
             if IsRefused(word) && !keys && !(word == "as" && (keyed || KeyedAfter(source, at))) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "internal" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !Starts(source, at, word, tokens) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
                 return Unsupported(line, "the word `{word}`")
             }
@@ -678,6 +695,10 @@ List<Token> | Fail Lex(Bytes source, int first) {
                     text.AddRange(part.Text)
                 }
 
+                if heading && IsSign(tokens[tokens.Count - 1], "[") {
+                    parted.Add(string.FromUtf8Lossy(text))
+                }
+
                 tokens.Add(Token(Tk.Text, string.FromUtf8Lossy(text), line))
             }
 
@@ -694,9 +715,17 @@ List<Token> | Fail Lex(Bytes source, int first) {
             }
 
             if sign == "(" || sign == "[" || sign == "\{" {
+                if heading && sign == "\{" {
+                    heading = false
+                    outside = open.Count
+                }
+
                 open.Add(sign)
             } else if (sign == ")" || sign == "]" || sign == "}") && open.Count > 0 {
                 open.RemoveAt(open.Count - 1)
+                if !heading && open.Count == outside {
+                    parted = List<string>()
+                }
             }
 
             depth = AsmDepth(tokens, depth, sign)
