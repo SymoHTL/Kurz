@@ -883,8 +883,8 @@ where it is, in a hole with a format too (A4, X13); a string's `IndexOf` and a l
 `null` where none is found, and `argument-mismatch` for an integer the items' type does not take (X1, X9, N1, F14); a nullable
 value under an
 operator, as a condition, an index, the target of a member, the collection of a `for` and where the type it makes nullable
-stands, which is `nullable-unchecked` at that line (N2); and a `mut` parameter of a number, a `bool`, a string, a raw pointer, a list or a
-map, passed by a `mut` variable marked `mut`, `line = base + Step(mut at)`, at a call that is the statement, or that stands in the value
+stands, which is `nullable-unchecked` at that line (N2); and a `mut` parameter of every type,
+passed by a `mut` variable marked `mut`, `line = base + Step(mut at)`, at a call that is the statement, or that stands in the value
 a statement prints, assigns, declares a variable with or returns or in the condition of an `if` or a `while`, among calls, members and operators that name
 the variable nowhere else (M7); a `mut` argument in any other place and a `static mut` variable after `mut` are `not supported`. In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
@@ -1060,8 +1060,8 @@ grant that holds an error too or in the C calling convention, `naked extern "C"`
 as a text, a time of a
 count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a second method of one name, an argument of a call of a name with more than one
-function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
-of a declaration whole or whose variable, of a string, a list or a map, another argument of the call names, `null` as an argument that leaves more than one function of a name to fit, `ToLower` and `ToUpper`, a bare `throw` as an arm of a `match` used as a value, `Substring` given a value that is no number, a list's other
+function whose type it does not find before it reads it, a path of fields as a `mut` argument, a `mut` argument of a call that is no statement and no value
+of a declaration whole or whose variable, of another type than a number, a `bool`, a `char` or a raw pointer, another argument of the call names, a `weak` reference as a `mut` argument or parameter, `null` as an argument that leaves more than one function of a name to fit, `ToLower` and `ToUpper`, a bare `throw` as an arm of a `match` used as a value, `Substring` given a value that is no number, a list's other
 members, a change
 of a list or a map that no variable holds, a field of a `data` value and a field reached through another field among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,

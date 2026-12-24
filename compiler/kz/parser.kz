@@ -1946,6 +1946,11 @@ Stmt | Fail ParseStatement(Cursor c) {
         return ParsePath(c)
     }
 
+    if word == "Ptr" && IsSign(after, "<") {
+        // R10, R14: `Ptr<T>(p)[i] = value`
+        return ParsePointerWrite(c)
+    }
+
     if !IsName(t) {
         return Unexpected(t)
     }

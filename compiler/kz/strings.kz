@@ -324,7 +324,7 @@ bool IsFormat(string format) {
 // argument is not, and stage 1 says `not supported` to an assignment of a counted place and to a change of a list or a map in an arm of
 // `else` inside an expression (ArmAssigns). A list's target is read before the arguments, with no count of its own: an item's read
 // counts its block (`ListItem`), a loose value its region holds, and an arm of a postfix `else` assigns no counted place and changes
-// no list or map declared before it (`ArmAssigns`, M7); a function reads no variable of its caller (F16), and stage 1 reads no `mut` parameter
+// no list or map declared before it (`ArmAssigns`, M7); a function reads no variable of its caller (F16) but through a `mut` parameter
 // (`knowledge/a-borrow-outlives-its-source.md`). Outside such an arm an argument still changes the list the target read, a
 // `RemoveAt` of it among them, which the C# checker refuses as `changed-while-held` (M7): where the argument is one of a member's
 // call whose target is that list, or a map, a `mut` variable holds, `xs.Contains(xs.RemoveAt(0))`, stage 1 says `not supported` at

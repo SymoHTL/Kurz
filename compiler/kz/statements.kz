@@ -492,13 +492,15 @@ void | Fail EmitAssign(Emit e, Assign a) {
     // N9: the assignment of a variable the function declares, after its value, assigns no field, and ends what was known of the paths
     // through a `weak` reference alone (EndWeak); one of a `mut` parameter names a place of the caller's, a field that a path reads
     // among them, and ends what was known of every path a call can change (Unchangeable), as the C# checker's `AssignsOwn` tells them apart
+    mut kind = 1
     if v.Kind == 0 {
         EndWeak(e)
     } else {
         Unchangeable(e)
+        kind = 2
     }
 
-    Assigned(e, v.Slot, v.Type, stored, 1)
+    Assigned(e, v.Slot, v.Type, stored, kind)
 }
 
 // D4, M4: a field of a `data` value assigned through the `mut` local variable that holds it, written in the variable's own place,
@@ -662,8 +664,7 @@ void | Fail EmitSetField(Emit e, SetField s) {
     // through it, which it makes known not null where it is nullable and the value is not (Assigned): as kind 2, which a call ends,
     // through `this` of a `mut` method or a `mut` parameter, the caller's place, and as kind 1, which no call ends, through a variable
     // (PathKind), since a root that holds an instance goes to FieldWrite, and a path that passes a field that holds an instance is
-    // `not supported` ("an assignment through a field that holds an instance"); no `mut` parameter reaches here, since one of a type
-    // with fields is `not supported`
+    // `not supported` ("an assignment through a field that holds an instance")
     mut kind = 1
     if self || v.Kind == 1 {
         kind = 2

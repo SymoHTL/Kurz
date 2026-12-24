@@ -318,10 +318,6 @@ Function | Fail Typed(Emit e, Generic g) {
     mut parameters = List<Param>()
     for p in f.Params {
         type = Resolve(e, p.Type, p.Line, false)
-        if p.Mut && !TakesMut(type) {
-            return Unsupported(p.Line, "a `mut` parameter of a generic function whose type is another than a number, a `bool`, a string, a raw pointer, a list or a map")
-        }
-
         parameters.Add(p with { Type = type })
     }
 
