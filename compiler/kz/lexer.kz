@@ -20,6 +20,8 @@ bool IsLetter(byte b) => (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 9
 
 bool IsLower(byte b) => b >= 97 && b <= 122
 
+bool IsUpper(byte b) => b >= 65 && b <= 90
+
 // The words of the subset that are no names.
 bool IsKeyword(string word) => match word {
     "if" => true
@@ -208,6 +210,43 @@ bool IsRefused(string word) => match word {
     "cached" => true
     "keyword" => true
     else => false
+}
+
+// L12: the words of IsRefused that are core only in the forms they start or join, each a name elsewhere.
+bool IsFormWord(string word) => match word {
+    "closed" => true
+    "const" => true
+    "assert" => true
+    "mock" => true
+    "advance" => true
+    "base" => true
+    "as" => true
+    "vouch" => true
+    "cache" => true
+    "cached" => true
+    "keyword" => true
+    else => false
+}
+
+// L12: whether a word of IsFormWord that ends before `at` can only be a name there: it is a parameter or a variable after its type or
+// `mut`, or what follows it on its line starts no word, no text, no block, no call and no member, as what follows it in each of its
+// forms does.
+bool IsNamed(Bytes source, int at, List<Token> tokens) {
+    if tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && (IsType(tokens[tokens.Count - 1].Text) || tokens[tokens.Count - 1].Text == "mut") {
+        return true
+    }
+
+    mut next = at
+    while next < source.Count && source[next] == 32 {
+        next = next + 1
+    }
+
+    if next >= source.Count {
+        return true
+    }
+
+    b = source[next]
+    return !(IsLetter(b) || IsDigit(b) || b == 34 || b == 123 || b == 40 || b == 46 || b == 39)
 }
 
 string Cut(Bytes source, int from, int to) => string.FromUtf8Lossy(source[from..<to])
@@ -543,10 +582,6 @@ List<Token> | Fail Lex(Bytes source, int first) {
             }
 
             word = Cut(source, start, at)
-            if c == 95 && !(depth > 0 && word == "_") {
-                return Unsupported(line, "a name that starts with `_`")
-            }
-
             if word == "r" && at < n && (source[at] == 34 || source[at] == 35) {
                 return Unsupported(line, "a raw string literal")
             }
@@ -556,7 +591,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
             // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`; K8: the
             // words of `equal by` after the head of a type (IsClauseWord)
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
-            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static" || word == "use") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) {
+            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static" || word == "use") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
                 return Unsupported(line, "the word `{word}`")
             }
 

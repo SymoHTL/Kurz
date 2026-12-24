@@ -58,7 +58,7 @@ bool IsWord(Token t, string word) => t.Kind == Tk.Word && t.Text == word
 bool IsName(Token t) => t.Kind == Tk.Word && !IsKeyword(t.Text)
 
 // A name that starts with a capital, which names a type, a field or a value of an enum.
-bool IsCapital(Token t) => IsName(t) && !IsLower(t.Text.Bytes[0])
+bool IsCapital(Token t) => IsName(t) && IsUpper(t.Text.Bytes[0])
 
 // A word where a type stands: the word of a primitive type (IsType, T1), or a name that starts with a capital, a type of the file
 // (D1, D12), which the checker finds.
@@ -144,6 +144,10 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     mut bare = List<int>()
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
+        if StartsPublic(c) {
+            Take(c)
+        }
+
         t = Peek(c)
         n = TypeLength(c, 0)
         if IsWord(t, "test") && IsString(PeekAt(c, 1)) {
@@ -202,6 +206,18 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     }
 
     return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare))
+}
+
+// F9: whether `pub` stands before a declaration of the file, a type, a function, a `naked` one or one with C's convention, where it
+// changes nothing in a program of one folder; the `pub` of a `static mut` is read with it (ParseState).
+bool StartsPublic(Cursor c) {
+    if !IsWord(Peek(c), "pub") || StartsState(c) {
+        return false
+    }
+
+    next = PeekAt(c, 1)
+    n = TypeLength(c, 1)
+    return IsWord(next, "class") || IsWord(next, "data") || IsWord(next, "enum") || IsWord(next, "flags") || IsWord(next, "naked") || (IsWord(next, "union") && IsCapital(PeekAt(c, 2))) || (IsWord(next, "extern") && PeekAt(c, 2).Kind == Tk.Text && !IsSign(PeekAt(c, 3), "\{") && !IsWord(PeekAt(c, 3), "in")) || (n > 0 && PeekAt(c, 1 + n).Kind == Tk.Word && IsSign(PeekAt(c, n + 2), "("))
 }
 
 // F10: a line `use shop/orders`, the names of a path with `/` between them, any other token there `syntax` and a core word
@@ -410,7 +426,7 @@ State | Fail ParseState(Cursor c) {
     }
 
     name = Take(c)
-    if !IsName(name) || !IsLower(name.Text.Bytes[0]) {
+    if !IsName(name) || IsUpper(name.Text.Bytes[0]) {
         return Unexpected(name)
     }
 
@@ -1743,6 +1759,11 @@ Stmt | Fail ParseStatement(Cursor c) {
     }
 
     after = PeekAt(c, 1)
+    if TakesTypes(word) && IsSign(after, "<") {
+        // R19: `AtomicPtr<byte>.FromPtr(p).Store(q)`, a statement that starts with a type and its arguments, read as an expression is
+        return CalledStatement(ParseExpr(c), t.Line)
+    }
+
     if word == "this" && IsSign(after, ".") {
         // K7: `this.Field = value`, `this.Items.Add(x)` and `this.Next()`
         return ParsePath(c)
@@ -1772,6 +1793,10 @@ Stmt | Fail ParseStatement(Cursor c) {
 
         if IsSign(Peek(c), "?.") {
             return ChainStatement(Postfix(c, call, false), t.Line)
+        }
+
+        if IsSign(Peek(c), ".") {
+            return MemberStatement(c, call, t.Line)
         }
 
         return Run(t.Line, call)
@@ -1879,6 +1904,10 @@ Stmt | Fail ParsePath(Cursor c) {
             args.Add(target)
             args.AddRange(ParseArguments(c))
             call = Call(field.Line, ".{field.Text}", args)
+            if IsSign(Peek(c), ".") {
+                return MemberStatement(c, call, root.Line)
+            }
+
             if !Ends(Peek(c)) && !IsSign(Peek(c), "}") && !IsSign(Peek(c), ";") {
                 return Unsupported(Peek(c).Line, "a statement of a call of a member followed by {Describe(Peek(c))}")
             }
@@ -1935,6 +1964,28 @@ Stmt | Fail ChainStatement(Expr x, int line) {
 
     if !InChain(call) || call.Callee.StartsWith("?[") {
         return Unsupported(line, "a statement of a chain of `?.` that ends in no call")
+    }
+
+    return Run(line, call)
+}
+
+// A statement that goes on after a call with a member, `AtomicInt.FromPtr(p).Store(1)` and `Word(p).FetchOr(1)`, read as ParsePrimary
+// reads what follows a call, where it ends in a call of a member; one that ends in a field or an item is not read.
+Stmt | Fail MemberStatement(Cursor c, Expr first, int line) => CalledStatement(Postfix(c, first, false), line)
+
+Stmt | Fail CalledStatement(Expr x, int line) {
+    mut call = Call(0, "", List<Expr>())
+    match x {
+        Call k => call = k
+        else => return Unsupported(line, "a statement that goes on after a call and ends in no call")
+    }
+
+    if InChain(call) {
+        return ChainStatement(call, line)
+    }
+
+    if !call.Callee.StartsWith(".") {
+        return Unsupported(line, "a statement that goes on after a call and ends in no call")
     }
 
     return Run(line, call)

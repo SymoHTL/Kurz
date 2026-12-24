@@ -7,8 +7,7 @@
 // texts of values alone, give the empty string, with no block, where they hold none. A hole of a call with a `void` success is
 // `syntax` at its line (O10). A hole of a string a variable or a field holds is borrowed across the holes after it, which change no
 // place: a hole stands on its line (L6), where a block holds one statement (L5) and an arm of `else` that assigns recovers no value
-// (O5), stage 1 reads a `mut` argument only at a call that is its statement whole or the value that declares a variable whole
-// (WholeCall), which no hole is, and it says `not supported` to an assignment of a counted place, and to a `mut` argument, and to
+// (O5), stage 1 reads a `mut` argument in no hole (Times), and it says `not supported` to an assignment of a counted place, and to a `mut` argument, and to
 // a change of a list in an arm of `else` inside an expression (ArmAssigns).
 Value | Fail EmitInterp(Emit e, Interp s) {
     first = s.Parts[0]
@@ -128,9 +127,9 @@ string InOne(Emit e, Interp s, List<Piece> pieces) {
 // variable holds still and no other value holds (M3), and no piece after the first holds its bytes, which a growth could free under
 // that piece, the pieces after the first are written after its bytes, in the room AppendRoom makes, and the variable keeps its one
 // count of the block; else the text is made in a block of its own (InOne) and assigned, as from a literal or the empty string, which
-// hold no block. The first hole borrows the variable's block across the holes after it, which change no local variable (EmitInterp), and a
-// `mut` parameter of a `string`, whose place a hole that calls could change, is not read. False, with nothing written, where the value
-// is no such interpolation.
+// hold no block. The first hole borrows the variable's block across the holes after it, which change no local variable (EmitInterp), and
+// no place of a `mut` parameter, a variable of a caller that nothing but the parameter reaches while the function runs, since MutArgument
+// takes no field and no `static mut`. False, with nothing written, where the value is no such interpolation.
 bool | Fail EmitAppend(Emit e, Expr given, string id, Var v) {
     mut done = false
     match given {

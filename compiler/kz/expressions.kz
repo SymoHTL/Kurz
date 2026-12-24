@@ -153,7 +153,7 @@ Value | Fail Load(Emit e, Name n) {
             return foreign
         }
 
-        if FindFunction(e, n.Id) >= 0 || !IsLower(n.Id.Bytes[0]) {
+        if FindFunction(e, n.Id) >= 0 || IsUpper(n.Id.Bytes[0]) {
             return Unsupported(n.Line, "the name of a function, or a name that starts with a capital, as a value")
         }
 
@@ -197,8 +197,8 @@ Value | Fail Load(Emit e, Name n) {
 // duration, `TotalSeconds` and its siblings and `WholeNanoseconds`, any other member of a duration or a timestamp `unknown-name`;
 // `Elapsed` of an `instant` (T36), `Pointer` and `Count` of a list, `Count` of a map, `Pointer` and `Bytes` of a string are read by
 // MemberOfValue (M9, R10, X1), and a member of a value of another type is not. No count is taken of the field read, which borrows its value as a parameter and a loop's variable
-// do (R1): nothing changes the variable it is read from while the statement uses it, since stage 1 reads a `mut` argument only at a
-// call that is its statement whole or the value that declares a variable whole (WholeCall), a method changes the fields of its
+// do (R1): nothing changes the variable it is read from while the statement uses it, since stage 1 reads a `mut` argument only
+// where the statement's expression names its variable nowhere else (MutArgument), a method changes the fields of its
 // instance and no variable, a field of an instance being read by `InstanceField`, whose read takes a count that the statement's
 // region holds, and stage 1 refuses an assignment of that variable, and a `mut` argument of it, and a change of a list it holds,
 // in an arm of a postfix `else` inside the expression that read it (ArmAssigns, M7); a `data` value is a structure in its

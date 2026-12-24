@@ -439,7 +439,7 @@ test "a mut parameter takes the place of the caller's variable, and mut stands b
     check(Verdict("void Fill(mut List<int> xs) \{\n    xs.Add(1)\n}\nn = List<int>()\nFill(mut n)\nprint(n.Count)\n") == "5 mut-required")
     check(Verdict("void Fill(mut List<int> xs, mut List<int> ys) \{\n    xs.Add(1)\n}\nmut n = List<int>()\nFill(mut n, mut n)\nprint(n.Count)\n") == "5 mut-at-call")
     check(Verdict("void Fill(mut List<int> xs) \{\n    xs.Add(1)\n}\nFill(mut [1])\n") == "4 mut-at-call")
-    check(Verdict("int Fill(mut List<int> xs) \{\n    xs.Add(1)\n    return 1\n}\nmut n = List<int>()\nprint(Fill(mut n))\n") == "6 not supported")
+    check(Verdict("int Fill(mut List<int> xs) \{\n    xs.Add(1)\n    return 1\n}\nmut n = List<int>()\nprint(Fill(mut n))\n") == "ok true")
     check(Verdict("void Fill(mut List<int> xs, int k) \{\n    xs.Add(k)\n}\nmut n = List<int>()\nFill(mut n, n.Count)\nprint(n.Count)\n") == "5 not supported")
-    check(Verdict("void Fill(mut int n) \{\n    print(n)\n}\n") == "1 not supported")
+    check(Verdict("void Fill(mut int? n) \{\n    print(n)\n}\n") == "1 not supported")
 }
