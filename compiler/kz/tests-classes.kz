@@ -1,0 +1,763 @@
+test "a class is made, its fields read, a mut one assigned through any reference, and every reference holds its one block" {
+    program = "class Counter(mut int Count)\na = Counter(0)\nb = a\na.Count = 5\nprint(b.Count)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call ptr @\"rt.common.Allocate.\"(i64 "))
+    check(!Writes(program, "stage1.copy.Counter"))
+    check(Verdict("class User(string Name, mut int Age)\nu = User(\"Ann\", 31)\nu.Age = 32\nu.Name = \"Bea\"\nprint(u.Name)\n") == "4 assign-immutable")
+    check(Verdict("class C(mut int N)\nc = C(1)\nc.M = 2\nprint(c.N)\n") == "3 unknown-name")
+    check(Verdict("class C(int N) \{\n    pub int N() => 1\n}\nprint(C(1).N)\n") == "2 redeclared")
+    check(Verdict("class U(int Id) \{\n    pub bool Equals(U other) => Id == other.Id\n}\nprint(U(1) == U(1))\n") == "2 equals-method")
+    check(Verdict("class U(int Id) \{\n    pub int GetHashCode() => Id\n}\nprint(U(1) == U(1))\n") == "2 equals-method")
+}
+
+test "a list a mut field of an instance holds is changed through any reference to it, and by the field's name alone in a method" {
+    program = "class Bag(mut List<int> Items) \{\n    pub void Put(int n) \{\n        Items.Add(n)\n    }\n}\n\nb = Bag(List<int>())\nb.Put(1)\nb.Items.Add(2)\nprint(b.Items.Count)\n"
+    check(Verdict(program) == "ok true")
+    check(Verdict("class Bag(List<int> Items)\nb = Bag(List<int>())\nb.Items.Add(2)\n") == "3 mut-required")
+    check(Verdict("class Bag(mut List<int> Items)\nb = Bag([1])\nb.Items[0] = 2\nprint(b.Items)\n") == "ok true")
+    check(Verdict("class Bag(List<int> Items)\nb = Bag([1])\nb.Items[0] = 2\n") == "3 mut-required")
+}
+
+test "two instances of a class with a mut field are equal where they are one, of a class without one where their fields are" {
+    program = "class P(mut int X)\na = P(1)\nb = P(1)\nprint(a == b)\nprint(a == a)\n"
+    check(Writes(program, " = icmp eq %\"stage1.d.P\" "))
+    check(!Writes(program, "stage1.equal.P"))
+    fixed = "class P(int X)\na = P(1)\nb = P(1)\nprint(a == b)\n"
+    check(Writes(fixed, " = call i1 @\"stage1.equal.P\"(%\"stage1.d.P\" "))
+    check(!Writes(fixed, " = icmp eq %\"stage1.d.P\" "))
+}
+
+test "equal by names the fields the equality of a class's instances reads, a mut one among them, in the clause's order, each once (K5, K8)" {
+    a = Field(1, IntType(), "A", true, false, true)
+    b = Field(1, StringType(), "B", false, false, true)
+    check(PlacesThatCount(Record(1, "K", [a, b], true, ["B", "A", "B"]), false) == [1, 0])
+    check(PlacesThatCount(Record(1, "K", [a, b], true, List<string>()), true) == List<int>())
+    check(PlacesThatCount(Record(1, "K", [a, b], false, List<string>()), false) == [0, 1])
+    program = "class U(int Id, mut string Name) equal by Id\na = U(1, \"a\")\nprint(a == U(1, \"b\"))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call i1 @\"stage1.equal.U\"(%\"stage1.d.U\" "))
+    check(!Writes(program, " = icmp eq %\"stage1.d.U\" "))
+    // a name on a line of its own after a comma (L4), a body after the clause, and a class whose fields stand in its body
+    check(Verdict("class U(int A, int B) equal by A,\n    B \{\n    pub int Sum() => A + B\n}\nprint(U(1, 2) == U(1, 2))\nprint(U(1, 2).Sum())\n") == "ok true")
+    check(Verdict("class U equal by N \{\n    pub int N = 1\n}\nprint(U() == U())\n") == "ok true")
+}
+
+test "a name in equal by that is no field is equal-by-unknown, equal without by syntax, and the clause on a data type not supported (K8, K15)" {
+    check(Verdict("class U(int Id) equal by Id, Mail\nprint(U(1) == U(1))\n") == "1 equal-by-unknown")
+    check(Verdict("print(1)\nclass U(int Id) equal by Two \{\n    pub int Two() => 2\n}\nprint(U(1) == U(1))\n") == "2 equal-by-unknown")
+    check(Verdict("class U(int Id) equal Id\nprint(U(1) == U(1))\n") == "1 syntax")
+    check(Verdict("data D(int Id) equal by Id\nprint(D(1) == D(1))\n") == "1 not supported")
+    check(Verdict("class U(int Id) by Id\nprint(U(1) == U(1))\n") == "1 not supported")
+    check(Verdict("equal = 1\nprint(equal)\n") == "1 not supported")
+    // the words elsewhere are the lexer's to refuse, and the clause on a `data` type is named
+    check(ErrorText("by = 1\nprint(by)\n") == "the word `by`")
+    check(ErrorText("print(1)\nequal = 1\nprint(equal)\n") == "the word `equal`")
+    check(ErrorText("class U(int Id) by Id\nprint(U(1) == U(1))\n") == "the word `by`")
+    check(ErrorText("data D(int Id) equal by Id\nprint(D(1) == D(1))\n").StartsWith("`equal by`"))
+}
+
+test "a map the fields that count do not reach holds back no equality of the instances (K5, M9, T18)" {
+    check(Verdict("class A(Map<int, int> M, int Id) equal by Id\na = A(Map<int, int>(), 1)\nprint(a == a)\n") == "ok true")
+    check(Verdict("class A(mut Map<int, int> M)\na = A(Map<int, int>())\nprint(a == a)\nprint([a].Contains(a))\n") == "ok true")
+    check(Verdict("class A(Map<int, int> M)\na = A(Map<int, int>())\nprint(a == a)\n") == "3 type-mismatch")
+    check(Verdict("class A(Map<int, int> M, int Id) equal by M\na = A(Map<int, int>(), 1)\nprint([a] == [a])\n") == "3 type-mismatch")
+}
+
+test "an equality or a map's key that runs a class's equal by ends what a test showed of a path a call can change, as a call does (N9, K5)" {
+    head = "\nclass H(mut int? N)\nvoid Show(H h, K a, List<K> xs, K? k, mut Map<K, int> t) \{\n    if h.N != null \{\n"
+    tail = "\n            print(h.N + 1)\n        }\n    }\n}\nmut m = Map<K, int>()\nShow(H(1), K(1), [K(1)], null, mut m)\n"
+    for shape in ["if a == a \{", "if xs != xs \{", "if k == a \{", "if (t[a] ?? 0) == 0 \{", "if a.Id == 1 \{\n t[a] = 2"] {
+        ended = Verdict("class K(int Id) equal by Id{head}{shape}{tail}")
+        check(ended == "6 nullable-unchecked" || ended == "7 nullable-unchecked")
+        check(Verdict("class K(int Id){head}{shape}{tail}") == "ok true")
+    }
+
+    // what the comparison itself shows holds after it
+    check(Verdict("class K(int Id) equal by Id\nclass H(mut K? N)\nvoid Show(H h, K a) \{\n    if h.N == a \{\n        print(h.N.Id)\n    }\n}\nShow(H(null), K(1))\n") == "ok true")
+}
+
+test "a method is a function of the class that takes the instance first and reads and assigns its fields by their names alone" {
+    program = "class Counter(mut int Count) \{\n    pub void Add(int n) \{\n        Count = Count + n\n    }\n\n    pub int Twice() => Count * 2\n}\n\nc = Counter(1)\nc.Add(2)\nprint(c.Twice())\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal void @\"f.Counter.Add.2\"(%\"stage1.d.Counter\" %p0, i32 %p1)"))
+    check(Writes(program, " = call i32 @\"f.Counter.Twice.6\"(ptr "))
+}
+
+test "a method without pub is called inside its class alone, and an instance's text is its pub Text(), no-text without one" {
+    check(Verdict("class C(mut int N) \{\n    void Add() \{\n        N = N + 1\n    }\n}\nc = C(0)\nc.Add()\n") == "7 not-visible")
+    check(Verdict("class C(mut int N) \{\n    void Add() \{\n        N = N + 1\n    }\n\n    pub void Twice() \{\n        Add()\n        Add()\n    }\n}\nc = C(0)\nc.Twice()\nprint(c.N)\n") == "ok true")
+    check(Verdict("class C(mut int N)\nc = C(0)\nprint(c)\n") == "3 no-text")
+    check(Verdict("class C(int N) \{\n    string Text() => \"c \{N}\"\n}\nprint(C(1))\n") == "4 not-visible")
+    text = "class C(int N) \{\n    pub string Text() => \"c \{N}\"\n}\nprint(C(1))\nprint(\"is \{C(2)}\")\n"
+    check(Verdict(text) == "ok true")
+    check(Writes(text, " = call %kz.str @\"f.C.Text.2\"(ptr "))
+}
+
+test "a class that reaches itself through its fields with a mut one on the way is reference-cycle, through immutable fields alone it is read" {
+    check(Verdict("class Node(mut List<Node> Children)\nn = Node(List<Node>())\nprint(n.Children.Count)\n") == "1 reference-cycle")
+    check(Verdict("class Customer(string Name, mut List<Order> Orders)\nclass Order(int Id, Customer Owner)\nc = Customer(\"Ann\", List<Order>())\nprint(c.Name)\n") == "1 reference-cycle")
+    check(Verdict("class Node(List<Node> Children)\nn = Node(List<Node>())\nprint(n.Children.Count)\n") == "ok true")
+}
+
+test "a counted field read through an instance holds a count to the statement's end, and the last count of an instance ends it through its class's work list" {
+    program = "class Box(string Name)\nb = Box(\"a\")\nprint(b.Name)\n"
+    check(Writes(program, "  call void @\"retain.string\"(%kz.str "))
+    check(Writes(program, "define internal void @\"stage1.drop.Box\"(ptr %a0) \{\n"))
+    check(Writes(program, "  store ptr %a0, ptr @\"stage1.pending.Box\"\n"))
+}
+
+test "weak T? is a type of a variable, a field, a parameter, a result and an item, weak-value before a value's type, weak-not-nullable without its ? (R3, R5)" {
+    c = "class A(int X)\ndata D(int X)\n"
+    check(Verdict("{c}a = A(1)\nweak A? w = a\nprint(w?.X ?? 0)\n") == "ok true")
+    check(Verdict("{c}mut weak A? w = null\nw = A(1)\nprint(w == null)\n") == "ok true")
+    check(Verdict("{c}class H(weak A? W)\nweak A? Same(weak A? w) => w\nprint(Same(A(1)) == null)\nprint(H(null).W == null)\n") == "ok true")
+    check(Verdict("{c}List<weak A?> xs = [A(1), null]\nprint(xs[0] == null)\n") == "ok true")
+    check(Verdict("{c}weak D? w = null\nprint(w == null)\n") == "3 weak-value")
+    check(Verdict("{c}weak List<A>? w = null\nprint(w == null)\n") == "3 weak-value")
+    check(Verdict("{c}weak int w = 1\nprint(w == null)\n") == "3 weak-value")
+    check(Verdict("{c}weak A w = A(1)\nprint(w == null)\n") == "3 weak-not-nullable")
+    check(Verdict("{c}weak weak A? w = null\n") == "3 syntax")
+    check(Verdict("{c}a = 3\nweak A? w = a\nprint(w == null)\n") == "4 type-mismatch")
+    check(Verdict("{c}class B(int X)\nweak A? w = B(1)\nprint(w == null)\n") == "4 type-mismatch")
+    check(Verdict("{c}a = A(1)\nweak A? w = a\nA b = w\nprint(b.X)\n") == "5 nullable-unchecked")
+    // a union with a class among its cases, a case of a union and a key or a value of a map are not read
+    check(Verdict("{c}class B(int X)\nweak (A | B)? w = null\nprint(1)\n") == "4 not supported")
+    check(Verdict("{c}int | weak A? F() => 1\nprint(1)\n") == "3 not supported")
+    check(Verdict("{c}union U(int, weak A?)\nprint(1)\n") == "3 not supported")
+    check(Verdict("{c}union U(int, weak D?)\nprint(1)\n") == "3 weak-value")
+    check(Verdict("class A(int X) \{\n    pub weak A? Me => this\n}\nprint(A(1).X)\n") == "2 not supported")
+    check(Verdict("class A(int X) \{\n    pub weak A? Me() => this\n}\nprint(A(1).Me() == null)\n") == "ok true")
+    check(Verdict("{c}m = Map<int, weak A?>()\nprint(m.Count)\n") == "3 not supported")
+    check(ErrorText("{c}int F(Map<weak A?, int> m) => m.Count\nprint(1)\n") == "a `weak` reference as a key or a value of a map (R3)")
+}
+
+test "an instance's block holds its strong count and one weak count for them all, which its end lets go of, and the last weak count frees it, a data value's block its type's number (R3, D10)" {
+    program = "class A(int X)\ndata N(int V, N? Next)\na = A(1)\nweak A? w = a\nprint(w == null)\nprint(N(1, null).V)\n"
+    check(Writes(program, "%\"stage1.b.A\" = type \{ i64, i64, i32 }\n"))
+    check(Writes(program, "%\"stage1.b.N\" = type \{ i64, i32, i32, "))
+    check(Writes(program, ", i32 0, i32 1\n  store i64 1, ptr %"))
+    less = " = getelementptr i64, ptr %a0, i64 1\n"
+    check(WritesWithin(program, "define internal void @\"stage1.release.weak A?\"(ptr %a0) ", less))
+    check(WritesWithin(program, "define internal void @\"stage1.drop.A\"(ptr %a0) \{\n", less))
+    check(!WritesWithin(program, "define internal void @\"stage1.drop.N\"(ptr %a0) \{\n", less))
+    check(Writes(program, "define internal void @\"stage1.retain.weak A?\"(ptr %a0) "))
+    check(Writes(program, "define internal void @\"stage1.release.weak A?\"(ptr %a0) "))
+}
+
+test "an instance's block holds a weak count only where a weak reference of the file can point at its class, one a body, a type in parentheses or a hole of a string names too (R3)" {
+    c = "class A(int X)\nclass B(int Y)\n"
+    two = "%\"stage1.b.A\" = type \{ i64, i64, i32 }\n"
+    one = "%\"stage1.b.A\" = type \{ i64, i32 }\n"
+    for named in ["weak A? w = A(1)\nprint(w == null)\n", "weak (A)? w = A(1)\nprint(w == null)\n", "List<weak A?> xs = [A(1)]\nprint(xs.Count)\n", "a = A(1)\nprint(a.X)\nprint(\"\{List<weak A?>().Count}\")\n", "class H(weak A? W)\na = A(1)\nprint(H(a).W == null)\n"] {
+        check(Verdict("{c}{named}print(B(2).Y)\n") == "ok true")
+        check(Writes("{c}{named}print(B(2).Y)\n", two))
+        check(Writes("{c}{named}print(B(2).Y)\n", "%\"stage1.b.B\" = type \{ i64, i32 }\n"))
+    }
+
+    plain = "{c}weak B? w = B(2)\nprint(w == null)\nprint(A(1).X)\n"
+    check(Writes(plain, one))
+    // its field stands after the strong count, and its end gives the block back with no weak count let go of
+    check(Writes(plain, ", i32 0, i32 1\n  store i32 1, ptr %"))
+    check(Writes(plain, ", i32 0, i32 2\n  store i32 2, ptr %"))
+    check(WritesWithin(plain, "define internal void @\"stage1.drop.A\"(ptr %a0) \{\n", " = getelementptr %\"stage1.b.A\", ptr null, i32 1\n"))
+    check(!WritesWithin(plain, "define internal void @\"stage1.drop.A\"(ptr %a0) \{\n", " = getelementptr i64, ptr %a0, i64 1\n"))
+}
+
+test "a read of a weak place gives a strong value of its own, null where the instance ended, and a value stored there counts the block alone (R3, R4)" {
+    program = "class A(int X)\na = A(1)\nweak A? w = a\nprint(w == null)\n"
+    check(Writes(program, " = call ptr @\"stage1.upgrade.weak A?\"(ptr %"))
+    check(Writes(program, " = icmp eq i64 %"))
+    check(Writes(program, "  ret ptr %a0\n"))
+    check(Writes(program, "  call void @\"stage1.retain.weak A?\"(ptr %"))
+    // what the read gave is let go of at the end of its statement, as the instance's own holder is
+    check(Writes(program, "  call void @\"stage1.release.A|null\"(%\"stage1.u.A|null\" %"))
+    // a null reference is counted nowhere
+    check(!Writes("class A(int X)\nweak A? w = null\nprint(w == null)\n", "  call void @\"stage1.retain.weak A?\"("))
+    // the variable of a loop over weak items is the strong value, which each round holds and lets go of
+    loop = "class A(int X)\nList<weak A?> xs = [A(1)]\nfor x in xs \{\n    if x != null \{\n        print(0)\n        print(x.X)\n    }\n}\n"
+    check(Verdict(loop) == "ok true")
+    check(Writes(loop, " = call ptr @\"stage1.upgrade.weak A?\"(ptr %"))
+}
+
+test "a class that holds a weak reference in a field, in a list too, compares by identity, equal by of one and == on a value that holds one are not supported (K4, K8, R3)" {
+    c = "class O(int X)\ndata P(weak O? W)\n"
+    for last in ["weak O?", "List<weak O?>", "P", "P?", "Map<int, P>", "Map<string, List<weak O?>>"] {
+        program = "{c}class T(int N, {last} F)\nbool Same(T a, T b) => a == b\nprint(1)\n"
+        check(Writes(program, " = icmp eq %\"stage1.d.T\" "))
+        check(!Writes(program, "stage1.equal.T"))
+        check(Verdict("{c}class T(int N, {last} F) equal by N\nbool Same(T a, T b) => a == b\nprint(1)\n") == "ok true")
+        check(Verdict("{c}class T(int N, {last} F) equal by N, F\nprint(1)\n") == "3 not supported")
+    }
+
+    // a map with no reference in it gives no identity, and takes no `==` (M9)
+    check(Verdict("{c}class T(int N, Map<string, int> F)\nbool Same(T a, T b) => a == b\nprint(1)\n") == "4 type-mismatch")
+
+    // the walk ends at an instance, which holds its reference on its own
+    check(Writes("{c}class Q(weak O? W)\nclass T(int N, Q F)\nbool Same(T a, T b) => a == b\nprint(1)\n", "stage1.equal.T"))
+    check(Verdict("{c}bool Same(P a, P b) => a == b\nprint(1)\n") == "3 not supported")
+    check(Verdict("{c}bool Same(P? a, P b) => a == b\nprint(1)\n") == "3 not supported")
+    check(Verdict("{c}bool Same(List<weak O?> a, O b) => a.Contains(b)\nprint(1)\n") == "3 not supported")
+    check(Verdict("{c}int Same(List<weak O?> a, O b) => a.IndexOf(b) ?? 0\nprint(1)\n") == "3 not supported")
+    // two reads of references are two strong values
+    check(Verdict("{c}bool Same(weak O? a, O b) => a == b\nprint(1)\n") == "ok true")
+}
+
+test "what is known of a path through a weak reference ends at a call, at the end of a block that declares a variable, after a write of an item and where a call ran in the condition (N3, N9, R3)" {
+    c = "class A(int X, int? N)\nclass H(weak A? W)\nbool Yes() => true\n"
+    v = "{c}void F(weak A? w, H h, mut List<int> xs, mut Map<int, int> m) \{\n"
+    end = "}\nmut ys = [1]\nmut n = Map<int, int>()\nF(null, H(null), mut ys, mut n)\n"
+    for path in ["w", "h.W"] {
+        check(Verdict("{v}    if {path} != null \{\n        print({path}.X + {path}.X)\n    }\n{end}") == "ok true")
+        check(Verdict("{v}    if {path} != null \{\n        print(1)\n        print({path}.X)\n    }\n{end}") == "7 nullable-unchecked")
+        check(Verdict("{v}    if {path} != null \{\n        xs[0] = 2\n        print({path}.X)\n    }\n{end}") == "7 nullable-unchecked")
+        check(Verdict("{v}    if {path} != null \{\n        m[0] = 2\n        print({path}.X)\n    }\n{end}") == "7 nullable-unchecked")
+        check(Verdict("{v}    if {path} != null && Yes() \{\n        print({path}.X)\n    }\n{end}") == "6 nullable-unchecked")
+        check(Verdict("{v}    if Yes() && {path} != null \{\n        print({path}.X)\n    }\n{end}") == "6 nullable-unchecked")
+        check(Verdict("{v}    while Yes() && {path} != null \{\n        print({path}.X)\n    }\n{end}") == "6 nullable-unchecked")
+        check(Verdict("{v}    if {path} != null \{\n        if xs == xs \{\n            k = 1\n            if k == 1 \{\n            }\n        }\n\n        print({path}.X)\n    }\n{end}") == "12 nullable-unchecked")
+        check(Verdict("{v}    if {path} != null \{\n        if xs == xs \{\n        }\n\n        print({path}.X)\n    }\n{end}") == "ok true")
+        // a path past the reference, a field of its instance that no call assigns
+        check(Verdict("{v}    if {path} != null && {path}.N != null \{\n        print({path}.N + 1)\n    }\n{end}") == "ok true")
+        check(Verdict("{v}    if {path} != null && {path}.N != null \{\n        print(1)\n        print({path}.X)\n    }\n{end}") == "7 nullable-unchecked")
+        // which a call ends with the reference, whatever a second test shows of the reference alone
+        check(Verdict("{v}    if {path}?.N != null \{\n        print(1)\n        if {path} != null \{\n            print({path}.N + 1)\n        }\n    }\n{end}") == "8 nullable-unchecked")
+    }
+
+    // K5: a comparison by `equal by` ends what was tested before it, as a call does, and lets go of no instance, so what is tested after
+    // it in the condition holds in the block
+    k = "class A(int X)\nclass H(weak A? W)\nclass K(int Id) equal by Id\nvoid F(H h, K a, K b) \{\n"
+    check(Verdict("{k}    if h.W != null && a == b \{\n        print(h.W.X)\n    }\n}\nF(H(null), K(1), K(1))\n") == "6 nullable-unchecked")
+    check(Verdict("{k}    if a == b && h.W != null \{\n        print(h.W.X)\n    }\n}\nF(H(null), K(1), K(1))\n") == "ok true")
+    // a strong path of immutable fields stays known through each of them
+    s = "class A(int X)\nclass H(A? W)\nbool Yes() => true\nvoid F(H h, mut List<int> xs) \{\n"
+    check(Verdict("{s}    if Yes() && h.W != null \{\n        k = 1\n        xs[0] = k\n        print(1)\n        print(h.W.X)\n    }\n}\nmut ys = [1]\nF(H(null), mut ys)\n") == "ok true")
+    // N9: the other side's call ends the instance after the test read it, so `==` with a value shows nothing
+    check(Verdict("class A(int X)\nclass H(mut weak A? W)\nA Drop(H h) \{\n    h.W = null\n    return A(1)\n}\nvoid F(H h) \{\n    if h.W == Drop(h) \{\n        print(h.W.X)\n    }\n}\nF(H(null))\n") == "9 nullable-unchecked")
+    // an assignment makes no weak path known
+    check(Verdict("class A(int X)\na = A(1)\nmut weak A? w = null\nw = a\nprint(w.X)\n") == "5 nullable-unchecked")
+}
+
+test "a method that changes a list or a map reached through a weak variable is mut-required, a write of an item there and any change through a weak field not supported (M5, R3)" {
+    c = "class A(mut List<int> Xs, mut Map<int, int> M)\nclass H(mut weak A? W)\n"
+    check(Verdict("{c}void F(weak A? w) \{\n    if w != null \{\n        w.Xs.Add(1)\n    }\n}\nF(null)\n") == "5 mut-required")
+    check(Verdict("{c}void F(weak A? w) \{\n    if w != null \{\n        w.M.Clear()\n    }\n}\nF(null)\n") == "5 mut-required")
+    check(Verdict("{c}void F(weak A? w) \{\n    if w != null \{\n        w.Xs[0] = 1\n    }\n}\nF(null)\n") == "5 not supported")
+    check(Verdict("{c}void F(H h) \{\n    if h.W != null \{\n        h.W.Xs.Add(1)\n    }\n}\nF(H(null))\n") == "5 not supported")
+    check(Verdict("{c}void F(A? w) \{\n    if w != null \{\n        w.Xs.Add(1)\n    }\n}\nF(null)\n") == "ok true")
+}
+
+test "check takes a bool in a test, is not read in other code, and is a name before =" {
+    check(Verdict("test \"t\" \{\n    check 1\n}\n") == "2 type-mismatch")
+    check(Verdict("check 1 == 1\n") == "1 not supported")
+    check(Verdict("check = 1\nprint(check)\n") == "ok true")
+    check(Verdict("test \"t\" \{\n    check duration.FromSeconds(1) > duration.FromSeconds(0)\n}\n") == "ok true")
+    check(Verdict("test \"t\" \{\n    check int.MaxValue > 0\n}\n") == "ok true")
+}
+
+// A runtime's IR as `kurz runtime-ir` writes its lines for these tests: its head, with the names every file sees given, and a
+// definition of each function stage 1 calls.
+string TestRuntime(string names) => TestRuntimeWithout(names, "")
+
+// TestRuntime without the definition of the function of Wanted whose key is given, or of none for "".
+string TestRuntimeWithout(string names, string missing) => "; build: test\n; clang: clang\n; options: -O0 -lm\n; names: {names}\n; types: Unused=200\ndefine internal void @\"rt.common.Print.7\"(i32 %p0) \{\ndefine internal void @\"release.string\"(%kz.str %a0) \{\ndefine internal %kz.str @\"rt.common.TextOfLong.9\"(i64 %p0) \{\ndefine internal void @\"rt.common.Raise.3\"() \{\ndefine internal i1 @\"rt.common.Same.4\"() \{\ndefine internal ptr @\"rt.common.AllocateString.205\"(i64 %p0) \{\ndefine internal i64 @\"rt.common.DigitCount.3651\"(i64 %p0) \{\ndefine internal void @\"rt.common.WriteDigits.1276\"(ptr %p0, i64 %p1, i32 %p2) \{\ndefine internal void @\"std.StringTakeOver.1797\"(ptr %p0, i64 %p1) \{\n{TestCalls(missing)}"
+
+// The definitions of the functions of Wanted in TestRuntime, but for the one whose key is given.
+string TestCalls(string missing) {
+    mut text = ""
+    for key in Wanted() {
+        mut name = key
+        if key.EndsWith(".") {
+            name = "{key}12"
+        }
+
+        if key != missing {
+            text = "{text}define internal void @\"{name}\"() \{\n"
+        }
+    }
+
+    return text
+}
+
+// The lines of `TestRuntime("List")`, its head and each `define` line that defines no function whose name starts with the name
+// given.
+string Lacking(string name) {
+    mut text = ""
+    for line in TestRuntime("List").Split("\n") {
+        if line != "" && !line.Contains("@\"{name}") {
+            text = "{text}{line}\n"
+        }
+    }
+
+    return text
+}
+
+// What `stage1 check` says of a program on a runtime whose names every file sees are those given.
+string VerdictSeeing(string names, string text) {
+    mut verdict = ""
+    match ReadRuntime(TestRuntime(names).Bytes) {
+        Runtime r => verdict = VerdictOn(text, r)
+        Fail f => verdict = "runtime {f.Text}"
+    }
+
+    return verdict
+}
+
+// The text of the error stage 1 gives for a program, "" where it reads the program.
+string ErrorText(string text) {
+    mut said = ""
+    match Compile("t.kz", text.Bytes, false, Granted(), Unbuilt()) {
+        Bytes => said = ""
+        Fail f => said = f.Text
+    }
+
+    return said
+}
+
+// Whether the IR stage 1 writes for a program holds the text given.
+bool Writes(string program, string part) => WritesOn(program, Unbuilt(), part)
+
+// Whether the IR stage 1 writes for a program holds the text `part` in the function whose first line is `head`.
+bool WritesWithin(string program, string head, string part) {
+    mut inside = false
+    match Compile("t.kz", program.Bytes, false, Granted(), Unbuilt()) {
+        Bytes ir => {
+            text = string.FromUtf8Lossy(ir)
+            at = text.IndexOf(head) ?? -1
+            if at >= 0 {
+                rest = text.Substring(at, text.Bytes.Count - at)
+                body = rest.Substring(0, rest.IndexOf("\n}\n") ?? 0)
+                inside = body.Contains(part)
+            }
+        }
+        Fail => inside = false
+    }
+
+    return inside
+}
+
+// Whether the IR stage 1 writes for a program in a test build, or in a release build where `release` holds, holds the text given.
+bool WritesIn(string program, string part, bool release) => WritesBuilt(program, Unbuilt(), part, release)
+
+// Whether the IR stage 1 writes for a program on the runtime given holds the text given.
+bool WritesOn(string program, Runtime rt, string part) => WritesBuilt(program, rt, part, false)
+
+// Whether the IR stage 1 writes for a program on the runtime given, in a test build or in a release build where `release` holds,
+// holds the text given.
+bool WritesBuilt(string program, Runtime rt, string part, bool release) {
+    mut found = false
+    match Compile("t.kz", program.Bytes, release, Granted(), rt) {
+        Bytes ir => {
+            wanted = part.Bytes
+            for at in 0..<ir.Count {
+                if !found && Starts(ir, at, wanted) {
+                    found = true
+                }
+            }
+        }
+        Fail => found = false
+    }
+
+    return found
+}
+
+test "a function named as a name every file sees is redeclared" {
+    check(VerdictSeeing("List HttpError", "print(1)\nint HttpError(int n) => n\n") == "2 redeclared")
+    check(VerdictSeeing("List HttpError", "print(1)\nint Http(int n) => n\n") == "ok true")
+}
+
+test "a field in reach by its name alone, and a method of a class, stand before a name every file sees, a type and a function of the name (K7, W1)" {
+    check(VerdictSeeing("List Log", "class A(mut List<int> Log) \{\n    pub int N() => Log.Count\n}\nprint(A(List<int>()).N())\n") == "ok true")
+    check(VerdictSeeing("List Log", "class A(mut List<int> Log) \{\n    pub void Put() \{\n        Log = List<int>()\n    }\n}\na = A(List<int>())\na.Put()\n") == "ok true")
+    check(VerdictSeeing("List Log", "class A(mut List<int> Log) \{\n    pub void Put() \{\n        Log.Add(1)\n    }\n}\na = A(List<int>())\na.Put()\n") == "ok true")
+    check(VerdictSeeing("List Log", "class A(int N) \{\n    pub int Log() => N\n\n    pub int Two() => Log() * 2\n}\nprint(A(1).Two())\n") == "ok true")
+    check(VerdictSeeing("List Log", "data A(int N) \{\n    pub int Log() => N\n}\nprint(A(1).Log())\n") == "2 not supported")
+    // a type of the file: its value `Free` and its method `Len` are not read where the field has its name, a member of the field's
+    // value is; and a field, which is no function, is not called
+    plan = "enum Plan \{ Free, Paid }\nclass A(Plan Plan) \{\n    pub bool "
+    check(Verdict("{plan}Same(A o) => Plan == o.Plan\n}\nprint(A(Plan.Paid).Same(A(Plan.Free)))\n") == "ok true")
+    check(Verdict("{plan}Bad() => Plan == Plan.Free\n}\nprint(1)\n") == "3 unknown-name")
+    check(Verdict("data File(int N) \{\n    pub int Len() => N\n}\nclass A(File File) \{\n    pub int Go() => File.Len()\n}\nprint(A(File(4)).Go())\n") == "ok true")
+    check(Verdict("class A(int F) \{\n    pub int Go() => F(1)\n}\nint F(int k) => k\nprint(A(1).Go())\n") == "2 type-mismatch")
+    hides = "int Get(int k) => k * 3\nclass A(int N) \{\n    pub int Go() => Get()\n\n    int Get() => N\n}\nprint(A(2).Go())\n"
+    check(Verdict(hides) == "ok true")
+    check(Writes(hides, " = call i32 @\"f.A.Get.5\"(ptr "))
+}
+
+test "this is the instance or the value inside a method, unknown-name outside one and in a field's value, and no other name (K7, D16, V10)" {
+    program = "class A(mut int N) \{\n    pub A Me() => this\n\n    pub void Set(int k) \{\n        this.N = k\n        this.Up()\n    }\n\n    void Up() \{\n        this.N = this.N + 1\n    }\n}\na = A(1)\nb = a.Me()\nb.Set(4)\nprint(a.N)\n"
+    check(Verdict(program) == "ok true")
+    check(Verdict("data P(int N) \{\n    pub mut void Up() \{\n        this.N = this.N + 1\n    }\n\n    pub P Me() => this\n}\nmut p = P(1)\np.Up()\nprint(p.Me())\n") == "ok true")
+    check(Verdict("print(this)\n") == "1 unknown-name")
+    check(Verdict("int F() => this.N\nprint(F())\n") == "1 unknown-name")
+    check(Verdict("class A(int N) \{\n    int M = this.N\n}\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("this = 1\n") == "1 not supported")
+    check(Verdict("int F(int this) => 1\nprint(F(1))\n") == "1 not supported")
+    // R1: what is read of `this` in a `mut` method of a `data` type holds a count of its own (Placed)
+    check(Writes("data P(string S) \{\n    pub mut string Get() => this.S\n}\nmut p = P(\"a\")\nx = p.Get()\nprint(x)\n", "  call void @\"stage1.retain.P\"(%\"stage1.d.P\" "))
+}
+
+test "a class's body declares fields after its primary constructor's, given by their values in order, and a class needs no primary constructor (K7, K14)" {
+    program = "class A \{\n    pub int X = 2\n    mut int y = X * 3\n\n    pub int Go() \{\n        y = y + 1\n        return y\n    }\n}\na = A()\nprint(a.Go() + a.X)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "%\"stage1.b.A\" = type \{ i64, i32, i32 }\n"))
+    check(Writes(program, " = call i32 @\"f.A.2\"(%\"stage1.d.A\" "))
+    check(Writes(program, " = call i32 @\"f.A.3\"(%\"stage1.d.A\" "))
+    check(Verdict("class A\nprint(A() == A())\n") == "ok true")
+    check(Writes("class A\nprint(A() == A())\n", "%\"stage1.b.A\" = type \{ i64 }\n"))
+    check(Verdict("class A\nprint(A)\n") == "2 syntax")
+    check(Verdict("class A\nprint(A(1) == A())\n") == "2 argument-mismatch")
+    check(Verdict("class A()\nprint(1)\n") == "1 not supported")
+    // L4: the value may stand on the line after the `=`, where its error stands
+    check(Verdict("class A \{\n    int x =\n        \"a\"\n}\nprint(1)\n") == "3 type-mismatch")
+    // V9: each name once, a method's too, at the line of the member after or of the method
+    check(Verdict("class A(int N) \{\n    int N = 1\n}\nprint(1)\n") == "2 redeclared")
+    check(Verdict("class A \{\n    int a = 1\n    string a = \"b\"\n}\nprint(1)\n") == "3 redeclared")
+    check(Verdict("class A \{\n    int a() => 1\n    int a = 2\n}\nprint(1)\n") == "2 redeclared")
+    // K14: a field with no value
+    check(Verdict("class A(int N) \{\n    int a\n    int b = \"x\"\n}\nprint(1)\n") == "2 field-unassigned")
+    check(Verdict("class A \{\n    int a = 1 }\nprint(1)\n") == "ok true")
+    check(Verdict("class A \{\n    int a = 1;\n}\nprint(1)\n") == "2 semicolon")
+    check(Verdict("class A \{\n    mut a = 1\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("class A \{\n    mut int F() => 1\n}\nprint(1)\n") == "2 not supported")
+}
+
+test "in the value of a field of a class's body the fields before it are names, the field itself, one after it and a method unknown-name, which hides a function of the file (K7, V10)" {
+    check(Verdict("class A(int N) \{\n    int a = N + b\n    int b = 1\n}\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("class A(int N) \{\n    int a = a\n}\nprint(1)\n") == "2 unknown-name")
+    check(Verdict("int Two() => 2\nclass A(int N) \{\n    int a = Two()\n\n    int Two() => N\n}\nprint(1)\n") == "3 unknown-name")
+    check(Verdict("int Two() => 2\nclass A(int N) \{\n    pub int a = Two() + N\n}\nprint(A(1).a)\n") == "ok true")
+}
+
+test "a field of a class's body without pub is read, assigned, changed and called inside its class alone, not-visible outside it, before mut is read (F9, K1)" {
+    a = "class A \{\n    mut int n = 0\n    List<int> xs = [1]\n    pub List<int> ys = [1]\n    pub int k = 0\n}\na = A()\n"
+    check(Verdict("{a}print(a.n)\n") == "8 not-visible")
+    check(Verdict("{a}a.n = 1\n") == "8 not-visible")
+    check(Verdict("{a}a.xs.Add(1)\n") == "8 not-visible")
+    check(Verdict("{a}a.xs[0] = 1\n") == "8 not-visible")
+    check(Verdict("{a}a.n()\n") == "8 not-visible")
+    check(Verdict("{a}a.k()\n") == "8 type-mismatch")
+    check(Verdict("{a}a.k = 1\n") == "8 assign-immutable")
+    check(Verdict("{a}a.ys.Add(1)\n") == "8 mut-required")
+    check(Verdict("{a}print(a.k + a.ys.Count)\n") == "ok true")
+    check(Verdict("class A \{\n    int n = 1\n\n    pub bool Same(A o) => n == o.n\n}\nprint(A().Same(A()))\n") == "ok true")
+    check(Verdict("class A \{\n    int n = 1\n}\nprint(A.n)\n") == "4 static-mismatch")
+    check(Verdict("class A \{\n    int n = 1\n}\nprint(A.m)\n") == "4 unknown-name")
+}
+
+test "a variable, a parameter or a loop's variable named as a member of the type around it is redeclared (K7, V9)" {
+    a = "class A \{\n    int n = 1\n\n    int Get() => n\n\n"
+    check(Verdict("{a}    int F(int n) => n\n}\nprint(1)\n") == "6 redeclared")
+    check(Verdict("{a}    int F() \{\n        Get = 1\n        return Get\n    }\n}\nprint(1)\n") == "7 redeclared")
+    check(Verdict("{a}    int F() \{\n        for n in 0..<2 \{\n            print(n)\n        }\n\n        return 1\n    }\n}\nprint(1)\n") == "7 redeclared")
+    check(Verdict("{a}    int F() \{\n        int m = n\n        return m\n    }\n}\nn = 2\nprint(n)\n") == "ok true")
+    // V5: a field of the body its class never reads is no variable
+    check(Verdict("class A \{\n    int once = 1\n}\nprint(1 + \"a\")\n") == "4 type-mismatch")
+}
+
+test "a mut field of a class's body is a link of a ring, and a call ends what is known of it (R2, N9)" {
+    check(Verdict("class A \{\n    mut A? next = null\n}\nprint(1)\n") == "1 reference-cycle")
+    check(Verdict("class A \{\n    A? next = null\n}\nprint(1)\n") == "ok true")
+    check(Verdict("class A \{\n    B? b = null\n}\nclass B \{\n    mut A? a = null\n}\nprint(1)\n") == "1 reference-cycle")
+    known = "class A \{\n    mut int? n = 5\n\n    void Clear() \{\n        n = null\n    }\n\n    pub int F() \{\n        if n != null \{\n"
+    check(Verdict("{known}            return n\n        }\n\n        return 0\n    }\n}\nprint(A().F())\n") == "ok true")
+    check(Verdict("{known}            Clear()\n            return n\n        }\n\n        return 0\n    }\n}\nprint(A().F())\n") == "11 nullable-unchecked")
+}
+
+test "a static field is read by its class's name and alone inside the class as the constant its value is, and a static method is a function that takes no instance (K7, K18, K19)" {
+    program = "class A \{\n    pub static int X = 2 + 1\n    static string s = \"q\"\n    static pub int Go(int n) => n + X\n\n    pub int Up() => Go(1) + A.Go(X)\n\n    pub static string Say() => s\n}\nprint(A.X)\nprint(A.Go(4))\nprint(A().Up())\nprint(A.Say())\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal i32 @\"f.A.Go.4\"(i32 %p0)"))
+    check(Writes(program, " = call i32 @\"f.A.Go.4\"(i32 4)\n"))
+    check(Writes(program, " = call i32 @\"f.A.Go.4\"(i32 3)\n"))
+    check(Writes(program, "%\"stage1.b.A\" = type \{ i64 }\n"))
+    // K18: a read is no constant to the code that reads it, so that a value that does not fit stops the program, not the build
+    check(Verdict("class A \{\n    pub static int X = 0\n}\nprint(1 / A.X)\n") == "ok true")
+    check(Verdict("class A \{\n    pub static int X = 2147483647\n}\nprint(A.X + 1)\n") == "ok true")
+    check(Verdict("class A \{\n    pub static duration T = 9000000000s\n}\nprint(A.T + 9000000000s)\n") == "ok true")
+    check(Verdict("print(9000000000s + 9000000000s)\n") == "1 constant-overflow")
+    check(Verdict("class A \{\n    pub static int X = 1\n}\nbyte b = A.X\nprint(b)\n") == "4 narrowing-conversion")
+    // K7: the value of a field of an instance reads a `static` field and calls a `static` method
+    check(Verdict("class A \{\n    static int x = 1\n    pub int N = x + Two()\n    static int Two() => 2\n}\nprint(A().N)\n") == "ok true")
+    check(Verdict("class A \{\n    pub static int X = 1\n    pub static bool Known(int? n) => n != null && n > X\n}\nprint(A.Known(4))\n") == "ok true")
+    // F13: the type of a `static` field picks among the functions of a name
+    picks = "string F(int n) => \"i\"\nstring F(long n) => \"l\"\nclass A \{\n    pub static long L = 1\n    pub static string Go() => F(L)\n}\n"
+    check(Writes("{picks}print(A.Go())\n", "@\"f.F.2\"(i64 1)\n"))
+    check(Writes("{picks}print(F(A.L))\n", "@\"f.F.2\"(i64 1)\n"))
+}
+
+test "a member of a class and one of its instance are static-mismatch where the other is meant, and a static member has no this (K7, K19)" {
+    a = "class A \{\n    pub static int X = 1\n    pub mut int N = 2\n    pub static int S() => 1\n    pub int I() => 1\n"
+    check(Verdict("{a}}\nprint(A.N)\n") == "7 static-mismatch")
+    check(Verdict("{a}}\nprint(A.I())\n") == "7 static-mismatch")
+    check(Verdict("{a}}\nprint(A().X)\n") == "7 static-mismatch")
+    check(Verdict("{a}}\nprint(A().X())\n") == "7 static-mismatch")
+    check(Verdict("{a}}\nprint(A().S())\n") == "7 static-mismatch")
+    check(Verdict("{a}}\na = A()\na.X = 2\n") == "8 static-mismatch")
+    check(Verdict("{a}}\nA.N = 2\n") == "7 static-mismatch")
+    check(Verdict("{a}    pub static int F() => N\n}\nprint(1)\n") == "6 static-mismatch")
+    check(Verdict("{a}    pub static int F() => I()\n}\nprint(1)\n") == "6 static-mismatch")
+    check(Verdict("{a}    pub static int F() => N()\n}\nprint(1)\n") == "6 static-mismatch")
+    check(Verdict("{a}    pub static int F() => this.N\n}\nprint(1)\n") == "6 static-mismatch")
+    check(Verdict("{a}    pub static void F() \{\n        this.N = 1\n    }\n}\nprint(1)\n") == "7 static-mismatch")
+    check(Verdict("{a}    pub static void F() \{\n        N = 1\n    }\n}\nprint(1)\n") == "7 static-mismatch")
+    check(Verdict("class B \{\n    pub mut int N = 1\n}\nclass A \{\n    B b = B()\n\n    pub static void F() \{\n        b.N = 1\n    }\n}\nprint(1)\n") == "8 static-mismatch")
+    check(Verdict("class A \{\n    int n = 1\n    pub static int X = n\n}\nprint(1)\n") == "3 static-mismatch")
+    // V9: a parameter of a `static` method takes the name of no field, of the instance or `static`
+    check(Verdict("class A \{\n    int n = 3\n    pub static int G(int n) => n\n}\nprint(A.G(5))\n") == "3 redeclared")
+    check(Verdict("class A \{\n    static int n = 3\n    pub static int G(int n) => n\n}\nprint(A.G(5))\n") == "3 redeclared")
+}
+
+test "a static member without pub is not-visible outside its class, a static field is no function and is never assigned, and a name the class lacks is unknown-name (F9, F11, K18, V10)" {
+    a = "class A \{\n    static int x = 1\n    static int f() => 1\n    pub static int Y = 1\n"
+    check(Verdict("{a}}\nprint(A.x)\n") == "6 not-visible")
+    check(Verdict("{a}}\nprint(A.f())\n") == "6 not-visible")
+    check(Verdict("{a}}\nA.x = 1\n") == "6 not-visible")
+    check(Verdict("{a}    pub static bool Same(A a) => A.x == A.f()\n}\nprint(A.Same(A()))\n") == "ok true")
+    check(Verdict("{a}}\nprint(A.Y())\n") == "6 type-mismatch")
+    check(Verdict("{a}    pub static int G() => Y()\n}\nprint(1)\n") == "5 type-mismatch")
+    // K7: a field of the instance too, before the name every file sees
+    check(Verdict("class A \{\n    int Bytes = 4\n    pub int G() \{\n        b = Bytes()\n        return b.Count\n    }\n}\nprint(A().G())\n") == "4 type-mismatch")
+    check(Verdict("{a}}\nA.Y = 2\n") == "6 assign-immutable")
+    check(Verdict("{a}    pub static void G() \{\n        Y = 2\n    }\n}\nprint(1)\n") == "6 assign-immutable")
+    check(Verdict("{a}}\nprint(A.Z)\n") == "6 unknown-name")
+    check(Verdict("{a}}\nprint(A.Z())\n") == "6 unknown-name")
+    check(Said("{a}}\nx = A.f\nprint(x)\n") == "a method as a value")
+    check(Said("{a}    pub static int G() \{\n        y = f\n        return 1\n    }\n}\nprint(1)\n") == "a method as a value")
+    // A4: a `static` `Text` gives an instance no text
+    check(Verdict("class A \{\n    pub static string Text() => \"t\"\n}\nprint(A())\n") == "4 no-text")
+}
+
+test "a static field holds one immutable value of a type no actor owns, static-state for a mut one and one that holds a class, and needs its value (K14, K18)" {
+    check(Verdict("class A \{\n    pub static mut int X = 1\n}\nprint(1)\n") == "2 static-state")
+    check(Verdict("class A \{\n    static mut x = 1\n}\nprint(1)\n") == "2 static-state")
+    check(Verdict("class A \{\n    pub static A X = A()\n}\nprint(1)\n") == "2 static-state")
+    check(Verdict("class A \{\n    pub static List<A> X = [A()]\n}\nprint(1)\n") == "2 static-state")
+    check(Verdict("class A \{\n    pub static int X\n}\nprint(1)\n") == "2 field-unassigned")
+    check(Verdict("class A \{\n    static int X = 1\n    static int X = 2\n}\nprint(1)\n") == "3 redeclared")
+    check(Verdict("class A(int X) \{\n    static int X = 1\n}\nprint(1)\n") == "2 redeclared")
+    check(Verdict("class A \{\n    static int X = 1\n    int X() => 1\n}\nprint(1)\n") == "3 redeclared")
+    // the types of every field are read before the value of any
+    check(Verdict("class A \{\n    static int X\n    static mut int Y = 1\n}\nprint(1)\n") == "3 static-state")
+    types = "a `static` field of another type than a number, a `bool`, a string, a time or an enum"
+    check(Said("class A \{\n    static List<int> x = [1]\n}\nprint(1)\n") == types)
+    check(Said("class A \{\n    static int? x = 1\n}\nprint(1)\n") == types)
+    check(Said("flags F \{ R, W }\nclass A \{\n    static F x = F.R\n}\nprint(1)\n") == types)
+    check(Said("class A \{\n    pub pub int N = 1\n}\nprint(1)\n") == "a modifier written twice before a member of a class's body")
+}
+
+test "the value of a static field is a constant of literals, operators, conversions and other static fields, whose cycle is one static-cycle at its first field in the file (K18, K20, F12)" {
+    program = "enum E \{ P, Q }\nclass A \{\n    pub static E V = E.Q\n    pub static int X = B.Y * 2 + int.MaxValue % 10\n    pub static long L = X\n    pub static byte C = byte(3)\n    pub static duration T = 5s\n    pub static bool T2 = true\n    pub static double D = 1\n}\nclass B \{\n    pub static int Y = -4\n}\nprint(\"\{A.X} \{A.L} \{A.C} \{A.T} \{A.V} \{A.T2} \{A.D}\")\n"
+    check(Verdict(program) == "ok true")
+    check(Writes("class A \{\n    pub static int X = B.Y * 2 + 10\n}\nclass B \{\n    pub static int Y = -4\n}\nint F(int n) => n\nprint(F(A.X))\n", "(i32 2)\n"))
+    check(Verdict("class A \{\n    static int x = 2147483647 + 1\n}\nprint(1)\n") == "2 constant-overflow")
+    check(Verdict("class A \{\n    static int z = 0\n    static int x = 1 / z\n}\nprint(1)\n") == "3 constant-divide-by-zero")
+    check(Verdict("class A \{\n    static long z = 0\n    static int x = z\n}\nprint(1)\n") == "3 narrowing-conversion")
+    check(Verdict("class A \{\n    static int x = \"s\"\n}\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("class A \{\n    static int x = B.y\n}\nclass B \{\n    static int y = 1\n}\nprint(1)\n") == "2 not-visible")
+    check(Verdict("class A \{\n    static int x = x\n}\nprint(1)\n") == "2 static-cycle")
+    // the cycle's field that stands first in the file, not the one that is read first
+    cycle = "class A \{\n    static int x = z\n    static int y = z\n    static int z = y + 1\n}\nprint(1)\n"
+    check(Verdict(cycle) == "3 static-cycle")
+    // its words name the cycle alone, in the order its fields read each other, and not `x`, which reads into it
+    check(Said(cycle) == "`A.y` reads `A.z`, which reads `A.y`: the initial values of `static` fields read each other in a cycle (K20)")
+    no = "an initial value of a `static` field that is no constant"
+    check(Said("int F() => 1\nclass A \{\n    static int x = F()\n}\nprint(1)\n") == no)
+    check(Said("class A \{\n    static string s = \"\{1}\"\n}\nprint(1)\n") == no)
+    check(Said("class A \{\n    static bool b = 1 < 2\n}\nprint(1)\n") == no)
+    check(Said("class A \{\n    static double d = 0.5 * 3.0\n}\nprint(1)\n") == "an initial value of a `static` field that stage 1 folds to no constant")
+    check(Said("class A \{\n    static int x = 1\n    static double d = x\n}\nprint(1)\n") == "an integer as the initial value of a `static` field of a real type")
+}
+
+test "a name of a static field that a type or a name every file sees has is read alone as the field, and before a member not at all (K18, W1)" {
+    check(Verdict("enum P \{ X, Y }\nclass A \{\n    pub static int P = 1\n    pub static int G() => P\n}\nprint(A.G())\n") == "ok true")
+    twice = "a member of a name that is a `static` field's or a property's and a type's"
+    check(Said("enum P \{ X, Y }\nclass A \{\n    pub static string P = \"p\"\n    pub static bool G() => P.X == 1\n}\nprint(A.G())\n") == twice)
+    check(Said("data P(int N)\nclass A \{\n    pub static string P = \"p\"\n    pub static bool G() => P.Contains(\"p\")\n}\nprint(A.G())\n") == twice)
+    check(Verdict("class A \{\n    pub static string S = \"p\"\n    pub static bool G() => S.Contains(\"p\")\n}\nprint(A.G())\n") == "ok true")
+}
+
+test "a constructor of a class's body is a function given the instance's block, made after its arguments, whose block assigns the fields without a value (K14)" {
+    program = "class A \{\n    pub int N\n    pub string S\n    pub A(int n, string s) \{\n        N = n\n        S = s\n    }\n}\na = A(3, \"x\")\nprint(\"\{a.N} \{a.S}\")\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal void @\"f.A.new.4\"(%\"stage1.d.A\" %p0, i32 %p1, "))
+    check(Writes(program, "  call void @\"f.A.new.4\"(ptr %"))
+    // the values of the other fields run before the block, once
+    check(Verdict("class A \{\n    pub int N\n    pub int M = 4\n    pub A(int n) \{\n        N = n + M\n    }\n}\nprint(A(1).N)\n") == "ok true")
+    check(Said("class A \{\n    pub int N\n    pub int M = N\n    pub A(int n) \{\n        N = n\n    }\n}\nprint(A(1).N)\n") == "a value of a field that reads a field a constructor assigns")
+    // F12, F13: the constructor picked by its parameters
+    two = "class A \{\n    pub int N\n    pub A(int n) \{\n        N = n\n    }\n    pub A(string s) \{\n        N = s.Bytes.Count\n    }\n}\n"
+    check(Writes("{two}print(A(\"ab\").N)\n", "  call void @\"f.A.new.6\"(ptr %"))
+    check(Writes("{two}print(A(5).N)\n", "  call void @\"f.A.new.3\"(ptr %"))
+    check(Verdict("{two}print(A(true).N)\n") == "10 argument-mismatch")
+    check(Verdict("class A \{\n    pub A(int n) \{\n        print(n)\n    }\n    pub A(int m) \{\n        print(m)\n    }\n}\nprint(1)\n") == "5 duplicate-function")
+    check(Verdict("class A(int N) \{\n    pub A(int n) : this(n) \{\n    }\n}\nprint(1)\n") == "2 duplicate-function")
+    // K14: a constructor before the second one that calls none beside a primary one is the first error
+    check(Verdict("class A(int N) \{\n    pub A(string n) \{\n    }\n    pub A(int n) : this(n) \{\n    }\n}\nprint(1)\n") == "2 constructor-must-chain")
+    check(Verdict("class A(int N) \{\n    pub A(string n) : this(1) \{\n    }\n    pub A(int n) : this(n) \{\n    }\n}\nprint(1)\n") == "4 duplicate-function")
+    // F9: one without `pub` is called inside its class alone
+    own = "class A \{\n    pub int N\n    A(int n) \{\n        N = n\n    }\n\n    pub static A Of(int n) => A(n)\n}\n"
+    check(Verdict("{own}print(A.Of(2).N)\n") == "ok true")
+    check(Verdict("{own}print(A(2).N)\n") == "9 not-visible")
+    // C1, K14: its body is a block on its line
+    check(Verdict("class A \{\n    pub A(int n)\n    \{\n        print(n)\n    }\n}\nprint(1)\n") == "2 braces-required")
+    check(Verdict("class A \{\n    pub A(int n) => print(n)\n}\nprint(1)\n") == "2 braces-required")
+    check(Said("class A \{\n    pub A(mut List<int> xs) \{\n        xs.Add(1)\n    }\n}\nprint(1)\n") == "a `mut` parameter of a constructor")
+    check(Said("class A \{\n    static A(int n) \{\n        print(n)\n    }\n}\nprint(1)\n") == "a constructor with a modifier other than `pub`")
+}
+
+test "a constructor assigns each field without a value once on every path, field-unassigned at its line for a path that leaves one and at a read before it (K14)" {
+    head = "class A \{\n    pub int N\n    pub A(bool b) \{\n"
+    tail = "    }\n}\nprint(A(true).N)\n"
+    check(Verdict("{head}        print(b)\n{tail}") == "3 field-unassigned")
+    check(Verdict("{head}        if b \{\n            N = 1\n        }\n{tail}") == "3 field-unassigned")
+    check(Verdict("{head}        if b \{\n            N = 1\n        } else \{\n            N = 2\n        }\n{tail}") == "ok true")
+    check(Verdict("{head}        if b \{\n            return\n        }\n\n        N = 1\n{tail}") == "3 field-unassigned")
+    check(Verdict("{head}        if b \{\n            N = 2\n            return\n        }\n\n        N = 1\n{tail}") == "ok true")
+    check(Verdict("{head}        if b \{\n            throw \"no\"\n        }\n\n        N = 1\n{tail}") == "ok true")
+    check(Verdict("{head}        print(N)\n        N = 1\n        print(b)\n{tail}") == "4 field-unassigned")
+    check(Verdict("{head}        N = 1\n        print(\"\{N} \{b}\")\n{tail}") == "ok true")
+    // an end no path reaches leaves nothing
+    check(Verdict("{head}        if b \{\n            N = 2\n            return\n        }\n\n        throw \"no\"\n{tail}") == "ok true")
+    // M5: a `mut` method of a `data` value reads the field too
+    grown = "data P(int X) \{\n    pub mut void Up() \{\n        X = X + 1\n    }\n}\nclass A \{\n    pub mut P Q\n    pub A(int n) \{\n"
+    check(Verdict("{grown}        Q.Up()\n        Q = P(n)\n    }\n}\nprint(A(1).Q)\n") == "9 field-unassigned")
+    check(Verdict("{grown}        Q = P(n)\n        Q.Up()\n    }\n}\nprint(A(1).Q)\n") == "ok true")
+    // K1: a field without `mut` is assigned once, and in the constructor alone
+    check(Verdict("{head}        N = 1\n        N = 2\n        print(b)\n{tail}") == "5 assign-immutable")
+    check(Verdict("{head}        if b \{\n            N = 1\n        }\n\n        N = 2\n{tail}") == "8 assign-immutable")
+    check(Verdict("{head}        N = 1\n        print(b)\n    }\n\n    void F() \{\n        N = 2\n{tail}") == "9 assign-immutable")
+    check(Said("{head}        for i in 0..<2 \{\n            N = i\n            print(b)\n        }\n{tail}") == "an assignment in a loop of a field a constructor assigns")
+    // the first assignment lets go of nothing, a second one of a `mut` field of the value before it
+    lists = "class A \{\n    pub mut List<int> Xs\n    pub A(bool b) \{\n"
+    ends = "    }\n}\nprint(A(true).Xs)\n"
+    check(Verdict("{lists}        Xs.Add(1)\n        Xs = [2]\n        print(b)\n{ends}") == "4 field-unassigned")
+    check(Verdict("{lists}        Xs[0] = 1\n        Xs = [2]\n        print(b)\n{ends}") == "4 field-unassigned")
+    check(Verdict("{lists}        Xs = [2]\n        Xs.Add(1)\n        Xs = [3]\n        print(b)\n{ends}") == "ok true")
+    check(Said("{lists}        if b \{\n            Xs = [1]\n        }\n\n        Xs = [2]\n{ends}") == "an assignment of a `mut` field that one path to it reaches with the field assigned and another without")
+    // the instance itself, once every field is assigned
+    whole = "a use of the instance before its constructor assigns every field on every path"
+    check(Said("{head}        this.N = 1\n        print(b)\n{tail}") == whole)
+    check(Said("{head}        Go()\n        N = 1\n        print(b)\n    }\n\n    void Go() \{\n        print(1)\n{tail}") == whole)
+    check(Said("{head}        a = this\n        N = 1\n        print(a == a && b)\n{tail}") == whole)
+    check(Verdict("{head}        N = 1\n        Go()\n        a = this\n        print(a == a && b)\n    }\n\n    void Go() \{\n        print(1)\n{tail}") == "ok true")
+}
+
+test "a constructor written : this(...) runs another on the instance first, its arguments read with no instance, and constructor-must-chain beside a primary constructor (K14, K19)" {
+    program = "class A(int N) \{\n    pub int M = N + 1\n    pub A(string s) : this(s.Bytes.Count) \{\n        print(M)\n    }\n}\nprint(A(\"ab\").N + A(3).N)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal void @\"f.A.new.3\"(%\"stage1.d.A\" %p0, "))
+    // the primary constructor's fields are stored into the instance's own block, and no other is made
+    primary = "class A(int N) \{\n    pub A(string s) : this(7) \{\n        print(s)\n    }\n}\n"
+    check(Writes("{primary}print(1)\n", "  store i32 7, ptr %"))
+    check(Writes("{primary}print(A(1).N)\n", " = getelementptr %\"stage1.b.A\", ptr null, i32 1\n"))
+    check(!Writes("{primary}print(1)\n", " = getelementptr %\"stage1.b.A\", ptr null, i32 1\n"))
+    chain = "class A \{\n    pub int N\n    pub A(int n) \{\n        N = n\n    }\n    pub A(string s) : this(2) \{\n        print(s)\n"
+    check(Writes("{chain}        print(N)\n    }\n}\nprint(A(\"ab\").N)\n", "  call void @\"f.A.new.3\"(ptr %"))
+    check(Verdict("{chain}        N = 1\n    }\n}\nprint(1)\n") == "8 assign-immutable")
+    check(Verdict("class A(int N) \{\n    pub A(string s) \{\n        print(s)\n    }\n}\nprint(1)\n") == "2 constructor-must-chain")
+    check(Verdict("class A \{\n    pub A(string s) : base(1) \{\n        print(s)\n    }\n}\nprint(1)\n") == "2 syntax")
+    for read in ["k", "K()", "this.N"] {
+        check(Verdict("class A(int N) \{\n    int k = 1\n\n    int K() => k\n\n    pub A(string s) : this({read}) \{\n        print(s)\n    }\n}\nprint(1)\n") == "6 static-mismatch")
+    }
+
+    check(Verdict("class A(int N) \{\n    static int k = 1\n\n    static int K() => k\n\n    pub A(string s) : this(k + K()) \{\n        print(s)\n    }\n}\nprint(A(\"a\").N)\n") == "ok true")
+    // F13: a call among the arguments, of a function of the file and of a method of the class, picks among the constructors by its type
+    typed = "string Text() => \"a\"\nclass A \{\n    pub A(string s) \{\n        print(s)\n    }\n\n    static string Two() => \"b\"\n"
+    check(Verdict("{typed}    pub A(int n) : this(Text()) \{\n        print(n)\n    }\n}\nprint(1)\n") == "ok true")
+    check(Verdict("{typed}    pub A(int n) : this(Two()) \{\n        print(n)\n    }\n}\nprint(1)\n") == "ok true")
+    // `this` stands again after the arguments
+    check(Verdict("class A(int N) \{\n    pub A(string s) : this(1) \{\n        print(\"\{s}\{this.N}\")\n    }\n}\nprint(A(\"a\").N)\n") == "ok true")
+    ring = "`: this(...)` calls that come back to the constructor they start from"
+    check(Said("class A \{\n    pub A(int n) : this(n) \{\n    }\n}\nprint(1)\n") == ring)
+    check(Said("class A \{\n    pub A(int n) : this(\"a\{n}\") \{\n    }\n    pub A(string s) : this(1) \{\n        print(s)\n    }\n}\nprint(1)\n") == ring)
+    // a field no constructor assigns
+    check(Verdict("class A(int K) \{\n    pub int N\n    pub A(string s) : this(1) \{\n        print(s)\n    }\n}\nprint(1)\n") == "2 field-unassigned")
+    // no other `:` is read
+    check(Said("class A : B \{\n    int n = 1\n}\nprint(1)\n") == "the sign `:`")
+}
+
+test "a property of a class is a call of its method at every read, through an instance and by its name alone inside the class (K7, N9)" {
+    program = "class A(int N) \{\n    pub int Twice =>\n        N * 2\n    pub int Four() => Twice + this.Twice\n}\na = A(3)\nprint(\"\{a.Twice} \{a.Four()}\")\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "define internal i32 @\"f.A.Twice.2\"(%\"stage1.d.A\" %p0)"))
+    check(Verdict("class A \{\n    int N => 1\n}\nprint(A().N)\n") == "4 not-visible")
+    // a call picks an overload by the property's type, by its name alone too
+    picks = "int Pick(int n) => n\nint Pick(string s) => 0\nclass A \{\n    pub int N => 1\n    pub int F() => Pick(N) + Pick(this.N)\n}\n"
+    check(Verdict("{picks}print(Pick(A().N) + A().F())\n") == "ok true")
+    // N9: a read ends what a test showed of a field a call can change, and a test of a property shows nothing of another read of it
+    known = "class B(mut string? S) \{\n    pub int Kill => 1\n    pub string? T => S\n    pub void F() \{\n        if S != null \{\n            n = "
+    check(Verdict("{known}1\n            print(S.Bytes.Count + n)\n        }\n    }\n}\nprint(1)\n") == "ok true")
+    check(Verdict("{known}Kill\n            print(S.Bytes.Count + n)\n        }\n    }\n}\nprint(1)\n") == "7 nullable-unchecked")
+    tested = "class B(string? S) \{\n    pub string? T => S\n}\nb = B(\"a\")\nif b."
+    check(Verdict("{tested}S != null \{\n    print(b.S.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("{tested}T != null \{\n    print(b.T.Bytes.Count)\n}\n") == "6 nullable-unchecked")
+    inner = "class I(string? S)\nclass B(I J) \{\n    pub I P => J\n}\nb = B(I(\"a\"))\nif b."
+    check(Verdict("{inner}J.S != null \{\n    print(b.J.S.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("{inner}P.S != null \{\n    print(b.P.S.Bytes.Count)\n}\n") == "7 nullable-unchecked")
+    check(Said("class A(int N) \{\n    pub int Up => N\n}\nA? a = null\nprint(a?.Up)\n") == "a property read after `?.` (K7, N5)")
+    // K14: read in a constructor before every field is assigned
+    early = "class A \{\n    pub int N\n    pub int Up => N\n    pub A(int n) \{\n"
+    check(Verdict("{early}        N = n\n        print(Up)\n    }\n}\nprint(A(1).N)\n") == "ok true")
+    check(Said("{early}        print(Up)\n        N = n\n    }\n}\nprint(A(1).N)\n") == "a use of the instance before its constructor assigns every field on every path")
+}
+
+test "a property is the one member of its name, has no setter and is no function, no place and no text (K7, V9, M5, M7, A4)" {
+    head = "class A \{\n    mut List<int> xs = [1]\n    pub List<int> Xs => xs\n    pub Map<string, int> M => Map<string, int>()\n    pub int N => 1\n"
+    check(Verdict("{head}    int N() => 2\n}\nprint(1)\n") == "6 redeclared")
+    check(Verdict("{head}    int N => 2\n}\nprint(1)\n") == "6 redeclared")
+    check(Verdict("{head}    int N = 2\n}\nprint(1)\n") == "5 redeclared")
+    check(Verdict("class A \{\n    int N() => 2\n    int N => 2\n}\nprint(1)\n") == "3 redeclared")
+    check(Verdict("class A \{\n    pub mut int N => 2\n}\nprint(1)\n") == "2 syntax")
+    unread = "a `static` property or one of `void`"
+    check(Said("class A \{\n    pub static int N => 2\n}\nprint(1)\n") == unread)
+    check(Said("class A \{\n    pub void N => print(1)\n}\nprint(1)\n") == unread)
+    check(Said("class A \{\n    pub int | string N => 1\n}\nprint(1)\n") == "a property of a type that lists cases (K7, O2)")
+    check(Verdict("class A \{\n    pub string? N => null\n}\nprint(A().N)\n") == "ok true")
+    // assigned, by its name alone in a `static` member too
+    check(Verdict("{head}}\na = A()\na.N = 2\n") == "8 assign-immutable")
+    check(Verdict("{head}    void F() \{\n        N = 2\n    }\n}\nprint(1)\n") == "7 assign-immutable")
+    check(Verdict("{head}    static void F() \{\n        N = 2\n    }\n}\nprint(1)\n") == "7 assign-immutable")
+    // called, its own visibility first
+    check(Verdict("{head}}\na = A()\nprint(a.N())\n") == "8 type-mismatch")
+    check(Verdict("{head}    int F() => N()\n}\nprint(1)\n") == "6 type-mismatch")
+    check(Verdict("class A \{\n    int N => 1\n}\na = A()\nprint(a.N())\n") == "5 not-visible")
+    check(Verdict("int Pick(string s) => 1\nint Pick(bool b) => 2\n{head}    int F() => Pick(N())\n}\nprint(1)\n") == "8 type-mismatch")
+    // a member of the instance alone
+    check(Verdict("{head}    static int F() => N\n}\nprint(1)\n") == "6 static-mismatch")
+    check(Verdict("{head}}\nprint(A.N)\n") == "7 static-mismatch")
+    check(Verdict("{head}    int m = N\n}\nprint(1)\n") == "6 unknown-name")
+    alone = "int Bump(mut List<int> n) \{\n    n.Add(1)\n    return 1\n}\n{head}"
+    check(Verdict("{alone}    static int F() => Bump(mut Xs)\n}\nprint(1)\n") == "10 static-mismatch")
+    check(Verdict("{alone}    int m = Bump(mut Xs)\n}\nprint(1)\n") == "10 unknown-name")
+    check(Verdict("{head}    static void F() \{\n        Xs[0] = 1\n    }\n}\nprint(1)\n") == "7 static-mismatch")
+    // a change of the value it gives
+    check(Verdict("{head}}\na = A()\na.Xs.Add(2)\n") == "8 mut-required")
+    check(Verdict("{head}    void F() \{\n        Xs.Add(2)\n    }\n}\nprint(1)\n") == "7 mut-required")
+    check(Verdict("{head}}\na = A()\na.M.Clear()\n") == "8 mut-required")
+    check(Verdict("{head}}\na = A()\na.M.Remove(\"x\")\n") == "8 mut-required")
+    check(Verdict("{head}}\na = A()\na.Xs[0] = 2\n") == "8 mut-required")
+    check(Verdict("{head}}\na = A()\na.M[\"x\"] = 2\n") == "8 mut-required")
+    check(Said("{head}}\na = A()\na.Xs[0] = \"s\"\n") == "a write of an item into a property's value whose value or position is an error too")
+    check(Said("{head}}\na = A()\na.M[\"x\"] = \"s\"\n") == "a write of an item into a property's value whose value or position is an error too")
+    check(Said("{head}    void F() \{\n        Xs[0] = 2\n    }\n}\nprint(1)\n") == "a write of an item into the value of a property named alone")
+    bump = "void Bump(mut List<int> n) \{\n    n.Add(1)\n}\n"
+    check(Verdict("{bump}{head}}\na = A()\nBump(mut a.Xs)\n") == "11 mut-at-call")
+    check(Verdict("{bump}{head}    void F() \{\n        Bump(mut Xs)\n    }\n}\nprint(1)\n") == "10 mut-at-call")
+    // A4: no text of the instance
+    text = "class A \{\n    pub string Text => \"t\"\n}\n"
+    check(Verdict("{text}print(A())\n") == "4 no-text")
+    check(Said("{text}throw A()\n") == "the text of a thrown instance whose class has a property named `Text`")
+    // a property named as a type, before a member and before a call
+    kind = "enum Kind \{ A, B }\nclass C \{\n    pub int Kind => 1\n"
+    check(Said("{kind}    static Kind K = Kind.B\n    pub static Kind F() => Kind.B\n}\nprint(1)\n") == StaticAsType())
+}
+
+test "a list or a map a path of fields gives an instance of is changed through it, nullable-unchecked where the path may be null, and an item written there is not read (K1, N2, M4)" {
+    path = "class In(mut List<int> Xs, mut Map<string, int> M)\ndata P(In A)\nclass S(P Q, mut In? B)\ns = S(P(In([1], Map<string, int>())), null)\n"
+    check(Verdict("{path}s.Q.A.Xs.Add(2)\ns.Q.A.Xs[0] = 3\ns.Q.A.M[\"x\"] = 1\ns.Q.A.M.Remove(\"x\")\n") == "ok true")
+    check(Verdict("{path}s.B.Xs.Add(2)\n") == "5 nullable-unchecked")
+    check(Verdict("{path}if s.B != null \{\n    s.B.Xs.Add(2)\n}\n") == "ok true")
+    check(Said("{path}if s.B != null \{\n    s.B.Xs[0] = 2\n}\n") == "an assignment into a path through a nullable variable or field")
+    // N9: a call among the arguments ends what the test showed
+    check(Verdict("{path}int Drop(S x) \{\n    x.B = null\n    return 1\n}\nif s.B != null \{\n    s.B.Xs.Add(Drop(s))\n}\n") == "10 nullable-unchecked")
+}

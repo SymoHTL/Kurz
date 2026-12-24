@@ -1,0 +1,112 @@
+test "a data type and an enum named as a name every file sees are redeclared at their lines" {
+    check(VerdictSeeing("Invalid List", "print(1)\ndata Invalid\n") == "2 redeclared")
+    check(VerdictSeeing("Invalid List", "print(1)\n\nenum List \{ A, B }\n") == "3 redeclared")
+    check(VerdictSeeing("Invalid List", "print(1)\ndata Valid\n") == "ok true")
+}
+
+test "a variable, a parameter and a loop's variable named as a name every file sees are not supported" {
+    mut names = List<string>()
+    names.Add("gauge")
+    rt = Runtime("check", "", "", names, "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "", "")
+    check(VerdictOn("gauge = 1\nprint(gauge)\n", rt) == "1 not supported")
+    check(VerdictOn("mut gauge = 1\ngauge = 2\nprint(gauge)\n", rt) == "1 not supported")
+    check(VerdictOn("print(F(1))\nint F(int gauge) => gauge\n", rt) == "2 not supported")
+    check(VerdictOn("for gauge in 0..<2 \{\n    print(gauge)\n}\n", rt) == "1 not supported")
+    check(VerdictOn("gauges = 1\nprint(gauges)\n", rt) == "ok true")
+}
+
+test "a variable leaves sight at the end of its block, and its name may be declared again after it" {
+    check(Verdict("if true \{\n    x = 1\n    print(x)\n}\nprint(x)\n") == "5 unknown-name")
+    check(Verdict("if true \{\n    x = 1\n    print(x)\n}\nx = 2\nprint(x)\n") == "ok true")
+}
+
+test "a block opens on the line of its header" {
+    check(Verdict("if true\n\{\n    print(1)\n}\n") == "1 braces-required")
+    check(Verdict("data Bad(int N)\n\nint | Bad F(int i) \{\n    return Bad(i)\n}\n\nn = F(1) else\n\{\n    Bad => 0\n}\n\nprint(n)\n") == "7 braces-required")
+}
+
+test "a semicolon after a statement is semicolon, one inside parentheses syntax" {
+    check(Verdict("print(1);\n") == "1 semicolon")
+    check(Verdict("print(1; 2)\n") == "1 syntax")
+}
+
+test "break outside a loop is break-outside-loop" {
+    check(Verdict("print(1)\nbreak\n") == "2 break-outside-loop")
+}
+
+test "a break or a continue in an arm of an else in a while's condition is break-outside-loop" {
+    f = "data Bad(int N)\nint | Bad F(int i) => Bad(i)\n"
+    check(Verdict("{f}for i in 0..<3 \{\n    mut k = 0\n    while F(k) else \{\n        Bad => break\n    } < 5 \{\n        k = k + 1\n    }\n\n    print(i)\n}\n") == "6 break-outside-loop")
+    check(Verdict("{f}for i in 0..<3 \{\n    mut k = 0\n    while F(k) else \{\n        Bad => continue\n    } < 5 \{\n        k = k + 1\n    }\n\n    print(i)\n}\n") == "6 break-outside-loop")
+    check(Verdict("{f}for i in 0..<3 \{\n    mut k = 0\n    while k < 5 \{\n        n = F(k) else \{\n            Bad => break\n        }\n\n        k = k + n\n    }\n\n    print(i)\n}\n") == "ok true")
+}
+
+test "a condition of another type than bool is type-mismatch" {
+    check(Verdict("if 1 \{\n    print(1)\n}\n") == "1 type-mismatch")
+}
+
+test "constructs outside the subset are not supported" {
+    check(Verdict("x = [1]\nprint(x.IndexOf([1]))\n") == "2 not supported")
+    check(Verdict("print(\"a,b\".Split(\",\"))\n") == "ok true")
+    check(Verdict("x = 5m\nprint(x)\n") == "1 not supported")
+}
+
+test "a variable nothing reads is unused-variable, two of one scope not supported" {
+    check(Verdict("x = 1\n") == "1 unused-variable")
+    check(Verdict("print(1)\nif true \{\n    y = 2\n}\n") == "3 unused-variable")
+    check(Verdict("a = 1\nb = 2\n") == "1 not supported")
+    check(Verdict("data P(int X)\nmut p = P(1)\np.X = 2\n") == "ok true")
+    check(Verdict("print(F(1))\nint F(int n) => 1\n") == "ok true")
+}
+
+test "a function whose end can be reached, and a bare return in one, are missing-return" {
+    check(Verdict("print(F(1))\nint F(int n) \{\n    if n > 0 \{\n        return 1\n    }\n}\n") == "2 missing-return")
+    check(Verdict("print(F())\nint F() \{\n    return\n}\n") == "3 missing-return")
+    check(Verdict("print(F())\nint F() \{\n    if true \{\n        return 1\n    }\n}\n") == "ok true")
+    check(Verdict("print(1)\nint F() \{\n    while true \{\n    }\n}\n") == "ok true")
+    check(Verdict("print(F(1))\nint F(int n) \{\n    while true \{\n        if n > 0 \{\n            break\n        }\n    }\n}\n") == "2 missing-return")
+    check(Verdict("print(F(1))\nint F(int n) \{\n    if 1 == 1 \{\n        return 1\n    }\n}\n") == "2 not supported")
+    check(Verdict("data Bad(int N)\nint | Bad F(int i) => Bad(i)\nint G() \{\n    while true \{\n        n = F(2) else \{\n            Bad => break\n        }\n\n        print(n)\n    }\n}\n\nprint(G())\n") == "3 missing-return")
+    check(Verdict("data Bad(int N)\nvoid | Bad H(int i) \{\n    return Bad(i)\n}\nint G() \{\n    while true \{\n        H(2) else \{\n            Bad => \{\n                print(\"bad\")\n                break\n            }\n        }\n    }\n}\n\nprint(G())\n") == "5 missing-return")
+    check(Verdict("data Bad(int N)\nint | Bad F(int i) => Bad(i)\nint G() \{\n    while true \{\n        print(\"\{F(2) else \{ Bad => break }}\")\n    }\n}\n\nprint(G())\n") == "3 missing-return")
+}
+
+test "a long where an int stands is narrowing-conversion" {
+    check(Verdict("long a = 5\nint b = a\nprint(b)\n") == "2 narrowing-conversion")
+    check(Verdict("long a = 5\nint b = 1\nprint(a + b)\n") == "ok true")
+}
+
+test "a constant past an int is constant-overflow, a division by a constant zero constant-divide-by-zero" {
+    check(Verdict("int n = 3000000000\nprint(n)\n") == "1 constant-overflow")
+    check(Verdict("print(2147483647 + 1)\n") == "1 constant-overflow")
+    check(Verdict("print(F(3000000000))\nint F(int n) => n\n") == "1 constant-overflow")
+    check(Verdict("string s = 3000000000\nprint(s)\n") == "1 type-mismatch")
+    check(Verdict("int | long u = 3000000000\nprint(u)\n") == "ok true")
+    check(Verdict("int | string a = 3000000000\nprint(a)\n") == "1 constant-overflow")
+    check(Verdict("print(-2147483648)\n") == "ok true")
+    check(Verdict("x = 5\nprint(x / 0)\n") == "2 constant-divide-by-zero")
+    check(Verdict("print(1 % (2 - 2))\n") == "1 constant-divide-by-zero")
+    check(Verdict("enum Plan \{ Free = 0 }\nx = 5\nprint(x / Plan.Free.Number)\n") == "ok true")
+}
+
+test "a constant up to 2305843009213693952, the bound stage 1 folds a long in, is read, of 19 digits too, one past it is read alone and in a sum or a difference, constant-overflow past a long, and another operator of one is not supported" {
+    check(Verdict("long Big() => 2305843009213693952\nprint(Big())\n") == "ok true")
+    check(Verdict("print(long(1000000000000000000) + 1)\n") == "ok true")
+    check(Verdict("print(long(2305843009213693952) - 1)\n") == "ok true")
+    check(Verdict("long Big() => -2305843009213693952\nprint(Big())\n") == "ok true")
+    check(Writes("long Big() => 9223372036854775807\nprint(Big())\n", "ret i64 9223372036854775807"))
+    check(Writes("long Big() => 9223372036854775806 + 1\nprint(Big())\n", "ret i64 9223372036854775807"))
+    check(Writes("long Big() => 9223372036854775807 - 1\nprint(Big())\n", "ret i64 9223372036854775806"))
+    check(Verdict("long Big() => 9223372036854775807 + 1\nprint(Big())\n") == "1 constant-overflow")
+    check(Verdict("long Big() => 1 + 9223372036854775807\nprint(Big())\n") == "1 constant-overflow")
+    check(Verdict("long Big() => -2 - 9223372036854775807\nprint(Big())\n") == "1 constant-overflow")
+    check(Writes("long Big() => -1 - 9223372036854775807\nprint(Big())\n", "ret i64 -9223372036854775808"))
+    check(Verdict("long Big() => 9223372036854775807 * 1\nprint(Big())\n") == "1 not supported")
+    check(Verdict("long Big() => 9223372036854775807 >> 1\nprint(Big())\n") == "1 not supported")
+    check(Verdict("long Big() => 9223372036854775807 >> 10\nprint(Big())\n") == "1 not supported")
+    check(ErrorText("long Big() => ~2305843009213693953\nprint(Big())\n") == "`~` of a constant past 2305843009213693952, the bound this compiler folds a `long` in")
+    check(ErrorText("print(9223372036854775808 + 1)\n") == "a literal past 2305843009213693952, the bound this compiler folds a `long` in")
+    check(Verdict("print(9223372036854775808)\n") == "ok true")
+    check(Verdict("print(99999999999999999999)\n") == "1 constant-overflow")
+    check(Verdict("print(007)\n") == "ok true")
+}

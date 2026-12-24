@@ -1,0 +1,104 @@
+test "the text of a data value is written in one block of the runtime's room, its digits in place, and let go of" {
+    program = "data P(int X, string Y)\nprint(P(-1, \"a\"))\n"
+    check(Writes(program, " = call ptr @allocate(i64 "))
+    check(Writes(program, " = call i64 @digits(i64 "))
+    check(Writes(program, "  call void @write(ptr "))
+    check(Writes(program, "  call void @take(ptr "))
+    check(Writes(program, "  call void @release(%kz.str "))
+    check(Writes(program, "c\"P \{ X = \""))
+    check(Verdict("enum E \{ A, B }\nprint(E.A)\n") == "ok true")
+    check(!Writes("enum E \{ A, B }\nprint(E.A)\n", "@allocate"))
+}
+
+test "an escape is read as the C# lexer reads it, a brace after a backslash and a closing one alone are text, and another escape is unknown-escape" {
+    check(Writes("print(\"a\\x41\\tb\\\{c}}\")\n", "c\"aA\\09b\{c}}\""))
+    check(Verdict("print(\"a\\x41\\tb\\\{c}}\")\n") == "ok true")
+    check(Verdict("print(\"a\\qb\")\n") == "1 unknown-escape")
+    check(Verdict("print(\"a\\xb\")\n") == "ok true")
+    check(Verdict("print(\"a\\x\")\n") == "1 unknown-escape")
+    check(Verdict("print(r\"\\d\")\n") == "1 not supported")
+    check(Verdict("print(r#\"\\d\"#)\n") == "1 not supported")
+}
+
+test "an escape of one character, four digits after u and eight after U writes the code point C# 12 gives it, and a surrogate is unknown-escape" {
+    check(Writes("print(\"\\0\\a\\b\\f\\r\\v\\'\")\n", "c\"\\00\\07\\08\\0C\\0D\\0B'\""))
+    check(Writes("print(\"\\u00E9\\U0001F600\")\n", "c\"\\C3\\A9\\F0\\9F\\98\\80\""))
+    check(Verdict("print(\"\\u00E9\\U0001F600\")\n") == "ok true")
+    check(Verdict("print(\"\\uD800\")\n") == "1 unknown-escape")
+    check(Verdict("print(\"\\U00110000\")\n") == "1 unknown-escape")
+    check(Verdict("print(\"\\u00E\")\n") == "1 unknown-escape")
+}
+
+test "a char and string.Join of a string are not supported" {
+    check(Verdict("c = 'a'\nprint(c)\n") == "1 not supported")
+    check(Verdict("print(string.Join(\",\", \"a\"))\n") == "1 not supported")
+}
+
+test "a hole that holds no expression, more than one or a bracket that closes none is syntax" {
+    check(Verdict("print(\"a\{}b\")\n") == "1 syntax")
+    check(Verdict("print(\"a\{ }b\")\n") == "1 syntax")
+    check(Verdict("print(\"\{1 2}\")\n") == "1 syntax")
+    check(Verdict("int a = \"t\"\nprint(a)\nprint(\"\{1 2}\")\n") == "3 syntax")
+    check(Verdict("print(\"\{:D}\")\n") == "1 syntax")
+    check(Verdict("print(\"\{1)}\")\n") == "1 syntax")
+    check(Verdict("print(\"\{(1 + 2) * 3}\")\n") == "ok true")
+}
+
+test "an interpolation writes its pieces in one block, and a hole of a string alone counts the string once more" {
+    check(Verdict("n = 5\nprint(\"n=\{n}!\")\n") == "ok true")
+    check(Writes("n = 5\nprint(\"n=\{n}!\")\n", " = call ptr @allocate(i64 "))
+    check(!Writes("n = 5\nprint(\"n=\{n}!\")\n", " = icmp eq i64 "))
+    check(Writes("s = \"x\"\nprint(\"\{s}\{s}\")\n", " = icmp eq i64 "))
+    check(Writes("s = \"x\"\nprint(\"\{s}\")\n", "  call void @\"retain.string\"(%kz.str "))
+    check(!Writes("s = \"x\"\nprint(\"\{s}!\")\n", "  call void @\"retain.string\"(%kz.str "))
+}
+
+test "a hole of a call with a void success is syntax at its line" {
+    check(Verdict("print(\"\{F()}\")\nvoid F() \{\n    print(1)\n}\n") == "1 syntax")
+}
+
+test "a number's format is written by the runtime, another format unknown-format, and a format of another value format-mismatch" {
+    check(Writes("n = 5\nprint(\"\{n:X4}\")\n", " = call %kz.str @\"rt.common.FormatHex.\"(i64 "))
+    check(Writes("n = 5\nprint(\"\{n:x}\")\n", " = zext i32 "))
+    check(Writes("n = 5\nprint(\"\{n:N2}\")\n", " = call %kz.str @\"rt.common.FormatLong.\"(i64 "))
+    check(Verdict("n = 5\nprint(\"\{n:Q}\")\n") == "2 unknown-format")
+    check(Verdict("n = 5\nprint(\"\{n:X123}\")\n") == "2 unknown-format")
+    check(Verdict("n = 5\nprint(\"\{n:D12}\")\n") == "ok true")
+    check(Verdict("s = \"a\"\nprint(\"\{s:D}\")\n") == "2 format-mismatch")
+}
+
+test "a string's search, part and trim are the runtime's, and an argument none of their forms takes is argument-mismatch" {
+    check(Writes("s = \"ab\"\nprint(s.Contains(\"b\"))\n", " = call i64 @\"std.Find.\"(ptr "))
+    check(Writes("s = \"ab\"\nprint(s.EndsWith(\"b\"))\n", " = call i1 @\"std.BytesAt.\"(ptr "))
+    check(Writes("s = \"ab\"\nprint(s.Substring(0, 1))\n", " = call i64 @\"std.SubstringCut.\"(ptr "))
+    check(Writes("s = \"ab\"\nprint(s.Substring(0, 1))\n", "  call void @\"rt.common.NotCharBoundary.\"(i64 "))
+    check(Writes("s = \" ab \"\nprint(s.Trim())\n", " = call i64 @\"std.TrimEnd.\"(ptr "))
+    check(Writes("s = \" ab \"\nprint(s.Trim())\n", " = call %kz.str @\"piece.string\"(%kz.str "))
+    check(Verdict("s = \"ab\"\nprint(s.Contains(5))\n") == "2 argument-mismatch")
+    check(Verdict("s = \"ab\"\nprint(s.Trim(5))\n") == "2 argument-mismatch")
+    check(Verdict("s = \"ab\"\nprint(s.Split(5))\n") == "2 argument-mismatch")
+    check(Verdict("s = \"ab\"\nprint(s.ToLower(1))\n") == "2 argument-mismatch")
+    check(Writes("s = \"ab\"\nprint(s.Split(\",\"))\n", " = call ptr @\"std.Split.\"(ptr "))
+    check(Verdict("s = \"ab\"\nprint(s.Contains())\n") == "2 argument-mismatch")
+    check(Verdict("enum Plan \{ Free = 1 }\nprint(Plan.From(1) == Plan.Free)\n") == "2 not supported")
+    check(Verdict("s = \"ab\"\nprint(s.Substring(1))\n") == "2 argument-mismatch")
+    check(Verdict("s = \"ab\"\nlong a = 0\nprint(s.Substring(a, 1))\n") == "3 narrowing-conversion")
+    check(Verdict("s = \"ab\"\nprint(s.IndexOf(\"b\"))\n") == "ok true")
+    check(Verdict("n = 1\nprint(n.Contains(\"b\"))\n") == "2 not supported")
+    check(Verdict("s = \"ab\"\nprint(s.Substring(\"a\", 1))\n") == "2 not supported")
+}
+
+test "strings are ordered by their bytes" {
+    check(Writes("print(\"a\" < \"b\")\n", " = call i32 @\"rt.common.Order.\"(%kz.str "))
+    check(Writes("print(\"a\" >= \"b\")\n", " = icmp sge i32 "))
+}
+
+test "a string a variable, a field or a case holds is let go of where its holder ends or takes another" {
+    program = "mut s = \"a\{1}\"\ns = \"\{s}b\"\nprint(s)\n"
+    check(Writes(program, "  store %kz.str %t"))
+    check(Writes(program, "  call void @release(%kz.str "))
+    record = "data B(string T)\nmut b = B(\"\{1}\")\nb.T = \"c\"\nprint(b.T)\n"
+    check(Writes(record, "define internal void @\"stage1.release.B\"("))
+    check(Writes(record, "  call void @\"stage1.release.B\"("))
+    check(!Writes("data B(int T)\nb = B(1)\nprint(b.T)\n", "stage1.release.B"))
+}

@@ -1,0 +1,445 @@
+test "?? gives its left side's value where it is not null, else its right side, of the left side's type without null where the right side goes there" {
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] ?? 1)\nprint(m[\"a\"] ?? m[\"b\"] ?? 2)\n") == "ok true")
+    check(Verdict("string? F() => null\nprint(F() ?? \"x\")\n") == "ok true")
+    check(Verdict("n = 5\nprint(n ?? 0)\n") == "2 type-mismatch")
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] ?? \"x\")\n") == "2 type-mismatch")
+    check(Verdict("m = Map<string, long>()\nint n = 1\nprint(m[\"a\"] ?? n)\n") == "ok true")
+    check(Verdict("m = Map<string, int>()\nlong n = 1\nprint(m[\"a\"] ?? n)\n") == "3 narrowing-conversion")
+}
+
+test "null is a value of a nullable type alone, tested with == and !=, and a nullable value under another operator is nullable-unchecked" {
+    check(Verdict("string s = null\nprint(s)\n") == "1 type-mismatch")
+    check(Verdict("x = null\nprint(1)\n") == "1 not supported")
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] == null)\nprint(null != m[\"a\"])\n") == "ok true")
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] < null)\n") == "2 type-mismatch")
+    check(Verdict("x = 5\nprint(x == null)\n") == "2 type-mismatch")
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] + 1)\n") == "2 nullable-unchecked")
+    check(Verdict("m = Map<string, int>()\nprint(1 < m[\"a\"])\n") == "2 nullable-unchecked")
+}
+
+test "== and != of a nullable value are lifted: null equals null alone, and two values compare as their type does" {
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] == 1)\nprint(m[\"a\"] != m[\"b\"])\n") == "ok true")
+    check(Writes("long? F() => 1\nint n = 2\nprint(F() == n)\n", " = sext i32 %"))
+    check(Verdict("m = Map<string, int>()\nprint(m[\"a\"] == \"x\")\n") == "2 not supported")
+}
+
+test "a test of null narrows a variable on the way it shows, to the end of its block, and a narrowed variable is read from its room (N3)" {
+    p = "m = Map<string, int>()\nx = m[\"a\"]\n"
+    check(Verdict("{p}if x != null \{\n    print(x + 1)\n}\n") == "ok true")
+    check(Verdict("{p}if x != null \{\n    print(1)\n} else \{\n    print(x + 1)\n}\n") == "6 nullable-unchecked")
+    check(Verdict("{p}if x == null \{\n    print(0)\n} else \{\n    print(x + 1)\n}\n") == "ok true")
+    check(Verdict("{p}if x == null \{\n    print(x + 1)\n}\n") == "4 nullable-unchecked")
+    check(Verdict("{p}if x != null \{\n    print(x + 1)\n}\nprint(x + 1)\n") == "6 nullable-unchecked")
+    check(Writes("{p}if x != null \{\n    print(x + 1)\n}\n", "getelementptr %\"stage1.u.int|null\", ptr %v2, i32 0, i32 1"))
+    check(Verdict("data P(int? N)\np = P(null)\nprint(p.N == null)\n") == "ok true")
+    check(Verdict("{p}print(1)\n") == "2 unused-variable")
+}
+
+test "after an if hold what the ways that reach its end keep, and a way a constant closes keeps nothing (N3, N7)" {
+    p = "m = Map<string, int>()\nmut x = m[\"a\"]\n"
+    q = "m = Map<string, int>()\nmut int? x = 1\n"
+    check(Verdict("int F(Map<string, int> m) \{\n    x = m[\"a\"]\n    if x == null \{\n        return 0\n    }\n    return x + 1\n}\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{p}if x == null \{\n    x = 1\n}\nprint(x + 1)\n") == "ok true")
+    check(Verdict("{p}if x == null \{\n    print(0)\n}\nprint(x + 1)\n") == "6 nullable-unchecked")
+    check(Verdict("{q}if false \{\n    x = m[\"a\"]\n}\nprint(x + 1)\n") == "ok true")
+    check(Verdict("{q}if true \{\n    x = 2\n} else \{\n    x = m[\"a\"]\n}\nprint(x + 1)\n") == "ok true")
+    check(Verdict("{q}if 1 == 2 \{\n    x = m[\"a\"]\n}\nprint(x + 1)\n") == "3 not supported")
+}
+
+test "&&, || and ! narrow as the C# checker reads them, and a test kept in a variable or compared narrows nothing (N3)" {
+    p = "m = Map<string, int>()\nx = m[\"a\"]\n"
+    check(Verdict("{p}if x != null && x > 0 \{\n    print(x + 1)\n}\n") == "ok true")
+    check(Verdict("{p}if x != null && x > 0 \{\n    print(x + 1)\n}\nprint(x + 1)\n") == "6 nullable-unchecked")
+    check(Verdict("int F(Map<string, int> m) \{\n    x = m[\"a\"]\n    if x == null || x < 0 \{\n        return 0\n    }\n    return x\n}\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{p}if x != null || 1 > 0 \{\n    print(x + 1)\n}\n") == "4 nullable-unchecked")
+    check(Verdict("{p}if !(x == null) \{\n    print(x + 1)\n}\n") == "ok true")
+    check(Verdict("int F(Map<string, int> m) \{\n    x = m[\"a\"]\n    if !(x != null && x > 0) \{\n        return 0\n    }\n    return x\n}\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{p}t = x != null\nif t \{\n    print(x + 1)\n}\n") == "5 nullable-unchecked")
+    check(Verdict("{p}if (x != null) == true \{\n    print(x + 1)\n}\n") == "4 nullable-unchecked")
+}
+
+test "== of a nullable value and a value of its type shows the nullable one is not null where they are equal (N3, N7)" {
+    p = "m = Map<string, int>()\nx = m[\"a\"]\n"
+    check(Verdict("{p}if x == 2 \{\n    print(x + 1)\n}\n") == "ok true")
+    check(Verdict("{p}if x != 2 \{\n    print(x + 1)\n}\n") == "4 nullable-unchecked")
+    check(Verdict("{p}if x != 2 \{\n    print(0)\n} else \{\n    print(x + 1)\n}\n") == "ok true")
+    check(Verdict("{p}y = m[\"b\"]\nif x == y \{\n    print(x + 1)\n}\n") == "5 nullable-unchecked")
+}
+
+test "an assignment or a declaration of a value that is not null narrows its variable, and another ends what was known of it (N3)" {
+    check(Verdict("m = Map<string, int>()\nmut int? x = 1\nprint(x + 1)\nx = m[\"a\"]\nprint(x + 1)\n") == "5 nullable-unchecked")
+    check(Verdict("m = Map<string, int>()\nmut x = m[\"a\"]\nx = 2\nprint(x + 1)\n") == "ok true")
+    check(Verdict("int? a = null\nprint(a + 1)\n") == "2 nullable-unchecked")
+    check(Verdict("int? a = 5\nprint(a + 1)\n") == "ok true")
+    check(Verdict("mut int? a = 5\na = null\nprint(a + 1)\n") == "3 nullable-unchecked")
+    check(Verdict("int Twice(int n) => n * 2\nm = Map<string, int>()\nx = m[\"a\"]\nif x != null \{\n    print(Twice(x))\n}\n") == "ok true")
+    check(Verdict("int T(int n) => n\nstring T(string s) => s\nm = Map<string, int>()\nx = m[\"a\"]\nif x != null \{\n    print(T(x))\n}\n") == "ok true")
+}
+
+test "a loop's head holds what every way into it keeps, read again while a reading leaves it less, and after it holds what its condition's false and its breaks keep (N3)" {
+    q = "m = Map<string, int>()\nmut int? x = 1\n"
+    check(Verdict("m = Map<string, int>()\nfor i in 0..3 \{\n    x = m[\"a\"]\n    if x == null \{\n        continue\n    }\n    print(x + i)\n}\n") == "ok true")
+    check(Verdict("{q}mut i = 0\nwhile i < 3 \{\n    print(x + 1)\n    x = m[\"a\"]\n    i = i + 1\n}\n") == "5 nullable-unchecked")
+    check(Verdict("{q}mut i = 0\nwhile i < 3 \{\n    print(x + 1)\n    x = m[\"a\"]\n    if x == null \{\n        x = 0\n    }\n    i = i + 1\n}\nprint(x + 1)\n") == "ok true")
+    check(Verdict("mut m = Map<string, int>()\nm[\"a\"] = 3\nmut int? x = null\nwhile true \{\n    x = m[\"a\"]\n    if x != null \{\n        break\n    }\n}\nprint(x + 1)\n") == "ok true")
+    check(Verdict("m = Map<string, int>()\nmut x = m[\"a\"]\nwhile x == null \{\n    x = 1\n}\nprint(x + 1)\n") == "ok true")
+    check(Verdict("{q}mut i = 0\nwhile i < 3 \{\n    i = i + 1\n    if i == 2 \{\n        x = m[\"a\"]\n        break\n    }\n}\nprint(x + 1)\n") == "11 nullable-unchecked")
+    check(Verdict("mut int? x = 1\nmut i = 0\nwhile i < 3 \{\n    print(x + true)\n    i = i + 1\n}\n") == "3 not supported")
+    check(Verdict("{q}for i in 0..3 \{\n    x = m[\"a\"]\n}\nprint(x + 1)\n") == "6 nullable-unchecked")
+    check(Verdict("{q}for i in 0..3 \{\n    if false \{\n        x = m[\"a\"]\n        continue\n    }\n    print(x + i)\n}\n") == "ok true")
+    check(Verdict("{q}for v in [1, 2] \{\n    print(x + v)\n    x = m[\"a\"]\n}\n") == "4 nullable-unchecked")
+    check(Verdict("mut m = Map<string, int>()\nm[\"a\"] = 1\nmut int? x = 1\nfor k, v in m \{\n    print(x + v)\n    x = m[k]\n}\n") == "5 nullable-unchecked")
+    check(Verdict("m = Map<string, int>()\nmut x = m[\"a\"]\nwhile x != null \{\n    print(x + 1)\n    x = m[\"b\"]\n}\n") == "ok true")
+    check(Verdict("{q}for i in 0..3 \{\n    print(x + i)\n    if i == 1 \{\n        x = m[\"a\"]\n        continue\n    }\n}\n") == "4 nullable-unchecked")
+    check(Verdict("{q}for i in 0..3 \{\n    if i == 7 \{\n        x = m[\"a\"]\n        while true \{\n        }\n        continue\n    }\n    print(x + i)\n}\n") == "ok true")
+    check(Verdict("mut i = 0\nwhile 1 < 2 \{\n    i = i + 1\n    if i > 3 \{\n        break\n    }\n}\nprint(i)\n") == "ok true")
+    check(Verdict("mut n = 0\nfor k in 0..5 \{\n    n = n + k\n    if 1 == 1 \{\n        break\n    }\n}\nprint(n)\n") == "ok true")
+    check(Verdict("mut n = 0\nfor k in 0..5 \{\n    if 1 == 1 \{\n        continue\n    }\n    n = n + k\n}\nprint(n)\n") == "ok true")
+    h = "int F(Map<string, int> m) \{\n    mut x = m[\"a\"]\n    if x == null \{\n        return 0\n    }\n"
+    w = "{h}    mut i = 0\n    while 1 < 2 \{\n        i = i + 1\n        if i > 3 \{\n"
+    check(Verdict("{w}            break\n        }\n    }\n    return x + i\n}\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{w}            x = null\n            break\n        }\n    }\n    return x + i\n}\nprint(F(Map<string, int>()))\n") == "7 not supported")
+    check(Verdict("{h}    mut n = 0\n    for k in 0..3 \{\n        if 1 == 1 \{\n            continue\n        }\n        n = n + k\n    }\n    return x + n\n}\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{h}    for k in 0..3 \{\n        if 1 == 1 \{\n            x = null\n            continue\n        }\n    }\n    return x + 1\n}\nprint(F(Map<string, int>()))\n") == "6 not supported")
+    // the other two pairings of a loop and a jump of way 2, each with its control: a `continue` in a `while`, a `break` in a `for`
+    check(Verdict("{h}    mut i = 0\n    while i < 3 \{\n        i = i + 1\n        if 1 == 1 \{\n            continue\n        }\n    }\n    return x + 1\n}\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{h}    mut i = 0\n    while i < 3 \{\n        i = i + 1\n        if 1 == 1 \{\n            x = null\n            continue\n        }\n    }\n    return x + 1\n}\nprint(F(Map<string, int>()))\n") == "7 not supported")
+    check(Verdict("{h}    for k in 0..3 \{\n        if 1 == 1 \{\n            break\n        }\n    }\n    return x + 1\n}\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{h}    for k in 0..3 \{\n        if 1 == 1 \{\n            x = null\n            break\n        }\n    }\n    return x + 1\n}\nprint(F(Map<string, int>()))\n") == "6 not supported")
+}
+
+test "the arms of a match and of a postfix else each start with what held before them, and after them holds what every arm whose end is reached keeps (N3)" {
+    k = "enum K \{ A, B }\nm = Map<string, int>()\n"
+    c = "enum Bad \{ Wrong }\nvoid | Bad Check(int n) \{\n    if n > 0 \{\n        return\n    }\n    return Bad.Wrong\n}\n"
+    check(Verdict("{k}mut x = m[\"a\"]\nk = K.A\nmatch k \{\n    K.A => x = 1\n    K.B => x = 2\n}\nprint(x + 1)\n") == "ok true")
+    check(Verdict("{k}mut int? x = 1\nk = K.A\nmatch k \{\n    K.A => x = 1\n    K.B => x = m[\"a\"]\n}\nprint(x + 1)\n") == "9 nullable-unchecked")
+    check(Verdict("{k}mut x = m[\"a\"]\nk = K.B\nmatch k \{\n    K.A => x = 1\n    K.B => print(x + 1)\n}\n") == "7 nullable-unchecked")
+    check(Verdict("enum K \{ A, B }\nint F(K k, Map<string, int> m) \{\n    mut x = m[\"a\"]\n    match k \{\n        K.A => return 0\n        K.B => x = 2\n    }\n    return x + 1\n}\nprint(F(K.B, Map<string, int>()))\n") == "ok true")
+    check(Verdict("{c}void Show(int n, Map<string, int> m) \{\n    mut int? x = 1\n    Check(n) else \{\n        Bad => x = m[\"a\"]\n    }\n    print(x + 1)\n}\nShow(1, Map<string, int>())\n") == "13 nullable-unchecked")
+    check(Verdict("{c}void Show(int n, Map<string, int> m) \{\n    mut int? x = 1\n    Check(n) else \{\n        Bad => return\n    }\n    print(x + 1)\n}\nShow(1, Map<string, int>())\n") == "ok true")
+    check(Verdict("{c}void Show(int n, Map<string, int> m) \{\n    mut x = m[\"a\"]\n    Check(n) else \{\n        Bad => x = 1\n    }\n    print(x + 1)\n}\nShow(1, Map<string, int>())\n") == "13 nullable-unchecked")
+    check(Verdict("{c}void Show(int n, Map<string, int> m) \{\n    mut int? x = 1\n    Check(n) else \{\n        Bad => \{\n            x = m[\"a\"]\n            return\n        }\n    }\n    print(x + 1)\n}\nShow(1, Map<string, int>())\n") == "ok true")
+}
+
+test "a test and ?? read a narrowed variable as its declared type (N3)" {
+    p = "m = Map<string, int>()\nx = m[\"a\"]\n"
+    check(Verdict("{p}if x != null \{\n    y = x ?? 0\n    print(y + 1)\n}\n") == "ok true")
+    check(Verdict("{p}if x != null \{\n    if x != null \{\n        print(x + 1)\n    }\n}\n") == "ok true")
+}
+
+test "a value that may be null shows null where it is, else its value's text, with a format too, in a list and in a field (A4, X13)" {
+    p = "m = Map<string, int>()\nx = m[\"a\"]\n"
+    check(Verdict("{p}print(x)\nprint(\"\{x}\")\nprint(\"\{x:D3}\")\n") == "ok true")
+    check(Writes("{p}print(x)\n", "x i8] c\"null\""))
+    check(Writes("{p}print(\"\{x:D3}\")\n", "x i8] c\"null\""))
+    check(Writes("mut m = Map<string, byte>()\nm[\"a\"] = byte(200)\nx = m[\"a\"]\nprint(\"\{x:X}\")\n", " = zext i32 "))
+    check(Verdict("data U(string N, int? A)\nprint(U(\"a\", null))\n") == "ok true")
+    check(Verdict("List<int?> xs = [1, null]\nprint(xs)\n") == "ok true")
+    check(Verdict("{p}print(\"\{x:Q}\")\n") == "3 unknown-format")
+    check(Verdict("m = Map<string, string>()\nx = m[\"a\"]\nprint(\"\{x:D3}\")\n") == "3 format-mismatch")
+    check(Verdict("m = Map<string, short>()\nx = m[\"a\"]\nprint(\"\{x:D3}\")\n") == "3 not supported")
+}
+
+test "an arm of null takes the case null of the subject and reaches nothing over a type without null, and an arm no null reaches knows the subject's path not null (N1, N3)" {
+    v = "void Show(int? x) \{\n    match x \{\n        null => "
+    check(Verdict("string? E(int id) \{\n    if id == 1 \{\n        return \"a\"\n    }\n    return null\n}\nmatch E(2) \{\n    null => print(\"none\")\n    string s => print(s.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("void Show(string s) \{\n    match s \{\n        null => print(\"none\")\n        string t => print(t.Bytes.Count)\n    }\n}\nShow(\"ab\")\n") == "ok true")
+    w = "void Show(string s) \{\n    match s \{\n        null => print(\"none\")\n        string t => print(t.Bytes.Count)\n    }\n}\nShow(\"ab\")\n"
+    check(Writes(w, "  br label %L3"))
+    check(!Writes(w, "  br label %L2"))
+    check(Verdict("void Show(string s) \{\n    match s \{\n        null => print(\"none\")\n        null => print(\"again\")\n        string t => print(t.Bytes.Count)\n    }\n}\nShow(\"ab\")\n") == "4 unreachable-arm")
+    check(Verdict("void Say(string t) \{\n    print(t)\n}\nvoid Show(string? s) \{\n    match s \{\n        null => print(\"none\")\n        else v => Say(v)\n    }\n}\nShow(null)\nShow(\"hello\")\n") == "ok true")
+    check(Verdict("void Show(string? s) \{\n    match s \{\n        string t => print(t)\n    }\n}\nShow(\"a\")\n") == "2 match-not-exhaustive")
+    check(Verdict("m = Map<string, int>()\nx = m[\"a\"]\nif x != null \{\n    match x \{\n        null => print(\"none\")\n        int n => print(n)\n    }\n}\nprint(0)\n") == "ok true")
+    check(Verdict("{v}print(\"none\")\n        int n => print(x + n)\n    }\n}\nShow(2)\nShow(null)\n") == "ok true")
+    check(Verdict("{v}print(\"none\")\n        else => print(x + 1)\n    }\n}\nShow(2)\nShow(null)\n") == "ok true")
+    check(Verdict("{v}print(x + 1)\n        else => print(0)\n    }\n}\nShow(2)\n") == "3 nullable-unchecked")
+    check(Verdict("void Show(int? x) \{\n    match x \{\n        3 => print(\"three\")\n        else => print(x + 1)\n    }\n}\nShow(3)\n") == "4 nullable-unchecked")
+    check(Verdict("void Show(int? x) \{\n    match x \{\n        int n => print(n)\n        else => print(x + 1)\n    }\n}\nShow(3)\n") == "4 nullable-unchecked")
+    check(Verdict("{v}print(\"none\")\n        3 => print(x + 1)\n        else => print(\"other\")\n    }\n}\nShow(3)\nShow(4)\nShow(null)\n") == "ok true")
+    check(Verdict("data User(string Name, int? Age)\nu = User(\"a\", 3)\nmatch u.Age \{\n    null => print(\"none\")\n    else => print(u.Age + 1)\n}\n") == "ok true")
+}
+
+test "IndexOf gives the position of the first part of a string or item of a list equal to its argument, an int? that is null where there is none (X1, X9, N1)" {
+    check(Writes("s = \"ab\"\nprint(s.IndexOf(\"b\"))\n", " = trunc i64 "))
+    check(Writes("s = \"ab\"\nprint(s.IndexOf(\"b\"))\n", " = icmp slt i32 "))
+    check(Writes("xs = [5, 6]\nprint(xs.IndexOf(6))\n", "  store i32 -1, ptr "))
+    check(Writes("xs = [5L, 6L]\nn = 6\nprint(xs.IndexOf(n) == null)\n", "  %t9 = sext i32 %t8 to i64"))
+    check(Verdict("xs = [5, 6]\nprint(xs.IndexOf(6) ?? -1)\nprint(xs.IndexOf(7) ?? -1)\n") == "ok true")
+    check(Verdict("b = \"ab\".Bytes\nprint(b.IndexOf(97))\n") == "2 argument-mismatch")
+    check(Verdict("xs = [5, 6]\nprint(xs.IndexOf(\"a\"))\n") == "2 not supported")
+    check(Verdict("xs = [5L, 6L]\nn = 6\nprint(xs.IndexOf(n))\n") == "ok true")
+}
+
+test "a field of a nullable type is read as the flow before it shows its path, and an assignment of the path or of its root ends that (N3, N7)" {
+    d = "data User(string Name, int? Age)\n"
+    check(Verdict("{d}u = User(\"a\", 3)\nif u.Age != null \{\n    print(1)\n    print(u.Age + 1)\n}\n") == "ok true")
+    check(Verdict("{d}u = User(\"a\", 3)\nprint(u.Age + 1)\n") == "3 nullable-unchecked")
+    check(Verdict("{d}mut u = User(\"a\", 3)\nif u.Age != null \{\n    u = User(\"b\", null)\n    print(u.Age + 1)\n}\n") == "5 nullable-unchecked")
+    check(Verdict("{d}mut u = User(\"a\", null)\nu.Age = 4\nprint(0)\nprint(u.Age + 1)\n") == "ok true")
+    check(Verdict("{d}mut u = User(\"a\", 3)\nif u.Age != null \{\n    u.Age = null\n    print(u.Age + 1)\n}\n") == "5 nullable-unchecked")
+    check(Verdict("data Inner(int? N)\ndata Outer(Inner? In)\no = Outer(Inner(2))\nif o.In != null \{\n    if o.In.N != null \{\n        print(o.In.N + 1)\n    }\n}\n") == "ok true")
+    check(Verdict("int T(int n) => n\nstring T(string s) => s\n{d}u = User(\"a\", 3)\nif u.Age != null \{\n    print(T(u.Age))\n}\n") == "ok true")
+    check(Writes("{d}u = User(\"a\", 3)\nif u.Age != null \{\n    print(u.Age + 1)\n}\n", "getelementptr %\"stage1.u.int|null\", ptr %v3, i32 0, i32 1"))
+}
+
+test "a T? of a list, of a block or of an instance is the address alone, its null the address 1 for a list and 0 for the others, as the C# emitter lays it out (N1)" {
+    n = "data Node(int Value, Node? Rest)\n"
+    check(Writes("{n}x = Node(1, null)\nprint(x.Rest == null)\n", "%\"stage1.u.Node|null\" = type ptr\n"))
+    check(Writes("{n}x = Node(1, null)\nprint(x.Rest == null)\n", "  store %\"stage1.u.Node|null\" null, ptr "))
+    check(Writes("{n}x = Node(1, null)\nprint(x.Rest == null)\n", " = icmp eq ptr %"))
+    check(Writes("{n}x = Node(1, null)\nprint(x.Rest == null)\n", ", i8 1, i8 "))
+    check(Writes("List<int>? xs = null\nprint(xs == null)\n", "%\"stage1.u.List<int>|null\" = type ptr\n"))
+    check(Writes("List<int>? xs = null\nprint(xs == null)\n", "  store %\"stage1.u.List<int>|null\" inttoptr (i64 1 to ptr), ptr "))
+    check(Writes("List<int>? xs = null\nprint(xs == null)\n", " = icmp eq ptr %t1, inttoptr (i64 1 to ptr)\n"))
+    // the null of a list holds no block, so nothing counts it
+    check(!Writes("List<int>? xs = null\nprint(xs == null)\n", "(%\"stage1.u.List<int>|null\" inttoptr (i64 1 to ptr))"))
+    // the value of `??` where it is not null is the address itself, and an item of a list of them a word
+    check(Writes("List<int>? xs = null\nprint(xs ?? [2])\n", " = icmp eq ptr %"))
+    check(!Writes("List<int>? xs = null\nprint(xs ?? [2])\n", "getelementptr %\"stage1.u.List<int>|null\""))
+    check(Writes("List<List<int>?> all = [null, [1]]\nprint(all)\n", "(i64 2, i64 8, ptr "))
+    check(Writes("class C(int N)\nC? c = null\nprint(c == null)\n", "%\"stage1.u.C|null\" = type ptr\n"))
+    // the line of the name stands before the structure that names it, which clang refuses before it
+    check(Writes("data Box(List<int>? Xs)\nb = Box([1])\nprint(b.Xs == null)\n", "%\"stage1.u.List<int>|null\" = type ptr\n%\"stage1.d.Box\" = type \{ %\"stage1.u.List<int>|null\" }\n"))
+    // a list held in a variable known not null is read from the place itself
+    check(Writes("List<int>? xs = [1]\nif xs != null \{\n    print(xs.Count)\n}\n", " = load ptr, ptr %v2\n"))
+    check(!Writes("List<int>? xs = [1]\nif xs != null \{\n    print(xs.Count)\n}\n", "getelementptr %\"stage1.u.List<int>|null\""))
+    // a union of an `int` keeps its tag and its room
+    check(Writes("m = Map<string, int>()\nx = m[\"a\"]\nprint(x)\n", "%\"stage1.u.int|null\" = type \{ i8, [1 x i32] }\n"))
+    check(Verdict("{n}x = Node(1, Node(2, null))\nr = x.Rest\nif r != null \{\n    print(r.Value)\n}\nprint(x.Rest ?? Node(0, null))\nprint(x)\n") == "ok true")
+    check(Verdict("List<int>? Make(bool some) \{\n    if some \{\n        return [1, 2]\n    }\n    return null\n}\nvoid Show(List<int>? xs) \{\n    print(xs ?? [])\n}\nShow(Make(true))\nList<List<int>?> all = [Make(false), Make(true)]\nprint(all)\n") == "ok true")
+}
+
+test "a?.M is null where a is and its member otherwise, xs?[i] null where the list is and its item otherwise, and a member after either is read from it, null where it is (N5)" {
+    u = "data User(string Name, string? Email)\nUser? Find(int id) \{\n    if id == 1 \{\n        return User(\"a\", \"b\")\n    }\n\n    return null\n}\n"
+    check(Verdict("{u}print(Find(1)?.Name.Bytes.Count ?? 0)\n") == "ok true")
+    check(Verdict("{u}print(Find(1)?.Email.Bytes.Count ?? 0)\n") == "9 nullable-unchecked")
+    check(Verdict("{u}x = Find(1)\nprint(x?.Email.Bytes.Count ?? 0)\n") == "10 nullable-unchecked")
+    check(Verdict("data Node(int Value, Node? Next)\nNode? head = null\nprint(head?.Next.Value)\n") == "3 nullable-unchecked")
+    check(Verdict("data Node(int Value, Node? Next)\nNode? head = null\nprint(head?.Next?.Value ?? 0)\n") == "ok true")
+    check(Verdict("List<int>? xs = [1]\nprint(xs?[0] ?? 0)\n") == "ok true")
+    check(Verdict("data P(int N)\np = P(1)\nprint(p?.N)\n") == "3 type-mismatch")
+    check(Verdict("xs = [1]\nprint(xs?[0])\n") == "2 type-mismatch")
+    check(Verdict("List<int>? xs = [1]\nprint(xs?[0..1])\n") == "2 not supported")
+    check(Verdict("m = Map<string, Map<string, int>>()\nn = m[\"a\"]\nprint(n?[\"k\"])\n") == "3 not supported")
+    check(Verdict("string? s = \"ab\"\nprint(s?[0])\n") == "2 string-index")
+    check(Verdict("data P(string Name)\nP? p = P(\"a\")\nprint((p?.Name).Bytes.Count)\n") == "3 not supported")
+    // a chain after a value in parentheses that is no link, `(p)?.Name`, is read as one without them, and the members after it too
+    check(Verdict("data P(string Name)\nP? p = P(\"a\")\nprint((p)?.Name.Bytes.Count ?? 0)\n") == "ok true")
+    check(Verdict("data P(List<int> Xs)\nP? p = P([1, 2])\nprint((p)?.Xs.Count ?? 0)\n") == "ok true")
+    // an index after a link, in the C# checker's words
+    check(ErrorText("data A(List<int> Items)\nA? a = A([1])\nprint(a?.Items[0] ?? 0)\n") == "an index after `?.` or `?[` (N5)")
+    check(ErrorText("List<List<int>>? xs = [[1, 2]]\nprint(xs?[0][1] ?? 0)\n") == "an index after `?.` or `?[` (N5)")
+    check(ErrorText("data A(List<int> Items)\nA? a = A([1, 2])\nprint(a?.Items[0..1])\n") == "an index after `?.` or `?[` (N5)")
+    check(Verdict("data A(List<int> Items)\nA? a = A([1])\nprint(a?.Items[0] ?? 0)\n") == "3 not supported")
+    check(Verdict("string? s = \"ab\"\nprint(s?.Contains(\"a\") ?? false)\n") == "ok true")
+    // an item after `?[` is no call, which would end what is known of a path through a mut field of an instance (N9)
+    check(Verdict("class C(mut int? N)\nc = C(3)\nList<int>? xs = [1]\nif c.N != null \{\n    y = xs?[0]\n    print(c.N + 1)\n    print(y)\n}\n") == "ok true")
+    // the test of `null` where the chain stops, and the member's string held with a count of its own
+    check(Writes("data P(int N)\nP? p = P(1)\nx = p?.N\nprint(x != null)\n", " = icmp eq i8 %t"))
+    check(Writes("data Box(string Text)\nBox? b = Box(\"x\")\nt = b?.Text\nprint(t != null)\n", "%\"stage1.d.Box\" %t9, 0\n  call void @\"retain.string\"(%kz.str %t10)\n"))
+}
+
+test "a?.M(x) is null where a is, its arguments not run, and the call of M on a's case otherwise, made nullable, and a call in a chain is read from the link before it, a void one as a statement (N5, M5, M7, N9)" {
+    n = "class Note(string Name) \{\n    pub void Say(string text) \{\n        print(text)\n    }\n\n    pub int Size() => 3\n}\n"
+    f = "List<int>? Make() \{\n    return [1]\n}\n"
+    // the statements of a chain that ends in a call, after a name, a call and a path of fields
+    check(Verdict("{n}Note? a = Note(\"a\")\na?.Say(\"one\")\n") == "ok true")
+    // a `null` receiver whose argument calls a function that prints: that the argument does not run there, the program of instances
+    // SelfHostTests runs holds, whose `spare?.Deposit(Ran(round), "r")` would print on every round whose `spare` is `null`
+    check(Verdict("{n}int Shout() \{\n    print(\"ran\")\n    return 1\n}\nNote? a = null\na?.Say(\"\{Shout()}\")\nprint(a?.Size() ?? -1)\n") == "ok true")
+    check(Verdict("{n}Note? Find() => Note(\"a\")\nFind()?.Say(\"one\")\n") == "ok true")
+    check(Verdict("{n}data Box(Note? N)\nb = Box(Note(\"a\"))\nb.N?.Say(\"one\")\n") == "ok true")
+    check(Verdict("data P(int N)\nP? p = P(1)\np?.N\n") == "3 not supported")
+    // its value, a `T?` as it is, and one read in the rest of the chain
+    check(Verdict("{n}Note? a = Note(\"a\")\nprint(a?.Size() ?? -1)\n") == "ok true")
+    check(Verdict("class F(int N) \{\n    pub string? Find(int k) => null\n}\nF? f = F(1)\nstring s = f?.Find(1) ?? \"-\"\nprint(s)\n") == "ok true")
+    check(Verdict("string? s = \" ab \"\nprint(s?.Trim().Bytes.Count ?? 0)\nprint(s?.Trim().Contains(\"a\") ?? false)\n") == "ok true")
+    check(Verdict("data User(string Name, string? Email)\nUser? u = User(\"a\", \"b\")\nprint(u?.Name.Contains(\"a\") ?? false)\n") == "ok true")
+    check(Verdict("List<int>? xs = [1]\nprint(xs?.Contains(1) ?? false)\nMap<string, int>? m = Map<string, int>()\nprint(m?.ContainsKey(\"a\") ?? false)\n") == "ok true")
+    // a call after a nullable member of the chain, on a value with no `null`, of a union's value and as a value of `void`
+    check(Verdict("data User(string Name, string? Email)\nUser? u = User(\"a\", \"b\")\nprint(u?.Email.Contains(\"@\") ?? false)\n") == "3 nullable-unchecked")
+    check(Verdict("s = \"ab\"\nprint(s?.Contains(\"a\"))\n") == "2 type-mismatch")
+    check(Verdict("data Failed(string Why)\nclass P(int N) \{\n    pub int | Failed Read(int n) => n\n}\nP? p = P(3)\nprint(p?.Read(1))\n") == "6 not supported")
+    check(Verdict("{n}Note? a = Note(\"a\")\nx = a?.Say(\"one\")\nprint(1)\nprint(x)\n") == "9 not supported")
+    // a member that changes a list or a map: no `mut` variable reaches a call's value or a variable without `mut`, a place is not read
+    check(Verdict("{f}Make()?.Add(2)\n") == "4 mut-required")
+    check(Verdict("Map<string, int>? Make() => Map<string, int>()\nMake()?.Remove(\"a\")\n") == "2 mut-required")
+    check(Verdict("List<int>? xs = [1]\nxs?.Add(2)\nprint(xs ?? [])\n") == "2 mut-required")
+    check(Verdict("Map<string, int>? q = Map<string, int>()\nq?.Clear()\n") == "2 mut-required")
+    check(Verdict("mut List<int>? xs = [1]\nxs?.Add(2)\nprint(xs ?? [])\n") == "2 not supported")
+    check(Verdict("string? s = \" a \"\ns?.Split(\" \").Add(\"b\")\n") == "2 mut-required")
+    check(Verdict("{f}Make()?.Add(2, 3)\n") == "4 argument-mismatch")
+    check(Verdict("{f}Make()?.Add(\"a\")\n") == "4 type-mismatch")
+    // an argument that changes a list or a map on the chain's path, from its variable or through a field, which the C# checker refuses
+    // as `changed-while-held` (M7): no change through a nullable variable or path is read
+    check(Verdict("mut Map<string, int>? m = Map<string, int>()\nif m != null \{\n    print(m?.ContainsKey(\"\{m.Remove(\"a\")}\"))\n}\n") == "3 not supported")
+    check(Verdict("data Bag(Map<string, int> M)\nmut Bag? b = Bag(Map<string, int>())\nif b != null \{\n    print(b?.M.ContainsKey(\"\{b.M.Remove(\"a\")}\"))\n}\n") == "4 not supported")
+    // a test of a chain's call shows nothing of its way, and the call ends what is known of a path through a mut field where it runs
+    // code of the program (N3, N9)
+    check(Verdict("class Account(mut int? N) \{\n    pub int Two() => 2\n}\na = Account(3)\nAccount? s = a\nif a.N != null \{\n    b = s?.Two()\n    print(a.N + 1)\n    print(b)\n}\n") == "8 nullable-unchecked")
+    check(Verdict("string? Find() => \"ab\"\ns = Find()\nif s?.Contains(\"a\") != null \{\n    print(s.Bytes.Count)\n}\n") == "4 nullable-unchecked")
+    check(Verdict("class Account(mut int? N)\na = Account(3)\nstring? s = \"ab\"\nif a.N != null \{\n    b = s?.Trim().Bytes.Count\n    print(a.N + 1)\n    print(b)\n}\n") == "ok true")
+    // the test of `null` that skips the call, its arguments with it, and the value where the chain did not stop
+    check(Writes("string? s = \"ab\"\nt = s?.Contains(\"a\")\nprint(t != null)\n", " = icmp eq i8 %t"))
+    check(Writes("string? s = \"ab\"\nt = s?.Contains(\"a\")\nprint(t != null)\n", "  store %\"stage1.u.bool|null\" "))
+    // the field of an instance a call after `?.` is made on is held with a count of its own while its argument sets the field
+    check(Verdict("class Box(mut string? Text) \{\n    pub string Drop() \{\n        Text = null\n        return \"y\"\n    }\n}\nb = Box(\"x\{1}y\")\nprint(b.Text?.Contains(b.Drop()) ?? false)\n") == "ok true")
+}
+
+test "(int | string)? is int | string | null: a match takes its null in an arm, a test leaves the union, and a call after ?. kept whole by a match adds null among its cases (N1, N3, N5, N8)" {
+    f = "(int | string)? Find(int id) \{\n    if id == 1 \{\n        return 7\n    }\n\n    return null\n}\n"
+    // a result, a parameter, a field, a list's item and a declaration of the type in parentheses
+    check(Verdict("{f}match Find(1) \{\n    null => print(\"none\")\n    int n => print(n)\n    string s => print(s)\n}\n") == "ok true")
+    check(Verdict("void Show((int | string)? v) \{\n    print(v)\n}\nShow(null)\ndata Box((int | string)? V)\nb = Box(\"b\")\nShow(b.V)\nList<(int | string)?> xs = [1, null]\nprint(xs)\n") == "ok true")
+    check(Verdict("(int | string)? z = null\nprint(z == null)\nmut (int | string)? y = 1\ny = \"s\"\nprint(y)\n") == "ok true")
+    check(Verdict("(int) One() => 1\nprint(One())\n") == "ok true")
+    // a test leaves the union, whose `match` needs no `null` arm, and a `match` without one is not exhaustive
+    check(Verdict("{f}x = Find(1)\nif x != null \{\n    match x \{\n        int n => print(n + 1)\n        string s => print(s)\n    }\n}\n") == "ok true")
+    check(Verdict("{f}match Find(1) \{\n    int n => print(n)\n    string s => print(s)\n}\n") == "8 match-not-exhaustive")
+    check(Verdict("{f}print(Find(1) ?? 0)\nprint(Find(2) == null)\n") == "ok true")
+    // the value a test leaves read case by case from the nullable union's value, never as a union from its room
+    check(Verdict("data Box((int | string)? V)\nb = Box(3)\nif b.V != null \{\n    v = b.V\n    print(v)\n}\n") == "ok true")
+    check(!Writes("data Box((int | string)? V)\nb = Box(3)\nif b.V != null \{\n    v = b.V\n    print(v)\n}\n", " = load %\"stage1.u.int|string\", ptr %t"))
+    check(Verdict("{f}x = Find(1)\nif x != null \{\n    v = x\n    print(v)\n}\n") == "ok true")
+    check(!Writes("{f}x = Find(1)\nif x != null \{\n    v = x\n    print(v)\n}\n", " = load %\"stage1.u.int|string\", ptr %t"))
+    // a union of outcomes with `null` among its cases is no list of outcomes, and a call gives it whole (N8)
+    check(Verdict("data Failed(string Why)\n(int | Failed)? Read(int n) => null\nx = Read(1)\nprint(x == null)\n") == "ok true")
+    // a map of such values is not read
+    check(Verdict("m = Map<string, (int | string)?>()\nprint(m.Count)\n") == "1 not supported")
+    // a call after `?.` whose result is a union of outcomes, kept whole by a `match` as the subject of one keeps a call's (O4), and
+    // read nowhere else
+    p = "data Failed(string Why)\nclass P(int N) \{\n    pub int | Failed Read(int n) => n\n}\n"
+    check(Verdict("{p}void Show(P? p) \{\n    match p?.Read(1) \{\n        int got => print(got)\n        Failed f => print(f.Why)\n        null => print(\"none\")\n    }\n}\nShow(null)\n") == "ok true")
+    check(Verdict("{p}P? p = P(3)\nx = p?.Read(1)\nprint(1)\nprint(x)\n") == "6 not supported")
+}
+
+test "a test of a chain of ?. shows every path on its way not null, read after a dot too, and one through a mut field of an instance ends at a call (N3, N5, N9)" {
+    u = "data User(string Name, string? Email)\nUser? Find() => User(\"a\", \"b\")\nu = Find()\n"
+    check(Verdict("{u}if u?.Email != null \{\n    print(u.Name)\n    print(u?.Email.Bytes.Count ?? 0)\n}\n") == "ok true")
+    check(Verdict("{u}if u?.Email != null \{\n    print(u.Email.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("{u}if u?.Email == null \{\n    print(u.Name)\n}\n") == "5 nullable-unchecked")
+    check(Verdict("List<int>? F() => [1]\nxs = F()\nif xs?[0] != null \{\n    print(xs.Count)\n}\n") == "ok true")
+    check(Verdict("List<int>? F() => [1]\nxs = F()\nif xs?[0] == null \{\n    print(xs.Count)\n}\n") == "4 nullable-unchecked")
+    check(Verdict("class C(mut string? Note)\nvoid Touch() \{\n}\nC? c = C(\"n\")\nif c?.Note != null \{\n    Touch()\n    print(c?.Note.Bytes.Count ?? 0)\n}\n") == "7 nullable-unchecked")
+    check(Verdict("class C(mut string? Note)\nC? c = C(\"n\")\nif c?.Note != null \{\n    print(1)\n    print(c?.Note.Bytes.Count ?? 0)\n}\n") == "ok true")
+    check(Verdict("class C(string? Note)\nC? c = C(\"n\")\nif c?.Note != null \{\n    print(1)\n    print(c?.Note.Bytes.Count ?? 0)\n}\n") == "ok true")
+}
+
+test "what is known of a path through a mut field of an instance ends at a call and after the value of an assignment, a field named alone in a method among them (N9)" {
+    c = "class Account(mut int? N)\na = Account(3)\n"
+    m = "class Account(mut int? N) \{\n    pub int Next() \{\n        if N != null \{\n"
+    check(Verdict("class Account(int? N)\na = Account(3)\nif a.N != null \{\n    print(1)\n    print(a.N + 1)\n}\n") == "ok true")
+    check(Verdict("{c}if a.N != null \{\n    print(1)\n    print(a.N + 1)\n}\n") == "ok true")
+    check(Verdict("{c}if a.N != null \{\n    print(a.N + a.N)\n}\n") == "ok true")
+    check(Verdict("{c}s = \"abc\"\nif a.N != null \{\n    b = s.Contains(\"b\")\n    print(a.N + 1)\n    print(b)\n}\n") == "ok true")
+    check(Verdict("{c}mut xs = [1]\nif a.N != null \{\n    xs.Add(2)\n    print(a.N + 1)\n}\n") == "ok true")
+    check(Verdict("class Account(mut int? N)\ndata P(int X)\na = Account(3)\nif a.N != null \{\n    p = P(1)\n    print(a.N + p.X)\n}\n") == "6 nullable-unchecked")
+    check(Verdict("{c}if a.N != null \{\n    w = long(2)\n    print(a.N + w)\n}\n") == "ok true")
+    check(Verdict("{c}xs = [5, 6]\nif a.N != null \{\n    y = xs[1]\n    print(a.N + y)\n}\n") == "ok true")
+    check(Verdict("{c}xs = [1, 2, 3]\nif a.N != null \{\n    ys = xs[0..1]\n    n = a.N + ys.Count\n    print(n)\n}\n") == "ok true")
+    check(Verdict("{c}if a.N != null \{\n    ys = [1, 2]\n    print(a.N + ys.Count)\n}\n") == "ok true")
+    check(Verdict("{c}if a.N != null \{\n    d = 2s\n    n = a.N + 1\n    print(n)\n    print(d > 1s)\n}\n") == "ok true")
+    check(Verdict("{c}if a.N != null \{\n    match 2s \{\n        else => \{\n        }\n    }\n    n = a.N + 1\n    print(n)\n}\n") == "ok true")
+    check(Verdict("{c}if a.N != null \{\n    s = \"x\{1}\"\n    print(a.N + s.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("class Account(mut int? N)\nclass T(int K) \{\n    pub string Text() => \"t\"\n}\na = Account(3)\nt = T(1)\nif a.N != null \{\n    s = \"\{t}\"\n    print(a.N + s.Bytes.Count)\n}\n") == "9 nullable-unchecked")
+    check(Verdict("{c}mut k = 1\nif a.N != null \{\n    k = 2\n    print(a.N + k)\n}\n") == "ok true")
+    check(Verdict("class Account(mut int? N)\ndata User(string Name, int Age)\na = Account(3)\nmut u = User(\"x\", 1)\nif a.N != null \{\n    u.Age = 2\n    print(a.N + u.Age)\n}\n") == "7 nullable-unchecked")
+    check(Verdict("class Account(mut int? N)\nclass Other(mut int K)\na = Account(3)\nb = Other(1)\nif a.N != null \{\n    b.K = 2\n    print(a.N + b.K)\n}\n") == "7 nullable-unchecked")
+    check(Verdict("class Account(mut string? Email)\nmut acc = Account(null)\nacc.Email = \"xy\"\nprint(acc.Email.Bytes.Count)\n") == "ok true")
+    check(Verdict("class Account(mut int? N)\na = Account(null)\na.N = 4\nprint(0)\nprint(a.N + 1)\n") == "ok true")
+    check(Verdict("class Account(mut int? N)\nvoid Touch() \{\n}\na = Account(null)\na.N = 4\nTouch()\nprint(a.N + 1)\n") == "7 nullable-unchecked")
+    check(Verdict("class Account(mut int? N)\nmut a = Account(3)\nif a.N != null \{\n    a = Account(null)\n    print(a.N + 1)\n}\n") == "5 nullable-unchecked")
+    check(Verdict("{m}            return N + 1\n        }\n        return 0\n    }\n}\nprint(Account(3).Next())\n") == "ok true")
+    check(Verdict("{m}            print(\"x\")\n            return N + 1\n        }\n        return 0\n    }\n}\nprint(Account(4).Next())\n") == "ok true")
+    check(Verdict("{m}            N = null\n            return N + 1\n        }\n        return 0\n    }\n}\nprint(Account(4).Next())\n") == "5 nullable-unchecked")
+    check(Verdict("class Account(mut int? N) \{\n    pub int Set() \{\n        N = 5\n        return N + 1\n    }\n}\nprint(Account(null).Set())\n") == "ok true")
+}
+
+test "a call that runs no code of the program keeps what is known of a path through a mut field, and one of a function, one given an instance and an assignment of a mut parameter end it (N9)" {
+    head = "class K(mut int Id) equal by Id\nclass A(mut string? E)\nint Note(bool b) => 1\nList<int>? Some() => [1]\na = A(\"x\")\nk = K(1)\nmut xs = [1]\nmut ks = [k]\nmut m = Map<int, int>()\nif a.E != null \{\n    "
+    shown = "\n    print(a.E.Bytes.Count)\n}\nprint(xs.Count + ks.Count + m.Count + k.Id)\nprint(Some()?.Count ?? Note(true))\n"
+    for kept in ["xs.Clear()", "xs.Insert(0, 2)", "xs.AddRange([2])", "xs.RemoveAt(0)", "xs = [2]", "ks.Clear()", "m.Remove(1)", "m.Clear()", "print(m.ContainsKey(1))", "print(xs.Contains(1))", "print(xs.IndexOf(1))", "print(\"ab\".Trim())", "print(string.Join(\",\", [\"a\"]))", "print(List<int>().Count)", "print(Map<int, int>().Count)"] {
+        check(Verdict("{head}{kept}{shown}") == "ok true")
+    }
+
+    for ended in ["Note(true)", "ks.Add(k)", "ks.Insert(0, k)", "ks.AddRange([k])", "print(ks.Contains(k))", "print(ks.IndexOf(k))", "k.Id = 2"] {
+        check(Verdict("{head}{ended}{shown}") == "12 nullable-unchecked")
+    }
+
+    // a write into a list or a map a variable holds keeps it, and one a field of an instance holds, named alone in a method too, ends it
+    held = "class A(mut string? E, mut List<int> L, mut Map<int, int> M) \{\n    pub void Put() \{\n        if E != null \{\n            L[0] = 1\n            print(E.Bytes.Count)\n        }\n    }\n}\na = A(\"x\", [1], Map<int, int>())\nmut xs = [1]\nmut m = Map<int, int>()\nif a.E != null \{\n    "
+    alone = held.Replace("L[0] = 1", "print(1)")
+    rest = "\n    print(a.E.Bytes.Count)\n}\nprint(xs.Count + m.Count)\na.Put()\n"
+    check(Verdict("{alone}xs[0] = 2{rest}") == "ok true" && Verdict("{alone}m[1] = 2{rest}") == "ok true")
+    check(Verdict("{alone}a.L[0] = 2{rest}") == "14 nullable-unchecked" && Verdict("{alone}a.M[1] = 2{rest}") == "14 nullable-unchecked")
+    check(Verdict("{held}print(1){rest}") == "5 nullable-unchecked")
+
+    // a quiet call among a function's arguments, one of a chain too, leaves the function's call an end
+    check(Verdict("{head}Note(xs.Contains(1)){shown}") == "12 nullable-unchecked")
+    check(Verdict("{head}Note(Some()?.Contains(1) ?? true){shown}") == "12 nullable-unchecked")
+    p = "class A(mut string? E)\nvoid F(mut List<int> xs, A a) \{\n    if a.E != null \{\n        xs = [1]\n        print(a.E.Bytes.Count)\n    }\n}\nmut ys = [2]\nF(mut ys, A(\"x\"))\n"
+    check(Verdict(p) == "5 nullable-unchecked")
+    // the mark of a chain read as the start of a member chain ends with it, and a chain's own quiet call is no end where it is read whole
+    w = "class A(mut string? E)\nint Note(int n) => n\nvoid F(A a, string? s, List<int>? o) \{\n    if a.E != null \{\n        "
+    x = "\n        print(a.E.Bytes.Count)\n    }\n}\nF(A(\"x\"), \"y\", [1])\nprint(Note(1))\n"
+    check(Verdict("{w}Note(s?.Trim().Bytes.Count ?? 0){x}") == "6 nullable-unchecked")
+    check(Verdict("{w}print(s?.Trim().Bytes.Count ?? 0){x}") == "ok true")
+    check(Verdict("{w}print(o?.Contains(1) ?? false){x}") == "ok true")
+    // a comparison's paths: a quiet call on the other side ends a weak path it read and no strong one
+    check(Verdict("class A(mut string? E)\na = A(\"x\")\nif a.E == \" x\".Trim() \{\n    print(a.E.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nif p.W == o && p.W.Name == \"a\" \{\n    print(1)\n}\n") == "ok true")
+    check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nif p.W == Get() && p.W.Name == \"a\" \{\n    print(1)\n}\n") == "6 nullable-unchecked")
+    check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nxs = [o]\nif p.W == xs[\"\".Trim().Bytes.Count] && p.W.Name == \"a\" \{\n    print(1)\n}\n") == "7 nullable-unchecked")
+    // a condition's paths: a quiet call after the read keeps a strong path and not a weak one
+    check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nxs = [1]\nif p.W != null && xs.Contains(1) \{\n    print(p.W.Name)\n}\n") == "8 nullable-unchecked")
+    // the first line is the strong path's, the second an assignment of a variable of the function, which ends a weak path in the block
+    check(Verdict("class A(mut int? E)\na = A(1)\nxs = [1]\nif a.E == xs.IndexOf(1) \{\n    print(1)\n}\nif a.E != null && xs.Contains(1) \{\n    print(a.E + 1)\n}\n") == "ok true")
+    check(Verdict("class O(string Name)\nclass P(weak O? W)\nO Get() => O(\"a\")\no = Get()\np = P(o)\nmut n = 0\nif p.W != null \{\n    n = 1\n    print(p.W.Name)\n}\nprint(n)\n") == "9 nullable-unchecked")
+}
+
+test "a test shows no path a call can change that it read before a call it runs, on its other side or in the index of a ?[, and shows one it read after the call and one no call can change (N3, N9)" {
+    a = "class Account(mut string? Email)\nstring Clear(Account account) \{\n    account.Email = null\n    return \"x\"\n}\na = Account(\"x\")\n"
+    b = "class Bag(mut List<int>? Items)\nint Drop(Bag bag) \{\n    bag.Items = null\n    return 0\n}\nb = Bag([7])\n"
+    check(Verdict("{a}if a.Email == Clear(a) \{\n    print(a.Email.Bytes.Count)\n}\n") == "8 nullable-unchecked")
+    check(Verdict("{a}if a.Email != Clear(a) \{\n    print(0)\n} else \{\n    print(a.Email.Bytes.Count)\n}\n") == "10 nullable-unchecked")
+    check(Verdict("{a}if Clear(a) == a.Email \{\n    print(a.Email.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("{a}if a.Email == \"x\" \{\n    print(a.Email.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("{a}Clear(a)\nif \"x\" == a.Email \{\n    print(a.Email.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("class User(string? Email)\nstring Get() => \"x\"\nu = User(\"x\")\nif u.Email == Get() \{\n    print(u.Email.Bytes.Count)\n}\n") == "ok true")
+    check(Verdict("{b}if b.Items?[Drop(b)] != null \{\n    print(b.Items.Count)\n}\n") == "8 nullable-unchecked")
+    check(Verdict("{b}if b.Items?[Drop(b)] == null \{\n    print(0)\n} else \{\n    print(b.Items.Count)\n}\n") == "10 nullable-unchecked")
+    check(Verdict("{b}n = 7\nif b.Items?[Drop(b)] == n \{\n    print(b.Items.Count)\n}\n") == "9 nullable-unchecked")
+    check(Verdict("{b}n = 7\nif b.Items?[0] == n \{\n    print(b.Items.Count)\n}\n") == "ok true")
+    check(Verdict("{b}Drop(b)\nif b.Items?[0] != null \{\n    print(b.Items.Count)\n}\n") == "ok true")
+}
+
+test "a nullable value where its type stands, under an operator, as a condition, an index or a walk, or with a member, is nullable-unchecked at its line, where another type stands, or as an end of a range, type-mismatch (N2, C8)" {
+    p = "m = Map<string, int>()\nx = m[\"a\"]\n"
+    check(Verdict("{p}int n = x\nprint(n)\n") == "3 nullable-unchecked")
+    check(Verdict("{p}string s = x\nprint(s)\n") == "3 type-mismatch")
+    check(Verdict("int F(Map<string, int> m) \{\n    x = m[\"a\"]\n    return x\n}\nprint(F(Map<string, int>()))\n") == "3 nullable-unchecked")
+    check(Verdict("m = Map<string, bool>()\nb = m[\"a\"]\nif b \{\n    print(1)\n}\n") == "3 nullable-unchecked")
+    check(Verdict("m = Map<string, bool>()\nb = m[\"a\"]\nprint(b && true)\n") == "3 nullable-unchecked")
+    check(Verdict("m = Map<string, bool>()\nb = m[\"a\"]\nprint(true && b)\n") == "3 nullable-unchecked")
+    check(Verdict("{p}print(-x)\n") == "3 nullable-unchecked")
+    check(Verdict("{p}xs = [1]\nprint(xs[x])\n") == "4 nullable-unchecked")
+    check(Verdict("{p}for i in 0..x \{\n    print(i)\n}\n") == "3 type-mismatch")
+    check(Verdict("m = Map<string, string>()\ns = m[\"a\"]\nprint(s.Bytes.Count)\n") == "3 nullable-unchecked")
+    check(Verdict("m = Map<string, List<int>>()\nxs = m[\"a\"]\nfor v in xs \{\n    print(v)\n}\n") == "3 nullable-unchecked")
+}
+
+test "a mut parameter takes the place of the caller's variable, and mut stands before its argument alone" {
+    check(Verdict("void Fill(mut Map<string, int> m) \{\n    m[\"a\"] = 1\n}\nmut n = Map<string, int>()\nFill(mut n)\nprint(n.Count)\n") == "ok true")
+    check(Verdict("int Fill(mut List<int> xs) \{\n    xs.Add(1)\n    return xs.Count\n}\nmut n = List<int>()\nc = Fill(mut n)\nprint(c + n.Count)\n") == "ok true")
+    check(Verdict("int Fill(mut List<int> xs) \{\n    xs.Add(1)\n    return xs.Count\n}\nmut n = List<int>()\nint c = Fill(mut n)\nprint(c)\n") == "ok true")
+    check(Writes("void Fill(mut List<int> xs) \{\n    xs.Add(1)\n}\nmut n = List<int>()\nFill(mut n)\nprint(n.Count)\n", "(ptr %p0) uwtable"))
+    check(Verdict("void Fill(mut List<int> xs) \{\n    xs.Add(1)\n}\nmut n = List<int>()\nFill(n)\nprint(n.Count)\n") == "5 mut-at-call")
+    check(Verdict("void Fill(List<int> xs) \{\n    print(xs.Count)\n}\nmut n = List<int>()\nFill(mut n)\n") == "5 mut-at-call")
+    check(Verdict("void Fill(mut List<int> xs) \{\n    xs.Add(1)\n}\nn = List<int>()\nFill(mut n)\nprint(n.Count)\n") == "5 mut-required")
+    check(Verdict("void Fill(mut List<int> xs, mut List<int> ys) \{\n    xs.Add(1)\n}\nmut n = List<int>()\nFill(mut n, mut n)\nprint(n.Count)\n") == "5 mut-at-call")
+    check(Verdict("void Fill(mut List<int> xs) \{\n    xs.Add(1)\n}\nFill(mut [1])\n") == "4 mut-at-call")
+    check(Verdict("int Fill(mut List<int> xs) \{\n    xs.Add(1)\n    return 1\n}\nmut n = List<int>()\nprint(Fill(mut n))\n") == "6 not supported")
+    check(Verdict("void Fill(mut List<int> xs, int k) \{\n    xs.Add(k)\n}\nmut n = List<int>()\nFill(mut n, n.Count)\nprint(n.Count)\n") == "5 not supported")
+    check(Verdict("void Fill(mut int n) \{\n    print(n)\n}\n") == "1 not supported")
+}

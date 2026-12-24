@@ -1,0 +1,118 @@
+test "a map is made, written through a mut variable, read by its key, its count and its members, walked and printed" {
+    check(Verdict("mut m = Map<string, int>()\nm[\"a\"] = 1\nprint(m[\"a\"] ?? 0)\nprint(m.Count)\nprint(m.ContainsKey(\"a\"))\nprint(m.Remove(\"a\") ?? 0)\nm.Clear()\nfor k, v in m \{\n    print(\"\{k} \{v}\")\n}\nprint(m)\n") == "ok true")
+    check(Verdict("data P(Map<int, string> M)\nmut q = Map<int, string>()\nq[1] = \"a\"\np = P(q)\nprint(p.M[1] ?? \"\")\nprint(p)\n") == "ok true")
+    check(Verdict("class C(mut Map<long, bool> M)\nc = C(Map<long, bool>())\nc.M[1] = true\nprint(c.M.Count)\n") == "ok true")
+    check(Writes("mut m = Map<string, int>()\nm[\"a\"] = 1\nprint(m.Count)\n", " = call ptr @\"std.MapNew.\"(i64 "))
+    check(Writes("mut m = Map<string, int>()\nm[\"a\"] = 1\nprint(m.Count)\n", "call void @\"stage1.map.set.Map<string, int>\"(ptr %v"))
+    check(Writes("mut m = Map<string, int>()\nm[\"a\"] = 1\nprint(m.Count)\n", " = call i32 @\"std.MapCount.\"(ptr "))
+    check(Writes("m = Map<int, int>()\nprint(m[1] ?? 0)\n", " = call i64 @\"std.MapHash.\"(ptr %a0, ptr %v"))
+    check(Writes("m = Map<string, int>()\nprint(m[\"a\"] ?? 0)\n", " = and i64 %t"))
+}
+
+test "a map's entry is a key and a value, after the key's hash where the key is a string" {
+    check(Writes("m = Map<string, int>()\nprint(m.Count)\nprint(m[\"a\"] ?? 0)\n", "%\"stage1.e.Map<string, int>\" = type \{ i64, %kz.str, i32 }"))
+    check(Writes("m = Map<int, bool>()\nprint(m[1] ?? false)\n", "%\"stage1.e.Map<int, bool>\" = type \{ i32, i1 }"))
+}
+
+test "a map's probe hands a lookup past 65 groups to its far form, which rehashes the block where MapLongLookup says so" {
+    program = "m = Map<int, int>()\nprint(m[1] ?? 0)\n"
+    check(Writes(program, " = icmp eq i64 %t"))
+    check(Writes(program, ", 520\n"))
+    check(Writes(program, "noinline cold"))
+    check(Writes(program, " = call i1 @\"std.MapLongLookup.\"(ptr %a0)"))
+    check(Writes(program, "call void @\"stage1.map.rehash.Map<int, int>\"(ptr %a0)"))
+}
+
+test "a write into a map takes the key and the value over, copies a block other values hold and moves a block onto SipHash-1-3 past the bound" {
+    program = "mut m = Map<string, string>()\nm[\"a\"] = \"b\"\nprint(m.Count)\n"
+    check(Writes(program, " = call i1 @\"std.MapKeys.\"()"))
+    check(Writes(program, "call void @\"rt.common.RandomFailed.\"()"))
+    check(Writes(program, " = call ptr @\"std.MapCopy.\"(ptr "))
+    check(Writes(program, " = call ptr @\"std.MapGrow.\"(ptr "))
+    check(Writes(program, " = call i1 @\"std.MapTripped.\"(ptr "))
+    check(Writes(program, " = call ptr @\"std.MapSwitched.\"(ptr "))
+    check(Writes("mut m = Map<int, int>()\nm[1] = 2\nprint(m.Count)\n", "call ptr @\"stage1.map.grow.Map<int, int>\"(ptr "))
+    check(!Writes("mut m = Map<int, int>()\nm[1] = 2\nprint(m.Count)\n", "std.MapGrow."))
+}
+
+test "a map's key of a map is type-mismatch, a key of another type than an integer, a bool, an enum, a string or a class not supported, as a map or a nullable type as a case of a named union" {
+    check(Verdict("m = Map<Map<string, int>, bool>()\nprint(m.Count)\n") == "1 type-mismatch")
+    check(Verdict("union U(int, Map<string, int>)\nU u = 1\nprint(u)\n") == "1 not supported")
+    check(Verdict("union U(int, string?)\nU u = 1\nprint(u)\n") == "1 not supported")
+    check(Verdict("m = Map<List<int>, bool>()\nprint(m.Count)\n") == "1 not supported")
+    check(Verdict("m = Map<string, int | string>()\nprint(m.Count)\n") == "1 not supported")
+    check(Verdict("m = Map<string, int>(1)\nprint(m.Count)\n") == "1 argument-mismatch")
+}
+
+test "an instance is a map's key by its address, or by the hash of its fields that count, which the entry keeps, each of a key's type (K4, K5, M9)" {
+    address = "class T(mut int N)\nmut m = Map<T, int>()\nm[T(1)] = 1\nprint(m.Count)\n"
+    check(Writes(address, " = ptrtoint %\"stage1.d.T\" %"))
+    check(Writes(address, "%\"stage1.e.Map<T, int>\" = type \{ %\"stage1.d.T\", i32 }"))
+    fields = "class T(int N, string S) equal by S\nmut m = Map<T, int>()\nm[T(1, \"a\")] = 1\nprint(m.Count)\n"
+    check(Writes(fields, "%\"stage1.e.Map<T, int>\" = type \{ i64, %\"stage1.d.T\", i32 }"))
+    check(Writes(fields, " = call i64 @\"stage1.hash.T\"(ptr "))
+    check(Writes(fields, "  call void @\"std.HashStart.\"(ptr %a0, ptr %v"))
+    check(Writes(fields, "  call void @\"std.HashWord.\"(ptr %v"))
+    check(Writes(fields, " = call i64 @\"std.HashEnd.\"(ptr %v"))
+    check(Writes(fields, " = getelementptr %\"stage1.b.T\", ptr %a1, i32 0, i32 2\n"))
+    check(!Writes(fields, " = getelementptr %\"stage1.b.T\", ptr %a1, i32 0, i32 1\n"))
+    check(Verdict("class T(int N, double D)\nm = Map<T, int>()\nprint(m.Count)\n") == "2 not supported")
+    // compared by identity, whose fields no hash reads
+    check(Verdict("class T(int N, mut double D)\nm = Map<T, int>()\nprint(m.Count)\n") == "ok true")
+    check(Verdict("class T(Map<int, int> M)\nm = Map<T, int>()\nprint(m.Count)\n") == "2 type-mismatch")
+}
+
+test "a map keyed by a class whose equal by names a mut field is mutable-key at the type's line, held in a key not supported, and after an argument argument-mismatch (K12)" {
+    tag = "class T(mut string N) equal by N\n"
+    check(Verdict("{tag}m = Map<T, int>()\nprint(m.Count)\n") == "2 mutable-key")
+    check(Verdict("{tag}m = Map<T, int>(1)\nprint(m.Count)\n") == "2 argument-mismatch")
+    check(Verdict("{tag}class Out(T Held)\nm = Map<Out, int>()\nprint(m.Count)\n") == "3 not supported")
+    check(Verdict("{tag}int F(Map<T, int> m) => m.Count\nprint(1)\n") == "2 mutable-key")
+    check(Verdict("class T(mut string N, int Id) equal by Id\nm = Map<T, int>()\nprint(m.Count)\n") == "ok true")
+    // a field's type is read before the class after it has its fields
+    check(Verdict("class A(int N, List<Map<T, int>> M)\n{tag}print(1)\n") == "1 mutable-key")
+    check(Verdict("class A(Map<T, int>? M)\nclass T(double D)\nprint(1)\n") == "1 not supported")
+    check(Verdict("class A(Map<T, int> M)\nclass T(int D)\nprint(A(Map<T, int>()).M.Count)\n") == "ok true")
+}
+
+test "a change of a map through a variable without mut is mut-required, and a write of its entry assign-immutable" {
+    check(Verdict("m = Map<string, int>()\nm[\"a\"] = 1\nprint(m.Count)\n") == "2 assign-immutable")
+    check(Verdict("m = Map<string, int>()\nprint(m.Remove(\"a\") ?? 0)\n") == "2 mut-required")
+    check(Verdict("m = Map<string, int>()\nm.Clear()\nprint(m.Count)\n") == "2 mut-required")
+    check(Verdict("m = Map<string, int>()\nm[\"a\"] = \"b\"\nprint(m.Count)\n") == "2 not supported")
+    check(Verdict("mut m = Map<string, int>()\nm[\"a\"] = \"b\"\nprint(m.Count)\n") == "2 type-mismatch")
+    check(Said("m = Map<string, int>()\nprint(m.Remove(\"a\") ?? 0)\n") == "`m` was declared without `mut`, and the call changes its map (M5, M7)")
+    check(Said("m = Map<string, int>()\nm.Clear()\nprint(m.Count)\n") == "`m` was declared without `mut`, and the call changes its map (M5, M7)")
+    check(Said("m = Map<string, int>()\nm[\"a\"] = 1\nprint(m.Count)\n") == "`m` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+}
+
+test "a map's text is its entries' between brackets, joined by the runtime, and the walk counts itself on the block" {
+    program = "mut m = Map<string, int>()\nm[\"a\"] = 1\nprint(m)\n"
+    check(Writes(program, " = call %kz.str @\"stage1.map.text.Map<string, int>\"(ptr "))
+    check(Writes(program, "call void @\"std.MapWalk.\"(ptr %a0, i32 1)"))
+    check(Writes(program, "call void @\"std.MapWalk.\"(ptr %a0, i32 -1)"))
+    check(Writes(program, " = call %kz.str @\"rt.common.ListText.\"(ptr "))
+}
+
+test "a loop over a map holds its block and ends its walk at its end, a break and a return" {
+    program = "mut m = Map<int, int>()\nm[1] = 2\nfor k, v in m \{\n    if k == 1 \{\n        break\n    }\n    print(v)\n}\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call i64 @llvm.cttz.i64(i64 "))
+    check(Writes(program, ", i32 1)\n"))
+    check(Writes(program, ", i32 -1)\n"))
+    check(Verdict("mut m = Map<int, int>()\nfor e in m \{\n    print(1)\n}\n") == "2 not supported")
+    check(Verdict("mut m = Map<int, int>()\nfor k, k in m \{\n    print(k)\n}\n") == "2 not supported")
+    check(Verdict("for a, b in 0..<2 \{\n    print(a)\n}\n") == "1 not supported")
+}
+
+test "the last holder of a map's block lets go of its entries' blocks and frees it" {
+    program = "mut m = Map<string, string>()\nm[\"a\"] = \"b\"\nprint(m.Count)\n"
+    check(Writes(program, " = call i1 @\"std.MapRelease.\"(ptr %a0)"))
+    check(Writes(program, "call void @\"std.MapFree.\"(ptr %a0, i64 "))
+    check(Writes(program, "call void @release(%kz.str "))
+}
+
+test "the equality of values that hold a map is type-mismatch" {
+    check(Verdict("data Box(Map<string, int> M)\nb = Box(Map<string, int>())\nprint(b == b)\n") == "3 type-mismatch")
+    check(Verdict("m = Map<string, int>()\nprint(m == m)\n") == "2 type-mismatch")
+}

@@ -1,0 +1,78 @@
+test "an enum's values are read, compared, numbered, ordered and printed" {
+    check(Verdict("enum Plan \{ Free, Pro }\np = Plan.Pro\nprint(p == Plan.Free)\nprint(p)\n") == "ok true")
+    check(Verdict("enum Level \{ High = 1, Low = -1 }\nprint(Level.Low < Level.High)\nprint(Level.Low.Number)\n") == "ok true")
+    check(Verdict("enum Plan \{ Free, Pro }\nvoid Show(Plan p) => print(p)\nShow(Plan.Free)\n") == "ok true")
+}
+
+test "an enum's value named twice is redeclared, and numbers some, twice or of none are enum-number" {
+    check(Verdict("enum Plan \{ Free, Pro, Free }\nprint(Plan.Pro)\n") == "1 redeclared")
+    check(Verdict("print(1)\nenum Plan \{ Free = 1, Pro }\n") == "2 enum-number")
+    check(Verdict("print(1)\nenum Plan \{ Free = 1, Pro = 1 }\n") == "2 enum-number")
+    check(Verdict("enum Plan \{ Free, Pro }\n\nprint(Plan.Pro.Number)\n") == "3 enum-number")
+    check(Verdict("enum Plan \{ Free, Pro }\n\nprint(Plan.Free < Plan.Pro)\n") == "3 enum-number")
+    check(Verdict("print(1)\nenum Big \{ A = 2147483648 }\n") == "2 constant-overflow")
+    check(Verdict("print(1)\nenum Big \{ A = -2147483648 }\n") == "ok true")
+}
+
+test "a set of flags is the bits of its names, combined, turned, tested by Has, compared, numbered, keyed and printed, and None holds nothing (D13, D17, D19, A13)" {
+    program = "flags Access \{ Read, Write, Run }\np = Access.Read | Access.Write\nprint(p.Has(Access.Read))\nprint(p == Access.Read)\nprint(p)\nprint(Access.None)\nprint(p & ~Access.Write)\nprint(p ^ Access.Read)\nprint(p.Number)\nmut m = Map<Access, int>()\nm[p] = 1\nprint(m)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = or i32 1, 2\n"))
+    check(Writes("flags F \{ A, B }\nprint(F.B.Has(F.A | F.B))\n", "  %t2 = and i32 2, %t1\n  %t3 = icmp eq i32 %t2, %t1\n"))
+    bits = "flags F \{ A, B, C }\nprint(F.A & F.B)\nprint(F.A ^ F.C)\nprint(~F.B)\n"
+    check(Writes(bits, " = and i32 1, 2\n"))
+    check(Writes(bits, " = xor i32 1, 4\n"))
+    check(Writes(bits, " = xor i32 2, -1\n  %t"))
+    check(Writes(bits, ", 7\n"))
+    check(Writes(program, "c\" | \""))
+    check(Writes(program, "c\"None\""))
+    check(Writes(program, "c\"Run\""))
+    check(Writes("flags Access \{\n    Read = 4,\n    Write = 1,\n}\nprint(Access.Read | Access.Write)\n", " = or i32 4, 1\n"))
+    check(Verdict("flags Empty \{ }\nprint(Empty.None)\n") == "ok true")
+    check(Verdict("flags Empty \{ }\nprint(Empty.None.Number)\n") == "ok true")
+    check(!Writes("flags Empty \{ }\nprint(Empty.None)\n", "icmp eq i32 0, 0"))
+}
+
+test "sets of flags have no order, a match cannot list one, and a call on the type by another name than From is unknown-name (D13, D19)" {
+    check(Verdict("flags Access \{ Read, Write }\n\nprint(Access.Read < Access.Write)\n") == "3 type-mismatch")
+    check(Verdict("flags Access \{ Read, Write }\nflags Mode \{ Fast }\nprint(Access.Read == Mode.Fast)\n") == "3 type-mismatch")
+    check(Verdict("flags Access \{ Read, Write }\np = Access.Read\n\nmatch p \{\n    Access.Read => print(1)\n    else => print(2)\n}\n") == "4 syntax")
+    check(Verdict("flags Access \{ Read, Has }\n\nprint(Access.Has(Access.Read))\n") == "3 unknown-name")
+    check(Verdict("flags Access \{ Read }\n\nprint(Access.Read.Has())\n") == "3 argument-mismatch")
+    check(Verdict("flags Access \{ Read }\nenum Level \{ Low }\nprint(Access.Read.Has(Level.Low))\n") == "3 not supported")
+    check(Verdict("flags Access \{ Read }\nprint(Access.From(1))\n") == "2 not supported")
+}
+
+test "a flags type of more than 31 names is flags-number at the 32nd, before its numbers, and a number missing, no constant, not one bit or given twice is flags-number, of another type or past an int the error of a value there (D19)" {
+    mut names = ""
+    for i in 1..32 {
+        names = "{names}    F{i} = 3L,\n"
+    }
+
+    check(Verdict("flags Many \{\n{names}}\nprint(Many.F1)\n") == "33 flags-number")
+    check(Verdict("flags Many \{\n{names}    F33,\n}\nprint(Many.F1)\n") == "33 flags-number")
+    check(Verdict("flags Access \{ Read = 1,\n    Write }\nprint(Access.Read)\n") == "2 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = 3 }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = 0 }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = -4 }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("flags Access \{ Read = 2, Write = 2 }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("long Two() => 2L\nflags Access \{ Read = 1, Write = Two() }\nprint(Access.Read)\n") == "2 flags-number")
+    check(Verdict("flags Access \{ Read = 1, Write = Two() }\nprint(Access.Read)\n") == "1 not supported")
+    check(Verdict("flags Access \{ Read = 1, Write = 2L }\nprint(Access.Read)\n") == "1 narrowing-conversion")
+    check(Verdict("flags Access \{ Read = 1, Write = 2u }\nprint(Access.Read)\n") == "1 sign-mix")
+    check(Verdict("flags Access \{ Read = 1, Write = \"two\" }\nprint(Access.Read)\n") == "1 type-mismatch")
+    check(Verdict("flags Access \{ Read = 1, Write = 1.5 }\nprint(Access.Read)\n") == "1 type-mismatch")
+    check(Verdict("flags Access \{ Read = 1, Write = 2147483648 }\nprint(Access.Read)\n") == "1 constant-overflow")
+    check(Verdict("flags Access \{ Read = 1, Write = 1 << 1 }\nprint(Access.Read)\n") == "1 not supported")
+    check(Verdict("flags Access \{ Read, None }\nprint(Access.Read)\n") == "1 flags-number")
+    check(Verdict("flags Access \{ Read,\n    Read }\nprint(Access.Read)\n") == "2 redeclared")
+}
+
+test "a call of an enum is syntax" {
+    check(Verdict("enum Plan \{ Free = 1, Pro = 2 }\n\nprint(Plan(2))\n") == "3 syntax")
+}
+
+test "an enum over several lines, and a number that is no literal, are not supported" {
+    check(Verdict("enum Plan \{\n    Free\n}\nprint(1)\n") == "1 not supported")
+    check(Verdict("enum Plan \{ Free = Two() }\nprint(1)\nint Two() => 2\n") == "1 not supported")
+}

@@ -1,0 +1,94 @@
+test "a list is made, changed through a mut variable, read by its count, an item, a part and its members, walked and printed" {
+    check(Verdict("mut xs = [1, 2]\nxs.Add(3)\nxs[0] = 4\nxs.Insert(0, 5)\nprint(xs.RemoveAt(0))\nprint(xs[0..<1])\nprint(xs[0..1])\nprint(xs.Contains(2))\nxs.Clear()\nprint(xs.Count)\n") == "ok true")
+    check(Verdict("mut ys = List<string>()\nys.Add(\"a\")\nfor y in ys \{\n    print(y)\n}\nprint(ys == [\"a\"])\nprint(ys)\n") == "ok true")
+    check(Verdict("data P(List<int> Xs)\nunion U(int, List<long>)\nU u = [1]\nprint(P([1]))\nprint(u)\nList<List<int>> m = [[1], []]\nprint(m[0][0])\n") == "ok true")
+    check(Verdict("mut xs = List<List<int> | string>()\nxs.Add(\"a\")\nxs.Add([1, 2])\nprint(xs)\n") == "ok true")
+    check(Verdict("List<int> | string a = [1]\nxs = [a]\nprint(xs)\n") == "ok true")
+    // a union whose key starts with a map case is read as the union, not as a map, which a `match` of its item would not take
+    // (KeyType)
+    check(Verdict("Map<string, int> | string a = \"s\"\nxs = [a]\nfor b in xs \{\n    match b \{\n        string s => print(s)\n        else => print(0)\n    }\n}\n") == "ok true")
+    check(!Writes("List<int> | string a = [1]\nxs = [a]\nprint(xs)\n", "getelementptr void"))
+    check(Writes("xs = [1, 2]\nprint(xs)\n", " = call ptr @\"std.ListAllocate.\"(i64 2, i64 4, ptr "))
+    check(Writes("xs = [1, 2]\nprint(xs)\n", " = call %kz.str @\"rt.common.ListText.\"(ptr "))
+    check(Writes("xs = [\"a\"]\nprint(xs[0..<1])\n", " = call ptr @\"std.ListOf.\"(ptr "))
+    check(Writes("xs = [1]\nprint(xs == [1])\n", " = call i32 @\"std.ListCount.\"(ptr "))
+}
+
+test "a literal takes the list type that stands there, else its items give it, and where neither does it is cannot-infer" {
+    check(Verdict("x = []\nprint(x)\n") == "1 cannot-infer")
+    check(Verdict("x = [1, \"a\"]\nprint(x)\n") == "1 cannot-infer")
+    check(Verdict("List<int> xs = []\nprint(xs)\n") == "ok true")
+    check(Verdict("union U(int, List<int>)\nU u = [1]\nprint(u)\n") == "ok true")
+    check(Verdict("List<int> xs = [\"a\"]\nprint(xs)\n") == "1 type-mismatch")
+    check(Verdict("Bytes b = [1, 300]\nprint(b)\n") == "1 constant-overflow")
+    check(Verdict("a = [1]\nb = [..a]\nprint(b)\n") == "2 syntax")
+    check(!Writes("List<int> xs = []\nprint(xs)\n", "std.ListAllocate."))
+    check(Verdict("b = byte(5)\nxs = [b, 1]\nprint(xs)\n") == "2 not supported")
+    check(Verdict("b = byte(5)\nxs = [b, 300]\nprint(xs)\n") == "2 not supported")
+}
+
+test "a for over a value that is no list and an index that is no integer are type-mismatch, a list's member given another count argument-mismatch" {
+    check(Verdict("for x in 5 \{\n    print(x)\n}\n") == "1 type-mismatch")
+    check(Verdict("xs = [1]\nprint(xs[true])\n") == "2 type-mismatch")
+    check(Verdict("mut xs = [1]\nxs.Insert(0)\nprint(xs)\n") == "2 argument-mismatch")
+    check(Verdict("x = List<int>(5)\nprint(x)\n") == "1 argument-mismatch")
+    check(Verdict("x = List<Nope>(5)\nprint(x)\n") == "1 not supported")
+    check(Verdict("xs = [1, 2]\nprint(xs[1..])\n") == "2 syntax")
+    check(Verdict("byte | string x = 5\nprint(x)\n") == "ok true")
+    check(Verdict("xs = [1]\nxs.Add()\nprint(xs)\n") == "2 argument-mismatch")
+}
+
+// The text of a program's failure, as `stage1 check` writes it after the line and the id.
+string Said(string text) {
+    mut said = ""
+    match Compile("t.kz", text.Bytes, false, Granted(), Unbuilt()) {
+        Bytes ir => said = "ok {ir.Count > 0}"
+        Fail f => said = f.Text
+    }
+
+    return said
+}
+
+test "a list made with arguments names the maker it called, as the C# compiler does" {
+    check(Said("x = Bytes(5)\nprint(x)\n") == "`Bytes()` takes no arguments (M9)")
+    check(Said("x = List<int>(5)\nprint(x)\n") == "`List<T>()` takes no arguments (M9)")
+}
+
+test "a list's member or a conversion given a value of another type is type-mismatch, a literal past a byte beside one constant-overflow" {
+    check(Verdict("mut xs = [1]\nxs.AddRange([\"a\"])\nprint(xs)\n") == "2 type-mismatch")
+    check(Verdict("mut xs = [1]\nxs.AddRange(5)\nprint(xs)\n") == "2 type-mismatch")
+    check(Verdict("xs = [1]\nprint(xs.Contains(\"a\"))\n") == "2 type-mismatch")
+    check(Verdict("print(int(\"5\"))\n") == "1 type-mismatch")
+    check(Verdict("print(int(1, 2))\n") == "1 argument-mismatch")
+    check(Verdict("byte b = 1\nprint(b + 300)\n") == "2 constant-overflow")
+    check(Verdict("byte b = 1\nprint(255 == b)\n") == "ok true")
+}
+
+test "a change of a list through a variable without mut is mut-required, and a write of its item assign-immutable" {
+    check(Verdict("xs = [1]\nxs.Add(2)\nprint(xs)\n") == "2 mut-required")
+    check(Verdict("print(F([1]))\nint F(List<int> xs) \{\n    xs.Clear()\n    return 1\n}\n") == "3 mut-required")
+    check(Verdict("xs = [1]\nxs[0] = 2\nprint(xs)\n") == "2 assign-immutable")
+    check(Verdict("xs = [1]\nxs[0] = \"a\"\nprint(xs)\n") == "2 not supported")
+    check(Verdict("xs = [1]\nxs.Add(\"a\")\nprint(xs)\n") == "2 type-mismatch")
+    check(Verdict("mut xs = [1]\nxs[0] = 2\nprint(xs)\n") == "ok true")
+    check(Said("xs = [1]\nxs.Add(2)\nprint(xs)\n") == "`xs` was declared without `mut`, and the call changes its list (M5, M7)")
+    check(Said("xs = [1]\nxs[0] = 2\nprint(xs)\n") == "`xs` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+}
+
+test "an item or a part outside the list raises index-out-of-range, a part whose end lies before its start reversed-range" {
+    check(Verdict("xs = [1]\nprint(xs[3..1])\n") == "2 reversed-range")
+    check(Writes("xs = [1]\nn = 1\nprint(xs[n])\n", "c\"index-out-of-range\""))
+    check(Writes("xs = [1]\nn = 1\nprint(xs[n])\n", " = icmp uge i64 "))
+    check(Writes("xs = [1]\nn = 1\nprint(xs[0..<n])\n", "c\"reversed-range-at-run-time\""))
+    check(Writes("mut xs = [1]\nxs.Insert(1, 2)\nprint(xs)\n", " = icmp ugt i32 "))
+    check(!Writes("xs = [1]\nprint(xs.Count)\n", "index-out-of-range"))
+}
+
+test "a change of a block other values hold copies it first, and an Add grows a block it alone holds" {
+    program = "mut xs = [1]\nxs.Add(2)\nprint(xs)\n"
+    check(Writes(program, " = call i1 @\"std.ListShared.\"(ptr "))
+    check(Writes(program, " = call ptr @\"std.ListCopy.\"(ptr "))
+    check(Writes(program, " = call ptr @\"std.ListGrow.\"(ptr "))
+    check(Writes("mut xs = [1]\nxs[0] = 2\nprint(xs)\n", " = call ptr @\"std.ListCopy.\"(ptr "))
+    check(!Writes("mut xs = [1]\nprint(xs[0])\n", "std.ListCopy."))
+}
