@@ -729,6 +729,8 @@ public static partial class Command
     /// <c>rt.sys.FileSize.</c>; and a file and a socket as values (S2 to S5, S9, S24, S27), the functions of a handle's count, of its calls in
     /// flight, of its close and of its reader's lock, the calls of the system on it and the list of the handles of a heap (issue 799); and the
     /// lines of a file and standard input (S16, S22), <c>lines.pull</c>, <c>stdin.pull</c>, <c>read.rest</c> and the heap of standard input; and
+    /// a variable of the environment, a sleep and the bytes of hexadecimal digits (S14, S28, H7), <c>rt.sys.Variable.</c>,
+    /// <c>rt.common.Slept.</c> and <c>std.HexDecode.</c>; and
     /// a number read from a string (X7), <c>std.ParseInteger.</c>, <c>parse.double</c> and <c>parse.float</c>; and
     /// the end of a <c>throw</c> (O6), <c>rt.common.Throw.</c>.
     /// </summary>
@@ -766,6 +768,8 @@ public static partial class Command
         + "match File.Modified(s) {\n    timestamp r => print(r)\n    IoError x => print(x.Code)\n}\n"
         + "match Directory.List(s) {\n    List<string> r => print(r.Count)\n    IoError x => print(x.Code)\n}\n"
         + "match File.ReadAllLines(s) {\n    List<string> r => print(r.Count)\n    IoError x => print(x.Code)\n    InvalidUtf8 x => print(x.At)\n}\n"
+        + "match Environment.Variable(s) {\n    string r => print(r)\n    EnvError x => print(x)\n}\n"
+        + "match Hex.Decode(s) {\n    Bytes r => print(r.Count)\n    HexError x => print(x)\n}\nEnvironment.Sleep(0ms)\n"
         + "match long.Parse(s) {\n    long r => print(r)\n    ParseError x => print(x)\n}\n"
         + "match double.Parse(s) {\n    double r => print(r)\n    ParseError x => print(x)\n}\n"
         + "match float.Parse(s) {\n    float r => print(r)\n    ParseError x => print(x)\n}\n"

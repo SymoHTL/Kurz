@@ -426,7 +426,8 @@ functions of a handle's count, `retain.File` and `release.File`, of its calls in
 so that it holds `lines.pull`, `stdin.pull` and `read.rest`, and `rt.common.StdinAllocate.` and `rt.common.StdinFree.`, the heap of standard input's buffer (S16, S22, issue 771), and reads a `long`, a `double` and a `float` from a string,
 so that it holds `std.ParseInteger.`, `parse.double` and `parse.float` (X7), and calls every function of `File` and `Directory` that takes paths alone,
 so that it holds `rt.sys.DeleteFile.`, `rt.sys.RenameFile.`, `rt.sys.FileExists.`, `rt.sys.FileModified.`, `rt.sys.CreateDirectories.` with `rt.sys.StatModeAt.`, `rt.sys.ListDirectory.`,
-`rt.sys.DeleteDirectory.` and `std.FileReadAllLines.` (S7, S8, S15, S29), and throws, `throw s`, so that it holds
+`rt.sys.DeleteDirectory.` and `std.FileReadAllLines.` (S7, S8, S15, S29), and reads a variable of the environment, a string's hexadecimal digits and sleeps,
+so that it holds `rt.sys.Variable.`, `std.HexDecode.` and `rt.common.Slept.` (S14, S28, H7), and throws, `throw s`, so that it holds
 `rt.common.Throw.`, the end of a `throw` (O6). The runtime's functions keep their names, which carry
 the line of their declaration (`rt.common.Print.292`), and stage 1 reads them from the text. The command fails as `build` does
 where it finds no clang of the pinned major and where the runtime has no directory for the machine, with `error: the output is
@@ -1004,8 +1005,10 @@ the functions of the runtime the C# emitter calls; a copy of one is the same ope
 no `==`, order or hash (`type-mismatch`); the lines of a file, `for line in f.Lines()`, with an `else` after the loop whose arms take the cases `IoError` and
 `InvalidUtf8` of a read that fails, or the function giving them (S16), and standard input, `Stdin.Lines()` in such a loop, `Stdin.ReadLine()`, `Stdin.Read(mut into, max)` and
 `Stdin.ReadAll()`, a descriptor that is not open being its end (S22); `Parse` of an integer type, `double` and `float`, the number the string holds or the case `ParseError`,
-whose text is the words of its kind (X7); `Sha256.Hash` and `Hex.Encode`
-of bytes (H1, H2); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
+whose text is the words of its kind (X7); `Environment.Args()`, a new list of the program's arguments with its name first, one that is not UTF-8 raising
+`invalid-argument` at the call (S13), `Environment.Variable(name)`, the value or the case `EnvError`, whose text is the words of its kind, a colon and the name (S14),
+`Environment.Exit(code)`, after which no path goes on (S23), and `Environment.Sleep(time)` (S28), any other name of `Environment` `unknown-name` (V10); `Sha256.Hash` and `Hex.Encode`
+of bytes (H1, H2), and `Hex.Decode` of a string, the bytes or the case `HexError`, whose text is the words of its kind and the position (H7); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
 that is not UTF-8 (T15); `string.Join` of a string or a `char` and a list of strings (X6); and a string's `Split` of a string or a `char` and `Replace` of
 two strings, of a `char` and a string or of two `char`s (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
 in one chain, `Command.New(program)`, with `Args` of a list of strings and `Input` of bytes after it, in any number and order,
@@ -1126,7 +1129,7 @@ within which stage 1 folds constants in a `long` *(assumed: the bound)*, but for
 conversion to an integer of an operation of real constants, which the C# checker folds, a call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
 keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
-call on a type's name other than the calls this section names on a number type, `duration`, `timestamp`, `string`, `File`, `Directory`, `Stdin`, `TcpListener`, `TcpStream`, `Sha256`, `Hex` and
+call on a type's name other than the calls this section names on a number type, `duration`, `timestamp`, `string`, `File`, `Directory`, `Stdin`, `TcpListener`, `TcpStream`, `Environment`, `Sha256`, `Hex` and
 `Command`, an `else` after a loop over the fields of a type, two arms or an arm with a value's pattern in an `else` after a loop over a list, a map or a range, a lambda that takes a variable that holds a file or a socket, a list or a map whose items hold both a file or a
 socket and an instance or a function, whose release closes the handles first (R1), two
 variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a

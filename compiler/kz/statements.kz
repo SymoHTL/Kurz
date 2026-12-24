@@ -160,6 +160,18 @@ Shown ShowOf(Emit e, Value v) {
         return Shown(text, true)
     }
 
+    if TypeName(v.Type) == "EnvError" || TypeName(v.Type) == "HexError" {
+        // S14, H7: the words of its kind and its name or position, by a function of the module (KindedText)
+        mut kind = "variable.text"
+        if TypeName(v.Type) == "HexError" {
+            kind = "hex.text"
+        }
+
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {OtherHelper(e, kind, v.Type)}({Ir(v.Type)} {v.Ir})")
+        return Shown(text, true)
+    }
+
     mut shown = Shown(v.Ir, false)
     match v.Type {
         EnumOf x => {

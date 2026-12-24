@@ -1,0 +1,40 @@
+test "a call on Environment is the runtime's function, and a name it does not have is unknown-name (S13, S14, S23, S28)" {
+    check(Verdict("print(Environment.Args())\n") == "ok true")
+    check(Writes("print(Environment.Args().Count)\n", "@\"rt.sys.Arguments.\"(i32 0, ptr"))
+    check(Writes("print(Environment.Args().Count)\n", "invalid-argument"))
+    check(Verdict("match Environment.Variable(\"HOME\") \{\n    string s => print(s)\n    EnvError x => print(\"\{x} \{x.Kind} \{x.Name}\")\n}\n") == "ok true")
+    check(Writes("match Environment.Variable(\"HOME\") \{\n    string s => print(s)\n    EnvError x => print(x)\n}\n", "@\"rt.sys.Variable.\"(ptr"))
+    // the helper of the error's text is one of its own, and none of a lambda's captures, whose helpers are named `env.` and a number
+    shown = "match Environment.Variable(\"HOME\") \{\n    string s => print(s)\n    EnvError x => print(x)\n}\n"
+    check(Writes(shown, "define internal %kz.str @\"stage1.variable.text.EnvError\"(%\"stage1.d.EnvError\" %a0) \{\n") && !Writes(shown, "stage1.env."))
+    check(Verdict("print(Environment.Variable(\"HOME\"))\n") == "1 unlisted-case")
+    check(Verdict("match Environment.Variable(\"HOME\") \{\n    string s => print(s)\n}\n") == "1 match-not-exhaustive")
+    check(Writes("Environment.Sleep(5ms)\n", "@\"rt.common.Slept.\"(i64 5000000, "))
+    check(Verdict("Environment.Sleep(5)\n") == "1 type-mismatch")
+    check(Verdict("Environment.Sleep()\n") == "1 argument-mismatch")
+    check(Verdict("print(Environment.Args(1))\n") == "1 argument-mismatch")
+    check(Verdict("print(Environment.Variable(1))\n") == "1 type-mismatch")
+    check(Verdict("Environment.Stop()\n") == "1 unknown-name")
+    check(VerdictSeeing("EnvError EnvKind", "data EnvError(int A)\nprint(EnvError(1).A)\n") == "1 redeclared")
+    check(VerdictSeeing("EnvError EnvKind", "enum EnvKind \{ A }\nprint(EnvKind.A)\n") == "1 redeclared")
+}
+
+test "no path goes on after Environment.Exit, as after a throw (S23, F3)" {
+    check(Writes("Environment.Exit(3)\n", "  call void @\"rt.sys.Exit.\"(i32 3)\n  unreachable\n"))
+    check(Verdict("int F(int n) \{\n    if n > 0 \{\n        return n\n    }\n\n    Environment.Exit(1)\n}\nprint(F(1))\n") == "ok true")
+    check(Verdict("int F(int n) \{\n    if n > 0 \{\n        return n\n    }\n\n    Environment.Sleep(1ms)\n}\nprint(F(1))\n") != "ok true")
+    check(Verdict("string? s = args.Count > 5 ? \"a\" : null\nif s == null \{\n    Environment.Exit(2)\n}\nprint(s.Bytes.Count)\n") == "ok true")
+    check(Verdict("Environment.Exit(\"a\")\n") == "1 type-mismatch")
+    check(Verdict("Environment.Exit(5L)\n") == "1 narrowing-conversion")
+}
+
+test "Hex.Decode is the library's, a union of the bytes and HexError (H7)" {
+    decoded = "match Hex.Decode(\"0a\") \{\n    Bytes b => print(b)\n    HexError x => print(\"\{x} \{x.Kind} \{x.At}\")\n}\n"
+    check(Verdict(decoded) == "ok true")
+    check(Writes(decoded, "@\"std.HexDecode.\"(ptr"))
+    check(Writes("{decoded}{decoded}", "@\"stage1.hex.digits\" = private unnamed_addr constant [256 x i8] [i8 255, "))
+    check(Verdict("print(Hex.Decode(1))\n") == "1 type-mismatch")
+    check(Verdict("print(Hex.Decode())\n") == "1 argument-mismatch")
+    check(Verdict("print(Hex.Encode([byte(1)]))\n") == "ok true")
+    check(VerdictSeeing("HexError HexKind", "data HexError(int A)\nprint(HexError(1).A)\n") == "1 redeclared")
+}

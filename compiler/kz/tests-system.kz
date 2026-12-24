@@ -161,7 +161,7 @@ test "Sha256.Hash gives the digest of bytes and Hex.Encode their hexadecimal dig
     check(Writes(program, " = or i64 ") && Writes(program, ", -9223372036854775808\n"))
     check(Verdict("print(Hex.Encode())\n") == "1 argument-mismatch")
     check(Verdict("print(Sha256.Hash(1))\n") == "1 not supported")
-    check(Verdict("print(Hex.Decode(\"a\"))\n") == "1 not supported")
+    check(Verdict("print(Hex.Decode(\"a\"))\n") == "1 unlisted-case")
 }
 
 test "string.FromUtf8 gives the string of bytes that are UTF-8, or the case InvalidUtf8 with the count before the first sequence that is not (T15)" {

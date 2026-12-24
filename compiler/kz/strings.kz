@@ -432,6 +432,14 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return PathCall(e, m, named)
     }
 
+    if named == "Environment" {
+        return EnvironmentCall(e, m)
+    }
+
+    if named == "Hex" && m.Callee == ".Decode" {
+        return Quieted(e, HexRead(e, m))
+    }
+
     if named == "Stdin" {
         return StdinCall(e, m, whole)
     }

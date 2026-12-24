@@ -318,6 +318,12 @@ int StatementFlow(Stmt s) {
     match s {
         Return => flow = 1
         Throw => flow = 1
+        Run r => {
+            // S23: no path goes on after `Environment.Exit`
+            if IsExit(r.Target) {
+                flow = 1
+            }
+        }
         Break => flow = 1
         Continue => flow = 1
         RawBlock r => flow = Flow(r.Body)
