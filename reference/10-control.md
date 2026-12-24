@@ -1538,6 +1538,19 @@ outer: for row in rows {
 }
 ```
 
+Case: [control/label-continue-declares.kz](../corpus/control/label-continue-declares.kz)
+```kurz
+outer: for i in 1..3 {
+    for k in 1..3 {
+        text = "{i}{k}"
+        if k == i {
+            continue outer
+        }
+        print(text)
+    }
+}
+```
+
 Case: [control/label-break.kz](../corpus/control/label-break.kz)
 ```kurz
 mut found = 0

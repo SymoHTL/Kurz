@@ -55,6 +55,8 @@ test "a compare-exchange gives the value found, as NotExchanged where nothing wa
     check(Verdict("long | NotExchanged<long> F(AtomicLong cell) \{\n    raw \{\n        return cell.CompareExchange(5, 6, MemoryOrder.AcqRel, MemoryOrder.Acquire)\n    }\n}\nprint(1)\n") == "ok true")
     check(Writes(InRaw("match cell.CompareExchange{arms.Replace("missed.Value", "missed")}"), "c\"NotExchanged \{ Value = \""))
     check(Verdict("data Box(NotExchanged<int> Missed)\nb = Box(NotExchanged<int>(3))\nprint(b.Missed.Value)\n") == "ok true" && Verdict("m = NotExchanged<string>(\"a\")\nprint(m.Value)\n") == "1 not supported")
+    check(ErrorText("data Box(AtomicInt Cell)\nmut int n = 1\nprint(Box(AtomicInt.FromPtr(&n)))\n") == "the text of a value that holds a raw pointer or an atomic")
+    check(Verdict("NotExchanged<int> | int r = 3\nmatch r \{\n    int i => print(i)\n    NotExchanged<int> m => print(m.Value)\n}\n") == "ok true")
 }
 
 test "an order written at the call that Rust refuses there is invalid-ordering at its argument (R19)" {
@@ -76,7 +78,12 @@ test "an order read when the call runs chooses among the forms of the operation,
     held = "void F(AtomicLong cell, MemoryOrder order) \{\n    raw \{\n        "
     check(Writes("{held}print(cell.Load(order))\n    }\n}\nprint(1)\n", "  switch i32 %") && Writes("{held}print(cell.Load(order))\n    }\n}\nprint(1)\n", "invalid-ordering-at-run-time"))
     check(Writes("{held}print(cell.Swap(1, order))\n    }\n}\nprint(1)\n", " acq_rel, align 8") && !Writes("{held}print(cell.Swap(1, order))\n    }\n}\nprint(1)\n", "invalid-ordering-at-run-time"))
-    check(!Writes("{held}print(cell.Load(MemoryOrder.Acquire))\n        Fence(order)\n    }\n}\nprint(1)\n", "fence monotonic"))
+    fenced = "{held}Fence(order)\n    }\n}\nprint(1)\n"
+    for part in ["  switch i32 %", "  fence acquire\n", "  fence release\n", "  fence acq_rel\n", "  fence seq_cst\n"] {
+        check(WritesWithin(fenced, "define internal void @\"f.F.1\"", part))
+    }
+
+    check(Writes(fenced, "invalid-ordering-at-run-time") && !Writes(fenced, "fence monotonic"))
     check(Writes("{held}match cell.CompareExchange(5, 6, order, MemoryOrder.Acquire) \{\n            long found => print(found)\n            NotExchanged<long> missed => print(missed.Value)\n        }\n    }\n}\nprint(1)\n", " release acquire, align 8"))
 }
 

@@ -1708,7 +1708,7 @@ Stmt | Fail ParseStatement(Cursor c) {
         return MatchStmt(t.Line, subject, arms)
     }
 
-    if word == "mut" || word == "weak" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) || (TakesTypes(word) && IsSign(PeekAt(c, 1), "<") && PeekAt(c, OneTypeLength(c, 0)).Kind == Tk.Word) {
+    if word == "mut" || word == "weak" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) || (TakesTypes(word) && IsSign(PeekAt(c, 1), "<") && (PeekAt(c, OneTypeLength(c, 0)).Kind == Tk.Word || IsSign(PeekAt(c, OneTypeLength(c, 0)), "|"))) {
         return ParseDeclare(c)
     }
 

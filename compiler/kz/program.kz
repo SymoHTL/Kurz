@@ -600,9 +600,12 @@ Bytes | Fail Generated(Emit e, Program program) {
         // the local alone holds the module's block while the test is emitted, so that `Close` appends to the empty string and copies
         // none of the module's text for each test (X16, issue 866)
         e.Code = ""
+        // R11: nor does an `asm` in a test count as one of the module, which a build for 64-bit Arm refuses
+        built = e.AsmLine
         e.InTest = true
         EmitFunction(e, test)
         e.InTest = false
+        e.AsmLine = built
         e.Code = code
     }
 

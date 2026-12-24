@@ -955,7 +955,7 @@ whose arguments do not fit its parameters, a default value of a parameter and an
 grant that holds an error too, `NotExchanged` of another type than a word's, a view of a word as a map's value or a case of a named union, a vector in a field, as an item of a list, a map's value, a case of a union,
 a type that may be `null` and what a pointer points to, the text of one and an operator on one, an
 `asm` with more than one error, an `asm` output into a field, `sym` of a thread's own state or of a function with overloads, a `const`
-operand that names a member, a character that is no ASCII in a template, a template over several lines, `"""`, a `naked` function without the
+operand that names a member, a character that is no ASCII or a byte of control in a template, a template over several lines, `"""`, a `naked` function without the
 grant that holds an error too or in the C calling convention, `naked extern "C"`, a list and a `data` value that hold a view of an atomic
 as a text, a time of a
 count that is an operation of real constants,
@@ -1132,8 +1132,8 @@ each has (Q5). The count of the cases stage 1 reads has a floor per system that 
 stage 1's check of a case reads no other property of the machine *(assumed)*, which the job
 `compiler-arm` holds, running the gate among the tests its filter names (`ARM_FILTER` in `tools/compiler_gate.py`) (Q1). On Windows,
 whose runtime runs a program as Linux's does (S17 to S21), the gate holds stage 1 as on Linux, its floor Linux's count,
-which the job `compiler-windows` holds *(assumed: the floor on Windows, since stage 1's check of a case reads no
-machine and the corpus is checked out with LF line ends on every system)*. The constructs stage 1 does not
+which the job `compiler-windows` holds *(assumed: the floor on Windows, since stage 1's check of a case reads of
+the machine its architecture alone, x86-64 in both jobs, and the corpus is checked out with LF line ends on every system)*. The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
 construct they do not read in one form (Q2 (a)). Q4, "Stage 1 gate only", is an answer on the change it was asked for, which built

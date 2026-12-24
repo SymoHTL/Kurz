@@ -1,0 +1,15 @@
+// expect: output
+// | 21
+// | 31
+// | 32
+// rules: C12
+
+outer: for i in 1..3 {
+    for k in 1..3 {
+        text = "{i}{k}"
+        if k == i {
+            continue outer
+        }
+        print(text)
+    }
+}

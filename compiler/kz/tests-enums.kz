@@ -46,7 +46,7 @@ test "sets of flags have no order, a match cannot list one, and a call on the ty
 test "an arm names no name of a set of flags that is a case of a union, and a type arm takes the set (D13)" {
     perm = "flags Perm \{ Read, Write }\nstring Say(Perm | string p) => match p \{\n"
     check(Verdict("{perm}    Perm.Read => \"read\"\n    else => \"other\"\n}\nprint(Say(Perm.Read))\n") == "3 syntax")
-    check(Said("{perm}    Perm.Read => \"read\"\n    Perm.Write => \"write\"\n    string s => s\n}\nprint(Say(Perm.Read))\n") == "an arm of a name of a set of flags in a `match` that holds a second error (D13)")
+    check(Verdict("{perm}    Perm.Read => \"read\"\n    Perm.Write => \"write\"\n    string s => s\n}\nprint(Say(Perm.Read))\n") == "3 not supported")
     check(Verdict("{perm}    Perm set => \"\{set}\"\n    string s => s\n}\nprint(Say(Perm.Read | Perm.Write))\n") == "ok true")
 }
 

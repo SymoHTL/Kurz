@@ -466,8 +466,8 @@ void | Fail Showable(Emit e, Type type, int line) {
 
     e.Seen = Map<string, int>()
     if HoldsAddress(e, type, true) {
-        // R10: the C# checker says `not supported` to it too
-        return Unsupported(line, "the text of a value that holds a raw pointer")
+        // R10: the C# checker says `not supported` to a raw pointer too, and `no-text` to an atomic (R19)
+        return Unsupported(line, "the text of a value that holds a raw pointer or an atomic")
     }
 
     e.Seen = Map<string, int>()
