@@ -393,7 +393,9 @@ Type ArgumentType(Emit e, Expr written) {
         Letter => type = CharType()
         Name n => {
             at = Find(e, n.Id)
-            if at >= 0 {
+            if at < 0 && ConstantType(e, n.Id) != "" {
+                type = KeyType(e, ConstantType(e, n.Id))
+            } else if at >= 0 {
                 type = ReadType(e, e.Vars[at].Type)
                 if IsNullable(e, type) && e.Known.ContainsKey(e.Vars[at].Slot) {
                     // N3: a variable the flow before it shows not null, of its type without `null` (Load)

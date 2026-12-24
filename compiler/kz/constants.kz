@@ -1,0 +1,621 @@
+// ---- constant type parameters and `const assert` (T35, T37) ----------------------------------------------------------------------
+
+// T35: a type parameter that holds a constant, `const Mode M = Mode.Plain`, with the constant's type and the text of its default, empty where
+// it has none. A constant stands in the table of a copy as its text, `64`, `true`, a `char`'s code point or `Mode.Plain`, and its type beside
+// it (`N.Const`), so that a copy is named by it, `Buffer<64>`, as by a type.
+data ConstantParam(int Line, Type Type, string Id, string Default)
+
+// T35: how many tokens a constant among the type arguments of a call stands on: a literal, or a value of an enum by its name; none for a
+// type and for the name of a constant type parameter, which is read as a type's.
+int ConstantLength(Cursor c, int ahead) {
+    t = PeekAt(c, ahead)
+    if t.Kind == Tk.Number || t.Kind == Tk.Char || IsWord(t, "true") || IsWord(t, "false") {
+        return 1
+    }
+
+    if IsSign(t, "-") && PeekAt(c, ahead + 1).Kind == Tk.Number {
+        return 2
+    }
+
+    if IsCapital(t) && IsSign(PeekAt(c, ahead + 1), ".") && PeekAt(c, ahead + 2).Kind == Tk.Word {
+        return 3
+    }
+
+    return 0
+}
+
+// The text of a constant whose tokens ConstantLength found: a literal's, a `char`'s code point after a `'`, or `Mode.Plain`.
+string | Fail ParseConstant(Cursor c) {
+    mut t = Take(c)
+    if t.Kind == Tk.Char {
+        return "'{t.Text}"
+    }
+
+    if t.Kind == Tk.Number || IsSign(t, "-") {
+        negative = t.Kind != Tk.Number
+        if negative {
+            t = Take(c)
+        }
+
+        n = NumberOf(t, negative)
+        if n.Digits != "" || n.Past != "" || n.Value == long.MinValue {
+            return Unsupported(t.Line, "a floating-point literal, or one past the range of a `long`, as a constant type argument (T35)")
+        }
+
+        return "{n.Value}{n.Suffix}"
+    }
+
+    if IsSign(Peek(c), ".") {
+        Take(c)
+        value = Take(c)
+        return "{t.Text}.{value.Text}"
+    }
+
+    return t.Text
+}
+
+// T35: a type parameter after its `const`: the constant's type, an integer type, `bool`, `char` or an enum, else `syntax`, its name and its
+// default. An enum is told from another type of the file where the function's text is checked (ConstantTypes).
+ConstantParam | Fail ParseConstantParam(Cursor c) {
+    line = Take(c).Line
+    type = ParseType(c)
+    word = TypeName(type)
+    if IsType(word) && !IsInteger(type) && type != BoolType() && type != CharType() {
+        return Fail(line, "syntax", NoConstantType(word))
+    }
+
+    if IsInteger(type) && IsNarrow(type) {
+        return Unsupported(line, "a type parameter that holds a constant of `{word}` (T35)")
+    }
+
+    name = Take(c)
+    if !IsCapital(name) {
+        return Unsupported(name.Line, "{Describe(name)} as a type parameter that holds a constant (T35)")
+    }
+
+    mut fallback = ""
+    if IsSign(Peek(c), "=") {
+        Take(c)
+        SkipNewlines(c)
+        if ConstantLength(c, 0) == 0 {
+            return Unsupported(name.Line, "a default of a constant type parameter that is no literal and no value of an enum (T35)")
+        }
+
+        fallback = ParseConstant(c)
+    }
+
+    return ConstantParam(line, type, name.Text, fallback)
+}
+
+string NoConstantType(string word) => "`{word}` is no type of a constant type parameter, whose type is an integer type, `bool`, `char` or an `enum` (T35)"
+
+// T35: the type of the constant a name stands for in the copy being written, the empty string for any other name.
+string ConstantType(Emit e, string id) => e.Bound["{id}.Const"] ?? ""
+
+// T35: what a type parameter stands for in the name of a copy, which a trace shows: a type, a constant, and a `char` as its literal, but for a
+// control character, a `"` and a `\`, which stand as their code point, since the module writes the name in quotes.
+string CopyWord(Emit e, string id) {
+    text = e.Bound[id] ?? ""
+    if ConstantType(e, id) != "char" {
+        return text
+    }
+
+    point = Digits(text)
+    if point < 32 || point == 34 || point == 92 || point == 127 {
+        return text
+    }
+
+    return "'{string.FromUtf8Lossy(Utf8Of(point))}'"
+}
+
+// T35: puts the types of a function's constants beside them in the table of a copy, with their names, by which Resolve finds one that
+// stands where a type does.
+void HoldConstants(Generic g, mut Map<string, string> bound) {
+    if g.Constants.Count == 0 {
+        return
+    }
+
+    mut names = List<string>()
+    for p in g.Constants {
+        bound["{p.Id}.Const"] = TypeName(p.Type)
+        names.Add(p.Id)
+    }
+
+    bound["0 constants"] = string.Join(",", names)
+}
+
+// T35: the constant type parameter of a name, or one with no name.
+ConstantParam ConstantNamed(Generic g, string id) {
+    mut found = ConstantParam(0, NoType(), "", "")
+    for p in g.Constants {
+        if p.Id == id {
+            found = p
+        }
+    }
+
+    return found
+}
+
+// T35: a constant holds a value of an integer type, `bool`, `char` or an enum of the file, and its default is one, whether a call takes it
+// or not.
+void | Fail ConstantTypes(Emit e, Generic g) {
+    for p in g.Constants {
+        type = Resolve(e, p.Type, p.Line, false)
+        if !IsType(TypeName(type)) && (!IsEnum(type) || IsFlags(e, type)) {
+            return Fail(p.Line, "syntax", NoConstantType(TypeName(type)))
+        }
+
+        if p.Default != "" {
+            ConstantArgument(e, p, p.Default, p.Line)
+        }
+    }
+}
+
+// T35: a written type that is the name of a constant, which is no type, or that names one inside, where a type stands.
+void | Fail ConstantAsType(Emit e, string name, int line) {
+    if !e.Bound.ContainsKey("0 constants") {
+        return
+    }
+
+    for id in (e.Bound["0 constants"] ?? "").Split(",") {
+        if name == id {
+            return Fail(line, "unknown-name", "`{id}` holds a constant and is no type (T35, V10)")
+        }
+
+        if NamesType(name, id) {
+            if name.EndsWith("?") || name.EndsWith("*") || name.Contains(" | ") || name.StartsWith("(") || name.StartsWith("f(") {
+                return Unsupported(line, "a constant type parameter inside a type that is no list, map or generic type (T35)")
+            }
+
+            return Fail(line, "type-mismatch", "`{id}` holds a constant, where a type stands (T35, T1)")
+        }
+    }
+}
+
+// Whether the text of a type argument is a literal's (ParseConstant), which no type's is.
+bool IsConstantText(string text) {
+    first = text.Bytes[0]
+    return text == "true" || text == "false" || first == 45 || first == 39 || IsDigit(first)
+}
+
+// The literal of such a text, or of a constant in the table of a copy.
+Expr ConstantLiteral(string text, int line) {
+    if text == "true" || text == "false" {
+        return Truth(line, text == "true")
+    }
+
+    if text.StartsWith("'") {
+        return Letter(line, After(text, 1))
+    }
+
+    bytes = text.Bytes
+    mut start = 0
+    if bytes[0] == 45 {
+        start = 1
+    }
+
+    mut end = start
+    while end < bytes.Count && IsDigit(bytes[end]) {
+        end = end + 1
+    }
+
+    mut long value = Digits(text.Substring(start, end - start))
+    if start == 1 {
+        value = 0 - value
+    }
+
+    return Num(line, value, text.Substring(end, bytes.Count - end), "", "")
+}
+
+// Whether the text of a type argument is a value of an enum by its name, `Mode.Plain`.
+bool IsEnumValue(Emit e, string text) {
+    parts = text.Split(".")
+    return parts.Count == 2 && e.EnumAt.ContainsKey(parts[0])
+}
+
+// T35: the constant a call gives a type parameter that holds one: a literal, checked as an argument of the constant's type is; a value of
+// its enum; or the name of a constant of the copy the call stands in, passed on, which widens as a value of its type does (T8). A type,
+// and a constant of another type, is `type-mismatch`.
+string | Fail ConstantArgument(Emit e, ConstantParam p, string given, int line) {
+    type = Resolve(e, p.Type, p.Line, false)
+    takes = "`{p.Id}` takes a constant of `{TypeName(type)}`"
+    if IsConstantText(given) {
+        v = Evaluate(e, ConstantLiteral(given, line), type)
+        made = Coerce(e, v, type, line)
+        if !IsDigit(made.Ir.Bytes[0]) && !made.Ir.StartsWith("-") && type != BoolType() {
+            return Unsupported(line, "a literal that stage 1 folds to no constant as a type argument (T35)")
+        }
+
+        return made.Ir
+    }
+
+    held = ConstantType(e, given)
+    if held != "" {
+        own = Resolve(e, WordType(held), line, false)
+        if own == type || (IsInteger(own) && IsInteger(type) && Widens(own, type)) {
+            return e.Bound[given] ?? ""
+        }
+
+        return Fail(line, "type-mismatch", "`{given}` holds a value of `{held}`, and {takes} (T35, T1)")
+    }
+
+    if IsEnumValue(e, given) {
+        owner = given.Split(".")[0]
+        if IsFlags(e, EnumType(owner)) {
+            return Unsupported(line, "a name of a `flags` type as a constant type argument (T35)")
+        }
+
+        value = given.Split(".")[1]
+        mut known = false
+        for v in TheEnum(e, owner).Values {
+            known = known || v.Id == value
+        }
+
+        if !known {
+            return Fail(line, "unknown-name", "`{owner}` has no value `{value}` (D12, V10)")
+        }
+
+        if type != EnumType(owner) {
+            return Fail(line, "type-mismatch", "`{given}` is a value of `{owner}`, and {takes} (T35, T1)")
+        }
+
+        return given
+    }
+
+    written = Resolve(e, WordType(given), line, false)
+    return Fail(line, "type-mismatch", "the type `{TypeName(written)}` stands where {takes} (T35, T1)")
+}
+
+// T35: the constant of a name in the copy being written, a value of its type known while the program compiles.
+Value ConstantHeld(Emit e, string id) => Value(KeyType(e, ConstantType(e, id)), e.Bound[id] ?? "", true)
+
+// T6, T35: an expression with the literal of each constant of the copy in the place of its name, where that is an integer.
+Expr WithConstants(Emit e, Expr x) {
+    mut made = x
+    match x {
+        Name n => {
+            held = ConstantType(e, n.Id)
+            if held != "" && IsInteger(WordType(held)) {
+                made = ConstantLiteral("{e.Bound[n.Id] ?? ""}{TypeSuffix(held)}", n.Line)
+            }
+        }
+        Unary u => {
+            if u.Op == "-" || u.Op == "~" {
+                made = Unary(u.Line, u.Op, WithConstants(e, u.Operand))
+            }
+        }
+        Binary b => {
+            if IsArithmetic(b.Op) || IsBits(b.Op) {
+                made = Binary(b.Line, b.Op, WithConstants(e, b.Left), WithConstants(e, b.Right))
+            }
+        }
+        Call c => {
+            if IsConversion(c) {
+                made = Call(c.Line, c.Callee, [WithConstants(e, c.Args[0])])
+            }
+        }
+        else => made = x
+    }
+
+    return made
+}
+
+bool IsConversion(Call c) => (IsIntegerWord(c.Callee) || IsRealWord(c.Callee)) && c.Args.Count == 1
+
+// T6, T35: whether an expression is a constant, a constant type parameter of the copy counted as one.
+bool KnownConstant(Emit e, Expr x) => IsConstant(x) || (e.Bound.ContainsKey("0 constants") && IsConstant(WithConstants(e, x)))
+
+string TypeSuffix(string type) => match type {
+    "long" => "L"
+    "uint" => "U"
+    "ulong" => "UL"
+    else => ""
+}
+
+// T35: whether an expression is a constant of the copy that is an integer, or operators on such constants and integer literals.
+bool OfConstants(Emit e, Expr x) {
+    if Literal(x) {
+        return false
+    }
+
+    whole = WithConstants(e, x)
+    return Literal(whole) && !HasReal(whole)
+}
+
+// T6, T35: the value of such an expression, typed as one on variables of the constants' types is, and folded here, where a result past the
+// range of its type is an error, as one of literals is.
+Value | Fail ConstantRead(Emit e, Expr x, Type want) {
+    mut v = Value(NoType(), "", false)
+    match x {
+        Name n => return ConstantHeld(e, n.Id)
+        Unary u => v = EmitUnary(e, u, want)
+        Binary b => v = EmitBinary(e, b, want)
+        else => return Unsupported(LineOf(x), "a constant of another form (T35)")
+    }
+
+    if !IsInteger(v.Type) {
+        return v
+    }
+
+    folded = FoldIn(WithConstants(e, x), v.Type)
+    return Value(v.Type, "{folded.Value}", true)
+}
+
+bool IsConstantName(Emit e, Expr x) => ConstantType(e, NameOf(x)) != ""
+
+// T37: the value of a part of a `const assert` that is known while the program compiles, its text as a string writes it in `Ir`; of no type
+// where it is not known: literals, the constants and the reads of a type of the copy, and operators on them.
+Value | Fail KnownOf(Emit e, Expr written) {
+    x = Lowered(e, written)
+    filled = WithConstants(e, x)
+    if Literal(filled) && !HasReal(filled) {
+        f = FoldIn(filled, NoType())
+        return Value(f.Type, "{f.Value}", true)
+    }
+
+    mut v = Value(NoType(), "", false)
+    match x {
+        Str s => v = Value(StringType(), s.Value, true)
+        Truth t => v = Value(BoolType(), "{t.Value}", true)
+        Letter l => v = Value(CharType(), l.Point, true)
+        Name n => {
+            if ConstantType(e, n.Id) != "" {
+                v = ConstantHeld(e, n.Id)
+            }
+        }
+        Member m => {
+            owner = Root(m.Target)
+            if e.EnumAt.ContainsKey(owner) && !IsFlags(e, EnumType(owner)) {
+                v = Value(EnumType(owner), m.Id, true)
+            }
+        }
+        Unary u => {
+            if u.Op == "!" {
+                operand = KnownOf(e, u.Operand)
+                if operand.Type == BoolType() {
+                    v = Value(BoolType(), "{operand.Ir != "true"}", true)
+                }
+            }
+        }
+        Binary b => {
+            left = KnownOf(e, b.Left)
+            right = KnownOf(e, b.Right)
+            v = KnownBinary(b.Op, left, right)
+        }
+        else => v = Value(NoType(), "", false)
+    }
+
+    return v
+}
+
+Value KnownBinary(string op, Value left, Value right) {
+    none = Value(NoType(), "", false)
+    integers = IsInteger(left.Type) && IsInteger(right.Type)
+    if left.Type == NoType() || (left.Type != right.Type && !integers) {
+        return none
+    }
+
+    mut holds = left.Ir == right.Ir
+    if op == "==" {
+        return Value(BoolType(), "{holds}", true)
+    }
+
+    if op == "!=" {
+        return Value(BoolType(), "{!holds}", true)
+    }
+
+    if left.Type == BoolType() && (op == "&&" || op == "||") {
+        holds = op == "&&" ? left.Ir == "true" && right.Ir == "true" : left.Ir == "true" || right.Ir == "true"
+        return Value(BoolType(), "{holds}", true)
+    }
+
+    if !integers && left.Type != CharType() {
+        return none
+    }
+
+    a = SignedDigits(left.Ir)
+    b = SignedDigits(right.Ir)
+    if op == "<" {
+        return Value(BoolType(), "{a < b}", true)
+    }
+
+    if op == "<=" {
+        return Value(BoolType(), "{a <= b}", true)
+    }
+
+    if op == ">" {
+        return Value(BoolType(), "{a > b}", true)
+    }
+
+    if op == ">=" {
+        return Value(BoolType(), "{a >= b}", true)
+    }
+
+    return none
+}
+
+long SignedDigits(string text) {
+    if text.StartsWith("-") {
+        return 0 - Digits(After(text, 1))
+    }
+
+    return Digits(text)
+}
+
+// T37: whether `const assert(` starts here as the statement; where `=>` or `{` follows the `)`, the line declares a function named `assert`
+// of a type named `const` (L18), which is not read.
+bool | Fail StartsConstAssert(Cursor c) {
+    if !IsWord(Peek(c), "const") || !IsWord(PeekAt(c, 1), "assert") || !IsSign(PeekAt(c, 2), "(") {
+        return false
+    }
+
+    mut depth = 0
+    mut at = 2
+    while PeekAt(c, at).Kind != Tk.End {
+        if IsSign(PeekAt(c, at), "(") {
+            depth = depth + 1
+        } else if IsSign(PeekAt(c, at), ")") {
+            depth = depth - 1
+            if depth == 0 {
+                if IsSign(PeekAt(c, at + 1), "=>") || IsSign(PeekAt(c, at + 1), "\{") {
+                    return Unsupported(Peek(c).Line, "a function named `assert` of a type named `const` (L18)")
+                }
+
+                return true
+            }
+        }
+
+        at = at + 1
+    }
+
+    return true
+}
+
+// T37: `const assert(condition, "text")`, read as the call of a name no function has, with the condition and the text.
+Stmt | Fail ParseConstAssert(Cursor c) {
+    line = Take(c).Line
+    Take(c)
+    arguments = ParseArguments(c)
+    mut written = false
+    if arguments.Count == 2 {
+        match arguments[1] {
+            Str => written = true
+            Interp => written = true
+            else => written = false
+        }
+    }
+
+    if !written {
+        return Fail(line, "syntax", "a `const assert` takes a condition and its text, a string literal (T37)")
+    }
+
+    return Run(line, Call(line, "const assert", arguments))
+}
+
+// T37: the line of the first part of an expression that no `const assert` of this compiler reads, a call among them, 0 for none.
+int Unknowable(Expr x) {
+    mut line = 0
+    match x {
+        Num => line = 0
+        Str => line = 0
+        Truth => line = 0
+        Letter => line = 0
+        Name => line = 0
+        Unary u => line = Unknowable(u.Operand)
+        Member m => line = Unknowable(m.Target)
+        Binary b => {
+            line = Unknowable(b.Left)
+            if line == 0 {
+                line = Unknowable(b.Right)
+            }
+        }
+        else => line = LineOf(x)
+    }
+
+    return line
+}
+
+// T37: a `const assert`, checked here and written nowhere: a condition that does not hold is `const-assert-failed` at its line, or at the
+// call outside every copy that led to the copy it stands in, with the text.
+void | Fail EmitConstAssert(Emit e, Run r) {
+    condition = r.Target.Args[0]
+    known = Knowable(e, condition, true)
+    mut text = ""
+    match r.Target.Args[1] {
+        Str s => text = s.Value
+        Interp s => text = AssertText(e, s)
+        else => text = ""
+    }
+
+    if known.Ir != "false" {
+        return
+    }
+
+    if e.Bound.ContainsKey("0 copy") {
+        copy = ThisCopy(e)
+        return Fail(copy.Line, "const-assert-failed", "`{copy.Of.Id}`: {text} (the `const assert` at line {r.Line}, T37)")
+    }
+
+    return Fail(r.Line, "const-assert-failed", "{text} (T37)")
+}
+
+// T37: the value of the condition or of a hole of the text. It is checked first as code that runs, into a copy of the emitter's state of
+// which the module keeps nothing; a variable in it is `const-assert-failed` at its name.
+Value | Fail Knowable(Emit e, Expr x, bool condition) {
+    unread = Unknowable(x)
+    if unread > 0 {
+        return Unsupported(unread, "a call, or an expression of another form than a literal, a constant, an operator, `T.Kind` and `f.Name`, in a `const assert` (T37)")
+    }
+
+    draft = Saved(e)
+    if condition {
+        Condition(draft, x)
+    } else {
+        Evaluate(draft, x, NoType())
+    }
+
+    known = KnownOf(e, x)
+    if known.Type != NoType() {
+        return known
+    }
+
+    variable = VariableIn(e, x)
+    if variable.Line > 0 {
+        return Fail(variable.Line, "const-assert-failed", "the value of `{variable.Id}` is not known while the program compiles, in a `const assert` (T37)")
+    }
+
+    return Unsupported(LineOf(x), "a part of a `const assert` whose value stage 1 does not know while the program compiles (T37)")
+}
+
+// The first name of an expression that a variable in sight has, at line 0 where none has one.
+Name VariableIn(Emit e, Expr x) {
+    mut found = Name(0, "")
+    match x {
+        Name n => {
+            if Find(e, n.Id) >= 0 {
+                found = n
+            }
+        }
+        Unary u => found = VariableIn(e, u.Operand)
+        Member m => found = VariableIn(e, m.Target)
+        Binary b => {
+            found = VariableIn(e, b.Left)
+            if found.Line == 0 {
+                found = VariableIn(e, b.Right)
+            }
+        }
+        else => found = Name(0, "")
+    }
+
+    return found
+}
+
+// T37: the text of a `const assert`, each hole filled here: a type parameter with the name of the type the copy binds, any other with the
+// text of its value (A2, A4); a hole with a format, which is written when the program runs (X13), is not read.
+string | Fail AssertText(Emit e, Interp s) {
+    mut text = ""
+    for p in s.Parts {
+        mut part = string.FromUtf8Lossy(p.Text)
+        if p.Hole {
+            hole = ParseHole(p, s.Line)
+            if p.Formatted {
+                return Unsupported(s.Line, "a format in a hole of the text of a `const assert` (X13, T37)")
+            }
+
+            id = NameOf(hole)
+            if IsBound(e, id) && Find(e, id) < 0 {
+                part = e.Bound[id] ?? ""
+            } else {
+                known = Knowable(e, hole, false)
+                part = known.Ir
+                if known.Type == CharType() {
+                    part = string.FromUtf8Lossy(Utf8Of(Digits(known.Ir)))
+                }
+            }
+        }
+
+        text = "{text}{part}"
+    }
+
+    return text
+}

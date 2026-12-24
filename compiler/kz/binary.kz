@@ -110,11 +110,11 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         type = left.Type
         l = left
         r = right
-        if (op == "/" || op == "%") && IsConstant(b.Right) && r.Ir == "0" {
+        if (op == "/" || op == "%") && KnownConstant(e, b.Right) && r.Ir == "0" {
             return Fail(b.Line, "constant-divide-by-zero", "`{op}` by a constant zero can never succeed (T25)")
         }
 
-        if IsConstant(b.Left) && IsConstant(b.Right) && (op == "+" || op == "-" || op == "*" || op == "/" || op == "%") {
+        if KnownConstant(e, b.Left) && KnownConstant(e, b.Right) && (op == "+" || op == "-" || op == "*" || op == "/" || op == "%") {
             // T6: two constants, a limit or a conversion of a literal among them, folded as the C# checker's `Arithmetic` folds them
             lv = ConstantOf(l, b.Line)
             rv = ConstantOf(r, b.Line)
@@ -288,7 +288,7 @@ Value | Fail EmitBits(Emit e, Binary b, Type want) {
         return Fail(b.Line, "sign-mix", "`{op}` between {Article(left.Type)} and {Article(right.Type)} mixes the signedness (T9)")
     }
 
-    if IsConstant(b.Left) && IsConstant(b.Right) {
+    if KnownConstant(e, b.Left) && KnownConstant(e, b.Right) {
         lv = ConstantOf(left, b.Line)
         rv = ConstantOf(right, b.Line)
         folded = FoldBits(op, lv, rv, type, b.Line)

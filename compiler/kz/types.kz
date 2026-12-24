@@ -8,6 +8,7 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         else => return written
     }
 
+    ConstantAsType(e, name, line)
     several = Cases(name)
     if several.Count > 1 {
         mut cases = List<Type>()

@@ -664,6 +664,10 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
                 return EmitCheck(e, r)
             }
 
+            if r.Target.Callee == "const assert" {
+                return EmitConstAssert(e, r)
+            }
+
             e.Whole = WholeCall(e, r.Target)
             whole = EmitCall(e, r.Target)
             e.Whole = false

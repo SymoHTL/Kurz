@@ -107,7 +107,7 @@ string KindName(Emit e, Type type) {
 }
 
 // T33: whether a name is a type parameter whose type the copy being written binds.
-bool IsBound(Emit e, string id) => e.Drafting == "" && id != "" && IsUpper(id.Bytes[0]) && e.Bound.ContainsKey(id)
+bool IsBound(Emit e, string id) => e.Drafting == "" && id != "" && IsUpper(id.Bytes[0]) && e.Bound.ContainsKey(id) && ConstantType(e, id) == ""
 
 // T33: whether a name is the variable of a loop over `T.Fields` around the code.
 bool IsFieldName(Emit e, string id) => e.Bound.ContainsKey("{id}.Name")
@@ -125,14 +125,15 @@ bool Lowers(Emit e, Expr x) {
     match x {
         Member m => found = (m.Id == "Name" && IsFieldName(e, Root(m.Target))) || (m.Id == "Kind" && IsBound(e, Root(m.Target)))
         Call c => found = IsFieldGet(e, c)
+        Name n => found = e.EnumAt.ContainsKey(ConstantType(e, n.Id))
         else => found = false
     }
 
     return found
 }
 
-// T33: what an expression of a copy stands for: `f.Name` the name's text, `f.Get(value)` the value's field, `T.Kind` a value of `TypeKind`; any
-// other expression itself.
+// T33: what an expression of a copy stands for: `f.Name` the name's text, `f.Get(value)` the value's field, `T.Kind` a value of `TypeKind`, a
+// constant type parameter of an enum the enum's value (T35); any other expression itself.
 Expr Lowered(Emit e, Expr x) {
     if e.Bound.Count == 0 {
         return x
@@ -154,6 +155,12 @@ Expr Lowered(Emit e, Expr x) {
         Call c => {
             if IsFieldGet(e, c) {
                 read = Member(c.Line, c.Args[1], e.Bound["{Root(c.Args[0])}.Name"] ?? "")
+            }
+        }
+        Name n => {
+            if e.EnumAt.ContainsKey(ConstantType(e, n.Id)) {
+                parts = (e.Bound[n.Id] ?? "").Split(".")
+                read = Member(n.Line, Name(n.Line, parts[0]), parts[1])
             }
         }
         else => read = x
@@ -278,6 +285,10 @@ Copy ThisCopy(Emit e) => e.Copies[e.CopyAt[e.Bound["0 copy"] ?? ""] ?? 0]
 // finds such a chain on the text of a function that reads its type; here each copy could make several larger ones, so the chain ends early.
 bool GrownOften(Emit e, Generic g, Map<string, string> bound, int parent) {
     for name in g.Types {
+        if ConstantNamed(g, name).Id != "" {
+            continue // T35: a call gives a literal, a name or a constant passed on, which grows in none
+        }
+
         mut type = bound[name] ?? ""
         mut grown = 0
         mut at = parent

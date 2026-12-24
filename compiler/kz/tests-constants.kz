@@ -1,0 +1,77 @@
+// Tests of `constants.kz`: a type parameter that holds a constant (T35), and `const assert` (T37).
+
+string Takes(string held, string body, string calls) => "enum M \{ A, B }\nvoid F<const {held} N>() \{\n    {body}\n}\n{calls}\n"
+
+test "a call gives a constant type parameter a literal, a value of its enum or the constant of its own copy, passed on (T35)" {
+    check(Verdict(Takes("int", "print(N * 2 + 1)", "F<64>()\nF<-3>()")) == "ok true")
+    check(Verdict(Takes("bool", "print(!N)", "F<true>()\nF<false>()")) == "ok true")
+    check(Verdict(Takes("char", "print(\"\{N}\")", "F<'x'>()")) == "ok true")
+    check(Verdict(Takes("M", "print(N == M.A)", "F<M.A>()\nF<M.B>()")) == "ok true")
+    passed = "void G<const long L>() \{\n    print(L)\n}\nvoid F<const int N>() \{\n    G<N>()\n}\nF<2>()\n"
+    check(Verdict(passed) == "ok true")
+    check(Verdict("void G<const int L>() \{\n    print(L)\n}\nvoid F<const long N>() \{\n    G<N>()\n}\nF<2>()\n") == "5 type-mismatch")
+    // each constant has a copy of its own, named by it, which a trace shows
+    check(Writes(Takes("char", "print(N)", "F<'x'>()"), "F<'x'>") && Writes(Takes("M", "print(N)", "F<M.B>()"), "F<M.B>"))
+    check(Writes(Takes("char", "print(N)", "F<'\"'>()"), "F<34>"))
+    check(Writes(Takes("int", "print(N)", "F<4>()\nF<5>()"), "F<4>") && Writes(Takes("int", "print(N)", "F<4>()\nF<5>()"), "F<5>"))
+}
+
+test "a constant of another type, a type and a constant in the other's place are errors at the call (T35, T1)" {
+    check(Verdict(Takes("int", "print(N)", "F<true>()")) == "5 type-mismatch")
+    check(Verdict(Takes("int", "print(N)", "F<string>()")) == "5 type-mismatch")
+    check(Verdict(Takes("int", "print(N)", "F<M.A>()")) == "5 type-mismatch")
+    check(Verdict(Takes("M", "print(N)", "F<M.C>()")) == "5 unknown-name")
+    check(Verdict(Takes("int", "print(N)", "F<3000000000>()")) == "5 constant-overflow")
+    check(Verdict(Takes("int", "print(N)", "F()")) == "5 cannot-infer")
+    check(Verdict(Takes("int", "print(N)", "F<1, 2>()")) == "5 syntax")
+    check(Verdict("void F<T>(T x) \{\n    print(1)\n}\nF<4>(4)\n") == "4 type-mismatch")
+}
+
+test "a constant type parameter holds an integer, a bool, a char or an enum's value, and its default stands after those without one (T35)" {
+    check(Verdict(Takes("string", "print(1)", "print(2)")) == "2 syntax")
+    check(Verdict(Takes("byte", "print(N)", "F<1>()")) == "2 not supported")
+    defaulted = "void F<T, const int N = 2>(T x) \{\n    print(N)\n}\n"
+    check(Verdict("{defaulted}F(\"a\")\nF<string>(\"b\")\nF<string, 9>(\"c\")\n") == "ok true")
+    check(Verdict("void F<const int N = 1, const int L>() \{\n    print(N + L)\n}\nF<1, 2>()\n") == "1 syntax")
+    check(Verdict("void F<const int N = 1, T>(T x) \{\n    print(N)\n}\nF(2)\n") == "1 syntax")
+    check(Verdict("data P<const int N>(int A)\nprint(1)\n") == "1 not supported")
+    // a default no call takes
+    check(Verdict("void F<const int N = true>() \{\n    print(N)\n}\nprint(1)\n") == "1 type-mismatch")
+}
+
+test "a constant is a value of its type that no code assigns, declares again or names as a type (T35, V9)" {
+    check(Verdict(Takes("int", "long l = N\n    print(l)", "F<4>()")) == "ok true")
+    check(Verdict(Takes("int", "byte b = N\n    print(b)", "F<4>()")) == "3 narrowing-conversion")
+    check(Verdict(Takes("int", "print(N * 1000000)", "F<4000>()")) == "3 constant-overflow")
+    check(Verdict(Takes("int", "x = 3\n    print(x / N)", "F<0>()")) == "4 constant-divide-by-zero")
+    check(Verdict(Takes("int", "print(byte(N))", "F<30>()")) == "ok true")
+    check(Verdict(Takes("int", "print(byte(N))", "F<300>()")) == "3 constant-overflow")
+    check(Verdict(Takes("int", "N = 3", "F<4>()")) == "3 redeclared")
+    check(Verdict("void F<const int N>(N x) \{\n    print(1)\n}\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("void F<const int N>(List<N> x) \{\n    print(1)\n}\nprint(1)\n") == "1 type-mismatch")
+}
+
+test "a `const assert` holds or stops the build at its line, or at the call outside every copy (T37)" {
+    check(Verdict("const assert(1 + 1 == 2 && !false, \"a\")\nprint(1)\n") == "ok true")
+    check(Verdict("print(1)\nconst assert('a' == 'b', \"a\")\n") == "2 const-assert-failed")
+    limit = "void F<const int N>() \{\n    const assert(N > 0 && N <= 64, \"\{N} is out of range\")\n    print(N)\n}\nvoid G<const int N>() \{\n    F<N>()\n}\n"
+    check(Verdict("{limit}G<64>()\n") == "ok true")
+    check(Verdict("{limit}G<64>()\nG<65>()\n") == "9 const-assert-failed")
+    check(ErrorText("{limit}G<65>()\n").Contains("65 is out of range"))
+    kind = "void F<T>(T x) \{\n    const assert(T.Kind == TypeKind.Int, \"\{T} is no int\")\n    print(1)\n}\n"
+    check(Verdict("{kind}F(1)\n") == "ok true")
+    check(Verdict("{kind}F(\"a\")\n") == "5 const-assert-failed")
+    check(ErrorText("{kind}F(\"a\")\n").Contains("string is no int"))
+    // nothing of it is in the module
+    check(!Writes("const assert(true, \"nowhere\")\nprint(1)\n", "nowhere"))
+}
+
+test "a `const assert` on a variable, with a call, or without its text is an error, and its words are names elsewhere (T37)" {
+    check(Verdict("n = 3\nconst assert(n == 3, \"a\")\n") == "2 const-assert-failed")
+    check(Verdict("n = 3\nconst assert(true, \"a\{n}\")\n") == "2 const-assert-failed")
+    check(Verdict("int F() => 1\nconst assert(F() == 1, \"a\")\n") == "2 not supported")
+    check(Verdict("const assert(1, \"a\")\n") == "1 type-mismatch")
+    check(Verdict("const assert(true)\n") == "1 syntax")
+    check(Verdict("const assert(true, 3)\n") == "1 syntax")
+    check(Verdict("const = 3\nassert = 4\nprint(const + assert)\n") == "ok true")
+}

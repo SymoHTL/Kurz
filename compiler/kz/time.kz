@@ -101,7 +101,7 @@ Value | Fail TimeFrom(Emit e, Call m, Type result, long scale) {
     }
 
     real = !(IsInteger(count.Type) && Widens(count.Type, LongType()))
-    if IsConstant(x) {
+    if KnownConstant(e, x) {
         if !count.Fixed {
             return Unsupported(line, "{form} of a real constant this compiler does not fold")
         }

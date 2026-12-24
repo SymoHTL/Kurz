@@ -137,7 +137,7 @@ Value | Fail Conversion(Emit e, Call c) {
         return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, T13)")
     }
 
-    if IsConstant(x) {
+    if KnownConstant(e, x) {
         // T6: a constant, a limit among them, converted at the build, `constant-overflow` where it does not fit (`ConvertNumber`)
         value = ConstantOf(v, c.Line)
         if !InRange(value, target) {
@@ -270,7 +270,7 @@ Value | Fail RealConversion(Emit e, Call c, Expr x, Value v, Type target) {
         return ToReal(e, v, target)
     }
 
-    if IsConstant(x) {
+    if KnownConstant(e, x) {
         if !v.Fixed {
             return Unsupported(c.Line, "a conversion to an integer of a real constant this compiler does not fold")
         }

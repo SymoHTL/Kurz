@@ -2048,6 +2048,10 @@ Stmt | Fail OtherStatement(Cursor c) {
         return Run(t.Line, Call(t.Line, "check", [condition]))
     }
 
+    if StartsConstAssert(c) {
+        return ParseConstAssert(c)
+    }
+
     after = PeekAt(c, 1)
     if TakesTypes(word) && IsSign(after, "<") {
         // R19: `AtomicPtr<byte>.FromPtr(p).Store(q)`, a statement that starts with a type and its arguments, read as an expression is

@@ -869,7 +869,10 @@ argument that is no UTF-8 ends the process with `invalid-argument` (S13); `eprin
 file sees (A17); a top-level `return` with a value, held to `int`, which ends the program with that exit code at once (F17); and
 `test` blocks, each checked as a function of no parameters whose code sees no top-level variable and no `args` (Y1, Y5) and
 emitted by no build (Y7), the words `within`, `tags` and `skip` after its name held to their forms and the bound to a `duration` of
-more than 0 ns (Y16, Y18, Y27), and `check` with a `bool` condition inside a test (Y6). It reads `Map<K, V>` (M9) of keys of an
+more than 0 ns (Y16, Y18, Y27), and `check` with a `bool` condition inside a test (Y6). It reads a type parameter of a function that
+holds a constant of an integer type of 32 bits or more, a `bool`, a `char` or an enum, with its default, a call that gives it a literal, a
+value of the enum or a constant of its own copy, and the constant's value folded where an operator takes it (T35); and `const assert`, whose condition and
+text it knows from literals, enum values, the constants, `T.Kind` and `f.Name` of a copy and operators on them (T37). It reads `Map<K, V>` (M9) of keys of an
 integer type, a `bool`, a value of an enum, a `string` or an instance of a class, which the map finds by its address where its class
 compares by identity and else by its fields that count, each of a key's type (K4, K5), `mutable-key` for a class whose `equal
 by` names a `mut` field, at the line that names the map's type (K12), and of values of every type it reads but an unnamed union and
@@ -995,7 +998,9 @@ that names a type without its number, with a message that names the line. To eve
 construct and every other error, a base of a `data` type among them, a default value that is an operation on values of an enum or of `flags`, a list literal or a case of a union or of a nullable type
 other than `null`, one that names a generic function or type, one of a `mut` parameter, one of a parameter whose type names a type parameter, one of a `static` method that names a member of its class, one that names a type in a folder a program uses,
 one on a field that the short form passes to the base (K16), an argument by name in a call of a member of the standard library or of a function value, or after the base of a class, of generics a class, a method, a union and an interface with type
-parameters, a type parameter with a default or a constant (T35), `Crosses`, a generic type and a class after another limit as a limit (T19), a value of a type parameter where its limit is required and a type meets that limit by its text alone (A10), a field or a property of
+parameters, a type as the default of a type parameter, a type parameter that holds a constant of an integer type of fewer than 32 bits, whose name
+starts with a small letter or is that of a type of the file, and one of a `data` type (T35), a constant type parameter before a `.`, a floating-point
+value or an order of strings in a `const assert`, a function named `assert`, or of a type named `const` (T37, L18), `Crosses`, a generic type and a class after another limit as a limit (T19), a value of a type parameter where its limit is required and a type meets that limit by its text alone (A10), a field or a property of
 a class limit, a method with parameters that two limits declare, a call of a name with more than one function whose argument's type names a type parameter with
 a limit, `weak` before a type parameter, `T.Make`, a loop over `T.Fields` that a `break` or a `continue` names or whose body does not reach its end, one over the fields of an interface, a type
 parameter named in a hole but in `T.Kind` (T33), a limit of a function that reads its type or calls one that does, and one of a function

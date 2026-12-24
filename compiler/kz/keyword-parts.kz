@@ -358,7 +358,7 @@ void KeepSet(Keyword k, int set, List<int> left, Map<string, string> renames, Bl
     made = Function(k.Line, Prim("void"), id, params, body, false, false)
     types = SlotTypes(k, renames)
     if types.Count > 0 {
-        k.Drafts.Add(Generic(made, types, false, List<Param>(), false, List<string>()))
+        k.Drafts.Add(Generic(made, types, false, List<Param>(), false, List<string>(), List<ConstantParam>()))
     } else {
         k.Checks.Add(made)
     }

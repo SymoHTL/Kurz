@@ -5,6 +5,10 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
         return Evaluate(e, Lowered(e, x), want)
     }
 
+    if e.Bound.ContainsKey("0 constants") && OfConstants(e, x) {
+        return ConstantRead(e, x, want)
+    }
+
     if Literal(x) {
         reach = Reach(e, want)
         if IsReal(reach) || HasReal(x) {
@@ -89,6 +93,10 @@ Value | Fail Load(Emit e, Name n) {
     }
 
     at = Find(e, n.Id)
+    if at < 0 && ConstantType(e, n.Id) != "" {
+        return ConstantHeld(e, n.Id)
+    }
+
     if n.Id == "this" {
         if InStatic(e) {
             return Fail(n.Line, "static-mismatch", NoThis())

@@ -56,7 +56,7 @@ Value | Fail EmitUnary(Emit e, Unary u, Type want) {
             return Fail(u.Line, "type-mismatch", "`~` takes no `{TypeName(v.Type)}` (T18, T22)")
         }
 
-        if IsConstant(u.Operand) {
+        if KnownConstant(e, u.Operand) {
             value = ConstantOf(v, u.Line)
             flipped = Flipped(value, v.Type, u.Line)
             return Value(v.Type, "{flipped}", true)
@@ -93,7 +93,7 @@ Value | Fail EmitUnary(Emit e, Unary u, Type want) {
         return Unsupported(u.Line, "`-` on {Article(written.Type)}, which no rule gives a meaning")
     }
 
-    if IsConstant(u.Operand) {
+    if KnownConstant(e, u.Operand) {
         // T6: the negation of a constant, a limit among them, folded
         value = ConstantOf(v, u.Line)
         folded = Fold("-", 0, value, v.Type, u.Line)
