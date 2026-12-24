@@ -1,0 +1,92 @@
+string Viewed() => "mut long word = 5\ncell = AtomicLong.FromPtr(&word)\n"
+
+// a program of a view whose `raw` block holds the statement
+string InRaw(string statement) => "{Viewed()}raw \{\n    {statement}\n}\n"
+
+test "a view is made by FromPtr of its type, outside raw code, and names the word its type says (R19)" {
+    check(Verdict("mut bool b = false\nmut int i = 1\nmut long l = 1\nmut long* p = &l\nw = AtomicBool.FromPtr(&b)\nx = AtomicInt.FromPtr(&i)\ny = AtomicLong.FromPtr(&l)\nz = AtomicPtr<long>.FromPtr(&p)\nraw \{\n    print(w.Load(MemoryOrder.SeqCst))\n    print(x.Load(MemoryOrder.SeqCst))\n    print(y.Load(MemoryOrder.SeqCst))\n    print(*z.Load(MemoryOrder.SeqCst))\n}\n") == "ok true")
+    check(ErrorText("mut int n = 1\ncell = AtomicLong.FromPtr(&n)\nraw \{\n    print(cell.Load(MemoryOrder.SeqCst))\n}\n") == "an argument of another type than its parameter's")
+    check(Verdict("mut long n = 1\ncell = AtomicLong.At(&n)\nraw \{\n    print(cell.Load(MemoryOrder.SeqCst))\n}\n") == "2 unknown-name")
+    check(Verdict("print(AtomicLong.FromPtr)\n") == "1 syntax" && Verdict("print(AtomicPtr<long>.FromPtr)\n") == "1 syntax" && Verdict("print(AtomicLong.At)\n") == "1 unknown-name")
+    check(Verdict("print(AtomicLong)\n") == "1 syntax" && Verdict("print(Fence)\n") == "1 syntax")
+    check(Verdict("mut long l = 1\nmut long* p = &l\nz = AtomicPtr.FromPtr(&p)\nraw \{\n    print(*z.Load(MemoryOrder.SeqCst))\n}\n") == "ok true")
+    check(Verdict("mut long l = 1\nz = AtomicPtr.FromPtr(&l)\nraw \{\n    print(z.Load(MemoryOrder.SeqCst) == null)\n}\n") == "2 cannot-infer" && Verdict("mut long l = 1\nz = AtomicPtr.At(&l)\nraw \{\n    print(z.Load(MemoryOrder.SeqCst) == null)\n}\n") == "2 cannot-infer")
+}
+
+test "an atomic type stands where a type does, with a type argument for AtomicPtr alone (R19, T17)" {
+    check(Verdict("void F(AtomicPtr<long> p, AtomicLong l) \{\n    AtomicPtr<long> q = p\n    raw \{\n        q.Store(null, MemoryOrder.Release)\n        l.Store(1, MemoryOrder.Release)\n    }\n}\nprint(1)\n") == "ok true")
+    check(Verdict("void F(AtomicLong<int> cell) \{\n    print(1)\n}\nprint(2)\n") == "1 syntax" && Verdict("void F(AtomicPtr<int, long> cell) \{\n    print(1)\n}\nprint(2)\n") == "1 syntax")
+    check(Verdict("void F(AtomicPtr cell) \{\n    print(1)\n}\nprint(2)\n") == "1 cannot-infer" && Verdict("void F(AtomicPtr<string> cell) \{\n    print(1)\n}\nprint(2)\n") == "1 counted-pointee")
+    check(Verdict("mut m = Map<string, AtomicLong>()\nprint(m.Count)\n") == "1 not supported" && Verdict("void F(AtomicLong* p) \{\n    print(1)\n}\nprint(2)\n") == "1 not supported")
+    check(Verdict("union U(AtomicPtr<int>, string)\nU u = \"a\"\nprint(1)\n") == "1 not supported" && Verdict("union U(NotExchanged<int>, string)\nU u = \"a\"\nprint(1)\n") == "1 not supported")
+}
+
+test "a view has no text and no equality, nor has a value that holds one here (A4, T18, R19)" {
+    check(Verdict("{Viewed()}print(cell)\n") == "3 no-text" && Verdict("{Viewed()}print(cell == cell)\n") == "3 type-mismatch" && Verdict("{Viewed()}print(cell < cell)\n") == "3 type-mismatch")
+    check(Verdict("{Viewed()}cells = [cell]\nprint(cells)\n") == "4 not supported" && Verdict("{Viewed()}cells = [cell]\nprint(cells == cells)\n") == "4 not supported")
+    check(Verdict("data Box(AtomicLong Cell)\n{Viewed()}b = Box(cell)\nraw \{\n    print(b.Cell.Load(MemoryOrder.SeqCst))\n}\n") == "ok true")
+}
+
+test "each member of a view is one instruction of its order, aligned to its word (R19)" {
+    check(Writes(InRaw("print(cell.Load(MemoryOrder.Acquire))"), "load atomic i64, ptr %") && Writes(InRaw("print(cell.Load(MemoryOrder.Acquire))"), " acquire, align 8"))
+    check(Writes(InRaw("cell.Store(7, MemoryOrder.Release)"), "  store atomic i64 7, ptr %") && Writes(InRaw("cell.Store(7, MemoryOrder.Release)"), " release, align 8"))
+    check(Writes(InRaw("print(cell.Load(MemoryOrder.Relaxed))"), " monotonic, align 8"))
+    for m in ["Swap xchg", "FetchAdd add", "FetchSub sub", "FetchAnd and", "FetchOr or", "FetchXor xor"] {
+        words = m.Split(" ")
+        check(Writes(InRaw("print(cell.{words[0]}(3, MemoryOrder.AcqRel))"), "atomicrmw {words[1]} ptr %") && Writes(InRaw("print(cell.{words[0]}(3, MemoryOrder.AcqRel))"), ", i64 3 acq_rel, align 8"))
+    }
+
+    check(Writes("raw \{\n    Fence(MemoryOrder.SeqCst)\n}\n", "  fence seq_cst\n"))
+    flag = "mut bool b = false\nflag = AtomicBool.FromPtr(&b)\nraw \{\n    print(flag."
+    check(Writes("{flag}Swap(true, MemoryOrder.AcqRel))\n}\n", "zext i1 true to i8") && Writes("{flag}Swap(true, MemoryOrder.AcqRel))\n}\n", "icmp ne i8 ") && Writes("{flag}Load(MemoryOrder.Acquire))\n}\n", "load atomic i8, ptr %") && Writes("{flag}Load(MemoryOrder.Acquire))\n}\n", " acquire, align 1"))
+    check(Verdict("{flag}FetchAdd(true, MemoryOrder.SeqCst))\n}\n") == "4 unknown-name" && Verdict(InRaw("print(cell.Add(1, MemoryOrder.SeqCst))")) == "4 unknown-name")
+    slot = "mut long l = 1\nmut long* p = &l\nz = AtomicPtr<long>.FromPtr(&p)\nraw \{\n    print("
+    check(Writes("{slot}z.FetchOr(1, MemoryOrder.SeqCst) == null)\n}\n", "atomicrmw or ptr %") && Writes("{slot}z.FetchOr(1, MemoryOrder.SeqCst) == null)\n}\n", "inttoptr i64 %") && Writes("{slot}z.Swap(null, MemoryOrder.SeqCst) == null)\n}\n", ", ptr null seq_cst, align 8"))
+    check(Verdict("{slot}z.FetchAdd(1, MemoryOrder.SeqCst) == null)\n}\n") == "5 unknown-name")
+    check(Verdict("{Viewed()}print(cell.Load(MemoryOrder.SeqCst))\n") == "3 raw-required" && Verdict("Fence(MemoryOrder.SeqCst)\n") == "1 raw-required")
+    check(Verdict(InRaw("print(cell.Load())")) == "4 not supported" && Verdict(InRaw("cell.Store(\"a\", MemoryOrder.SeqCst)")) == "4 not supported")
+}
+
+test "a compare-exchange gives the value found, as NotExchanged where nothing was stored (R19, O1)" {
+    arms = "(5, 6, MemoryOrder.AcqRel, MemoryOrder.Acquire) \{\n        long found => print(found)\n        NotExchanged<long> missed => print(missed.Value)\n    }"
+    check(Writes(InRaw("match cell.CompareExchange{arms}"), "cmpxchg ptr %") && Writes(InRaw("match cell.CompareExchange{arms}"), ", i64 5, i64 6 acq_rel acquire, align 8"))
+    check(Writes(InRaw("match cell.CompareExchangeWeak{arms}"), "cmpxchg weak ptr %") && Writes(InRaw("match cell.CompareExchangeWeak{arms}"), "%\"stage1.d.NotExchanged<long>\" = type \{ i64 }"))
+    check(Verdict(InRaw("print(cell.CompareExchange(5, 6, MemoryOrder.AcqRel, MemoryOrder.Acquire))")) == "4 unlisted-case")
+    check(Verdict("long | NotExchanged<long> F(AtomicLong cell) \{\n    raw \{\n        return cell.CompareExchange(5, 6, MemoryOrder.AcqRel, MemoryOrder.Acquire)\n    }\n}\nprint(1)\n") == "ok true")
+    check(Verdict("data Box(NotExchanged<int> Missed)\nb = Box(NotExchanged<int>(3))\nprint(b.Missed.Value)\n") == "ok true" && Verdict("m = NotExchanged<string>(\"a\")\nprint(m.Value)\n") == "1 not supported")
+}
+
+test "an order written at the call that Rust refuses there is invalid-ordering at its argument (R19)" {
+    for refused in ["print(cell.Load(MemoryOrder.Release))", "print(cell.Load((MemoryOrder.AcqRel)))", "cell.Store(1, MemoryOrder.Acquire)", "cell.Store(1, MemoryOrder.AcqRel)"] {
+        check(Verdict(InRaw(refused)) == "4 invalid-ordering")
+    }
+
+    check(Verdict("raw \{\n    Fence(MemoryOrder.Relaxed)\n}\n") == "2 invalid-ordering" && Verdict("raw \{\n    Fence(MemoryOrder.AcqRel)\n}\n") == "ok true")
+    for order in ["Release", "AcqRel"] {
+        check(Verdict(InRaw("match cell.CompareExchange(5, 6, MemoryOrder.AcqRel,\n        MemoryOrder.{order}) \{\n        long found => print(found)\n        NotExchanged<long> missed => print(missed.Value)\n    }")) == "5 invalid-ordering")
+    }
+
+    for taken in ["print(cell.Load(MemoryOrder.Acquire))", "cell.Store(1, MemoryOrder.Release)", "print(cell.Swap(1, MemoryOrder.Release))"] {
+        check(Verdict(InRaw(taken)) == "ok true")
+    }
+}
+
+test "an order read when the call runs chooses among the forms of the operation, and one Rust refuses is raised (R19)" {
+    held = "void F(AtomicLong cell, MemoryOrder order) \{\n    raw \{\n        "
+    check(Writes("{held}print(cell.Load(order))\n    }\n}\nprint(1)\n", "  switch i32 %") && Writes("{held}print(cell.Load(order))\n    }\n}\nprint(1)\n", "invalid-ordering-at-run-time"))
+    check(Writes("{held}print(cell.Swap(1, order))\n    }\n}\nprint(1)\n", " acq_rel, align 8") && !Writes("{held}print(cell.Swap(1, order))\n    }\n}\nprint(1)\n", "invalid-ordering-at-run-time"))
+    check(!Writes("{held}print(cell.Load(MemoryOrder.Acquire))\n        Fence(order)\n    }\n}\nprint(1)\n", "fence monotonic"))
+    check(Writes("{held}match cell.CompareExchange(5, 6, order, MemoryOrder.Acquire) \{\n            long found => print(found)\n            NotExchanged<long> missed => print(missed.Value)\n        }\n    }\n}\nprint(1)\n", " release acquire, align 8"))
+}
+
+test "a member of a view keeps what is known of a path through a mut field, and one given a pointer ends it (N9, R19)" {
+    head = "class A(mut string? E)\na = A(\"x\")\nmut long word = 5\nmut long* slot = &word\ncell = AtomicLong.FromPtr(&word)\nhead = AtomicPtr<long>.FromPtr(&slot)\nmut cells = [cell]\nraw \{\n    if a.E != null \{\n        "
+    shown = "\n        print(a.E.Bytes.Count)\n    }\n    print(cells.Count)\n    print(cell.Load(MemoryOrder.SeqCst))\n    print(head.Load(MemoryOrder.SeqCst) == null)\n}\n"
+    for kept in ["cell.Store(1, MemoryOrder.SeqCst)", "print(cell.Load(MemoryOrder.SeqCst))", "Fence(MemoryOrder.SeqCst)", "print(*head.Load(MemoryOrder.SeqCst))", "cells.Add(cell)"] {
+        check(Verdict("{head}{kept}{shown}") == "ok true")
+    }
+
+    for ended in ["head.Store(&word, MemoryOrder.SeqCst)", "cells.Add(AtomicLong.FromPtr(&word))"] {
+        check(Verdict("{head}{ended}{shown}") == "11 nullable-unchecked")
+    }
+}

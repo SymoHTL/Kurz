@@ -247,7 +247,7 @@ Value | Fail PointerAt(Emit e, Call c) {
 // a `mut` the call does not take are not read.
 List<string> | Fail RawArguments(Emit e, Call c, int skip, List<Type> wanted) {
     if c.Args.Count - skip != wanted.Count {
-        return Unsupported(c.Line, "a call of raw memory with another count of arguments (R15)")
+        return Unsupported(c.Line, "a call of raw memory with another count of arguments (R15, R19)")
     }
 
     mut given = List<string>()

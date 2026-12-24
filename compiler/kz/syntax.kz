@@ -6,7 +6,8 @@
 // `|` where the parser reads them; and a list (M9), by the name of its item's type (ItemOf), which holds no type of the tree, so that
 // no type of the tree reaches a union through it; and a `weak` reference to an instance (R3), by the name of its class; and a raw
 // pointer (R10, R14), by the name of the type it points to, `void` for the untyped one; and the type of a C function (R17), by a name of
-// its own, `c[long;int*:void]`, the names of its parameters' types, then its result's (CParts).
+// its own, `c[long;int*:void]`, the names of its parameters' types, then its result's (CParts); and a view of a word (R19), by the name of
+// the word's type, `long*` for an `AtomicPtr<long>` (AtomName).
 data Prim(string Name)
 data Named(string Name)
 data DataOf(string Name)
@@ -17,7 +18,8 @@ data MapOf(string Key, string Value)
 data WeakOf(string Target)
 data PtrOf(string Key)
 data CFunOf(string Key)
-union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf, PtrOf, CFunOf)
+data AtomOf(string Word)
+union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf, PtrOf, CFunOf, AtomOf)
 
 Type NoType() => Prim("")
 
@@ -98,6 +100,7 @@ string TypeName(Type type) {
         WeakOf w => name = "weak {w.Target}?"
         PtrOf p => name = "{p.Key}*"
         CFunOf f => name = f.Key
+        AtomOf a => name = AtomName(a.Word)
     }
 
     return name

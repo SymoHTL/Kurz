@@ -549,6 +549,7 @@ Bytes | Fail Generated(Emit e, Program program) {
         }
     }
 
+    shown = e.Records.Count
     e.FileText = Constant(e, e.Files[0].Path)
     e.TrueText = Constant(e, "true")
     e.FalseText = Constant(e, "false")
@@ -583,6 +584,12 @@ Bytes | Fail Generated(Emit e, Program program) {
         EmitFunction(e, test)
         e.InTest = false
         e.Code = code
+    }
+
+    // the types the program's code named first (Missed), each a structure of one word
+    for i in shown..<e.Records.Count {
+        r = e.Records[i]
+        Global(e, "{Ir(RecordType(r.Id))} = type \{ {Ir(r.Fields[0].Type)} }\n")
     }
 
     CountHelpers(e)
