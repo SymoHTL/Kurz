@@ -679,7 +679,7 @@ public sealed class RegexTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// some 30,000 characters fill. The program runs again with a standard library that writes each emptying and each move to the
     /// Pike VM to the error stream, which holds the path of each search: each of its three searches of the shorter two texts, of
     /// 60,000 characters, empties the cache twice, the DFA then giving its answer from the states made after the second emptying,
-    /// and each of the longer three, of 200,000, three times, where at the fourth the searches had read fewer than 10 bytes for
+    /// and each of the longer three, of 130,000, three times, where at the fourth the searches had read fewer than 10 bytes for
     /// each state and the DFA gave the search up to the Pike VM. A text of each length ends in <c>c</c>, with an
     /// <c>a</c> 16 characters before it in one and a <c>b</c> in the other, so that one has the one match and the other none;
     /// <c>IsMatch</c>, <c>Match</c> and <c>Matches</c> are held to the answer of .NET's non-backtracking engine for each, which its
@@ -689,14 +689,14 @@ public sealed class RegexTests(Toolchain toolchain) : IClassFixture<Toolchain>
     public void The_lazy_dfa_gives_the_pike_vms_answers_after_its_cache_is_emptied()
     {
         var random = new Random(Seed + 11);
-        var body = new string(Enumerable.Range(0, 200000).Select(_ => "ab"[random.Next(2)]).ToArray());
+        var body = new string(Enumerable.Range(0, 130000).Select(_ => "ab"[random.Next(2)]).ToArray());
         var shorter = body[..60000];
         string[] texts = [body + "a" + new string('b', 15) + "c", body + "b" + new string('b', 15) + "c", body,
             shorter + "a" + new string('b', 15) + "c", shorter + "b" + new string('b', 15) + "c"];
         const string pattern = "[ab]*a[ab]{15}c";
         var dotnet = new Regex(pattern, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
         var expected = texts.Select(t => dotnet.Match(t) is { Success: true } m ? $"true {m.Index},{m.Length} 1" : "false - 0").ToList();
-        Assert.Equal(["true 0,200017 1", "false - 0", "false - 0", "true 0,60017 1", "false - 0"], expected);
+        Assert.Equal(["true 0,130017 1", "false - 0", "false - 0", "true 0,60017 1", "false - 0"], expected);
         var program = new StringBuilder("texts = [\n");
         foreach (var t in texts)
         {
@@ -727,7 +727,7 @@ public sealed class RegexTests(Toolchain toolchain) : IClassFixture<Toolchain>
         var watched = Builder.Compile(SourceText.FromString("program.kz", program.ToString()), [], told, testBuild: true);
         Assert.True(watched.Program is not null, string.Join("; ", watched.Diagnostics.Sorted));
         var (toldCode, toldOutput, toldError) = Toolchain.Run(toolchain.Build(watched.Program, "regex-dfa-cache-told"));
-        Assert.Equal(0, toldCode);
+        Assert.True(toldCode == 0, $"exit code {toldCode}: {toldError}");
         Assert.Equal(expected, toldOutput);
         // `Match`, `IsMatch` and `Matches` for each text, each with a cache of its own (Q1)
         string[] given = ["emptied", "emptied", "emptied", "off"], answered = ["emptied", "emptied"];

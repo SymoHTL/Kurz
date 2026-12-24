@@ -140,10 +140,11 @@ SlotWalk OpenSlots(Emit e, string block, Type type, bool backward, string done) 
     group = NewSlot(e, "i64")
     marks = NewSlot(e, "i64")
     if backward {
+        // the start past the last group
         last = Got(e, "and i64 {Got(e, "add i64 {room}, 7")}, -8")
         Line(e, "  store i64 {last}, ptr {group}")
     } else {
-        // past the last group the forward walk reads
+        // one group before the first, since the walk adds 8 before it reads
         Line(e, "  store i64 -8, ptr {group}")
     }
 
@@ -272,11 +273,13 @@ Value | Fail MapWrite(Emit e, Call c) {
         }
     }
 
-    slot = ListPlace(e, c.Args[0], "assign-immutable", c.Line)
+    PlaceKnown(e, c.Args[0], c.Line)
     Enter(e)
     value = Coerce(e, Owned(e, Given(e, c.Args[2], item)), item, c.Line)
     k = Coerce(e, Owned(e, Given(e, c.Args[1], key)), key, c.Line)
     Leave(e)
+    // a call in the value or the key can give the field on the way another instance, whose map is the one written
+    slot = ListPlace(e, c.Args[0], "assign-immutable", c.Line)
     if ComparesByClause(e, key) || MapOwner(e, c.Args[0]) != "" {
         // N9, K5: as a read of an entry ends it (MapRead), and as a write of an item into an instance's list does (ItemWrite)
         Unchangeable(e)
@@ -448,7 +451,7 @@ void MapBody(Emit e, string kind, Type type) {
 }
 
 // M9: the probe of the block `%a0` for the key `%a1` under its hash `%a2`, as the C# emitter's `ProbeBody` writes it: from the hash's
-// group, by groups of 8, each slot whose control byte holds the hash's top 7 bits compared, by its hash where the map keeps it and
+// group, by groups of 8, each slot whose control byte holds bits 56 to 62 of the hash compared, by its hash where the map keeps it and
 // then by its key (Equal), a group with a slot of 255 ending the probe with null; past 65 groups, 520 steps, the lookup hands its probe
 // to `map.far`, which runs it without that bound (`far`), out of line and cold, after it rehashes the block where `MapLongLookup` says so
 // and finds the key again under its new hash.

@@ -60,8 +60,8 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
 
 // A name's value: a variable in sight; a `data` type without fields, its one value (D8). The name of another type of the file
 // is `syntax`, since no value stands there (D2, D12, E4). The name of a top-level variable in a function is `unknown-name` (F16),
-// as is a lowercase name nothing declared (V10); a function's name, and another name that starts with a capital, are not read as
-// a value.
+// as is a lowercase name nothing declared (V10); a C function's name is its address (R17, CFunctionValue), and another function's name,
+// and another name that starts with a capital, are not read as a value.
 Value | Fail Load(Emit e, Name n) {
     if n.Id == "null" {
         return Unsupported(n.Line, "`null` here")
@@ -195,7 +195,8 @@ Value | Fail Load(Emit e, Name n) {
 // D20). Another member of a `data` value, of a value of an enum or of the name of a type of the file is `unknown-name` (D1, D12,
 // V10), but `From` of an enum's name, a function, which stands here with no call (`syntax`, D18, F11); T39: the counts of a
 // duration, `TotalSeconds` and its siblings and `WholeNanoseconds`, any other member of a duration or a timestamp `unknown-name`;
-// a member of a value of another type is not read. No count is taken of the field read, which borrows its value as a parameter and a loop's variable
+// `Elapsed` of an `instant` (T36), `Pointer` and `Count` of a list, `Count` of a map, `Pointer` and `Bytes` of a string are read by
+// MemberOfValue (M9, R10, X1), and a member of a value of another type is not. No count is taken of the field read, which borrows its value as a parameter and a loop's variable
 // do (R1): nothing changes the variable it is read from while the statement uses it, since stage 1 reads a `mut` argument only at a
 // call that is its statement whole or the value that declares a variable whole (WholeCall), a method changes the fields of its
 // instance and no variable, a field of an instance being read by `InstanceField`, whose read takes a count that the statement's

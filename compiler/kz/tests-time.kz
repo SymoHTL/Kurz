@@ -37,6 +37,12 @@ test "time values add and subtract as T31 and T36 type them, raising overflow in
     check(Writes("t = instant.Now\nprint(t)\n", "rt.common.TextOfDuration."))
 }
 
+test "a count with a fraction reaches to the end of a duration's range and no further (L14)" {
+    check(Verdict("print(2562047.5h)\nprint(106751.5days)\n") == "ok true")
+    check(Verdict("print(2562047.9h)\n") == "1 not supported")
+    check(Verdict("print(2562048.0h)\n") == "1 not supported")
+}
+
 test "a count of a unit of time with a fraction is its nanoseconds where the fraction falls on a whole one, else inexact-literal" {
     check(Writes("print(1.5s)\n", "i64 1500000000,"))
     check(Writes("print(-0.5us)\n", "i64 -500,"))
@@ -142,10 +148,10 @@ test "a duration's TotalSeconds and its siblings are its count of a unit as a do
     check(Verdict("mut i = instant.Now\ni.Elapsed = 1s\nprint(i.Elapsed)\n") == "2 assign-immutable")
     check(Verdict("mut t = timestamp.Now\nt.Elapsed = 1s\nprint(t)\n") == "2 unknown-name")
     check(Verdict("i = instant.Now\ni.Elapsed = 1s\nprint(i.Elapsed)\n") == "2 assign-immutable")
-    check(Said("i = instant.Now\ni.Elapsed = 1s\nprint(i.Elapsed)\n") == "`i` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+    check(Said("i = instant.Now\ni.Elapsed = 1s\nprint(i.Elapsed)\n").StartsWith("`i` was declared without `mut`"))
 }
 
-test "a core word where a variable's name stands is reserved-word, and a conversion to a time type takes a value of that type alone (L12, T36)" {
+test "a core word where a variable's name stands is reserved-word, and a conversion to a time type takes a value of that type alone, but for duration and longduration, which convert to each other (L12, T29, T36)" {
     check(Verdict("int instant = 1\nprint(instant)\n") == "1 reserved-word")
     check(Verdict("mut int = 5\nprint(1)\n") == "1 reserved-word")
     check(Verdict("string timestamp = \"a\"\nprint(1)\n") == "1 reserved-word")

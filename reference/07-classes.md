@@ -52,6 +52,43 @@ instance stays the same either, because another reference to it can exist.
 
 Case: [classes/mut-field.kz](../corpus/classes/mut-field.kz)
 
+Case: [classes/field-place-after-value.kz](../corpus/classes/field-place-after-value.kz)
+```kurz
+// A write into a list or a map a field holds goes into the instance the field holds once the value and the position or the key are
+// read, since a call among them can give the field another one.
+class Holder(int N) {
+    pub mut List<int> Items = [1, 2, 3]
+    pub mut Map<string, int> Names = Map<string, int>()
+}
+
+class Box(mut Holder Held)
+
+int Value(Box box, int n) {
+    box.Held = Holder(n)
+    return 7
+}
+
+int Position(Box box, int n) {
+    box.Held = Holder(n)
+    return 1
+}
+
+string Key(Box box, int n) {
+    box.Held = Holder(n)
+    return "key"
+}
+
+b = Box(Holder(1))
+b.Held.Items[1] = Value(b, 2)
+print("{b.Held.N} {b.Held.Items[1]}")
+b.Held.Items[Position(b, 3)] = 7
+print("{b.Held.N} {b.Held.Items[1]}")
+b.Held.Names["key"] = Value(b, 4)
+print("{b.Held.N} {b.Held.Names.Count}")
+b.Held.Names[Key(b, 5)] = 7
+print("{b.Held.N} {b.Held.Names.Count}")
+```
+
 Case: [functions/capture-changes-instance.kz](../corpus/functions/capture-changes-instance.kz)
 ```kurz
 class Counter(mut int Count) {

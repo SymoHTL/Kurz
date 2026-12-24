@@ -413,7 +413,8 @@ Type PointerPlace(Emit e, Expr x) {
     return type
 }
 
-// An index's position, an integer; another value is not read.
+// An index's position, an integer: a value that may be `null` is `nullable-unchecked` (N2) and one of another type `type-mismatch` (M9,
+// T2); a call that gives no value is not read.
 Value | Fail Index(Emit e, Expr x, int line) {
     at = Evaluate(e, x, NoType())
     if IsNullable(e, at.Type) {
@@ -534,9 +535,11 @@ Value | Fail ListPart(Emit e, Call c, Value list) {
     return Value(list.Type, part, false)
 }
 
-// The slot of the list or the map a change goes through: a `mut` local variable that holds one; through another variable the error
+// The slot of the list or the map a change goes through: a `mut` local variable that holds one, or a `mut` field of an instance a path of
+// fields reaches (FieldListPlace, K1); through another variable the error
 // given (`mut-required` for a member, M5, M7; `assign-immutable` for a write of an item, D4, M4), at the line, its words naming the
-// list or the map. Another place, and a variable declared before an arm of `else` inside an expression in which the change stands
+// list or the map. A path through a `weak` reference, a write of an item through one that may be `null`, a list no variable holds, and a
+// variable declared before an arm of `else` inside an expression in which the change stands
 // (ArmAssigns, M7), are not read.
 string | Fail ListPlace(Emit e, Expr target, string id, int line) {
     mut owner = ListOwner(e, target)
@@ -559,13 +562,7 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
             else => owner = owner
         }
 
-        place = FieldListPlace(e, owner, target, line)
-        if id == "assign-immutable" && PlaceType(e, target) == NoType() {
-            // N3, M4: the C# checker reads a change by a member there and no write of an item
-            return Unsupported(line, "an assignment into a path through a nullable variable or field")
-        }
-
-        return place
+        return FieldListPlace(e, owner, target, line)
     }
 
     mut name = ""
@@ -612,7 +609,18 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
     return v.Slot
 }
 
-// M9, M4: `list[i] = value` through a `mut` variable, the value first, then the position, as the C# emitter's `EmitListWrite` reads
+// D4, M4: what refuses a write of an item or an entry before its value is read: a place that is none, or a variable without `mut`
+// (ListPlace), and a path of fields that may be `null` (N3), whose place a call in the value can change: the C# checker reads a change by
+// a member there and no write of an item.
+void | Fail PlaceKnown(Emit e, Expr target, int line) {
+    if ListOwner(e, target) == "" && MapOwner(e, target) == "" {
+        ListPlace(e, target, "assign-immutable", line)
+    } else if PlaceType(e, target) == NoType() {
+        return Unsupported(line, "an assignment into a path through a nullable variable or field")
+    }
+}
+
+// M9, M4: `list[i] = value` through a `mut` variable, the value first, then the position, then the place, as the C# emitter's `EmitListWrite` reads
 // them; a position outside the items raises `index-out-of-range` (T14), a block other values hold is copied first (M3), and the item
 // takes the value over and lets go of the one it held after it holds the new one.
 Value | Fail ItemWrite(Emit e, Call c) {
@@ -632,12 +640,14 @@ Value | Fail ItemWrite(Emit e, Call c) {
         }
     }
 
-    slot = ListPlace(e, c.Args[0], "assign-immutable", c.Line)
+    PlaceKnown(e, c.Args[0], c.Line)
     item = ItemType(e, ListTypeOf(e, c.Args[0]))
     value = Owned(e, Given(e, c.Args[2], item))
     given = Coerce(e, value, item, c.Line)
     at = Index(e, c.Args[1], c.Line)
     position = Position(e, at)
+    // a call in the value or the position can give the field on the way another instance, whose list is the one written
+    slot = ListPlace(e, c.Args[0], "assign-immutable", c.Line)
     block = Temp(e)
     count = Temp(e)
     outside = Temp(e)
@@ -1050,7 +1060,9 @@ Value | Fail ListIndexOf(Emit e, Call m, Value list) {
 
 // C6: `for x in xs`, its block for each item, in order, over the list as it was when the loop started: the statement holds the list's
 // block, so that a change of the variable inside the block copies it first (M3), and the loop's variable is the item, borrowed from
-// that block, as the C# emitter's `EmitForInList` makes it. A `for` over a value that is no list is not read.
+// that block, as the C# emitter's `EmitForInList` makes it. A map is walked by EmitForInMap, a value that may be `null`
+// is `nullable-unchecked` (N2) and one of another type `type-mismatch` (C6, C8); a call that gives no value, and two names over another
+// value than a map, are not read.
 void | Fail EmitForIn(Emit e, For f) {
     list = Evaluate(e, f.From, NoType())
     if list.Type == VoidType() {
@@ -1285,7 +1297,8 @@ string StringBytes(Emit e, string text) {
 
 // T15: `string.FromUtf8Lossy(b)`, the string of the bytes of `b`, which shares their block, or where a sequence is not UTF-8 a new
 // one with U+FFFD for each maximal part of one, as the C# emitter's `EmitFromUtf8` makes it, a value of another type `type-mismatch`
-// (T1); every other member of `string` is not read.
+// (T1); `string.FromUtf8(b)`, the string or the case `InvalidUtf8` (T15), and `string.Join` (JoinCall, X9); every other member of `string`
+// is not read.
 Value | Fail StringCall(Emit e, Call m) {
     id = After(m.Callee, 1)
     if id == "Join" {

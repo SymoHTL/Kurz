@@ -132,7 +132,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
                         }
                     }
 
-                    if HasType(cases, IntType()) {
+                    if HasType(cases, IntType()) && (Fits(n.Value, IntType()) || !HasType(cases, LongType())) {
                         type = IntType()
                     } else if HasType(cases, LongType()) {
                         type = LongType()
@@ -166,6 +166,11 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
 
                     if !e.EnumAt.ContainsKey(owner) {
                         return Unsupported(arm.Line, "a path that is no value of an enum of the file as an arm")
+                    }
+
+                    if IsFlags(e, EnumType(owner)) {
+                        // D13: a set is no one of its names, so no arm names one, of a case of a union neither
+                        return SetArm(arms, arm.Line, owner)
                     }
 
                     x = TheEnum(e, owner)
@@ -661,4 +666,24 @@ bool CallsCases(Emit e, Expr x) {
     }
 
     return found
+}
+
+// D13: the verdict on an arm that names a name of a set of flags, a case of a union: the C# checker gives `syntax` at each such arm
+// and `match-not-exhaustive` where no `else` stands, so that one arm beside an `else` alone is a single error.
+Fail SetArm(List<MatchArm> arms, int line, string owner) {
+    mut others = false
+    mut rest = false
+    for arm in arms {
+        if arm.Kind == 2 {
+            rest = true
+        } else if arm.Kind == 1 && arm.Line != line {
+            others = true
+        }
+    }
+
+    if others || !rest {
+        return Unsupported(line, "an arm of a name of a set of flags in a `match` that holds a second error (D13)")
+    }
+
+    return Fail(line, "syntax", "a set of `{owner}` holds any of its names, not one case, so no arm names one: test a name with `Has` (D13)")
 }

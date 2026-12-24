@@ -113,6 +113,8 @@ public sealed class FolderTests(Toolchain toolchain) : IClassFixture<Toolchain>,
         if (!OperatingSystem.IsWindows())
         {
             Assert.StartsWith("error: no project.kz in the folder\n", Kurz(null, "build", shop).Error, StringComparison.Ordinal);
+            var both = Shop(("project.kz", ""), ("Project.kz", "int Three() => 3\n"), ("main.kz", "print(Three())\n"));
+            Assert.Equal((0, "3\n", ""), Kurz(null, "run", both));
             return;
         }
 

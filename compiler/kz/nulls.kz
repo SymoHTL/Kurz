@@ -440,6 +440,8 @@ Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right, EndCounts 
     Line(e, "  br label %{done}")
     Open(e, done)
     mut result = Got(e, "load i1, ptr {slot}")
+    // K8, N9: the paths the comparison itself shows, before its clause is counted: a clause of `equal by` names fields and assigns none, so
+    // that the path holds what was compared, and the C# checker shows it too; what a test showed before the comparison ends
     mut beside = Map<string, int>()
     if IsNullable(e, left.Type) && !IsNullable(e, right.Type) {
         beside = TestPaths(e, b.Left, leftFrom)
@@ -462,8 +464,8 @@ Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right, EndCounts 
 // N4: `a ?? b`, the value of `a`'s case where it is not null, counted once more, and `b` otherwise, which runs only there and lets go of
 // what it makes there, as the C# emitter's `EmitCoalesce` makes it; the result is of `a`'s type without `null` where `b` goes there, else
 // of `a`'s type, as the C# checker's `CheckCoalesce` reads it: `b` is read with `a`'s type standing there; an `a` that is not nullable is
-// `type-mismatch` at the operator's line, a `b` that is a call with a `void` success `syntax` at its line and one of another type
-// `type-mismatch` there. A value of its own, a loose value of the region.
+// `type-mismatch` at the operator's line, a `b` that is a call with a `void` success `syntax` at its line, an integer that does not fit
+// `a`'s `narrowing-conversion` (T7) and one of another type `type-mismatch` there. A value of its own, a loose value of the region.
 Value | Fail EmitCoalesce(Emit e, Binary b) {
     mut left = Value(NoType(), "", false)
     match b.Left {

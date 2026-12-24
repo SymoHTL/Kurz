@@ -1164,8 +1164,9 @@ public sealed class CommandTests : IDisposable
         if (OperatingSystem.IsLinux())
         {
             // the lowest core this process may use, which a container need not give as 0
-            using var self = System.Diagnostics.Process.GetCurrentProcess();
-            var allowed = System.Numerics.BitOperations.TrailingZeroCount((ulong)self.ProcessorAffinity).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // (`ProcessorAffinity` holds the cores 0 to 63 alone)
+            const string listed = "Cpus_allowed_list:";
+            var allowed = File.ReadLines("/proc/self/status").Single(l => l.StartsWith(listed, StringComparison.Ordinal))[listed.Length..].Trim().Split('-', ',')[0];
             var core = Processes.Capture("taskset", ["-c", allowed, Host, Dll, "test", "--seed", drawn.ToString(System.Globalization.CultureInfo.InvariantCulture), source], null, TimeSpan.FromMinutes(2),
                 new Dictionary<string, string?> { ["XDG_CACHE_HOME"] = Path.Combine(root, "cache"), ["KURZ_TRACE"] = "0", ["KURZ_THREADS"] = null });
             Assert.Equal((0, "test \"speaks\" ... ok\n    a\n    b\n    c\n    d\n1 test: 1 passed, 0 failed, 0 not run\n", ""), core);

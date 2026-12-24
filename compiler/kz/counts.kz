@@ -1,7 +1,7 @@
 // ---- the counts (R1) ------------------------------------------------------------------------------------------------------
 
-// R1: whether a value of the type holds a block with a count: a string, a list, a block of a `data` type (IsBlock), a `data` value
-// with a field that holds one, a union with a case that holds one. A literal string holds none, which the count of its bytes says at
+// R1: whether a value of the type holds a block with a count: a string, a list, a map, a `weak` reference (R3), a block of a `data` type
+// (IsBlock), a `data` value with a field that holds one, a union with a case that holds one. A literal string holds none, which the count of its bytes says at
 // run time (T15).
 bool Counted(Emit e, Type type) {
     if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) {
@@ -255,7 +255,7 @@ void BlockCount(Emit e, string kind, Type type) {
     Line(e, "  ret void")
 }
 
-// R1, D10: the block `%a0` whose last count was let go of, a block of a `data` type or of a list of a chain (Chained), put on its
+// R1, D10: the block `%a0` whose last count was let go of, a block of a `data` type or of a list or a map of a chain (Chained), put on its
 // type's work list, linked through that count, which counts nothing from there on, and, unless a release is already working the
 // lists off, the lists worked off (Drain), as the C# emitter's `Enlist` does.
 void Enlist(Emit e, Type type) {
@@ -279,7 +279,8 @@ void Enlist(Emit e, Type type) {
     Line(e, "  ret void")
 }
 
-// R1: the work list of the blocks of the `data` type named, a global of the thread's own (Drain).
+// R1: the work list of the blocks of the type named, a `data` type or a list or a map of a chain (Chained), a global of the thread's own
+// (Drain).
 string Pending(string id) => "@\"stage1.pending.{id}\""
 
 // R1: the work lists held while a release lets go of several values, as the C# emitter's `Hold` holds them: the flag of a release under
@@ -303,8 +304,9 @@ void DrainHeld(Emit e, string under) {
     Open(e, done)
 }
 
-// R1: whether letting go of a value of the type may put a block on a work list, as the C# emitter's `Listed` reads it: a block, and a
-// list, a plain `data` value or a union that holds one, each plain `data` type read once (`Seen`).
+// R1: whether letting go of a value of the type may put a block on a work list, as the C# emitter's `Listed` reads it: a block, a list
+// or a map of a chain (Chained), and a list, a map, a plain `data` value or a union that holds one, each plain `data` type read once
+// (`Seen`).
 bool Listed(Emit e, Type type) {
     e.Seen = Map<string, int>()
     return ListedIn(e, type)
@@ -479,7 +481,8 @@ string WalkName(int walk) => match walk {
 }
 
 // A function of the module for a type, written once after the program's functions (CountHelpers): `equal` and `text` of a `data` type
-// that holds a value of its own type, `copy` and `drop` of a block, and the walks of ReleasePart; its name. Its key joins the kind and the
+// that holds a value of its own type, `copy` and `drop` of a block, and of a list or a map of a chain, the walks of ReleasePart and the
+// other kinds OtherBody writes, those of a map (`map.get` and its siblings) among them; its name. Its key joins the kind and the
 // type's name, which holds no `.`, in the map of the counts' types.
 string OtherHelper(Emit e, string kind, Type type) {
     key = "{kind}.{TypeName(type)}"

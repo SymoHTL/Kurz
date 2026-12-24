@@ -2029,7 +2029,6 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
     [InlineData("keyword table <name n> [seed <int s>] {\n    [seed = s\n    n = seed]\n}\n\ntable users seed 1\nprint(users)\n", "syntax", 1, "the template of `table` declares the name slot `n` in the code of a group, which a use can leave out: declare it outside the group (J17, J2)")]
     [InlineData("keyword label <name n> <string text> {\n    n = text\n    print(\"made\")\n}\n\nlabel greeting \"hi\"\nprint(greeting)\n", "not supported", 6, "a name a use of `label` declares at the top level, `greeting`, a `string` whose value needs code at run time: this build makes a `string` from constants alone (J17)")]
     [InlineData("keyword user <int id> named <name n> into users {\n    n = id\n    id\n}\n\nList<int> users\nuser 1 named one\nprint(users.Count)\n", "not supported", 1, "a name slot that a template with `into` declares at its outermost level, `n` of `user`, whose use would add an entry and declare a name (J17, J12)")]
-    [InlineData("keyword label <name n> <string text> {\n    n = text\n}\n\nlabel greeting \"hi\"\n\nvoid Take(move string s) {\n    print(s)\n}\n\nTake(move greeting)\n", "move-reachable", 11, "`move greeting` cannot end what it sends: `greeting` is declared by the use of `label` at line 5, an immutable value of the top level (J17); `copy` in place of `move` gives the parameter a copy (U12)")]
     [InlineData(Table + "keyword show {\n    print(users)\n}\n\ntable users from 4\n\nvoid F() {\n    show\n}\n\nF()\n", "unknown-name", 6, "no `users` is visible here (V10)")]
     [InlineData("keyword pair <name a> {\n    base = 10\n    a = base + 1\n}\n\npair x\n\nvoid F() {\n    print(base)\n}\n\nF()\n", "unknown-name", 9, "no `base` is visible here (V10)")]
     [InlineData("interface Shape {\n    int Area()\n}\n\nclass Sq : Shape {\n    pub int Area() => 4\n}\n\nkeyword shaped <name n> {\n    Shape n = Sq()\n}\n\nshaped users\nprint(users.Area())\n", "static-state", 13, "`users`, which the use of `shaped` declares, is of type `Shape`, which may hold a class instance whatever the program puts there: a name a use declares is read by its type (J17, K18)")]
@@ -2050,7 +2049,7 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // 7399823155), an assignment, a declaration and a `mut` argument of the name (Q40, Q42), a call of its value (F11), a type a declared
         // name does not hold (Q40), code of the use that reads a variable of the top-level code, in a slot's value or in its block, or a name
         // made after it, `unknown-name` (Q58; assumed: the ids of Q56 to Q58), a template with no block slot (Q-d (a)) that declares its
-        // slot with `mut`, in an optional part or in a group, `syntax` (Q56, Q57), and `move` of the name, a text of its own (Q62); and what this build says `not supported`
+        // slot with `mut`, in an optional part or in a group, `syntax` (Q56, Q57); and what this build says `not supported`
         // to: a `string` that needs code at run time and a type it does not hold, limits of this build, and a template with `into` that
         // declares a name slot, a limit of this build; a name a template uses and does not declare reads a function or a type alone (J7,
         // Q26 (a), and Q61). The last rows: a name of the template that no name slot gives, which a function does not read (Q39); a name of
@@ -2069,6 +2068,15 @@ public sealed class KeywordTests(Toolchain toolchain) : IClassFixture<Toolchain>
         // A_use_s_code_that_makes_its_names_runs_once_before_the_top_level_code and A_call_of_the_making_code_reads_a_name_made_before_it
         var error = Assert.Single(Compile(program).Diagnostics.Items, d => d.IsError || d.IsNotSupported);
         Assert.Equal((id, line, text), (error.IsNotSupported ? "not supported" : error.Id, error.Line, error.Message));
+    }
+
+    [Fact]
+    public void A_move_of_a_name_a_use_declares_is_refused_and_names_the_line_of_the_use()
+    {
+        // J17, Q62: the id and the line (E2), and the line of the use that the message names
+        var error = Assert.Single(Compile("keyword label <name n> <string text> {\n    n = text\n}\n\nlabel greeting \"hi\"\n\nvoid Take(move string s) {\n    print(s)\n}\n\nTake(move greeting)\n").Diagnostics.Items, d => d.IsError || d.IsNotSupported);
+        Assert.Equal(("move-reachable", 11), (error.Id, error.Line));
+        Assert.Contains("`label` at line 5", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
