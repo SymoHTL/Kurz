@@ -5,7 +5,7 @@
 string Verdict(string text) => VerdictOn(text, Unbuilt())
 
 // The grants a test's program has (R7).
-List<string> Granted() => ["raw", "native"]
+List<string> Granted() => ["raw", "native", "keywords"]
 
 // What `stage1 check` says of a program on the runtime given.
 string VerdictOn(string text, Runtime rt) {

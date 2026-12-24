@@ -1,6 +1,6 @@
 // ---- the parser -----------------------------------------------------------------------------------------------------------
 
-class Cursor(List<Token> Tokens, mut int Pos, mut int Last, mut bool NoLambda, mut List<string> Labels, mut int Headers)
+class Cursor(List<Token> Tokens, mut int Pos, mut int Last, mut bool NoLambda, mut List<string> Labels, mut int Headers, Keywords Words, int Deep, Map<string, int> Fills, List<Block> Given)
 
 Token Peek(Cursor c) => c.Tokens[c.Pos]
 
@@ -119,6 +119,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     mut own = List<int>()
     mut bare = List<int>()
     mut generics = List<Generic>()
+    FindKeywords(c)
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
         marked = StartsPublic(c)
@@ -130,7 +131,12 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
 
         t = Peek(c)
         n = TypeLength(c, 0)
-        if IsWord(t, "test") && IsString(PeekAt(c, 1)) {
+        if c.Words.Starts.ContainsKey("{c.Pos}") {
+            spans.Add(c.Pos)
+            f = DeclareKeyword(c)
+            functions.Add(f)
+            spans.Add(c.Pos)
+        } else if IsWord(t, "test") && IsString(PeekAt(c, 1)) {
             test = ParseTest(c, mut named, parts)
             tests.Add(test)
         } else if StartsCBlock(c) {
@@ -1791,6 +1797,20 @@ Stmt | Fail ParseStatement(Cursor c) {
         return Unexpected(t)
     }
 
+    if c.Fills.ContainsKey(t.Text) {
+        // J4: a block slot of the template being read, where the use's block stands
+        Take(c)
+        return Expansion(t.Line, c.Given[c.Fills[t.Text] ?? 0], List<string>())
+    }
+
+    if c.Words.At.ContainsKey(t.Text) {
+        return ParseKeywordUse(c, c.Words.All[c.Words.At[t.Text] ?? 0])
+    }
+
+    if StartsKeyword(c.Tokens, c.Pos) {
+        return Fail(t.Line, "syntax", "a keyword is declared at the top level of a file alone (J1)")
+    }
+
     if IsName(t) && IsSign(PeekAt(c, 1), ":") {
         return ParseLabelled(c)
     }
@@ -3282,7 +3302,8 @@ Expr | Fail ParseHole(Part p, int line) => HoleOn(Lex(p.Text, line), line)
 // L6: the expression of a hole, read from its own tokens, on the line of its literal. A hole of more than one expression is `syntax`.
 Expr | Fail HoleOn(List<Token> tokens, int line) {
     // C12: the labels of the loops around the string are not known here, which `?` stands for (ParseBreak)
-    inner = Cursor(tokens, 0, line, false, ["?"], 0)
+    inner = Reader(tokens, line)
+    inner.Labels = ["?"]
     value = ParseExpr(inner)
     if Peek(inner).Kind != Tk.End {
         return Fail(line, "syntax", "an interpolation holds one expression (L6)")

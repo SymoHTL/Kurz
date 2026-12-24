@@ -657,7 +657,15 @@ its code point, and its literal, one code point or one escape between two `'`, i
 literal of none, of several or with no `'` on its line is `syntax` and a wrong escape `unknown-escape`: compared with another
 `char`, by the code points, shown as its text, by the runtime's `TextOfChar` (A8), an arm of a `match`, a default value, the value of a
 `static` field, an item sorted by and a map's key, its search in a string that of its bytes in UTF-8, by the standard library's `Utf8`;
-`type-mismatch` beside a number or a string and in a conversion to a number (T1, T10, T18). It reads lists (M9, M11): `List<T>` and `Bytes`, a
+`type-mismatch` beside a number or a string and in a conversion to a number (T1, T10, T18). It reads the keywords a file declares
+(chapter 21, `compiler/kz/keywords.kz`), found before anything is parsed, so that a use may stand before its declaration (J1): a pattern
+of fixed words, of expression slots, of name slots and of block slots (J2), and a use as a statement (J3), whose expression slots are variables in front of
+the template, in the pattern's order (J5), and which reads the template again on the use's line, the names it declares and its slots
+renamed to names no word of the file holds, those in the holes of its strings too (J7); a template is read once where it is declared too, as a function of
+its expression slots, so that its errors stand there without a use (J2). A slot the template names nowhere, two
+expression slots with nothing between and a declaration in a block are `syntax`, a use inside its own template `keyword-depth` (J8), a core word or a
+word declared twice `keyword-redefined` (J9), a use that does not match `keyword-no-match` (J3), a name of the template that a variable or a member around the use
+takes `unknown-name` there (J7), and a declaration without the grant `keywords` `keyword-grant` (J10). It reads lists (M9, M11): `List<T>` and `Bytes`, a
 `List<byte>`, of every type it reads, lists among them, made by `List<T>()` and `Bytes()` and by a literal `[a, b]`, which takes
 the list type that stands there or the one list type among the cases of a union there, and else the type of its items, `[]` and
 items of no one type `cannot-infer` (T27), but items of more than one type that are all integers, a `byte` among them, or among
@@ -1061,7 +1069,7 @@ as a text, a time of a
 count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a second method of one name, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a path of fields as a `mut` argument, a `mut` argument of a call that is no statement and no value
-of a declaration whole or whose variable, of another type than a number, a `bool`, a `char` or a raw pointer, another argument of the call names, a `weak` reference as a `mut` argument or parameter, `null` as an argument that leaves more than one function of a name to fit, `ToLower` and `ToUpper`, a bare `throw` as an arm of a `match` used as a value, `Substring` given a value that is no number, a list's other
+of a declaration whole or whose variable, of another type than a number, a `bool`, a `char` or a raw pointer, another argument of the call names, a `weak` reference as a `mut` argument or parameter, `null` as an argument that leaves more than one function of a name to fit, of a keyword an optional part, a quoted token, a type slot, a detached block, `into`, a use as an expression, a template that declares a name slot at its outermost level or reads one it does not declare, a label in one, a slot's or a template's name in a hole that holds a string, a `char` or a `:`, a `break` or a `continue` in a block the template runs in a loop, a keyword's word where no statement starts, a plain block slot in an arm, a lambda or an `attempt` of a template, a template that declares the name of an expression slot, a slot named with a word of a statement or with a limit, a name a template leaves free that may be a variable or a member's, and a declaration without the grant beside another or beside an error, and the keywords of `std/`, `ToLower` and `ToUpper`, a bare `throw` as an arm of a `match` used as a value, `Substring` given a value that is no number, a list's other
 members, a change
 of a list or a map that no variable holds, a field of a `data` value and a field reached through another field among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,

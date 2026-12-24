@@ -184,6 +184,9 @@ data MatchStmt(int Line, Expr Subject, List<MatchArm> Arms)
 data Handle(int Line, Rescue Value)
 // R7: a `raw` block.
 data RawBlock(int Line, Block Body)
+// J4: what a use of a keyword stands for, or the use's block where the template runs it: a block of its own scope.
+// `Free` holds the names the template leaves free (J7).
+data Expansion(int Line, Block Body, List<string> Free)
 // R11: an `asm`: its templates and its operands in their order.
 data Asm(int Line, List<AsmPiece> Templates, List<AsmOperand> Operands)
 // A template of an `asm`, its escapes read.
@@ -193,7 +196,7 @@ data AsmPiece(int Line, string Text)
 data AsmOperand(int Line, string Id, string Word, bool Listed, List<AsmWord> Words, List<Expr> Values)
 // A word in the parentheses of an operand, `reg`, or a string there, `"eax"`.
 data AsmWord(int Line, string Text, bool Quoted)
-union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw, RawBlock, Asm)
+union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw, RawBlock, Expansion, Asm)
 
 // A parameter, with its default value where it is `Defaulted` (F12).
 data Param(int Line, Type Type, string Id, bool Mut, bool Defaulted = false, Expr Default = Truth(0, false))
@@ -301,6 +304,7 @@ int StatementLine(Stmt s) {
         Handle a => line = a.Line
         Throw a => line = a.Line
         RawBlock a => line = a.Line
+        Expansion a => line = a.Line
         Asm a => line = a.Line
     }
 

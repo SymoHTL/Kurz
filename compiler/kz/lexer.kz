@@ -248,6 +248,27 @@ bool IsNamed(Bytes source, int at, List<Token> tokens) {
 
 string Cut(Bytes source, int from, int to) => string.FromUtf8Lossy(source[from..<to])
 
+// J1: whether a line after the position starts with the word `keyword`.
+bool KeyedAfter(Bytes source, int from) {
+    mut at = from
+    while at < source.Count {
+        while at < source.Count && source[at] != 10 {
+            at = at + 1
+        }
+
+        at = at + 1
+        while at < source.Count && (source[at] == 32 || source[at] == 9) {
+            at = at + 1
+        }
+
+        if at + 8 < source.Count && source[at] == 107 && Cut(source, at, at + 7) == "keyword" && !IsLetter(source[at + 7]) && !IsDigit(source[at + 7]) {
+            return true
+        }
+    }
+
+    return false
+}
+
 // Whether a `=` that is no `==` stands at a position, after spaces and tabs.
 bool Assigns(Bytes source, int from) {
     mut at = from
@@ -599,6 +620,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
     // L4: the brackets open at a place; where the last of them is a `(` or a `[`, a line's end ends nothing and is no token
     mut open = List<string>()
     mut depth = 0
+    mut keyed = false // J1: whether a keyword's declaration starts before
     while at < n {
         c = source[at]
         if c == 10 {
@@ -634,7 +656,10 @@ List<Token> | Fail Lex(Bytes source, int first) {
             // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`; K8: the
             // words of `equal by` after the head of a type (IsClauseWord)
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
-            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "internal" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !Starts(source, at, word, tokens) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
+            // J1, J2: `keyword` first on its line, and `as`, a fixed word of a pattern and of its uses
+            keys = word == "keyword" && (tokens.Count == 0 || tokens[tokens.Count - 1].Kind == Tk.Newline)
+            keyed = keyed || keys
+            if IsRefused(word) && !keys && !(word == "as" && (keyed || KeyedAfter(source, at))) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "internal" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !Starts(source, at, word, tokens) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
                 return Unsupported(line, "the word `{word}`")
             }
 
