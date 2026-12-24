@@ -12,8 +12,8 @@ string PathFunction(string named, string id) => match "{named}.{id}" {
     else => ""
 }
 
-// The argument `at` of a call on a path, a `string` borrowed for the call; a call with no value and a value of a union, `string?` among
-// them, for which the C# checker has errors of their own (E4, N2), are not read.
+// The argument `at` of a call on a path, a `string` borrowed for the call; a `string?` is `nullable-unchecked` (N2), and a call
+// with no value and a value of another union, for which the C# checker has errors of their own (E4), are not read.
 Value | Fail PathGiven(Emit e, Call m, int at) {
     path = Evaluate(e, m.Args[at], StringType())
     if IsNullable(e, path.Type) && NonNull(e, path.Type) == StringType() {

@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1162;
+    private static readonly int Floor = 1163;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -3184,6 +3184,49 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         finally
         {
             File.Delete(std);
+        }
+    }
+
+    /// <summary>
+    /// W1 (issue 763): stage 1 checks <c>std/std.kz</c> as the standard library, <c>--library</c>, with the files of each target as its
+    /// folder <c>sys</c>, up to the heading of its <c>retry</c>, whose template and that of <c>every</c> after it stage 1 does not read; the
+    /// control is the same text checked as a program, which names a type of the library beside its own.
+    /// </summary>
+    [Fact]
+    public void Stage_1_reads_the_standard_library_up_to_its_retry()
+    {
+        string Runtime(params string[] parts) => Path.Combine([CorpusTests.Root, "runtime", .. parts]);
+        var head = Path.Combine(stage1.Toolchain.Directory, "stage1-std-head.kz");
+        try
+        {
+            var lines = File.ReadAllLines(Path.Combine(CorpusTests.Root, "std", "std.kz"));
+            var read = Array.FindIndex(lines, l => l.StartsWith("// ---- retry (", StringComparison.Ordinal));
+            Assert.InRange(read, 15_000, lines.Length);
+            Assert.Equal(["retry", "every"], lines.Skip(read).Select(l => Regex.Match(l, @"^keyword (\w+)")).Where(m => m.Success).Select(m => m.Groups[1].Value));
+            // a line feed after each line on every system, since stage 1 reads no carriage return outside a string and a comment
+            File.WriteAllText(head, string.Join("\n", lines.Take(read)) + "\n");
+            foreach (var system in (string[])["linux", "windows"])
+            {
+                foreach (var processor in (string[])["x86-64", "arm64"])
+                {
+                    string[] words = ["--allow", "raw", "--allow", "native", "--allow", "keywords", "--folder", $"sys={Runtime(system, $"{system}.kz")}", "--folder", $"sys={Runtime(system, processor, $"{processor}.kz")}", "--runtime", stage1.TestIr, head];
+                    var (code, written, error) = Processes.Capture(stage1.Executable, ["check", "--library", .. words], CorpusDirectory, CheckLimit);
+                    Assert.True((code, written, error) == (0, "", ""), $"stage 1 does not read the standard library for {system} on {processor}: exit {code}, {written}{error}");
+                    Assert.Equal(1, Processes.Capture(stage1.Executable, ["check", .. words], CorpusDirectory, CheckLimit).Item1);
+                }
+            }
+
+            // the switch is `check`'s alone, once
+            foreach (var words in (string[][])[["check", "--library", "--library", "--runtime", stage1.TestIr, head], ["ir", "--library", head, "--runtime", stage1.TestIr, "-o", head + ".ll"]])
+            {
+                var (code, _, error) = Processes.Capture(stage1.Executable, words, CorpusDirectory, CheckLimit);
+                Assert.Equal(1, code);
+                Assert.StartsWith("usage: stage1 build", error);
+            }
+        }
+        finally
+        {
+            File.Delete(head);
         }
     }
 

@@ -543,7 +543,7 @@ Any other command line gets the usage on standard error and the exit code 1:
 
     usage: stage1 build [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <output>
            stage1 ir [--release] [--allow <grant>]... [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>
-           stage1 check [--allow <grant>]... [--folder <name>=<file.kz>]... --runtime <runtime.ll> <file.kz>...
+           stage1 check [--library] [--allow <grant>]... [--folder <name>=<file.kz>]... --runtime <runtime.ll> <file.kz>...
            the files of build and ir are one program, and each file of check is one of its own
 
 `--allow`, once for each of `raw`, `native` and `keywords`, names a grant of the package the files stand in, which the caller reads,
@@ -555,6 +555,12 @@ line `use sys` a call `sys.Write(1, p, n)` is a call of the folder's `pub` funct
 one it does not declare `unknown-name` (V10). The module declares the function by the name the C# compiler gives it and holds none of the
 folder's bodies, so that `build` takes no `--folder`; the folder's types are its own, and a call of a function that names one, or another
 type stage 1 does not read, is `not supported` *(assumed: the option, its spelling and those bounds)*.
+
+`--library`, a word of `check` alone, says that the file is the standard library's own source (W1): the types it declares are the ones a program
+sees with no declaration, so that it sees no other of their names, and a stream has the members `SetNoDelay` and `WriteWithin` there,
+which a program has not (`unknown-name`). Stage 1 reads `std/std.kz` so up to its `retry`, whose template, and that of `every`, it does not
+read, and `SelfHostTests` checks that much of the file with the files of each system and processor as the folder `sys` *(assumed: the option and its
+spelling)*.
 
 The files `build` and `ir` are given are one program (F10), read in the order given, which the caller makes the order of their paths, the one `kurz build`
 reads a folder's files in (F10), for both compilers to place an error in the same file, each to its own end: what one declares the
@@ -660,7 +666,7 @@ brackets of its hole, written by the runtime's `FormatHex` and `FormatLong` (X13
 `EndsWith` of a string, given a string or a `char` (X1), `Substring`, given two `int`s, a `long` among them `narrowing-conversion` (T7), whose
 part past the string raises
 `index-out-of-range` and whose cut inside a code point `not-char-boundary` (X2, X10), and `Trim`, `TrimStart` and `TrimEnd`,
-without an argument or of a `char` (X4), and `ToLowerAscii` and `ToUpperAscii` (X3); and `<`, `<=`, `>` and `>=` on two strings, by their bytes (T32). It reads a `char`, an `i32` of
+without an argument or of a `char`, and `TrimAscii`, `TrimStartAscii` and `TrimEndAscii` (X4), and `ToLowerAscii` and `ToUpperAscii` (X3); and `<`, `<=`, `>` and `>=` on two strings, by their bytes (T32). It reads a `char`, an `i32` of
 its code point, and its literal, one code point or one escape between two `'`, in a hole of a string too (T21, L7, L16), where a
 literal of none, of several or with no `'` on its line is `syntax` and a wrong escape `unknown-escape`: compared with another
 `char`, by the code points, shown as its text, by the runtime's `TextOfChar` (A8), an arm of a `match`, a default value, the value of a
@@ -995,8 +1001,8 @@ constructor whose every parameter has a default is the one without arguments (D1
 bytes than the count were written (S4), or the case `IoError` of its kind, the system's number and the path, a path with a NUL byte
 `InvalidInput` with the number 0; `File.Delete`, `File.Rename`, `File.Exists` and `File.Modified`, `Directory.Create`, `Directory.List` and
 `Directory.Delete`, by the runtime's functions (S7, S8, S15), and `File.ReadAllLines`, by the standard library's, with the case `InvalidUtf8` beside `IoError` (S29), any
-other name of `File` or `Directory` `unknown-name` (V10), and a path that is a call with no value or a value of a union, a `string?` among
-them, `not supported`; and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
+other name of `File` or `Directory` `unknown-name` (V10), a path that is a `string?` `nullable-unchecked` (N2), and one that is a call with no value or a
+value of another union `not supported`; and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
 words alone where the path is empty, and `Other`'s with the system's number after them (S1, S6); a file and a socket as
 values, `File`, `TcpListener` and `TcpStream` (S2 to S5, S9, S24, S27): `File.Open` and `File.Create`, `TcpListener.Bind`, and `TcpStream.Connect` with and
 without its time; `Read`, `Fill`, `Consume`, `Seek`, `Write` and `Close` of a `File`, `Port`, `Accept`, `SetAcceptTimeout` and `Close` of a `TcpListener`, and `Read`,
@@ -1115,8 +1121,9 @@ as a text, a time of a
 count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a second method of one name in a `data` type, in an interface or in a class with a base, an interface or a derived class,
 one named `Text` and one beside another that is `static` or `pub` where it is not, an argument of a call of a name with more than one
-function whose type it does not find before it reads it, a path of fields as a `mut` argument, a `mut` argument of a call that is no statement and no value
-of a declaration whole, with its postfix `else` where no arm of it names the variable, or whose variable, of another type than a number, a `bool`, a `char` or a raw pointer, another argument of the call names, a `weak` reference as a `mut` argument or parameter, `null` as an argument that leaves more than one function of a name to fit, of a keyword a type slot with a limit, in an optional part or named with no capital, a type slot's name before `.` or `(` or in a hole of a string, a value whose type stage 1 does not find before it reads it in a slot whose type names a type slot, a repeated part, an optional part inside another, more than eight optional parts that change what the template reads, a quoted literal, the quoted token `>>`, `into` in a program of several files, or that ends no pattern or stands in one with a type slot or a name slot its template reads, an entry whose
+function whose type it does not find before it reads it, a path of fields as a `mut` argument, a `mut` argument in a larger expression
+that names its variable once more or may, an arm of the call's own postfix `else` among them where the call is not the statement's whole value or that value goes
+to a field or an item, or whose variable, of another type than a number, a `bool`, a `char` or a raw pointer, another argument of the call names, a `weak` reference as a `mut` argument or parameter, `null` as an argument that leaves more than one function of a name to fit, of a keyword a type slot with a limit, in an optional part or named with no capital, a type slot's name before `.` or `(` or in a hole of a string, a value whose type stage 1 does not find before it reads it in a slot whose type names a type slot, a repeated part, an optional part inside another, more than eight optional parts that change what the template reads, a quoted literal, the quoted token `>>`, `into` in a program of several files, or that ends no pattern or stands in one with a type slot or a name slot its template reads, an entry whose
 constant takes code to write, a nullable value and a union's among them, or of a generic type or function, of a `data` type with fields in its body or laid out as a block, a use as an expression after another part of its statement was read, in a header, a hole of a string, the slot of another use or a function's `=>`, with a `break` or a `continue` in its block, with statements that may end before its value, with a value that can hold a function, or of a template that ends in another keyword's use, a use of a keyword in a detached block, a jump in an arm or a lambda in one and a `break` or a `continue` there with a label or a value, a template that reads a name slot before it declares it, one that declares a name slot at its outermost level but for one with `mut` or of an optional part beside a block slot, or assigns one it does not declare or calls a member of it, a label in one with the name of a variable it declares or of a slot that is no expression slot, a slot's or a template's name in a hole that holds a string, a `char` or a `:`, a `break` or a `continue` in a block the template runs in a loop, a keyword's word where no statement starts, a plain block slot in an arm, a lambda or an `attempt` of a template, a template that declares the name of an expression slot, a slot named with a capital or a word of a statement or with a limit, a name a template leaves free that may be a variable or a member's, and a declaration without the grant beside another or beside an error, and the keywords of `std/`, `ToLower` and `ToUpper`, a bare `throw` as an arm of a `match` used as a value, `Substring` given a value that is no number, a list's other
 members, a change
 of a list or a map that no variable holds, a field of a `data` value and a field reached through another field among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
