@@ -722,6 +722,11 @@ Writable WritablePath(Emit e, string slot, List<Type> owners, List<int> indexes)
 data Writable(string Place, Value Block)
 
 void | Fail EmitDeclare(Emit e, Declare d) {
+    if IsEntries(d.Value) {
+        EmitEntries(e, d)
+        return
+    }
+
     Fresh(e, d.Id, d.Line)
     written = Resolve(e, d.Type, d.Line, false)
     value = Owned(e, Given(e, d.Value, written))

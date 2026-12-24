@@ -274,6 +274,49 @@ test "a type slot is a type parameter with no limit in the template, whose name 
     check(Verdict("keyword k <type K> <K x> \{\n    print([x].Count)\n    print(\"\{K}\")\n}\n") == "3 not supported")
 }
 
+test "the uses of a keyword fill the list its declaration names, read-only data in the order of the file (J12)" {
+    n = "keyword n <int a> into xs \{\n    a\n}\n"
+    // two keywords, uses before the list's declaration, a name bound in the template, and no use at all
+    text = "{n}keyword m <int a> into xs \{\n    b = a\n    b\n}\nm 1\nList<int> xs\nn 2\nm -4\nprint(xs.Count)\n"
+    check(Writes(text, "private unnamed_addr constant \{ i64, i32, i32, [3 x i32] } \{ i64 -9223372036854775808, i32 3, i32 3, [3 x i32] [i32 1, i32 2, i32 -4] }"))
+    none = "{n}List<int> xs\nprint(xs.Count)\n"
+    check(Verdict(none) == "ok true" && !Writes(none, "stage1.entries"))
+    // a `data` value with an argument by name and a default, a duration, and a lambda that captures nothing
+    check(Verdict("data P(int X, int Y = 7)\nkeyword p <int x> into ps \{\n    P(X: x)\n}\nList<P> ps\np 1\nprint(ps[0].Y)\n") == "ok true")
+    check(Verdict("keyword d <duration t> into ts \{\n    t\n}\nList<duration> ts\nd 5s\nprint(ts[0])\n") == "ok true")
+    check(Verdict("keyword f <(int) => int g> into fs \{\n    g\n}\nList<(int) => int> fs\nf x => x + 1\nfor g in fs \{\n    print(g(4))\n}\n") == "ok true")
+    // the list changes through no name of it
+    check(Verdict("{n}List<int> xs\nxs.Add(3)\nprint(xs.Count)\n") == "5 mut-required")
+    check(Verdict("{n}List<int> xs\nxs = [2]\nprint(xs.Count)\n") == "5 assign-immutable")
+    check(Verdict("{n}List<int> xs\nn \"a\"\nprint(xs.Count)\n") == "5 type-mismatch")
+}
+
+test "an entry is a value the build computes, of a use that stands alone at the top level (J12)" {
+    n = "keyword n <int a> into xs \{\n    a\n}\n"
+    // the list: `mut`, of another type, with a value, declared nowhere
+    check(Verdict("{n}mut List<int> xs\nprint(1)\n") == "4 keyword-entry")
+    check(Verdict("{n}int xs\nprint(1)\n") == "4 keyword-entry")
+    check(Verdict("{n}List<int> xs = [1]\nprint(xs.Count)\n") == "1 keyword-entry")
+    check(Verdict("{n}print(1)\n") == "1 keyword-entry")
+    // the use: in a block, as a value
+    check(Verdict("{n}List<int> xs\nif xs.Count == 0 \{\n    n 1\n}\n") == "6 keyword-entry")
+    check(Verdict("{n}List<int> xs\ny = n 1\nprint(xs.Count + y)\n") == "5 keyword-entry")
+    // the value: a call, a variable, a lambda that captures
+    check(Verdict("int F() => 1\n{n}List<int> xs\nn F()\nprint(xs.Count)\n") == "6 keyword-entry-value")
+    check(Verdict("k = 1\n{n}List<int> xs\nn k\nprint(xs.Count)\n") == "6 keyword-entry-value")
+    check(Verdict("k = 1\nkeyword f <(int) => int g> into fs \{\n    g\n}\nList<(int) => int> fs\nf x => x + k\nprint(fs.Count)\n") == "6 keyword-entry-value")
+    // the template ends in no value, whether or not a use follows
+    check(Verdict("keyword n <int a> into xs \{\n    print(a)\n}\nList<int> xs\nprint(xs.Count)\n") == "1 keyword-place")
+    check(Verdict("void G(int a) \{\n}\nkeyword n <int a> into xs \{\n    G(a)\n}\nList<int> xs\nprint(xs.Count)\n") == "3 keyword-place")
+    // a keyword's word as a variable of a template (J9)
+    check(Verdict("keyword n <int a> into xs \{\n    n = a\n    n\n}\nList<int> xs\nprint(xs.Count)\n") == "2 reserved-word")
+    // entries whose constant stage 1 does not write, and `into` before anything but a list at the pattern's end
+    check(Verdict("keyword n <int? a> into xs \{\n    a\n}\nList<int?> xs\nn 1\nprint(xs.Count)\n") == "5 not supported")
+    check(Verdict("data T<A>(A X)\nkeyword n <int a> into xs \{\n    T(a)\n}\nList<T<int>> xs\nn 1\nprint(xs.Count)\n") == "6 not supported")
+    check(Verdict("keyword n <type K> <K a> into xs \{\n    a\n}\nList<int> xs\nn 1\nprint(xs.Count)\n") == "5 not supported")
+    check(Verdict("keyword n <int a> into \{\n    print(a)\n}\n") == "1 not supported")
+}
+
 test "the forms of a keyword stage 1 does not read are not supported at their line (J2, J6, J11, J12, J17)" {
     check(Verdict("keyword k <int n> [to <int m> [by2 <int s>]] \{\n    print(n)\n}\n") == "1 not supported")
     check(Verdict("keyword k <int... n> \{\n    print(n)\n}\n") == "1 not supported")

@@ -202,6 +202,14 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
             g = ParseGeneric(c)
             generics.Add(g)
             spans.Add(c.Pos)
+        } else if StartsFilled(c) {
+            s = ParseFilled(c)
+            items.Add(s)
+        } else if StartsEntry(c) {
+            start = c.Pos
+            ParseEntry(c, parts)
+            names = NamesArgs(c, start)
+            args = args || names
         } else {
             start = c.Pos
             s = ParseStatement(c)
@@ -224,7 +232,8 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     }
 
     ReadNames(c)
-    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics)
+    whole = TakeEntries(c, items)
+    return Program(functions, records, enums, unions, Block(whole), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics)
 }
 
 // K21: whether `closed` stands `ahead` tokens on before a class or an interface; another `closed` is a name (L12).

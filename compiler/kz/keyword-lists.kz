@@ -1,0 +1,433 @@
+// ---- the lists a keyword's uses fill (chapter 21, J12) ------------------------------------------------------------------------
+
+// ---- the parser's part --------------------------------------------------------------------------------------------------------
+
+// J12: an entry a use adds to the list of the name: the use, whose value it is.
+data ListEntry(string List, KeywordValue Value)
+
+// J12: takes the clause `into <list>` off the end of a pattern, and the list it names; an `into` anywhere else is left to the pattern's reader.
+List<Token> TakeInto(Keyword k, List<Token> tokens) {
+    at = tokens.Count - 3
+    if at < 0 || !IsWord(tokens[at], "into") || !IsName(tokens[at + 1]) || IsReserved(tokens[at + 1].Text) || (at > 0 && IsSign(tokens[at - 1], "<")) {
+        return tokens
+    }
+
+    k.Into = tokens[at + 1].Text
+    k.IntoLine = tokens[at].Line
+    mut rest = List<Token>()
+    for i in 0..<at {
+        rest.Add(tokens[i])
+    }
+
+    rest.Add(tokens[tokens.Count - 1])
+    return rest
+}
+
+// J12: a use of a keyword with `into` anywhere but at the top level of the file, or as an expression.
+Fail NoEntryHere(int line, Keyword k) => Fail(line, "keyword-entry", "a use of `{k.Word}` adds to a list and stands only at the top level of a file, as no expression (J12)")
+
+// J12: whether a use that adds to a list starts at the cursor, at the top level of the file.
+bool StartsEntry(Cursor c) {
+    t = Peek(c)
+    return t.Kind == Tk.Word && c.Words.At.ContainsKey(t.Text) && c.Words.All[c.Words.At[t.Text] ?? 0].Into != ""
+}
+
+// J12: a use that adds to a list, which stands as no statement.
+void | Fail ParseEntry(Cursor c, List<FilePart> parts) {
+    word = Peek(c)
+    k = c.Words.All[c.Words.At[word.Text] ?? 0]
+    if parts.Count > 1 {
+        return Unsupported(word.Line, "a keyword whose uses add to a list in a program of several files")
+    }
+
+    filled = FillKeyword(c, k, true)
+    if !Ends(Peek(c)) && !IsSign(Peek(c), ";") {
+        return NoMatch(c, "the line goes on after its pattern")
+    }
+
+    items = filled.Body.Items
+    if items.Count > 0 {
+        match items[items.Count - 1] {
+            Gives g => {
+                added = Expansion(word.Line, Block(Front(items)), filled.Free, filled.Reads, filled.Types, filled.Given)
+                c.Words.Entries.Add(ListEntry(k.Into, KeywordValue(word.Line, added, g.Value, Fresh(c.Words, "use"))))
+                return
+            }
+            else => return NoEntryValue(k)
+        }
+    }
+
+    return NoEntryValue(k)
+}
+
+// J12: a template with `into` that ends in no expression, at its declaration.
+Fail NoEntryValue(Keyword k) => Fail(k.Line, "keyword-place", "`{k.Word}` cannot stand as an expression: its template ends in no expression (J11, J12)")
+
+// J12: a template with `into`, read at its declaration, which ends in a value; a call at its end stands at the declaration's line, where the
+// emitter names one with no value (EmitGives).
+Block | Fail EndsInEntry(Keyword k, Block body) {
+    if body.Items.Count == 0 {
+        return NoEntryValue(k)
+    }
+
+    match body.Items[body.Items.Count - 1] {
+        Gives g => {
+            match g.Value {
+                Endless l => return Unsupported(l.Line, "a keyword whose uses add to a list and whose template ends in a `loop`")
+                Call q => {
+                    if q.Callee == "print" {
+                        return NoEntryValue(k)
+                    }
+
+                    mut items = Front(body.Items)
+                    items.Add(Gives(k.Line, g.Value, false))
+                    return Block(items)
+                }
+                else => return body
+            }
+        }
+        else => return NoEntryValue(k)
+    }
+}
+
+// Whether a keyword of the file adds to the list of the name.
+bool IsFilled(Cursor c, string id) {
+    for k in c.Words.All {
+        if k.Into == id && id != "" {
+            return true
+        }
+    }
+
+    return false
+}
+
+// J12: whether the declaration of a list keywords fill starts at the cursor, a type and its name with no value.
+bool StartsFilled(Cursor c) {
+    mut from = 0
+    if IsWord(Peek(c), "mut") {
+        from = 1
+    }
+
+    n = TypeLength(c, from)
+    return n > 0 && PeekAt(c, from + n).Kind == Tk.Word && Ends(PeekAt(c, from + n + 1)) && IsFilled(c, PeekAt(c, from + n).Text)
+}
+
+// J12: the declaration of a list keywords fill, which is read-only; its value takes the entries once the file is read (TakeEntries).
+Stmt | Fail ParseFilled(Cursor c) {
+    first = Peek(c)
+    if IsWord(first, "mut") {
+        return Fail(first.Line, "keyword-entry", "a list keywords fill is read-only: it is declared with no `mut` (J12)")
+    }
+
+    type = ParseType(c)
+    name = Take(c)
+    return Declare(first.Line, false, type, name.Text, Call(first.Line, "[entries", List<Expr>()))
+}
+
+// J12: the statements of the file with the entries of each list in the order of their uses; a list that no declaration without a value
+// names is `keyword-entry` at the `into`.
+List<Stmt> | Fail TakeEntries(Cursor c, List<Stmt> items) {
+    mut made = List<Stmt>()
+    mut found = Map<string, int>()
+    for s in items {
+        mut one = s
+        match s {
+            Declare d => {
+                if IsEntries(d.Value) {
+                    found[d.Id] = 1
+                    mut uses = List<Expr>()
+                    for x in c.Words.Entries {
+                        if x.List == d.Id {
+                            uses.Add(x.Value)
+                        }
+                    }
+
+                    one = d with { Value = Call(d.Line, "[entries", uses) }
+                }
+            }
+            else => one = s
+        }
+
+        made.Add(one)
+    }
+
+    for k in c.Words.All {
+        if k.Into != "" && !found.ContainsKey(k.Into) {
+            return Fail(k.IntoLine, "keyword-entry", "`{k.Word}` adds to `{k.Into}`, which the file does not declare at its top level with its type and no value (J12)")
+        }
+    }
+
+    return made
+}
+
+// Whether the value of a declaration is what the uses of keywords fill it with.
+bool IsEntries(Expr x) => EntriesOf(x).Count > 0
+
+// The call that holds the entries of a list, alone in a list, or none.
+List<Call> EntriesOf(Expr x) {
+    mut found = List<Call>()
+    match x {
+        Call c => {
+            if c.Callee == "[entries" {
+                found.Add(c)
+            }
+        }
+        else => found = found
+    }
+
+    return found
+}
+
+// ---- the emitter's part -------------------------------------------------------------------------------------------------------
+
+// J12: a list keywords fill, constant data of the module as the C# emitter's `EntryList` lays it out: a block that is never freed, whose count
+// carries the highest bit, so that no count of it changes and a change copies it first; null where no use adds to it.
+void | Fail EmitEntries(Emit e, Declare d) {
+    Fresh(e, d.Id, d.Line)
+    type = Resolve(e, d.Type, d.Line, false)
+    if !IsList(type) {
+        return Fail(d.Line, "keyword-entry", "`{d.Id}` is a list keywords fill, declared as a `List` of its entries' type (J12)")
+    }
+
+    item = ItemType(e, type)
+    uses = EntriesOf(d.Value)[0].Args
+    for x in uses {
+        match x {
+            KeywordValue v => EntryRead(e, v, item)
+            else => return Unsupported(d.Line, "an entry that is no use of a keyword")
+        }
+    }
+
+    mut parts = List<string>()
+    for x in uses {
+        match x {
+            KeywordValue v => {
+                laid = EntryLaid(e, v, item)
+                parts.Add("{Ir(item)} {laid.Ir}")
+            }
+            else => return Unsupported(d.Line, "an entry that is no use of a keyword")
+        }
+    }
+
+    mut block = "null"
+    if parts.Count > 0 {
+        e.Strings = e.Strings + 1
+        block = "@\"stage1.entries.{e.Strings}\""
+        layout = "[{parts.Count} x {Ir(item)}]"
+        Global(e, "{block} = private unnamed_addr constant \{ i64, i32, i32, {layout} } \{ i64 -9223372036854775808, i32 {parts.Count}, i32 {parts.Count}, {layout} [{string.Join(", ", parts)}] }\n")
+    }
+
+    slot = Declared(e, d.Id, type, false, 0, d.Line)
+    Line(e, "  store ptr {block}, ptr {slot}")
+}
+
+// J12: the entry read as a use as an expression is, in a copy of the emitter's state whose text nothing keeps, so that its errors are those of
+// the code it stands for; `keyword-entry-value` where the build computes no value of it.
+void | Fail EntryRead(Emit e, KeywordValue v, Type item) {
+    ReadsNoVariable(e, v.Use)
+    if v.Use.Reads {
+        return Unsupported(v.Line, "a use that adds to a list and whose template reads a name slot")
+    }
+
+    if v.Use.Types.Count > 0 {
+        return Unsupported(v.Line, "a use that adds to a list of a keyword with a type slot")
+    }
+
+    draft = Saved(e)
+    Push(draft)
+    EmitBlock(draft, v.Use.Body, "", "")
+    At(draft, v.Line)
+    draft.Stated = v.Last
+    Enter(draft)
+    value = Given(draft, v.Last, item)
+    if value.Type == VoidType() {
+        return Unsupported(v.Line, "a use that adds to a list and whose template ends in a call with no value")
+    }
+
+    Coerce(draft, value, item, v.Line)
+    mut names = Map<string, int>()
+    for s in v.Use.Body.Items {
+        mut id = ""
+        mut Expr bound = v.Last
+        mut type = NoType()
+        match s {
+            Declare d => {
+                id = d.Id
+                bound = d.Value
+                type = Resolve(e, d.Type, d.Line, false)
+            }
+            Assign a => {
+                id = a.Id
+                bound = a.Value
+            }
+            else => return NeedsCode(v.Line)
+        }
+
+        if !Computed(draft, bound, type, names, v.Line) {
+            return NeedsCode(v.Line)
+        }
+
+        names[id] = 1
+    }
+
+    if !Computed(draft, v.Last, item, names, v.Line) {
+        return NeedsCode(v.Line)
+    }
+
+    Leave(draft)
+    Pop(draft)
+}
+
+Fail NeedsCode(int line) => Fail(line, "keyword-entry-value", "the entry this use adds needs code at run time: an entry is a value the build computes, a literal, a `data` value of such values or a lambda that captures nothing (J12)")
+
+// J12: whether the build computes the value, which stands where a `want` does, with `names` those the use's expansion bound to such values before it.
+bool | Fail Computed(Emit e, Expr x, Type want, Map<string, int> names, int line) {
+    match x {
+        Name n => {
+            if names.ContainsKey(n.Id) {
+                return true
+            }
+        }
+        Lambda l => {
+            made = EmitLambda(e, l, want)
+            return !made.Ir.StartsWith("%")
+        }
+        Call c => return ComputedCall(e, c, names, line)
+        Interp => return false
+        else => { }
+    }
+
+    if ReadsVariable(e, x) {
+        return false
+    }
+
+    return true
+}
+
+// J12: a `data` value is computed where each of its arguments is, and no other call is.
+bool | Fail ComputedCall(Emit e, Call c, Map<string, int> names, int line) {
+    if c.Callee == "duration" {
+        return true
+    }
+
+    if e.GenericAt.ContainsKey(Stem(c.Callee)) {
+        return Unsupported(line, "an entry that names a generic function or type")
+    }
+
+    if !e.RecordAt.ContainsKey(c.Callee) || TheRecord(e, c.Callee).Class {
+        return false
+    }
+
+    r = TheRecord(e, c.Callee)
+    for f in r.Fields {
+        if f.Body {
+            return Unsupported(line, "an entry of a `data` type with fields in its body (D16)")
+        }
+    }
+
+    slots = SlotsOf(r)
+    found = Matched(c.Line, c.Args, slots, 0)
+    for k in 0..<c.Args.Count {
+        if !Computed(e, found.Args[k], slots[found.Places[k]].Type, names, line) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// Whether an expression reads a variable in sight or calls anything, which no constant does (T6).
+bool ReadsVariable(Emit e, Expr x) {
+    mut found = false
+    match x {
+        Name n => found = Find(e, n.Id) >= 0
+        Unary u => found = ReadsVariable(e, u.Operand)
+        Binary b => found = ReadsVariable(e, b.Left) || ReadsVariable(e, b.Right)
+        Member m => found = ReadsVariable(e, m.Target)
+        Either c => found = ReadsVariable(e, c.Condition) || ReadsVariable(e, c.Then) || ReadsVariable(e, c.Else)
+        Call c => found = c.Callee != "duration"
+        Interp => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// J12: the entry's value as constant data, with the names its expansion binds.
+Value | Fail EntryLaid(Emit e, KeywordValue v, Type item) {
+    mut names = Map<string, Value>()
+    for s in v.Use.Body.Items {
+        match s {
+            Declare d => {
+                type = Resolve(e, d.Type, d.Line, false)
+                names[d.Id] = Laid(e, d.Value, type, names, v.Line)
+            }
+            Assign a => names[a.Id] = Laid(e, a.Value, NoType(), names, v.Line)
+            else => return NeedsCode(v.Line)
+        }
+    }
+
+    return Laid(e, v.Last, item, names, v.Line)
+}
+
+// J12: a computed value as the text of a constant of the type `want`, or of its own type where that is NoType; one that takes code to make
+// is not read.
+Value | Fail Laid(Emit e, Expr x, Type want, Map<string, Value> names, int line) {
+    before = e.Body.Bytes.Count
+    mut Value? held = null
+    match x {
+        Name n => held = names[n.Id]
+        Call c => {
+            if c.Callee != "duration" {
+                held = LaidData(e, c, names, line)
+            }
+        }
+        else => held = null
+    }
+
+    mut value = Value(NoType(), "", false)
+    if held == null {
+        value = Given(e, x, want)
+    } else {
+        value = held
+    }
+
+    if want != NoType() {
+        value = Coerce(e, value, want, line)
+    }
+
+    if e.Body.Bytes.Count != before || value.Ir.StartsWith("%") {
+        return Unsupported(line, "an entry whose constant stage 1 writes code for")
+    }
+
+    return value
+}
+
+// J12: a `data` value of constant fields, each its argument or its default (D11), written in place.
+Value | Fail LaidData(Emit e, Call c, Map<string, Value> names, int line) {
+    r = TheRecord(e, c.Callee)
+    type = RecordType(r.Id)
+    if IsBlock(e, type) {
+        return Unsupported(line, "an entry of a `data` type laid out as a block")
+    }
+
+    found = Matched(c.Line, c.Args, SlotsOf(r), 0)
+    mut parts = List<string>()
+    for k in 0..<r.Fields.Count {
+        parts.Add("")
+    }
+
+    for k in 0..<found.Args.Count {
+        at = found.Places[k]
+        mut known = names
+        if k >= c.Args.Count {
+            // D11: a default reads no name of the use
+            known = Map<string, Value>()
+        }
+
+        field = Laid(e, found.Args[k], r.Fields[at].Type, known, line)
+        parts[at] = "{Ir(field.Type)} {field.Ir}"
+    }
+
+    return Value(type, "\{ {string.Join(", ", parts)} }", false)
+}

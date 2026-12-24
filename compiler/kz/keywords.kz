@@ -10,13 +10,15 @@ data PatternPart(int Line, int Kind, string Id, Type Type, int Part, bool Detach
 // in a loop of it (J6); `Free` holds the names it leaves free (J7), one that may be no reading of a name after a `?`, and `Reads` the name
 // slots it reads and does not declare. `Groups` holds its groups, `Moving` the optional parts whose sets are read (MovingParts), `Checks` the
 // functions its declaration is read as, `Drafts` those of one with type slots, and `Needed` and `Seen` the sets that a use has to show and those that uses showed (ReadSets).
-class Keyword(string Word, int Line, mut List<PatternPart> Pattern, List<Token> Body, int After, mut int State, mut Fail Wrong, mut List<string> Own, mut List<string> Looped, mut List<string> Free, mut List<string> Reads, mut List<KeywordGroup> Groups, mut List<int> Moving, mut List<Function> Checks, mut List<Generic> Drafts, mut List<string> Needed, mut List<string> Seen)
+// `Into` names the list its uses add to, at the line `IntoLine`, "" where it has none (J12).
+class Keyword(string Word, int Line, mut List<PatternPart> Pattern, List<Token> Body, int After, mut int State, mut Fail Wrong, mut List<string> Own, mut List<string> Looped, mut List<string> Free, mut List<string> Reads, mut List<KeywordGroup> Groups, mut List<int> Moving, mut List<Function> Checks, mut List<Generic> Drafts, mut List<string> Needed, mut List<string> Seen, mut string Into, mut int IntoLine)
 
 // The keywords of one file: `At` finds one by its word, `Starts` by the place of its declaration's first token, and `Names` holds every
-// word of the file and every name an expansion took, so that the next one is fresh (J7); `Fixed` holds the fixed words of the patterns.
-class Keywords(mut List<Keyword> All, mut Map<string, int> At, mut Map<string, int> Starts, mut Map<string, string> Names, mut Map<string, int> Fixed, mut int Count)
+// word of the file and every name an expansion took, so that the next one is fresh (J7); `Fixed` holds the fixed words of the patterns, and
+// `Entries` what the uses read so far add to lists (J12).
+class Keywords(mut List<Keyword> All, mut Map<string, int> At, mut Map<string, int> Starts, mut Map<string, string> Names, mut Map<string, int> Fixed, mut int Count, mut List<ListEntry> Entries)
 
-Keywords NoKeywords() => Keywords(List<Keyword>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), Map<string, int>(), 0)
+Keywords NoKeywords() => Keywords(List<Keyword>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), Map<string, int>(), 0, List<ListEntry>())
 
 // The most templates that are read one inside another (J8), as the C# compiler's `KeywordDepthLimit`.
 int KeywordDepth() => 64
@@ -105,7 +107,7 @@ int | Fail FindKeyword(Cursor c, int start) {
         body.Add(c.Tokens[i])
     }
 
-    k = Keyword(word.Text, word.Line, List<PatternPart>(), body, close + 1, 0, Fail(0, "", ""), List<string>(), List<string>(), List<string>(), List<string>(), List<KeywordGroup>(), List<int>(), List<Function>(), List<Generic>(), List<string>(), List<string>())
+    k = Keyword(word.Text, word.Line, List<PatternPart>(), body, close + 1, 0, Fail(0, "", ""), List<string>(), List<string>(), List<string>(), List<string>(), List<KeywordGroup>(), List<int>(), List<Function>(), List<Generic>(), List<string>(), List<string>(), "", 0)
     c.Words.Starts["{start}"] = c.Words.All.Count
     if IsReserved(word.Text) || IsKeyword(word.Text) || IsStatementWord(word.Text) || c.Words.At.ContainsKey(word.Text) {
         k.Wrong = Fail(word.Line, "keyword-redefined", "`{word.Text}` is a word of the language or a keyword already (J9)")
@@ -149,7 +151,7 @@ bool IsStatementWord(string word) => match word {
 }
 
 void | Fail TakePattern(Keyword k, List<Token> tokens) {
-    k.Pattern = ReadPattern(tokens)
+    k.Pattern = ReadPattern(TakeInto(k, tokens))
 }
 
 // J2: the pattern of a keyword, whose expression slots a use sees end and whose optional parts each start with a fixed word.
@@ -191,7 +193,7 @@ List<PatternPart> | Fail ReadPattern(List<Token> tokens) {
             found.Add(quoted)
         } else if t.Kind == Tk.Word {
             if t.Text == "into" {
-                return Unsupported(t.Line, "a keyword whose uses add to a list, or the word `into` in its pattern")
+                return Unsupported(t.Line, "the word `into` in a keyword's pattern but before the name of a list at its end")
             }
 
             found.Add(PatternPart(t.Line, 0, t.Text, NoType(), part, false))
@@ -502,6 +504,10 @@ void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
                 }
             }
         } else if Binds(body, i) {
+            if words.At.ContainsKey(t.Text) {
+                return Fail(t.Line, "reserved-word", "`{t.Text}` is a keyword this file declares, and cannot be a variable's name (J9)")
+            }
+
             if slot.Kind == 1 {
                 return Unsupported(t.Line, "a template that declares the name of an expression slot")
             }
@@ -886,7 +892,12 @@ bool MayStart(Token t) {
 // J3 to J7: a use as a statement: matched against the pattern, its expression slots variables in front of the template, in the pattern's
 // order (J5), and the template read again on the use's line with fresh names, its blocks the use's.
 Stmt | Fail ParseKeywordUse(Cursor c, Keyword k) {
+    line = Peek(c).Line
     filled = FillKeyword(c, k, false)
+    if k.Into != "" {
+        return NoEntryHere(line, k)
+    }
+
     return filled
 }
 

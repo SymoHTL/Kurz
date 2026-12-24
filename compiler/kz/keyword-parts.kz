@@ -361,6 +361,10 @@ void | Fail ReadSets(Cursor c, Keyword k, Map<string, string> renames, Map<strin
 Block | Fail ReadSet(Cursor c, Keyword k, List<int> left, Map<string, string> renames, Map<string, int> fills, List<Block> given) {
     tokens = Standing(Grouped(k, left), renames, 0)
     // J8: one level deep, wherever the use stands that reads it first
+    if k.Into != "" {
+        return EndsInEntry(k, TemplateBlock(c, tokens, fills, given, 1, 3))
+    }
+
     return TemplateBlock(c, tokens, fills, given, 1, 0)
 }
 

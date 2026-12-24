@@ -59,6 +59,10 @@ Expr | Fail ParseValuedUse(Cursor c, Keyword k) {
     }
 
     filled = FillKeyword(c, k, true)
+    if k.Into != "" {
+        return NoEntryHere(line, k)
+    }
+
     items = filled.Body.Items
     if items.Count > 0 {
         match items[items.Count - 1] {
@@ -80,7 +84,8 @@ List<Stmt> Front(List<Stmt> items) {
     return front
 }
 
-// J11: a statement of a template, read at its declaration (`mode` 0), at a use as a statement (1) or at one as an expression (2): the last,
+// J11: a statement of a template, read at its declaration (`mode` 0), at a use as a statement (1) or at one as an expression (2), or at the
+// declaration of one whose uses add to a list (3), whose calls are values too: the last,
 // where it is an expression, is the value the template gives, and a call in the first two, whose value it drops, the statement it is anywhere.
 Stmt | Fail TemplateStatement(Cursor c, int mode) {
     if !IsLast(c) {
@@ -88,7 +93,7 @@ Stmt | Fail TemplateStatement(Cursor c, int mode) {
     }
 
     first = Peek(c)
-    if mode == 2 && first.Kind == Tk.Word && c.Words.At.ContainsKey(first.Text) {
+    if mode >= 2 && first.Kind == Tk.Word && c.Words.At.ContainsKey(first.Text) {
         return Unsupported(first.Line, "a use as an expression of a keyword whose template ends in a use of another")
     }
 
@@ -98,7 +103,7 @@ Stmt | Fail TemplateStatement(Cursor c, int mode) {
 
     from = c.Pos
     last = c.Last
-    if mode == 2 && (IsWord(first, "print") || IsWord(first, "eprint")) {
+    if mode >= 2 && (IsWord(first, "print") || IsWord(first, "eprint")) {
         ParseStatement(c)
         return Gives(first.Line, Call(first.Line, "print", List<Expr>()), false)
     }
@@ -182,7 +187,11 @@ void | Fail EmitGives(Emit e, Gives g) {
         return Fail(g.Line, "type-mismatch", "`null` where no nullable type stands (N6, J11)")
     }
 
-    Evaluate(e, g.Value, NoType())
+    value = Evaluate(e, g.Value, NoType())
+    if value.Type == VoidType() && !g.Used {
+        return Fail(g.Line, "keyword-place", "a keyword whose uses add to a list has a template that ends in a call with no value (J11, J12)")
+    }
+
     if g.Used {
         return Fail(g.Line, "syntax", "a use whose template ends in a value stands as a statement: a value alone is none (F5, J11)")
     }
