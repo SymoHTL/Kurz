@@ -744,7 +744,11 @@ result the one that type gives or its body's first value, and a call of the func
 code around it that it reads, by value, `this` among them (F15), and what was known not to be `null` there is known in it (N3). The errors are
 `capture-assign` for a change of a variable it takes, `changed-while-held` for a list or a map that `Add` or another member changes while
 an argument of the call can keep a lambda that reads it (M7), `cannot-infer`, `type-mismatch`, `missing-return`, `syntax` for a body without a call
-where the result is `void` and for the name of a function as a value, and `nullable-unchecked` for a call of a function that may be `null`. It reads
+where the result is `void` and for the name of a function as a value, and `nullable-unchecked` for a call of a function that may be `null`. It reads the members of a list that
+take a function of its items or give one value of them all (M9, X12), `Where`, `Select`, `ForEach`, `Any`, `All`, `Sum`, `Min`, `Max` and `Aggregate`, a
+lambda given to one taking the item's type for a parameter it does not type and, in `Select`, `Sum`, `Min` and `Max`, its result from its body; the errors are
+`argument-mismatch`, `type-mismatch`, `overflow` of a sum at the call's line, and `enum-number` for `Min` and `Max` of an enum without numbers (D20). `Sum()`,
+`Min()`, `Max()` and `Any()` without a function end no null check (N9), which the C# compiler lets them end (issue 930). It reads
 the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
 parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
 as an argument is, called on a value and by its name alone inside another method of the type, where a field named alone is the
@@ -948,7 +952,7 @@ that is not nullable as a type argument, `null`, or an operator on literals that
 the value of a field, in a `raw` block and in code a test of a class of instructions guards, one that takes a variable of a vector's type or whose
 result its body alone gives and is `null`, a change of a variable elsewhere in an expression with a lambda that reads it, one as an argument of a generic call that writes no type arguments, a field of a class that is or
 holds a function (R9), a `static` field that is or holds one (K18), a function type with a `void` parameter, and one with a union in it, or another type in parentheses, as a case of a named union, `==`, `Contains` and `IndexOf` on values that hold a function (D3), a call of what a call or a field gives, a call with another count of arguments than the function takes or
-with one of another type, and the members of a list that take a function, `Where` and `Sort` among them, of a `data` type's body a
+with one of another type, the sorts of a list, `Sort`, `SortUnstable`, `SortBy` and `OrderBy` (X8), a seed of `Aggregate` that is `null` or a vector, of a `data` type's body a
 property, a method named `Equals` or `GetHashCode`, a `mut` method named `Text`, a method as a value, a body after a type without parentheses, a change of the list
 or the map a field holds, named alone in a method, which the C# compiler reads in a `mut` method and refuses in another as `mut-required` or `assign-immutable`,
 a call of a `mut` method on a `mut` variable or on `this` inside a larger expression or as the value an assignment gives a variable,
@@ -1106,7 +1110,8 @@ table)*. A copy of a generic function is named by its type arguments, `@"f.Turn<
 A function as a value is the address of its code and that of a block, as the C# emitter's is: `null` for a lambda that takes nothing, else the count, the address
 of the function that ends the block, `@"stage1.env.1"`, and the values it takes. A lambda's code is `@"f.main.lambda.2.1"`, with the line it
 stands on and its number, and takes the block before its arguments. A block with a value that can hold a function ends on the runtime's work list of
-such blocks (issue 829). The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
+such blocks (issue 829). A query of a list is a function of the module for its kind and its types, `@"stage1.query.where#int#int"`, which holds the list while
+it walks it, as the C# emitter's is; `Sum` and `Any()` are written where they stand. The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
 `stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
 Its programs count their strings, lists and maps as R1 decides and as the C# emitter emits them, so that both compilers give one program (design

@@ -376,6 +376,19 @@ Value | Fail EmitLambda(Emit e, Lambda l, Type want) {
         expected = NoType()
     }
 
+    Placeable(e, l)
+    types = TakenBy(e, l, expected)
+    mut returns = NoType()
+    if expected != NoType() {
+        parts = PartTypes(e, expected)
+        returns = parts[parts.Count - 1]
+    }
+
+    return MadeLambda(e, l, expected, types, returns)
+}
+
+// F7: whether stage 1 reads a lambda where the emitter stands.
+void | Fail Placeable(Emit e, Lambda l) {
     if e.Outlined > 0 || NewGuards(e).Count > 0 || e.Raw > 0 {
         return Unsupported(l.Line, "a lambda in a `raw` block or in code a test of a class of instructions guards")
     }
@@ -383,18 +396,32 @@ Value | Fail EmitLambda(Emit e, Lambda l, Type want) {
     if e.Building || e.Making || e.Initializing >= 0 {
         return Unsupported(l.Line, "a lambda in a constructor or in the value of a field")
     }
+}
 
-    types = TakenBy(e, l, expected)
+// F11, X8, X12: a lambda whose call passes values of the types `given` and takes the type of what it gives from its body, as the C#
+// checker's `CheckExpression` reads one with the types its call gives.
+Value | Fail GivenLambda(Emit e, Lambda l, List<Type> given) {
+    Placeable(e, l)
+    for i in 0..<given.Count {
+        p = l.Params[i]
+        if p.Type != NoType() {
+            written = Resolve(e, p.Type, p.Line, false)
+            if written != given[i] {
+                return Fail(p.Line, "type-mismatch", "the parameter `{p.Id}` is {Article(written)} where the call passes {Article(given[i])} (F11)")
+            }
+        }
+    }
+
+    return MadeLambda(e, l, NoType(), given, NoType())
+}
+
+// F7, F15: the code and the value of a lambda whose parameters have the types `types` (EmitLambda), and whose result is `returns`, NoType
+// where its body gives it.
+Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type returns) {
     for i in 0..<types.Count {
         if IsVector(types[i]) || types[i] == NullType() {
             return Unsupported(l.Params[i].Line, "a parameter of a lambda of this type")
         }
-    }
-
-    mut returns = NoType()
-    if expected != NoType() {
-        parts = PartTypes(e, expected)
-        returns = parts[parts.Count - 1]
     }
 
     outer = Aside(e)

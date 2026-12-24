@@ -976,6 +976,10 @@ bool IsChange(string id) => id == "Add" || id == "AddRange" || id == "Insert" ||
 // it is (ListIndexOf); every other member is not read, nor a change of a list no variable holds.
 Value | Fail ListRead(Emit e, Call m, Value list) {
     id = After(m.Callee, 1)
+    if IsQuery(id) {
+        return EmitQuery(e, m, list)
+    }
+
     if (id == "IndexOf" || id == "Contains") && HoldsWeak(e, list.Type) {
         return WeakEqual(m.Line, id)
     }

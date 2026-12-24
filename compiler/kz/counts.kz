@@ -512,6 +512,11 @@ void OtherBody(Emit e, string key) {
         return
     }
 
+    if key.StartsWith("query.") {
+        QueryBody(e, key)
+        return
+    }
+
     if key.StartsWith("env.") {
         TakenBody(e, key)
         return
@@ -522,7 +527,7 @@ void OtherBody(Emit e, string key) {
         return
     }
 
-    for kind in ["release.ends", "release.listed", "table", "last", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -547,6 +552,12 @@ void KindBody(Emit e, string kind, Type type) {
     if kind == "last" {
         Enlist(e, type)
         Close(e, "define internal void {name}(ptr %a0) \{")
+        return
+    }
+
+    if kind == "less" {
+        NullableLess(e, type)
+        Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
         return
     }
 

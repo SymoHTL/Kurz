@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 830;
+    private static readonly int Floor = 845;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1366,6 +1366,98 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
                 return Size("{big}{a}")
             }, n % 2)
+            return sum
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < {{rounds}} {
+            kept = kept + Pass(round)
+            round = round + 1
+        }
+
+        print(kept)
+        """;
+
+    /// <summary>
+    /// M9, X12, R1: a program stage 1 builds lets go once of every string, list, instance and function that the queries of its lists take,
+    /// make and leave out, under the fenced allocator and behind the count: the items <c>Where</c> keeps and drops, the values
+    /// <c>Select</c> makes, the greatest and the least of the items and of what a selector gives, a fold from the first item and from a
+    /// seed, one that gives the value so far back, and a walk whose function puts another list in the field the walk reads; thirty rounds
+    /// under the fence and three hundred behind the count, and this compiler's program of it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_once_of_every_value_the_queries_of_its_lists_take()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 1350), ("counted", ListTests.Bytes(), 300, 13500) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Queries(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("queries.kz", Queries(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 13500"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-queries"))));
+    }
+
+    private static string Queries(int rounds) => $$"""
+        class Node(mut string Name)
+
+        class Shelf(mut List<string> Names) {
+            pub void Shout(string tail) {
+                Names.ForEach(n => {
+                    Names = ["{n}{tail}"]
+                })
+            }
+        }
+
+        data Held(string Title, Node Of)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(string s) => s.Bytes.Count / 262144
+
+        int Pass(int n) {
+            words = [Grown("b", 18), Grown("a", 18), Grown("c", 19)]
+            tail = Grown("t", 18)
+            mut sum = words.Sum(w => Size(w))
+            longer = words.Select(w => "{w}{tail}")
+            sum = sum + longer.Sum(w => Size(w))
+            sum = sum + words.Where(w => Size("{w}{tail}") > 2).Count
+            if words.Any(w => "{w}{tail}" == "b") || !words.All(w => Size("{w}{tail}") > 1) {
+                sum = sum + 100
+            }
+
+            sum = sum + Size(words.Min() ?? "") + Size(words.Max() ?? "")
+            sum = sum + Size(words.Min(w => "{w}{tail}") ?? "") + Size(words.Max(w => "{w}{tail}") ?? "")
+            sum = sum + Size(words.Aggregate((a, b) => "{a}{b}") ?? "")
+            sum = sum + Size(words.Aggregate(Grown("s", 18), (a, b) => {
+                if n % 2 == 0 {
+                    return a
+                }
+
+                return "{a}{b}"
+            }))
+            held = words.Select(w => Held(w, Node("{w}{tail}")))
+            large = held.Where(h => Size(h.Title) > 1)
+            sum = sum + large.Sum(h => Size(h.Of.Name))
+            last = held.Aggregate((a, b) => b)
+            if last != null {
+                sum = sum + Size(last.Of.Name)
+            }
+
+            lists = words.Select(w => [w, tail])
+            sum = sum + lists.Select(l => l.Where(w => w != tail)).Sum(l => l.Count)
+            shelf = Shelf([Grown("d", 18), Grown("e", 18)])
+            shelf.Shout(tail)
+            sum = sum + shelf.Names.Sum(w => Size(w))
+            readers = words.Select(w => () => Size("{w}{tail}"))
+            sum = sum + readers.Sum(r => r())
             return sum
         }
 
