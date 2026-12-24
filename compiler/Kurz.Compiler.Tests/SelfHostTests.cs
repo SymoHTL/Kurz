@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 793;
+    private static readonly int Floor = 830;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1255,6 +1255,124 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 kept = kept + 1000000
             }
 
+            round = round + 1
+        }
+
+        print(kept)
+        """;
+
+    /// <summary>
+    /// F7, F11, F15, R1: a program stage 1 builds lets go once of every block of the variables a lambda takes, and of every string, instance
+    /// and function in one, under the fenced allocator and behind the count: a lambda given to a call, one a function gives back, a chain of
+    /// them, one that takes <c>this</c>, one an item of a list, a map's value and a field of a <c>data</c> value hold and lose, and one that
+    /// leaves by an early <c>return</c>; thirty rounds under the fence and three hundred behind the count, and this compiler's program of it
+    /// prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_once_of_every_value_the_lambdas_of_it_take()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 525), ("counted", ListTests.Bytes(), 300, 5250) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Closures(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("closures.kz", Closures(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 5250"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-closures"))));
+    }
+
+    private static string Closures(int rounds) => $$"""
+        class Node(mut string Name) {
+            pub () => string Reader() => () => Name
+
+            pub void Rename(List<string> names) {
+                Each(names, x => {
+                    Name = x
+                })
+            }
+        }
+
+        data Held(string Title, () => int Read)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(string s) => s.Bytes.Count / 262144
+
+        int Apply((string) => int f, string x) => f(x)
+
+        (string) => string Adds(string tail) => s => "{s}{tail}"
+
+        () => int Chained(() => int f, string s) => () => f() + Size(s)
+
+        void Each(List<string> xs, (string) => void f) {
+            for x in xs {
+                f(x)
+            }
+        }
+
+        int Tried((int) => int | string f, int x) {
+            got = f(x) else {
+                string s => return Size(s)
+            }
+
+            return got
+        }
+
+        int Pass(int n) {
+            a = Grown("a", 18)
+            mut sum = Apply(x => Size(x) + Size(a), Grown("b", 18))
+            add = Adds(Grown("c", 18))
+            sum = sum + Size(add(Grown("d", 18)))
+            mut () => int chain = () => 1
+            for i in 0..<4 {
+                before = chain
+                chain = Chained(before, Grown("e", 18))
+            }
+
+            sum = sum + chain()
+            node = Node(Grown("f", 18))
+            read = node.Reader()
+            node.Rename([Grown("g", 18), Grown("h", 18)])
+            sum = sum + Size(read())
+            mut fs = List<() => int>()
+            fs.Add(Chained(chain, a))
+            fs.Add(Chained(() => Size(node.Name), Grown("i", 18)))
+            fs[0] = fs[1]
+            first = fs[0]
+            sum = sum + first()
+            h = Held(Grown("j", 18), first)
+            other = h with { Title = Grown("k", 18) }
+            inner = other.Read
+            sum = sum + inner() + Size(other.Title)
+            mut m = Map<string, () => int>()
+            m["a"] = chain
+            m["a"] = () => Size(h.Title)
+            found = m["a"]
+            if found != null {
+                sum = sum + found()
+            }
+
+            sum = sum + Tried(x => {
+                big = Grown("l", 18)
+                if x == 0 {
+                    return big
+                }
+
+                return Size("{big}{a}")
+            }, n % 2)
+            return sum
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < {{rounds}} {
+            kept = kept + Pass(round)
             round = round + 1
         }
 

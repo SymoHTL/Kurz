@@ -1,0 +1,107 @@
+// The types of functions, lambdas and the calls of the functions variables hold (F7, F11, F15).
+
+string Apply() => "int Apply((int) => int f, int x) => f(x)\n"
+
+test "a lambda that reads no variable is the address of its code, and one that does holds a block with their values (F7, F15)" {
+    alone = "{Apply()}print(Apply(x => x + 1, 2))\n"
+    check(Verdict(alone) == "ok true")
+    check(Writes(alone, "define internal i32 @\"f.main.lambda.2.1\"(ptr %env, i32 %p0)"))
+    check(Writes(alone, "\{ ptr @\"f.main.lambda.2.1\", ptr null }"))
+    check(!Writes(alone, "stage1.env."))
+    reads = "{Apply()}n = 3\ns = \"a\{n}\"\nprint(Apply(x => x + n, 2))\nprint(s)\n"
+    check(Verdict(reads) == "ok true")
+    check(Writes(reads, "%\"stage1.env.1\" = type \{ i64, ptr, i32 }"))
+    check(Writes(reads, "define internal void @\"stage1.env.1\"(ptr %a0, i32 %a1)"))
+}
+
+test "a lambda in a lambda takes through the one around it what it reads (F15)" {
+    nested = "a = 1\nf = (int b) => (int c) => a + b + c\ng = f(2)\nprint(g(3))\n"
+    check(Verdict(nested) == "ok true")
+    check(Writes(nested, "%\"stage1.env.1\" = type \{ i64, ptr, i32 }"))
+    check(Writes(nested, "%\"stage1.env.2\" = type \{ i64, ptr, i32, i32 }"))
+}
+
+test "a lambda takes a C function's address beside its other variables, each let go of in its own place (F15, R17)" {
+    program = "extern \"C\" long Twice(long x) \{\n    return x * 2\n}\n() => string Made(string given) \{\n    extern \"C\" (long) => long f = Twice\n    part = \"\{given}!\"\n    return () => \{\n        mut n = 0L\n        raw \{\n            n = f(4)\n        }\n        return \"\{n} \{part}\"\n    }\n}\ntold = Made(\"a\")\nprint(told())\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "%\"stage1.env.1\" = type \{ i64, ptr, ptr, %kz.str }") && Writes(program, "%\"stage1.env.1\", ptr %a0, i32 0, i32 3") && !Writes(program, "%\"stage1.env.1\", ptr %a0, i32 0, i32 4"))
+}
+
+test "a block whose variables can hold a function goes on the work list of such blocks (R1, F15)" {
+    chain = "f = (int x) => x\ng = (int x) => f(x)\nprint(g(1))\n"
+    check(Verdict(chain) == "ok true")
+    check(Writes(chain, "i32 4, label"))
+    check(!Writes("s = \"a\{1}\"\ng = () => s\nprint(g())\n", "i32 4, label"))
+}
+
+test "a lambda's parameters take their types from the type around it, or write them (F7, F11, T27)" {
+    check(Verdict("f = (int a, string b) => \"\{a}\{b}\"\nprint(f(1, \"x\"))\n") == "ok true")
+    check(Verdict("(int?, string) => int? f = (a, s) => a\nprint(f(null, \"s\") ?? 5)\n") == "ok true")
+    check(Verdict("((int) => int)? f = a => a + 1\nif f != null \{\n    print(f(1))\n}\n") == "ok true")
+    check(Verdict("f = x => x\nprint(f(1))\n") == "1 cannot-infer")
+    check(Verdict("{Apply()}print(Apply((a, b) => 1, 2))\n") == "2 type-mismatch")
+    check(Verdict("{Apply()}print(Apply((string a) => 1, 2))\n") == "2 type-mismatch")
+    check(Verdict("f = (int x, int x) => x\nprint(f(1, 2))\n") == "1 redeclared")
+    check(Verdict("x = 1\nf = (int x) => x\nprint(f(x))\n") == "2 redeclared")
+}
+
+test "the result of a lambda is the one the type around it gives, or its body's (F3, F7, F11, O10)" {
+    check(Verdict("{Apply()}print(Apply(x => \"a\", 2))\n") == "2 type-mismatch")
+    check(Verdict("{Apply()}print(Apply(x => print(x), 2))\n") == "2 type-mismatch")
+    check(Verdict("{Apply()}print(Apply(x => \{\n    if x > 1 \{\n        return 1\n    }\n}, 2))\n") == "2 missing-return")
+    check(Verdict("void Run(() => void f) \{\n    f()\n}\nRun(() => 1)\n") == "4 syntax")
+    check(Verdict("void Run(() => void f) \{\n    f()\n}\nRun(() => print(1))\nRun(() => \{\n    print(2)\n})\n") == "ok true")
+    check(Verdict("void Run((int) => void | string f) \{\n    f(1) else \{\n        string s => print(s)\n    }\n}\nRun(x => print(x))\n") == "ok true")
+    check(Verdict("f = (int x) => \{\n    if x > 1 \{\n        return 1\n    }\n\n    return \"a\"\n}\nprint(f(1))\n") == "6 type-mismatch")
+    check(Verdict("f = () => \{\n    print(1)\n}\nf()\n") == "ok true")
+}
+
+test "a variable a lambda reads is not assigned in it, changed or passed as `mut` (F11)" {
+    check(Verdict("mut a = 1\nf = () => \{\n    a = 2\n    return a\n}\nprint(f())\n") == "3 capture-assign")
+    check(Verdict("mut a = [1]\nf = () => \{\n    a.Add(2)\n    return 1\n}\nprint(f())\n") == "3 capture-assign")
+    check(Verdict("mut a = [1]\nf = () => \{\n    a[0] = 2\n    return 1\n}\nprint(f())\n") == "3 capture-assign")
+    check(Verdict("data D(int A)\nmut d = D(1)\nf = () => \{\n    d.A = 2\n    return 1\n}\nprint(f())\n") == "4 capture-assign")
+    check(Verdict("void Set(mut int x) \{\n    x = 4\n}\nmut d = 1\nf = () => \{\n    Set(mut d)\n    return 1\n}\nprint(f())\n") == "6 capture-assign")
+    check(Verdict("data D(int A) \{\n    pub mut int B = 0\n\n    pub mut void Up() \{\n        B = B + 1\n    }\n}\nmut d = D(1)\nf = () => \{\n    d.Up()\n    return 1\n}\nprint(f())\n") == "10 capture-assign")
+    check(Verdict("class C(mut int N)\nc = C(1)\nf = () => \{\n    c.N = c.N + 1\n    return c.N\n}\nprint(f())\n") == "ok true")
+}
+
+test "a variable does not change while an argument that can keep a lambda that reads it is held (M7, F15)" {
+    check(Verdict("mut fs = List<() => int>()\nfs.Add(() => fs.Count)\nprint(fs.Count)\n") == "2 changed-while-held")
+    check(Verdict("() => int Wrap(() => int f) => f\nmut fs = List<() => int>()\nfs.Add(Wrap(() => fs.Count))\nprint(fs.Count)\n") == "3 changed-while-held")
+    // a call whose result holds no function ends what its lambda held
+    check(Verdict("int Count(() => int f) => f()\nmut xs = List<int>()\nxs.Add(Count(() => xs.Count))\nprint(xs)\n") == "ok true")
+    // a type argument that is a function counts, stored or not
+    check(Verdict("data Tag<T>(int Id)\nTag<() => int> Mark(() => int f) => Tag<() => int>(f())\nmut ts = List<Tag<() => int>>()\nts.Add(Mark(() => ts.Count))\nprint(ts.Count)\n") == "4 changed-while-held")
+    // the statement after it is free of it, and so is a value that is copied
+    check(Verdict("mut xs = [1]\nf = () => xs.Count\nxs.Add(2)\nprint(f())\n") == "ok true")
+    check(Verdict("mut n = 1\nmut fs = List<() => int>()\nfs.Add(() => n)\nn = 2\nprint(fs.Count)\n") == "ok true")
+    check(Verdict("int Two(() => int f, int n) => f() + n\nmut xs = [1, 2]\nprint(Two(() => xs.Count, xs.RemoveAt(0)))\n") == "3 not supported")
+}
+
+test "a variable's function is called, and no other value (F11, N2)" {
+    check(Verdict("x = 1\nprint(x(2))\n") == "2 type-mismatch")
+    check(Verdict("((int) => int)? f = null\nprint(f(1))\n") == "2 nullable-unchecked")
+    check(Verdict("f = (int a) => a\nprint(\"\{f}\")\n") == "2 no-text")
+    check(Verdict("int F(int a) => a\nprint(F)\n") == "2 syntax")
+    check(Verdict("f = () => \{\n    throw\n}\nf()\n") == "2 throw-needs-value")
+    check(Verdict("int? a = 3\nif a != null \{\n    f = () => a + 1\n    print(f())\n}\n") == "ok true")
+}
+
+test "what stage 1 does not read of a lambda is said so (M7, U12, F11)" {
+    check(Verdict("f = (mut int a) => a\nprint(1)\n") == "1 not supported")
+    check(Verdict("f = (int a) => a\nprint(f(\"s\"))\n") == "2 not supported")
+    check(Verdict("f = (int a) => a\nprint(f(1, 2))\n") == "2 not supported")
+    check(Verdict("class C(int N) \{\n    pub (int) => int F = x => x\n}\nprint(1)\n") == "2 not supported")
+    // a field of a `data` value that holds one, by its name alone, through a value and in a type with a body
+    check(Verdict("data D((int) => int F) \{\n    pub int Go() => F(1)\n}\nprint(D(x => x + 1).Go())\n") == "2 not supported")
+    check(Verdict("data D((int) => int F)\nd = D(x => x + 1)\nprint(d.F(1))\n") == "3 not supported")
+    check(Verdict("data D((int) => int F) \{\n    pub int One() => 1\n}\nd = D(x => x + 1)\nprint(d.One() + d.F(1))\n") == "5 not supported")
+    check(Verdict("data D(int F) \{\n    pub int Go() => F(1)\n}\nprint(D(1).Go())\n") == "2 type-mismatch")
+    check(ErrorText("f = (int x) => x\nprint(f == f)\n").StartsWith("`==` on values that hold a function"))
+    // the places of a function type that are not read
+    check(Verdict("class C \{\n    static (int) => int F = x => x\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("union U(int, (int) => int | string)\nprint(1)\n") == "1 not supported")
+    check(Verdict("union U(int, (string))\nprint(1)\n") == "1 not supported")
+    check(Verdict("void Go((void) => int f) \{\n}\nprint(1)\n") == "1 not supported")
+}

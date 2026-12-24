@@ -368,7 +368,7 @@ bool HoldsRaw(Emit e, Type type) {
 }
 
 // The refusal of `==` on a value that holds a raw pointer or a C function, which the C# compiler does not read.
-Fail RawEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a raw pointer, a C function or a value of a type parameter (D3, M9, R10, R17, T19)")
+Fail RawEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a function, a raw pointer, a C function or a value of a type parameter (D3, M9, F11, R10, R17, T19)")
 
 // The refusal of `==` on a value that holds a `weak` reference, as the C# checker does not read it.
 Fail WeakEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a `weak` reference (D3, M9, R3)")

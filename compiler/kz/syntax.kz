@@ -148,7 +148,11 @@ data Rescue(int Line, Call Target, List<MatchArm> Arms)
 // compiler's check of the program in `compiler/kz` grows with the ways its types reach `Expr`, and a list of them in `Member` and parts that hold one
 // in `Str` took it from 7 to 86 seconds.
 data Interp(int Line, List<Part> Parts)
-union Expr(Num, Str, Truth, Name, Call, Unary, Binary, Member, MatchExpr, Rescue, Interp)
+// F7: a lambda: its parameters, each of the type NoType where it writes none, and its body, the statements of its block, or, with no
+// braces, the `return` of its expression alone, which this compiler makes. The statements stand in it with no `Block` around them, the
+// shape of those tried that the C# compiler checks this file in the least time with.
+data Lambda(int Line, List<Param> Params, bool Braced, List<Stmt> Body)
+union Expr(Num, Str, Truth, Name, Call, Unary, Binary, Member, MatchExpr, Rescue, Interp, Lambda)
 
 // A1, A17: `print` writes to standard output (1), `eprint` to standard error (2).
 data Print(int Line, Expr Value, int Fd)
@@ -257,6 +261,7 @@ int LineOf(Expr x) {
         MatchExpr a => line = a.Line
         Rescue a => line = a.Line
         Interp a => line = a.Line
+        Lambda a => line = a.Line
     }
 
     return line

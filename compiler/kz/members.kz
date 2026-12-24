@@ -1,6 +1,7 @@
 // K7, D16: the instance or the `data` value a method runs on, its `this`.
 Value This(Emit e) {
     self = e.Vars[Find(e, "this")]
+    self.Read = true
     mut kind = "ptr"
     if !IsClass(e, self.Type) || Fat(e, self.Type) {
         kind = Ir(self.Type)
@@ -121,9 +122,13 @@ Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
         r = TheRecord(e, owner)
         field = FieldIndex(r, name)
         if field >= 0 {
-            // F9, F11: a field called, out of sight first; none that stage 1 reads holds a function
+            // F9, F11: a field called, out of sight first
             if Hidden(e, owner, r.Fields[field]) {
                 return Fail(c.Line, "not-visible", NotVisible(owner, name))
+            }
+
+            if HoldsFunction(e, r.Fields[field].Type) {
+                return Unsupported(c.Line, FieldCall())
             }
 
             return Fail(c.Line, "type-mismatch", "`{name}` is a field of `{owner}` and no function, and cannot be called (F11)")
@@ -337,6 +342,10 @@ Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<
     self = root == "this"
     if !v.Mut {
         Called(e, c, f, args, "undef")
+        if IsTaken(v) {
+            return TakenChange(c.Line, root, "change it")
+        }
+
         if self {
             return Fail(c.Line, "mut-required", "`{name}` changes the value it is called on, and a method without `mut` changes nothing of the value it was called on (M5, D16)")
         }

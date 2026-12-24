@@ -852,6 +852,10 @@ Link | Fail MutChainCall(Emit e, Call c, bool conditional, string id, Type from)
         return Fail(c.Line, "mut-required", "`{id}` changes the {kind} it is called on, and only a value reachable through a `mut` variable changes (M5)")
     }
 
+    if unchangeable != "" && IsTaken(e.Vars[Find(e, unchangeable)]) {
+        return TakenChange(c.Line, unchangeable, "change it")
+    }
+
     if unchangeable != "" {
         return Fail(c.Line, "mut-required", "`{id}` changes the {kind} it is called on, and `{unchangeable}` was declared without `mut` (M5)")
     }
@@ -1119,6 +1123,10 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
     }
 
     v = e.Vars[at]
+    if IsTaken(v) {
+        return TakenChange(line, name, "pass it as `mut`")
+    }
+
     if !v.Mut {
         return Fail(line, "mut-required", "`{name}` was declared without `mut` and cannot be passed as `mut` (M7)")
     }

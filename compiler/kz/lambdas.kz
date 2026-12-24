@@ -45,6 +45,16 @@ List<string> FunctionParts(string name) {
     return parts
 }
 
+// F7: the types of the parameters of a function's type, and after them its result's.
+List<Type> PartTypes(Emit e, Type type) {
+    mut types = List<Type>()
+    for name in FunctionParts(TypeName(type)) {
+        types.Add(KeyType(e, name))
+    }
+
+    return types
+}
+
 // F7, F4: the type of a function by the types its written parts name.
 Type | Fail ResolveFunction(Emit e, string name, int line) {
     parts = FunctionParts(name)
@@ -206,4 +216,694 @@ List<string> | Fail TakenTypes(Cursor c) {
     }
 
     return taken
+}
+
+// F7: whether a lambda starts at the cursor: a name, or parameters in parentheses, before a `=>`.
+bool StartsLambda(Cursor c) {
+    if c.NoLambda {
+        return false
+    }
+
+    if IsName(Peek(c)) {
+        return IsSign(PeekAt(c, 1), "=>")
+    }
+
+    if !IsSign(Peek(c), "(") {
+        return false
+    }
+
+    mut n = 1 + NewlinesAt(c, 1)
+    mut open = !IsSign(PeekAt(c, n), ")")
+    while open {
+        n = n + NewlinesAt(c, n)
+        if IsWord(PeekAt(c, n), "mut") || (IsWord(PeekAt(c, n), "move") && PeekAt(c, n + 1).Kind == Tk.Word) {
+            n = n + 1
+        }
+
+        typed = TypeLength(c, n)
+        if typed > 0 && IsName(PeekAt(c, n + typed)) {
+            n = n + typed + 1
+        } else if IsName(PeekAt(c, n)) {
+            n = n + 1
+        } else {
+            return false
+        }
+
+        n = n + NewlinesAt(c, n)
+        if IsSign(PeekAt(c, n), ",") {
+            n = n + 1
+        } else if IsSign(PeekAt(c, n), ")") {
+            open = false
+        } else {
+            return false
+        }
+    }
+
+    return IsSign(PeekAt(c, n + 1), "=>")
+}
+
+// F7: a lambda where StartsLambda found one: a name alone, or its parameters in parentheses, each with its type or none, and after the
+// `=>` its block or its expression.
+Expr | Fail ParseLambda(Cursor c) {
+    line = Peek(c).Line
+    mut parameters = List<Param>()
+    if IsName(Peek(c)) {
+        t = Take(c)
+        parameters.Add(Param(t.Line, NoType(), t.Text, false))
+    } else {
+        Take(c)
+        SkipNewlines(c)
+        while !IsSign(Peek(c), ")") {
+            if IsWord(Peek(c), "mut") || (IsWord(Peek(c), "move") && PeekAt(c, 1).Kind == Tk.Word) {
+                return Unsupported(Peek(c).Line, "a `mut` or a `move` parameter of a lambda (M7, U12)")
+            }
+
+            typed = TypeLength(c, 0)
+            mut type = NoType()
+            if typed > 0 && IsName(PeekAt(c, typed)) {
+                type = ParseType(c)
+            }
+
+            id = Take(c)
+            parameters.Add(Param(id.Line, type, id.Text, false))
+            SkipNewlines(c)
+            if IsSign(Peek(c), ",") {
+                Take(c)
+                SkipNewlines(c)
+            }
+        }
+
+        Take(c)
+    }
+
+    Take(c)
+    SkipNewlines(c)
+    if IsSign(Peek(c), "\{") {
+        Take(c)
+        body = ParseBlockBody(c)
+        return Lambda(line, parameters, true, body.Items)
+    }
+
+    value = ParseExpr(c)
+    mut items = List<Stmt>()
+    items.Add(Return(line, true, value))
+    return Lambda(line, parameters, false, items)
+}
+
+// ---- lambdas (F7, F11, F15) ----------------------------------------------------------------------------------------------------
+
+// F15: whether a variable is one the lambda being emitted takes from the code around it.
+bool IsTaken(Var v) => v.Kind == 6
+
+// F11: a change, by the words `change`, of a variable a lambda takes, whose own value the lambda holds.
+Fail TakenChange(int line, string id, string change) => Fail(line, "capture-assign", "a lambda reads `{id}` and cannot {change} (F11)")
+
+// F7, F11: the types a lambda's parameters have: those of the function type `expected`, NoType where nothing around it gives one, which the
+// written ones are held to, else the written ones, which it needs then (`cannot-infer`).
+List<Type> | Fail TakenBy(Emit e, Lambda l, Type expected) {
+    mut types = List<Type>()
+    if expected == NoType() {
+        for p in l.Params {
+            if p.Type == NoType() {
+                return Fail(l.Line, "cannot-infer", "the parameters of the lambda have no type, and nothing around it gives one (F7, T27)")
+            }
+        }
+
+        for p in l.Params {
+            types.Add(Resolve(e, p.Type, p.Line, false))
+        }
+
+        return types
+    }
+
+    parts = PartTypes(e, expected)
+    if parts.Count - 1 != l.Params.Count {
+        return Fail(l.Line, "type-mismatch", "the lambda takes {l.Params.Count} parameters where `{Written(expected)}` takes {parts.Count - 1} (F11)")
+    }
+
+    for i in 0..<l.Params.Count {
+        p = l.Params[i]
+        type = parts[i]
+        if p.Type != NoType() {
+            written = Resolve(e, p.Type, p.Line, false)
+            if written != type {
+                return Fail(p.Line, "type-mismatch", "the parameter `{p.Id}` is {Article(written)} where `{Written(expected)}` passes {Article(type)} (F11)")
+            }
+        }
+
+        types.Add(type)
+    }
+
+    return types
+}
+
+// F7, F15: a lambda as a value of its type: the address of its code and that of a block with the values of the variables it takes, as the C#
+// emitter's `EmitLambda` makes it; one that takes none is a constant. Its code is a function of its own, whose first parameter is the block,
+// written here, inside the function around it, whose text and whose state of the flow wait: each variable in sight has a stand-in
+// there, a place of the block, and those the text of the code names are what it takes (Captured). The names of values and slots
+// count on, so that no name of the code around it is one of its own.
+Value | Fail EmitLambda(Emit e, Lambda l, Type want) {
+    mut expected = want
+    if IsNullable(e, want) {
+        expected = NonNull(e, want)
+    }
+
+    if IsCFunction(expected) {
+        return Fail(l.Line, "type-mismatch", "a lambda where {Article(expected)} stands, which only a function of the C calling convention is (R17, F7)")
+    }
+
+    if !IsFunction(expected) {
+        expected = NoType()
+    }
+
+    if e.Outlined > 0 || NewGuards(e).Count > 0 || e.Raw > 0 {
+        return Unsupported(l.Line, "a lambda in a `raw` block or in code a test of a class of instructions guards")
+    }
+
+    if e.Building || e.Making || e.Initializing >= 0 {
+        return Unsupported(l.Line, "a lambda in a constructor or in the value of a field")
+    }
+
+    types = TakenBy(e, l, expected)
+    for i in 0..<types.Count {
+        if IsVector(types[i]) || types[i] == NullType() {
+            return Unsupported(l.Params[i].Line, "a parameter of a lambda of this type")
+        }
+    }
+
+    mut returns = NoType()
+    if expected != NoType() {
+        parts = PartTypes(e, expected)
+        returns = parts[parts.Count - 1]
+    }
+
+    outer = Aside(e)
+    e.GuardedCount = e.GuardedCount + 1
+    number = e.GuardedCount
+    name = "{e.Traced}.lambda"
+    key = "f.{name}.{OwnLine(e.Files, l.Line)}.{number}"
+    debug = Subprogram(e, name, key, l.Line)
+    Push(e)
+    mut parameters = List<string>()
+    parameters.Add("ptr %env")
+    for i in 0..<types.Count {
+        p = l.Params[i]
+        Fresh(e, p.Id, p.Line)
+        slot = Declared(e, p.Id, types[i], false, 1, p.Line)
+        Line(e, "  store {Ir(types[i])} %p{i}, ptr {slot}")
+        parameters.Add("{Ir(types[i])} %p{i}")
+    }
+
+    e.Returns = returns
+    LambdaBody(e, l, expected)
+    result = e.Returns
+    mut names = List<string>()
+    for type in types {
+        names.Add(TypeName(type))
+    }
+
+    mut reached = Map<string, int>()
+    for id in Captured("{e.Allocas}{e.Body}") {
+        reached[id] = 1
+    }
+
+    env = "%\"stage1.env.{number}\""
+    mut taken = List<int>()
+    mut places = ""
+    for i in 0..<outer.Inner.Count {
+        inner = outer.Inner[i]
+        if inner.Read {
+            source = outer.Vars[outer.From[i]]
+            source.Read = true
+        }
+
+        if IsTaken(inner) && reached.ContainsKey(inner.Slot) {
+            if IsVector(inner.Type) {
+                return Unsupported(l.Line, "a lambda that reads a variable of a vector type (R18)")
+            }
+
+            places = "{places}  {inner.Slot} = getelementptr {env}, ptr %env, i32 0, i32 {taken.Count + 2}\n"
+            taken.Add(i)
+        }
+    }
+
+    allocas = e.Allocas
+    e.Allocas = "{places}{allocas}"
+    Close(e, "define internal {Ir(result)} @\"{key}\"({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{debug} \{")
+    Back(e, outer)
+    At(e, l.Line)
+    type = FunctionNamed(names, TypeName(result))
+    if taken.Count == 0 {
+        return Value(type, "\{ ptr @\"{key}\", ptr null }", false)
+    }
+
+    mut fields = ""
+    mut drop = "env.{number}"
+    for i in taken {
+        fields = "{fields}, {Ir(outer.Inner[i].Type)}"
+        drop = "{drop}\n{TypeName(outer.Inner[i].Type)}"
+    }
+
+    Global(e, "{env} = type \{ i64, ptr{fields} }\n")
+    e.CountAt[drop] = e.Others.Count
+    e.Others.Add(drop)
+    end = Got(e, "getelementptr {env}, ptr null, i32 1")
+    size = Got(e, "ptrtoint ptr {end} to i64")
+    block = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {size})")
+    Line(e, "  store i64 1, ptr {block}")
+    second = Got(e, "getelementptr {env}, ptr {block}, i32 0, i32 1")
+    Line(e, "  store ptr @\"stage1.env.{number}\", ptr {second}")
+    for k in 0..<taken.Count {
+        v = outer.Vars[outer.From[taken[k]]]
+        place = Got(e, "getelementptr {env}, ptr {block}, i32 0, i32 {k + 2}")
+        held = Got(e, "load {Ir(v.Type)}, ptr {v.Slot}")
+        Retained(e, Value(v.Type, held, false))
+        Line(e, "  store {Ir(v.Type)} {held}, ptr {place}")
+        if !IsInteger(v.Type) && !IsReal(v.Type) && v.Type != BoolType() && !IsClass(e, v.Type) && !IsFunction(v.Type) {
+            // M7: a value of another type is no copy, and the lambda holds it
+            e.Takes.Add(v.Slot)
+        }
+    }
+
+    return Value(type, Got(e, "insertvalue %kz.fn \{ ptr @\"{key}\", ptr null }, ptr {block}, 1"), false)
+}
+
+// The state of the function around a lambda, which waits while the lambda's code is written: `Inner` holds what the lambda has in sight, and
+// `From` the place in `Vars` of the variable of the function around it that each stands for.
+class Waits(string Body, string Allocas, List<Var> Vars, Map<string, int> VarAt, List<Value> Held, List<int> Regions, Map<string, int> Known, List<Jump> Breaks, List<Jump> Continues, string Exit, string Again, int Depth, bool InFunction, bool InTest, Type Returns, int LoopRegion, int LoopDepth, int Kept, int Scope, int ScopeFile, int Here, string Traced, Expr Stated, BareCase Bare, bool Whole, int Gone, List<string> Takes, List<Var> Inner, List<int> From)
+
+// F15, N3, N9: puts the emitter at the start of a lambda's code: a state outside a function stays as it is, every other variable in sight gets
+// a stand-in without `mut`, and what was known of a variable not null is known of its stand-in, but for a path a call can change.
+Waits Aside(Emit e) {
+    mut inner = List<Var>()
+    mut from = List<int>()
+    mut places = Map<string, int>()
+    mut slots = Map<string, string>()
+    for i in 0..<e.Vars.Count {
+        v = e.Vars[i]
+        if !v.Live || v.Id == "" || Find(e, v.Id) != i {
+            continue
+        }
+
+        places[v.Id] = inner.Count
+        from.Add(i)
+        if IsState(v) {
+            inner.Add(v)
+        } else {
+            e.Slots = e.Slots + 1
+            slots[v.Slot] = "%v{e.Slots}"
+            inner.Add(Var(v.Id, v.Type, false, 6, v.Line, 0, "%v{e.Slots}", false, true))
+        }
+    }
+
+    mut known = Map<string, int>()
+    for k, kind in e.Known {
+        root = k.Split(".")[0]
+        slot = slots[root] ?? ""
+        if slot != "" && !CallEnds(kind) {
+            known["{slot}{After(k, root.Bytes.Count)}"] = kind
+        }
+    }
+
+    waits = Waits(e.Body, e.Allocas, e.Vars, e.VarAt, e.Held, e.Regions, e.Known, e.Breaks, e.Continues, e.Exit, e.Again, e.Depth, e.InFunction, e.InTest, e.Returns, e.LoopRegion, e.LoopDepth, e.Kept, e.Scope, e.ScopeFile, e.Here, e.Traced, e.Stated, e.Bare, e.Whole, e.Gone, e.Takes, inner, from)
+    e.Body = ""
+    e.Allocas = ""
+    e.Vars = inner
+    e.VarAt = places
+    e.Held = List<Value>()
+    e.Regions = List<int>()
+    e.Known = known
+    e.Breaks = List<Jump>()
+    e.Continues = List<Jump>()
+    e.Exit = ""
+    e.Again = ""
+    e.Depth = 0
+    e.InFunction = true
+    e.InTest = false
+    e.LoopRegion = 0
+    e.LoopDepth = 0
+    e.Kept = 0
+    e.Bare = NoBare()
+    e.Whole = false
+    e.Gone = 0
+    e.Takes = List<string>()
+    return waits
+}
+
+// The state of the function around a lambda put back, its text going on where the lambda stands.
+void Back(Emit e, Waits w) {
+    e.Body = w.Body
+    e.Allocas = w.Allocas
+    e.Vars = w.Vars
+    e.VarAt = w.VarAt
+    e.Held = w.Held
+    e.Regions = w.Regions
+    e.Known = w.Known
+    e.Breaks = w.Breaks
+    e.Continues = w.Continues
+    e.Exit = w.Exit
+    e.Again = w.Again
+    e.Depth = w.Depth
+    e.InFunction = w.InFunction
+    e.InTest = w.InTest
+    e.Returns = w.Returns
+    e.LoopRegion = w.LoopRegion
+    e.LoopDepth = w.LoopDepth
+    e.Kept = w.Kept
+    e.Scope = w.Scope
+    e.ScopeFile = w.ScopeFile
+    e.Here = w.Here
+    e.Located = -1
+    e.Traced = w.Traced
+    e.Stated = w.Stated
+    e.Bare = w.Bare
+    e.Whole = w.Whole
+    e.Gone = w.Gone
+    e.Takes = w.Takes
+}
+
+// M7, F15: whether a value of the type can hold a function: it is or holds one, or is of a generic type with one among its type arguments,
+// whether a field holds it or not (the owner, 2026-10-28, "Counts, as Rust").
+bool CanKeep(Emit e, Type type) => HoldsFunction(e, type) || TypeName(type).Contains("f(")
+
+// M7: the lambdas made since `Takes` had `taken` names are held no more.
+void Dropped(Emit e, int taken) {
+    while e.Takes.Count > taken {
+        e.Takes.RemoveAt(e.Takes.Count - 1)
+    }
+}
+
+// M7, F15: a call of a member. One that changes the variable its target names, while a lambda that reads the variable is held by an
+// argument the call keeps, is `changed-while-held` (the owner, 2026-10-25, "Refuse if it can keep it"); one beside such a lambda in
+// another place of the expression, and a change through a path, which the C# checker reads by the place that holds the lambda, are not read.
+Value | Fail MemberCall(Emit e, Call c) {
+    taken = e.Takes.Count
+    v = EmitMemberCall(e, c)
+    at = Find(e, Root(c.Args[0]))
+    if e.Takes.Count == 0 || at < 0 || !e.Vars[at].Mut || !ChangesTarget(e, c, e.Vars[at].Type) {
+        return v
+    }
+
+    root = e.Vars[at]
+    for i in 0..<e.Takes.Count {
+        if e.Takes[i] == root.Slot {
+            if i < taken || (!IsList(root.Type) && !IsMap(root.Type)) {
+                return Unsupported(c.Line, "a change of a variable that a lambda in the same expression reads (M7, F15)")
+            }
+
+            return Fail(c.Line, "changed-while-held", "a lambda that reads `{root.Id}` is still in use while `{After(c.Callee, 1)}` changes `{root.Id}`, and {Article(root.Type)} is not copied: copy it into a variable of its own on a line before (M7)")
+        }
+    }
+
+    return v
+}
+
+// M5, M9, D16: whether a call of a member can change the value its target names, of a variable of the type `root`: a member of a list or a
+// map that changes it, or a `mut` method of a `data` value.
+bool ChangesTarget(Emit e, Call c, Type root) {
+    name = c.Callee
+    if name == ".Add" || name == ".AddRange" || name == ".Insert" || name == ".RemoveAt" || name == ".Remove" || name == ".Clear" || name == ".Reverse" {
+        return true
+    }
+
+    return name.StartsWith(".") && MutMethod(e, root, After(name, 1))
+}
+
+// F7, F11: the body of a lambda and its end; where no type around it gives the result, `e.Returns` is NoType before it and the result
+// after it.
+void | Fail LambdaBody(Emit e, Lambda l, Type expected) {
+    if !l.Braced {
+        match l.Body[0] {
+            Return r => ExpressionBody(e, l.Line, r.Value, expected)
+            else => return Unsupported(l.Line, "a lambda without a body")
+        }
+
+        Pop(e)
+        Line(e, "  unreachable")
+        return
+    }
+
+    body = Block(l.Body)
+    EmitBlock(e, body, "", "")
+    if e.Returns == NoType() {
+        e.Returns = VoidType()
+    }
+
+    Pop(e)
+    if e.Returns == VoidType() {
+        Line(e, "  ret void")
+        return
+    }
+
+    if SuccessIsVoid(e, e.Returns) {
+        made = MakeUnion(e, e.Returns, VoidType(), "")
+        Line(e, "  ret {Ir(e.Returns)} {made}")
+        return
+    }
+
+    flow = Flow(body)
+    if flow == 0 {
+        return Fail(l.Line, "missing-return", "the end of the lambda can be reached without a `return` (F3, F7)")
+    }
+
+    if flow == 2 {
+        return Unsupported(l.Line, "a lambda whose end this compiler does not know to be reached or not, which missing-return may refuse")
+    }
+
+    Line(e, "  unreachable")
+}
+
+// F11, O10: a lambda's body that is an expression: its value, or, where the result is `void`, a call that stands as a statement, and where
+// the result's first case is `void`, a call with no value, which gives that case.
+void | Fail ExpressionBody(Emit e, int line, Expr x, Type expected) {
+    if e.Returns == VoidType() || (IsPrint(x) && (e.Returns == NoType() || SuccessIsVoid(e, e.Returns))) {
+        if e.Returns == NoType() {
+            e.Returns = VoidType()
+        }
+
+        match x {
+            Call c => EmitStatement(e, CallStatement(c), "", "")
+            Rescue r => EmitStatement(e, Handle(r.Line, r), "", "")
+            else => {
+                Evaluate(e, x, NoType())
+                return Fail(line, "syntax", "the body of a lambda with a `void` result is a call or a call with `else` (E4, F11, F4)")
+            }
+        }
+
+        if e.Returns == VoidType() {
+            Returned(e, "")
+        } else {
+            made = MakeUnion(e, e.Returns, VoidType(), "")
+            Returned(e, "{Ir(e.Returns)} {made}")
+        }
+
+        Ended(e)
+        return
+    }
+
+    if IsPrint(x) {
+        match x {
+            Call c => EmitStatement(e, CallStatement(c), "", "")
+            else => return Unsupported(line, "a lambda without a body")
+        }
+
+        return NoValue(e, line, expected)
+    }
+
+    Enter(e)
+    At(e, line)
+    value = Given(e, x, e.Returns)
+    if e.Returns == NoType() {
+        e.Returns = Inferred(e, value.Type, line)
+    }
+
+    if e.Returns == VoidType() {
+        Leaving(e, 0, 0)
+        Returned(e, "")
+    } else if value.Type == VoidType() {
+        if !SuccessIsVoid(e, e.Returns) {
+            return NoValue(e, line, expected)
+        }
+
+        made = MakeUnion(e, e.Returns, VoidType(), "")
+        Leaving(e, 0, 0)
+        Returned(e, "{Ir(e.Returns)} {made}")
+    } else {
+        given = Coerce(e, Owned(e, value), e.Returns, line)
+        Leaving(e, 0, 0)
+        Returned(e, "{Ir(e.Returns)} {given.Ir}")
+    }
+
+    Ended(e)
+    Leave(e)
+}
+
+// F11, O10: the refusal of a lambda's body that has no value where the result of `expected` needs one.
+Fail NoValue(Emit e, int line, Type expected) => Fail(line, "type-mismatch", "the lambda's result is `void` where `{Written(expected)}` requires {Article(e.Returns)}; a `void` call fits only where the first case is `void` (F11, O10, T1)")
+
+// A1, A17: whether an expression is a call of `print` or `eprint`, which has no value.
+bool IsPrint(Expr x) {
+    mut found = false
+    match x {
+        Call c => found = c.Callee == "print" || c.Callee == "eprint"
+        else => found = false
+    }
+
+    return found
+}
+
+// F7: the result of a lambda that its body gives, `type`, where no type around it gives one.
+Type | Fail Inferred(Emit e, Type type, int line) {
+    if type == NoType() || type == NullType() || IsVector(type) {
+        return Unsupported(line, "a lambda whose result this compiler does not infer")
+    }
+
+    return type
+}
+
+// F7: the first `return` of a lambda's block whose result no type around the lambda gives, which gives it.
+void | Fail FirstReturn(Emit e, Return r) {
+    if !r.Valued {
+        e.Returns = VoidType()
+        return EmitReturn(e, r)
+    }
+
+    value = Given(e, r.Value, NoType())
+    if value.Type == VoidType() {
+        return Fail(r.Line, "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    e.Returns = Inferred(e, value.Type, r.Line)
+    Owned(e, value)
+    Leaving(e, 0, 0)
+    Returned(e, "{Ir(e.Returns)} {value.Ir}")
+    Ended(e)
+}
+
+// R1, F15: the end of the variables a lambda took, the block `%a0`, by the types its key names: at 0, its last count, its values are let go of in
+// R1's walks and it is freed; where one of them can hold a function, it goes on the work list of such blocks instead, which gives it back at 4,
+// as the C# emitter's `Enclosed` writes the two (issue 829).
+void TakenBody(Emit e, string key) {
+    // each type on a line of its own: the name of a C function's type holds a `;`
+    parts = key.Split("\n")
+    env = "%\"stage1.{parts[0]}\""
+    mut types = List<Type>()
+    mut chained = false
+    mut listed = false
+    for i in 1..<parts.Count {
+        type = KeyType(e, parts[i])
+        types.Add(type)
+        chained = chained || HoldsFunction(e, type)
+        listed = listed || Listed(e, type)
+    }
+
+    mut under = ""
+    if chained {
+        all = Label(e)
+        drained = Label(e)
+        Line(e, "  switch i32 %a1, label %{all} [ i32 4, label %{drained} ]")
+        Open(e, all)
+        Enlist(e, TakenType())
+        Open(e, drained)
+    } else if listed {
+        under = HoldLists(e)
+    }
+
+    for walk in 0..<2 {
+        for n in 0..<types.Count {
+            mut i = n
+            if walk == 1 {
+                i = types.Count - 1 - n
+            }
+
+            if HoldsPart(e, types[i], walk) {
+                place = Got(e, "getelementptr {env}, ptr %a0, i32 0, i32 {i + 2}")
+                ReleasePart(e, Value(types[i], Got(e, "load {Ir(types[i])}, ptr {place}"), false), walk)
+            }
+        }
+    }
+
+    if under != "" {
+        DrainHeld(e, under)
+    }
+
+    end = Got(e, "getelementptr {env}, ptr null, i32 1")
+    size = Got(e, "ptrtoint ptr {end} to i64")
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr %a0, i64 {size})")
+    Line(e, "  ret void")
+    Close(e, "define internal void @\"stage1.{parts[0]}\"(ptr %a0, i32 %a1) \{")
+}
+
+// ---- the call of a function a variable holds (F7, F11) ---------------------------------------------------------------------------
+
+// F11: whether a call names a variable, whose value it calls.
+bool CallsVariable(Emit e, Call c) => Find(e, c.Callee) >= 0
+
+// F11: the words of a call of the function a field of a `data` value holds, which stage 1 does not read.
+string FieldCall() => "a call of the function a field holds (F11)"
+
+// F7, F11: the result of a call of the function a variable holds, NoType where the variable holds none.
+Type ResultOf(Emit e, Call c) {
+    type = ReadType(e, e.Vars[Find(e, c.Callee)].Type)
+    mut called = type
+    if IsNullable(e, type) {
+        called = NonNull(e, type)
+    }
+
+    if !IsFunction(called) {
+        return NoType()
+    }
+
+    parts = PartTypes(e, called)
+    return parts[parts.Count - 1]
+}
+
+// F7, F11: a call of the function a variable holds: the address of its code, given the block of what the function took before the arguments,
+// each given as its parameter's type takes it, by position. A function read from a `mut` variable has a count of its own for the call, since the
+// variable may take another value while its code runs.
+Value | Fail CallValue(Emit e, Call c) {
+    e.Whole = false
+    v = e.Vars[Find(e, c.Callee)]
+    f = Load(e, Name(c.Line, c.Callee))
+    if IsNullable(e, f.Type) && IsFunction(NonNull(e, f.Type)) {
+        return Fail(c.Line, "nullable-unchecked", "{Article(f.Type)} is called without a check (N2)")
+    }
+
+    if !IsFunction(f.Type) {
+        return Fail(c.Line, "type-mismatch", "{Article(f.Type)} is no function and cannot be called (F11)")
+    }
+
+    if v.Mut {
+        Retained(e, f)
+        Loose(e, f)
+    }
+
+    parts = PartTypes(e, f.Type)
+    if c.Args.Count != parts.Count - 1 {
+        return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
+    }
+
+    code = Got(e, "extractvalue %kz.fn {f.Ir}, 0")
+    taken = Got(e, "extractvalue %kz.fn {f.Ir}, 1")
+    mut given = List<string>()
+    given.Add("ptr {taken}")
+    for i in 0..<c.Args.Count {
+        type = parts[i]
+        value = Given(e, c.Args[i], type)
+        if !Assignable(e, value.Type, type) {
+            return Unsupported(c.Line, "an argument of another type than its parameter's")
+        }
+
+        passed = Convert(e, value, type)
+        given.Add("{Ir(type)} {passed.Ir}")
+    }
+
+    result = parts[parts.Count - 1]
+    At(e, c.Line)
+    if result == VoidType() {
+        Line(e, "  call void {code}({string.Join(", ", given)})")
+        return Value(result, "", false)
+    }
+
+    return Value(result, Got(e, "call {Ir(result)} {code}({string.Join(", ", given)})"), false)
 }

@@ -504,6 +504,7 @@ bool Dynamic(Expr x) {
         Call => dynamic = true
         MatchExpr => dynamic = true
         Rescue => dynamic = true
+        Lambda => dynamic = true
         Unary u => dynamic = Dynamic(u.Operand)
         Binary b => dynamic = Dynamic(b.Left) || Dynamic(b.Right)
         Member m => dynamic = Dynamic(m.Target) || IsClassTest(m)
@@ -608,8 +609,15 @@ void | Fail NeedsRaw(Emit e, int line, string what, string rule) {
     }
 }
 
-// A statement, a region of its own (R1), whose loose values its end lets go of.
+// A statement, whose end ends what its lambdas hold of the variables they read (M7, Takes).
 void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
+    taken = e.Takes.Count
+    StatementAlone(e, s, exit, again)
+    Dropped(e, taken)
+}
+
+// A statement, a region of its own (R1), whose loose values its end lets go of.
+void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
     At(e, StatementLine(s))
     e.Exit = exit
     e.Again = again
@@ -1008,7 +1016,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced, e.Stated, e.Uses, e.Derived, e.Making, e.Generics, e.GenericAt, e.Opaque, e.Bound, e.Copies, e.CopyAt, e.Drafting, e.Passed, e.Forming)
+Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Takes, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced, e.Stated, e.Uses, e.Derived, e.Making, e.Generics, e.GenericAt, e.Opaque, e.Bound, e.Copies, e.CopyAt, e.Drafting, e.Passed, e.Forming)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.

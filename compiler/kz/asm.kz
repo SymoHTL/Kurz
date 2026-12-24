@@ -208,7 +208,11 @@ Expr | Fail ParseAsmValue(Cursor c) {
         return Name(t.Line, "_")
     }
 
-    return ParseExpr(c)
+    // R11: the `=>` after an operand's value names its place, and starts no lambda's body
+    c.NoLambda = true
+    value = ParseExpr(c)
+    c.NoLambda = false
+    return value
 }
 
 // R12: `naked long Seven() { asm(...) }` at the top level of a file, read as a function whose line is the word's; one whose body stands after
@@ -1195,6 +1199,10 @@ Value | Fail AsmPlace(Emit e, Expr x, bool read) {
 
     v = e.Vars[at]
     StateRaw(e, v, line)
+    if IsTaken(v) {
+        return TakenChange(line, id, "assign it")
+    }
+
     if !v.Mut {
         return Fail(line, "assign-immutable", "`{id}` was declared without `mut`, and the `asm` writes it (R11, V7)")
     }

@@ -587,6 +587,10 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
         return Unsupported(line, "a change of an item of a value that is no list or map")
     }
 
+    if IsTaken(v) {
+        return TakenChange(line, name, "change it")
+    }
+
     if !v.Mut {
         if id == "assign-immutable" {
             // D4 first, as the C# checker cites the two rules

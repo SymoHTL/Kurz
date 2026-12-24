@@ -683,7 +683,7 @@ bool CallsCases(Emit e, Expr x) {
     match x {
         Call c => {
             at = FindFunction(e, c.Callee)
-            found = at >= 0 && IsUnnamed(e, e.Functions[at].Type)
+            found = (at >= 0 && IsUnnamed(e, e.Functions[at].Type)) || (CallsVariable(e, c) && IsUnnamed(e, ResultOf(e, c)))
         }
         else => found = false
     }

@@ -738,7 +738,14 @@ for each list of type arguments, declared where the program names it first, whos
 whose type arguments a call that makes a value takes from the fields. The errors are `cannot-infer`, for a generic type written without
 its type arguments too, and for arguments of a class and of its base, `Pick(Dog(), Animal())`, which T27 gives the base and the C# compiler
 refuses as well, `syntax` for another count of them, `argument-mismatch`, and `growing-type-argument` (T34) at the call that
-passes a function its own type parameter inside another type. It reads the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
+passes a function its own type parameter inside another type. It reads
+the type of a function (F11), a lambda (F7), its body an expression or a block, its parameters typed by the type around it or written, its
+result the one that type gives or its body's first value, and a call of the function a variable holds. A lambda takes the variables of the
+code around it that it reads, by value, `this` among them (F15), and what was known not to be `null` there is known in it (N3). The errors are
+`capture-assign` for a change of a variable it takes, `changed-while-held` for a list or a map that `Add` or another member changes while
+an argument of the call can keep a lambda that reads it (M7), `cannot-infer`, `type-mismatch`, `missing-return`, `syntax` for a body without a call
+where the result is `void` and for the name of a function as a value, and `nullable-unchecked` for a call of a function that may be `null`. It reads
+the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
 parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
 as an argument is, called on a value and by its name alone inside another method of the type, where a field named alone is the
 value's, `not-visible` for one without `pub` called outside its type (F9), `redeclared` for a method or a field of the body named as a
@@ -937,7 +944,11 @@ a type of the file, a generic function in a folder a program uses, a generic fun
 to a parameter that is neither a type parameter nor a list of one, a list literal or another argument whose type this compiler does not find before it
 reads it, where a call takes a type argument from it, a generic `data` type with a body, without fields or
 that holds itself, through a list too, which the C# compiler reads, a `weak` reference, a raw pointer, an atomic, a vector and an unnamed union
-that is not nullable as a type argument, `null`, or an operator on literals that are no numbers, as an argument a type argument is read from, of a `data` type's body a
+that is not nullable as a type argument, `null`, or an operator on literals that are no numbers, as an argument a type argument is read from, of functions as values a `mut` and a `move` parameter of a lambda (M7, U12), a lambda in a constructor, in
+the value of a field, in a `raw` block and in code a test of a class of instructions guards, one that takes a variable of a vector's type or whose
+result its body alone gives and is `null`, a change of a variable elsewhere in an expression with a lambda that reads it, one as an argument of a generic call that writes no type arguments, a field of a class that is or
+holds a function (R9), a `static` field that is or holds one (K18), a function type with a `void` parameter, and one with a union in it, or another type in parentheses, as a case of a named union, `==`, `Contains` and `IndexOf` on values that hold a function (D3), a call of what a call or a field gives, a call with another count of arguments than the function takes or
+with one of another type, and the members of a list that take a function, `Where` and `Sort` among them, of a `data` type's body a
 property, a method named `Equals` or `GetHashCode`, a `mut` method named `Text`, a method as a value, a body after a type without parentheses, a change of the list
 or the map a field holds, named alone in a method, which the C# compiler reads in a `mut` method and refuses in another as `mut-required` or `assign-immutable`,
 a call of a `mut` method on a `mut` variable or on `this` inside a larger expression or as the value an assignment gives a variable,
@@ -999,7 +1010,7 @@ a name before a `.`, a `(` or a `{` (L12), a map's other members, a `for` of one
 whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
 pointer to a `data` value, a union or a value of an enum, `&` before a field, an item or what a pointer points to, the text of a value that holds a pointer and `==`, `Contains` and
 `IndexOf` on one, a pointer as a map's value or a case of a named union, state outside a function of a `data` type,
-the address of one and a variable named as one, a variable named as a C function, a lambda where the type of a C function stands, a
+the address of one and a variable named as one, a variable named as a C function, a
 comparison of two C functions and the text of one, the value of a C function that takes `...`, a type and a field whose name starts with `_`, a call of a C function
 whose arguments do not fit its parameters, a default value of a parameter and an argument by name but for a C declaration's, a `raw` block without the
 grant that holds an error too, `NotExchanged` of another type than a word's, a view of a word as a map's value or a case of a named union, a vector in a field, as an item of a list, a map's value, a case of a union,
@@ -1091,7 +1102,11 @@ makes the pair of the address and the class's table and calls the method. The ta
 methods, its table for each interface it names that its base does not implement, and an instance held as the class goes where the interface
 stands with the table read there. An arm that tests the class of an instance compares its table with that of each class of the program
 the arm takes, where the C# emitter walks the tables of the bases *(assumed: a comparison for each such class, and no word more in a
-table)*. A copy of a generic function is named by its type arguments, `@"f.Turn<int, string>.2"`, and stands once in the module. The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
+table)*. A copy of a generic function is named by its type arguments, `@"f.Turn<int, string>.2"`, and stands once in the module.
+A function as a value is the address of its code and that of a block, as the C# emitter's is: `null` for a lambda that takes nothing, else the count, the address
+of the function that ends the block, `@"stage1.env.1"`, and the values it takes. A lambda's code is `@"f.main.lambda.2.1"`, with the line it
+stands on and its number, and takes the block before its arguments. A block with a value that can hold a function ends on the runtime's work list of
+such blocks (issue 829). The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
 `stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
 Its programs count their strings, lists and maps as R1 decides and as the C# emitter emits them, so that both compilers give one program (design

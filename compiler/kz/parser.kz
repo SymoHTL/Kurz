@@ -1,6 +1,6 @@
 // ---- the parser -----------------------------------------------------------------------------------------------------------
 
-class Cursor(List<Token> Tokens, mut int Pos, mut int Last, List<string> CNames)
+class Cursor(List<Token> Tokens, mut int Pos, mut int Last, List<string> CNames, mut bool NoLambda)
 
 // R16: the names a file's blocks of C functions declare, a name before `(` after a type inside the braces of an `extern "C"`, found before
 // the file is parsed, so that a call that stands before the block reads its arguments' names.
@@ -2474,6 +2474,14 @@ List<Expr> | Fail ParseArguments(Cursor c) => ArgumentsOf(c, "")
 
 // The arguments of a call of `callee`, "" for a callee that takes none by the name of its parameter.
 List<Expr> | Fail ArgumentsOf(Cursor c, string callee) {
+    around = c.NoLambda
+    c.NoLambda = false
+    arguments = ArgumentsRead(c, callee)
+    c.NoLambda = around
+    return arguments
+}
+
+List<Expr> | Fail ArgumentsRead(Cursor c, string callee) {
     Take(c)
     mut arguments = List<Expr>()
     SkipNewlines(c)
@@ -2948,6 +2956,10 @@ Expr | Fail ParseAtom(Cursor c) {
         return Name(line, TypeName(type))
     }
 
+    if StartsLambda(c) {
+        return ParseLambda(c)
+    }
+
     t = Take(c)
     if IsWord(t, "Ptr") || IsWord(t, "SizeOf") {
         return ParseTypeCall(c, t)
@@ -3098,7 +3110,7 @@ Expr | Fail ParseHole(Part p, int line) {
 
 // L6: the expression of a hole, read from its own tokens, on the line of its literal. A hole of more than one expression is `syntax`.
 Expr | Fail HoleOn(List<Token> tokens, int line, List<string> cNames) {
-    inner = Cursor(tokens, 0, line, cNames)
+    inner = Cursor(tokens, 0, line, cNames, false)
     value = ParseExpr(inner)
     if Peek(inner).Kind != Tk.End {
         return Fail(line, "syntax", "an interpolation holds one expression (L6)")

@@ -512,6 +512,11 @@ void OtherBody(Emit e, string key) {
         return
     }
 
+    if key.StartsWith("env.") {
+        TakenBody(e, key)
+        return
+    }
+
     if key.StartsWith("via.") {
         ViaBody(e, key)
         return

@@ -657,7 +657,7 @@ Type CFunctionType(Emit e, string id) {
 void | Fail BuiltIns(Emit e) {
     tokens = Lex(BuiltInText().Bytes, 1)
     mut named = Map<string, int>()
-    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens)), mut named, e.Files)
+    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens), false), mut named, e.Files)
     for x in program.Enums {
         if !e.EnumAt.ContainsKey(x.Id) && !e.RecordAt.ContainsKey(x.Id) {
             e.EnumAt[x.Id] = e.Enums.Count
