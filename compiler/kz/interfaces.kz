@@ -1,0 +1,484 @@
+// ---- interfaces, `closed` types and the arms that test an instance's class (K6, K7, K21, C4, O5, O7) ------------------------
+
+// K6, K7: an interface is a record of the file with no fields whose methods, functions of the file without a body, stand first in the
+// table of a class for it. A value of its type is the pair of the instance's address and that table, one constant per class and
+// interface (FaceBody), as Rust lays out `Rc<dyn Trait>` and the C# emitter's `InterfaceTable` does.
+bool IsFace(Emit e, string id) => (e.Derived[id] ?? 0) == 2
+
+// K7: whether a function is a method of an interface, a signature whose end nothing reaches, before the emitter knows its types (Alone).
+bool OfFace(List<Record> records, Function f) {
+    for r in records {
+        if r.Kin.Face && r.Id == OwnerOf(f) {
+            return true
+        }
+    }
+
+    return false
+}
+
+bool Lists(List<Upper> faces, string id) {
+    for u in faces {
+        if u.Id == id {
+            return true
+        }
+    }
+
+    return false
+}
+
+// K6: whether the class `id` names the interface, or a class of its chain does.
+bool Implements(Emit e, string id, string face) {
+    mut at = id
+    while at != "" {
+        r = TheRecord(e, at)
+        if Lists(r.Kin.Faces, face) {
+            return true
+        }
+
+        at = r.Kin.Base
+    }
+
+    return false
+}
+
+// K21: whether the class names the type after its `:`, as its base or as one of its interfaces.
+bool Beneath(Record r, string id) => r.Kin.Base == id || Lists(r.Kin.Faces, id)
+
+// K6, K7, K10: what a class names after `:`: its base first, then its interfaces. Arguments after an interface are `syntax`, a name that
+// is no type `unknown-name` (V10); an interface named twice, a base after an interface, a second base and a type that is no class are not
+// read, nor by the C# checker's `ResolveClassBase`.
+Record | Fail Resolved(Emit e, Record r) {
+    mut above = ""
+    mut faces = List<Upper>()
+    mut listed = [Upper(r.Kin.Base, r.Kin.Line, r.Kin.Given)]
+    listed.AddRange(r.Kin.Faces)
+    for u in listed {
+        if IsFace(e, u.Id) {
+            if u.Given {
+                return Fail(u.Line, "syntax", "arguments after the interface `{u.Id}`, which has no constructor to take them (K10, E4)")
+            }
+
+            if Lists(faces, u.Id) {
+                return Unsupported(u.Line, "an interface named twice after `:` (K6)")
+            }
+
+            faces.Add(u)
+            continue
+        }
+
+        if e.EnumAt.ContainsKey(u.Id) || e.UnionAt.ContainsKey(u.Id) || (!e.RecordAt.ContainsKey(u.Id) && e.Sees.ContainsKey(u.Id)) {
+            return Unsupported(u.Line, "a type after `:` that is no class and no interface of the file (K6)")
+        }
+
+        if !e.RecordAt.ContainsKey(u.Id) {
+            return Fail(u.Line, "unknown-name", "no type `{u.Id}` is visible here (V10)")
+        }
+
+        if !TheRecord(e, u.Id).Class {
+            return Unsupported(u.Line, "a type after `:` that is no class and no interface of the file (K6)")
+        }
+
+        if above != "" || faces.Count > 0 {
+            return Unsupported(u.Line, "a second base class, or a base class after an interface (K6, K7)")
+        }
+
+        above = u.Id
+    }
+
+    return r with { Kin = r.Kin with { Base = above, Given = r.Kin.Given && above != "", Faces = faces } }
+}
+
+// K6, K7: `interface`, its name and its methods in braces, each a signature alone on its line: a body of one is `syntax`; a modifier, a
+// member that is no method, a base, type parameters and a method named `Equals` or `GetHashCode` are not read.
+Record | Fail ParseFace(Cursor c, mut List<Function> methods, bool shut) {
+    word = Take(c)
+    name = Take(c)
+    if !IsCapital(name) {
+        return Unsupported(name.Line, "{Describe(name)} as the name of an interface")
+    }
+
+    open = Take(c)
+    if !IsSign(open, "\{") {
+        return Unsupported(open.Line, "{Describe(open)} after the name of an interface")
+    }
+
+    mut names = List<string>()
+    mut body = true
+    while body {
+        SkipNewlines(c)
+        t = Peek(c)
+        if IsSign(t, "}") {
+            Take(c)
+            body = false
+            continue
+        }
+
+        n = TypeLength(c, 0)
+        if n == 0 || PeekAt(c, n).Kind != Tk.Word || !IsSign(PeekAt(c, n + 1), "(") {
+            return Unsupported(t.Line, "a modifier or a member that is no method in an interface (K7)")
+        }
+
+        result = ParseType(c)
+        id = Take(c)
+        if !IsName(id) || id.Text == "Equals" || id.Text == "GetHashCode" {
+            return Unsupported(id.Line, "the word `{id.Text}` as the name of a method of an interface")
+        }
+
+        mut parameters = [Param(t.Line, Named(name.Text), "this", false)]
+        for p in ParseParameters(c) {
+            for given in parameters {
+                if given.Id == p.Id {
+                    return Unsupported(p.Line, "two parameters of one name")
+                }
+            }
+
+            parameters.Add(p)
+        }
+
+        after = Peek(c)
+        if IsSign(after, "=>") || IsSign(after, "\{") {
+            return Fail(t.Line, "syntax", "a body of the method `{id.Text}` of an interface, which lists the signatures of its methods alone (K7)")
+        }
+
+        if !Ends(after) && !IsSign(after, "}") {
+            return Unsupported(after.Line, "{Describe(after)} after a method of an interface")
+        }
+
+        names.Add(id.Text)
+        methods.Add(Function(t.Line, result, "{name.Text}.{id.Text}", parameters, Block(List<Stmt>()), true, false))
+    }
+
+    return Record(word.Line, name.Text, List<Field>(), true, List<string>(), NoKin() with { Virtual = names, Face = true, Closed = shut })
+}
+
+// K7: each method of each interface a class names has a `pub` method of its name, its parameters and its result, the class's own or one it
+// inherits: its own without `pub` is `interface-method-private` at the method, and none `missing-member` at the class, as the C# checker's
+// `CheckImplementations` reads them.
+void | Fail Implementations(Emit e) {
+    for r in e.Records {
+        for u in r.Kin.Faces {
+            for name in TheRecord(e, u.Id).Kin.Virtual {
+                Fulfilled(e, r, u.Id, e.Functions[FindFunction(e, "{u.Id}.{name}")])
+            }
+        }
+    }
+}
+
+void | Fail Fulfilled(Emit e, Record r, string face, Function m) {
+    name = MemberName(m)
+    at = Implementer(e, r.Id, name)
+    if at < 0 || !Fulfils(e.Functions[at], m) {
+        return Fail(r.Line, "missing-member", "`{r.Id}` names `{face}` and has no `pub` method `{name}` with its parameters and its result, its own or inherited (K7)")
+    }
+
+    f = e.Functions[at]
+    if !f.Pub {
+        return Fail(f.Line, "interface-method-private", "`{name}` implements the method of `{face}` and has no `pub`: a method that implements one of an interface is written `pub` (K7)")
+    }
+}
+
+// K7, M7: whether a method has the signature of one of an interface, the marks `mut` of its parameters among it.
+bool Fulfils(Function f, Function m) {
+    if f.Property || IsStatic(f) || f.Type != m.Type || !SameMembers(f, m) {
+        return false
+    }
+
+    for k in 1..<f.Params.Count {
+        if f.Params[k].Mut != m.Params[k].Mut {
+            return false
+        }
+    }
+
+    return true
+}
+
+// K7: the place of the method that implements one of the name for the class: its own, else the nearest `pub` one it inherits (Seen).
+int Implementer(Emit e, string id, string name) {
+    at = FindFunction(e, "{id}.{name}")
+    if at < 0 || OwnerOf(e.Functions[at]) == id {
+        return at
+    }
+
+    return Seen(e, TheRecord(e, id).Kin.Base, name)
+}
+
+// K6: the pair of the address of an instance's block and a table.
+string Joined(Emit e, string place, string table) {
+    half = Got(e, "insertvalue %stage1.obj undef, ptr {place}, 0")
+    return Got(e, "insertvalue %stage1.obj {half}, ptr {table}, 1")
+}
+
+string FaceTable(Emit e, Type type, string face) => OtherHelper(e, "face.{face}", type)
+
+// K6: the table of the class `type` as a value whose type is `held` carries it: for an interface, or the class's own.
+string TableAs(Emit e, Type type, Type held) {
+    if IsFace(e, TypeName(held)) {
+        return FaceTable(e, type, TypeName(held))
+    }
+
+    return OtherHelper(e, "table", type)
+}
+
+// K6: an instance as a value of an interface its class implements: its class's table for it, a constant where no class derives from its
+// type, else read from the table of the class it was made of, where it stands among the `virtual` methods (Virtuals).
+string Faced(Emit e, Value v, string face) {
+    if !Fat(e, v.Type) {
+        return Joined(e, v.Ir, FaceTable(e, v.Type, face))
+    }
+
+    names = Virtuals(e, TypeName(v.Type))
+    mut at = 0
+    while names[at] != ": {face}" {
+        at = at + 1
+    }
+
+    table = Got(e, "extractvalue {Ir(v.Type)} {v.Ir}, 1")
+    found = Got(e, "load ptr, ptr {Got(e, "getelementptr ptr, ptr {table}, i64 {at + 2}")}")
+    return Joined(e, Placement(e, v.Type, v.Ir), found)
+}
+
+// K6, K7: the instance as a call hands it to a method: through an interface its address alone, which every slot of a table for one takes
+// (FaceBody), else as the method of a class takes it (ThisIr).
+string Receiver(Emit e, Type type, string self) {
+    if IsFace(e, TypeName(type)) {
+        return "ptr {Got(e, "extractvalue {Ir(type)} {self}, 0")}"
+    }
+
+    return "{ThisIr(e, type)} {self}"
+}
+
+// K6: the table of a class for an interface, `face.Shape.Dot`: the end of an instance and its comparison as in the class's own (TableBody),
+// so that a count and `==` read either alike, then the method for each of the interface, in its order: the method itself, whose `this` is
+// the address, or for a class in a chain, whose methods take the pair, a function that makes it (ViaBody).
+void FaceBody(Emit e, string key) {
+    names = key.Split(".")
+    type = RecordType(names[2])
+    mut parts = ["ptr {OtherHelper(e, "last", type)}", "ptr {Comparison(e, type)}"]
+    for name in Virtuals(e, names[1]) {
+        if Related(e, names[2]) {
+            parts.Add("ptr {OtherHelper(e, "via.{name}", type)}")
+        } else {
+            parts.Add("ptr {Symbol(e, e.Functions[Implementer(e, names[2], name)])}")
+        }
+    }
+
+    Global(e, "@\"stage1.{key}\" = internal constant [{parts.Count} x ptr] [{string.Join(", ", parts)}]\n")
+}
+
+// K6, K7: a method of a class in a chain, called with the address of an instance of the class alone, `via.Area.Dot`.
+void ViaBody(Emit e, string key) {
+    names = key.Split(".")
+    type = RecordType(names[2])
+    f = e.Functions[Implementer(e, names[2], names[1])]
+    mut parameters = ["ptr %a0"]
+    mut given = ["%stage1.obj {Paired(e, type, "%a0")}"]
+    for k in 1..<f.Params.Count {
+        mut ir = Ir(f.Params[k].Type)
+        if f.Params[k].Mut {
+            ir = "ptr"
+        }
+
+        parameters.Add("{ir} %a{k}")
+        given.Add("{ir} %a{k}")
+    }
+
+    call = "call {Ir(f.Type)} {Symbol(e, f)}({string.Join(", ", given)})"
+    if f.Type == VoidType() {
+        Line(e, "  {call}")
+        Line(e, "  ret void")
+    } else {
+        Line(e, "  ret {Ir(f.Type)} {Got(e, call)}")
+    }
+
+    Close(e, "define internal {Ir(f.Type)} @\"stage1.{key}\"({string.Join(", ", parameters)}) \{")
+}
+
+// C4: whether a value of `type` is one of `c` too: the same type, or a class that derives from it or implements it.
+bool IsCaseOf(Emit e, Type type, Type c) => type == c || Inherits(e, type, c)
+
+// C4: whether an arm of an interface over a case that is another tests the instance: a class of the file implements both.
+bool TestsFace(Emit e, Type type, Type c) {
+    if type == c || !IsData(type) || !IsData(c) || !IsFace(e, TypeName(type)) || !IsFace(e, TypeName(c)) {
+        return false
+    }
+
+    for r in e.Records {
+        if Implements(e, r.Id, TypeName(type)) && Implements(e, r.Id, TypeName(c)) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// C4, O5: the cases an arm of the type takes, each whole, where the case is the type or below it, or the instances of it that are of the
+// type (Tested), as the C# checker's `ArmOver` finds them.
+List<Type> ArmOver(Emit e, Type type, List<Type> cases) {
+    mut over = List<Type>()
+    for c in cases {
+        if IsCaseOf(e, type, c) || Inherits(e, c, type) || TestsFace(e, type, c) {
+            over.Add(c)
+        }
+    }
+
+    return over
+}
+
+// O8, K21: whether the arms of the types before take every value of the type: one takes the type or one above it, or it is `closed` and
+// they take each type that names it after `:`, as the C# checker's `CaseCovered` reads it.
+bool Covering(Emit e, Type type, List<Type> covered) {
+    for t in covered {
+        if IsCaseOf(e, type, t) {
+            return true
+        }
+    }
+
+    if !IsData(type) || !TheRecord(e, TypeName(type)).Kin.Closed {
+        return false
+    }
+
+    for r in e.Records {
+        if Beneath(r, TypeName(type)) && !Covering(e, RecordType(r.Id), covered) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// C4: whether an arm of a type that is no case and below none has every case it takes taken by an arm before it.
+bool Subsumed(Emit e, Type type, List<Type> over, List<Type> covered) {
+    for c in over {
+        if IsCaseOf(e, type, c) {
+            return false
+        }
+
+        mut taken = false
+        for t in covered {
+            taken = taken || IsCaseOf(e, c, t)
+        }
+
+        if !taken {
+            return false
+        }
+    }
+
+    return true
+}
+
+// C4, O5: an arm of a type over the cases it takes (ArmOver), where they are other than the type itself alone: a case the type is or
+// stands above by its tag, and of another the instances whose class is one of the arm's (Narrowed); the place that holds the value as the
+// arm's type where `body` runs.
+string Tested(Emit e, Value v, string tag, List<Type> over, Type type, string body, string skip) {
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca {Ir(type)}\n")
+    for c in over {
+        mut held = v
+        other = Label(e)
+        if tag != "" {
+            candidate = Label(e)
+            Line(e, "  br i1 {Got(e, "icmp eq i8 {tag}, {TagOf(e, c)}")}, label %{candidate}, label %{other}")
+            Open(e, candidate)
+            held = Payload(e, v, c)
+        }
+
+        if IsCaseOf(e, c, type) {
+            held = Convert(e, held, type)
+        } else {
+            held = Narrowed(e, held, type, other)
+        }
+
+        Line(e, "  store {Ir(type)} {held.Ir}, ptr {slot}")
+        Line(e, "  br label %{body}")
+        Open(e, other)
+    }
+
+    Line(e, "  br label %{skip}")
+    return slot
+}
+
+// K6: the classes of the file whose instances a value of both types can be; a `closed` one has none of its own (K21).
+List<Type> Shared(Emit e, Type one, Type two) {
+    mut shared = List<Type>()
+    for r in e.Records {
+        type = RecordType(r.Id)
+        if r.Class && !r.Kin.Face && !r.Kin.Closed && IsCaseOf(e, type, one) && IsCaseOf(e, type, two) {
+            shared.Add(type)
+        }
+    }
+
+    return shared
+}
+
+// C4, K6: a value of an interface or of a class another derives from as the arm's type, a class or another interface, where the instance
+// is one of it, else the path goes to `other`: its table is compared with that of each class of the program both types can hold (Shared),
+// the way the C# emitter's `FaceArm` finds an interface's, so that no table holds a word for its base.
+Value Narrowed(Emit e, Value v, Type type, string other) {
+    table = Got(e, "extractvalue {Ir(v.Type)} {v.Ir}, 1")
+    mut holds = "false"
+    mut found = "null"
+    for x in Shared(e, v.Type, type) {
+        same = Got(e, "icmp eq ptr {table}, {TableAs(e, x, v.Type)}")
+        if holds == "false" {
+            holds = same
+        } else {
+            holds = Got(e, "or i1 {holds}, {same}")
+        }
+
+        if Fat(e, type) {
+            found = Got(e, "select i1 {same}, ptr {TableAs(e, x, type)}, ptr {found}")
+        }
+    }
+
+    take = Label(e)
+    Line(e, "  br i1 {holds}, label %{take}, label %{other}")
+    Open(e, take)
+    place = Placement(e, v.Type, v.Ir)
+    if Fat(e, type) {
+        return Value(type, Joined(e, place, found), false)
+    }
+
+    return Value(type, place, false)
+}
+
+// O7: the text of a thrown instance whose type declares no `Text()`: what that of the class it was made of gives, its own or inherited, or
+// the name of that class, found by its table as an arm finds it (Narrowed), as the C# emitter's `ClassText` and `FaceText` give them.
+string | Fail OwnText(Emit e, Value v, int line) {
+    table = Got(e, "extractvalue {Ir(v.Type)} {v.Ir}, 1")
+    place = Placement(e, v.Type, v.Ir)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca %kz.str\n")
+    done = Label(e)
+    for x in Shared(e, v.Type, v.Type) {
+        id = TypeName(x)
+        at = FindFunction(e, "{id}.Text")
+        mut text = Constant(e, id)
+        own = Label(e)
+        next = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp eq ptr {table}, {TableAs(e, x, v.Type)}")}, label %{own}, label %{next}")
+        Open(e, own)
+        if at >= 0 && !IsStatic(e.Functions[at]) {
+            f = e.Functions[at]
+            if f.Property || f.Params.Count != 1 || f.Type != StringType() || (!f.Pub && OwnerOf(f) != id) {
+                return Unsupported(line, "the text of a thrown instance one of whose classes has a `Text` other than its `string Text()` (O7)")
+            }
+
+            mut self = place
+            if Related(e, id) {
+                self = Paired(e, x, place)
+            }
+
+            text = Got(e, "call %kz.str {Symbol(e, f)}({ThisIr(e, x)} {self})")
+        }
+
+        Line(e, "  store %kz.str {text}, ptr {slot}")
+        Line(e, "  br label %{done}")
+        Open(e, next)
+    }
+
+    Line(e, "  unreachable")
+    Open(e, done)
+    return Got(e, "load %kz.str, ptr {slot}")
+}

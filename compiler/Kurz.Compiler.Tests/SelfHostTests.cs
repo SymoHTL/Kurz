@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 743;
+    private static readonly int Floor = 770;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1252,6 +1252,197 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             }
 
             if Same(Square(Grown("i", 18), "1"), Shape(Grown("i", 18))) {
+                kept = kept + 1000000
+            }
+
+            round = round + 1
+        }
+
+        print(kept)
+        """;
+
+    /// <summary>
+    /// K6, K7, K21, C4, O5, R1: a program stage 1 builds lets go once of every instance held as an interface, and of every string its fields
+    /// hold, under the fenced allocator and behind the count, as <see cref="A_program_stage_1_builds_lets_go_of_every_instance_of_a_derived_class_once"/>
+    /// holds it for one held as its base: of a class with no base, of one with derived classes and of a derived one, held by a variable,
+    /// assigned over, by a field, a case, a map's value and a value that may be <c>null</c>, taken by arms of a class, of a base, of another
+    /// interface and of an interface above cases in a <c>match</c> and after a postfix <c>else</c>, by those of a <c>closed</c> class, and
+    /// compared as the interface; thirty rounds under the fence and three hundred behind the count, and this compiler's program of it
+    /// prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_instance_held_as_an_interface_once()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 657), ("counted", ListTests.Bytes(), 300, 6575) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Faces(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("faces.kz", Faces(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 6575"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-faces"))));
+    }
+
+    private static string Faces(int rounds) => $$"""
+        interface Voice {
+            string Sound()
+            void Put(mut List<string> to)
+        }
+
+        interface Tagged {
+            string Tag()
+        }
+
+        class Bell(string Tone) : Voice {
+            pub string Sound() => Tone
+            pub void Put(mut List<string> to) {
+                to.Add(Tone)
+            }
+        }
+
+        class Animal(mut string Name) : Voice {
+            pub virtual string Sound() => "{Name}{Name}"
+            pub void Put(mut List<string> to) {
+                to.Add(Sound())
+            }
+        }
+
+        class Dog(string Bark, Voice? Toy) : Animal, Tagged {
+            pub override string Sound() => "{Bark}{Name}"
+            pub string Tag() => Bark
+            pub string Text() => Bark
+        }
+
+        closed class Part(string Id)
+        class Bolt(string Head) : Part
+        class Nut(string Thread) : Part
+
+        data Pen(Voice First, Voice? Second)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(string s) => s.Bytes.Count / 262144
+
+        Voice Pick(int n) {
+            if n % 3 == 0 {
+                return Bell(Grown("b", 18))
+            }
+
+            if n % 3 == 1 {
+                return Animal(Grown("a", 18))
+            }
+
+            return Dog(Grown("d", 18), Grown("e", 18), Bell(Grown("f", 18)))
+        }
+
+        Voice | string Either(int n) {
+            if n % 4 == 0 {
+                return Grown("g", 18)
+            }
+
+            return Pick(n)
+        }
+
+        int | Voice Tried(int n) {
+            if n % 4 == 1 {
+                return 1
+            }
+
+            return Pick(n)
+        }
+
+        Bell | Dog | string Listed(int n) {
+            if n % 3 == 0 {
+                return Bell(Grown("h", 18))
+            }
+
+            if n % 3 == 1 {
+                return Dog(Grown("i", 18), Grown("j", 18), null)
+            }
+
+            return Grown("k", 18)
+        }
+
+        Part Made(int n) {
+            if n % 2 == 0 {
+                return Bolt(Grown("l", 18), Grown("m", 18))
+            }
+
+            return Nut(Grown("o", 18), Grown("p", 18))
+        }
+
+        int Weight(Part p) => match p {
+            Bolt b => Size(b.Head) + 1
+            Nut n => Size(n.Id) + Size(n.Thread) + 2
+        }
+
+        bool Same(Voice a, Voice b) => a == b
+
+        mut round = 0
+        mut kept = 0
+        while round < {{rounds}} {
+            mut v = Pick(round)
+            kept = kept + Size(v.Sound())
+            v = Pick(round + 1)
+            mut said = List<string>()
+            v.Put(mut said)
+            kept = kept + Size(said[0])
+            match Pick(round) {
+                Dog d => kept = kept + Size(d.Bark) + Size(d.Toy?.Sound() ?? "")
+                Tagged t => kept = kept + 1000000
+                Animal a => {
+                    a.Name = Grown("q", 18)
+                    kept = kept + Size(a.Sound())
+                }
+                else x => kept = kept + Size(x.Sound())
+            }
+
+            match v {
+                Tagged t => kept = kept + Size(t.Tag())
+                else => kept = kept + 1
+            }
+
+            match Either(round) {
+                Animal a => kept = kept + Size(a.Name)
+                Voice w => kept = kept + Size(w.Sound())
+                string s => kept = kept + Size(s)
+            }
+
+            match Listed(round) {
+                Voice w => kept = kept + Size(w.Sound())
+                string s => kept = kept + Size(s)
+            }
+
+            kept = kept + (Tried(round) else {
+                Dog d => Size(d.Tag())
+                Bell b => Size(b.Tone)
+                Voice w => Size(w.Sound())
+            })
+
+            kept = kept + Weight(Made(round))
+            p = Pen(v, Pick(round))
+            q = p with { Second = null }
+            kept = kept + Size(p.Second?.Sound() ?? "") + Size(q.First.Sound())
+            mut byName = Map<string, Voice>()
+            byName["a"] = v
+            byName["a"] = Pick(round)
+            byName["b"] = Bell(Grown("r", 18))
+            byName.Remove("b")
+            kept = kept + Size(byName["a"]?.Sound() ?? "")
+            mut all = [v, Pick(round)]
+            all[0] = Pick(round + 2)
+            kept = kept + Size(all[0].Sound()) + Size(all[1].Sound())
+            if Same(Bell(Grown("s", 18)), Bell(Grown("s", 18))) {
+                kept = kept + 1
+            }
+
+            if Same(Bell(Grown("s", 18)), Animal(Grown("s", 18))) {
                 kept = kept + 1000000
             }
 

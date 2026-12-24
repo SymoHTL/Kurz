@@ -722,7 +722,15 @@ constructor without arguments run first where none is written (K14); `==` of two
 made both and that class finds them equal (K13), with the base's `equal by` and the class's own after it (K15); and the text of the
 instance's own class (A9). Its errors are `hides-member`, `override-without-virtual`, `override-return-type`, `base-field-clash` (K11,
 K16, K17), `no-primary-constructor` (K16), `argument-mismatch` where the base has no constructor without arguments (K14), and for a
-private method or constructor of a base `not-visible` (F9). It reads the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
+private method or constructor of a base `not-visible` (F9). It reads an interface with the signatures of its
+methods (K7), a class that names one or more after `:`, after its base where it has one, each method of theirs its own or an inherited
+one, `pub` and of the same parameters, the marks `mut` among them, and result; an instance where an interface of its class stands, a call through one, and `==` of
+two (K13); `closed` before a class or an interface (K21); and in a `match` and after a postfix `else` an arm of a class or an interface
+that is no case itself, which takes the instances that are of it, held as the arm's type (C4, O5), and one of a type above cases, which
+takes each of them. An arm is reached no more after one of its type or of a type above it, and arms of each type that names a `closed`
+one take all of that (O8). A thrown value whose type declares no `Text()` gives that of the class the instance was made of, or its
+name (O7). The errors are `interface-method-private` and `missing-member` (K7), `closed-made` (K21), and `syntax` for a body of a method in an
+interface and for arguments after one (K7, K10). It reads the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
 parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
 as an argument is, called on a value and by its name alone inside another method of the type, where a field named alone is the
 value's, `not-visible` for one without `pub` called outside its type (F9), `redeclared` for a method or a field of the body named as a
@@ -930,10 +938,12 @@ past the range of a `long`, followed by an operator, which the C# checker folds,
 no function of the file taking none and giving a value, or that is overloaded, `with` on a value laid out as a block, with its `{` on a line after it,
 with a field named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
 the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), of a class with a base or with classes derived
-from it an interface after `:`, `prot`, `internal` and `closed`, a field in the body and a `static` member, a method with the name of one of a base and other
-parameters, an override whose `mut` parameters are not those of the method it overrides, a field named as a method of a base, a field of the base listed again with another `mut` or passed on to a base with a constructor in its body, an arm of a class above or below a case of the subject, a `weak`
+from it `prot` and `internal`, a field in the body and a `static` member, a method with the name of one of a base and other
+parameters, an override whose `mut` parameters are not those of the method it overrides, a field named as a method of a base, a field of the base listed again with another `mut` or passed on to a base with a constructor in its body, a `weak`
 reference to a class with derived classes and one as a map's key, a reference cycle, `this` and a method of the instance in
-a constructor of a class with derived classes, a call by its name alone of a private method of a base that is a function of the file too, and a thrown instance with no `pub` `Text()` whose class in the program is not known, a class
+a constructor of a class with derived classes, a call by its name alone of a private method of a base that is a function of the file too, and a thrown instance whose type or class in the program has a `Text` that is not `string Text()` or inherits a private one, of an
+interface a base, `impl`, a modifier, a member that is no method, two methods of one name, a method named `Equals` or `GetHashCode`, a `weak` reference to one, one
+as a map's key and a reference cycle in a file that has one, an interface named twice after `:` and a base class after one, `closed` before `data`, a class
 with empty parentheses, `equal by` on a `data` type, a map's key of a class whose fields that count hold a class whose `equal by`
 names a `mut` field or a type that is no key's, `==`, `Contains` and `IndexOf` on values that hold a `weak` reference, `equal by`
 that names a field that holds one, a map with one as its key or its value, `weak` before a union with a class among its cases and
@@ -1060,7 +1070,14 @@ instance, the one that compares two, `null` where the class compares by identity
 not the six leading words of the C# emitter's *(assumed: the table's form, which no other module reads)*. The construction of a class with a base
 is a function of its own, `f.Id` with the line of the class, where the C# emitter writes it at each use, so that a crash inside an argument of the
 base names one place more, the class, under the same first line *(assumed)*. A method of a class with
-a base or with derived classes takes the pair as `this`. The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
+a base or with derived classes takes the pair as `this`. A value of an interface is the same pair with the table of its class for that
+interface, `@"stage1.face.Shape.Dot"`: the two functions of the class's own table and then the interface's methods in its order, the
+class's function itself, which takes the address, or for a class with a base or with derived classes `stage1.via.Area.Dot`, which
+makes the pair of the address and the class's table and calls the method. The table of such a class holds, after its `virtual`
+methods, its table for each interface it names that its base does not implement, and an instance held as the class goes where the interface
+stands with the table read there. An arm that tests the class of an instance compares its table with that of each class of the program
+the arm takes, where the C# emitter walks the tables of the bases *(assumed: a comparison for each such class, and no word more in a
+table)*. The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
 `stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
 Its programs count their strings, lists and maps as R1 decides and as the C# emitter emits them, so that both compilers give one program (design

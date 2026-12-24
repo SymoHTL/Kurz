@@ -540,8 +540,8 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
             // K14: a constructor's instance, whose block is made after the arguments
             skip = 1
         } else if IsClass(e, f.Params[0].Type) {
-            // K6: in a chain the pair of the address and the class's table (Viewed)
-            parts.Add("{ThisIr(e, f.Params[0].Type)} {first}")
+            // K6: in a chain the pair of the address and the class's table (Viewed), through an interface the address (Receiver)
+            parts.Add(Receiver(e, f.Params[0].Type, first))
         } else if f.Params[0].Mut {
             parts.Add("ptr {first}")
         } else {
@@ -637,6 +637,14 @@ Value | Fail EmitRecord(Emit e, Call c) {
     r = TheRecord(e, c.Callee)
     if r.Fields.Count == 0 && !r.Class {
         return Fail(c.Line, "syntax", "the value of `{r.Id}` is the bare name, with no `()` (D8)")
+    }
+
+    if r.Kin.Face {
+        return Unsupported(c.Line, "a call of an interface, which has no constructor (K6)")
+    }
+
+    if r.Kin.Closed {
+        return Fail(c.Line, "closed-made", "`{r.Id}` is `closed`, so a value of it is made by a type derived from it (K21)")
     }
 
     if r.Class {

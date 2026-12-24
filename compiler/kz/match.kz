@@ -74,6 +74,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
         skip = Label(e)
         mut Type bound = NoType()
         mut left = List<Type>()
+        mut held = "" // C4: the place of the value as a type that is no case of the subject alone (Tested)
         if arm.Kind == 2 {
             for c in cases {
                 if !Full(e, c, covered, named) {
@@ -93,15 +94,12 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
             Line(e, "  br label %{body}")
         } else if arm.Kind == 0 {
             type = Resolve(e, arm.Type, arm.Line, false)
-            if Kindred(e, type, cases) {
-                return Unsupported(arm.Line, "an arm of a class that a case of the subject derives from, or that derives from one (C4, K6)")
-            }
-
-            if !HasType(cases, type) && type != NullType() {
+            over = ArmOver(e, type, cases)
+            if over.Count == 0 && type != NullType() {
                 return Fail(arm.Line, "type-mismatch", "{Article(type)} is no case of the subject (C4)")
             }
 
-            if Full(e, type, covered, named) {
+            if Full(e, type, covered, named) || (over.Count > 0 && Subsumed(e, type, over, covered)) {
                 return Fail(arm.Line, "unreachable-arm", "the arms before it cover {Article(type)} (O8)")
             }
 
@@ -111,10 +109,12 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
 
             covered.Add(type)
             bound = type
-            if !HasType(cases, type) {
+            if over.Count == 0 {
                 // N1: an arm of `null` over a subject whose type has no `null` is an arm no value reaches, with no diagnostic, as C#
                 // compiles `case null` on a `string`, and a second one `unreachable-arm` (Full), as the C# checker reads them
                 Line(e, "  br label %{skip}")
+            } else if over.Count > 1 || over[0] != type {
+                held = Tested(e, v, tag, over, type, body, skip)
             } else if whole {
                 hit = Temp(e)
                 Line(e, "  {hit} = icmp eq i8 {tag}, {TagOf(e, type)}")
@@ -230,7 +230,9 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
         Push(e)
         if arm.Bind != "" {
             mut given = v
-            if arm.Kind == 0 && whole {
+            if held != "" {
+                given = Value(bound, Got(e, "load {Ir(bound)}, ptr {held}"), false)
+            } else if arm.Kind == 0 && whole {
                 given = Payload(e, v, bound)
             } else if arm.Kind == 2 && whole && left.Count == 1 {
                 given = Payload(e, v, left[0])
@@ -380,13 +382,14 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
         skip = Label(e)
         mut left = List<Type>()
         mut Type bound = NoType()
+        mut held = ""
         if arm.Kind == 1 {
             return Unsupported(arm.Line, "an arm of a value among the arms of a postfix `else`, which name case types (O5)")
         }
 
         if arm.Kind == 2 {
             for c in rest {
-                if !HasType(handled, c) {
+                if !Covering(e, c, handled) {
                     left.Add(c)
                 }
             }
@@ -403,15 +406,12 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
             Line(e, "  br label %{body}")
         } else {
             type = Resolve(e, arm.Type, arm.Line, false)
-            if Kindred(e, type, rest) {
-                return Unsupported(arm.Line, "an arm of a class that a case of the call derives from, or that derives from one (O5, K6)")
-            }
-
-            if !HasType(rest, type) {
+            over = ArmOver(e, type, rest)
+            if over.Count == 0 {
                 return Fail(arm.Line, "type-mismatch", "{Article(type)} is no case the call can return beside its success (O5, T1)")
             }
 
-            if HasType(handled, type) {
+            if Covering(e, type, handled) || Subsumed(e, type, over, handled) {
                 return Fail(arm.Line, "unreachable-arm", "an arm before it takes {Article(type)} (O5, C4)")
             }
 
@@ -421,18 +421,29 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
 
             handled.Add(type)
             bound = type
-            arrived = Temp(e)
-            Line(e, "  {arrived} = icmp eq i8 {tag}, {TagOf(e, type)}")
-            Line(e, "  br i1 {arrived}, label %{body}, label %{skip}")
+            if over.Count > 1 || over[0] != type {
+                held = Tested(e, v, tag, over, type, body, skip)
+            } else {
+                arrived = Temp(e)
+                Line(e, "  {arrived} = icmp eq i8 {tag}, {TagOf(e, type)}")
+                Line(e, "  br i1 {arrived}, label %{body}, label %{skip}")
+            }
         }
 
         Open(e, body)
         e.Known = start
         Push(e)
+        mut taken = v
+        if held != "" {
+            taken = Value(bound, Got(e, "load {Ir(bound)}, ptr {held}"), false)
+        } else if arm.Kind == 0 && bound != VoidType() {
+            taken = Payload(e, v, bound)
+        }
+
         if arm.Bind != "" {
             mut given = v
             if arm.Kind == 0 {
-                given = Payload(e, v, bound)
+                given = taken
             } else if left.Count == 1 {
                 given = Payload(e, v, left[0])
             } else {
@@ -443,7 +454,7 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
             place = Declared(e, arm.Bind, given.Type, false, 3, arm.Line)
             Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {place}")
         } else if arm.Kind == 0 && bound != VoidType() {
-            Hold(e, Payload(e, v, bound), arm.Line)
+            Hold(e, taken, arm.Line)
         } else if arm.Kind == 2 {
             Hold(e, v, arm.Line)
         }
@@ -457,6 +468,10 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
         // O7: the case the arm took, which a bare `throw` in it throws (ArmCase)
         outer = e.Bare
         e.Bare = ArmCase(arm, v, bound, success, rest, left)
+        if held != "" {
+            e.Bare = BareCase(1, taken, List<Type>())
+        }
+
         Recover(e, arm, success, slot, exit, again)
         e.Bare = outer
         e.Kept = kept
@@ -476,7 +491,7 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
     mut untaken = List<Type>()
     if !hasElse {
         for c in rest {
-            if !HasType(handled, c) {
+            if !Covering(e, c, handled) {
                 untaken.Add(c)
             }
         }
@@ -632,10 +647,10 @@ void | Fail Pass(Emit e, Value v, List<Type> cases, int line) {
     }
 }
 
-// O8: whether the arms before an arm cover a case: by a type arm, `bool` by both its literals, an enum by all its values, which an
+// O8: whether the arms before an arm cover a case: by a type arm, of a type above it or of each below a `closed` one (Covering), `bool` by both its literals, an enum by all its values, which an
 // enum of no values has before any arm (D12).
 bool Full(Emit e, Type type, List<Type> covered, Map<string, int> named) {
-    if HasType(covered, type) {
+    if Covering(e, type, covered) {
         return true
     }
 

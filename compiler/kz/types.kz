@@ -1323,7 +1323,12 @@ Value Convert(Emit e, Value v, Type target) {
     }
 
     if Inherits(e, v.Type, target) {
-        // K6: an instance as one of a class it derives from, its class's table beside its address, which a pair holds already
+        // K6: an instance as one of an interface its class implements (Faced), or of a class it derives from, its class's table beside its
+        // address, which a pair holds already
+        if IsFace(e, TypeName(target)) {
+            return Value(target, Faced(e, v, TypeName(target)), false)
+        }
+
         if Fat(e, v.Type) {
             return Value(target, v.Ir, false)
         }
