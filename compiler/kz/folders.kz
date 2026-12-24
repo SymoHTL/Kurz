@@ -1,0 +1,159 @@
+// ---- the folders a program uses ---------------------------------------------------------------------------------------------
+
+// F10: the folder functions of a program, each named `folder/Name` among its functions, a name no source can write: `check` and `ir`
+// take the files of a folder with `--folder name=file`, as the C# compiler reads the runtime's `sys` and `std` for the files that say
+// `use sys` and `use std`. The folder's functions are declared and not emitted, and nothing else a folder declares is seen.
+bool IsFolders(Function f) => f.Id.Contains("/")
+
+// A line `use name` of a folder given stands before a file's declarations; it is taken out of the tokens, which the parser reads as they
+// were without it, and `uses` keeps the folder for the file it stands in. A `use` of another folder is ParseUse's.
+List<Token> WithoutUses(List<Token> tokens, List<string> folders, int file, mut Map<string, int> uses) {
+    mut kept = List<Token>()
+    mut at = 0
+    while at < tokens.Count {
+        if at + 2 < tokens.Count && IsWord(tokens[at], "use") && tokens[at + 1].Kind == Tk.Word && Ends(tokens[at + 2]) && (at == 0 || Ends(tokens[at - 1])) && folders.Contains(tokens[at + 1].Text) {
+            uses["{file} {tokens[at + 1].Text}"] = 1
+            at = at + 2
+            continue
+        }
+
+        kept.Add(tokens[at])
+        at = at + 1
+    }
+
+    return kept
+}
+
+// F9, F10: what a file of a folder declares for the programs that use it: its functions without their bodies, `pub` or not, since the
+// call of one that is not is `not-visible`.
+List<Function> FolderFunctions(Program program, string folder) {
+    mut functions = List<Function>()
+    for f in program.Functions {
+        if !f.Id.Contains(".") {
+            functions.Add(Function(f.Line, f.Type, "{folder}/{f.Id}", f.Params, Block(List<Stmt>()), f.Pub, false))
+        }
+    }
+
+    return functions
+}
+
+// W1: the types a file of a folder declares, which every file of a program sees by their names where the program does not use that folder,
+// `RuntimeError` of `std/` among them: a file that uses it declares its own of that name, as `runtime/common` does.
+void FolderTypes(Program program, mut Map<string, int> uses) {
+    for r in program.Records {
+        uses["type {r.Id}"] = 1
+    }
+
+    for x in program.Enums {
+        uses["type {x.Id}"] = 1
+    }
+
+    for u in program.Unions {
+        uses["type {u.Id}"] = 1
+    }
+}
+
+// A folder's function with the types it names found, or with no type as its result where stage 1 does not read one of them, which refuses
+// the program at a call of it (FolderCall) and nowhere else.
+Function FolderTyped(Emit e, Function f) {
+    mut parameters = List<Param>()
+    mut read = true
+    for p in f.Params {
+        match Resolve(e, p.Type, p.Line, false) {
+            Fail => read = false
+            Type type => parameters.Add(Param(p.Line, type, p.Id, p.Mut))
+        }
+    }
+
+    mut result = NoType()
+    match Resolve(e, f.Type, f.Line, true) {
+        Fail => read = false
+        Type type => result = type
+    }
+
+    if !read {
+        result = NoType()
+    }
+
+    return Function(f.Line, result, f.Id, parameters, f.Body, f.Pub, false)
+}
+
+// Whether a name before a `.` on the line is a folder its file uses, where no variable has the name.
+bool NamesFolder(Emit e, string name, int line) => name != "" && e.Uses.ContainsKey("{PartAt(e.Files, line)} {name}") && Find(e, name) < 0
+
+// F10, F9: `sys.Write(1, p, n)`, a call of a function of a folder: `unknown-name` for one it does not declare, `not-visible` for one
+// without `pub`, else the one of its name, or of several the one its arguments pick (F13).
+Value | Fail FolderCall(Emit e, Call m, string folder, bool whole) {
+    name = After(m.Callee, 1)
+    mut args = List<Expr>()
+    for k in 1..<m.Args.Count {
+        args.Add(m.Args[k])
+    }
+
+    mut all = 0
+    mut visible = List<Function>()
+    for f in e.Functions {
+        if f.Id == "{folder}/{name}" {
+            all = all + 1
+            if f.Pub {
+                visible.Add(f)
+            }
+        }
+    }
+
+    if all == 0 {
+        return Fail(m.Line, "unknown-name", "the folder `{folder}` has no function `{name}` (V10)")
+    }
+
+    if visible.Count == 0 {
+        return Fail(m.Line, "not-visible", "`{name}` of the folder `{folder}` is not `pub` (F9)")
+    }
+
+    for f in visible {
+        if f.Type == NoType() {
+            return Unsupported(m.Line, "a function of a folder that names a type this compiler does not read")
+        }
+    }
+
+    call = Call(m.Line, name, args)
+    mut f = visible[0]
+    if visible.Count > 1 {
+        f = Fitting(e, call, visible, 0)
+    }
+
+    e.Whole = whole
+    return Called(e, call, f, args, "")
+}
+
+// The type of a call of a folder's function as an argument (ArgumentType), where one function has the name.
+Type FolderType(Emit e, string folder, string name) {
+    at = FindFunction(e, "{folder}/{name}")
+    if at < 0 || e.Overloaded.ContainsKey("{folder}/{name}") || e.Functions[at].Type == VoidType() || e.Functions[at].Type == NoType() || IsUnnamed(e, e.Functions[at].Type) {
+        return NoType()
+    }
+
+    return e.Functions[at].Type
+}
+
+// The symbol of a folder's function, declared where the module calls it first, by the name the C# emitter gives it: the unit's, the
+// function's and its line's in its own file.
+string FolderSymbol(Emit e, Function f) {
+    folder = f.Id.Split("/")[0]
+    mut unit = "rt.{folder}"
+    if folder == "std" {
+        unit = "std"
+    }
+
+    symbol = "@\"{unit}.{f.Id.Split("/")[1]}.{OwnLine(e.Files, f.Line)}\""
+    mut parameters = List<string>()
+    for p in f.Params {
+        if p.Mut {
+            parameters.Add("ptr")
+        } else {
+            parameters.Add(Ir(p.Type))
+        }
+    }
+
+    Use(e, symbol, "declare {Ir(f.Type)} {symbol}({string.Join(", ", parameters)})")
+    return symbol
+}

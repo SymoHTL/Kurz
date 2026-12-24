@@ -2041,7 +2041,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             {
                 var (code, written, error) = Processes.Capture(stage1.Executable, words, directory, CheckLimit);
                 Assert.Equal((1, ""), (code, written));
-                Assert.Contains(Toolchain.Lines(error), l => l.EndsWith("stage1 ir [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>", StringComparison.Ordinal));
+                Assert.Contains(Toolchain.Lines(error), l => l.EndsWith("stage1 ir [--release] [--allow <grant>]... [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>", StringComparison.Ordinal));
             }
 
             File.WriteAllText(Path.Combine(directory, "other.ll"), "define void @f() {\n}\n");
@@ -2121,6 +2121,57 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         {
             File.Delete(output);
         }
+    }
+
+    /// <summary>
+    /// F10 (issue 763): stage 1 reads each file of <c>runtime/</c> whole, <c>runtime/common/</c> with the files of each target as its folder
+    /// <c>sys</c> and, as its folder <c>std</c>, the first lines of the functions of <c>std/std.kz</c> with empty bodies, since stage 1 does
+    /// not read that file whole; a construct a file takes up that stage 1 does not read fails this test with the line where it stopped.
+    /// </summary>
+    [Fact]
+    public void Stage_1_reads_every_file_of_the_runtime_with_the_folders_it_uses()
+    {
+        string Runtime(params string[] parts) => Path.Combine([CorpusTests.Root, "runtime", .. parts]);
+        var std = Path.Combine(stage1.Toolchain.Directory, "stage1-std.kz");
+        try
+        {
+            var heads = File.ReadAllLines(Path.Combine(CorpusTests.Root, "std", "std.kz")).Select(StdHead).ToList();
+            Assert.InRange(heads.Count(h => h.Length > 0), 100, int.MaxValue);
+            File.WriteAllLines(std, heads);
+            string[] grants = ["--allow", "raw", "--allow", "native"];
+            foreach (var system in (string[])["linux", "windows"])
+            {
+                foreach (var processor in (string[])["x86-64", "arm64"])
+                {
+                    string[] sys = [Runtime(system, $"{system}.kz"), Runtime(system, processor, $"{processor}.kz")];
+                    string[] folders = [.. sys.SelectMany(f => (string[])["--folder", $"sys={f}"]), "--folder", $"std={std}"];
+                    foreach (var file in (string[])[.. sys, Runtime("common", "runtime.kz")])
+                    {
+                        string[] words = ["check", .. grants, .. file.EndsWith("runtime.kz", StringComparison.Ordinal) ? folders : [], "--runtime", stage1.TestIr, file];
+                        var (code, written, error) = Processes.Capture(stage1.Executable, words, CorpusDirectory, CheckLimit);
+                        Assert.True((code, written, error) == (0, "", ""), $"stage 1 does not read {file} for {system} on {processor}: exit {code}, {written}{error}");
+                    }
+                }
+            }
+        }
+        finally
+        {
+            File.Delete(std);
+        }
+    }
+
+    /// <summary>The line of a <c>pub</c> function of <c>std/</c> with an empty body, or the <c>data</c> type a line declares a type by, else an
+    /// empty line, so that each stands at its own line.</summary>
+    private static string StdHead(string line)
+    {
+        var type = Regex.Match(line, @"^pub (?:data|enum|class|union) (\w+)");
+        if (type.Success)
+        {
+            return $"data {type.Groups[1].Value}(int A)";
+        }
+
+        var function = Regex.Match(line, @"^(pub (?!data |enum |class |union |interface |flags )[^={]*\))(?: => .*| \{)$");
+        return function.Success ? $"{function.Groups[1].Value} {{ }}" : "";
     }
 
     [Fact]

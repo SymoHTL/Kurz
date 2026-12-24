@@ -119,7 +119,7 @@ string OnProcessor(string assembly, string source) {
     mut said = ""
     match ReadRuntime("{TestRuntime("List")}{assembly}".Bytes) {
         Runtime rt => {
-            match Targeted([Source("a.kz", source.Bytes)], false, ["raw"], rt) {
+            match Targeted([Source("a.kz", source.Bytes, "")], false, ["raw"], rt) {
                 Module made => {
                     said = "built"
                     for line in string.FromUtf8Lossy(made.Ir).Split("\n") {

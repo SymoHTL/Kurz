@@ -347,6 +347,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         else => named = ""
     }
 
+    if NamesFolder(e, named, m.Line) {
+        return FolderCall(e, m, named, whole)
+    }
+
     // R18: a call of a class's intrinsic or of a function of a vector type's name
     owner = ClassWritten(e, m.Args[0])
     if owner != "" {

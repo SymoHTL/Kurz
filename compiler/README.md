@@ -532,13 +532,19 @@ blocks:
 Any other command line gets the usage on standard error and the exit code 1:
 
     usage: stage1 build [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <output>
-           stage1 ir [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>
-           stage1 check [--allow <grant>]... --runtime <runtime.ll> <file.kz>...
+           stage1 ir [--release] [--allow <grant>]... [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>
+           stage1 check [--allow <grant>]... [--folder <name>=<file.kz>]... --runtime <runtime.ll> <file.kz>...
            the files of build and ir are one program, and each file of check is one of its own
 
 `--allow`, once for each of `raw`, `native` and `keywords`, names a grant of the package the files stand in, which the caller reads,
 since no source grants itself one (R7) *(assumed: the option and its spelling)*; the C# compiler takes the same grants from its own
 caller.
+
+`--folder`, once for each file, names a file of a folder the program uses (F10), `sys` and `std` for a file of `runtime/common/`: after a
+line `use sys` a call `sys.Write(1, p, n)` is a call of the folder's `pub` function of that name, one without `pub` `not-visible` (F9) and
+one it does not declare `unknown-name` (V10). The module declares the function by the name the C# compiler gives it and holds none of the
+folder's bodies, so that `build` takes no `--folder`; the folder's types are its own, and a call of a function that names one, or another
+type stage 1 does not read, is `not supported` *(assumed: the option, its spelling and those bounds)*.
 
 The files `build` and `ir` are given are one program (F10), read in the order given, which the caller makes the order of their paths, the one `kurz build`
 reads a folder's files in (F10), for both compilers to place an error in the same file, each to its own end: what one declares the
@@ -894,7 +900,7 @@ that is not UTF-8 (T15); `string.Join` of a string and a list of strings (X6); a
 two (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
 in one chain, `Command.New(program)`, with `Args` of a list of strings and `Input` of bytes after it, in any number and order,
 which `Output()` ends, the union of `ProcessOutput`, `IoError` and `ExitError` the runtime gives (S17, S18), with
-`argument-mismatch` for an argument of `Output`; `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `ProcessOutput` and `ExitError`
+`argument-mismatch` for an argument of `Output`; `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `Stdio`, `ProcessOutput` and `ExitError`
 are declared as the C# checker declares the types every file sees, after the file's own. It reads the line `; types:` of the
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
@@ -966,7 +972,7 @@ as a text, a time of a
 count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a count of a unit of bytes, a second method of one name, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
-of a declaration whole or whose variable another argument of the call names, a change of case, `Substring` given a value that is no number, a list's other
+of a declaration whole or whose variable, of a string, a list or a map, another argument of the call names, `null` as an argument that leaves more than one function of a name to fit, a change of case, `Substring` given a value that is no number, a list's other
 members, a change
 of a list or a map that no variable holds, a field of a `data` value and a field reached through another field among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,

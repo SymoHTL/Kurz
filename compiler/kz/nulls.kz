@@ -1146,8 +1146,11 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
         return Unsupported(line, ArmAssigns())
     }
 
+    // a number, a `bool` or a raw pointer another argument reads is copied out of the variable before the call runs; a string, a list or a
+    // map is borrowed, and the call could end what it reads
+    copied = IsInteger(v.Type) || IsReal(v.Type) || v.Type == BoolType() || IsPointer(v.Type)
     for j in 0..<args.Count {
-        if j != k && !MutOf(args[j], name) && Mentions(args[j], name) {
+        if j != k && !copied && !MutOf(args[j], name) && Mentions(args[j], name) {
             return Unsupported(line, "a `mut` argument whose variable another argument of the call names")
         }
     }

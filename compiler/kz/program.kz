@@ -143,7 +143,8 @@ class Emit(
     mut int Outlined,
     mut int GuardedCount,
     mut string Traced,
-    mut Expr Stated)
+    mut Expr Stated,
+    Map<string, int> Uses)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -152,7 +153,7 @@ class Emit(
 data BareCase(int Kind, Value Value, List<Type> Cases)
 
 // The IR of a program of one file.
-Bytes | Fail Compile(string file, Bytes source, bool release, List<string> allow, Runtime rt) => CompileAll([Source(file, source)], release, allow, rt)
+Bytes | Fail Compile(string file, Bytes source, bool release, List<string> allow, Runtime rt) => CompileAll([Source(file, source, "")], release, allow, rt)
 
 // F10: the IR of a program of the files given.
 Bytes | Fail CompileAll(List<Source> sources, bool release, List<string> allow, Runtime rt) {
@@ -177,13 +178,23 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
             match Lex(sources[i].Text, parts[i].First) {
                 List<Token> read => {
                     lexed.Add(read)
-                    cNames.AddRange(CNames(read))
+                    if sources[i].Folder == "" {
+                        cNames.AddRange(CNames(read))
+                    }
                 }
                 Fail => { }
             }
         }
     }
 
+    mut folders = List<string>()
+    for s in sources {
+        if s.Folder != "" {
+            folders.Add(s.Folder)
+        }
+    }
+
+    mut uses = Map<string, int>()
     mut named = Map<string, int>()
     mut once = List<int>()
     mut pointed = Map<string, int>()
@@ -212,7 +223,18 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
             lexed.Add(failed)
         }
 
-        tokens = lexed[i]
+        tokens = WithoutUses(lexed[i], folders, i, mut uses)
+        if sources[i].Folder != "" {
+            // F10: a file of a folder the program uses, read whole and seen as its functions alone (FolderFunctions)
+            mut others = Map<string, int>()
+            read = ParseProgram(Cursor(tokens, 0, first, CNames(tokens)), mut others, parts)
+            mut functions = whole.Functions
+            functions.AddRange(FolderFunctions(read, sources[i].Folder))
+            FolderTypes(read, mut uses)
+            whole = whole with { Functions = functions }
+            continue
+        }
+
         program = ParseProgram(Cursor(tokens, 0, first, cNames), mut named, parts)
         for line in Lonely(tokens, program.Spans) {
             // V5, R13: a field of a type's body and state outside a function are no variables, named once or not
@@ -236,7 +258,7 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
         }
     }
 
-    made = Generate(parts, release, allow, rt, whole, once, pointed) else {
+    made = Generate(parts, release, allow, rt, whole, once, pointed, uses) else {
         Fail f => return BesideStart(starts, f)
     }
     SecondStart(starts, parts)
@@ -483,10 +505,12 @@ int FirstNode(Runtime rt) {
     return rt.Free
 }
 
-Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed) {
-    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false))
+Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed, Map<string, int> uses) {
+    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false), uses)
     for name in rt.Names {
-        e.Sees[name] = 1
+        if !uses.ContainsKey("type {name}") {
+            e.Sees[name] = 1
+        }
     }
 
     // where the runtime's text is joined, a function it declares is not declared again; where its object is linked, the module is
@@ -499,7 +523,7 @@ Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, R
     }
 
     for g in program.Functions {
-        if Valued(g.Type) && !HasNumber(program.C.Naked, g.Line) && Flow(g.Body) != 1 {
+        if !IsFolders(g) && Valued(g.Type) && !HasNumber(program.C.Naked, g.Line) && Flow(g.Body) != 1 {
             e.Reached.Add(g.Line)
         }
     }
@@ -590,6 +614,10 @@ Bytes | Fail Generated(Emit e, Program program) {
     // `kz.main`, which the runtime's `main` calls: in the object's module where that is linked, so not internal there
     Close(e, "define {linkage}void @kz.main() uwtable{e.Rt.Probe}{main} \{")
     for f in e.Functions {
+        if IsFolders(f) {
+            continue // F10: declared where a call names it (FolderSymbol)
+        }
+
         if IsNaked(e, f) {
             EmitNaked(e, f)
         } else {

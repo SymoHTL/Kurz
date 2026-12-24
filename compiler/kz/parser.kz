@@ -144,7 +144,9 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     mut bare = List<int>()
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
-        if StartsPublic(c) {
+        public = StartsPublic(c)
+        count = functions.Count
+        if public {
             Take(c)
         }
 
@@ -199,6 +201,11 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
             items.Add(s)
             names = NamesArgs(c, start)
             args = args || names
+        }
+
+        if public && functions.Count > count && !functions[count].Id.Contains(".") {
+            // F9: seen by the programs that use the folder (FolderFunctions)
+            functions[count] = functions[count] with { Pub = true }
         }
 
         EndStatement(c)

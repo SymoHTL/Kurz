@@ -382,7 +382,13 @@ string Declared(Emit e, string id, Type type, bool isMut, int kind, int line) {
 
 // The symbol of a function of the file, as the C# compiler names it, `f.` with its name and the line of its declaration, which a
 // trace shows by its name.
-string Symbol(Emit e, Function f) => "@\"f.{TraceName(e, f)}.{f.Line}\""
+string Symbol(Emit e, Function f) {
+    if IsFolders(f) {
+        return FolderSymbol(e, f)
+    }
+
+    return "@\"f.{TraceName(e, f)}.{f.Line}\""
+}
 
 // The name a trace gives a function of the file: its own; D16, K7: of the initializer of a field of a `data` type's body the type and
 // the field, and of a class's its class, as the C# compiler names its one function of them all; K14: of a constructor of the body

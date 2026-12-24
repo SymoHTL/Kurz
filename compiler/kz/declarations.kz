@@ -45,7 +45,7 @@ void | Fail Declarations(Emit e) {
                 return Fail(f.Line, "redeclared", "`{f.Id.Split(".")[1]}` is a member of `{f.Id.Split(".")[0]}` already (V9)")
             }
 
-            if f.Id.Contains(".") {
+            if f.Id.Contains(".") && !IsFolders(f) {
                 return Unsupported(f.Line, "a second method of one name")
             }
 
@@ -179,6 +179,11 @@ void | Fail Declarations(Emit e) {
 
     mut functions = List<Function>()
     for f in e.Functions {
+        if IsFolders(f) {
+            functions.Add(FolderTyped(e, f))
+            continue
+        }
+
         mut parameters = List<Param>()
         for p in f.Params {
             type = Resolve(e, p.Type, p.Line, false)
@@ -226,7 +231,7 @@ void | Fail Declarations(Emit e) {
             }
         }
 
-        if e.Overloaded.ContainsKey(f.Id) {
+        if e.Overloaded.ContainsKey(f.Id) && !IsFolders(f) {
             for j in 0..<i {
                 if functions[j].Id == f.Id && SameParameters(functions[j], f) {
                     // F12: names and `mut` make no difference
@@ -624,7 +629,7 @@ Type CFunctionType(Emit e, string id) {
 
 // S1, T15: the types every file sees, which no file declares (V9), read from their declarations as the C# checker's `BuiltInTypes`
 // declares them, after the file's own types: of those, stage 1 reads `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `ProcessOutput`,
-// `ExitError` and `MemoryOrder` (R19), and `NotExchanged<T>` where a program names it (Missed).
+// `ExitError`, `MemoryOrder` (R19) and `Stdio` (S17), and `NotExchanged<T>` where a program names it (Missed).
 void | Fail BuiltIns(Emit e) {
     tokens = Lex(BuiltInText().Bytes, 1)
     mut named = Map<string, int>()
@@ -644,7 +649,7 @@ void | Fail BuiltIns(Emit e) {
     }
 }
 
-string BuiltInText() => "data InvalidUtf8(int At)\nenum IoKind \{ NotFound, PermissionDenied, AlreadyExists, NotADirectory, IsADirectory, DirectoryNotEmpty, ReadOnlyFilesystem, FilesystemLoop, StaleNetworkFileHandle, InvalidInput, InvalidFilename, ArgumentListTooLong, StorageFull, FilesystemQuotaExceeded, FileTooLarge, NotSeekable, TooManyLinks, CrossesDevices, ResourceBusy, ExecutableFileBusy, Deadlock, Interrupted, WouldBlock, OutOfMemory, Unsupported, TimedOut, BrokenPipe, AddressInUse, AddressNotAvailable, NetworkDown, NetworkUnreachable, HostUnreachable, ConnectionRefused, ConnectionReset, ConnectionAborted, NotConnected, WriteZero, InvalidData, Other }\ndata IoError(IoKind Kind, int Code, string Path)\ndata ExitStatus(int Code, int? Signal, bool Success)\ndata ProcessOutput(ExitStatus Status, Bytes Stdout, Bytes Stderr)\ndata ExitError(string Program, ProcessOutput Output)\nenum MemoryOrder \{ Relaxed, Release, Acquire, AcqRel, SeqCst }\n"
+string BuiltInText() => "data InvalidUtf8(int At)\nenum IoKind \{ NotFound, PermissionDenied, AlreadyExists, NotADirectory, IsADirectory, DirectoryNotEmpty, ReadOnlyFilesystem, FilesystemLoop, StaleNetworkFileHandle, InvalidInput, InvalidFilename, ArgumentListTooLong, StorageFull, FilesystemQuotaExceeded, FileTooLarge, NotSeekable, TooManyLinks, CrossesDevices, ResourceBusy, ExecutableFileBusy, Deadlock, Interrupted, WouldBlock, OutOfMemory, Unsupported, TimedOut, BrokenPipe, AddressInUse, AddressNotAvailable, NetworkDown, NetworkUnreachable, HostUnreachable, ConnectionRefused, ConnectionReset, ConnectionAborted, NotConnected, WriteZero, InvalidData, Other }\ndata IoError(IoKind Kind, int Code, string Path)\ndata ExitStatus(int Code, int? Signal, bool Success)\ndata ProcessOutput(ExitStatus Status, Bytes Stdout, Bytes Stderr)\ndata ExitError(string Program, ProcessOutput Output)\nenum MemoryOrder \{ Relaxed, Release, Acquire, AcqRel, SeqCst }\nenum Stdio \{ Inherit, Piped, Null }\n"
 
 // F12: whether two functions take as many parameters of the same types, each at its place.
 bool SameParameters(Function a, Function b) {
