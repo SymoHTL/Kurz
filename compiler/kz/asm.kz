@@ -1,0 +1,1744 @@
+// ---- inline assembly (R11, R12) -------------------------------------------------------------------------------------------
+
+// R11: a string literal that opens the arguments of `asm`, or follows such a template and a comma, is a template of the `asm`, whose
+// `{name}` names an operand and is no hole (L6); line ends between them count for nothing (L4), as the C# lexer's `AtAsmTemplate` reads it.
+bool AtTemplate(List<Token> tokens) {
+    opener = LastOf(tokens, tokens.Count)
+    if opener < 0 || !(IsSign(tokens[opener], "(") || IsSign(tokens[opener], ",")) {
+        return false
+    }
+
+    before = LastOf(tokens, opener)
+    if before < 0 {
+        return false
+    }
+
+    if IsSign(tokens[opener], "(") {
+        return IsWord(tokens[before], "asm")
+    }
+
+    return tokens[before].Kind == Tk.Asm
+}
+
+// The place of the last token before `end` that is no line's end, -1 where there is none.
+int LastOf(List<Token> tokens, int end) {
+    mut at = end - 1
+    while at >= 0 && tokens[at].Kind == Tk.Newline {
+        at = at - 1
+    }
+
+    return at
+}
+
+// R11: whether the word after the first `end` tokens starts an operand of an `asm`, `const 4` or `k = const 4`, where a word this compiler refuses
+// elsewhere names an operand or says what it is.
+bool AtOperand(List<Token> tokens, int end) {
+    at = LastOf(tokens, end)
+    return at >= 0 && (IsSign(tokens[at], ",") || IsSign(tokens[at], "="))
+}
+
+// The parentheses open since the `(` of an `asm`, that one among them, after the sign: 0 outside every `asm`.
+int AsmDepth(List<Token> tokens, int depth, string sign) {
+    if sign == "(" {
+        before = LastOf(tokens, tokens.Count)
+        if depth > 0 || (before >= 0 && IsWord(tokens[before], "asm")) {
+            return depth + 1
+        }
+    }
+
+    if sign == ")" && depth > 0 {
+        return depth - 1
+    }
+
+    return depth
+}
+
+// A template read to its closing `"`: its text, its escapes read (Escape), and the place of that `"`.
+data Templated(string Text, int End)
+
+// R11: the template whose `"` stands at `at`, its braces as they are; one over several lines, as every string (LexString), and one that
+// holds a character that is no ASCII are not read.
+Templated | Fail LexTemplate(Bytes source, int at, int line) {
+    n = source.Count
+    if at + 2 < n && source[at + 1] == 34 && source[at + 2] == 34 {
+        return Unsupported(line, "a string over several lines")
+    }
+
+    mut text = Bytes()
+    mut i = at + 1
+    while i < n && source[i] != 34 {
+        d = source[i]
+        if d == 92 && i + 1 < n && source[i + 1] != 10 {
+            escape = Escape(source, i, line)
+            text.AddRange(Utf8Of(escape.Point))
+            i = escape.End
+        } else if d < 32 || d == 127 || d == 92 {
+            return Unsupported(line, "a string that does not end on its line")
+        } else {
+            text.Add(d)
+            i = i + 1
+        }
+    }
+
+    if i >= n {
+        return Unsupported(line, "a string that does not end on its line")
+    }
+
+    for b in text {
+        if b > 127 {
+            return Unsupported(line, "a template of an `asm` that holds a character that is no ASCII (R11)")
+        }
+    }
+
+    return Templated(string.FromUtf8Lossy(text), i)
+}
+
+// R11: `asm("add {r}, 1", r = inout(reg) count)`: its templates, then its operands as Rust writes them (ParseOperand).
+Stmt | Fail ParseAsm(Cursor c) {
+    word = Take(c)
+    if !IsSign(Peek(c), "(") {
+        return Unexpected(word)
+    }
+
+    Take(c)
+    SkipNewlines(c)
+    mut templates = List<AsmPiece>()
+    mut operands = List<AsmOperand>()
+    if Peek(c).Kind != Tk.Asm {
+        return Unexpected(Peek(c))
+    }
+
+    while !IsSign(Peek(c), ")") {
+        t = Peek(c)
+        if t.Kind == Tk.Asm {
+            Take(c)
+            templates.Add(AsmPiece(t.Line, t.Text))
+        } else {
+            operand = ParseOperand(c)
+            operands.Add(operand)
+        }
+
+        AfterPart(c)
+    }
+
+    Take(c)
+    return Asm(word.Line, templates, operands)
+}
+
+// What stands after a part of a list in parentheses: a `,` and another part, or the `)`; a `,` before the `)` is no part.
+void | Fail AfterPart(Cursor c) {
+    SkipNewlines(c)
+    if IsSign(Peek(c), ",") {
+        Take(c)
+        SkipNewlines(c)
+        if IsSign(Peek(c), ")") {
+            return Unexpected(Peek(c))
+        }
+    } else if !IsSign(Peek(c), ")") {
+        return Unexpected(Peek(c))
+    }
+}
+
+// R11: an operand: `name =` where it has a name, its word, a list in parentheses, `in(reg)`, `out("eax")`, `options(nostack)`, then its
+// value and a place after `=>`; which words and shapes are Rust's the checker says (CheckedAsm). `const` takes a value, `const (N * 2)`,
+// and `sym` a name, neither a list. A block, `label { ... }`, is not read, nor does the C# compiler build one.
+AsmOperand | Fail ParseOperand(Cursor c) {
+    start = Peek(c)
+    mut id = ""
+    if start.Kind == Tk.Word && IsSign(PeekAt(c, 1), "=") {
+        id = start.Text
+        Take(c)
+        Take(c)
+        SkipNewlines(c)
+    }
+
+    word = Peek(c)
+    if word.Kind != Tk.Word {
+        return Unexpected(word)
+    }
+
+    Take(c)
+    if IsSign(Peek(c), "\{") {
+        return Unsupported(start.Line, "a block as an operand of an `asm` (R11)")
+    }
+
+    mut listed = false
+    mut words = List<AsmWord>()
+    if word.Text != "const" && word.Text != "sym" && IsSign(Peek(c), "(") {
+        Take(c)
+        SkipNewlines(c)
+        listed = true
+        while !IsSign(Peek(c), ")") {
+            t = Take(c)
+            if t.Kind != Tk.Text && t.Kind != Tk.Word {
+                return Unexpected(t)
+            }
+
+            words.Add(AsmWord(t.Line, t.Text, t.Kind == Tk.Text))
+            AfterPart(c)
+        }
+
+        Take(c)
+        SkipNewlines(c)
+    }
+
+    mut values = List<Expr>()
+    if !listed || !(IsSign(Peek(c), ",") || IsSign(Peek(c), ")")) {
+        SkipNewlines(c)
+        value = ParseAsmValue(c)
+        values.Add(value)
+        SkipNewlines(c)
+        if IsSign(Peek(c), "=>") {
+            Take(c)
+            SkipNewlines(c)
+            output = ParseAsmValue(c)
+            values.Add(output)
+        }
+    }
+
+    return AsmOperand(start.Line, id, word.Text, listed, words, values)
+}
+
+// The value of an operand, or the `_` that lets an output go.
+Expr | Fail ParseAsmValue(Cursor c) {
+    if IsWord(Peek(c), "_") {
+        t = Take(c)
+        return Name(t.Line, "_")
+    }
+
+    return ParseExpr(c)
+}
+
+// R12: `naked long Seven() { asm(...) }` at the top level of a file, read as a function whose line is the word's; one whose body stands after
+// `=>` is not read.
+Function | Fail ParseNaked(Cursor c) {
+    word = Take(c)
+    if IsWord(Peek(c), "extern") {
+        return Unsupported(word.Line, "a `naked` function in the C calling convention, `naked extern \"C\"` (R12)")
+    }
+
+    n = TypeLength(c, 0)
+    if n == 0 || PeekAt(c, n).Kind != Tk.Word || !IsSign(PeekAt(c, n + 1), "(") {
+        return Unsupported(word.Line, "the word `naked` before what is no function")
+    }
+
+    f = ParseFunction(c)
+    if f.Line != word.Line {
+        return Unsupported(word.Line, "a function on another line than its `naked`")
+    }
+
+    if !IsSign(c.Tokens[c.Pos - 1], "}") {
+        return Unsupported(word.Line, "a `naked` function whose body stands after `=>`")
+    }
+
+    return f
+}
+
+// R12: the error of a `naked` that stands elsewhere than before a function at the top level of a file.
+Fail NakedPlace(Token word) => Fail(word.Line, "syntax", "`naked` stands before a function at the top level of a file alone (R12)")
+
+// R11: whether what clang wrote names an `asm` its assembler refuses, `<inline asm>:1:2: error: ...`, or one no register is left for.
+bool RefusesAsm(string said) => said.Contains("inline asm") || said.Contains("inline assembly")
+
+// ---- the registers of x86-64 ----------------------------------------------------------------------------------------------
+
+// R11: a register an operand names in quotes: the register it is a view of and its class, both "" for a name of none.
+data RegisterView(string Of, string Class)
+
+// The number after a prefix, written as an integer is with no leading zero, up to `most`; -1 for another text.
+int Numbered(string name, string prefix, int most) {
+    for i in 0..<most + 1 {
+        if name == "{prefix}{i}" {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// R11: the registers of x86-64 by the names Rust's tables give them, as the C# checker's `ExplicitRegistersOfX86_64` lists them.
+RegisterView ViewOfRegister(string name) {
+    for pair in ["ax al", "bx bl", "cx cl", "dx dl", "si sil", "di dil", "bp bpl", "sp spl"] {
+        names = pair.Split(" ")
+        if name == names[0] || name == "e{names[0]}" || name == "r{names[0]}" {
+            return RegisterView(names[0], "reg")
+        }
+
+        if name == names[1] {
+            return RegisterView(names[0], "reg_byte")
+        }
+    }
+
+    if name == "ip" || name == "eip" || name == "rip" {
+        return RegisterView("ip", "reg")
+    }
+
+    for i in 8..<16 {
+        if name == "r{i}" || name == "r{i}w" || name == "r{i}d" {
+            return RegisterView("r{i}", "reg")
+        }
+
+        if name == "r{i}b" {
+            return RegisterView("r{i}", "reg_byte")
+        }
+    }
+
+    for letter in ["x", "y", "z"] {
+        i = Numbered(name, "{letter}mm", 31)
+        if i >= 16 || (i >= 0 && letter == "z") {
+            // xmm16 to xmm31 stand in the class that needs avx512f
+            return RegisterView("xmm{i}", "zmm_reg")
+        }
+
+        if i >= 0 {
+            return RegisterView("xmm{i}", "{letter}mm_reg")
+        }
+    }
+
+    if name == "k0" {
+        return RegisterView(name, "kreg0")
+    }
+
+    if Numbered(name, "k", 7) >= 0 {
+        return RegisterView(name, "kreg")
+    }
+
+    if name == "st" {
+        return RegisterView("st(0)", "x87_reg")
+    }
+
+    for i in 0..<8 {
+        if name == "st({i})" {
+            return RegisterView(name, "x87_reg")
+        }
+    }
+
+    if Numbered(name, "mm", 7) >= 0 {
+        return RegisterView(name, "mmx_reg")
+    }
+
+    if Numbered(name, "tmm", 7) >= 0 {
+        return RegisterView(name, "tmm_reg")
+    }
+
+    return RegisterView("", "")
+}
+
+// R11: why Rust takes a register as no operand on x86-64, "" for one it takes.
+string Reserved(string register) => match register {
+    "sp" => "the stack pointer, which the `asm` gives back as it found it"
+    "bp" => "the frame pointer"
+    "bx" => "the base pointer LLVM keeps for a function with a complex frame"
+    "ip" => "the program counter, no register a value goes into"
+    else => ""
+}
+
+bool IsRegisterWord(string word) => word == "in" || word == "out" || word == "lateout" || word == "inout" || word == "inlateout"
+
+// R11: the register classes of x86-64 a value goes into here, those Rust gives every x86-64 target.
+bool IsRegisterClass(string id) => id == "reg" || id == "reg_abcd" || id == "reg_byte" || id == "xmm_reg"
+
+// R11: the modifiers a template may give a register of a class.
+string ModifiersOf(string id) => match id {
+    "reg" => "lxer"
+    "reg_abcd" => "lhxer"
+    "xmm_reg" => "xyz"
+    else => ""
+}
+
+// R11: LLVM's constraint letter of a class.
+string LetterOf(string id) => match id {
+    "reg" => "r"
+    "reg_abcd" => "Q"
+    "reg_byte" => "q"
+    else => "x"
+}
+
+// R11: whether a value of the type goes into a register of the class.
+bool GoesInto(string id, Type type) {
+    if id == "reg_byte" {
+        return Width(type) == 8
+    }
+
+    if IsReal(type) || IsPointer(type) || IsCFunction(type) {
+        return true
+    }
+
+    if id == "xmm_reg" {
+        return Width(type) >= 32
+    }
+
+    return Width(type) >= 16
+}
+
+// R11: what of a class is not read, by the C# checker either, "" where it is read or is no class at all.
+string UnreadClass(string id, string what) {
+    if id == "kreg0" || id == "x87_reg" || id == "mmx_reg" || id == "tmm_reg" {
+        return "{what}, which Rust takes only as a clobber (R11)"
+    }
+
+    if id == "ymm_reg" || id == "zmm_reg" || id == "kreg" {
+        mut feature = "avx512f"
+        if id == "ymm_reg" {
+            feature = "avx"
+        }
+
+        return "{what}, which Rust gives a target with the feature `{feature}`, a feature no rule of a build names (R11)"
+    }
+
+    return ""
+}
+
+// R11: what of a register operand is not read, "" where it is.
+string UnreadOperand(AsmOperand o) {
+    if !IsRegisterWord(o.Word) || o.Words.Count != 1 {
+        return ""
+    }
+
+    word = o.Words[0]
+    if !word.Quoted {
+        return UnreadClass(word.Text, "the class `{word.Text}`")
+    }
+
+    if o.Id != "" {
+        return "a name on an operand in an explicit register, which Rust's Reference allows and Rust's compiler refuses (R11)"
+    }
+
+    id = ViewOfRegister(word.Text).Class
+    return UnreadClass(id, "the register `{word.Text}`, of the class `{id}`")
+}
+
+// ---- the check of an `asm` ------------------------------------------------------------------------------------------------
+
+// An `asm` as its check reads it: the errors found, the places of the operands without a name and of those with one, by it, the lines of its
+// options, the operands a template used and those an error stands on, by their places, and the operand the next `{}` takes. `Alone` is
+// whether it is the body of a `naked` function (R12).
+class AsmCheck(
+    Asm Whole,
+    bool Alone,
+    mut List<Fail> Faults,
+    mut List<int> Plain,
+    mut Map<string, int> Names,
+    mut Map<string, int> Options,
+    mut Map<int, int> Taken,
+    mut Map<int, int> Wrong,
+    mut int Next)
+
+void Fault(AsmCheck k, int line, string id, string text) {
+    k.Faults.Add(Fail(line, id, text))
+}
+
+bool IsDiscard(Expr x) {
+    mut found = false
+    match x {
+        Name n => found = n.Id == "_"
+        else => found = false
+    }
+
+    return found
+}
+
+// R11, R12: the errors of an `asm` that its operands' words, its options, its templates and its labels hold, before a value is read, as the
+// C# checker's `CheckAsm` finds them, for x86-64, whose table the operands of every build are read against.
+AsmCheck CheckedAsm(Asm a, bool alone) {
+    k = AsmCheck(a, alone, List<Fail>(), List<int>(), Map<string, int>(), Map<string, int>(), Map<int, int>(), Map<int, int>(), 0)
+    mut inputs = Map<string, int>()
+    mut outputs = Map<string, int>()
+    mut fixedSeen = false
+    mut clobbers = 0
+    for i in 0..<a.Operands.Count {
+        o = a.Operands[i]
+        found = k.Faults.Count
+        directive = o.Word == "clobber_abi" || o.Word == "options"
+        quoted = IsRegisterWord(o.Word) && o.Words.Count == 1 && o.Words[0].Quoted
+        if !directive && !quoted {
+            if o.Id == "" {
+                if k.Names.Count > 0 || fixedSeen {
+                    Fault(k, o.Line, "asm-operand", "an operand without a name stands before the named ones and those in an explicit register (R11)")
+                }
+
+                k.Plain.Add(i)
+            } else if k.Names.ContainsKey(o.Id) {
+                Fault(k, o.Line, "asm-operand", "the operand `{o.Id}` is named twice (R11)")
+            } else {
+                k.Names[o.Id] = i
+            }
+        }
+
+        if alone && o.Word != "sym" && o.Word != "const" {
+            mut rules = "R11, R12"
+            if IsRegisterWord(o.Word) {
+                rules = "R12"
+            }
+
+            Fault(k, o.Line, "naked-body", "the `asm` of a `naked` function takes `sym` and `const` operands alone, not `{o.Word}` ({rules})")
+        } else if directive {
+            if o.Word == "clobber_abi" && clobbers == 0 {
+                clobbers = o.Line
+            }
+
+            Directive(k, o)
+        } else {
+            mut wrong = Misshapen(o)
+            if quoted {
+                fixedSeen = true
+                taken = RegisterFault(o, mut inputs, mut outputs)
+                if taken != "" {
+                    wrong = taken
+                }
+            }
+
+            if wrong != "" {
+                Fault(k, o.Line, "asm-operand", wrong)
+            }
+        }
+
+        if k.Faults.Count > found {
+            k.Wrong[i] = 1
+        }
+    }
+
+    pure = k.Options["pure"] ?? 0
+    nomem = k.Options["nomem"] ?? 0
+    readonly = k.Options["readonly"] ?? 0
+    if pure > 0 && nomem == 0 && readonly == 0 {
+        Fault(k, pure, "asm-operand", "`options(pure)` takes `nomem` or `readonly` beside it (R11)")
+    } else if nomem > 0 && readonly > 0 {
+        Fault(k, Max(nomem, readonly), "asm-operand", "`options` takes `nomem` or `readonly`, not both (R11)")
+    }
+
+    if !alone {
+        OutputRules(k, clobbers)
+    }
+
+    mut read = true
+    for t in a.Templates {
+        read = read && TemplateRead(k, t)
+    }
+
+    if !alone && read {
+        for t in a.Templates {
+            Labels(k, t)
+        }
+    }
+
+    for i in 0..<a.Operands.Count {
+        o = a.Operands[i]
+        slot = HasNumber(k.Plain, i) || (o.Id != "" && (k.Names[o.Id] ?? -1) == i)
+        if read && slot && !k.Taken.ContainsKey(i) {
+            mut named = "`{o.Id}`"
+            if o.Id == "" {
+                named = "at position {k.Plain.IndexOf(i) ?? 0}"
+            }
+
+            Fault(k, o.Line, "asm-operand", "the template does not use the operand {named} (R11)")
+        }
+    }
+
+    return k
+}
+
+// R11: `clobber_abi("C")` names ABIs of x86-64, `options(nostack)` Rust's options; neither takes a name or a value.
+void Directive(AsmCheck k, AsmOperand o) {
+    if o.Id != "" || o.Words.Count == 0 || o.Values.Count > 0 {
+        Fault(k, o.Line, "asm-operand", "`{o.Word}` takes no name and no value, and one or more words in its parentheses (R11)")
+        return
+    }
+
+    for w in o.Words {
+        if o.Word == "clobber_abi" {
+            if !w.Quoted || !(w.Text == "C" || w.Text == "system" || w.Text == "efiapi" || w.Text == "win64" || w.Text == "sysv64") {
+                Fault(k, w.Line, "asm-operand", "`clobber_abi` takes the ABIs of x86-64 as strings, \"C\", \"system\", \"efiapi\", \"win64\" or \"sysv64\", not `{w.Text}` (R11)")
+            }
+        } else if w.Quoted || !IsOption(w.Text) {
+            Fault(k, w.Line, "asm-operand", "`{w.Text}` is no option of an `asm` (R11)")
+        } else if !k.Options.ContainsKey(w.Text) {
+            k.Options[w.Text] = w.Line
+        }
+    }
+}
+
+bool IsOption(string word) => match word {
+    "pure" => true
+    "nomem" => true
+    "readonly" => true
+    "preserves_flags" => true
+    "noreturn" => true
+    "nostack" => true
+    "att_syntax" => true
+    "raw" => true
+    else => false
+}
+
+// R11: what the shape of an operand breaks, before its value is read, "" where nothing.
+string Misshapen(AsmOperand o) {
+    if o.Word == "const" || o.Word == "sym" {
+        if o.Values.Count != 1 {
+            return "`{o.Word}` takes one value after it (R11)"
+        }
+
+        return ""
+    }
+
+    if o.Word == "label" {
+        return "`label` takes a block, `label \{ ... }` (R11)"
+    }
+
+    if !IsRegisterWord(o.Word) {
+        return "`{o.Word}` is no word of an `asm` operand (R11)"
+    }
+
+    if o.Words.Count != 1 {
+        return "`{o.Word}` takes one register class in its parentheses, `{o.Word}(reg)` (R11)"
+    }
+
+    if !o.Words[0].Quoted && !IsRegisterClass(o.Words[0].Text) {
+        return "`{o.Words[0].Text}` is no register class of x86-64, the target the build compiles for (R11)"
+    }
+
+    if o.Values.Count == 0 {
+        return "`{o.Word}` takes a value after its parentheses (R11)"
+    }
+
+    if o.Values.Count == 2 && (o.Word == "in" || o.Word == "out" || o.Word == "lateout") {
+        return "`{o.Word}` takes one value, and `=>` splits an `inout` or an `inlateout` alone (R11)"
+    }
+
+    if o.Word != "out" && o.Word != "lateout" && IsDiscard(o.Values[0]) {
+        return "`_` puts no value into a register, and `{o.Word}` reads one (R11)"
+    }
+
+    return ""
+}
+
+// R11: what an operand in an explicit register breaks, "" where nothing: a register x86-64 does not have, one Rust takes as no operand, and a
+// view of a register another input, or another output, names, an `out`, an `inout` and an `inlateout` being both, as Rust counts them; an
+// input that is an `out` is kept as 2, another as 1.
+string RegisterFault(AsmOperand o, mut Map<string, int> inputs, mut Map<string, int> outputs) {
+    name = o.Words[0].Text
+    register = ViewOfRegister(name).Of
+    if register == "" {
+        return "`{name}` is no register of x86-64, the target the build compiles for: name one of its registers, `rax` or `xmm0`, or a register class (R11)"
+    }
+
+    if Reserved(register) != "" {
+        return "`{name}` is {Reserved(register)}, and Rust takes it as no operand: name another register (R11)"
+    }
+
+    mut wrong = ""
+    if o.Word != "lateout" {
+        if inputs.ContainsKey(register) {
+            wrong = "`{name}` is `{register}`, which another input of the `asm` names: give one of them another register (R11)"
+            if o.Word == "out" || inputs[register] == 2 {
+                wrong = "`{name}` is `{register}`, which an input of the `asm` names, and an `out` may write its register before every input is read: write `lateout`, or give one of them another register (R11)"
+            }
+        } else if o.Word == "out" {
+            inputs[register] = 2
+        } else {
+            inputs[register] = 1
+        }
+    }
+
+    if o.Word != "in" {
+        if outputs.ContainsKey(register) {
+            wrong = "`{name}` is `{register}`, which another output of the `asm` names: give one of them another register (R11)"
+        } else {
+            outputs[register] = 1
+        }
+    }
+
+    return wrong
+}
+
+// R11: Rust's rules of the outputs: `pure` takes one that is not `_`, `noreturn` none, and `clobber_abi` outputs in explicit registers alone.
+void OutputRules(AsmCheck k, int clobbers) {
+    mut outputs = 0
+    mut classes = 0
+    mut written = false
+    for o in k.Whole.Operands {
+        if IsRegisterWord(o.Word) && o.Word != "in" {
+            outputs = outputs + 1
+            if o.Words.Count != 1 || !o.Words[0].Quoted {
+                classes = classes + 1
+            }
+
+            written = written || o.Values.Count == 0 || !IsDiscard(o.Values[o.Values.Count - 1])
+        }
+    }
+
+    pure = k.Options["pure"] ?? 0
+    if pure > 0 && !written {
+        Fault(k, pure, "asm-operand", "`options(pure)` takes an output that is not `_`, the result of the `asm` (R11)")
+    }
+
+    noreturn = k.Options["noreturn"] ?? 0
+    if noreturn > 0 && outputs > 0 {
+        Fault(k, noreturn, "asm-operand", "`options(noreturn)` takes no output: the `asm` does not return to write one (R11)")
+    }
+
+    if clobbers > 0 && classes > 0 {
+        Fault(k, clobbers, "asm-operand", "`clobber_abi` takes outputs in explicit registers alone, and an output of a register class is none (R11)")
+    }
+}
+
+bool IsBlank(byte b) => b == 32 || (b >= 9 && b <= 13)
+
+// The text from `from` to `to` without the white space at its end.
+string Stripped(Bytes text, int from, int to) {
+    mut end = to
+    while end > from && IsBlank(text[end - 1]) {
+        end = end - 1
+    }
+
+    return Cut(text, from, end)
+}
+
+// R11: a placeholder of a template: the place of its `}`, -1 where none closes it, the operand it names and the modifier after its `:`, ""
+// where it has none, white space at the end of each set aside, as Rust's parser reads them.
+data Placeholder(int End, string Operand, string Modifier)
+
+// The placeholder whose `{` stands at `at`.
+Placeholder PlaceholderAt(Bytes text, int at) {
+    mut end = at + 1
+    mut colon = -1
+    while end < text.Count && text[end] != 125 {
+        if text[end] == 58 && colon < 0 {
+            colon = end
+        }
+
+        end = end + 1
+    }
+
+    if end >= text.Count {
+        return Placeholder(-1, "", "")
+    }
+
+    if colon < 0 {
+        return Placeholder(end, Stripped(text, at + 1, end), "")
+    }
+
+    return Placeholder(end, Stripped(text, at + 1, colon), Stripped(text, colon + 1, end))
+}
+
+bool OnlyDigits(string text) {
+    for b in text.Bytes {
+        if !IsDigit(b) {
+            return false
+        }
+    }
+
+    return text != ""
+}
+
+bool IsOperandName(string text) {
+    for b in text.Bytes {
+        if !IsLetter(b) && !IsDigit(b) {
+            return false
+        }
+    }
+
+    return text != "" && !IsDigit(text.Bytes[0])
+}
+
+// The place of the operand a placeholder names, -1 where the `asm` has none there: `{}` takes the operands without a name in their order,
+// `{0}` one of them by its position, `{name}` one by its name.
+int OperandNamed(AsmCheck k, string operand) {
+    mut at = 0
+    if operand == "" {
+        at = k.Next
+        k.Next = k.Next + 1
+    } else if OnlyDigits(operand) {
+        for b in operand.Bytes {
+            if at < 100000 {
+                at = at * 10 + int(b) - 48
+            }
+        }
+    } else {
+        return k.Names[operand] ?? -1
+    }
+
+    if at < k.Plain.Count {
+        return k.Plain[at]
+    }
+
+    return -1
+}
+
+// R11: the placeholders of a template, each naming an operand and giving a register a modifier of its class; whether the template was read:
+// not where its braces or a placeholder cannot be read, one `asm-operand` after which no template is read, as Rust returns there.
+bool TemplateRead(AsmCheck k, AsmPiece t) {
+    text = t.Text.Bytes
+    mut i = 0
+    while i < text.Count {
+        b = text[i]
+        if b != 123 && b != 125 {
+            i = i + 1
+            continue
+        }
+
+        if i + 1 < text.Count && text[i + 1] == b {
+            i = i + 2
+            continue
+        }
+
+        if b == 125 {
+            Fault(k, t.Line, "asm-operand", "a `}` in the template closes a `\{`, and a brace is written `\{\{` or `}}` (R11)")
+            return false
+        }
+
+        held = PlaceholderAt(text, i)
+        if held.End < 0 {
+            Fault(k, t.Line, "asm-operand", "a `\{` in the template is closed by a `}`, and a brace is written `\{\{` or `}}` (R11)")
+            return false
+        }
+
+        if held.Operand != "" && !OnlyDigits(held.Operand) && !IsOperandName(held.Operand) {
+            Fault(k, t.Line, "asm-operand", "`{Cut(text, i, held.End + 1)}` names an operand by its position or its name (R11)")
+            return false
+        }
+
+        written = Cut(text, i, held.End + 1)
+        i = held.End + 1
+        at = OperandNamed(k, held.Operand)
+        if at < 0 {
+            if held.Operand == "" || OnlyDigits(held.Operand) {
+                Fault(k, t.Line, "asm-operand", "the template names an operand at a position the `asm` has none at, `{written}` (R11)")
+            } else {
+                Fault(k, t.Line, "asm-operand", "no operand is named `{held.Operand}` (R11)")
+            }
+
+            continue
+        }
+
+        k.Taken[at] = 1
+        o = k.Whole.Operands[at]
+        if held.Modifier != "" {
+            if !IsRegisterWord(o.Word) {
+                if o.Word == "const" || o.Word == "sym" || o.Word == "label" {
+                    Fault(k, t.Line, "asm-operand", "a modifier stands after a register operand, not after `{o.Word}` (R11)")
+                }
+            } else if o.Words.Count == 1 && IsRegisterClass(o.Words[0].Text) && (held.Modifier.Bytes.Count != 1 || !ModifiersOf(o.Words[0].Text).Contains(held.Modifier)) {
+                Fault(k, t.Line, "asm-operand", "`{held.Modifier}` is no modifier of the class `{o.Words[0].Text}` (R11)")
+            }
+        }
+    }
+
+    return true
+}
+
+// R11: the labels a template defines, read as Rust's lint `AsmLabels` reads them: split into statements at each line's end and `;`, the text
+// from `//` on set aside, and each text before a `:` read (LabelKind) up to the first that is no label. A label by a name is
+// `named-asm-label`, one of only the digits 0 and 1 `binary-asm-label` in Intel's syntax.
+void Labels(AsmCheck k, AsmPiece t) {
+    text = t.Text.Bytes
+    mut start = 0
+    while start <= text.Count {
+        mut end = start
+        while end < text.Count && text[end] != 10 && text[end] != 59 {
+            end = end + 1
+        }
+
+        mut last = start
+        while last < end && !(text[last] == 47 && last + 1 < end && text[last + 1] == 47) {
+            last = last + 1
+        }
+
+        mut from = start
+        mut at = start
+        while at < last {
+            if text[at] == 58 {
+                while from < at && IsBlank(text[from]) {
+                    from = from + 1
+                }
+
+                label = Stripped(text, from, at)
+                kind = LabelKind(label, k.Options.ContainsKey("raw"))
+                if kind == 0 {
+                    break
+                }
+
+                if kind != 2 {
+                    mut how = "by name"
+                    if kind == 3 {
+                        how = "named through a placeholder"
+                    }
+
+                    Fault(k, t.Line, "named-asm-label", "`{label}:` defines a label {how}, which LLVM may define again where it copies the `asm`: a local label, `2:` with `2b` or `2f`, takes its place (R11)")
+                } else if !k.Options.ContainsKey("att_syntax") {
+                    Fault(k, t.Line, "binary-asm-label", "`{label}:` is a label of only the digits 0 and 1, whose use the assembler reads as a binary number in Intel's syntax: number a local label from 2 (R11)")
+                }
+
+                from = at + 1
+            }
+
+            at = at + 1
+        }
+
+        start = end + 1
+    }
+}
+
+// R11: the label a text before a `:` defines: none (0); by a name (1), which starts with a letter, `.` or `_` and goes on with letters,
+// digits, `_` and `$`; of the digits 0 and 1 alone (2); or through a placeholder (3), a `{...}` outside `options(raw)`, which may stand for
+// any name.
+int LabelKind(string label, bool verbatim) {
+    text = label.Bytes
+    if text.Count == 0 {
+        return 0
+    }
+
+    mut inside = !verbatim && text[0] == 123
+    mut kind = 0
+    if inside {
+        kind = 3
+    } else if text[0] == 48 || text[0] == 49 {
+        kind = 2
+    } else if IsLetter(text[0]) || text[0] == 46 {
+        kind = 1
+    } else {
+        return 0
+    }
+
+    for i in 1..<text.Count {
+        b = text[i]
+        if inside {
+            if b == 123 {
+                return 0
+            }
+
+            inside = b != 125
+        } else if !verbatim && b == 123 {
+            inside = true
+            kind = 3
+        } else if kind == 2 {
+            if b != 48 && b != 49 {
+                return 0
+            }
+        } else if !IsLetter(b) && !IsDigit(b) && b != 36 {
+            return 0
+        }
+    }
+
+    return kind
+}
+
+// ---- the operands' values -------------------------------------------------------------------------------------------------
+
+// R11: a register operand read: its place among the operands, its class, LLVM's constraint, the IR type its register holds, its input as
+// that type, "" where it has none, or `Loads`, the input of an `inout` without `=>`, which is read just before the `asm` runs, the types
+// of its input and its output, `NoType()` for none, and the place the output is stored into.
+data AsmRegister(int At, string Class, string Constraint, string Holds, string Input, bool Loads, Type In, Type Out, string Place)
+
+// The operands read: the registers, and by the place of each operand its text in the template, a `const`'s digits, and the symbol of a `sym`.
+data AsmRead(List<AsmRegister> Registers, List<string> Texts, List<string> Symbols)
+
+// R11: the values and the places of the operands, read in the order they are written, as Rust evaluates them; an operand an error stands on
+// already (`Wrong`) is passed over.
+AsmRead | Fail Operands(Emit e, AsmCheck k) {
+    mut registers = List<AsmRegister>()
+    mut texts = List<string>()
+    mut symbols = List<string>()
+    for i in 0..<k.Whole.Operands.Count {
+        o = k.Whole.Operands[i]
+        mut text = ""
+        mut symbol = ""
+        if !k.Wrong.ContainsKey(i) {
+            if o.Word == "const" {
+                text = ConstantText(e, o)
+            } else if o.Word == "sym" {
+                symbol = SymbolNamed(e, o)
+            } else if IsRegisterWord(o.Word) {
+                register = RegisterRead(e, o, i)
+                registers.Add(register)
+            }
+        }
+
+        texts.Add(text)
+        symbols.Add(symbol)
+    }
+
+    return AsmRead(registers, texts, symbols)
+}
+
+// R11: the value of a `const` operand, an integer constant, as its digits; whether one that names a `static` field or a member is a
+// constant is not read.
+string | Fail ConstantText(Emit e, AsmOperand o) {
+    x = o.Values[0]
+    if IsConstant(x) {
+        folded = Evaluate(e, x, NoType())
+        if IsInteger(folded.Type) && folded.Fixed {
+            return folded.Ir
+        }
+    } else {
+        if HoldsMember(e, x) {
+            return Unsupported(o.Line, "a `const` operand that names a member or a `static` field (R11)")
+        }
+
+        Evaluate(e, x, NoType())
+    }
+
+    return Fail(o.Line, "asm-operand", "`const` takes an integer constant (R11)")
+}
+
+// Whether an expression names a member or a `static` field, whose value the C# checker may fold.
+bool HoldsMember(Emit e, Expr x) {
+    mut found = false
+    match x {
+        Member => found = true
+        Name n => found = StaticHere(e, n.Id) >= 0
+        Unary u => found = HoldsMember(e, u.Operand)
+        Binary b => found = HoldsMember(e, b.Left) || HoldsMember(e, b.Right)
+        Call c => {
+            for a in c.Args {
+                found = found || HoldsMember(e, a)
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+// R11: the symbol a `sym` operand names, a function of the file, a C function or state outside a function (R13); a function with more than
+// one overload is not read, since a symbol is one function, nor is a thread's own state.
+string | Fail SymbolNamed(Emit e, AsmOperand o) {
+    mut id = ""
+    match o.Values[0] {
+        Name n => id = n.Id
+        else => id = ""
+    }
+
+    if id == "" {
+        Evaluate(e, o.Values[0], NoType())
+        return Fail(o.Line, "asm-operand", "`sym` takes the name of a function or of state outside a function (R11)")
+    }
+
+    at = Find(e, id)
+    if at >= 0 {
+        v = e.Vars[at]
+        if IsState(v) {
+            for s in e.States {
+                if s.Id == id && s.Thread {
+                    return Unsupported(o.Line, "`sym` of a thread's own state (R11, R13)")
+                }
+            }
+
+            return v.Slot
+        }
+
+        v.Read = true
+        return Fail(o.Line, "asm-operand", "`sym` takes a function or state outside a function, and `{id}` is a variable (R11)")
+    }
+
+    foreign = e.CAt[id] ?? -1
+    if foreign >= 0 {
+        return Foreign(e, e.C.Functions[foreign])
+    }
+
+    own = FindFunction(e, id)
+    if own < 0 || e.Overloaded.ContainsKey(id) {
+        if own < 0 {
+            Load(e, Name(o.Line, id))
+        }
+
+        return Unsupported(o.Line, "`sym` of what is no one function of the file and no state (R11)")
+    }
+
+    return Symbol(e, e.Functions[own])
+}
+
+// R11: a register operand: its input, its output's place, and the type its register holds; `asm-operand` for a type the class does not take
+// and for two types of one register that are neither one type nor integers or pointers of one width.
+AsmRegister | Fail RegisterRead(Emit e, AsmOperand o, int at) {
+    word = o.Words[0]
+    mut id = word.Text
+    mut constraint = LetterOf(id)
+    if word.Quoted {
+        view = ViewOfRegister(word.Text)
+        id = view.Class
+        constraint = "\{{view.Of}}"
+    }
+
+    mut taken = NoType()
+    mut given = NoType()
+    mut input = ""
+    mut place = ""
+    loads = (o.Word == "inout" || o.Word == "inlateout") && o.Values.Count == 1
+    if loads {
+        both = AsmPlace(e, o.Values[0], true)
+        taken = both.Type
+        given = both.Type
+        place = both.Ir
+    } else {
+        if o.Word != "out" && o.Word != "lateout" {
+            value = Evaluate(e, o.Values[0], NoType())
+            if value.Type == VoidType() {
+                return Fail(LineOf(o.Values[0]), "syntax", "a call with a `void` success used as a value (O10)")
+            }
+
+            taken = value.Type
+            input = value.Ir
+        }
+
+        last = o.Values[o.Values.Count - 1]
+        if o.Word != "in" && !IsDiscard(last) {
+            written = AsmPlace(e, last, false)
+            given = written.Type
+            place = written.Ir
+        }
+    }
+
+    for type in [taken, given] {
+        if type != NoType() && !GoesInto(id, type) {
+            return Fail(o.Line, "asm-operand", "{Article(type)} does not go into a register of the class `{id}` (R11)")
+        }
+    }
+
+    if taken != NoType() && given != NoType() && taken != given && (AsmWidth(taken) == 0 || AsmWidth(taken) != AsmWidth(given)) {
+        return Fail(o.Line, "asm-operand", "`{o.Word}` takes {Article(taken)} in and {Article(given)} out, and two types of one register are one type, or integers or pointers of one width (R11)")
+    }
+
+    mut held = given
+    if held == NoType() {
+        held = taken
+    }
+
+    holds = RegisterIr(held, id)
+    if input != "" {
+        input = IntoRegister(e, input, taken, holds)
+    }
+
+    return AsmRegister(at, id, constraint, holds, input, loads, taken, given, place)
+}
+
+// The width of an integer or a pointer, 64 for one on x86-64, 0 for another type.
+int AsmWidth(Type type) {
+    if IsPointer(type) || IsCFunction(type) {
+        return 64
+    }
+
+    return Width(type)
+}
+
+// R11: a place an operand writes, a variable that is `mut` (V7), state, or what a pointer points to: its type and its address; a field of a
+// value is not read; another value is `asm-operand`. `read` is whether the operand reads the place too.
+Value | Fail AsmPlace(Emit e, Expr x, bool read) {
+    line = LineOf(x)
+    mut id = ""
+    mut found = Value(NoType(), "", false)
+    mut place = false
+    match x {
+        Name n => id = n.Id
+        Member => return Unsupported(line, "an `asm` output into a field (R11, M4)")
+        Unary u => {
+            if u.Op == "*" {
+                pointer = Evaluate(e, u.Operand, NoType())
+                pointee = Through(e, pointer.Type, line, "`*`")
+                NeedsRaw(e, line, "a write through a raw pointer", "R10")
+                found = Value(pointee, pointer.Ir, false)
+                place = true
+            }
+        }
+        Call c => {
+            if c.Callee == "[]" {
+                target = Evaluate(e, c.Args[0], NoType())
+                if !IsPointer(target.Type) {
+                    return Unsupported(line, "an `asm` output into an item (R11)")
+                }
+
+                found = Element(e, target, c.Args[1], line, line)
+                place = true
+            }
+        }
+        else => place = false
+    }
+
+    if place {
+        return found
+    }
+
+    if id == "" {
+        Evaluate(e, x, NoType())
+        return Fail(line, "asm-operand", "an operand writes a variable, a field or what a pointer points to, or `_` (R11)")
+    }
+
+    at = Find(e, id)
+    if at < 0 || id == "this" {
+        Load(e, Name(line, id))
+        return Unsupported(line, "an `asm` output into a name that is no variable in sight (R11)")
+    }
+
+    v = e.Vars[at]
+    StateRaw(e, v, line)
+    if !v.Mut {
+        return Fail(line, "assign-immutable", "`{id}` was declared without `mut`, and the `asm` writes it (R11, V7)")
+    }
+
+    if read {
+        v.Read = true
+    }
+
+    return Value(v.Type, v.Slot, false)
+}
+
+// R11: the IR type of the register of an operand of a type: a general register holds a `float` or a `double` as the integer of its bits, an
+// `xmm` register an integer or a pointer as the real number of its bits, and an output let go of the widest scalar of its class.
+string RegisterIr(Type type, string id) {
+    vector = id == "xmm_reg"
+    if type == NoType() {
+        if vector {
+            return "<4 x float>"
+        }
+
+        if id == "reg_byte" {
+            return "i8"
+        }
+
+        return "i64"
+    }
+
+    if vector && !IsReal(type) {
+        if AsmWidth(type) == 32 {
+            return "float"
+        }
+
+        return "double"
+    }
+
+    if !vector && type == FloatType() {
+        return "i32"
+    }
+
+    if !vector && type == DoubleType() {
+        return "i64"
+    }
+
+    return Ir(type)
+}
+
+// A value as the type its register holds, its bits unchanged.
+string IntoRegister(Emit e, string value, Type type, string holds) {
+    ir = Ir(type)
+    if ir == holds {
+        return value
+    }
+
+    if ir == "ptr" {
+        bits = Got(e, "ptrtoint ptr {value} to i64")
+        if holds == "i64" {
+            return bits
+        }
+
+        return Got(e, "bitcast i64 {bits} to {holds}")
+    }
+
+    if holds == "ptr" {
+        return Got(e, "inttoptr {ir} {value} to ptr")
+    }
+
+    return Got(e, "bitcast {ir} {value} to {holds}")
+}
+
+// What a register holds as a value of the type of the place it is stored into, its bits unchanged.
+string OutOfRegister(Emit e, string value, string holds, Type type) {
+    ir = Ir(type)
+    if ir == holds {
+        return value
+    }
+
+    if ir == "ptr" {
+        mut bits = value
+        if holds != "i64" {
+            bits = Got(e, "bitcast {holds} {value} to i64")
+        }
+
+        return Got(e, "inttoptr i64 {bits} to ptr")
+    }
+
+    if holds == "ptr" {
+        return Got(e, "ptrtoint ptr {value} to {ir}")
+    }
+
+    return Got(e, "bitcast {holds} {value} to {ir}")
+}
+
+// ---- the emission ---------------------------------------------------------------------------------------------------------
+
+// R11: the letter LLVM's template takes for the form a modifier gives a register: a general register without one is named as its 64 bits, an
+// `xmm` register as its 128.
+string FormOf(string id, string modifier) {
+    if id == "reg_byte" {
+        return ""
+    }
+
+    if id == "xmm_reg" {
+        return match modifier {
+            "y" => ":t"
+            "z" => ":g"
+            else => ":x"
+        }
+    }
+
+    return match modifier {
+        "l" => ":b"
+        "h" => ":h"
+        "x" => ":w"
+        "e" => ":k"
+        else => ":q"
+    }
+}
+
+// R11: the templates as one text, joined by line ends as Rust joins them: `{{` and `}}` a brace, each placeholder the text of its operand,
+// a register's the number of its constraint with its form; under `options(raw)` the text as it is. For LLVM's inline assembly (`inline`)
+// a `$` is written `$$`.
+string Assembled(AsmCheck k, List<string> texts, List<string> classes, bool inline) {
+    verbatim = inline && k.Options.ContainsKey("raw")
+    k.Next = 0
+    mut out = Bytes()
+    for t in k.Whole.Templates {
+        if out.Count > 0 {
+            out.Add(10)
+        }
+
+        text = t.Text.Bytes
+        mut i = 0
+        while i < text.Count {
+            b = text[i]
+            if b == 36 && inline {
+                out.AddRange("$$".Bytes)
+                i = i + 1
+            } else if verbatim || (b != 123 && b != 125) {
+                out.Add(b)
+                i = i + 1
+            } else if i + 1 < text.Count && text[i + 1] == b {
+                out.Add(b)
+                i = i + 2
+            } else {
+                held = PlaceholderAt(text, i)
+                at = OperandNamed(k, held.Operand)
+                if classes[at] != "" {
+                    out.AddRange("$\{{texts[at]}{FormOf(classes[at], held.Modifier)}}".Bytes)
+                } else {
+                    out.AddRange(texts[at].Bytes)
+                }
+
+                i = held.End + 1
+            }
+        }
+    }
+
+    return string.FromUtf8Lossy(out)
+}
+
+// R11, R12: the error of an `asm` that has one: a second one, in its words or in the value of an operand no error stands on, makes it `not
+// supported`, since the C# checker gives both.
+Fail AsmError(Emit e, AsmCheck k) {
+    if k.Faults.Count > 1 {
+        return Unsupported(k.Whole.Line, "an `asm` with more than one error")
+    }
+
+    Operands(e, k) else {
+        Fail => return Unsupported(k.Whole.Line, "an `asm` with more than one error")
+    }
+
+    return k.Faults[0]
+}
+
+// R11: an `asm` statement, a call of an inline-assembly value, as the C# emitter's `EmitAsm` writes it after Rust's compiler: its constraints
+// list the outputs, then the inputs, an `inout` as an output and an input tied to it, then the clobbers; each output is stored after the
+// call, in the order the operands are written.
+void | Fail EmitAsm(Emit e, Asm a) {
+    for o in a.Operands {
+        unread = UnreadOperand(o)
+        if unread != "" {
+            // outside a `raw` block `raw-required` is the statement's one error
+            NeedsRaw(e, a.Line, "an `asm`", "R11")
+            return Unsupported(o.Line, unread)
+        }
+    }
+
+    k = CheckedAsm(a, false)
+    if e.Raw == 0 {
+        Fault(k, a.Line, "raw-required", "an `asm` stands inside a `raw` block (R11)")
+    }
+
+    if k.Faults.Count > 0 {
+        return AsmError(e, k)
+    }
+
+    if e.AsmLine == 0 {
+        e.AsmLine = a.Line
+    }
+
+    read = Operands(e, k)
+    mut texts = read.Texts
+    mut classes = List<string>()
+    for text in texts {
+        classes.Add("")
+    }
+
+    mut constraints = List<string>()
+    mut types = List<string>()
+    mut written = Map<string, int>()
+    mut outputAt = Map<int, int>()
+    for r in read.Registers {
+        o = a.Operands[r.At]
+        classes[r.At] = r.Class
+        if o.Word == "in" {
+            continue
+        }
+
+        if o.Words[0].Quoted {
+            written[ViewOfRegister(o.Words[0].Text).Of] = 1
+        }
+
+        mut early = "=&"
+        if o.Word == "lateout" || o.Word == "inlateout" {
+            early = "="
+        }
+
+        outputAt[r.At] = types.Count
+        texts[r.At] = "{types.Count}"
+        constraints.Add("{early}{r.Constraint}")
+        types.Add(r.Holds)
+    }
+
+    // `clobber_abi`: an output let go of for each register the ABI does not keep and no output names, and a clobber for each one no operand
+    // can name
+    mut clobbers = List<string>()
+    for o in a.Operands {
+        if o.Word == "clobber_abi" {
+            for w in o.Words {
+                for register in Unkept(e, w.Text) {
+                    if written.ContainsKey(register) {
+                        continue
+                    }
+
+                    written[register] = 1
+                    if OnlyClobbered(register) {
+                        clobbers.Add("~\{{register}}")
+                    } else {
+                        constraints.Add("=\{{register}}")
+                        if register.StartsWith("xmm") {
+                            types.Add("<4 x float>")
+                        } else {
+                            types.Add("i64")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    mut inputs = List<string>()
+    mut nextRegister = 0
+    for i in 0..<a.Operands.Count {
+        o = a.Operands[i]
+        if o.Word == "sym" {
+            texts[i] = "$\{{types.Count + inputs.Count}:c}"
+            constraints.Add("s")
+            inputs.Add("ptr {read.Symbols[i]}")
+        } else if IsRegisterWord(o.Word) {
+            r = read.Registers[nextRegister]
+            nextRegister = nextRegister + 1
+            mut input = r.Input
+            if r.Loads {
+                input = IntoRegister(e, Got(e, "load {Ir(r.In)}, ptr {r.Place}"), r.In, r.Holds)
+            }
+
+            if input != "" {
+                if o.Word == "in" {
+                    texts[i] = "{types.Count + inputs.Count}"
+                    constraints.Add(r.Constraint)
+                } else {
+                    constraints.Add("{outputAt[i] ?? 0}")
+                }
+
+                inputs.Add("{r.Holds} {input}")
+            }
+        }
+    }
+
+    constraints.AddRange(clobbers)
+    if !k.Options.ContainsKey("preserves_flags") {
+        constraints.AddRange(["~\{dirflag}", "~\{fpsr}", "~\{flags}"])
+    }
+
+    if !k.Options.ContainsKey("nomem") {
+        constraints.Add("~\{memory}")
+    }
+
+    mut result = "void"
+    if types.Count == 1 {
+        result = types[0]
+    } else if types.Count > 1 {
+        result = "\{ {string.Join(", ", types)} }"
+    }
+
+    // the mark `!srcloc` holds the line of the `asm`, as the C# emitter's does
+    template = Assembled(k, texts, classes, true)
+    call = "call {result} asm{AsmWords(k)} \"{Escaped(template)}\", \"{Escaped(string.Join(",", constraints))}\"({string.Join(", ", inputs)}){AsmAttributes(k)}, !srcloc !\{i64 {a.Line}}"
+    if types.Count == 0 {
+        Line(e, "  {call}")
+    } else {
+        whole = Got(e, call)
+        for r in read.Registers {
+            if r.Place != "" {
+                mut value = whole
+                if types.Count > 1 {
+                    value = Got(e, "extractvalue {result} {whole}, {outputAt[r.At] ?? 0}")
+                }
+
+                stored = OutOfRegister(e, value, r.Holds, r.Out)
+                Line(e, "  store {Ir(r.Out)} {stored}, ptr {r.Place}")
+                values = a.Operands[r.At].Values
+                if IsOwnLocal(e, values[values.Count - 1]) {
+                    EndWeak(e)
+                } else {
+                    Unchangeable(e)
+                }
+            }
+        }
+    }
+
+    if k.Options.ContainsKey("noreturn") {
+        Line(e, "  unreachable")
+        Ended(e)
+    }
+}
+
+// N9: whether a place is a variable the function declares, whose assignment changes no place a call can (EmitAssign).
+bool IsOwnLocal(Emit e, Expr x) {
+    mut own = false
+    match x {
+        Name n => own = Find(e, n.Id) >= 0 && e.Vars[Find(e, n.Id)].Kind == 0
+        else => own = false
+    }
+
+    return own
+}
+
+// R11: the words after `asm` of the call, as the options give them.
+string AsmWords(AsmCheck k) {
+    mut words = ""
+    if !k.Options.ContainsKey("pure") {
+        words = " sideeffect"
+    }
+
+    if !k.Options.ContainsKey("nostack") {
+        words = "{words} alignstack"
+    }
+
+    if !k.Options.ContainsKey("att_syntax") {
+        words = "{words} inteldialect"
+    }
+
+    return words
+}
+
+// R11: the attributes of the call: a `pure` `asm` returns and is of no memory under `nomem` or reads memory under `readonly`; one with an
+// effect and `nomem` touches no memory the program can reach.
+string AsmAttributes(AsmCheck k) {
+    nomem = k.Options.ContainsKey("nomem")
+    if k.Options.ContainsKey("pure") {
+        if nomem {
+            return " nounwind willreturn memory(none)"
+        }
+
+        return " nounwind willreturn memory(read)"
+    }
+
+    if nomem {
+        return " nounwind memory(inaccessiblemem: readwrite)"
+    }
+
+    return " nounwind"
+}
+
+// R11: the registers an ABI of `clobber_abi` does not keep across a call, as Rust lists them for x86-64, in the C# emitter's order.
+List<string> Unkept(Emit e, string abi) {
+    mut found = ["ax", "cx", "dx", "si", "di", "r8", "r9", "r10", "r11"]
+    if abi == "win64" || abi == "efiapi" || (abi != "sysv64" && e.Rt.Windows) {
+        found = ["ax", "cx", "dx", "r8", "r9", "r10", "r11"]
+    }
+
+    for i in 0..<32 {
+        found.Add("xmm{i}")
+    }
+
+    for i in 0..<8 {
+        found.Add("k{i}")
+    }
+
+    found.Add("st")
+    for i in 1..<8 {
+        found.Add("st({i})")
+    }
+
+    for i in 0..<8 {
+        found.Add("mm{i}")
+    }
+
+    for i in 0..<8 {
+        found.Add("tmm{i}")
+    }
+
+    return found
+}
+
+// R11: whether no operand can name a register of `clobber_abi`: those of the classes this compiler reads for no operand.
+bool OnlyClobbered(string register) => !IsRegisterClass(ViewOfRegister(register).Class)
+
+// R12: whether a function of the file is a `naked` one.
+bool IsNaked(Emit e, Function f) => HasNumber(e.C.Naked, f.Line)
+
+// R11: the module of a program for the processor the build compiles for: an `asm`, whose operands are read for x86-64 whatever that is, is not
+// built for 64-bit Arm, as the C# emitter builds none there; a `naked` function, whose `asm` names no register, is.
+Module | Fail Targeted(List<Source> sources, bool release, List<string> allow, Runtime rt) {
+    made = Linkable(sources, release, allow, rt)
+    if rt.Arm && made.AsmLine > 0 {
+        return Unsupported(made.AsmLine, "an `asm`, which the compiler builds for x86-64 alone (R11)")
+    }
+
+    return made
+}
+
+// R12: a `naked` function: its one `asm` as assembly at the module's level under the function's symbol, which the code calls through a
+// declaration, so that it gets no prologue and no epilogue, as the C# emitter's `EmitNaked` writes it for each system and architecture;
+// `naked-not-allowed` without the grant `raw`.
+void | Fail EmitNaked(Emit e, Function f) {
+    if !Has(e.Allow, "raw") {
+        NakedAssembly(e, f) else {
+            Fail => return Unsupported(f.Line, "a `naked` function without the grant `raw` that holds an error too")
+        }
+
+        return Fail(f.Line, "naked-not-allowed", "a `naked` function needs the grant `allow raw`, which this package does not have (R12)")
+    }
+
+    assembly = NakedAssembly(e, f)
+    symbol = BareSymbol(Symbol(e, f))
+    mut lines = List<string>()
+    if e.Rt.Windows {
+        lines.AddRange([".pushsection .text,\"xr\"", ".def \"{symbol}\"", ".scl 3", ".type 32", ".endef", ".p2align 4"])
+    } else {
+        mut mark = "@"
+        if e.Rt.Arm {
+            mark = "%"
+        }
+
+        lines.AddRange([".pushsection .text", ".p2align 4", ".type \"{symbol}\",{mark}function"])
+    }
+
+    lines.Add("\"{symbol}\":")
+    if !e.Rt.Arm {
+        lines.Add(".intel_syntax noprefix")
+    }
+
+    lines.AddRange(assembly.Split("\n"))
+    if !e.Rt.Arm {
+        lines.Add(".att_syntax prefix")
+    }
+
+    if !e.Rt.Windows {
+        lines.Add(".size \"{symbol}\", .-\"{symbol}\"")
+    }
+
+    lines.Add(".popsection")
+    for line in lines {
+        Global(e, "module asm \"{Escaped(line)}\"\n")
+    }
+
+    mut parameters = List<string>()
+    for p in f.Params {
+        parameters.Add(CType(p.Type))
+    }
+
+    Use(e, Symbol(e, f), "declare dso_local {Ir(f.Type)} {Symbol(e, f)}({string.Join(", ", parameters)})")
+}
+
+// A symbol of the IR without its `@` and its quotes.
+string BareSymbol(string symbol) {
+    bytes = symbol.Bytes
+    if bytes.Count > 2 && bytes[1] == 34 {
+        return symbol.Substring(2, bytes.Count - 3)
+    }
+
+    return After(symbol, 1)
+}
+
+// R12: the text of the `asm` that is the body of a `naked` function, `naked-body` for another body, at the first statement that is not that
+// `asm`, or at the function where the body holds none; a `const` its digits and a `sym` its symbol, which `llvm.compiler.used` keeps.
+string | Fail NakedAssembly(Emit e, Function f) {
+    e.InFunction = true
+    e.Class = ""
+    e.Initializing = -1
+    e.Depth = 0
+    StatesInSight(e)
+    Push(e)
+    for k in 0..<f.Params.Count {
+        for j in 0..<k {
+            if f.Params[j].Id == f.Params[k].Id {
+                return Unsupported(f.Params[k].Line, "two parameters of one name")
+            }
+        }
+
+        Fresh(e, f.Params[k].Id, f.Params[k].Line)
+        Declared(e, f.Params[k].Id, f.Params[k].Type, false, 1, f.Params[k].Line)
+    }
+
+    items = f.Body.Items
+    mut line = f.Line
+    mut one = Asm(0, List<AsmPiece>(), List<AsmOperand>())
+    for i in 0..<items.Count {
+        match items[i] {
+            Asm a => {
+                if i == 0 {
+                    one = a
+                } else if line == f.Line {
+                    line = a.Line
+                }
+            }
+            else => {
+                if i == 0 || (i == 1 && one.Line > 0) {
+                    line = StatementLine(items[i])
+                }
+            }
+        }
+    }
+
+    if items.Count != 1 || one.Line == 0 {
+        return Fail(line, "naked-body", "the body of a `naked` function is one `asm` statement (R12)")
+    }
+
+    e.Raw = e.Raw + 1
+    k = CheckedAsm(one, true)
+    if k.Faults.Count > 0 {
+        return AsmError(e, k)
+    }
+
+    read = Operands(e, k)
+    e.Raw = e.Raw - 1
+    mut texts = read.Texts
+    mut classes = List<string>()
+    for i in 0..<texts.Count {
+        classes.Add("")
+        if read.Symbols[i] != "" {
+            texts[i] = "\"{BareSymbol(read.Symbols[i])}\""
+            if !Has(e.AsmUsed, read.Symbols[i]) {
+                e.AsmUsed.Add(read.Symbols[i])
+            }
+        }
+    }
+
+    Pop(e)
+    e.Allocas = ""
+    e.Body = ""
+    return Assembled(k, texts, classes, false)
+}
+
+// R12: the symbols only a `naked` body names, kept from LLVM's removal of what no code reaches.
+void KeepAsmUsed(Emit e) {
+    if e.AsmUsed.Count > 0 {
+        Global(e, "@llvm.compiler.used = appending global [{e.AsmUsed.Count} x ptr] [ptr {string.Join(", ptr ", e.AsmUsed)}], section \"llvm.metadata\"\n")
+    }
+}

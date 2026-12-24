@@ -252,7 +252,7 @@ int SecondLine(int a, int b) {
     return b
 }
 
-// R16: whether a function of the file is one of the C calling convention.
+// R12, R16: whether a function of the file is one of the C calling convention, `extern "C"` or `naked`.
 bool IsOwnC(Emit e, Function f) => HasNumber(e.C.Own, f.Line)
 
 bool HasNumber(List<int> numbers, int number) {
@@ -266,13 +266,18 @@ bool HasNumber(List<int> numbers, int number) {
 }
 
 // R16: a function of the file's own in the C calling convention needs the grant `allow native`; one beside another of its name, with a
-// `mut` parameter or with a type that does not cross to C is not read, as the C# checker reads none.
+// `mut` parameter or with a type that does not cross to C is not read, as the C# checker reads none. A `naked` one needs the grant `raw`
+// in its place (R12), whose error stands where the function is emitted (EmitNaked).
 void | Fail OwnC(Emit e, Function f) {
     if !IsOwnC(e, f) {
         return
     }
 
-    if !Has(e.Allow, "native") {
+    if IsNaked(e, f) {
+        if !Has(e.Allow, "raw") {
+            return
+        }
+    } else if !Has(e.Allow, "native") {
         return Fail(f.Line, "native-not-allowed", "a function of the C calling convention needs the grant `allow native`, which this package does not have (R16)")
     }
 
@@ -349,7 +354,7 @@ void | Fail CDeclared(Emit e) {
         made.Add(CFunction(f.Line, result, f.Id, parameters, f.Variadic, f.Library))
     }
 
-    e.C = CBlocks(e.C.Lines, made, e.C.Own)
+    e.C = CBlocks(e.C.Lines, made, e.C.Own, e.C.Naked)
 }
 
 // F12, D11, R16: the default values of the parameters of the C declarations, each a constant of its parameter's type.

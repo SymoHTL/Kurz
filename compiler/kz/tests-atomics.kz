@@ -53,6 +53,7 @@ test "a compare-exchange gives the value found, as NotExchanged where nothing wa
     check(Writes(InRaw("match cell.CompareExchangeWeak{arms}"), "cmpxchg weak ptr %") && Writes(InRaw("match cell.CompareExchangeWeak{arms}"), "%\"stage1.d.NotExchanged<long>\" = type \{ i64 }"))
     check(Verdict(InRaw("print(cell.CompareExchange(5, 6, MemoryOrder.AcqRel, MemoryOrder.Acquire))")) == "4 unlisted-case")
     check(Verdict("long | NotExchanged<long> F(AtomicLong cell) \{\n    raw \{\n        return cell.CompareExchange(5, 6, MemoryOrder.AcqRel, MemoryOrder.Acquire)\n    }\n}\nprint(1)\n") == "ok true")
+    check(Writes(InRaw("match cell.CompareExchange{arms.Replace("missed.Value", "missed")}"), "c\"NotExchanged \{ Value = \""))
     check(Verdict("data Box(NotExchanged<int> Missed)\nb = Box(NotExchanged<int>(3))\nprint(b.Missed.Value)\n") == "ok true" && Verdict("m = NotExchanged<string>(\"a\")\nprint(m.Value)\n") == "1 not supported")
 }
 

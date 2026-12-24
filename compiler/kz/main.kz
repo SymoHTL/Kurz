@@ -257,8 +257,8 @@ int WriteIr(List<string> files, List<string> allow, Runtime runtime, string outp
     mut code = 1
     match Sources(files) {
         List<Source> sources => {
-            match CompileAll(sources, release, allow, runtime) {
-                Bytes ir => code = Written(output, ir)
+            match Targeted(sources, release, allow, runtime) {
+                Module made => code = Written(output, made.Ir)
                 Fail f => Report(Parts(sources), f)
             }
         }
@@ -294,7 +294,7 @@ int Build(List<string> files, List<string> allow, Runtime runtime, string output
     }
 
     mut code = 1
-    match Linkable(sources, release, allow, runtime) {
+    match Targeted(sources, release, allow, runtime) {
         Module made => {
             ir = made.Ir
             libraries = made.Libraries
@@ -378,7 +378,15 @@ int Clang(Runtime runtime, Bytes ir, string output, List<string> libraries) {
     match Command.New(runtime.Clang).Args(words).Input(ir).Output() {
         ProcessOutput done => code = done.Status.Code
         IoError x => Failure("clang cannot be started", "{x}", "write the runtime's IR again with kurz runtime-ir, which names the clang it finds")
-        ExitError x => Failure("clang did not build the program", Indented(string.FromUtf8Lossy(x.Output.Stderr)), "check that the clang found runs; the compiler accepted the program, so a clang that runs and fails on it is the compiler's defect")
+        ExitError x => {
+            said = string.FromUtf8Lossy(x.Output.Stderr)
+            mut help = "check that the clang found runs; the compiler accepted the program, so a clang that runs and fails on it is the compiler's defect"
+            if RefusesAsm(said) {
+                help = "correct the `asm` its lines show: clang's assembler reads its text, which this compiler does not (R11)"
+            }
+
+            Failure("clang did not build the program", Indented(said), help)
+        }
     }
 
     return code

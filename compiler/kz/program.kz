@@ -136,7 +136,9 @@ class Emit(
     mut CBlocks C,
     mut Map<string, int> CAt,
     mut List<List<Value>> CDefaults,
-    mut List<string> Libraries)
+    mut List<string> Libraries,
+    mut int AsmLine,
+    mut List<string> AsmUsed)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -153,8 +155,9 @@ Bytes | Fail CompileAll(List<Source> sources, bool release, List<string> allow, 
     return module.Ir
 }
 
-// The module of a program, and the libraries its C functions come from (R16), which the link names.
-data Module(Bytes Ir, List<string> Libraries)
+// The module of a program, the libraries its C functions come from (R16), which the link names, and the line of the first `asm` it holds, 0
+// for none, which a build for 64-bit Arm refuses (R11, Targeted).
+data Module(Bytes Ir, List<string> Libraries, int AsmLine)
 
 // F10: the module of a program of the files given, or its first error, at its line among the program's (Parts): each file is read to
 // its own end, so that no construct starts in one file and ends in another, and what they declare is one program's. The names of the C
@@ -180,7 +183,7 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
     mut once = List<int>()
     mut pointed = Map<string, int>()
     mut starts = List<int>()
-    mut whole = Program(List<Function>(), List<Record>(), List<Enumeration>(), List<Alias>(), Block(List<Stmt>()), List<Function>(), false, List<int>(), List<Static>(), List<State>(), CBlocks(List<int>(), List<CFunction>(), List<int>()))
+    mut whole = Program(List<Function>(), List<Record>(), List<Enumeration>(), List<Alias>(), Block(List<Stmt>()), List<Function>(), false, List<int>(), List<Static>(), List<State>(), CBlocks(List<int>(), List<CFunction>(), List<int>(), List<int>()))
     // every file is text before any is parsed, as the C# compiler reads them
     for i in 0..<sources.Count {
         source = sources[i].Text
@@ -259,7 +262,9 @@ Program JoinedProgram(Program a, Program b) {
     declared.AddRange(b.C.Functions)
     mut own = a.C.Own
     own.AddRange(b.C.Own)
-    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own))
+    mut bare = a.C.Naked
+    bare.AddRange(b.C.Naked)
+    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare))
 }
 
 // F5, F10: the top-level code of a program stands in one file, where it starts, and the first statement of a second file that holds
@@ -356,7 +361,7 @@ bool FieldLine(Program program, int line) {
 
 // V5: the lines of the variables a function or the top-level code declares and names nowhere else in it, a name of a lower-case
 // letter before `=` at the start of a line, after `mut` or after a type, which the C# checker finds unread; a name in a hole of a
-// string is named there. The words of each function (`spans`, the place of its first token and of the token after its last) are
+// string is named there, and a name before the `=` of an operand of an `asm` names the operand. The words of each function (`spans`, the place of its first token and of the token after its last) are
 // counted apart, and the words outside every function together, so that a variable one function leaves unread is found where
 // another names a variable of the same name; one unread in a block of a function whose other block declares and reads the same
 // name is not.
@@ -401,7 +406,7 @@ List<int> | Fail Lonely(List<Token> tokens, List<int> spans) {
     for i in 1..<last {
         t = tokens[i]
         before = tokens[i - 1]
-        if IsName(t) && !IsCapital(t) && count["{region[i]} {t.Text}"] == 1 && IsSign(tokens[i + 1], "=") && (Ends(before) || IsWord(before, "mut") || IsTypeWord(before) || IsSign(before, ">") || (i > 1 && IsSign(before, "*") && !Ends(tokens[i - 2]))) {
+        if IsName(t) && !IsCapital(t) && count["{region[i]} {t.Text}"] == 1 && IsSign(tokens[i + 1], "=") && !AtOperand(tokens, i) && (Ends(before) || IsWord(before, "mut") || IsTypeWord(before) || IsSign(before, ">") || (i > 1 && IsSign(before, "*") && !Ends(tokens[i - 2]))) {
             lines.Add(t.Line)
         }
     }
@@ -428,8 +433,8 @@ bool Valued(Type written) {
 
 // E1, Q10: the C# checker gives every error of a file and this compiler the first it meets, so an error it meets is its verdict
 // only where a scan of the file before the walk finds no second one: a variable a function or the top-level code declares and
-// names nowhere else in it, which the checker finds unread (V5), and a function of a value whose end can be reached or whose end
-// this compiler does not decide (F3). Where it finds one, the error is said `not supported`.
+// names nowhere else in it, which the checker finds unread (V5), a function of a value whose end can be reached or whose end
+// this compiler does not decide (F3), and a `naked` function without the grant `raw` (R12). Where it finds one, the error is said `not supported`.
 Fail Alone(Emit e, Fail f) {
     if f.Id == "" {
         return f
@@ -448,8 +453,17 @@ Fail Alone(Emit e, Fail f) {
         }
     }
 
+    if !Has(e.Allow, "raw") {
+        // R12: each `naked` function is an error of its own without the grant `raw`
+        for line in e.C.Naked {
+            if f.Id != "naked-not-allowed" || line != f.Line {
+                others = others + 1
+            }
+        }
+    }
+
     if others > 0 {
-        return Unsupported(f.Line, "`{f.Id}` in a file that holds a second error, a variable named once or a function whose end can be reached")
+        return Unsupported(f.Line, "`{f.Id}` in a file that holds a second error, a variable named once, a function whose end can be reached or a `naked` function without its grant")
     }
 
     return f
@@ -465,7 +479,7 @@ int FirstNode(Runtime rt) {
 }
 
 Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed) {
-    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>())
+    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>())
     for name in rt.Names {
         e.Sees[name] = 1
     }
@@ -480,7 +494,7 @@ Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, R
     }
 
     for g in program.Functions {
-        if Valued(g.Type) && Flow(g.Body) != 1 {
+        if Valued(g.Type) && !HasNumber(program.C.Naked, g.Line) && Flow(g.Body) != 1 {
             e.Reached.Add(g.Line)
         }
     }
@@ -489,7 +503,7 @@ Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, R
         Fail f => return Alone(e, f)
     }
 
-    return Module(made, e.Libraries)
+    return Module(made, e.Libraries, e.AsmLine)
 }
 
 // The file's declarations, its top-level code and its functions, as IR text.
@@ -571,8 +585,14 @@ Bytes | Fail Generated(Emit e, Program program) {
     // `kz.main`, which the runtime's `main` calls: in the object's module where that is linked, so not internal there
     Close(e, "define {linkage}void @kz.main() uwtable{e.Rt.Probe}{main} \{")
     for f in e.Functions {
-        EmitFunction(e, f)
+        if IsNaked(e, f) {
+            EmitNaked(e, f)
+        } else {
+            EmitFunction(e, f)
+        }
     }
+
+    KeepAsmUsed(e)
 
     // Y7: every test is checked as a function is, and a build emits none, so its text leaves the module
     for test in program.Tests {

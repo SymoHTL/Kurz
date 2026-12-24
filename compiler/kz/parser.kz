@@ -109,7 +109,7 @@ string Describe(Token t) {
         return "a number"
     }
 
-    if t.Kind == Tk.Text {
+    if t.Kind == Tk.Text || t.Kind == Tk.Asm {
         return "a string"
     }
 
@@ -140,6 +140,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     mut blocks = List<int>()
     mut declared = List<CFunction>()
     mut own = List<int>()
+    mut bare = List<int>()
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
         t = Peek(c)
@@ -155,6 +156,13 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
             spans.Add(c.Pos)
             f = ParseCOwn(c)
             own.Add(f.Line)
+            functions.Add(f)
+            spans.Add(c.Pos)
+        } else if IsWord(t, "naked") && !IsSign(PeekAt(c, 1), "=") {
+            spans.Add(c.Pos)
+            f = ParseNaked(c)
+            own.Add(f.Line)
+            bare.Add(f.Line)
             functions.Add(f)
             spans.Add(c.Pos)
         } else if StartsState(c) {
@@ -192,7 +200,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
         SkipNewlines(c)
     }
 
-    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own))
+    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare))
 }
 
 // R16: whether a block of C functions starts here, `extern "C" {` or `extern "C" in "lib" {`.
@@ -868,6 +876,12 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                 isMut = true
             }
 
+            word = Peek(c)
+            if IsWord(word, "naked") {
+                ParseNaked(c)
+                return NakedPlace(word)
+            }
+
             n = TypeLength(c, 0)
             if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsSign(PeekAt(c, n + 1), "(") {
                 f = ParseFunction(c)
@@ -1057,6 +1071,12 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
                 isPub = isPub || word.Text == "pub"
                 isStatic = isStatic || word.Text == "static"
                 isMut = isMut || word.Text == "mut"
+            }
+
+            if IsWord(Peek(c), "naked") {
+                word = Peek(c)
+                ParseNaked(c)
+                return NakedPlace(word)
             }
 
             n = TypeLength(c, 0)
@@ -1562,7 +1582,16 @@ Stmt | Fail ParseStatement(Cursor c) {
         return RawBlock(t.Line, body)
     }
 
-    if (word == "Ptr" || word == "SizeOf" || word == "extern") && IsSign(PeekAt(c, 1), "=") {
+    if (word == "asm" || word == "naked") && !IsSign(PeekAt(c, 1), "=") {
+        if word == "asm" {
+            return ParseAsm(c)
+        }
+
+        ParseNaked(c)
+        return NakedPlace(t)
+    }
+
+    if (word == "Ptr" || word == "SizeOf" || word == "extern" || word == "asm" || word == "naked") && IsSign(PeekAt(c, 1), "=") {
         // L12, as ParseDeclare reads a core word where a variable's name stands
         return Fail(t.Line, "reserved-word", "`{word}` is a core word and cannot be the name of a variable (L12)")
     }
