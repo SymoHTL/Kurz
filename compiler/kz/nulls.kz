@@ -1210,6 +1210,8 @@ List<string> Wanted() {
     keys.Add("std.TrimStart.")
     keys.Add("std.TrimEnd.")
     keys.Add("std.Utf8.")
+    keys.Add("std.AsciiCase.")
+    keys.Add("rt.sys.FileSize.")
     keys.Add("std.RunStart.")
     keys.Add("std.RunEnd.")
     keys.Add("rt.common.Allocate.")

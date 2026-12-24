@@ -62,6 +62,16 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
         Alloca(e, "  {slot} = alloca {Ir(want)}\n")
     }
 
+    // C9: a `match` used as a value whose every arm throws is `syntax` at its line, as the C# checker finds it
+    mut gives = !valued
+    for arm in arms {
+        gives = gives || arm.Body.Items.Count == 0
+    }
+
+    if !gives {
+        return Fail(line, "syntax", "a `match` used as a value has an arm that is a value (C9)")
+    }
+
     done = Label(e)
     // N3: each arm starts with what held after the subject, and after the `match` holds what every arm whose end a path reaches keeps,
     // as the C# checker's `CheckMatch` reads it
@@ -251,7 +261,8 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
             Retained(e, given)
         }
 
-        if valued {
+        // C9, O6: an arm of a `match` used as a value that throws gives none, and ends as a statement does
+        if valued && arm.Body.Items.Count == 0 {
             if IsUnion(want) && CallsCases(e, arm.Result) {
                 return Unsupported(arm.Line, "a call with cases as an arm where a union stands")
             }

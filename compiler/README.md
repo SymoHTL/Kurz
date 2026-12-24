@@ -394,7 +394,8 @@ count of a string's block raised and lowered (R1); `rt.common.FormatHex.` and `r
 its format (X13); `rt.common.Order.`, the order of two strings (T32); `std.Find.` and `std.BytesAt.`, a string's search (X1);
 `std.SubstringCut.`, `rt.common.NotCharBoundary.` and `piece.string`, a part of a string checked, its refusal written and the
 part made (X2); `std.TrimStart.` and `std.TrimEnd.`, the ends of a trim (X4), and of a trim of a `char`, `std.RunStart.` and `std.RunEnd.`; the text
-of a `char` (A8), `rt.common.TextOfChar.`, and its bytes in UTF-8, `std.Utf8.`; the block of a list (M9, M11), `std.ListAllocate.`,
+of a `char` (A8), `rt.common.TextOfChar.`, and its bytes in UTF-8, `std.Utf8.`; a string's change of case in ASCII (X3), `std.AsciiCase.`, and the size
+of a file (S6), `rt.sys.FileSize.`; the block of a list (M9, M11), `std.ListAllocate.`,
 `std.ListTakeOver.` and `std.ListOf.`, a block made, `std.ListCount.` and `std.ListItems.`, its count and its items read,
 `std.ListRetain.`, `std.ListRelease.` and `std.ListFree.`, its count raised and lowered and the block freed (R1),
 `std.ListShared.` and `std.ListCopy.`, a block other values hold copied before it changes (M3), `std.ListHasRoom.`,
@@ -629,7 +630,7 @@ the C# checker reads it *(assumed: the record's reading of a case that widens, w
 the print of a union, the text of its case; `match` as a statement and as a value (C4,
 C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with arms of a type, with a name or none, of a literal,
 of an enum's value, `else` and `else` with a name, each arm a statement or a block, and an expression where the `match` gives a
-value; and a call whose result lists cases beside its success, whose success it takes where no type that holds those cases
+value, or a `throw` where another arm gives one (O6); and a call whose result lists cases beside its success, whose success it takes where no type that holds those cases
 stands, and whose other cases leave the function where its result lists them (O1 to O3), or that a postfix `else` takes, after a call of a function or of a member, each
 arm a case's type, with a name or none, or `else`, with a name or none, recovering with a value of the success's type,
 returning, or a `break` or a `continue` of the loop around the call, or, after a `void` success, a statement or a block after
@@ -651,7 +652,7 @@ brackets of its hole, written by the runtime's `FormatHex` and `FormatLong` (X13
 `EndsWith` of a string, given a string or a `char` (X1), `Substring`, given two `int`s, a `long` among them `narrowing-conversion` (T7), whose
 part past the string raises
 `index-out-of-range` and whose cut inside a code point `not-char-boundary` (X2, X10), and `Trim`, `TrimStart` and `TrimEnd`,
-without an argument or of a `char` (X4); and `<`, `<=`, `>` and `>=` on two strings, by their bytes (T32). It reads a `char`, an `i32` of
+without an argument or of a `char` (X4), and `ToLowerAscii` and `ToUpperAscii` (X3); and `<`, `<=`, `>` and `>=` on two strings, by their bytes (T32). It reads a `char`, an `i32` of
 its code point, and its literal, one code point or one escape between two `'`, in a hole of a string too (T21, L7, L16), where a
 literal of none, of several or with no `'` on its line is `syntax` and a wrong escape `unknown-escape`: compared with another
 `char`, by the code points, shown as its text, by the runtime's `TextOfChar` (A8), an arm of a `match`, a default value, the value of a
@@ -769,7 +770,7 @@ after a statement on its line are `syntax`. It reads the label of a loop and the
 `else`, with `duplicate-label`, `label-shares-name`, `label-not-loop` and `unknown-label`, and a `loop` whose breaks give a value (C11), as the whole value
 of an assignment of a variable, a declaration, a `print`, a `return` or a `break`, and as a statement, which drops it, with `break-value`,
 `type-mismatch` and the `syntax` of a `loop` none of whose breaks gives one. It reads
-the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
+the body of a `data` type (D16): its methods, `pub` or not, a `pub` one `virtual` too, which no type overrides here, so that `override` is `override-without-virtual` (K7), each a function of the module whose first
 parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
 as an argument is, called on a value and by its name alone inside another method of the type, where a field named alone is the
 value's, `not-visible` for one without `pub` called outside its type (F9), `redeclared` for a method or a field of the body named as a
@@ -954,7 +955,7 @@ literal, literals it folds, `null`, a value of an enum, a `data` value of such a
 stands in, after its arguments; an argument may name its parameter, the arguments then run in the order written; and a
 constructor whose every parameter has a default is the one without arguments (D11, K14). Its errors are `argument-mismatch`, before an argument's own,
 `default-not-constant` and the default's own (F12, T1). It reads
-`File.ReadAll(path)`, the file's bytes, and `File.WriteAll(path, bytes)`, `void`, with `WriteZero` and the number 0 where fewer
+`File.ReadAll(path)`, the file's bytes, `File.Size(path)`, their count as a `long`, and `File.WriteAll(path, bytes)`, `void`, with `WriteZero` and the number 0 where fewer
 bytes than the count were written (S4), or the case `IoError` of its kind, the system's number and the path, a path with a NUL byte
 `InvalidInput` with the number 0, and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
 words alone where the path is empty, and `Other`'s with the system's number after them (S1, S6); `Sha256.Hash` and `Hex.Encode`
@@ -1060,7 +1061,7 @@ as a text, a time of a
 count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a second method of one name, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
-of a declaration whole or whose variable, of a string, a list or a map, another argument of the call names, `null` as an argument that leaves more than one function of a name to fit, a change of case, `Substring` given a value that is no number, a list's other
+of a declaration whole or whose variable, of a string, a list or a map, another argument of the call names, `null` as an argument that leaves more than one function of a name to fit, `ToLower` and `ToUpper`, a bare `throw` as an arm of a `match` used as a value, `Substring` given a value that is no number, a list's other
 members, a change
 of a list or a map that no variable holds, a field of a `data` value and a field reached through another field among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,

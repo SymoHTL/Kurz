@@ -947,7 +947,8 @@ List<Field> | Fail PrimaryFields(Cursor c) {
 // the value being made, `this`, without `mut`, and whose body returns the value after `=`, as the C# checker's `DeclareDataField`
 // reads it. A method named like a field is `redeclared` (V9), at the method's line where the field of the body stands after it, as
 // the C# checker reads the fields first. A `mut` method takes the value as a `mut` parameter, by its place, and changes it there (M5,
-// M6, MutCall). A `mut` method named `Text`, a method named `Equals` or `GetHashCode`, which section 14 leaves open (K5), and a member
+// M6, MutCall). `virtual` before a `pub` method lets a type that derives give its own (K7), and none here does, so that a call reads the
+// one method; `override` finds nothing to override. A `mut` method named `Text`, a method named `Equals` or `GetHashCode`, which section 14 leaves open (K5), and a member
 // that is no method or field are not read.
 void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods) {
     Take(c)
@@ -965,6 +966,11 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                 isPub = true
             }
 
+            marked = Peek(c)
+            if isPub && (IsWord(marked, "virtual") || IsWord(marked, "override")) {
+                Take(c)
+            }
+
             mut isMut = false
             if IsWord(Peek(c), "mut") {
                 Take(c)
@@ -980,6 +986,11 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
             n = TypeLength(c, 0)
             if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsSign(PeekAt(c, n + 1), "(") {
                 f = ParseFunction(c)
+                if isPub && IsWord(marked, "override") {
+                    // D16, K7: no `data` type with a body derives from another here, so that there is nothing to override
+                    return Fail(f.Line, "override-without-virtual", "`{f.Id}` overrides nothing: `{type}` has no base type (D16, K7)")
+                }
+
                 if isMut && f.Id == "Text" {
                     // A5: the C# checker says `not supported` to it too
                     return Unsupported(f.Line, "a `mut` method named `Text` of a `data` type (D16, A5)")
@@ -997,6 +1008,8 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                 parameters.Add(Param(f.Line, Named(type), "this", isMut))
                 parameters.AddRange(f.Params)
                 methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false))
+            } else if isPub && (IsWord(marked, "virtual") || IsWord(marked, "override")) {
+                return Unsupported(marked.Line, "`{marked.Text}` before a field of the body of a `data` type (D16, F9)")
             } else if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsCapital(PeekAt(c, n)) && (PeekAt(c, n + 1).Kind == Tk.Newline || IsSign(PeekAt(c, n + 1), "}") || IsSign(PeekAt(c, n + 1), "=")) {
                 id = PeekAt(c, n)
                 if IsWord(Peek(c), "void") {
@@ -2356,7 +2369,7 @@ List<MatchArm> | Fail ParseArms(Cursor c, int line, int mode) {
 
 // An arm (C4, C9): a type of the subset, with a name for the value or none; a literal, an integer with a `-` or not, a string,
 // `true` or `false`; a value of an enum, `Plan.Free` (D12); or `else`, with a name or none; then `=>`, which the body may follow on
-// the line after it, and a block, or for a `match` used as a value an expression (C9), for a postfix `else` an expression where a
+// the line after it, and a block, or for a `match` used as a value an expression or a `throw` (C9, O6), for a postfix `else` an expression where a
 // value opens it (O5), else a statement. A union as an arm's type and a deeper path are not read.
 MatchArm | Fail ParseArm(Cursor c, int mode) {
     t = Peek(c)
@@ -2440,9 +2453,15 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
         Take(c)
         body = ParseBlockBody(c)
         braced = true
-    } else if mode == 1 || (mode == 2 && StartsValue(c)) {
+    } else if (mode == 1 && !IsWord(Peek(c), "throw")) || (mode == 2 && StartsValue(c)) {
         result = ParseExpr(c)
     } else {
+        after = PeekAt(c, 1)
+        if mode == 1 && (Ends(after) || IsSign(after, "}") || IsSign(after, ";")) {
+            // O7: `syntax` and `throw-needs-value`, two errors of one line
+            return Unsupported(t.Line, "a bare `throw` as an arm of a `match` used as a value")
+        }
+
         s = ParseStatement(c)
         mut items = List<Stmt>()
         items.Add(s)

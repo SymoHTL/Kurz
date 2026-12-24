@@ -620,6 +620,14 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
         return Trimmed(e, id, target)
     }
 
+    if id == "ToLowerAscii" || id == "ToUpperAscii" {
+        if args.Count > 0 {
+            return Fail(m.Line, "argument-mismatch", "`{id}` takes no argument (X3, F13)")
+        }
+
+        return Recased(e, target, id == "ToUpperAscii")
+    }
+
     if id == "ToLower" || id == "ToUpper" {
         if args.Count > 0 {
             return Fail(m.Line, "argument-mismatch", "`{id}` takes no argument (X3, F13)")
@@ -792,6 +800,16 @@ Value Replaced(Emit e, Value text, Value old, Value replacement) {
     result = Got(e, "call ptr {Fn(e, "std.Replace.")}(ptr {TextBytes(e, text)}, i64 {TextCount(e, text)}, ptr {from.Bytes}, i64 {from.Count}, ptr {into.Bytes}, i64 {into.Count}, ptr {made}, ptr {asked})")
     Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
     return MadeText(e, result, Got(e, "load i64, ptr {made}"), text)
+}
+
+// X3: `s.ToLowerAscii()` and `s.ToUpperAscii()`, the string the standard library's `AsciiCase` makes, or the string itself where nothing
+// changes, as the C# emitter's `EmitStringCase` makes it (MadeText).
+Value Recased(Emit e, Value text, bool upper) {
+    asked = Asked(e)
+    n = TextCount(e, text)
+    result = Got(e, "call ptr {Fn(e, "std.AsciiCase.")}(ptr {TextBytes(e, text)}, i64 {n}, i1 {upper}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    return MadeText(e, result, Got(e, "select i1 {Got(e, "icmp eq ptr {result}, null")}, i64 -1, i64 {n}"), text)
 }
 
 // X2: `s.Substring(start, length)`, the part of the string from the byte at `start`, `length` bytes of it, as the C# emitter's
