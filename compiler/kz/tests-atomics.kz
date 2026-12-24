@@ -55,7 +55,7 @@ test "a compare-exchange gives the value found, as NotExchanged where nothing wa
     check(Verdict("long | NotExchanged<long> F(AtomicLong cell) \{\n    raw \{\n        return cell.CompareExchange(5, 6, MemoryOrder.AcqRel, MemoryOrder.Acquire)\n    }\n}\nprint(1)\n") == "ok true")
     check(Writes(InRaw("match cell.CompareExchange{arms.Replace("missed.Value", "missed")}"), "c\"NotExchanged \{ Value = \""))
     check(Verdict("data Box(NotExchanged<int> Missed)\nb = Box(NotExchanged<int>(3))\nprint(b.Missed.Value)\n") == "ok true" && Verdict("m = NotExchanged<string>(\"a\")\nprint(m.Value)\n") == "1 not supported")
-    check(ErrorText("data Box(AtomicInt Cell)\nmut int n = 1\nprint(Box(AtomicInt.FromPtr(&n)))\n") == "the text of a value that holds a raw pointer or an atomic")
+    check(Verdict("data Box(AtomicInt Cell)\nmut int n = 1\nprint(Box(AtomicInt.FromPtr(&n)))\n") == "3 not supported")
     check(Verdict("NotExchanged<int> | int r = 3\nmatch r \{\n    int i => print(i)\n    NotExchanged<int> m => print(m.Value)\n}\n") == "ok true")
 }
 

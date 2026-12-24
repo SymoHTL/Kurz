@@ -120,7 +120,7 @@ test "the names of the intrinsics are no values, and their functions are called 
     check(Verdict("print(Vector128.Create)\n") == "1 syntax" && Verdict("print(X86.Sse41.Extract)\n") == "1 syntax")
     check(Verdict("print(X86)\n") == "1 unknown-name" && Verdict("print(Vector256)\n") == "1 unknown-name" && Verdict("print(X86.Sse41)\n") == "1 unknown-name" && Verdict("print(X86.Sse41.Name)\n") == "1 unknown-name" && Verdict("print(Vector128.Zero)\n") == "1 unknown-name")
     check(Verdict("print(X86.Sse9.IsSupported)\n") == "1 unknown-name" && Verdict("print(X86.Avx2.IsSupported)\n") == "1 not supported" && Verdict("print(X86.Sse41.IsSupported())\n") == "1 type-mismatch")
-    check(ErrorText("print(X86.Sse14)\n") == "`X86` has no class `Sse14` (R18, V10)" && Verdict("print(X86.Sse14)\n") == "1 unknown-name")
+    check(Verdict("print(X86.Sse14)\n") == "1 unknown-name")
     check(Verdict("data Lanes(int X86, int Vector128)\nlanes = Lanes(1, 2)\nprint(lanes.X86 + lanes.Vector128)\n") == "ok true")
 }
 

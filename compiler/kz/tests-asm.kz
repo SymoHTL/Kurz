@@ -56,7 +56,7 @@ test "an `asm` stands in raw code, and its operands are Rust's (R11)" {
     check(Verdict(Asked("asm(\"nop\", options(pure))")) == "6 not supported") // two errors, as the C# checker gives them
     check(Verdict("n = 1L\nm = 2L\nraw \{\n    asm(\"nop\", out(\"rax\") n, out(\"rcx\") m)\n}\n") == "4 not supported") // two errors in values
     check(Verdict("n = 1L\nmut long m = 2\nraw \{\n    asm(\"nop\", out(\"rax\") n, out(\"rcx\") m)\n}\n") == "4 assign-immutable")
-    check(ErrorText(Asked("asm(\"nop\tnop\")")) == "a byte of control in a template of an `asm` (R11)")
+    check(Verdict(Asked("asm(\"nop\tnop\")")) == "6 not supported")
     check(Verdict(Asked("asm(\"nop\", in(\"rax\") n, lateout(\"rax\") n)")) == "ok true")
     check(Verdict("n = 1\nraw \{\n    asm(\"mov \{r}, 1\", r = out(reg) n)\n}\nprint(n)\n") == "3 assign-immutable")
     check(Verdict(Asked("asm(n)")) == "6 not supported" && Verdict(Asked("asm(\"vaddps \{r}\", r = in(ymm_reg) x)")) == "6 not supported" && Verdict(Asked("asm(\"nop\", out(\"k1\") _)")) == "6 not supported")

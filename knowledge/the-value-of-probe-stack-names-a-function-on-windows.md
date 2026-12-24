@@ -14,8 +14,8 @@ Windows the C# emitter gives a function `uwtable` alone: there the backend calls
 would name the function it calls (`compiler/README.md`).
 
 On 2026-12-16 run 49868413453 of `compiler-windows`, on 521f231 of pull request 855, failed
-`Stage_2_writes_the_ir_stage_1_writes_for_its_own_source_and_every_case_stage_1_reads` (then in `SelfHostTests`, now in
-`SelfHostTestsAlone`) where stage 1 builds its
+`Stage_2_writes_the_ir_stage_1_writes_for_its_own_source_and_every_case_stage_1_reads` (then in `SelfHostTests`, in
+`SelfHostTestsAlone` since issue 933, 2026-12-24) where stage 1 builds its
 own source into stage 2: clang's link said `lld-link: error: undefined symbol: inline-asm`, referenced by `f.Main.18` and 51 more
 references of stage 2's functions. LLVM read the value `inline-asm` as the name of a probe function, which no object defines. The
 runs of `gates` and `compiler-arm` on the same head passed (runs 49868412982 and 49868413160): a build for Linux reads the value as
