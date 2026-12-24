@@ -1128,10 +1128,11 @@ order, and so the reading of "the test build alone where Q3 needs it")*. A case 
 header names alone, since a release build need not keep its recursion as calls (`stack-overflow` in `reference/12-errors.md`) and
 both compilers' programs of it can run to the limit of a run *(assumed)*. A difference is red with the case, both verdicts, the first line that differs and how many lines
 each has (Q5). The count of the cases stage 1 reads has a floor per system that only rises, Linux's measured in the image the
-`gates` job runs in, and 64-bit Arm's that count too, since stage 1's check of a case reads no machine *(assumed)*, which the job
+`gates` job runs in, and 64-bit Arm's that count but for three cases of intrinsics that neither compiler builds there (R18), since
+stage 1's check of a case reads no other property of the machine *(assumed)*, which the job
 `compiler-arm` holds, running the gate among the tests its filter names (`ARM_FILTER` in `tools/compiler_gate.py`) (Q1). On Windows,
-whose runtime runs a program as Linux's does (S17 to S21), the gate holds stage 1 as on Linux, its floor Linux's count, as Arm's,
-which the job `compiler-windows` holds *(assumed: the floor on Windows, read as Arm's, since stage 1's check of a case reads no
+whose runtime runs a program as Linux's does (S17 to S21), the gate holds stage 1 as on Linux, its floor Linux's count,
+which the job `compiler-windows` holds *(assumed: the floor on Windows, since stage 1's check of a case reads no
 machine and the corpus is checked out with LF line ends on every system)*. The constructs stage 1 does not
 read go to the test's log by name, each with the count of the cases that stop at it, and to no file (Q7); a machine without the
 clang of the pinned major fails the gate with the C# compiler's lines (Q9); and a test holds that both compilers write a
