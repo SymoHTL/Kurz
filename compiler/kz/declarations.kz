@@ -139,7 +139,7 @@ void | Fail Declarations(Emit e) {
     for r in e.Records {
         for f in r.Fields {
             if r.Class && HoldsFunction(e, f.Type) {
-                return Unsupported(f.Line, "a field of a class whose value is or holds a function (R9, F15)")
+                e.CountAt[Fielding()] = 1
             }
         }
     }
@@ -1145,6 +1145,7 @@ bool IsClass(Emit e, Type type) {
 // whose steps are a class's fields and not a `data` type's, a `mut` one of its body among them (D16); each type is walked once for
 // each of the two states of the way (`Seen`).
 bool Cycles(Emit e, string id) {
+    // R9: a field that can hold a function reaches what the lambdas of its type take, which are known after the last body (FunctionRings)
     e.Seen = Map<string, int>()
     for f in TheRecord(e, id).Fields {
         if Reaches(e, f.Type, id, f.Mut) {
@@ -1192,10 +1193,61 @@ bool Reaches(Emit e, Type type, string id, bool changed) {
         }
         ListOf l => found = Reaches(e, ItemOf(e, l), id, changed)
         MapOf m => found = Reaches(e, KeyType(e, m.Key), id, changed) || Reaches(e, KeyType(e, m.Value), id, changed)
+        FunOf f => {
+            if !e.Seen.ContainsKey("{f.Key} {changed}") {
+                e.Seen["{f.Key} {changed}"] = 1
+                for taken in TakenAs(e, f.Key) {
+                    if !found && Reaches(e, taken, id, changed) {
+                        found = true
+                    }
+                }
+            }
+        }
         else => found = false
     }
 
     return found
+}
+
+// R9: the mark in `CountAt` of a program with a class whose field can hold a function.
+string Fielding() => "r9 fields"
+
+// R9: the mark in `CountAt` of a lambda that takes variables, its type and theirs, each on a line of its own (MadeLambda).
+string Ringed(string type, List<string> taken) => "r9 lambda\n{type}\n{string.Join("\n", taken)}"
+
+// R9: the types of the variables the program's lambdas of the type take.
+List<Type> TakenAs(Emit e, string type) {
+    mut types = List<Type>()
+    head = Ringed(type, List<string>())
+    for k, one in e.CountAt {
+        if k.StartsWith(head) && one > 0 {
+            parts = After(k, head.Bytes.Count).Split("\n")
+            for part in parts {
+                types.Add(KeyType(e, part))
+            }
+        }
+    }
+
+    return types
+}
+
+// R9, R2: the rings a function closes, judged after the last body, when every lambda of the program is known: a field that can hold a function
+// reaches the classes the lambdas of its type take, and in turn what a function such a lambda takes can be. The C# checker names the class of
+// the ring declared first.
+void | Fail FunctionRings(Emit e) {
+    if !e.CountAt.ContainsKey(Fielding()) {
+        return
+    }
+
+    for r in e.Records {
+        if r.Class && Cycles(e, r.Id) {
+            if e.Derived.Count > 0 {
+                return Unsupported(r.Line, "a reference cycle in a program with a class that derives from another or an interface (R2, K6)")
+            }
+
+            return Fail(r.Line, "reference-cycle", "`{r.Id}` can reach itself through its fields, a `mut` one among them, and what a function a field holds takes (R2, R9)")
+        }
+    }
 }
 
 // K4, K8: whether two instances of the class compare by identity, a class with no `equal by` and a `mut` field or one that holds a

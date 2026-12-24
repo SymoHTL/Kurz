@@ -1024,8 +1024,8 @@ reads it, where a call takes a type argument from it, a generic `data` type with
 that holds itself, through a list too, which the C# compiler reads, a `weak` reference, a raw pointer, an atomic, a vector and an unnamed union
 that is not nullable as a type argument, `null`, or an operator on literals that are no numbers, as an argument a type argument is read from, of functions as values a `mut` and a `move` parameter of a lambda (M7, U12), a lambda in a constructor, in
 the value of a field, in a `raw` block and in code a test of a class of instructions guards, one that takes a variable of a vector's type or whose
-result its body alone gives and is `null`, a change of a variable elsewhere in an expression with a lambda that reads it, one as an argument of a generic call that writes no type arguments, a field of a class that is or
-holds a function (R9), a `static` field that is or holds one (K18), a function type with a `void` parameter, and one with a union in it, or another type in parentheses, as a case of a named union, `==`, `Contains` and `IndexOf` on values that hold a function (D3), a call of what a call or a field gives, a call with another count of arguments than the function takes or
+result its body alone gives and is `null`, a change of a variable elsewhere in an expression with a lambda that reads it, one as an argument of a generic call that writes no type arguments, a lambda of generic
+code that takes variables in a program with a class whose field holds a function (R9), a `static` field that is or holds one (K18), a function type with a `void` parameter, and one with a union in it, or another type in parentheses, as a case of a named union, `==`, `Contains` and `IndexOf` on values that hold a function (D3), a call of what a call or a property gives, a call with another count of arguments than the function takes or
 with one of another type, `Parallel` of a list (Z9), a sort in place, `Sort`, `SortUnstable` or `SortBy`, of a list that a call gives, that a nullable variable holds or that stands in a chain (X8), a side of a
 conditional that a test of a class of instructions guards or that has no type, a jump by a label and the value of a `break` out of a block such a test guards,
 a `loop` inside a larger expression, as an argument of a call and as the value a field or an item is given, one whose breaks stage 1 does not know to be reached, used as a value (F3), a call with cases as the value of a `break`
@@ -1191,7 +1191,8 @@ table)*. A copy of a generic function is named by its type arguments, `@"f.Turn<
 A function as a value is the address of its code and that of a block, as the C# emitter's is: `null` for a lambda that takes nothing, else the count, the address
 of the function that ends the block, `@"stage1.env.1"`, and the values it takes. A lambda's code is `@"f.main.lambda.2.1"`, with the line it
 stands on and its number, and takes the block before its arguments. A block with a value that can hold a function ends on the runtime's work list of
-such blocks (issue 829). A query of a list is a function of the module for its kind and its types, `@"stage1.query.where#int#int"`, which holds the list while
+such blocks (issue 829). The function a field of a class or of a `data` value holds is read with a count of its own and called (F11), and the cycle rule is read a second time
+after the last body, a field that can hold a function reaching what the lambdas of its type take (R9). A query of a list is a function of the module for its kind and its types, `@"stage1.query.where#int#int"`, which holds the list while
 it walks it where it calls a function it is given, as the C# emitter's is; `Sum` and `Any()` are written where they stand. A sort is one too, `@"stage1.sorted.stable#int"`, over the functions
 of Rust's driftsort and ipnsort, which `sorts.kz` holds as texts of the IR written once for each type of an item, after the C# emitter's, with
 whose program's output theirs is compared, and whose texts `$I`, `$M`, `$A` and `$S` stand for the item's type, the type it is moved as, its alignment and its bytes. The value of a

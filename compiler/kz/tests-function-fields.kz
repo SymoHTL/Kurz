@@ -1,0 +1,39 @@
+test "a class's field holds a function, which a call by its name runs (F11, K7)" {
+    button = "class Button(string Name, mut () => void OnClick) \{\n    pub void Click() \{\n        OnClick()\n    }\n}\nb = Button(\"ok\", () => print(\"clicked\"))\n"
+    check(Verdict("{button}b.OnClick()\nb.Click()\nb.OnClick = () => print(\"again\")\nb.OnClick()\nprint(b.Name)\n") == "ok true")
+    check(Verdict("class Op((int, int) => int F)\no = Op((a, b) => a + b)\nprint(o.F(1, 2) + o.F(3, 4))\n") == "ok true")
+    // the field is read with a count of its own, which the statement lets go of after the call
+    check(Writes("{button}b.OnClick()\n", "  call void @\"stage1.release.f(:void)\"(%kz.fn "))
+    check(Verdict("data Op((int) => int F, int N)\np = Op(x => x + 1, 2)\nprint(p.F(p.N))\n") == "ok true")
+}
+
+test "a method of the name stands before the field, and a field that is no function is not called (K7, F11, N2)" {
+    check(Verdict("class A(int N)\na = A(1)\na.N()\n") == "3 type-mismatch")
+    check(Verdict("class A(List<() => int> Fs)\na = A([() => 1])\nprint(a.Fs())\n") == "3 type-mismatch")
+    check(Verdict("class A((() => int)? F)\na = A(null)\nprint(a.F())\n") == "3 nullable-unchecked")
+    check(Verdict("class A((() => int)? F)\na = A(() => 1)\nif a.F != null \{\n    print(a.F())\n}\n") == "ok true")
+    check(Verdict("class A(int N) \{\n    () => int f = One\n}\nint One() => 1\na = A(1)\nprint(a.f())\n") != "ok true")
+}
+
+test "a function a field holds closes a ring through what it takes (R9, R2)" {
+    button = "class Button(string Name, mut () => void OnClick)\nb = Button(\"ok\", () => print(\"clicked\"))\n"
+    check(Verdict("{button}b.OnClick = () => print(b.Name)\nb.OnClick()\n") == "1 reference-cycle")
+    // a lambda of another type is none the field holds, unless one the field holds takes it
+    check(Verdict("{button}(int) => void say = n => print(\"\{b.Name}\{n}\")\nsay(1)\nb.OnClick()\n") == "ok true")
+    check(Verdict("{button}(int) => void say = n => print(\"\{b.Name}\{n}\")\nb.OnClick = () => say(1)\nb.OnClick()\n") == "1 reference-cycle")
+    // a ring through a field without `mut` and another class's `mut` one names the class declared first
+    check(Verdict("class Holder(mut Button? B)\nclass Button(() => void OnClick)\nh = Holder(null)\nb = Button(() => print(h.B == null))\nh.B = b\nb.OnClick()\n") == "1 reference-cycle")
+    // no field of the ring is `mut`
+    check(Verdict("class Button(string Name, () => void OnClick)\nb = Button(\"a\", () => print(1))\nc = Button(\"b\", () => print(b.Name))\nc.OnClick()\n") == "ok true")
+}
+
+test "a lambda of generic code beside such a class, and a ring beside an interface, are not read (R9, K6)" {
+    check(Verdict("class Button(mut () => void OnClick)\n() => T Keep<T>(T x) => () => x\nb = Button(() => print(1))\nb.OnClick()\nk = Keep(1)\nprint(k())\n") == "2 not supported")
+    check(Verdict("interface I \{\n    void Go()\n}\nclass A(mut () => void F) : I \{\n    pub void Go() \{\n        F()\n    }\n}\na = A(() => print(1))\na.F = () => a.Go()\na.F()\n") == "4 not supported")
+}
+
+test "a value that can hold a function through an instance keeps what a lambda in its arguments reads (M7, R9)" {
+    held = "class Box(() => int F)\nBox Wrap(() => int f) => Box(f)\nint Count(() => int f) => f()\nmut xs = [1]\n"
+    check(Verdict("{held}mut bs = List<Box>()\nmut fs = List<Box>()\nfs.Add(Wrap(() => fs.Count))\nprint(bs.Count + xs.Count)\n") != "ok true")
+    check(Verdict("{held}xs.Add(Count(() => xs.Count))\nprint(xs.Count + Wrap(() => 1).F())\n") == "ok true")
+}

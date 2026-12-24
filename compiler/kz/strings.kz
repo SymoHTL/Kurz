@@ -520,6 +520,11 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
         return HandleCall(e, m, target, false)
     }
 
+    called = CalledField(e, m, target.Type)
+    if called >= 0 {
+        return FieldCalled(e, m, target, called)
+    }
+
     if IsClass(e, target.Type) {
         mut rest = List<Expr>()
         for k in 1..<m.Args.Count {

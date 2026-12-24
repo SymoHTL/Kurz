@@ -716,6 +716,7 @@ Bytes | Fail Generated(Emit e, Program program) {
         Global(e, "{Ir(RecordType(r.Id))} = type \{ {string.Join(", ", fields)} }\n")
     }
 
+    FunctionRings(e)
     CountHelpers(e)
     for type in e.Counts {
         if SplitsRelease(e, type) {

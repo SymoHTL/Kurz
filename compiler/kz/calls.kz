@@ -141,8 +141,15 @@ Value | Fail CallOf(Emit e, Call c) {
 
     if InReach(e, c.Callee) >= 0 {
         // K7, F11: a field in reach by its name alone stands before a type, a function and a name every file sees of the name
-        if CanBeCalled(e, TheRecord(e, e.Class).Fields[InReach(e, c.Callee)].Type) {
-            return Unsupported(c.Line, FieldCall())
+        if HoldsFunction(e, TheRecord(e, e.Class).Fields[InReach(e, c.Callee)].Type) {
+            e.Whole = false
+            held = Evaluate(e, Name(c.Line, c.Callee), NoType())
+            if !IsClass(e, RecordType(e.Class)) && !ThroughPlace(e) && IsFunction(held.Type) {
+                Retained(e, held)
+                Loose(e, held)
+            }
+
+            return Invoked(e, c.Line, held, c.Args)
         }
 
         return Fail(c.Line, "type-mismatch", "`{c.Callee}` is a field and no function, and cannot be called (F11)")

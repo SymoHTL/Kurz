@@ -146,10 +146,6 @@ Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
                 return Fail(c.Line, "not-visible", NotVisible(owner, name))
             }
 
-            if CanBeCalled(e, r.Fields[field].Type) {
-                return Unsupported(c.Line, FieldCall())
-            }
-
             return Fail(c.Line, "type-mismatch", "`{name}` is a field of `{owner}` and no function, and cannot be called (F11)")
         }
 
