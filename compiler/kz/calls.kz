@@ -1,0 +1,783 @@
+// N9: a call, which ends what was known of every path a call can change once it ran (Unchangeable), as the C# checker's `CallRan`
+// reads every call; an item, a part, a list literal, a time of a unit and a copy by `with` are no call: a copy changes no path, and
+// the calls among its values end what was known as they run (D5). A call that runs no code of the program and assigns no field, which
+// its own reading marks (`e.Quiet`, Quieted), ends what was known of the paths through a `weak` reference alone (QuietRan).
+Value | Fail EmitCall(Emit e, Call c) {
+    v = CallOf(e, c)
+    quiet = e.Quiet
+    e.Quiet = false
+    if c.Callee != "duration" && !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?[") && !IsWith(c.Callee) {
+        if quiet {
+            QuietRan(e)
+        } else {
+            CallRan(e)
+        }
+    }
+
+    return v
+}
+
+// N9: marks the call whose value `v` is as one that runs no code of the program and assigns no field, once its arguments are read
+// (EmitCall, ChainCall); an argument whose type holds an instance of a class ended what was known where it was read (Handed).
+Value Quieted(Emit e, Value v) {
+    e.Quiet = true
+    return v
+}
+
+// N9: an argument of a member or a conversion the compiler writes: where its type holds an instance of a class or a `weak` reference,
+// whose `==` can run a clause of the program, or a raw pointer, the call ends what was known of every path a call can change, as the C#
+// checker's `AssignsNothing` reads it.
+Value Handed(Emit e, Value v) {
+    e.Seen = Map<string, int>()
+    mut ends = HoldsClass(e, v.Type)
+    e.Seen = Map<string, int>()
+    ends = ends || HoldsPointer(e, v.Type)
+    if ends {
+        Unchangeable(e)
+    }
+
+    return v
+}
+
+// A call of a function of the file (F1, F6), each argument of its parameter's type or an `int` widened to its `long` (T8); of a
+// `data` type, its constructor (EmitRecord). A call of an enum's name is `syntax` (D18).
+Value | Fail CallOf(Emit e, Call c) {
+    if c.Callee.StartsWith("?[") {
+        // N5: an item after `?[`, a value of its own that the caller makes loose (ChainLink)
+        link = ChainLink(e, c)
+        return link.Value
+    }
+
+    if c.Callee.StartsWith("?.") || (c.Callee.StartsWith(".") && c.Args.Count > 0 && InChain(c.Args[0])) {
+        // N5: a call after `?.` or in a chain, a value of its own that the caller makes loose, none of a `void` call (ChainCall)
+        e.Whole = false
+        call = ChainCall(e, c, false)
+        // N9: the chain counted its call, which is not counted a second time as one that can assign a field (EmitCall)
+        return Quieted(e, call.Value)
+    }
+
+    if c.Callee.StartsWith(".") {
+        return EmitMemberCall(e, c)
+    }
+
+    if c.Callee == "duration" {
+        return UnitValue(e, c, NoType())
+    }
+
+    if IsWith(c.Callee) {
+        return EmitWith(e, c)
+    }
+
+    if IsRawForm(c.Callee) {
+        return RawForm(e, c)
+    }
+
+    if c.Callee == ": this" {
+        return Chain(e, c)
+    }
+
+    if c.Callee.StartsWith("[") {
+        return EmitListForm(e, c)
+    }
+
+    if HoldsCFunction(e, c) {
+        return CallThrough(e, c)
+    }
+
+    // D16, V10: in the initializer of a field of the body a method of the type is no name; of a `data` type a function of the file of its
+    // name is called there (DataBody), and of a class it hides that function (K7)
+    named = FindFunction(e, "{e.Class}.{c.Callee}")
+    method = e.Class != "" && e.Initializing < 0 && named >= 0
+    if e.Class != "" && named >= 0 && IsStatic(e.Functions[named]) {
+        // K7, K19: a `static` method of the class by its name alone, in the value of a field too
+        return Called(e, c, e.Functions[named], c.Args, "")
+    }
+
+    if (method && InStatic(e)) || (InStatic(e) && FieldIndex(TheRecord(e, e.Class), c.Callee) >= 0) {
+        return Fail(c.Line, "static-mismatch", NoInstance(c.Callee, e.Class))
+    }
+
+    if StaticHere(e, c.Callee) >= 0 {
+        return Fail(c.Line, "type-mismatch", "`{c.Callee}` is a `static` field and no function, and cannot be called (F11)")
+    }
+
+    if e.Initializing >= 0 && named >= 0 && (FindFunction(e, c.Callee) < 0 || IsClass(e, RecordType(e.Class))) {
+        return Fail(c.Line, "unknown-name", "no `{c.Callee}` is visible here (V10)")
+    }
+
+    if method && IsClass(e, RecordType(e.Class)) {
+        // K7: a method of the instance by its name alone, on `this`, which stands before a function, a type and a name every file sees
+        // of the name
+        Whole(e, c.Line)
+        return MethodCall(e, c, This(e), c.Callee, c.Args)
+    }
+
+    if InReach(e, c.Callee) >= 0 {
+        // K7, F11: a field in reach by its name alone stands before a type, a function and a name every file sees of the name, and none
+        // that stage 1 reads holds a function
+        return Fail(c.Line, "type-mismatch", "`{c.Callee}` is a field and no function, and cannot be called (F11)")
+    }
+
+    if c.Callee == "Bytes" || c.Callee.StartsWith("List<") {
+        return Quieted(e, NewList(e, c))
+    }
+
+    if c.Callee.StartsWith("Map<") {
+        return Quieted(e, NewMap(e, c))
+    }
+
+    if IsIntegerWord(c.Callee) || IsRealWord(c.Callee) {
+        return Quieted(e, Conversion(e, c))
+    }
+
+    if c.Callee.StartsWith("as ") {
+        return Quieted(e, TimeConversion(e, c))
+    }
+
+    if c.Callee == "print" {
+        return Unsupported(c.Line, "`print` as a value")
+    }
+
+    if e.RecordAt.ContainsKey(c.Callee) {
+        return EmitRecord(e, c)
+    }
+
+    if e.EnumAt.ContainsKey(c.Callee) {
+        return Fail(c.Line, "syntax", "a value of an enum is no call of its type (D18)")
+    }
+
+    if e.Overloaded.ContainsKey(c.Callee) && !method {
+        return Called(e, c, Overload(e, c), c.Args, "")
+    }
+
+    declared = e.CAt[c.Callee] ?? -1
+    if declared >= 0 && !method {
+        return CallC(e, c, declared)
+    }
+
+    at = FindFunction(e, c.Callee)
+    if method {
+        if at >= 0 || declared >= 0 {
+            return Unsupported(c.Line, "a call inside a `data` type of a name both a method of it and a function of the file have")
+        }
+
+        if MutMethod(e, RecordType(e.Class), c.Callee) {
+            // M5, D16: a `mut` method of the value by its name alone, on the place `this` is
+            return MutCall(e, c, e.Whole, Name(c.Line, "this"), c.Callee, c.Args)
+        }
+
+        // K7, D16: a method of the value by its name alone, on `this`, a `data` value whole with a count of its own in a `mut` method
+        return MethodCall(e, c, Placed(e, This(e)), c.Callee, c.Args)
+    }
+
+    if at < 0 {
+        return Unsupported(c.Line, "a call of a name that is no function of the file")
+    }
+
+    return Called(e, c, e.Functions[at], c.Args, "")
+}
+
+// F13, F14: the function a call of a name with more than one function picks, by the types of its arguments, each of its own type
+// (ArgumentType), a literal's its own too where more than one function has the name (L10, L17): of those that take as many
+// arguments, each given where its parameter's type is or takes it (Assignable), the same type for a `mut` parameter, the one alone,
+// or among more the one alone whose parameters are the arguments' own types; more is `ambiguous-call` and none
+// `argument-mismatch`, at the call's line, the first of the errors the C# checker gives where an argument holds one inside it. An
+// argument whose type stage 1 does not find before it reads it is read for its own error, which stands alone there (E1), and is not
+// read where it has none.
+Function | Fail Overload(Emit e, Call c) {
+    mut among = List<Function>()
+    for f in e.Functions {
+        if f.Id == c.Callee {
+            among.Add(f)
+        }
+    }
+
+    return Fitting(e, c, among, 0)
+}
+
+// F13: the one of the functions the call picks (Overload), each of whose first `skip` parameters the call gives no argument for: the
+// instance of a constructor (K14).
+Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
+    mut types = List<Type>()
+    for a in c.Args {
+        operand = Unmarked(a)
+        type = ArgumentType(e, operand)
+        mut whole = false
+        match operand {
+            Call k => whole = FindFunction(e, k.Callee) >= 0 && IsUnnamed(e, e.Functions[FindFunction(e, k.Callee)].Type)
+            else => whole = false
+        }
+
+        if type == NoType() && whole {
+            // O4: a call whose result is an unnamed union, which a parameter may keep whole, so that the C# checker weighs the
+            // whole result against each function and reads no case of it as left unhandled
+            return Unsupported(c.Line, "a call of a name with more than one function, of an argument that is a call whose whole result a parameter may keep (O4)")
+        }
+
+        if type == NoType() {
+            Evaluate(e, operand, NoType())
+            return Unsupported(c.Line, "a call of a name with more than one function, of an argument whose type stage 1 does not find before it reads it")
+        }
+
+        types.Add(type)
+    }
+
+    mut fitting = List<int>()
+    mut exact = List<int>()
+    for i in 0..<among.Count {
+        f = among[i]
+        if f.Params.Count == types.Count + skip {
+            mut fits = true
+            mut same = true
+            for k in 0..<types.Count {
+                p = f.Params[k + skip]
+                if (p.Mut && types[k] != p.Type) || !Assignable(e, types[k], p.Type) {
+                    fits = false
+                }
+
+                if types[k] != p.Type {
+                    same = false
+                }
+            }
+
+            if fits {
+                fitting.Add(i)
+                if same {
+                    exact.Add(i)
+                }
+            }
+        }
+    }
+
+    if fitting.Count == 1 {
+        return among[fitting[0]]
+    }
+
+    if fitting.Count > 1 && exact.Count == 1 {
+        return among[exact[0]]
+    }
+
+    if exact.Count > 1 {
+        return Fail(c.Line, "ambiguous-call", "the call fits more than one function exactly (F13)")
+    }
+
+    if fitting.Count > 1 {
+        return Fail(c.Line, "ambiguous-call", "the call fits more than one function, none of them exactly (F13)")
+    }
+
+    return Fail(c.Line, "argument-mismatch", "the call fits none of the functions named `{c.Callee}` (F13)")
+}
+
+// An argument without the `mut` written before it (M7).
+Expr Unmarked(Expr a) {
+    mut operand = a
+    match a {
+        Unary u => {
+            if u.Op == "mut" {
+                operand = u.Operand
+            }
+        }
+        else => operand = a
+    }
+
+    return operand
+}
+
+// F13: the type of an argument as the C# checker weighs it against each function of a name, found before stage 1 reads it: a
+// literal's own, the first type of its ladder that holds it (L10, LadderType), a string's, a `bool`'s, a duration's, a variable's
+// in sight, of its type without `null` where the flow before it shows it not null (N3), a field's of a `data` value or an instance,
+// `!`'s and a comparison's, integer arithmetic's (T8, T28), and the result of
+// a call of a name with one function of the file or of a `data` type's constructor; `NoType()` for every other argument, a value
+// that may be `null` and a call's whole result among them (O4).
+Type ArgumentType(Emit e, Expr x) {
+    mut type = NoType()
+    match x {
+        Num n => {
+            if n.Digits != "" {
+                type = OwnRealType(n)
+            } else if n.Past == "" {
+                type = LadderType(n.Value, n.Suffix)
+            }
+        }
+        Str => type = StringType()
+        Interp => type = StringType()
+        Truth => type = BoolType()
+        Name n => {
+            at = Find(e, n.Id)
+            if at >= 0 {
+                type = ReadType(e, e.Vars[at].Type)
+                if IsNullable(e, type) && e.Known.ContainsKey(e.Vars[at].Slot) {
+                    // N3: a variable the flow before it shows not null, of its type without `null` (Load)
+                    type = NonNull(e, type)
+                }
+            } else if InReach(e, n.Id) >= 0 {
+                // K7: a field of the instance by its name alone, as a member is
+                type = ReadType(e, FieldType(e, RecordType(e.Class), n.Id))
+                if IsNullable(e, type) && e.Known.ContainsKey(PathOf(e, x)) {
+                    type = NonNull(e, type)
+                }
+            } else if StaticHere(e, n.Id) >= 0 {
+                type = e.Statics[StaticHere(e, n.Id)].Type
+            } else if PropertyOf(e, x) >= 0 {
+                type = e.Functions[PropertyOf(e, x)].Type
+            } else {
+                type = CFunctionType(e, n.Id)
+            }
+        }
+        Call c => type = CallType(e, c)
+        Member m => {
+            // K18: `T.F`, a `static` field in sight
+            owner = Root(m.Target)
+            held = e.StaticAt["{owner}.{m.Id}"] ?? -1
+            if Find(e, owner) < 0 && InReach(e, owner) < 0 && StaticHere(e, owner) < 0 && held >= 0 && (e.Statics[held].Pub || e.Class == owner) {
+                return e.Statics[held].Type
+            }
+
+            match ArgumentType(e, m.Target) {
+                DataOf d => {
+                    if e.RecordAt.ContainsKey(d.Name) {
+                        r = TheRecord(e, d.Name)
+                        at = FieldIndex(r, m.Id)
+                        if at >= 0 {
+                            type = ReadType(e, r.Fields[at].Type)
+                            if IsNullable(e, type) && e.Known.ContainsKey(PathOf(e, x)) {
+                                // N3: a field the flow before it shows not null, of its type without `null` (Narrowed)
+                                type = NonNull(e, type)
+                            }
+                        }
+
+                        if PropertyIn(e, d, m.Id) >= 0 {
+                            type = e.Functions[PropertyIn(e, d, m.Id)].Type
+                        }
+                    }
+                }
+                else => type = NoType()
+            }
+        }
+        Unary u => {
+            if u.Op == "!" {
+                type = BoolType()
+            }
+        }
+        Binary b => {
+            mut l = ArgumentType(e, b.Left)
+            mut r = ArgumentType(e, b.Right)
+            if Literal(b.Left) && !Literal(b.Right) && IsInteger(r) {
+                // L17: a literal operand takes the other operand's type
+                l = r
+            } else if Literal(b.Right) && !Literal(b.Left) && IsInteger(l) {
+                r = l
+            }
+
+            if b.Op == "==" || b.Op == "!=" || b.Op == "<" || b.Op == "<=" || b.Op == ">" || b.Op == ">=" || b.Op == "&&" || b.Op == "||" {
+                type = BoolType()
+            } else if (b.Op == "+" || b.Op == "-" || b.Op == "*" || b.Op == "/" || b.Op == "%") && IsInteger(l) && IsInteger(r) {
+                // T9, T28: the operands' common type (CommonInteger), none where they mix the signedness
+                type = CommonInteger(l, r)
+            }
+        }
+        else => type = NoType()
+    }
+
+    if IsNullable(e, type) || IsWeak(type) {
+        return NoType()
+    }
+
+    return type
+}
+
+// F13: the result of a call as an argument (ArgumentType): a duration's (UnitLiteral), a conversion's (T10), a `data` type's
+// constructor's, and a function's of the file, or a method's of the type around the call, that is the one of its name and gives no
+// unnamed union.
+Type CallType(Emit e, Call c) {
+    if c.Callee == "duration" {
+        return DurationType()
+    }
+
+    if IsIntegerWord(c.Callee) || IsRealWord(c.Callee) {
+        // T10: a conversion's
+        return Prim(c.Callee)
+    }
+
+    if c.Callee.StartsWith("SizeOf<") {
+        return LongType()
+    }
+
+    mut id = c.Callee
+    if IsMember(e, id) {
+        // K7: a method of the type around the call stands before a function and a type of its name
+        id = "{e.Class}.{id}"
+    } else if e.RecordAt.ContainsKey(id) {
+        return RecordType(id)
+    }
+
+    if e.CAt.ContainsKey(id) && e.C.Functions[e.CAt[id] ?? 0].Type != VoidType() {
+        return e.C.Functions[e.CAt[id] ?? 0].Type
+    }
+
+    at = FindFunction(e, id)
+    if at < 0 || e.Overloaded.ContainsKey(id) || e.Functions[at].Property || c.Callee.Contains(".") {
+        return NoType()
+    }
+
+    result = e.Functions[at].Type
+    if result == VoidType() || IsUnnamed(e, result) {
+        return NoType()
+    }
+
+    return result
+}
+
+// F1, K7: the call of a function of the file, each argument given as its parameter takes it, after `first`, the instance a method
+// takes as `this`, read before them, where the function is a method; a call with other than an argument for each parameter is not
+// read. M7: a `mut` parameter takes the place of the variable after `mut` (MutArgument), and `mut` stands before its argument and
+// before no other, else `mut-at-call` at the argument's line, after the argument's type, as the C# checker reads them.
+Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
+    whole = e.Whole
+    e.Whole = false
+    mut passed = List<string>()
+    mut skip = 0
+    mut parts = List<string>()
+    if first != "" {
+        // K7, D16: an instance by its address, a `data` value as its type holds it, borrowed for the call; M5: the place of the value a
+        // `mut` method changes (MutCall)
+        skip = 1
+        if first == "new" {
+            // K14: a constructor's instance, whose block is made after the arguments
+            skip = 1
+        } else if IsClass(e, f.Params[0].Type) || f.Params[0].Mut {
+            parts.Add("ptr {first}")
+        } else {
+            parts.Add("{Ir(f.Params[0].Type)} {first}")
+        }
+    }
+
+    if args.Count != f.Params.Count - skip {
+        return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
+    }
+
+    for k in 0..<args.Count {
+        p = f.Params[k + skip]
+        mut operand = args[k]
+        mut marked = false
+        match args[k] {
+            Unary u => {
+                if u.Op == "mut" {
+                    operand = u.Operand
+                    marked = true
+                }
+            }
+            else => marked = false
+        }
+
+        value = Given(e, operand, p.Type)
+        if !Assignable(e, value.Type, p.Type) {
+            return Unsupported(c.Line, "an argument of another type than its parameter's")
+        }
+
+        if p.Mut && !marked {
+            return Fail(LineOf(args[k]), "mut-at-call", "the parameter `{p.Id}` is `mut`: the call writes `mut` before the argument (M7)")
+        }
+
+        if marked && !p.Mut {
+            return Fail(LineOf(args[k]), "mut-at-call", "the parameter `{p.Id}` is not `mut`: no `mut` before the argument (M7)")
+        }
+
+        if marked {
+            place = MutArgument(e, operand, LineOf(args[k]), p, passed, args, k, whole)
+            passed.Add(Root(operand))
+            parts.Add("ptr {place}")
+        } else {
+            given = Convert(e, value, p.Type)
+            parts.Add("{Passed(e, f, p.Type)} {given.Ir}")
+        }
+    }
+
+    mut made = Value(VoidType(), "", false)
+    if first == "new" {
+        mut values = List<string>()
+        for x in FieldsOf(e, f.Params[0].Type) {
+            values.Add("zeroinitializer")
+        }
+
+        made = Value(f.Params[0].Type, MakeBlock(e, f.Params[0].Type, values), false)
+        parts.Insert(0, "ptr {made.Ir}")
+    }
+
+    arguments = string.Join(", ", parts)
+    At(e, c.Line)
+    if first == "new" {
+        Line(e, "  call void {Symbol(e, f)}({arguments})")
+        return made
+    }
+
+    if f.Type == VoidType() {
+        Line(e, "  call void {Symbol(e, f)}({arguments})")
+        return Value(VoidType(), "", false)
+    }
+
+    t = Temp(e)
+    Line(e, "  {t} = call {Ir(f.Type)} {Symbol(e, f)}({arguments})")
+    return Value(f.Type, t, false)
+}
+
+// D2: a `data` value, made by its type's name and an argument for each field in order, each given as its field's type takes it
+// (Coerce), a block's after them all (MakeBlock), then the fields of its body (BodyFields, D16); a call with other than an argument
+// for each field of the primary constructor is `argument-mismatch` (D11), a
+// call of a type without fields, whose value is its bare name, `syntax` (D8). An argument put into the value is counted as R1
+// counts a string a field holds: taken over from its region, or counted once more where something else holds it; a `data` value
+// is a structure in its variable's own place, no block, but where IsBlock reads its type as one (D10).
+Value | Fail EmitRecord(Emit e, Call c) {
+    r = TheRecord(e, c.Callee)
+    if r.Fields.Count == 0 && !r.Class {
+        return Fail(c.Line, "syntax", "the value of `{r.Id}` is the bare name, with no `()` (D8)")
+    }
+
+    if r.Class {
+        f = Constructed(e, c, r, true)
+        if !f.Id.EndsWith(".new 0") {
+            // K14: a constructor of the body, a function given the block that is made after its arguments (Called)
+            made = Called(e, c, f, c.Args, "new")
+            if !f.Pub && e.Class != r.Id {
+                return Fail(c.Line, "not-visible", "the constructor of `{r.Id}` at {Lined(e.Files, f.Line)} has no `pub` and is called outside its class (F9, K14)")
+            }
+
+            return made
+        }
+    }
+
+    return Filled(e, c, r, "")
+}
+
+// D2, K14: the values of the primary constructor's fields and of the body's, in a value of their own, or in the block of the instance
+// `into` where a constructor calls the primary one (Chain).
+Value | Fail Filled(Emit e, Call c, Record r, string into) {
+    // D16: an argument for each field of the primary constructor, which stand before the fields of the body
+    mut primary = 0
+    for f in r.Fields {
+        if !f.Body {
+            primary = primary + 1
+        }
+    }
+
+    if c.Args.Count != primary {
+        return Fail(c.Line, "argument-mismatch", "the call passes {c.Args.Count} arguments to {primary} fields (D11)")
+    }
+
+    type = RecordType(r.Id)
+    block = IsBlock(e, type)
+    mut made = "undef"
+    mut taken = List<string>()
+    mut values = List<string>()
+    for k in 0..<c.Args.Count {
+        f = r.Fields[k]
+        value = Given(e, c.Args[k], f.Type)
+        if Counted(e, value.Type) && !IsLiteral(value.Ir) && !IsHeld(e, value.Ir) {
+            Retained(e, value)
+            e.Held.Add(value)
+        }
+
+        taken.Add(value.Ir)
+        given = Coerce(e, value, f.Type, c.Line)
+        if block {
+            values.Add(given.Ir)
+        } else {
+            t = Temp(e)
+            Line(e, "  {t} = insertvalue {Ir(type)} {made}, {Ir(f.Type)} {given.Ir}, {k}")
+            made = t
+        }
+    }
+
+    if into != "" {
+        for k in 0..<values.Count {
+            Line(e, "  store {Ir(r.Fields[k].Type)} {values[k]}, ptr {FieldAt(e, type, into, k)}")
+        }
+
+        made = into
+    } else if block {
+        // D16: the fields of the body start as zero in the block, as the C# emitter's `Make` writes them
+        while values.Count < r.Fields.Count {
+            values.Add("zeroinitializer")
+        }
+
+        made = MakeBlock(e, type, values)
+    }
+
+    made = BodyFields(e, r, made, c.Line)
+    for ir in taken {
+        mut i = e.Held.Count - 1
+        while i >= 0 && e.Held[i].Ir != ir {
+            i = i - 1
+        }
+
+        if i >= 0 {
+            e.Held.RemoveAt(i)
+        }
+    }
+
+    return Value(type, made, false)
+}
+
+// D16, D5: the fields of a type's body, each given by its initializer (DataBody), called in the order of their declarations with the
+// value as made so far, borrowed for the call, whose result the value takes over, put into the plain value or stored into the block
+// over the zero or the value a copy shares with its source, which it holds no count of, as the C# emitter's `BodyFields` makes them
+// after a construction and after `with`.
+string BodyFields(Emit e, Record r, string made, int line) {
+    type = RecordType(r.Id)
+    mut value = made
+    for i in 0..<r.Fields.Count {
+        f = r.Fields[i]
+        if f.Body && !ByConstructor(e, r.Id, f) {
+            At(e, line)
+            CallRan(e) // N9: the initializer can call any function, in a copy by `with` too
+            given = Got(e, "call {Ir(f.Type)} {Symbol(e, e.Functions[FindFunction(e, "{r.Id}.{f.Id}=")])}({Ir(type)} {value})")
+            if IsBlock(e, type) {
+                Line(e, "  store {Ir(f.Type)} {given}, ptr {FieldAt(e, type, value, i)}")
+            } else {
+                value = Got(e, "insertvalue {Ir(type)} {value}, {Ir(f.Type)} {given}, {i}")
+            }
+        }
+    }
+
+    return value
+}
+
+// D5: a copy of a `data` value with the fields it names set to new values, as the C# emitter's `EmitWith` makes it: the value read,
+// then each field's value in the order written, given as its field's type takes it (Coerce) and taken over or counted once more as an
+// argument of EmitRecord is; then the copy holds those values and a count of each counted value of a field of the primary
+// constructor it keeps, and its fields of the body are computed again (BodyFields, D16). A value of another type is `type-mismatch`
+// and a nullable one `nullable-unchecked` (D5, N2), a field the type does not have `unknown-name` (V10), a field of the body
+// `assign-immutable` (D16), as the C# checker's `CheckWith` reads them; a type laid out as a block (IsBlock) and a field given twice
+// are not read. The
+// value read is
+// borrowed while the fields' values run, as a field read is, and the copy counts the fields it keeps after them: nothing changes the
+// variable it is read from in the statement but the place `this` of a `mut` method is, whose fields are read with a count of their
+// own (Placed), since a function reaches no variable of its caller (F16), a `mut` argument stands only
+// at a call that is its statement whole or the value that declares a variable whole, a method changes the fields of its instance,
+// read with a count of their own (InstanceField), and no variable, and an arm of a postfix `else` inside the expression assigns no
+// counted place declared before it (ArmAssigns, M7); a value that changes the list or the map the value is read from through its
+// `mut` variable, `xs[1] with { Key = xs.RemoveAt(0).Key }`, which the C# checker refuses as `changed-while-held` (M7), is not read.
+Value | Fail EmitWith(Emit e, Call w) {
+    names = w.Callee.Split(" ")
+    root = ChainRoot(w.Args[0])
+    held = Find(e, root)
+    if root != "" && held >= 0 && e.Vars[held].Mut {
+        for k in 1..<w.Args.Count {
+            if ChangesHeld(w.Args[k], root) {
+                return Unsupported(LineOf(w.Args[k]), "a value of `with` that changes the list or the map whose `mut` variable the copied value is read from, which the C# checker reads by M7")
+            }
+        }
+    }
+
+    target = Evaluate(e, w.Args[0], NoType())
+    if IsNullable(e, target.Type) {
+        return Fail(w.Line, "nullable-unchecked", "{Article(target.Type)} copied by `with` without a check (N2)")
+    }
+
+    mut owner = ""
+    match target.Type {
+        DataOf d => owner = d.Name
+        else => owner = ""
+    }
+
+    if owner == "" || IsClass(e, target.Type) {
+        return Fail(w.Line, "type-mismatch", "`with` copies a data value, not {Article(target.Type)} (D5)")
+    }
+
+    type = target.Type
+    if IsBlock(e, type) {
+        return Unsupported(w.Line, "`with` on a value of a `data` type laid out as a block")
+    }
+
+    r = TheRecord(e, owner)
+    mut indexes = List<int>()
+    mut taken = List<string>()
+    mut values = List<string>()
+    for k in 1..<w.Args.Count {
+        i = FieldIndex(r, names[k])
+        if i < 0 {
+            return Fail(LineOf(w.Args[k]), "unknown-name", "`{r.Id}` has no field `{names[k]}` (D5)")
+        }
+
+        if r.Fields[i].Body {
+            // D5, D16: `with` computes the fields of the body again from the copy's; one without `pub` named outside its type is
+            // `assign-immutable` too, and no `not-visible`, as the C# checker's `CheckWith` gives it
+            return Fail(LineOf(w.Args[k]), "assign-immutable", "`{names[k]}` is a field of the body, which its initializer gives (D16)")
+        }
+
+        if indexes.Contains(i) {
+            return Unsupported(LineOf(w.Args[k]), "a field given twice in `with`")
+        }
+
+        f = r.Fields[i]
+        value = Given(e, w.Args[k], f.Type)
+        if Counted(e, value.Type) && !IsLiteral(value.Ir) && !IsHeld(e, value.Ir) {
+            Retained(e, value)
+            e.Held.Add(value)
+        }
+
+        taken.Add(value.Ir)
+        given = Coerce(e, value, f.Type, LineOf(w.Args[k]))
+        indexes.Add(i)
+        values.Add(given.Ir)
+    }
+
+    mut copy = target.Ir
+    for i in 0..<r.Fields.Count {
+        if !indexes.Contains(i) && !r.Fields[i].Body && Counted(e, r.Fields[i].Type) {
+            Retained(e, Value(r.Fields[i].Type, FieldOf(e, type, target.Ir, i), false))
+        }
+    }
+
+    for k in 0..<indexes.Count {
+        t = Temp(e)
+        Line(e, "  {t} = insertvalue {Ir(type)} {copy}, {Ir(r.Fields[indexes[k]].Type)} {values[k]}, {indexes[k]}")
+        copy = t
+    }
+
+    // D16: the fields of the body computed again from the copy, over the values it shares with its source
+    copy = BodyFields(e, r, copy, w.Line)
+
+    for ir in taken {
+        mut i = e.Held.Count - 1
+        while i >= 0 && e.Held[i].Ir != ir {
+            i = i - 1
+        }
+
+        if i >= 0 {
+            e.Held.RemoveAt(i)
+        }
+    }
+
+    return Value(type, copy, false)
+}
+
+// D10, R1: a block of the `data` type from the runtime's `Allocate`, which holds one count, the caller's, the number of its type
+// and the values of its fields, as the C# emitter's `Make` makes it; its last count gives it back to `Free` (DropBody).
+string MakeBlock(Emit e, Type type, List<string> values) {
+    block = BlockIr(TypeName(type))
+    end = Temp(e)
+    size = Temp(e)
+    p = Temp(e)
+    Line(e, "  {end} = getelementptr {block}, ptr null, i32 1")
+    Line(e, "  {size} = ptrtoint ptr {end} to i64")
+    Line(e, "  {p} = call ptr {Fn(e, "rt.common.Allocate.")}(i64 {size})")
+    Line(e, "  store i64 1, ptr {p}")
+    if !IsClass(e, type) || CountsWeak(e, TypeName(type)) {
+        number = Temp(e)
+        Line(e, "  {number} = getelementptr {block}, ptr {p}, i32 0, i32 1")
+        if IsClass(e, type) {
+            // R3: the one weak count all the strong ones hold together
+            Line(e, "  store i64 1, ptr {number}")
+        } else {
+            Line(e, "  store i32 {TagOf(e, type)}, ptr {number}")
+        }
+    }
+
+    fields = FieldsOf(e, type)
+    for i in 0..<values.Count {
+        Line(e, "  store {Ir(fields[i].Type)} {values[i]}, ptr {FieldAt(e, type, p, i)}")
+    }
+
+    return p
+}

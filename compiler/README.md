@@ -520,7 +520,8 @@ ask about it.
 ## The compiler written in Kurz
 
 `kz/` is stage 1 of the compiler written in Kurz, one program of the files of that folder (F10), which this compiler builds (design
-record, section 2: the owner, 2026-12-03 and 2026-12-11, issue 763). `compiler.kz` holds the compiler, and the files whose names start
+record, section 2: the owner, 2026-12-03 and 2026-12-11, issue 763). `compiler.kz` holds the command, the lexer, the parser, the types and the
+statements, each other file one part of what the compiler emits, `calls.kz` or `lists.kz` among them, and the files whose names start
 with `tests` its own `test` blocks:
 
     kurz build compiler/kz -o stage1

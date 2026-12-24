@@ -1,0 +1,318 @@
+// S25: a reading of the monotonic clock, `instant.Now`, the `i64` of its nanoseconds the system's `MonotonicNow` writes into a slot;
+// where the system refuses it the process ends as an allocation the system refused does, with the bytes of a page (O11), as the C#
+// emitter's `EmitMonotonicNow` ends it. The offset `advance` adds (Y10) is a build of `kurz test`'s alone, which stage 1 does not make.
+Value MonotonicNow(Emit e) => ClockNow(e, "rt.sys.MonotonicNow.", InstantType())
+
+// S15: a reading of the wall clock, `timestamp.Now`, its nanoseconds since 1970-01-01 the system's `Now` writes into a slot, ended as
+// `instant.Now` is where the system refuses it, as the C# emitter's `EmitNow` makes it on each target.
+Value WallNow(Emit e) => ClockNow(e, "rt.sys.Now.", TimestampType())
+
+// A reading of a clock, of the type given, by the system's function named, which writes its nanoseconds into a slot or refuses.
+Value ClockNow(Emit e, string clock, Type type) {
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca i64\n")
+    read = Temp(e)
+    ok = Label(e)
+    refused = Label(e)
+    Line(e, "  {read} = call i1 {Fn(e, clock)}(ptr {slot})")
+    Line(e, "  br i1 {read}, label %{ok}, label %{refused}")
+    Open(e, refused)
+    Line(e, "  call void {Fn(e, "rt.common.AllocationFailed.")}(i64 4096)")
+    Line(e, "  unreachable")
+    Open(e, ok)
+    now = Temp(e)
+    Line(e, "  {now} = load i64, ptr {slot}")
+    return Value(type, now, false)
+}
+
+// T38: the nanoseconds of one unit of a constructor of a time of a count, as the C# checker's `TimeFrom` gives them: one for each
+// unit of a duration literal (L14), `duration.FromSeconds` and its siblings, and on a `timestamp` the seconds and the milliseconds
+// since 1970; 0 for a member that is none.
+long TimeScale(string type, string member) {
+    if type == "timestamp" {
+        return match member {
+            "FromUnixSeconds" => 1000000000
+            "FromUnixMilliseconds" => 1000000
+            else => 0
+        }
+    }
+
+    return match member {
+        "FromNanoseconds" => 1
+        "FromMicroseconds" => 1000
+        "FromMilliseconds" => 1000000
+        "FromSeconds" => 1000000000
+        "FromMinutes" => 60000000000
+        "FromHours" => 3600000000000
+        "FromDays" => 86400000000000
+        else => 0
+    }
+}
+
+// T39: the nanoseconds of the unit a duration's `TotalX` member counts in, the unit of `duration.FromX`, 0 for a member that is none.
+long TotalScale(string member) {
+    if !member.StartsWith("Total") {
+        return 0
+    }
+
+    return TimeScale("duration", "From{After(member, 5)}")
+}
+
+// T38: `duration.FromSeconds(n)` and the other constructors of a time of a count (TimeScale), as the C# checker's `CheckTimeFrom`
+// reads them and its emitter's `EmitTimeFrom` writes them: the count's own type picks the form, an integer that widens to `long`
+// the `long` form, multiplied, and any other number the `double` form (TimeOfReal); both raise `overflow` where the time leaves 64
+// bits, in every build (T31). A count of another type is `type-mismatch` (T1), and a constant whose time does not fit
+// `constant-overflow` at the count's line (T6), a `ulong` one decided by the `double` it rounds to; none or more than one count
+// `argument-mismatch` (D11). A call with no value, `null`, a value of a union, `null` among its cases, and a constant this compiler
+// keeps no value of, an operation on real constants, which the C# checker folds, are not read.
+Value | Fail TimeFrom(Emit e, Call m, Type result, long scale) {
+    form = "`{TypeName(result)}{m.Callee}`"
+    if m.Args.Count == 1 {
+        // D11: the one parameter `count`, as the C# checker's call of a function names it
+        return Fail(m.Line, "argument-mismatch", "the parameter `count` gets no argument and has no default (D11)")
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "the call passes {m.Args.Count - 1} arguments to 1 parameter (D11)")
+    }
+
+    x = m.Args[1]
+    line = LineOf(x)
+    mut count = Value(NoType(), "", false)
+    match x {
+        Num n => {
+            if n.Digits == "" {
+                // L10: an integer literal alone, in its type's range past the bound this compiler folds operations in (Bound)
+                count = LoneValue(n, NoType())
+            } else {
+                count = Evaluate(e, x, NoType())
+            }
+        }
+        else => count = Evaluate(e, x, NoType())
+    }
+
+    if count.Type == VoidType() || count.Type == NullType() || IsUnion(count.Type) {
+        return Unsupported(line, "{form} given a call with no value, `null` or a union")
+    }
+
+    if !IsNumberType(count.Type) {
+        return Fail(line, "type-mismatch", "{Article(count.Type)} where a `long` is required (T1, T38)")
+    }
+
+    real = !(IsInteger(count.Type) && Widens(count.Type, LongType()))
+    if IsConstant(x) {
+        if !count.Fixed {
+            return Unsupported(line, "{form} of a real constant this compiler does not fold")
+        }
+
+        mut fits = true
+        if !IsInteger(count.Type) {
+            fits = NanosecondsFit(HexValue(count.Ir), scale)
+        } else {
+            // the constant's digits, of any size, so that a `long` or a `ulong` past the bound this compiler folds in is read too
+            if real {
+                fits = NanosecondsFit(RealOf(count.Ir, false).Bits, scale)
+            } else {
+                k = WideOf(count.Ir)
+                fits = WideFits(Wide(k.Negative, BigTimes(k.Magnitude, scale)), 64)
+            }
+        }
+
+        if !fits {
+            return Fail(line, "constant-overflow", "{form} of the constant does not fit {Article(result)} (T6, T38)")
+        }
+    }
+
+    if real {
+        return TimeOfReal(e, ToReal(e, count, DoubleType()), result, scale, m.Line)
+    }
+
+    whole = Widen(e, count, LongType())
+    if scale == 1 {
+        return Value(result, whole.Ir, false)
+    }
+
+    return Checked(e, "mul", whole, Value(LongType(), "{scale}", true), result, m.Line)
+}
+
+// T38: the time of a `double` count of units of `scale` nanoseconds, as the C# emitter's `EmitTimeFrom` writes it: the count split
+// at its point, its whole units multiplied as a `long` and its fraction's product rounded to the nearest nanosecond, ties to even,
+// where the error of that product (`fma`) decides a product rounded onto a half, so that the double's exact value is rounded once;
+// a count of nanoseconds rounded whole. NaN and an infinity fail the range and raise `overflow`, in every build (T31).
+Value TimeOfReal(Emit e, Value count, Type result, long scale, int line) {
+    Use(e, "llvm.trunc.f64", "declare double @llvm.trunc.f64(double)")
+    Use(e, "llvm.rint.f64", "declare double @llvm.rint.f64(double)")
+    Use(e, "llvm.fma.f64", "declare double @llvm.fma.f64(double, double, double)")
+    least = RealIr(RealOf("-9223372036854775808", false).Bits)
+    most = RealIr(RealOf("9223372036854775808", false).Bits)
+    if scale == 1 {
+        nearest = Got(e, "call double @llvm.rint.f64(double {count.Ir})")
+        RaiseUnless(e, Got(e, "and i1 {Got(e, "fcmp oge double {nearest}, {least}")}, {Got(e, "fcmp olt double {nearest}, {most}")}"), line)
+        return Value(result, Got(e, "fptosi double {nearest} to i64"), false)
+    }
+
+    whole = Got(e, "call double @llvm.trunc.f64(double {count.Ir})")
+    RaiseUnless(e, Got(e, "and i1 {Got(e, "fcmp oge double {whole}, {least}")}, {Got(e, "fcmp olt double {whole}, {most}")}"), line)
+    units = Checked(e, "mul", Value(LongType(), Got(e, "fptosi double {whole} to i64"), false), Value(LongType(), "{scale}", true), result, line)
+    fraction = Got(e, "fsub double {count.Ir}, {whole}")
+    unit = RealIr(RealOf("{scale}", false).Bits)
+    product = Got(e, "fmul double {fraction}, {unit}")
+    error = Got(e, "call double @llvm.fma.f64(double {fraction}, double {unit}, double {Got(e, "fneg double {product}")})")
+    near = Got(e, "call double @llvm.rint.f64(double {product})")
+    off = Got(e, "fsub double {product}, {near}")
+    zero = RealIr(0)
+    one = RealIr(RealOf("1", false).Bits)
+    up = Got(e, "and i1 {Got(e, "fcmp oeq double {off}, {RealIr(RealOf("0.5", false).Bits)}")}, {Got(e, "fcmp ogt double {error}, {zero}")}")
+    down = Got(e, "and i1 {Got(e, "fcmp oeq double {off}, {RealIr(RealOf("-0.5", false).Bits)}")}, {Got(e, "fcmp olt double {error}, {zero}")}")
+    raised = Got(e, "select i1 {up}, double {Got(e, "fadd double {near}, {one}")}, double {near}")
+    rounded = Got(e, "select i1 {down}, double {Got(e, "fsub double {raised}, {one}")}, double {raised}")
+    return Checked(e, "add", units, Value(LongType(), Got(e, "fptosi double {rounded} to i64"), false), result, line)
+}
+
+// T31, T38: a test that raises `overflow` at the line where it does not hold, in every build.
+void RaiseUnless(Emit e, string holds, int line) {
+    fail = Label(e)
+    ok = Label(e)
+    Line(e, "  br i1 {holds}, label %{ok}, label %{fail}")
+    Open(e, fail)
+    Raise(e, "overflow", line)
+    Open(e, ok)
+}
+
+// T39: the nearest `double` of the 128 bits of a `longduration`, ties to even, made of 64-bit conversions as the C# emitter's
+// `WideToDouble` makes it: a count that fits 64 bits converts as one; any other magnitude is shifted right so that its highest bit is
+// bit 63, with bit 0 set where the shift dropped a bit that is not zero, converted, and scaled back by the shift, which is exact.
+string WideToDouble(Emit e, string value) {
+    low = Got(e, "trunc i128 {value} to i64")
+    fits = Got(e, "icmp eq i128 {Got(e, "sext i64 {low} to i128")}, {value}")
+    negative = Got(e, "icmp slt i128 {value}, 0")
+    magnitude = Got(e, "select i1 {negative}, i128 {Got(e, "sub i128 0, {value}")}, i128 {value}")
+    Use(e, "llvm.ctlz.i128", "declare i128 @llvm.ctlz.i128(i128, i1)")
+    zeros = Got(e, "call i128 @llvm.ctlz.i128(i128 {magnitude}, i1 false)")
+    shift = Got(e, "select i1 {fits}, i128 0, i128 {Got(e, "sub i128 64, {zeros}")}")
+    top = Got(e, "trunc i128 {Got(e, "lshr i128 {magnitude}, {shift}")} to i64")
+    dropped = Got(e, "and i128 {magnitude}, {Got(e, "sub i128 {Got(e, "shl i128 1, {shift}")}, 1")}")
+    sticky = Got(e, "zext i1 {Got(e, "icmp ne i128 {dropped}, 0")} to i64")
+    rounded = Got(e, "uitofp i64 {Got(e, "or i64 {top}, {sticky}")} to double")
+    power = Got(e, "bitcast i64 {Got(e, "shl i64 {Got(e, "add i64 {Got(e, "trunc i128 {shift} to i64")}, 1023")}, 52")} to double")
+    scaled = Got(e, "fmul double {rounded}, {power}")
+    signed = Got(e, "select i1 {negative}, double {Got(e, "fneg double {scaled}")}, double {scaled}")
+    return Got(e, "select i1 {fits}, double {Got(e, "sitofp i64 {low} to double")}, double {signed}")
+}
+
+// T38: whether the nanoseconds of a count, a `double`'s bits, of units of `scale` nanoseconds each fit 64 bits (Nanoseconds), as
+// the C# checker's `NanosecondsOf` finds them: less than 2 to the 63rd, or 2 to the 63rd itself where the count is negative; NaN and
+// an infinity fit none.
+bool NanosecondsFit(long bits, long scale) {
+    if int((bits >> 52) & 2047) == 2047 {
+        return false
+    }
+
+    n = Nanoseconds(bits, scale)
+    return BigBits(n) < 64 || (bits < 0 && BigCompare(n, BigShift(BigOf(1), 63)) == 0)
+}
+
+// T38: the magnitude of the nanoseconds of a finite count, a `double`'s bits, of units of `scale` nanoseconds each, the double's
+// exact value rounded to the nearest nanosecond, ties to even, as the C# checker's `NanosecondsOf` rounds it.
+List<long> Nanoseconds(long bits, long scale) {
+    mut exponent = int((bits >> 52) & 2047)
+    mut long mantissa = bits & 4503599627370495
+    if exponent == 0 {
+        // a subnormal: no hidden bit
+        exponent = 1
+    } else {
+        mantissa = mantissa | 4503599627370496
+    }
+
+    // the count is the mantissa times 2 to the power of the exponent less 1075
+    product = BigTimes(BigOf(mantissa), scale)
+    shift = exponent - 1075
+    mut nanoseconds = product
+    if shift >= 0 {
+        nanoseconds = BigShift(product, shift)
+    } else {
+        whole = BigShiftRight(product, 0 - shift)
+        rest = BigSub(product, BigShift(whole, 0 - shift))
+        half = BigCompare(BigShift(rest, 1), BigShift(BigOf(1), 0 - shift))
+        nanoseconds = whole
+        if half > 0 || (half == 0 && whole.Count > 0 && whole[0] % 2 == 1) {
+            nanoseconds = BigMulAdd(whole, 1, 1)
+        }
+    }
+
+    return nanoseconds
+}
+
+// L14, T29: a count with a unit of time (UnitLiteral), typed as the C# checker's `CheckUnit` types it: in the span type that reaches
+// it (SpanReach), `constant-overflow` where it does not fit that type; else a `duration` where it fits one and a `longduration` where
+// it fits that, `constant-overflow` where it fits neither. A fraction that falls on no whole nanosecond is `inexact-literal`.
+Value | Fail UnitValue(Emit e, Call c, Type want) {
+    mut long value = 0
+    mut text = ""
+    match c.Args[0] {
+        Num n => {
+            value = n.Value
+            text = n.Digits
+        }
+        else => value = 0
+    }
+
+    if text == "inexact" {
+        return Fail(c.Line, "inexact-literal", "the fraction does not fall on a whole nanosecond (L14)")
+    }
+
+    reach = SpanReach(e, want)
+    if text == "" {
+        // a `long`, which both span types hold
+        if reach == LongDurationType() {
+            return Value(reach, "{value}", true)
+        }
+
+        return Value(DurationType(), "{value}", true)
+    }
+
+    w = WideOf(text)
+    if reach == DurationType() || (reach == NoType() && WideFits(w, 64)) {
+        if !WideFits(w, 64) {
+            return Fail(c.Line, "constant-overflow", "the duration does not fit a `duration` (T6, T29)")
+        }
+
+        return Value(DurationType(), text, true)
+    }
+
+    if !WideFits(w, 128) {
+        if reach == LongDurationType() {
+            return Fail(c.Line, "constant-overflow", "the duration does not fit a `longduration` (T6, T29)")
+        }
+
+        return Fail(c.Line, "constant-overflow", "the duration fits neither `duration` nor `longduration` (T6, T29)")
+    }
+
+    return Value(LongDurationType(), text, true)
+}
+
+// L17, T29, D9: the span type an expected type reaches a count with a unit of time with, as the C# checker's `Reach` takes it for
+// one: the type itself, or the one case of a union that is a time type, where it is a span type; none for another.
+Type SpanReach(Emit e, Type want) {
+    if IsSpan(want) {
+        return want
+    }
+
+    mut Type found = NoType()
+    if IsUnion(want) {
+        mut count = 0
+        for c in CasesOf(e, want) {
+            if IsTime(TypeName(c)) {
+                found = c
+                count = count + 1
+            }
+        }
+
+        if count != 1 || !IsSpan(found) {
+            found = NoType()
+        }
+    }
+
+    return found
+}

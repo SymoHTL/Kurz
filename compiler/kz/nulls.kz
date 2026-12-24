@@ -1,0 +1,1212 @@
+// ---- `null`, `??` and `mut` arguments (N1, N3, N4, N10, M7) -------------------------------------------------------------------
+
+// N6, N1: the literal `null`, a value of the nullable type that stands where it is given; where no type stands, or a type that holds
+// `null` in another form, it is not read, and where a type without `null` stands it is `type-mismatch`, as the C# checker reads it.
+Value | Fail NullValue(Emit e, Name n, Type want) {
+    if IsWeak(want) {
+        // R3: `null` where a `weak T?` stands, which Given makes the reference's
+        return NullValue(e, n, ReadType(e, want))
+    }
+
+    if IsPointer(want) {
+        // R10: the address 0
+        return Value(want, "null", false)
+    }
+
+    if IsNullable(e, want) {
+        return Value(want, MakeUnion(e, want, NullType(), ""), false)
+    }
+
+    if want == NoType() || want == VoidType() || Holds(e, want, NullType()) {
+        return Unsupported(n.Line, "`null` where no nullable type stands")
+    }
+
+    return Fail(n.Line, "type-mismatch", "`null` where {Article(want)} is required: `null` is a value of nullable types and pointers alone (N6, N1)")
+}
+
+// Whether an expression is the literal `null`.
+bool IsNullName(Expr x) {
+    mut found = false
+    match x {
+        Name n => found = n.Id == "null"
+        else => found = false
+    }
+
+    return found
+}
+
+// N3: the paths a test of an expression shows not null, as the C# checker's `NonNullPaths` gives them: its own path (PathOf), as
+// PathKind keeps it; none for an expression that reads no path. The value a member was read from is known not null where the member
+// is read, so the paths of the values on its way add nothing, but in a chain of `?.` or `?[` (InChain), where each value on its way is
+// not null where the chain's value is not, so that a test of `a?.b != null` or of `xs?[0] != null` shows `a` or `xs` too (N5); a call
+// of the chain ends the walk, as it ends the C# checker's. N9: a path a call can change is shown only where nothing that can assign a field ran since
+// `from`, what EndsOf gave before the expression was read (`e.Ended`; a call that QuietRan counts leaves it as it was), since that may have changed it after the test read it, the other side's in
+// `a.Email == Clear(a)` and the index's in `b.Xs?[Clear(b)] != null`; an expression reads each such path before its own calls. A path
+// through a `weak` reference is shown only where nothing let go of a count since either (`e.Weakened`, EndWeak).
+Map<string, int> TestPaths(Emit e, Expr x, EndCounts from) {
+    mut paths = Map<string, int>()
+    mut Expr at = x
+    mut going = true
+    while going {
+        path = PathOf(e, at)
+        if path != "" {
+            kind = PathKind(e, at)
+            if kind == 1 || (kind == 2 && e.Ended == from.Ended) || (kind == 4 && e.Weakened == from.Weakened) {
+                paths[path] = kind
+            }
+        }
+
+        going = InChain(at)
+        match at {
+            Member m => at = m.Target
+            Call c => {
+                if c.Callee.StartsWith("?[") && c.Args.Count > 0 {
+                    at = c.Args[0]
+                } else {
+                    going = false
+                }
+            }
+            else => going = false
+        }
+    }
+
+    return paths
+}
+
+// N3: the path an expression reads, as the C# checker's `PathOf` gives it: a variable in sight by its slot, which no other variable
+// of its function has, a field of the instance named alone in a method by the slot of `this` and the field's name, and a member of
+// a path by the path, a dot and the member's name; the empty string for any other expression.
+string PathOf(Emit e, Expr x) {
+    mut path = ""
+    match x {
+        Name n => {
+            at = Find(e, n.Id)
+            if at >= 0 {
+                path = e.Vars[at].Slot
+            } else if InReach(e, n.Id) >= 0 && Find(e, "this") >= 0 {
+                path = "{e.Vars[Find(e, "this")].Slot}.{n.Id}"
+            }
+        }
+        Member m => {
+            target = PathOf(e, m.Target)
+            // K7, N9: a property's value is a call's, on no path
+            if target != "" && PropertyIn(e, StepOf(e, m.Target).Type, Bare(m.Id)) < 0 {
+                // N5: a member after `?.` is on the path of the same member after a dot, as the C# checker's `PathOf` reads both
+                path = "{target}.{Bare(m.Id)}"
+            }
+        }
+        else => path = ""
+    }
+
+    return path
+}
+
+// N3, N9: the type a path declares, without `null`, whether it reads a `mut` field of an instance on its way, which a call can
+// assign through another reference (K2), or starts at a `mut` parameter, `this` of a `mut` method of a `data` type among them, whose place
+// a call can assign through the instance that holds it (issue 886), and whether it runs through a `weak` reference or ends at one,
+// whose instance a call can free (R3), as the C# checker's `Steps`, `Changeable` and `ThroughWeak` read them; no type for another expression.
+data Step(Type Type, bool Changeable, bool Weak)
+
+Step StepOf(Emit e, Expr x) {
+    mut step = Step(NoType(), false, false)
+    match x {
+        Name n => {
+            at = Find(e, n.Id)
+            if at >= 0 {
+                step = Step(e.Vars[at].Type, e.Vars[at].Kind == 1 && e.Vars[at].Mut, false)
+            } else if InReach(e, n.Id) >= 0 {
+                f = TheRecord(e, e.Class).Fields[InReach(e, n.Id)]
+                // D16: a `mut` field of a `data` type's body is no field of an instance, which another reference assigns, but what a `mut`
+                // method reads through `this` is in its caller's place
+                step = Step(f.Type, ThroughPlace(e) || (f.Mut && TheRecord(e, e.Class).Class), false)
+            }
+        }
+        Member m => {
+            before = StepOf(e, m.Target)
+            mut owner = ""
+            match before.Type {
+                DataOf d => owner = d.Name
+                else => owner = ""
+            }
+
+            if owner != "" && e.RecordAt.ContainsKey(owner) && FieldIndex(TheRecord(e, owner), Bare(m.Id)) >= 0 {
+                r = TheRecord(e, owner)
+                f = r.Fields[FieldIndex(r, Bare(m.Id))]
+                step = Step(f.Type, before.Changeable || (r.Class && f.Mut), before.Weak)
+            }
+        }
+        else => step = Step(NoType(), false, false)
+    }
+
+    held = step.Weak || IsWeak(step.Type)
+    read = ReadType(e, step.Type)
+    if IsNullable(e, read) {
+        return Step(NonNull(e, read), step.Changeable, held)
+    }
+
+    return Step(read, step.Changeable, held)
+}
+
+// N9: what a path known not null is kept as: 4 where it runs through a `weak` reference, which a call ends and so does whatever lets go
+// of a count (Unweak), 2 where a call can change it (StepOf), 1 otherwise.
+int PathKind(Emit e, Expr x) {
+    step = StepOf(e, x)
+    if step.Weak {
+        return 4
+    }
+
+    if step.Changeable {
+        return 2
+    }
+
+    return 1
+}
+
+// N7: an assignment of the path ends what was known of it and of every path through it, as the C# checker's `EndNarrowing` reads
+// it; a `mut` argument, which ends it there too, reaches none here, since stage 1 says `not supported` to a `mut` parameter of any
+// type but a list or a map, which hold no path `e.Known` keeps.
+void EndNarrowing(Emit e, string path) {
+    mut kept = Map<string, int>()
+    for k, v in e.Known {
+        if k != path && !k.StartsWith("{path}.") {
+            kept[k] = v
+        }
+    }
+
+    e.Known = kept
+}
+
+// N9: a call, or an assignment after its value, ends what was known of every path a call can change (PathKind), as the C# checker's
+// `EndChangeableNarrowing` reads it, and counts among them (`e.Ended`), so that a test it runs in shows no such path that the test read
+// before it (TestPaths).
+void Unchangeable(Emit e) {
+    e.Ended = e.Ended + 1
+    e.Weakened = e.Weakened + 1
+    mut kept = Map<string, int>()
+    for k, v in e.Known {
+        if !CallEnds(v) {
+            kept[k] = v
+        }
+    }
+
+    e.Known = kept
+}
+
+// Whether a call ends what is known of a path of the kind (PathKind).
+bool CallEnds(int kind) => kind == 2 || kind == 4
+
+// N9: a call ran, which ends what was known of every path a call can change (Unchangeable) and which a condition counts (Unweakened), as
+// the C# checker's `CallRan` reads it.
+void CallRan(Emit e) {
+    e.Ran = e.Ran + 1
+    Unchangeable(e)
+}
+
+// N9: a call that runs no code of the program and assigns no field ran, `print(1)` among them, which ends what was known of the paths
+// through a `weak` reference alone and which a condition counts, as the C# checker's `QuietCallRan` reads it (section 4, the owner,
+// 2026-12-23, issue 905, comment 7985405503, "Only ones that matter (Recommended)").
+void QuietRan(Emit e) {
+    e.Ran = e.Ran + 1
+    EndWeak(e)
+}
+
+// N9, R3: what lets go of a count and assigns no field ends what was known of the paths through a `weak` reference alone, and counts
+// among what ended them (`e.Weakened`, TestPaths), as the C# checker's `EndWeakNarrowing` reads it.
+void EndWeak(Emit e) {
+    e.Weakened = e.Weakened + 1
+    e.Known = Unweak(e.Known)
+}
+
+// N9: how often what was known of the paths a call can change ended (`e.Ended`), and of those through a `weak` reference
+// (`e.Weakened`), before an expression was read (TestPaths).
+data EndCounts(int Ended, int Weakened)
+
+EndCounts EndsOf(Emit e) => EndCounts(e.Ended, e.Weakened)
+
+// N9, R3: what is known less every path through a `weak` reference, as the C# checker's `Unweak` gives it: the end of a block that
+// declares a variable, and a write of an item or an entry, let go of counts, which can end the instance.
+Map<string, int> Unweak(Map<string, int> known) {
+    mut kept = Map<string, int>()
+    for k, v in known {
+        if v != 4 {
+            kept[k] = v
+        }
+    }
+
+    return kept
+}
+
+// N9: what a condition shows, less every path through a `weak` reference where a call ran in it since `ran`, what `e.Ran` was before it:
+// a count let go of at the condition's end can end the instance before the block runs, as the C# checker's `ConditionTests` reads it.
+Map<string, int> Unweakened(Emit e, Map<string, int> shown, int ran) {
+    if e.Ran == ran {
+        return shown
+    }
+
+    return Unweak(shown)
+}
+
+// N7, M5: a call of a `mut` method on the value at `path` ends what was known of every path through it, and nothing of the path itself,
+// whose value stays one of its type, as the C# checker's `EndNarrowing` reads such a call.
+void EndThrough(Emit e, string path) {
+    mut kept = Map<string, int>()
+    for k, v in e.Known {
+        if !k.StartsWith("{path}.") {
+            kept[k] = v
+        }
+    }
+
+    e.Known = kept
+}
+
+// N3, N7: a read of a field of a nullable type, as the type it makes nullable where the flow before it shows its path not null, its
+// case's value read from its room, as the C# checker's `Narrowed` types it. A `weak` place is read as the strong
+// value it gives first (Strong, R3).
+Value | Fail Narrowed(Emit e, Expr read, Value place) {
+    field = Strong(e, place)
+    path = PathOf(e, read)
+    if !IsNullable(e, field.Type) || path == "" || !e.Known.ContainsKey(path) {
+        return field
+    }
+
+    return Payload(e, field, NonNull(e, field.Type))
+}
+
+// N3: a value a test, a `match`, `??` or `?.` reads the case of: a variable or a path of fields known not null is read as the
+// nullable type it has, so that a second test reads as the first did, as the C# checker's `CheckNullable` reads it. What was known
+// is put back whole after the read of a path, which runs no call; any other value keeps what its calls ended.
+Value | Fail Tested(Emit e, Expr x) {
+    known = e.Known
+    path = PathOf(e, x)
+    if path == "" {
+        return Evaluate(e, x, NoType())
+    }
+
+    e.Known.Remove(path)
+    tested = Evaluate(e, x, NoType())
+    e.Known = known
+    return tested
+}
+
+// N3: a test's value, of a `bool`, with what it shows where it is true and where it is false, which the condition that reads that
+// value takes (Showing).
+Value Shows(Emit e, Value v, Map<string, int> whenTrue, Map<string, int> whenFalse) {
+    e.TestIr = v.Ir
+    e.WhenTrue = whenTrue
+    e.WhenFalse = whenFalse
+    return v
+}
+
+// N3: what a condition of the value `v` shows where it is true (`which`) or false, as the C# checker's `Tests` reads it: what the
+// test whose value it is showed (Shows); nothing where it is the value of no test.
+Map<string, int> Showing(Emit e, Value v, bool which) {
+    if v.Ir != e.TestIr || !v.Ir.StartsWith("%") {
+        return Map<string, int>()
+    }
+
+    if which {
+        return e.WhenTrue
+    }
+
+    return e.WhenFalse
+}
+
+// N7: after an assignment to the path `path` (PathOf), of the type `declared`, of a value of the type `given`: nothing known of it or
+// of a path through it holds, and where its type is nullable and the value's is not, it is known not null, `kind` as PathKind gives
+// it, as the C# checker's `Assigned` reads it.
+void Assigned(Emit e, string path, Type declared, Type given, int kind) {
+    EndNarrowing(e, path)
+    if IsNullable(e, declared) && !IsNullable(e, given) {
+        e.Known[path] = kind
+    }
+}
+
+// N3: `x == null` and `x != null`, whether the value is of the case `null`, as the C# emitter's `EmitNullTest` reads it, and what
+// each shows (Shows); an order with `null` is `type-mismatch`, as a comparison of `null` with a value that is not nullable is, both at
+// the comparison's line, as the C# checker's `CompareNullable` reads them.
+Value | Fail NullTest(Emit e, Binary b, Expr other) {
+    from = EndsOf(e)
+    v = Tested(e, other)
+    if IsPointer(v.Type) {
+        // R10: a pointer holds `null` itself, the address 0
+        if IsNullName(b.Left) {
+            return ComparePointers(e, b.Op, "null", v.Ir)
+        }
+
+        return ComparePointers(e, b.Op, v.Ir, "null")
+    }
+
+    if !IsNullable(e, v.Type) {
+        if v.Type == VoidType() || v.Type == NoType() || IsUnion(v.Type) {
+            return Unsupported(b.Line, "a comparison with `null` of a value of a union or of a call with no value")
+        }
+
+        return Fail(b.Line, "type-mismatch", "`null` compares with a nullable value or a pointer, not with {Article(v.Type)} (N6, N1)")
+    }
+
+    if b.Op != "==" && b.Op != "!=" {
+        return Fail(b.Line, "type-mismatch", "`{b.Op}` orders no `null`: a nullable value is tested with `==` and `!=` (N3, T18)")
+    }
+
+    mut test = "eq"
+    if b.Op == "!=" {
+        test = "ne"
+    }
+
+    t = Got(e, "icmp {test} i8 {Tag(e, v)}, {TagOf(e, NullType())}")
+    if b.Op == "!=" {
+        return Shows(e, Value(BoolType(), t, false), TestPaths(e, other, from), Map<string, int>())
+    }
+
+    return Shows(e, Value(BoolType(), t, false), Map<string, int>(), TestPaths(e, other, from))
+}
+
+// N10, N2: an operator with a nullable operand: `==` and `!=` lifted, `null` equal to `null` alone and two values compared as their
+// types compare them, as the C# checker's `Comparison` reads them after it takes the types the operands make nullable; under any other
+// operator the operand is `nullable-unchecked` at the operator's line, a variable the flow before it shows not null being read as its
+// type without `null` (Load). N3: where the two are equal, a nullable side beside one whose type has no `null` is not null (Shows), as
+// the C# checker's `NonNullBeside` reads it; `leftFrom` and `rightFrom` are what `EndsOf` gave before each side was read (TestPaths).
+Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right, EndCounts leftFrom, EndCounts rightFrom) {
+    mut nullable = left.Type
+    if !IsNullable(e, nullable) {
+        nullable = right.Type
+    }
+
+    if b.Op != "==" && b.Op != "!=" {
+        return Fail(b.Line, "nullable-unchecked", "{Article(nullable)} under `{b.Op}` without a check (N2)")
+    }
+
+    mut a = left.Type
+    if IsNullable(e, a) {
+        a = NonNull(e, a)
+    }
+
+    mut c = right.Type
+    if IsNullable(e, c) {
+        c = NonNull(e, c)
+    }
+
+    if HoldsWeak(e, a) || HoldsWeak(e, c) {
+        return WeakEqual(b.Line, b.Op)
+    }
+
+    if HoldsRaw(e, a) || HoldsRaw(e, c) {
+        return RawEqual(b.Line, b.Op)
+    }
+
+    if ComparesMap(e, a) || ComparesMap(e, c) {
+        return Unsupported(b.Line, "`{b.Op}` on nullable values that hold a map")
+    }
+
+    mut common = a
+    if a != c {
+        if (a == IntType() && c == LongType()) || (a == LongType() && c == IntType()) {
+            common = LongType()
+        } else {
+            return Unsupported(b.Line, "`{b.Op}` on a nullable value and a value of another type")
+        }
+    }
+
+    slot = NewSlot(e, "i1")
+    none = TagOf(e, NullType())
+    mut leftNull = "false"
+    if IsNullable(e, left.Type) {
+        leftNull = Got(e, "icmp eq i8 {Tag(e, left)}, {none}")
+    }
+
+    mut rightNull = "false"
+    if IsNullable(e, right.Type) {
+        rightNull = Got(e, "icmp eq i8 {Tag(e, right)}, {none}")
+    }
+
+    values = Label(e)
+    done = Label(e)
+    // `null` is equal to `null` alone
+    Line(e, "  store i1 {Got(e, "and i1 {leftNull}, {rightNull}")}, ptr {slot}")
+    Line(e, "  br i1 {Got(e, "or i1 {leftNull}, {rightNull}")}, label %{done}, label %{values}")
+    Open(e, values)
+    mut l = left
+    if IsNullable(e, left.Type) {
+        l = Payload(e, left, a)
+    }
+
+    mut r = right
+    if IsNullable(e, right.Type) {
+        r = Payload(e, right, c)
+    }
+
+    same = EqualOf(e, common, Widen(e, l, common).Ir, Widen(e, r, common).Ir, true)
+    Line(e, "  store i1 {same}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    mut result = Got(e, "load i1, ptr {slot}")
+    mut beside = Map<string, int>()
+    if IsNullable(e, left.Type) && !IsNullable(e, right.Type) {
+        beside = TestPaths(e, b.Left, leftFrom)
+    } else if IsNullable(e, right.Type) && !IsNullable(e, left.Type) {
+        beside = TestPaths(e, b.Right, rightFrom)
+    }
+
+    if ComparesByClause(e, common) {
+        Unchangeable(e)
+    }
+
+    if b.Op == "!=" {
+        result = Got(e, "xor i1 {result}, true")
+        return Shows(e, Value(BoolType(), result, false), Map<string, int>(), beside)
+    }
+
+    return Shows(e, Value(BoolType(), result, false), beside, Map<string, int>())
+}
+
+// N4: `a ?? b`, the value of `a`'s case where it is not null, counted once more, and `b` otherwise, which runs only there and lets go of
+// what it makes there, as the C# emitter's `EmitCoalesce` makes it; the result is of `a`'s type without `null` where `b` goes there, else
+// of `a`'s type, as the C# checker's `CheckCoalesce` reads it: `b` is read with `a`'s type standing there; an `a` that is not nullable is
+// `type-mismatch` at the operator's line, a `b` that is a call with a `void` success `syntax` at its line and one of another type
+// `type-mismatch` there. A value of its own, a loose value of the region.
+Value | Fail EmitCoalesce(Emit e, Binary b) {
+    mut left = Value(NoType(), "", false)
+    match b.Left {
+        Call c => {
+            if c.Callee == "[" {
+                left = Evaluate(e, b.Left, NoType())
+            } else {
+                // O2, N8: a call whose result is a union of outcomes stands for its success, which the C# checker reads here whole
+                whole = EmitCall(e, c)
+                if IsUnnamed(e, whole.Type) && !IsNullable(e, whole.Type) {
+                    return Unsupported(b.Line, "`??` after a call whose result is a union of outcomes")
+                }
+
+                left = Strong(e, Loose(e, whole))
+            }
+        }
+        else => left = Tested(e, b.Left)
+    }
+
+    if !IsNullable(e, left.Type) {
+        if left.Type == VoidType() || left.Type == NoType() || IsUnion(left.Type) {
+            return Unsupported(b.Line, "`??` after a value of a union or a call with no value")
+        }
+
+        return Fail(b.Line, "type-mismatch", "`??` needs a nullable left side; {Article(left.Type)} is not one (N4)")
+    }
+
+    inner = NonNull(e, left.Type)
+    other = Label(e)
+    some = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i8 {Tag(e, left)}, {TagOf(e, NullType())}")}, label %{other}, label %{some}")
+    Open(e, other)
+    Enter(e)
+    // N4: `b` runs where `a` is null alone, so after it holds what held before it and it kept
+    before = e.Known
+    right = Given(e, b.Right, left.Type)
+    e.Known = Common(before, e.Known)
+    mut result = left.Type
+    if Assignable(e, right.Type, inner) {
+        result = inner
+    } else if !Assignable(e, right.Type, left.Type) {
+        if right.Type == VoidType() {
+            return Fail(LineOf(b.Right), "syntax", "a call with a `void` success used as a value (O10)")
+        }
+
+        if right.Type == NoType() || IsUnion(right.Type) {
+            return Unsupported(LineOf(b.Right), "a value of a union on the right of `??` where its left side's type does not stand")
+        }
+
+        if IsInteger(right.Type) && IsInteger(inner) {
+            return Fail(LineOf(b.Right), "narrowing-conversion", "{Article(right.Type)} on the right of `??` where {Article(inner)} is required (N4, T7)")
+        }
+
+        return Fail(LineOf(b.Right), "type-mismatch", "{Article(right.Type)} on the right of `??` where {Article(inner)} is required (N4, T1)")
+    }
+
+    slot = NewSlot(e, Ir(result))
+    given = Convert(e, Owned(e, right), result)
+    Line(e, "  store {Ir(result)} {given.Ir}, ptr {slot}")
+    Leave(e)
+    Line(e, "  br label %{done}")
+    Open(e, some)
+    if result == left.Type {
+        Retained(e, left)
+        Line(e, "  store {Ir(result)} {left.Ir}, ptr {slot}")
+    } else {
+        payload = Payload(e, left, inner)
+        Retained(e, payload)
+        Line(e, "  store {Ir(result)} {Convert(e, payload, result).Ir}, ptr {slot}")
+    }
+
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Loose(e, Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false))
+}
+
+// N5: whether an expression is a link of a chain of `?.` or `?[`, as the C# checker's `InChain` reads it: `a?.M`, `a?.M(x)` and
+// `xs?[i]`, and a member or a call of a member read from a link, so that the chain goes on through its members and their calls. A
+// member after `?.` keeps the mark in its name, `?M`, a call after it is the call of `?.M`, and an item after `?[` is the call of `?[]`
+// (ParsePrimary).
+bool InChain(Expr x) {
+    mut found = false
+    match x {
+        Member m => found = m.Id.StartsWith("?") || InChain(m.Target)
+        Call c => found = c.Callee.StartsWith("?[") || c.Callee.StartsWith("?.") || (c.Callee.StartsWith(".") && c.Args.Count > 0 && InChain(c.Args[0]))
+        else => found = false
+    }
+
+    return found
+}
+
+// N5: a member's name without the mark of `?.` (ParsePrimary).
+string Bare(string id) {
+    if id.StartsWith("?") {
+        return id.Substring(1, id.Bytes.Count - 1)
+    }
+
+    return id
+}
+
+// N5: a link of a chain (InChain), a value of its own, and the type of what it read before the chain made that nullable, which a
+// member after it is read from, as the C# checker's `chainMembers` keeps it.
+data Link(Value Value, Type Own)
+
+// N5: `a?.M` is `null` where `a` is and its member `M` otherwise, and `xs?[i]` is `null` where the list is and its item at `i`
+// otherwise, the index run only where the list is not null; a member after either is
+// read from the link before it, `null` where that is, so that the rest of the chain is skipped, as the C# emitter's `EmitChainMember`
+// and `EmitConditionalIndex` make them (section 4, the owner, 2026-10-30). The value is the member's or the item's type made
+// nullable, or its own where that is nullable (N1), and holds a count of its own where it is counted, so that a call or a statement
+// that changes what it was read from leaves it whole (`knowledge/a-borrow-outlives-its-source.md`). `?.` and `?[` after a value whose
+// type has no `null` are `type-mismatch`, a member after them read from a nullable one is `nullable-unchecked` (N2) unless the flow
+// shows its path not null (N3), and a part after `?[` and `?[` on a map are not supported, as the C# checker's `CheckChainMember` and
+// `CheckConditionalIndex` read them, and so is an index that changes the list or the map whose `mut` variable the chain starts at,
+// `ls[0]?[ls.RemoveAt(1)?.Count ?? 0]`, which the C# checker refuses as `changed-while-held` (M7, ChainChangesHeld); a call after `?.`
+// or in the chain is ChainCall's.
+Link | Fail ChainLink(Emit e, Expr x) {
+    mut Expr target = x
+    mut id = ""
+    mut line = 0
+    mut item = Call(0, "", List<Expr>())
+    match x {
+        Member m => {
+            target = m.Target
+            id = m.Id
+            line = m.Line
+        }
+        Call k => {
+            if !k.Callee.StartsWith("?[") {
+                return ChainCall(e, k, false)
+            }
+
+            target = k.Args[0]
+            line = k.Line
+            item = k
+        }
+        else => return Unsupported(LineOf(x), "a chain of `?.` of this form")
+    }
+
+    mut sign = "?."
+    if item.Callee != "" {
+        sign = "?["
+    }
+
+    mut whole = Value(NoType(), "", false)
+    mut from = NoType()
+    if id.StartsWith("?") || item.Callee != "" {
+        whole = Tested(e, target)
+        if !IsNullable(e, whole.Type) {
+            if whole.Type == VoidType() || whole.Type == NoType() || IsUnion(whole.Type) {
+                return Unsupported(line, "`{sign}` after a value of a union or of a call with no value")
+            }
+
+            return Fail(line, "type-mismatch", "`{sign}` needs a nullable left side; {Article(whole.Type)} is not one (N5)")
+        }
+
+        from = NonNull(e, whole.Type)
+    } else {
+        before = ChainLink(e, target)
+        whole = Loose(e, before.Value)
+        from = before.Own
+        // a member the flow shows not null was read as its type without `null` (Narrowed), so a nullable one here is unchecked
+        if IsNullable(e, from) {
+            return Fail(line, "nullable-unchecked", "`{id}` is read from {Article(from)} without a check (N2)")
+        }
+    }
+
+    if item.Callee != "" {
+        if item.Callee != "?[]" {
+            return Unsupported(line, "a part after `?[` (N5, M9)")
+        }
+
+        if IsMap(from) {
+            return Unsupported(line, "`?[` on a map (N5, M9)")
+        }
+
+        if from == StringType() {
+            return Fail(line, "string-index", "a string is indexed through `.Bytes` or `.Chars` (T15)")
+        }
+
+        if !IsList(from) {
+            return Fail(line, "type-mismatch", "{Article(from)} is not indexed (M9)")
+        }
+
+        if ChainChangesHeld(e, item) {
+            return Unsupported(line, HeldChange())
+        }
+    }
+
+    stop = Label(e)
+    go = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i8 {Tag(e, whole)}, {TagOf(e, NullType())}")}, label %{stop}, label %{go}")
+    Open(e, go)
+    Enter(e)
+    payload = Payload(e, whole, from)
+    mut own = NoType()
+    mut v = Value(NoType(), "", false)
+    if item.Callee != "" {
+        v = ListItem(e, Call(line, "[]", item.Args), payload)
+        own = v.Type
+    } else {
+        read = MemberOfValue(e, Member(line, target, Bare(id)), payload)
+        own = read.Type
+        v = Owned(e, read)
+    }
+
+    if IsUnion(own) && !IsNullable(e, own) {
+        return Unsupported(line, "a value of a union after `{sign}`")
+    }
+
+    mut result = own
+    if !IsNullable(e, own) {
+        result = Nullable(e, own)
+    }
+
+    slot = NewSlot(e, Ir(result))
+    Line(e, "  store {Ir(result)} {Convert(e, v, result).Ir}, ptr {slot}")
+    Leave(e)
+    Line(e, "  br label %{done}")
+    Open(e, stop)
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, NullType(), "")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Link(Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false), own)
+}
+
+// N5: `a?.M(x)` is `null` where `a` is, its arguments not run, and otherwise the call of `M` on `a`'s case, read as the same call of a
+// member (MemberCallOn), its result made nullable, a `T?` as it is, and a call in the chain, after a member, an item or a call of it,
+// is read from the link before it as a member is, `null` where that is, so that the rest of the chain is skipped, as the C# checker's
+// `CheckChainCall` and the C# emitter's `EmitChainCall` read and make them (section 4, the owner, 2026-11-24, #624, comment
+// 7130490403); a `void` call gives no value and stands as a statement (O10). The call ran, for what the flow knows of a path a call can
+// change (N9). The receiver is the link's case, borrowed as the target of any member's call is: a link after the first holds a count of
+// its own (ChainLink), a field of an instance is read with a count of its own to the statement's end (InstanceField), and no argument
+// changes a variable or a path of `data` fields from one, since stage 1 reads a `mut` argument only at a call that is its statement
+// whole (WholeCall), refuses an assignment in an arm of `else` inside an expression (ArmAssigns), reads no change of a list or a
+// map by a member through a nullable variable or path, which it says `not supported` to as a change of a list or a map that no
+// variable holds (MemberCallOn), and says `not supported` to an argument that changes the list or the map whose `mut` variable the
+// chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)` and `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`,
+// which the C# checker refuses as `changed-while-held` (M7, ChainChangesHeld), and of a map one whose call's target is a list a field of
+// the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker reads. A member that changes a list or a map is MutChainCall's. A result of an unnamed
+// union of outcomes is kept whole, `null` added among its cases, where `keep` holds, as the subject of `match` keeps it (O4, EmitMatch);
+// another result of a union is not read.
+Link | Fail ChainCall(Emit e, Call c, bool keep) {
+    target = c.Args[0]
+    conditional = c.Callee.StartsWith("?.")
+    mut id = After(c.Callee, 1)
+    mut whole = Value(NoType(), "", false)
+    mut from = NoType()
+    if conditional {
+        id = After(c.Callee, 2)
+        whole = Tested(e, target)
+        if !IsNullable(e, whole.Type) {
+            if whole.Type == VoidType() || whole.Type == NoType() || IsUnion(whole.Type) {
+                return Unsupported(c.Line, "`?.` after a value of a union or of a call with no value")
+            }
+
+            return Fail(c.Line, "type-mismatch", "`?.` needs a nullable left side; {Article(whole.Type)} is not one (N5)")
+        }
+
+        from = NonNull(e, whole.Type)
+    } else {
+        before = ChainLink(e, target)
+        whole = Loose(e, before.Value)
+        from = before.Own
+        // a member the flow shows not null was read as its type without `null` (Narrowed), so a nullable one here is unchecked
+        if IsNullable(e, from) {
+            return Fail(c.Line, "nullable-unchecked", "`{id}` is read from {Article(from)} without a check (N2)")
+        }
+    }
+
+    if ChainChangesHeld(e, c) {
+        return Unsupported(c.Line, HeldChange())
+    }
+
+    if (IsList(from) && IsChange(id)) || (IsMap(from) && (id == "Remove" || id == "Clear")) {
+        return MutChainCall(e, c, conditional, id, from)
+    }
+
+    stop = Label(e)
+    go = Label(e)
+    done = Label(e)
+    none = Got(e, "icmp eq i8 {Tag(e, whole)}, {TagOf(e, NullType())}")
+    Line(e, "  br i1 {none}, label %{stop}, label %{go}")
+    Open(e, go)
+    Enter(e)
+    mut made = MemberCallOn(e, Call(c.Line, ".{id}", c.Args), Payload(e, whole, from))
+    // N9: as EmitCall reads a call; the mark is taken off here, since a chain is read where no EmitCall is too (ChainLink)
+    quiet = e.Quiet
+    e.Quiet = false
+    if quiet {
+        QuietRan(e)
+    } else {
+        CallRan(e)
+    }
+
+    if made.Type == VoidType() {
+        Leave(e)
+        Line(e, "  br label %{done}")
+        Open(e, stop)
+        Line(e, "  br label %{done}")
+        Open(e, done)
+        return Link(made, VoidType())
+    }
+
+    if IsWeak(made.Type) {
+        made = Owned(e, Strong(e, Loose(e, made)))
+    }
+
+    called = made.Type
+    if IsUnion(called) && !IsNullable(e, called) && !(keep && IsUnnamed(e, called)) {
+        return Unsupported(c.Line, "a value of a union after `?.` or in a chain of `?.` or `?[`")
+    }
+
+    mut result = called
+    if !IsNullable(e, called) {
+        result = Nullable(e, called)
+    }
+
+    slot = NewSlot(e, Ir(result))
+    kept = Owned(e, Loose(e, made))
+    Line(e, "  store {Ir(result)} {Convert(e, kept, result).Ir}, ptr {slot}")
+    Leave(e)
+    Line(e, "  br label %{done}")
+    Open(e, stop)
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, NullType(), "")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Link(Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false), called)
+}
+
+// N5, M5: a member that changes a list or a map after `?.` or in a chain, its count of arguments and their types read first, as
+// EmitListCall and EmitMapCall read them: after `?.` on a call's value or on a variable without `mut`, and after a call of the chain,
+// it is `mut-required`, since no `mut` variable reaches the value, as the C# checker's `ChainReceiver` and `MutPlace` read it; on a
+// place it changes the place the chain names, which stage 1 does not read.
+Link | Fail MutChainCall(Emit e, Call c, bool conditional, string id, Type from) {
+    count = c.Args.Count - 1
+    if IsList(from) {
+        item = ItemType(e, from)
+        if (id == "Clear" && count != 0) || ((id == "Add" || id == "AddRange" || id == "RemoveAt") && count != 1) || (id == "Insert" && count != 2) {
+            return Fail(c.Line, "argument-mismatch", "`{id}` is given another count of arguments than it takes (D11)")
+        }
+
+        if id == "Add" {
+            Coerce(e, Given(e, c.Args[1], item), item, c.Line)
+        } else if id == "AddRange" {
+            Coerce(e, Given(e, c.Args[1], ItemList(item)), ItemList(item), c.Line)
+        } else if id != "Clear" {
+            Coerce(e, Given(e, c.Args[1], IntType()), IntType(), c.Line)
+            if id == "Insert" {
+                Coerce(e, Given(e, c.Args[2], item), item, c.Line)
+            }
+        }
+    } else if id == "Clear" && count != 0 {
+        return Fail(c.Line, "argument-mismatch", "`Clear` takes no argument (M9)")
+    } else if id == "Remove" {
+        if count != 1 {
+            return Fail(c.Line, "argument-mismatch", "`Remove` takes the key alone (M9)")
+        }
+
+        key = KeyOfMap(e, from)
+        Coerce(e, Given(e, c.Args[1], key), key, c.Line)
+    }
+
+    mut kind = "map"
+    if IsList(from) {
+        kind = "list"
+    }
+
+    mut placeless = false
+    mut unchangeable = ""
+    match c.Args[0] {
+        Call k => placeless = !k.Callee.StartsWith("[") && !k.Callee.StartsWith("?[")
+        Name n => {
+            at = Find(e, n.Id)
+            if conditional && at >= 0 && !e.Vars[at].Mut {
+                unchangeable = n.Id
+            }
+        }
+        else => placeless = false
+    }
+
+    if placeless || PropertyOf(e, c.Args[0]) >= 0 {
+        return Fail(c.Line, "mut-required", "`{id}` changes the {kind} it is called on, and only a value reachable through a `mut` variable changes (M5)")
+    }
+
+    if unchangeable != "" {
+        return Fail(c.Line, "mut-required", "`{id}` changes the {kind} it is called on, and `{unchangeable}` was declared without `mut` (M5)")
+    }
+
+    return Unsupported(c.Line, "a member that changes a list or a map after `?.` or in a chain of `?.` or `?[`, which changes the place the chain names (N5, M5)")
+}
+
+// M7, M5: whether a statement's call is the whole statement, or the whole value a declaration gives its variable: a call of a function
+// of the file, which a `mut` argument is passed to with no value of the statement held while it changes its variable (Called), or of a
+// member, which may be a `mut` method that changes the variable it is called on (MutCall).
+bool WholeCall(Emit e, Expr x) {
+    mut whole = false
+    match x {
+        Call c => whole = c.Callee.StartsWith(".") || (!c.Callee.StartsWith("[") && (FindFunction(e, c.Callee) >= 0 || (e.Class != "" && MutMethod(e, RecordType(e.Class), c.Callee))))
+        else => whole = false
+    }
+
+    return whole
+}
+
+// M7: whether an expression names the variable, or may: a part of it that this compiler does not walk counts as one that does.
+bool Mentions(Expr x, string id) {
+    mut found = false
+    match x {
+        Name n => found = n.Id == id
+        Call c => {
+            for a in c.Args {
+                if !found && Mentions(a, id) {
+                    found = true
+                }
+            }
+        }
+        Unary u => found = Mentions(u.Operand, id)
+        Binary b => found = Mentions(b.Left, id) || Mentions(b.Right, id)
+        Member m => found = Mentions(m.Target, id)
+        Interp s => {
+            for p in s.Parts {
+                if !found && p.Hole && HoleMentions(p, s.Line, id) {
+                    found = true
+                }
+            }
+        }
+        Num => found = false
+        Str => found = false
+        Truth => found = false
+        else => found = true
+    }
+
+    return found
+}
+
+// M3: whether an expression holds a call, or may: a part of it that this compiler does not walk counts as one that does, and an item
+// of a list is no call.
+bool Calls(Expr x) {
+    mut found = false
+    match x {
+        Name => found = false
+        Call c => {
+            found = !c.Callee.StartsWith("[")
+            for a in c.Args {
+                if !found && Calls(a) {
+                    found = true
+                }
+            }
+        }
+        Unary u => found = Calls(u.Operand)
+        Binary b => found = Calls(b.Left) || Calls(b.Right)
+        Member m => found = Calls(m.Target)
+        Num => found = false
+        Str => found = false
+        Truth => found = false
+        else => found = true
+    }
+
+    return found
+}
+
+// The Mentions of a hole's expression, parsed again as the emitter parses it (`ParseHole`), as HoleBreaks reads one.
+bool HoleMentions(Part p, int line, string id) {
+    hole = ParseHole(p, line) else {
+        Fail => return true
+    }
+
+    return Mentions(hole, id)
+}
+
+// M7: whether an argument of a call in a chain of `?.` or `?[`, an index after `?[` among them, changes the list or the map whose `mut`
+// variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)`, `ls[0]?[ls.RemoveAt(1)?.Count ?? 0]` and
+// `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker refuses as `changed-while-held` and stage 1 says `not supported`
+// to (HeldChange), as at a member's call whose target the variable is (EmitMemberCall). The link the chain read holds a count of its
+// own (ChainLink), and an entry of a map is read with one too (MapRead, `map.get`), so the refusal keeps no block, only the C# checker's
+// verdict; of a map it is wider than the C# checker's, which refuses a call whose target is the entry, a method of its class, and reads
+// one whose target is a list a field of the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`.
+bool ChainChangesHeld(Emit e, Call c) {
+    root = ChainRoot(c.Args[0])
+    held = Find(e, root)
+    if root == "" || held < 0 || !e.Vars[held].Mut || (!IsList(e.Vars[held].Type) && !IsMap(e.Vars[held].Type)) {
+        return false
+    }
+
+    for k in 1..<c.Args.Count {
+        if ChangesHeld(c.Args[k], root) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// N5: the variable a chain of `?.` or `?[` starts at, through its members, its items and the targets of its members' calls; the empty
+// string where it starts at another expression, a call of a function among them.
+string ChainRoot(Expr x) {
+    mut name = ""
+    match x {
+        Name n => name = n.Id
+        Member m => name = ChainRoot(m.Target)
+        Call c => {
+            if c.Args.Count > 0 && (c.Callee.StartsWith(".") || c.Callee.StartsWith("?") || c.Callee.StartsWith("[")) {
+                name = ChainRoot(c.Args[0])
+            }
+        }
+        else => name = ""
+    }
+
+    return name
+}
+
+// M7: what stage 1 says `not supported` to where an argument of a member's call changes the list or the map whose variable the
+// call's target names (EmitMemberCall), which the C# checker refuses as `changed-while-held`: the target is read before the
+// arguments with no count of its own, and the change would leave it reading the list as it was, or as the change left it, by whether
+// another value holds the list (issue 844); and where an argument of a chain, or an item of it, changes the list or the map the chain
+// starts at (ChainChangesHeld), whose link holds a count of its own, so that the refusal keeps the C# checker's verdict alone, and of a
+// map it is wider than that verdict: the C# checker reads a call whose target is a list a field of the entry holds,
+// `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, and the words say so.
+string HeldChange() => "an argument of a member's call that changes the list or the map whose `mut` variable the call's target names, or of a chain, an index after `?[` among them, that changes the list or the map whose `mut` variable the chain starts at, which the C# checker refuses by M7, but for a call on a list a field of a map's entry holds, which it reads"
+
+// M7: whether an expression changes the list or the map the variable `id` holds by a member of its own, `Add`, `AddRange`,
+// `Insert`, `RemoveAt`, `Clear` or `Remove` called on the variable's name: a call's arguments, an operand, a member's target, a
+// valued `match`'s subject and values, the call a postfix `else` follows and a string's holes are walked, as HeldBreaks walks them;
+// the arms of a postfix `else` are not, where ArmAssigns refuses a change of a list or a map declared before the arm.
+bool ChangesHeld(Expr x, string id) {
+    mut found = false
+    match x {
+        Call c => {
+            if c.Callee.StartsWith(".") && c.Args.Count > 0 && Root(c.Args[0]) == id {
+                member = After(c.Callee, 1)
+                found = IsChange(member) || member == "Remove"
+            }
+
+            for a in c.Args {
+                if !found && ChangesHeld(a, id) {
+                    found = true
+                }
+            }
+        }
+        Rescue r => found = ChangesHeld(r.Target, id)
+        Unary u => found = ChangesHeld(u.Operand, id)
+        Binary b => found = ChangesHeld(b.Left, id) || ChangesHeld(b.Right, id)
+        Member m => found = ChangesHeld(m.Target, id)
+        MatchExpr m => {
+            found = ChangesHeld(m.Subject, id)
+            for arm in m.Arms {
+                if !found && ChangesHeld(arm.Result, id) {
+                    found = true
+                }
+            }
+        }
+        Interp s => {
+            for p in s.Parts {
+                if !found && p.Hole && HoleChanges(p, s.Line, id) {
+                    found = true
+                }
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+// The ChangesHeld of a hole's expression, parsed again as the emitter parses it (`ParseHole`), as HoleBreaks reads one.
+bool HoleChanges(Part p, int line, string id) {
+    hole = ParseHole(p, line) else {
+        Fail => return false
+    }
+
+    return ChangesHeld(hole, id)
+}
+
+// M7: whether an argument is `mut` before the variable's name alone, which its own turn refuses as passed twice (MutArgument).
+bool MutOf(Expr x, string id) {
+    mut marked = false
+    match x {
+        Unary u => {
+            match u.Operand {
+                Name n => marked = u.Op == "mut" && n.Id == id
+                else => marked = false
+            }
+        }
+        else => marked = false
+    }
+
+    return marked
+}
+
+// M7: `mut x` at a call whose parameter is `mut`, the place of the variable passed, which the function changes in place: after `mut`
+// stands a variable (`mut-at-call` for another expression, a path of fields not read), declared with `mut` (`mut-required`), passed
+// as `mut` once, the names `passed` holds (`mut-at-call`), as the C# checker's `MutArgument` reads it, all at the argument's line. A call that is not its
+// statement whole (WholeCall), and one whose other arguments name the variable, are not read: the C# checker's `changed-while-held`
+// reads what a statement holds of the variable while the call changes it.
+string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> passed, List<Expr> args, int k, bool whole) {
+    mut name = ""
+    match operand {
+        Name n => name = n.Id
+        Member m => {
+            if PropertyOf(e, operand) >= 0 {
+                return Fail(line, "mut-at-call", "`{m.Id}` is a property, whose value is no place: after `mut` stands a `mut` variable or a path from one (M7, K7)")
+            }
+
+            return Unsupported(line, "a path of fields after `mut`")
+        }
+        else => return Fail(line, "mut-at-call", "after `mut` stands a `mut` variable or a path from one, not a call result or a literal (M7)")
+    }
+
+    at = Find(e, name)
+    if at < 0 && PropertyOf(e, operand) >= 0 {
+        return Fail(line, "mut-at-call", "`{name}` is a property, whose value is no place: after `mut` stands a `mut` variable or a path from one (M7, K7)")
+    }
+
+    if at < 0 {
+        return Unsupported(line, "a name after `mut` that names no variable in sight")
+    }
+
+    v = e.Vars[at]
+    if !v.Mut {
+        return Fail(line, "mut-required", "`{name}` was declared without `mut` and cannot be passed as `mut` (M7)")
+    }
+
+    for other in passed {
+        if other == name {
+            return Fail(line, "mut-at-call", "`{name}` is passed as `mut` twice (M7)")
+        }
+    }
+
+    if v.Type != p.Type {
+        return Unsupported(line, "a `mut` argument of another type than its parameter's")
+    }
+
+    if !whole {
+        return Unsupported(line, "a `mut` argument of a call that is not its statement whole")
+    }
+
+    if v.Depth < e.Kept {
+        // M7: a `mut` argument changes its variable's list or map as an assignment of it does (ArmAssigns)
+        return Unsupported(line, ArmAssigns())
+    }
+
+    for j in 0..<args.Count {
+        if j != k && !MutOf(args[j], name) && Mentions(args[j], name) {
+            return Unsupported(line, "a `mut` argument whose variable another argument of the call names")
+        }
+    }
+
+    // N7: the call changes the variable, so that nothing known of it holds from the argument on (MutArgumentRead)
+    e.Known.Remove(v.Slot)
+    v.Read = true
+    return v.Slot
+}
+
+// The functions of the runtime's IR stage 1 calls beside those `Runtime` names, by their names or the start of their names: the count
+// of a string's block raised (R1), the text of an integer with its format (X13), the text of a `ulong` (T3), the text of a `double`
+// and of a `float` and their formats (A14, X13), the text of a duration (A12), the order of two
+// strings (T32), a string's search (X1), its part checked, refused and made (X2) and the ends of its trim (X4); a list's block,
+// counted, copied, grown, changed and freed (M3, M9, M11), its text (A4), the bytes of a string and the string of bytes (T15); the program's arguments and their refusal
+// (S13), the end of a top-level `return` with a value (F17); a map's block, made under the system's randomness, counted, copied,
+// probed, grown, rehashed, switched onto SipHash-1-3, changed, walked and freed, the hash of a key, of one word or of several, and the end of a program whose
+// system gave no randomness (M9, M10); the reading of the monotonic clock (S25) and of the wall clock (S15), the text of a timestamp
+// (A16); and a file read whole (S6), the path as C reads it
+// and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
+// deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2); the strings of a list joined (X6);
+// a string split (X5); a part of a string replaced (X5); a command made, its arguments and its input appended and its child run, its
+// output, its status or its failure given (S17, S18); a file created or emptied, written and closed (S6); the end of a `throw` (O6).
+List<string> Wanted() {
+    mut keys = List<string>()
+    keys.Add("retain.string")
+    keys.Add("piece.string")
+    keys.Add("rt.common.FormatHex.")
+    keys.Add("rt.common.FormatLong.")
+    keys.Add("rt.common.TextOfULong.")
+    keys.Add("rt.common.TextOfDouble.")
+    keys.Add("rt.common.TextOfFloat.")
+    keys.Add("rt.common.FormatDouble.")
+    keys.Add("rt.common.FormatFloat.")
+    keys.Add("rt.common.TextOfDuration.")
+    keys.Add("rt.common.TextOfTimestamp.")
+    keys.Add("rt.common.Order.")
+    keys.Add("rt.common.NotCharBoundary.")
+    keys.Add("std.Find.")
+    keys.Add("std.BytesAt.")
+    keys.Add("std.SubstringCut.")
+    keys.Add("std.TrimStart.")
+    keys.Add("std.TrimEnd.")
+    keys.Add("rt.common.Allocate.")
+    keys.Add("rt.common.AllocationFailed.")
+    keys.Add("rt.common.ListText.")
+    keys.Add("rt.common.Utf8Invalid.")
+    keys.Add("rt.common.Utf8Lossy.")
+    keys.Add("std.Free.")
+    keys.Add("std.ListCount.")
+    keys.Add("std.ListItems.")
+    keys.Add("std.ListRetain.")
+    keys.Add("std.ListRelease.")
+    keys.Add("std.ListFree.")
+    keys.Add("std.ListHasRoom.")
+    keys.Add("std.ListShared.")
+    keys.Add("std.ListGrow.")
+    keys.Add("std.ListCopy.")
+    keys.Add("std.ListPush.")
+    keys.Add("std.ListShorten.")
+    keys.Add("std.ListClear.")
+    keys.Add("std.ListHasRoomFor.")
+    keys.Add("std.ListReserve.")
+    keys.Add("std.BytesEnd.")
+    keys.Add("std.BytesAdded.")
+    keys.Add("std.ListOf.")
+    keys.Add("std.ListAllocate.")
+    keys.Add("std.ListTakeOver.")
+    keys.Add("std.ListString.")
+    keys.Add("std.StringList.")
+    keys.Add("rt.sys.Arguments.")
+    keys.Add("rt.common.InvalidArgument.")
+    keys.Add("rt.sys.Exit.")
+    keys.Add("rt.sys.MonotonicNow.")
+    keys.Add("rt.sys.Now.")
+    keys.Add("rt.common.CPath.")
+    keys.Add("rt.common.FreePath.")
+    keys.Add("file.read.all")
+    keys.Add("rt.sys.ErrorKind.")
+    keys.Add("rt.sys.ErrorCode.")
+    keys.Add("rt.common.WaitCut.")
+    keys.Add("std.Sha256Hash.")
+    keys.Add("std.HexEncode.")
+    keys.Add("std.Join.")
+    keys.Add("std.Split.")
+    keys.Add("std.Replace.")
+    keys.Add("rt.common.CommandNew.")
+    keys.Add("rt.common.CommandArgs.")
+    keys.Add("rt.common.CommandInput.")
+    keys.Add("rt.sys.CommandOutput.")
+    keys.Add("rt.sys.OpenFile.")
+    keys.Add("rt.sys.WriteFile.")
+    keys.Add("rt.sys.CloseFile.")
+    for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk", "HashStart", "HashWord", "HashEnd"] {
+        keys.Add("std.{name}.")
+    }
+
+    keys.Add("rt.common.RandomFailed.")
+    keys.Add("rt.common.Throw.")
+    return keys
+}
