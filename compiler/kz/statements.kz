@@ -274,7 +274,8 @@ Shown RecordText(Emit e, Record r, string value) {
         f = r.Fields[i]
         mut before = ", "
         if i == 0 {
-            before = "{r.Id} \{ "
+            // R19: `NotExchanged<long>` shows as `NotExchanged`, without what it is made of
+            before = "{r.Id.Split("<")[0]} \{ "
         }
 
         pieces.Add(Piece(Constant(e, "{before}{f.Id} = "), false, false))

@@ -7,7 +7,7 @@ test "a data type and an enum named as a name every file sees are redeclared at 
 test "a variable, a parameter and a loop's variable named as a name every file sees are not supported" {
     mut names = List<string>()
     names.Add("gauge")
-    rt = Runtime("check", "", "", names, "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "", "")
+    rt = Runtime("check", "", "", names, "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "", "", false, false)
     check(VerdictOn("gauge = 1\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("mut gauge = 1\ngauge = 2\nprint(gauge)\n", rt) == "1 not supported")
     check(VerdictOn("print(F(1))\nint F(int gauge) => gauge\n", rt) == "2 not supported")

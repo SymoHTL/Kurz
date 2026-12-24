@@ -1,0 +1,458 @@
+// ---- the atomic types ----------------------------------------------------------------------------------------------------
+
+// R19: whether a word names one of the atomic types, before the type its word points to.
+bool IsAtomWord(string word) => word == "AtomicBool" || word == "AtomicInt" || word == "AtomicLong" || word == "AtomicPtr"
+
+// R19: whether a word before `<` starts a type of its own here: an atomic type's, and `NotExchanged<T>`.
+bool TakesTypes(string word) => IsAtomWord(word) || word == "NotExchanged"
+
+// R19: the name of the atomic type whose word is of the type named, `AtomicPtr<T>` for a pointer `T*`.
+string AtomName(string word) {
+    if word.EndsWith("*") {
+        return "AtomicPtr<{word.Substring(0, word.Bytes.Count - 1)}>"
+    }
+
+    return match word {
+        "bool" => "AtomicBool"
+        "int" => "AtomicInt"
+        else => "AtomicLong"
+    }
+}
+
+// R19: the atomic type of a name AtomName gives, NoType for another name.
+Type AtomNamed(string name) {
+    if name == "AtomicBool" {
+        return AtomOf("bool")
+    }
+
+    if name == "AtomicInt" {
+        return AtomOf("int")
+    }
+
+    if name == "AtomicLong" {
+        return AtomOf("long")
+    }
+
+    if name.StartsWith("AtomicPtr<") {
+        return AtomOf("{name.Substring(10, name.Bytes.Count - 11)}*")
+    }
+
+    return NoType()
+}
+
+// R19: whether a value of the type is a view of a word (FromPtr).
+bool IsAtom(Type type) {
+    mut found = false
+    match type {
+        AtomOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// R19: the type of the word a view is of.
+Type WordOf(Emit e, Type view) {
+    mut word = VoidType()
+    match view {
+        AtomOf a => word = KeyType(e, a.Word)
+        else => word = VoidType()
+    }
+
+    return word
+}
+
+// R19: a written atomic type, `AtomicPtr<T>` with the `T` a pointer points to (R10); one without its type is `cannot-infer`, and one
+// with a type too many `syntax` (T17).
+Type | Fail ResolveAtom(Emit e, string name, int line) {
+    if name == "AtomicPtr" {
+        return Fail(line, "cannot-infer", "`AtomicPtr` takes one type argument, the type its word points to (R19, T17)")
+    }
+
+    if !name.StartsWith("AtomicPtr<") {
+        if name.EndsWith(">") {
+            return Fail(line, "syntax", "`{name.Split("<")[0]}` takes no type arguments (R19, T17)")
+        }
+
+        return AtomNamed(name)
+    }
+
+    inner = name.Substring(10, name.Bytes.Count - 11)
+    if MapParts("Map<{inner}>")[0] != inner {
+        return Fail(line, "syntax", "`AtomicPtr` takes one type argument, the type its word points to (R19, T17)")
+    }
+
+    pointer = PointerTo(e, Resolve(e, WordType(inner), line, false), line, "`AtomicPtr<T>`")
+    return AtomOf(TypeName(pointer))
+}
+
+// R19: `NotExchanged<T>`, a `data` type with the one field `Value`, declared for each `T` as it is first named; of another type than the
+// word of an atomic type it is not read.
+Type | Fail ResolveMissed(Emit e, string name, int line) {
+    word = Resolve(e, WordType(name.Substring(13, name.Bytes.Count - 14)), line, false)
+    if word != BoolType() && word != IntType() && word != LongType() && !IsPointer(word) {
+        return Unsupported(line, "`NotExchanged` of another type than a word of an atomic type (R19)")
+    }
+
+    return Missed(e, word)
+}
+
+Type Missed(Emit e, Type word) {
+    id = "NotExchanged<{TypeName(word)}>"
+    if !e.RecordAt.ContainsKey(id) {
+        mut fields = List<Field>()
+        fields.Add(Field(0, word, "Value", false, false, false))
+        e.RecordAt[id] = e.Records.Count
+        e.Records.Add(Record(0, id, fields, false, List<string>()))
+    }
+
+    return RecordType(id)
+}
+
+// R19: `AtomicLong.FromPtr(p)`, the view of the word `p` points to, the pointer itself, which reads nothing and stands in no `raw`
+// block; `AtomicPtr.FromPtr(p)` takes its `T` from `p`, a `T**` (T27).
+Value | Fail ViewOf(Emit e, Call c, string named) {
+    id = After(c.Callee, 1)
+    if named == "AtomicPtr" {
+        mut inferred = NoType()
+        if id == "FromPtr" && c.Args.Count == 2 && !Marked(c.Args[1]) {
+            given = Evaluate(e, c.Args[1], NoType())
+            if IsPointer(given.Type) && IsPointer(Pointee(e, given.Type)) {
+                return Value(AtomOf(TypeName(Pointee(e, given.Type))), Handed(e, given).Ir, false)
+            }
+
+            inferred = given.Type
+        }
+
+        if inferred == VoidType() {
+            return Unsupported(c.Line, "an argument that is a call with no value")
+        }
+
+        return Fail(LineOf(c.Args[0]), "cannot-infer", "`AtomicPtr` takes one type argument, the type its word points to, which a `T**` given to `FromPtr` infers: `AtomicPtr<T>.FromPtr(p)` (R19, T27)")
+    }
+
+    view = ResolveAtom(e, named, LineOf(c.Args[0]))
+    if id != "FromPtr" {
+        return Fail(c.Line, "unknown-name", "`{named}` has no function `{id}`: its view is made by `FromPtr` (R19, V10)")
+    }
+
+    args = RawArguments(e, c, 1, [PtrOf(TypeName(WordOf(e, view)))])
+    return Value(view, args[0], false)
+}
+
+// R19: a member of an atomic type read through its name with no call: `FromPtr` is a function, `syntax` (F11), and the type has no other.
+Fail ViewMember(string named, Member m) {
+    if m.Id == "FromPtr" {
+        return Fail(m.Line, "syntax", "`{named}.FromPtr` is a function, and no value stands here: it is called, `{named}.FromPtr(p)` (R19, F11)")
+    }
+
+    return Fail(m.Line, "unknown-name", "`{named}` has no member `{m.Id}`: its view is made by `FromPtr` (R19, V10)")
+}
+
+// R19: an atomic operation once its arguments are read: its member, `Fence` among them; the type of its word and the word's address; the
+// values it takes; and the type of what it gives.
+data AtomStep(string Member, Type Word, string Place, List<string> Given, Type Result)
+
+// R19: a member called on a view, with Rust's parameters, its orders last, each a `MemoryOrder`; the view is read before the arguments. It
+// assigns no field a path reads, but where a pointer is among its arguments (N9, Handed).
+Value | Fail ViewCall(Emit e, Call c, Value view) {
+    member = After(c.Callee, 1)
+    word = WordOf(e, view.Type)
+    mut wanted = List<Type>()
+    mut result = word
+    if member == "Store" || member == "Swap" {
+        wanted.Add(word)
+    } else if member == "CompareExchange" || member == "CompareExchangeWeak" {
+        wanted.Add(word)
+        wanted.Add(word)
+    } else if (member == "FetchAdd" || member == "FetchSub") && IsInteger(word) {
+        wanted.Add(word)
+    } else if member == "FetchAnd" || member == "FetchOr" || member == "FetchXor" {
+        // an `AtomicPtr<T>`'s bits are a `long`, as Rust's are a `usize`
+        if IsPointer(word) {
+            wanted.Add(LongType())
+        } else {
+            wanted.Add(word)
+        }
+    } else if member != "Load" {
+        return Fail(c.Line, "unknown-name", "`{TypeName(view.Type)}` has no member `{member}` (R19, V10)")
+    }
+
+    if member == "Store" {
+        result = VoidType()
+    }
+
+    mut orders = 1
+    if wanted.Count == 2 {
+        orders = 2
+        result = UnionType(e, [word, Missed(e, word)])
+    }
+
+    NeedsRaw(e, c.Line, "`{member}` of {Article(view.Type)}", "R19")
+    return AtomicCall(e, c, 1, wanted, orders, AtomStep(member, word, view.Ir, List<string>(), result))
+}
+
+// R19: `Fence(order)`, Rust's `fence`, in a `raw` block.
+Value | Fail FenceCall(Emit e, Call c) {
+    NeedsRaw(e, c.Line, "`Fence`", "R19")
+    return AtomicCall(e, c, 0, List<Type>(), 1, AtomStep("Fence", VoidType(), "", List<string>(), VoidType()))
+}
+
+// R19: the arguments of an operation after the first `skip`, its values and then its orders, and the operation. An order written at the
+// call as a value of `MemoryOrder` that Rust refuses there is `invalid-ordering` at its argument, as Rust's lint is.
+Value | Fail AtomicCall(Emit e, Call c, int skip, List<Type> wanted, int orders, AtomStep step) {
+    if c.Args.Count - skip != wanted.Count + orders {
+        return Unsupported(c.Line, "an atomic operation with another count of arguments (R19)")
+    }
+
+    mut types = wanted
+    for i in 0..<orders {
+        types.Add(EnumType("MemoryOrder"))
+    }
+
+    mut given = List<string>()
+    mut chosen = List<string>()
+    mut known = List<int>()
+    for i in 0..<types.Count {
+        x = c.Args[i + skip]
+        v = Handed(e, Given(e, x, types[i]))
+        if !Assignable(e, v.Type, types[i]) {
+            return Unsupported(LineOf(x), "an argument of another type than its parameter's")
+        }
+
+        ir = Convert(e, v, types[i]).Ir
+        if i < wanted.Count {
+            given.Add(ir)
+        } else {
+            chosen.Add(ir)
+            known.Add(WrittenOrder(e, x))
+        }
+    }
+
+    for i in 0..<orders {
+        if known[i] >= 0 && OrderRefusal(step.Member, i, known[i]) != "" {
+            return Fail(LineOf(c.Args[skip + wanted.Count + i]), "invalid-ordering", "{OrderRefusal(step.Member, i, known[i])}, as Rust's lint `invalid_atomic_ordering` refuses it, and `MemoryOrder.{OrderName(e, known[i])}` stands here (R19)")
+        }
+    }
+
+    ir = Ordered(e, AtomStep(step.Member, step.Word, step.Place, given, step.Result), chosen, known, c.Line)
+    return Quieted(e, Value(step.Result, ir, false))
+}
+
+string OrderName(Emit e, int place) => TheEnum(e, "MemoryOrder").Values[place].Id
+
+// R19: the place among the values of `MemoryOrder` of an order written at the call, `MemoryOrder.Release`, -1 for any other argument.
+int WrittenOrder(Emit e, Expr x) {
+    mut place = -1
+    match x {
+        Member m => {
+            match m.Target {
+                Name n => {
+                    if n.Id == "MemoryOrder" && InReach(e, n.Id) < 0 {
+                        for i in 0..<TheEnum(e, "MemoryOrder").Values.Count {
+                            if OrderName(e, i) == m.Id {
+                                place = i
+                            }
+                        }
+                    }
+                }
+                else => place = -1
+            }
+        }
+        else => place = -1
+    }
+
+    return place
+}
+
+// R19: why Rust refuses an order, by its place among the values of `MemoryOrder`, for the operation's order `at`, the second one a
+// compare-exchange's order of failure; "" where Rust takes it.
+string OrderRefusal(string member, int at, int order) {
+    releases = order == 1 || order == 3
+    if member == "Load" && releases {
+        return "an atomic load cannot have `Release` or `AcqRel` order"
+    }
+
+    if member == "Store" && (order == 2 || order == 3) {
+        return "an atomic store cannot have `Acquire` or `AcqRel` order"
+    }
+
+    if at == 1 && releases {
+        return "the failure order of a compare-exchange cannot be `Release` or `AcqRel`"
+    }
+
+    if member == "Fence" && order == 0 {
+        return "a fence cannot have `Relaxed` order"
+    }
+
+    return ""
+}
+
+// LLVM's name of an order, by its place among the values of `MemoryOrder`.
+string OrderIr(int order) => match order {
+    0 => "monotonic"
+    1 => "release"
+    2 => "acquire"
+    3 => "acq_rel"
+    else => "seq_cst"
+}
+
+// R19: the operation in the orders written at the call; an order that is read when the call runs chooses among the operation's forms, one
+// for each order, as the C# emitter's `Ordered` does, and one Rust refuses there raises `invalid-ordering-at-run-time` at the call.
+string Ordered(Emit e, AtomStep step, List<string> chosen, List<int> known, int line) {
+    mut written = true
+    for k in known {
+        written = written && k >= 0
+    }
+
+    if written {
+        return Operation(e, step, known)
+    }
+
+    mut slot = ""
+    if step.Result != VoidType() {
+        e.Slots = e.Slots + 1
+        slot = "%v{e.Slots}"
+        Alloca(e, "  {slot} = alloca {Ir(step.Result)}\n")
+    }
+
+    done = Label(e)
+    Choose(e, step, chosen, known, List<int>(), slot, done, line)
+    Open(e, done)
+    if slot == "" {
+        return ""
+    }
+
+    return Got(e, "load {Ir(step.Result)}, ptr {slot}")
+}
+
+// The forms of an operation for each order after the ones `picked` (Ordered).
+void Choose(Emit e, AtomStep step, List<string> chosen, List<int> known, List<int> picked, string slot, string done, int line) {
+    at = picked.Count
+    if at == known.Count {
+        for i in 0..<at {
+            if OrderRefusal(step.Member, i, picked[i]) != "" {
+                Raise(e, "invalid-ordering-at-run-time", line)
+                return
+            }
+        }
+
+        made = Operation(e, step, picked)
+        if slot != "" {
+            Line(e, "  store {Ir(step.Result)} {made}, ptr {slot}")
+        }
+
+        Line(e, "  br label %{done}")
+        return
+    }
+
+    if known[at] >= 0 {
+        mut ahead = picked
+        ahead.Add(known[at])
+        Choose(e, step, chosen, known, ahead, slot, done, line)
+        return
+    }
+
+    mut labels = List<string>()
+    mut ways = List<string>()
+    for k in 0..<5 {
+        labels.Add(Label(e))
+        ways.Add("i32 {k}, label %{labels[k]}")
+    }
+
+    none = Label(e)
+    Line(e, "  switch i32 {chosen[at]}, label %{none} [ {string.Join(" ", ways)} ]")
+    for k in 0..<5 {
+        Open(e, labels[k])
+        mut ahead = picked
+        ahead.Add(k)
+        Choose(e, step, chosen, known, ahead, slot, done, line)
+    }
+
+    // D18: a value of `MemoryOrder` is one of its five
+    Open(e, none)
+    Line(e, "  unreachable")
+}
+
+// R19: the word's type in memory: a `bool`'s is a byte, as Rust's `AtomicBool` holds a `u8`.
+string WordIr(Type word) {
+    if word == BoolType() {
+        return "i8"
+    }
+
+    return Ir(word)
+}
+
+// A value of the word's type as the word holds it, a `bool` widened to its byte.
+string ToWord(Emit e, Type word, string value) {
+    if word == BoolType() {
+        return Got(e, "zext i1 {value} to i8")
+    }
+
+    return value
+}
+
+// The word as a value of its type, a `bool`'s byte true where it is not 0.
+string FromWord(Emit e, Type word, string value) {
+    if word == BoolType() {
+        return Got(e, "icmp ne i8 {value}, 0")
+    }
+
+    return value
+}
+
+// R19: the one instruction of an operation in its orders, aligned to its word's size, and what it gives, as Rust lowers
+// `core::sync::atomic`.
+string Operation(Emit e, AtomStep step, List<int> orders) {
+    order = OrderIr(orders[0])
+    if step.Member == "Fence" {
+        Line(e, "  fence {order}")
+        return ""
+    }
+
+    word = step.Word
+    ir = WordIr(word)
+    align = Measure(e, word).Align
+    if step.Member == "Load" {
+        return FromWord(e, word, Got(e, "load atomic {ir}, ptr {step.Place} {order}, align {align}"))
+    }
+
+    if step.Member == "Store" {
+        Line(e, "  store atomic {ir} {ToWord(e, word, step.Given[0])}, ptr {step.Place} {order}, align {align}")
+        return ""
+    }
+
+    if step.Given.Count == 2 {
+        mut form = ""
+        if step.Member == "CompareExchangeWeak" {
+            form = "weak "
+        }
+
+        current = ToWord(e, word, step.Given[0])
+        wanted = ToWord(e, word, step.Given[1])
+        pair = Got(e, "cmpxchg {form}ptr {step.Place}, {ir} {current}, {ir} {wanted} {order} {OrderIr(orders[1])}, align {align}")
+        found = FromWord(e, word, Got(e, "extractvalue \{ {ir}, i1 } {pair}, 0"))
+        stored = Got(e, "extractvalue \{ {ir}, i1 } {pair}, 1")
+        missed = Missed(e, word)
+        carried = Got(e, "insertvalue {Ir(missed)} undef, {Ir(word)} {found}, 0")
+        won = MakeUnion(e, step.Result, word, found)
+        lost = MakeUnion(e, step.Result, missed, carried)
+        return Got(e, "select i1 {stored}, {Ir(step.Result)} {won}, {Ir(step.Result)} {lost}")
+    }
+
+    name = match step.Member {
+        "Swap" => "xchg"
+        "FetchAdd" => "add"
+        "FetchSub" => "sub"
+        "FetchAnd" => "and"
+        "FetchOr" => "or"
+        else => "xor"
+    }
+
+    if IsPointer(word) && name != "xchg" {
+        bits = Got(e, "atomicrmw {name} ptr {step.Place}, i64 {step.Given[0]} {order}, align {align}")
+        return Got(e, "inttoptr i64 {bits} to ptr")
+    }
+
+    return FromWord(e, word, Got(e, "atomicrmw {name} ptr {step.Place}, {ir} {ToWord(e, word, step.Given[0])} {order}, align {align}"))
+}
