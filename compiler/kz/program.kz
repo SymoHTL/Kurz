@@ -1,0 +1,653 @@
+// ---- the checker and the emitter ------------------------------------------------------------------------------------------
+
+// A variable: a local (0), a parameter (1), a loop's variable (2), the program's `args` (3, S13), a value an arm holds with no
+// name (4, Hold) or state outside a function (5, R13), at the depth of its scope, in the slot of its function.
+class Var(string Id, Type Type, bool Mut, int Kind, int Line, int Depth, string Slot, mut bool Read, mut bool Live)
+
+// A value of the subset: its type and its IR, a constant where Fixed holds.
+data Value(Type Type, string Ir, bool Fixed)
+
+// A union (D9, D22): its key, the name of a named union or the empty string, the line of its declaration and its cases. A named
+// union's key is its name; an unnamed union's, its first case and the others in the order of their names, joined by `|`, so that
+// two unions of one first case and one set of others are one type, as the C# compiler's `Types.Same` reads them (D9).
+data Shape(string Key, string Name, int Line, List<Type> Cases)
+
+// The names of the checker are found through maps, as Rust's compiler finds them through hash maps (the owner, 2026-12-13, issue
+// 763, comment 7682210617, "Map", for the variables and the functions; the other maps *(assumed: the answer read for every
+// table of names stage 1 keeps)*): the functions, the `data` types and the enums of the file by their names, each to its place
+// in its list; the variables in sight by their names, each to its place in `Vars`, which holds the depth of its scope, since a
+// name in sight is declared once (V9); the names every file sees and the functions the runtime's IR declares; and the names of
+// the outermost level of the top-level code. `Blocks` holds the `data` types that hold a value of their own type (HoldsItself),
+// `Others` the functions of the module written after the program's beside the counts' (OtherHelper), `Seen` the types a walk of the
+// types read already, and `Whole` whether the call a statement runs is the statement whole (WholeCall). `Kept` is the depth of the
+// innermost arm of a postfix `else` inside an expression, 0 where none is open: a variable of a lower depth is one the expression
+// around that arm may have read (Recover). `Overloaded` holds the names more than one function of the file has (F12), whose first
+// function alone `FunctionAt` names. `Sizes` holds the size of each `data` type and union that Measure sized, by its name. `Known`
+// holds the variables the flow of the code knows not null where the emitter reads, by their slots (N3), `Gone` whether the C# checker
+// reads that point as one no path reaches (1), as one a path reaches (0), or this compiler does not decide it (2), `Ended` how
+// many calls and assignments ended what was known of the paths a call can change (Unchangeable, N9), `Breaks` and
+// `Continues` what held at each `break` and `continue` of the innermost loop, but for one no path reaches, with its way (Jump),
+// `TestIr`, `WhenTrue` and `WhenFalse` what the last test read shows where its value, of that IR, is true and where it is false
+// (Shows), and `Head`, `HeadAt`, `LoopNext` the head given to the loop of that line, and what its reading leaves at its head (Looped).
+// `Bare` is what a bare `throw` throws where the emitter reads (BareCase). `Initializing` is, in the initializer of a field of a `data`
+// type's or a class's body (DataBody, ClassBody), the place of that field among its type's fields, the fields before it the names the
+// initializer reads; -1 elsewhere. `Statics` holds the `static` fields of the file's classes (K18), `StaticAt` the place of each in it
+// by its class and its name, `Constant` the value of each once read, at the same place, and `Reading` the places of those whose
+// initial values are being read, each reading the one after it (K20, StaticValue). `Building` is whether the block read is that of a
+// constructor that calls no other (K14, Construction), `Leaves` what held at each `return` of it, and `Chains` holds for each
+// constructor whose `: this(...)` was read the one of the body it calls, both by their names among the functions (Chain). `WeakAt` holds
+// the names of the classes a `weak` reference of the file can point at (Pointed). `Fielded` is
+// whether every type of the file has its fields. `Allow` holds the grants of the file's package (R7), and `Raw` how many `raw` blocks stand around the code read.
+class Emit(
+    List<FilePart> Files,
+    bool Release,
+    Runtime Rt,
+    mut List<Function> Functions,
+    mut List<Record> Records,
+    mut List<Enumeration> Enums,
+    List<Alias> Aliases,
+    mut List<Shape> Unions,
+    mut Map<string, int> UnionAt,
+    mut Map<string, int> Tags,
+    List<int> Once,
+    mut List<int> Reached,
+    mut string Exit,
+    mut string Again,
+    mut string Globals,
+    mut string Code,
+    mut string Allocas,
+    mut string Body,
+    mut List<string> Used,
+    mut List<string> Declarations,
+    mut Map<string, int> UsedAt,
+    mut List<Var> Vars,
+    mut Map<string, int> VarAt,
+    mut Map<string, int> FunctionAt,
+    mut Map<string, int> RecordAt,
+    mut Map<string, int> EnumAt,
+    mut Map<string, int> Sees,
+    mut Map<string, int> Outside,
+    mut Map<string, int> TopNames,
+    mut Map<string, string> Literals,
+    mut int Depth,
+    mut int Temps,
+    mut int Labels,
+    mut int Slots,
+    mut int Strings,
+    mut bool InFunction,
+    mut Type Returns,
+    mut string FileText,
+    mut string TrueText,
+    mut string FalseText,
+    mut string Metadata,
+    mut int Meta,
+    mut int Scope,
+    mut int Here,
+    mut int Located,
+    mut int FileMeta,
+    mut Map<string, int> FileNodes,
+    mut int ScopeFile,
+    mut int TypeMeta,
+    mut List<Value> Held,
+    mut List<int> Regions,
+    mut int LoopRegion,
+    mut int LoopDepth,
+    mut int Kept,
+    mut List<Type> Counts,
+    mut Map<string, int> CountAt,
+    mut Map<string, int> Blocks,
+    mut List<string> Others,
+    mut bool Fielded,
+    mut Map<string, int> Seen,
+    mut int Unit,
+    mut bool InTest,
+    mut string Class,
+    mut bool Whole,
+    mut Map<string, int> Overloaded,
+    mut Map<string, Size> Sizes,
+    mut Map<string, int> Known,
+    mut int Gone,
+    mut int Ended,
+    mut int Weakened,
+    mut int Ran,
+    mut bool Quiet,
+    mut List<Jump> Breaks,
+    mut List<Jump> Continues,
+    mut string TestIr,
+    mut Map<string, int> WhenTrue,
+    mut Map<string, int> WhenFalse,
+    mut Map<string, int> Head,
+    mut int HeadAt,
+    mut Map<string, int> LoopNext,
+    mut BareCase Bare,
+    mut int Initializing,
+    mut List<Static> Statics,
+    mut Map<string, int> StaticAt,
+    mut List<Constancy> Constant,
+    mut List<int> Reading,
+    mut bool Building,
+    mut List<Jump> Leaves,
+    mut Map<string, string> Chains,
+    Map<string, int> WeakAt,
+    List<string> Allow,
+    mut int Raw,
+    List<State> States,
+    mut List<Var> StateVars,
+    mut CBlocks C,
+    mut Map<string, int> CAt,
+    mut List<List<Value>> CDefaults,
+    mut List<string> Libraries)
+
+// O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
+// emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
+// in an arm of `else`, the case it took (1), `Value`, the call's result, as it is where `Cases` is empty, else as the one case or the
+// union of the cases `Cases` names; in the arm of a `void` case nothing (2), and in an arm `else` that takes a `void` case nothing (3).
+data BareCase(int Kind, Value Value, List<Type> Cases)
+
+// The IR of a program of one file.
+Bytes | Fail Compile(string file, Bytes source, bool release, List<string> allow, Runtime rt) => CompileAll([Source(file, source)], release, allow, rt)
+
+// F10: the IR of a program of the files given.
+Bytes | Fail CompileAll(List<Source> sources, bool release, List<string> allow, Runtime rt) {
+    module = Linkable(sources, release, allow, rt)
+    return module.Ir
+}
+
+// The module of a program, and the libraries its C functions come from (R16), which the link names.
+data Module(Bytes Ir, List<string> Libraries)
+
+// F10: the module of a program of the files given, or its first error, at its line among the program's (Parts): each file is read to
+// its own end, so that no construct starts in one file and ends in another, and what they declare is one program's. The names of the C
+// functions are every file's before the first is parsed (CNames): the files whose words can be read, up to the first that cannot, whose
+// error comes in its turn.
+Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, Runtime rt) {
+    parts = Parts(sources)
+    mut lexed = List<List<Token>>()
+    mut cNames = List<string>()
+    for i in 0..<sources.Count {
+        if lexed.Count == i {
+            match Lex(sources[i].Text, parts[i].First) {
+                List<Token> read => {
+                    lexed.Add(read)
+                    cNames.AddRange(CNames(read))
+                }
+                Fail => { }
+            }
+        }
+    }
+
+    mut named = Map<string, int>()
+    mut once = List<int>()
+    mut pointed = Map<string, int>()
+    mut starts = List<int>()
+    mut whole = Program(List<Function>(), List<Record>(), List<Enumeration>(), List<Alias>(), Block(List<Stmt>()), List<Function>(), false, List<int>(), List<Static>(), List<State>(), CBlocks(List<int>(), List<CFunction>(), List<int>()))
+    // every file is text before any is parsed, as the C# compiler reads them
+    for i in 0..<sources.Count {
+        source = sources[i].Text
+        first = parts[i].First
+        mut utf8 = false
+        match string.FromUtf8(source) {
+            string text => utf8 = text.Bytes.Count >= 0
+            InvalidUtf8 => utf8 = false
+        }
+
+        if !utf8 {
+            return Unsupported(first, "a file that is no UTF-8")
+        }
+    }
+
+    for i in 0..<sources.Count {
+        source = sources[i].Text
+        first = parts[i].First
+        if lexed.Count == i {
+            failed = Lex(source, first)
+            lexed.Add(failed)
+        }
+
+        tokens = lexed[i]
+        program = ParseProgram(Cursor(tokens, 0, first, cNames), mut named, parts)
+        for line in Lonely(tokens, program.Spans) {
+            // V5, R13: a field of a type's body and state outside a function are no variables, named once or not
+            if !FieldLine(program, line) {
+                once.Add(line)
+            }
+        }
+
+        for name, one in Pointed(tokens) {
+            pointed[name] = one
+        }
+
+        if program.Main.Items.Count > 0 {
+            starts.Add(StatementLine(program.Main.Items[0]))
+        }
+
+        if i == 0 {
+            whole = program
+        } else {
+            whole = JoinedProgram(whole, program)
+        }
+    }
+
+    made = Generate(parts, release, allow, rt, whole, once, pointed) else {
+        Fail f => return BesideStart(starts, f)
+    }
+    SecondStart(starts, parts)
+    return made
+}
+
+// F10: the program of the files before and of one more; `Spans` are places among one file's tokens, which nothing reads after them.
+Program JoinedProgram(Program a, Program b) {
+    mut functions = a.Functions
+    functions.AddRange(b.Functions)
+    mut records = a.Records
+    records.AddRange(b.Records)
+    mut enums = a.Enums
+    enums.AddRange(b.Enums)
+    mut unions = a.Unions
+    unions.AddRange(b.Unions)
+    mut items = a.Main.Items
+    items.AddRange(b.Main.Items)
+    mut tests = a.Tests
+    tests.AddRange(b.Tests)
+    mut statics = a.Statics
+    statics.AddRange(b.Statics)
+    mut states = a.States
+    states.AddRange(b.States)
+    mut blocks = a.C.Lines
+    blocks.AddRange(b.C.Lines)
+    mut declared = a.C.Functions
+    declared.AddRange(b.C.Functions)
+    mut own = a.C.Own
+    own.AddRange(b.C.Own)
+    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own))
+}
+
+// F5, F10: the top-level code of a program stands in one file, where it starts, and the first statement of a second file that holds
+// some is `second-top-level` (section 8, the owner, 2026-12-23, issue 904, comment 7985405154, "The one with top-level code
+// (Recommended)"); the C# compiler gives that error for each further file and beside every other error of the check, so this one gives it
+// where no other error is found, and says `not supported` where a third file holds some too. A program with a file that is not read to
+// its end, a `syntax` error among them, is not checked, and neither compiler gives this error beside it.
+void | Fail SecondStart(List<int> starts, List<FilePart> parts) {
+    if starts.Count < 2 {
+        return
+    }
+
+    if starts.Count > 2 {
+        return Unsupported(starts[1], "`second-top-level` in a program that holds a third file with top-level code")
+    }
+
+    return Fail(starts[1], "second-top-level", "the program starts at {Lined(parts, starts[0])}, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)")
+}
+
+// The verdict on a program whose check finds another error: that error, or `not supported` where a second file holds top-level code too, since the C#
+// compiler gives both.
+Fail BesideStart(List<int> starts, Fail f) {
+    if starts.Count < 2 || f.Id == "" {
+        return f
+    }
+
+    return Unsupported(starts[1], "`second-top-level` in a program that holds a second error")
+}
+
+// Section 3, R3: the classes a `weak` reference of the file can point at, by their names: the word after each `weak` of the file and of the
+// holes of its strings, read before the first block is laid out, since a type in a body is resolved after it (CountsWeak); a name of no
+// class among them is an error of its own (ResolveWeak).
+Map<string, int> | Fail Pointed(List<Token> tokens) {
+    mut words = List<string>()
+    for t in tokens {
+        if t.Kind == Tk.Word {
+            words.Add(t.Text)
+        } else if t.Kind == Tk.Template {
+            words.AddRange(HoleWords(t))
+        }
+    }
+
+    mut names = Map<string, int>()
+    mut before = ""
+    for word in words {
+        if before == "weak" {
+            names[word] = 1
+        }
+
+        before = word
+    }
+
+    return names
+}
+
+// Section 3, R3: whether the block of an instance of the class holds a weak count, only where a `weak` reference can point at the class,
+// as the C# emitter's `Layout.CountsWeak` reads it (the owner, 2026-12-23, issue 901, comment 7985093885, "Only where weak is used
+// (Recommended)").
+bool CountsWeak(Emit e, string id) => e.WeakAt.ContainsKey(id)
+
+// K7, D16, K18, R13, R16: whether a field of the body of a type, a `static` one, state outside a function or a parameter of a C
+// declaration stands on the line.
+bool FieldLine(Program program, int line) {
+    for f in program.C.Functions {
+        for p in f.Params {
+            if p.Line == line {
+                return true
+            }
+        }
+    }
+
+    for s in program.States {
+        if s.Line == line {
+            return true
+        }
+    }
+
+    for s in program.Statics {
+        if s.Line == line {
+            return true
+        }
+    }
+
+    for r in program.Records {
+        for f in r.Fields {
+            if f.Body && f.Line == line {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// V5: the lines of the variables a function or the top-level code declares and names nowhere else in it, a name of a lower-case
+// letter before `=` at the start of a line, after `mut` or after a type, which the C# checker finds unread; a name in a hole of a
+// string is named there. The words of each function (`spans`, the place of its first token and of the token after its last) are
+// counted apart, and the words outside every function together, so that a variable one function leaves unread is found where
+// another names a variable of the same name; one unread in a block of a function whose other block declares and reads the same
+// name is not.
+List<int> | Fail Lonely(List<Token> tokens, List<int> spans) {
+    mut region = List<int>()
+    mut k = 0
+    for i in 0..<tokens.Count {
+        while k + 1 < spans.Count && i >= spans[k + 1] {
+            k = k + 2
+        }
+
+        if k + 1 < spans.Count && i >= spans[k] {
+            region.Add(k / 2 + 1)
+        } else {
+            region.Add(0)
+        }
+    }
+
+    mut count = Map<string, int>()
+    for i in 0..<tokens.Count {
+        t = tokens[i]
+        mut words = List<string>()
+        if t.Kind == Tk.Word {
+            words.Add(t.Text)
+        } else if t.Kind == Tk.Template {
+            words = HoleWords(t)
+        }
+
+        for w in words {
+            key = "{region[i]} {w}"
+            count[key] = (count[key] ?? 0) + 1
+        }
+    }
+
+    mut lines = List<int>()
+    if tokens.Count < 2 {
+        // a file that holds nothing, whose one token is its end
+        return lines
+    }
+
+    last = tokens.Count - 1
+    for i in 1..<last {
+        t = tokens[i]
+        before = tokens[i - 1]
+        if IsName(t) && !IsCapital(t) && count["{region[i]} {t.Text}"] == 1 && IsSign(tokens[i + 1], "=") && (Ends(before) || IsWord(before, "mut") || IsTypeWord(before) || IsSign(before, ">") || (i > 1 && IsSign(before, "*") && !Ends(tokens[i - 2]))) {
+            lines.Add(t.Line)
+        }
+    }
+
+    if tokens.Count > 1 && IsName(tokens[0]) && !IsCapital(tokens[0]) && count["{region[0]} {tokens[0].Text}"] == 1 && IsSign(tokens[1], "=") {
+        lines.Add(tokens[0].Line)
+    }
+
+    return lines
+}
+
+// F3: whether a function's written result has a value, so that the C# checker finds its end reached where a `return` may not
+// stand before it: a result other than `void` and a union whose first case is not `void` (O10).
+bool Valued(Type written) {
+    mut valued = true
+    match written {
+        Prim p => valued = p.Name != "void"
+        Named n => valued = !n.Name.StartsWith("void|")
+        else => valued = true
+    }
+
+    return valued
+}
+
+// E1, Q10: the C# checker gives every error of a file and this compiler the first it meets, so an error it meets is its verdict
+// only where a scan of the file before the walk finds no second one: a variable a function or the top-level code declares and
+// names nowhere else in it, which the checker finds unread (V5), and a function of a value whose end can be reached or whose end
+// this compiler does not decide (F3). Where it finds one, the error is said `not supported`.
+Fail Alone(Emit e, Fail f) {
+    if f.Id == "" {
+        return f
+    }
+
+    mut others = 0
+    for line in e.Once {
+        if f.Id != "unused-variable" || line != f.Line {
+            others = others + 1
+        }
+    }
+
+    for line in e.Reached {
+        if f.Id != "missing-return" || line != f.Line {
+            others = others + 1
+        }
+    }
+
+    if others > 0 {
+        return Unsupported(f.Line, "`{f.Id}` in a file that holds a second error, a variable named once or a function whose end can be reached")
+    }
+
+    return f
+}
+
+// The first number of the module's own nodes of metadata: after the runtime's where its text is joined, 0 where its object is linked.
+int FirstNode(Runtime rt) {
+    if rt.Object != "" {
+        return 0
+    }
+
+    return rt.Free
+}
+
+Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed) {
+    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>())
+    for name in rt.Names {
+        e.Sees[name] = 1
+    }
+
+    // where the runtime's text is joined, a function it declares is not declared again; where its object is linked, the module is
+    // the program's alone and declares what it calls
+    linked = rt.Object != ""
+    if !linked {
+        for name in rt.Declared {
+            e.Outside[name] = 1
+        }
+    }
+
+    for g in program.Functions {
+        if Valued(g.Type) && Flow(g.Body) != 1 {
+            e.Reached.Add(g.Line)
+        }
+    }
+
+    made = Generated(e, program) else {
+        Fail f => return Alone(e, f)
+    }
+
+    return Module(made, e.Libraries)
+}
+
+// The file's declarations, its top-level code and its functions, as IR text.
+Bytes | Fail Generated(Emit e, Program program) {
+    linked = e.Rt.Object != ""
+    Declarations(e)
+    if e.Rt.Unit >= 0 {
+        e.FileMeta = Metadata(e, FileText(e, 0))
+        e.TypeMeta = Metadata(e, "!DISubroutineType(types: !\{})")
+        if linked {
+            // a compile unit of the module's own, and the flags of the runtime's module, which name the version and the form of the
+            // line tables, so that the tables of both modules reach the executable and a trace names the program's frames
+            e.Unit = Metadata(e, "distinct !DICompileUnit(language: DW_LANG_C, file: !{e.FileMeta}, producer: \"stage1\", isOptimized: false, runtimeVersion: 0, emissionKind: LineTablesOnly)")
+            mut nodes = List<string>()
+            for flag in e.Rt.Flags {
+                nodes.Add("!{Metadata(e, flag)}")
+            }
+
+            mut named = e.Metadata
+            e.Metadata = ""
+            named = "{named}!llvm.dbg.cu = !\{!{e.Unit}}\n!llvm.module.flags = !\{{string.Join(", ", nodes)}}\n"
+            e.Metadata = named
+        }
+    }
+
+    // D10: the value of a block's type is the address of its block, its `type ptr` line written before the first structure, since
+    // clang refuses a structure that names such a type before that line, one of a type declared before it among them
+    for r in e.Records {
+        if IsBlock(e, RecordType(r.Id)) {
+            Global(e, "{Ir(RecordType(r.Id))} = type ptr\n")
+        }
+    }
+
+    for r in e.Records {
+        mut fields = List<string>()
+        for f in r.Fields {
+            fields.Add(Ir(f.Type))
+        }
+
+        if IsBlock(e, RecordType(r.Id)) {
+            // D10: the block holds the count of its holders and its type's number before its fields, which a class may have none of
+            mut parts = ["i64", "i32"]
+            if r.Class {
+                // R3: an instance's block holds the count of its `weak` references in place of the number, one for all the strong ones,
+                // which keeps the block itself, and nothing there where no `weak` reference can point at its class (CountsWeak), as the
+                // C# emitter's `Layout` lays it out
+                parts.RemoveAt(1)
+                if CountsWeak(e, r.Id) {
+                    parts.Add("i64")
+                }
+            }
+
+            parts.AddRange(fields)
+            Global(e, "{BlockIr(r.Id)} = type \{ {string.Join(", ", parts)} }\n")
+        } else {
+            Global(e, "{Ir(RecordType(r.Id))} = type \{ {string.Join(", ", fields)} }\n")
+        }
+    }
+
+    e.FileText = Constant(e, e.Files[0].Path)
+    e.TrueText = Constant(e, "true")
+    e.FalseText = Constant(e, "false")
+    main = Subprogram(e, "main", "kz.main", 1)
+    StatesInSight(e)
+    Push(e)
+    if program.Args {
+        Arguments(e)
+    }
+
+    EmitBlock(e, program.Main, "", "")
+    Pop(e)
+    Line(e, "  ret void")
+    mut linkage = "internal "
+    if linked {
+        linkage = ""
+    }
+
+    // `kz.main`, which the runtime's `main` calls: in the object's module where that is linked, so not internal there
+    Close(e, "define {linkage}void @kz.main() uwtable{e.Rt.Probe}{main} \{")
+    for f in e.Functions {
+        EmitFunction(e, f)
+    }
+
+    // Y7: every test is checked as a function is, and a build emits none, so its text leaves the module
+    for test in program.Tests {
+        code = e.Code
+        // the local alone holds the module's block while the test is emitted, so that `Close` appends to the empty string and copies
+        // none of the module's text for each test (X16, issue 866)
+        e.Code = ""
+        e.InTest = true
+        EmitFunction(e, test)
+        e.InTest = false
+        e.Code = code
+    }
+
+    CountHelpers(e)
+    for name, tag in e.Tags {
+        if tag > 255 {
+            return Unsupported(1, "a case of a union whose type's number is past 255, which its `i8` tag does not hold")
+        }
+    }
+
+    // N1: a union laid out as an address (Niche) is a name of `ptr`, whose line stands before every structure, as a block's does (D10)
+    mut addresses = ""
+    for s in e.Unions {
+        line = "{Ir(UnionOf(s.Key))} = type {UnionIr(e, s)}\n"
+        if Niche(e, UnionOf(s.Key)) != "" {
+            addresses = "{addresses}{line}"
+        } else {
+            Global(e, line)
+        }
+    }
+
+    mut out = e.Globals
+    e.Globals = ""
+    out = "{addresses}{out}"
+    if linked {
+        // the runtime's types the module names: a string's, which its code writes, and those its declarations name
+        mut texts = List<string>()
+        texts.Add("%kz.str")
+        for i in 0..<e.Used.Count {
+            texts.Add(e.Declarations[i])
+        }
+
+        out = "{out}{TypesNamed(e.Rt, texts)}"
+    }
+
+    for i in 0..<e.Used.Count {
+        if !e.Outside.ContainsKey(e.Used[i]) {
+            out = "{out}{e.Declarations[i]}\n"
+        }
+    }
+
+    out = "{out}{e.Code}{e.Metadata}"
+    return out.Bytes
+}
+
+// S13: `args`, the program's arguments without its name, a `List<string>` without `mut`, made before the first statement of a
+// top-level code that names it, as the C# emitter's `EmitArguments` makes it: an argument that is no UTF-8 ends the process with
+// `invalid-argument` and no place, by the runtime's `InvalidArgument`. The variable is of the kind 3, which no read leaves unused
+// (V5) and the end of the code lets go of.
+void Arguments(Emit e) {
+    type = ListOf("string")
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca ptr\n")
+    e.VarAt["args"] = e.Vars.Count
+    e.Vars.Add(Var("args", type, false, 3, 0, e.Depth, slot, true, true))
+    Line(e, "  store ptr null, ptr {slot}")
+    refused = Temp(e)
+    bad = Temp(e)
+    stop = Label(e)
+    ok = Label(e)
+    Line(e, "  {refused} = call i32 {Fn(e, "rt.sys.Arguments.")}(i32 1, ptr {slot})")
+    Line(e, "  {bad} = icmp ne i32 {refused}, 0")
+    Line(e, "  br i1 {bad}, label %{stop}, label %{ok}")
+    Open(e, stop)
+    Line(e, "  call void {Fn(e, "rt.common.InvalidArgument.")}()")
+    Line(e, "  unreachable")
+    Open(e, ok)
+}

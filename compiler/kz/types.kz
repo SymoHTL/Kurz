@@ -1,0 +1,1347 @@
+// The type a written type names: a primitive as it is; a name, a `data` type, an enum or a named union of the file; cases joined by
+// `|`, the unnamed union of them (D9), whose `void` case a function's result alone is read with (O1, O10). Another name, and a
+// case written twice, are not read.
+Type | Fail Resolve(Emit e, Type written, int line, bool result) {
+    mut name = ""
+    match written {
+        Named n => name = n.Name
+        else => return written
+    }
+
+    several = Cases(name)
+    if several.Count > 1 {
+        mut cases = List<Type>()
+        for part in several {
+            if part == "void" && !result {
+                return Unsupported(line, "`void` as a case of a union that is no function's result")
+            }
+
+            if part.StartsWith("weak ") {
+                // R3, D9: the errors of the reference first, as the C# checker reads each case
+                ResolveWeak(e, part, line)
+            }
+
+            if part.EndsWith("?") {
+                return Unsupported(line, "a nullable type as a case of a union")
+            }
+
+            mut Type word = Named(part)
+            if IsType(part) || part == "void" {
+                word = Prim(part)
+            }
+
+            c = Resolve(e, word, line, result)
+            if HasType(cases, c) {
+                return Unsupported(line, "a union that names a case twice")
+            }
+
+            cases.Add(c)
+        }
+
+        return UnionType(e, cases)
+    }
+
+    if name.StartsWith("weak ") {
+        return ResolveWeak(e, name, line)
+    }
+
+    if name.StartsWith("c[") && name.EndsWith("]") {
+        // R17: the type of a C function, whose parameters and result cross to C
+        parts = CParts(name)
+        mut taken = List<string>()
+        for i in 0..<parts.Count {
+            part = Resolve(e, WordType(parts[i]), line, i == parts.Count - 1)
+            if part == VoidType() && i < parts.Count - 1 {
+                return Fail(line, "syntax", "`void` is no type of a parameter (F4)")
+            }
+
+            if part != VoidType() && !Crosses(e, part) {
+                return Unsupported(line, "a type that cannot cross to C in the type of a C function (R17)")
+            }
+
+            taken.Add(TypeName(part))
+        }
+
+        return CFunctionOf(taken)
+    }
+
+    if name.EndsWith("*") {
+        // R10: a pointer to the type before the `*`
+        pointee = Resolve(e, WordType(name.Substring(0, name.Bytes.Count - 1)), line, false)
+        return PointerTo(e, pointee, line, "a pointer")
+    }
+
+    if name.EndsWith("?") {
+        // N1: `T?`, the union of `T`, or of the cases of an unnamed union `T` written in parentheses, `(int | string)?`, and `null`
+        inner = Resolve(e, WordType(name.Substring(0, name.Bytes.Count - 1)), line, false)
+        if inner == VoidType() {
+            return Unsupported(line, "`void?`")
+        }
+
+        return Nullable(e, inner)
+    }
+
+    if name.StartsWith("(") {
+        // a type in parentheses is the type inside them (ParseBareType)
+        return Resolve(e, WordType(name.Substring(1, name.Bytes.Count - 2)), line, result)
+    }
+
+    if name.StartsWith("Map<") {
+        // M9: a map of keys of one word or strings, whose values are of any type but `void`
+        halves = MapParts(name)
+        key = Resolve(e, WordType(halves[0]), line, false)
+        value = Resolve(e, WordType(halves[1]), line, false)
+        if IsWeak(key) || IsWeak(value) {
+            return Unsupported(line, "a `weak` reference as a key or a value of a map (R3)")
+        }
+
+        if value == VoidType() {
+            return Unsupported(line, "a map of `void` values")
+        }
+
+        mut named = ""
+        match key {
+            DataOf d => named = d.Name
+            else => named = ""
+        }
+
+        // a class whose fields have no type here is read once every class has its fields (HeldKeys)
+        if named == "" || !TheRecord(e, named).Class || e.Blocks.ContainsKey(named) {
+            Keyed(e, key, line)
+        }
+
+        if IsPointer(value) {
+            // the C# checker says `not supported` to it too
+            return Unsupported(line, "a map whose values are raw pointers (M9, N1)")
+        }
+
+        if IsUnnamed(e, value) && (!IsNullable(e, value) || CasesOf(e, value).Count != 2) {
+            // N1: a read gives the union's nullable form, which this compiler does not read
+            return Unsupported(line, "a map whose values are of an unnamed union")
+        }
+
+        return MapOf(TypeName(key), TypeName(value))
+    }
+
+    if e.RecordAt.ContainsKey(name) {
+        return RecordType(name)
+    }
+
+    if e.EnumAt.ContainsKey(name) {
+        return EnumType(name)
+    }
+
+    if e.UnionAt.ContainsKey(name) {
+        return UnionOf(name)
+    }
+
+    if name == "Bytes" {
+        return BytesType()
+    }
+
+    if name.StartsWith("List<") {
+        inner = name.Substring(5, name.Bytes.Count - 6)
+        mut Type word = Named(inner)
+        if IsType(inner) {
+            word = Prim(inner)
+        }
+
+        if inner == "void" {
+            return Unsupported(line, "a list of `void`")
+        }
+
+        item = Resolve(e, word, line, false)
+        return ListOf(TypeName(item))
+    }
+
+    return Unsupported(line, "a type that is none of the file's types and no `int`, `long`, `bool`, `string` or `byte`, nor a list of one")
+}
+
+// R10, R14: the pointer to a type that holds no counted reference, `void*` for `void`; a pointee that holds one is `counted-pointee` at
+// the line. A pointer to a `data` value or a union is not read, as the C# emitter lays none out, nor one to a value of an enum, whose
+// bytes the C# emitter counts by the enum's numbers.
+Type | Fail PointerTo(Emit e, Type pointee, int line, string what) {
+    if (IsData(pointee) || IsUnion(pointee)) && !e.Fielded {
+        return Unsupported(line, "a pointer to a `data` type or a union in the declaration of a type")
+    }
+
+    if Counted(e, pointee) {
+        return Fail(line, "counted-pointee", "{what} takes a type that holds no counted reference, and {Article(pointee)} holds one (R10)")
+    }
+
+    if IsData(pointee) || IsUnion(pointee) || (IsEnum(pointee) && !IsFlags(e, pointee)) || pointee == NoType() || pointee == NullType() {
+        return Unsupported(line, "a pointer to {Article(pointee)}")
+    }
+
+    return PtrOf(TypeName(pointee))
+}
+
+// R10: whether a value of the type is a raw pointer.
+bool IsPointer(Type type) {
+    mut found = false
+    match type {
+        PtrOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// R10: the type a pointer points to, found again from its name, `void` for the untyped pointer and for a type that is no pointer.
+Type Pointee(Emit e, Type type) {
+    mut pointee = VoidType()
+    match type {
+        PtrOf p => pointee = KeyType(e, p.Key)
+        else => pointee = VoidType()
+    }
+
+    return pointee
+}
+
+bool IsEnum(Type type) {
+    mut found = false
+    match type {
+        EnumOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// R3, R5: the type `weak T?` by its name (ParseBareType), a reference to an instance that does not keep it alive, as the C# checker's
+// `ResolveWeak` reads it: before a type that is no class `weak-value`, before a class without its `?` `weak-not-nullable`; before a
+// union one of whose cases is a class it is not read.
+Type | Fail ResolveWeak(Emit e, string name, int line) {
+    mut written = name.Substring(5, name.Bytes.Count - 5)
+    nullable = written.EndsWith("?")
+    if nullable {
+        written = written.Substring(0, written.Bytes.Count - 1)
+    }
+
+    target = Resolve(e, WordType(written), line, false)
+    if target == VoidType() {
+        return Unsupported(line, "`weak` before `void`")
+    }
+
+    for c in CasesOf(e, target) {
+        if IsUnion(target) && ClassNamed(e, c) {
+            return Unsupported(line, "`weak` before a union with a class among its cases (R5, D9)")
+        }
+    }
+
+    if !ClassNamed(e, target) {
+        return Fail(line, "weak-value", "`weak` stands before `{TypeName(target)}`, a value and no instance of a class, which has nothing to free (R5, M1)")
+    }
+
+    if !nullable {
+        return Fail(line, "weak-not-nullable", "`weak {TypeName(target)}` is written without its `?`: a weak reference is null once its target is freed, `weak {TypeName(target)}?` (R5)")
+    }
+
+    return WeakOf(TypeName(target))
+}
+
+// Whether the type is a class by its declaration, read before HoldsItself numbered the blocks (IsClass).
+bool ClassNamed(Emit e, Type type) => IsData(type) && TheRecord(e, TypeName(type)).Class
+
+// R3: whether a place of the type holds a `weak` reference.
+bool IsWeak(Type type) {
+    mut found = false
+    match type {
+        WeakOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// R3: the type a read of a place of the type gives, a strong `T?` for a `weak T?`, as the C# checker's `Types.Read` gives it.
+Type ReadType(Emit e, Type type) {
+    mut read = type
+    match type {
+        WeakOf w => read = Nullable(e, RecordType(w.Target))
+        else => read = type
+    }
+
+    return read
+}
+
+// K4, K8, R3: whether a value of the type holds a `weak` reference in what `==` compares by content, the reference itself, an item of a
+// list, a case of a union or a field of a `data` type, each read once (`walked`); not through an instance, as the C# checker's
+// `Types.ReachesWeak` walks it.
+bool ReachesWeak(Emit e, Type type, mut Map<string, int> walked) {
+    mut parts = List<Type>()
+    match type {
+        WeakOf => return true
+        ListOf l => parts = One(ItemOf(e, l))
+        MapOf m => parts = [KeyType(e, m.Key), KeyType(e, m.Value)]
+        UnionOf u => {
+            if !walked.ContainsKey(u.Key) {
+                walked[u.Key] = 1
+                parts = CasesOf(e, type)
+            }
+        }
+        DataOf => {
+            if !TheRecord(e, TypeName(type)).Class && !walked.ContainsKey(TypeName(type)) {
+                walked[TypeName(type)] = 1
+                for f in TheRecord(e, TypeName(type)).Fields {
+                    parts.Add(f.Type)
+                }
+            }
+        }
+        else => parts = List<Type>()
+    }
+
+    for part in parts {
+        reached = ReachesWeak(e, part, mut walked)
+        if reached {
+            return true
+        }
+    }
+
+    return false
+}
+
+bool HoldsWeak(Emit e, Type type) {
+    mut walked = Map<string, int>()
+    held = ReachesWeak(e, type, mut walked)
+    return held
+}
+
+// R10: whether a value of the type holds a raw pointer (HoldsPointer), read afresh.
+bool HoldsRaw(Emit e, Type type) {
+    e.Seen = Map<string, int>()
+    return HoldsPointer(e, type)
+}
+
+// The refusal of `==` on a value that holds a raw pointer or a C function, which the C# compiler does not read.
+Fail RawEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a raw pointer or a C function (D3, M9, R10, R17)")
+
+// The refusal of `==` on a value that holds a `weak` reference, as the C# checker does not read it.
+Fail WeakEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a `weak` reference (D3, M9, R3)")
+
+// D9: the cases of a written union, the parts of its name between the signs `|` that stand outside the brackets of a list's type.
+List<string> Cases(string name) {
+    mut parts = List<string>()
+    mut depth = 0
+    mut start = 0
+    bytes = name.Bytes
+    for i in 0..<bytes.Count {
+        b = bytes[i]
+        if b == 60 || b == 40 {
+            depth = depth + 1
+        } else if b == 62 || b == 41 {
+            depth = depth - 1
+        } else if b == 124 && depth == 0 {
+            parts.Add(name.Substring(start, i - start))
+            start = i + 1
+        }
+    }
+
+    parts.Add(name.Substring(start, bytes.Count - start))
+    return parts
+}
+
+// M9: the type of a list's items, found again from its name, as the type a written name names.
+Type ItemOf(Emit e, ListOf l) => KeyType(e, l.Key)
+
+// D9, M9: the key of a written union may start with a list case, `List<int>|string`, or a map case, `Map<string, int>|string`, so it
+// is looked up among the unions before it is read as a list's or a map's.
+Type KeyType(Emit e, string key) {
+    if key == "Bytes" {
+        return BytesType()
+    }
+
+    if e.UnionAt.ContainsKey(key) {
+        return UnionOf(key)
+    }
+
+    if key.StartsWith("weak ") {
+        return WeakOf(key.Substring(5, key.Bytes.Count - 6))
+    }
+
+    if key.StartsWith("Map<") {
+        parts = MapParts(key)
+        return MapOf(parts[0], parts[1])
+    }
+
+    if key.StartsWith("List<") {
+        return ListOf(key.Substring(5, key.Bytes.Count - 6))
+    }
+
+    if key.StartsWith("c[") && key.EndsWith("]") {
+        return CFunOf(key)
+    }
+
+    if key.EndsWith("*") {
+        return PtrOf(key.Substring(0, key.Bytes.Count - 1))
+    }
+
+    if e.RecordAt.ContainsKey(key) {
+        return RecordType(key)
+    }
+
+    if e.EnumAt.ContainsKey(key) {
+        return EnumType(key)
+    }
+
+    return Prim(key)
+}
+
+bool IsList(Type type) {
+    mut found = false
+    match type {
+        ListOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// The type of the items of a value of a list type, `void` for another type.
+Type ItemType(Emit e, Type type) {
+    mut item = VoidType()
+    match type {
+        ListOf l => item = ItemOf(e, l)
+        else => item = VoidType()
+    }
+
+    return item
+}
+
+// M9: whether a value of the type is a map.
+bool IsMap(Type type) {
+    mut found = false
+    match type {
+        MapOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// M9: the type of a map's keys (`at` 0) or of its values (`at` 1), found again from its name as the type a written name names; `void`
+// for a type that is no map.
+Type PartOf(Emit e, Type type, int at) {
+    mut part = VoidType()
+    match type {
+        MapOf m => {
+            if at == 0 {
+                part = KeyType(e, m.Key)
+            } else {
+                part = KeyType(e, m.Value)
+            }
+        }
+        else => part = VoidType()
+    }
+
+    return part
+}
+
+Type KeyOfMap(Emit e, Type type) => PartOf(e, type, 0)
+
+Type ValueOfMap(Emit e, Type type) => PartOf(e, type, 1)
+
+// M9: the names of a map's key and value, the parts of its name `Map<K, V>` on each side of the `, ` that stands outside the
+// brackets of the types in it.
+List<string> MapParts(string name) {
+    inner = name.Substring(4, name.Bytes.Count - 5)
+    bytes = inner.Bytes
+    mut parts = List<string>()
+    mut depth = 0
+    for i in 0..<bytes.Count {
+        b = bytes[i]
+        if b == 60 {
+            depth = depth + 1
+        } else if b == 62 {
+            depth = depth - 1
+        } else if b == 44 && depth == 0 && parts.Count == 0 {
+            parts.Add(inner.Substring(0, i))
+            parts.Add(inner.Substring(i + 2, bytes.Count - i - 2))
+        }
+    }
+
+    if parts.Count == 0 {
+        parts.Add(inner)
+        parts.Add("void")
+    }
+
+    return parts
+}
+
+// The type a part of a written type's name names: a primitive, `void` among them, or a name Resolve reads.
+Type WordType(string name) {
+    if IsType(name) || name == "void" {
+        return Prim(name)
+    }
+
+    return Named(name)
+}
+
+// M9, K12: a key type a map does not take, as the C# checker's `MapOf` judges it: a class whose `equal by` names a `mut` field is
+// `mutable-key`, a map, or a class one of whose fields that count is one, `type-mismatch`, and another type KeyKind does not read is not
+// read.
+void | Fail Keyed(Emit e, Type key, int line) {
+    if IsClass(e, key) {
+        r = TheRecord(e, TypeName(key))
+        for id in r.Clause {
+            if r.Fields[FieldIndex(r, id)].Mut {
+                return Fail(line, "mutable-key", "`{r.Id}` names the `mut` field `{id}` in its `equal by`, so a key's hash changes where the field is assigned: key the map by a copy of the field (K12)")
+            }
+        }
+    }
+
+    e.Seen = Map<string, int>()
+    kind = KeyKind(e, key)
+    if kind == 1 {
+        // T18: a key is compared with `==`, which a map does not take
+        return Fail(line, "type-mismatch", "a map's key is compared with `==`, which a map does not take (M9, T18)")
+    }
+
+    if kind == 2 {
+        return Unsupported(line, "a map whose keys are of another type than an `int`, a `long`, a `byte`, a `bool`, a time of 64 bits, a value of an enum, a `string` or a class of such fields")
+    }
+}
+
+// M9, K4, K5: whether a map of this compiler takes keys of the type, whose hash is the hash of the key's one word or of a string's bytes
+// (KeyHash), 0: an integer, a `bool`, a time of 64 bits, a value of an enum, a `string`, and an instance of a class, hashed by its address where it
+// compares by identity and else by its fields that count, each of such a type (FieldsThatCount), each class read once (`Seen`); 1 for a
+// map, which takes no `==`; 2 for another type, and for a class held in a key whose `equal by` names a `mut` field, which section 14
+// leaves open (K12).
+int KeyKind(Emit e, Type type) {
+    if type == IntType() || type == LongType() || type == ByteType() || type == BoolType() || type == StringType() || (IsTime(TypeName(type)) && !IsWideTime(type)) {
+        return 0
+    }
+
+    if IsMap(type) {
+        return 1
+    }
+
+    if IsClass(e, type) {
+        r = TheRecord(e, TypeName(type))
+        if e.Seen.ContainsKey(r.Id) {
+            return 0
+        }
+
+        e.Seen[r.Id] = 1
+        for id in r.Clause {
+            if r.Fields[FieldIndex(r, id)].Mut {
+                return 2
+            }
+        }
+
+        for i in FieldsThatCount(e, r) {
+            kind = KeyKind(e, r.Fields[i].Type)
+            if kind > 0 {
+                return kind
+            }
+        }
+
+        return 0
+    }
+
+    mut kind = 2
+    match type {
+        EnumOf => kind = 0
+        else => kind = 2
+    }
+
+    return kind
+}
+
+// K12, M9: the keys of the maps a type names, read where every class has its fields (Keyed).
+void | Fail HeldKeys(Emit e, Type type, int line) {
+    mut held = List<Type>()
+    match type {
+        ListOf l => held = One(ItemOf(e, l))
+        MapOf m => {
+            Keyed(e, KeyType(e, m.Key), line)
+            held = One(KeyType(e, m.Value))
+        }
+        UnionOf => {
+            if IsUnnamed(e, type) {
+                held = CasesOf(e, type)
+            }
+        }
+        else => held = List<Type>()
+    }
+
+    for t in held {
+        HeldKeys(e, t, line)
+    }
+}
+
+// N1: `T?`, the union of the type and `null`, as the C# compiler's `Types.Nullable` makes it (UnionType).
+Type Nullable(Emit e, Type inner) {
+    mut cases = List<Type>()
+    cases.Add(inner)
+    cases.Add(NullType())
+    return UnionType(e, cases)
+}
+
+// N1: whether a value of the type may be `null`: an unnamed union with `null` among its cases after the first, `T?` of one type and of
+// an unnamed union (Nullable), as the C# compiler's `Types.NonNull` reads it.
+bool IsNullable(Emit e, Type type) {
+    if !IsUnnamed(e, type) {
+        return false
+    }
+
+    cases = CasesOf(e, type)
+    for i in 1..<cases.Count {
+        if cases[i] == NullType() {
+            return true
+        }
+    }
+
+    return false
+}
+
+// N1: the type a nullable type makes nullable: its one case beside `null`, and the unnamed union of its cases beside `null` where they
+// are more, `int | string` of `(int | string)?`, as the C# compiler's `Types.NonNull` gives it.
+Type NonNull(Emit e, Type type) {
+    cases = CasesOf(e, type)
+    if cases.Count == 2 {
+        return cases[0]
+    }
+
+    mut rest = List<Type>()
+    for c in cases {
+        if c != NullType() {
+            rest.Add(c)
+        }
+    }
+
+    return UnionType(e, rest)
+}
+
+// N1: the `null` of a `T?` whose `T` is held through an address, an address no value of `T` has, as the C# emitter's `Layout.Niche`
+// gives it (section 4, the owner, 2026-10-30, "Rust's niche"): a list's the address 1, since a list without items is the address 0, and
+// a block's, an instance's and a C function's (R17) the address 0; such a union is the address alone. The empty string for every other union, which keeps
+// its tag.
+string Niche(Emit e, Type type) {
+    if !IsNullable(e, type) {
+        return ""
+    }
+
+    inner = NonNull(e, type)
+    if IsList(inner) {
+        return "inttoptr (i64 1 to ptr)"
+    }
+
+    if IsBlock(e, inner) || IsCFunction(inner) {
+        return "null"
+    }
+
+    return ""
+}
+
+// D9, N1: whether a case of a union holds no value, `void` and `null`, which a value of the union holds in its tag alone.
+bool IsEmpty(Type c) => c == VoidType() || c == NullType()
+
+// Whether a value of the type is or holds a value of the type `target`, through the fields of `data` values and classes, the cases of
+// unions, the items of lists and the keys and values of maps, each type read once (`Seen`).
+bool Holds(Emit e, Type type, Type target) {
+    e.Seen = Map<string, int>()
+    return HoldsIn(e, type, target)
+}
+
+bool HoldsIn(Emit e, Type type, Type target) {
+    if type == target {
+        return true
+    }
+
+    mut found = false
+    match type {
+        DataOf d => {
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    if !found && HoldsIn(e, f.Type, target) {
+                        found = true
+                    }
+                }
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                for c in CasesOf(e, type) {
+                    if !found && HoldsIn(e, c, target) {
+                        found = true
+                    }
+                }
+            }
+        }
+        ListOf l => found = HoldsIn(e, ItemOf(e, l), target)
+        MapOf m => found = HoldsIn(e, KeyType(e, m.Key), target) || HoldsIn(e, KeyType(e, m.Value), target)
+        else => found = false
+    }
+
+    return found
+}
+
+Record TheRecord(Emit e, string id) => e.Records[e.RecordAt[id] ?? 0]
+
+Enumeration TheEnum(Emit e, string id) => e.Enums[e.EnumAt[id] ?? 0]
+
+// D13: whether a type is a `flags` type, whose value is a set of its names.
+bool IsFlags(Emit e, Type type) {
+    mut found = false
+    match type {
+        EnumOf x => found = TheEnum(e, x.Name).Flags
+        else => found = false
+    }
+
+    return found
+}
+
+// D17, D19: the bits of every name of a flags type.
+long AllBits(Enumeration x) {
+    mut long all = 0
+    for v in x.Values {
+        all = all | v.Number
+    }
+
+    return all
+}
+
+// The number a value of an enum stands for in the IR: the number its declaration writes (D18), else its place among the values.
+long Stored(Enumeration x, int i) {
+    if x.Values[i].Numbered {
+        return x.Values[i].Number
+    }
+
+    return i
+}
+
+bool Has(List<string> items, string item) {
+    for x in items {
+        if x == item {
+            return true
+        }
+    }
+
+    return false
+}
+
+string PrimIr(string name) => match name {
+    "int" => "i32"
+    "long" => "i64"
+    "bool" => "i1"
+    "string" => "%kz.str"
+    "byte" => "i8"
+    "sbyte" => "i8"
+    "short" => "i16"
+    "ushort" => "i16"
+    "uint" => "i32"
+    "ulong" => "i64"
+    "instant" => "i64"
+    "duration" => "i64"
+    "timestamp" => "i64"
+    "longduration" => "i128"
+    "longtimestamp" => "i128"
+    "double" => "double"
+    "float" => "float"
+    else => "void"
+}
+
+// The type of the IR: a primitive's; a `data` type's, a named structure of its fields' types, in its variable's own place (D10),
+// or for a block a name of `ptr`, its address (Generated); an enum's, the `i32` of its number.
+string Ir(Type type) {
+    mut ir = "void"
+    match type {
+        Prim p => ir = PrimIr(p.Name)
+        DataOf d => ir = "%\"stage1.d.{d.Name}\""
+        EnumOf => ir = "i32"
+        UnionOf u => ir = "%\"stage1.u.{u.Key}\""
+        ListOf => ir = "ptr"
+        MapOf => ir = "ptr"
+        WeakOf => ir = "ptr"
+        PtrOf => ir = "ptr"
+        CFunOf => ir = "ptr"
+        Named => ir = "void"
+    }
+
+    return ir
+}
+
+// D10: the structure of a block of the `data` type named, as the C# emitter's `Layout.Block` lays it out: the count of its holders,
+// 8 bytes, the number of its type, then its fields.
+string BlockIr(string id) => "%\"stage1.b.{id}\""
+
+// D1, D10: field `i` of a `data` value, read from the plain value or loaded from its block (the C# emitter's `Field`).
+string FieldOf(Emit e, Type type, string value, int i) {
+    if IsBlock(e, type) {
+        at = FieldAt(e, type, value, i)
+        t = Temp(e)
+        Line(e, "  {t} = load {Ir(FieldsOf(e, type)[i].Type)}, ptr {at}")
+        return t
+    }
+
+    t = Temp(e)
+    Line(e, "  {t} = extractvalue {Ir(type)} {value}, {i}")
+    return t
+}
+
+// The address of field `i` in the block of a `data` value, after its count and its type's number (the C# emitter's `FieldPointer`), or of
+// an instance, after its counts, the strong one alone where no `weak` reference can point at its class (CountsWeak).
+string FieldAt(Emit e, Type type, string block, int i) {
+    mut first = 2
+    if IsClass(e, type) && !CountsWeak(e, TypeName(type)) {
+        first = 1
+    }
+
+    p = Temp(e)
+    Line(e, "  {p} = getelementptr {BlockIr(TypeName(type))}, ptr {block}, i32 0, i32 {i + first}")
+    return p
+}
+
+List<Field> FieldsOf(Emit e, Type type) => TheRecord(e, TypeName(type)).Fields
+
+// ---- the unions ----------------------------------------------------------------------------------------------------------
+
+bool IsUnion(Type type) {
+    mut found = false
+    match type {
+        UnionOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+List<Type> One(Type type) {
+    mut one = List<Type>()
+    one.Add(type)
+    return one
+}
+
+Shape ShapeOf(Emit e, Type type) => e.Unions[e.UnionAt[TypeName(type)] ?? 0]
+
+// The cases of a type: a union's, or the type alone.
+List<Type> CasesOf(Emit e, Type type) {
+    if IsUnion(type) {
+        return ShapeOf(e, type).Cases
+    }
+
+    mut one = List<Type>()
+    one.Add(type)
+    return one
+}
+
+bool IsUnnamed(Emit e, Type type) => IsUnion(type) && ShapeOf(e, type).Name == ""
+
+bool IsNamedUnion(Emit e, Type type) => IsUnion(type) && ShapeOf(e, type).Name != ""
+
+bool HasType(List<Type> types, Type type) {
+    for t in types {
+        if t == type {
+            return true
+        }
+    }
+
+    return false
+}
+
+// D9, D23: the unnamed union of the cases given, as the C# compiler's `Types.Union` makes it: the cases of an unnamed union among them
+// in its place, a case listed twice once, in their order; one case left is that case alone. A named union stays one case.
+Type UnionType(Emit e, List<Type> cases) {
+    mut flat = List<Type>()
+    for c in cases {
+        for d in Flat(e, c) {
+            if !HasType(flat, d) {
+                flat.Add(d)
+            }
+        }
+    }
+
+    if flat.Count == 1 {
+        return flat[0]
+    }
+
+    mut names = List<string>()
+    for i in 1..<flat.Count {
+        name = TypeName(flat[i])
+        mut placed = false
+        mut sorted = List<string>()
+        for other in names {
+            if !placed && name < other {
+                sorted.Add(name)
+                placed = true
+            }
+
+            sorted.Add(other)
+        }
+
+        if !placed {
+            sorted.Add(name)
+        }
+
+        names = sorted
+    }
+
+    key = "{TypeName(flat[0])}|{string.Join("|", names)}"
+    if !e.UnionAt.ContainsKey(key) {
+        e.UnionAt[key] = e.Unions.Count
+        e.Unions.Add(Shape(key, "", 0, flat))
+    }
+
+    return UnionOf(key)
+}
+
+List<Type> Flat(Emit e, Type type) {
+    if IsUnnamed(e, type) {
+        return CasesOf(e, type)
+    }
+
+    return One(type)
+}
+
+// T1, D9: whether a value of one type goes where the other stands, as the C# compiler's `Types.Assignable` reads it: the same
+// type; an unnamed union into an unnamed union whose first case takes its first, and whose other cases take each of its others,
+// each into one of them; a value into a union where it goes to one case (CasesFor); an `int` into a `long` (T8). A named union
+// takes no unnamed one, and goes into no unnamed one but as one of its cases (D23).
+bool Assignable(Emit e, Type from, Type to) {
+    if from == to {
+        return true
+    }
+
+    if IsWeak(to) {
+        // R3: a `T`, a `T?` or `null` where a `weak T?` stands
+        return from == NullType() || Assignable(e, from, ReadType(e, to))
+    }
+
+    if IsUnnamed(e, from) {
+        if !IsUnnamed(e, to) {
+            return false
+        }
+
+        mine = CasesOf(e, from)
+        theirs = CasesOf(e, to)
+        if !Assignable(e, mine[0], theirs[0]) {
+            return false
+        }
+
+        mut rest = List<Type>()
+        for i in 1..<theirs.Count {
+            rest.Add(theirs[i])
+        }
+
+        for i in 1..<mine.Count {
+            if CasesFor(e, mine[i], rest).Count != 1 {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    if IsUnion(to) {
+        return CasesFor(e, from, CasesOf(e, to)).Count == 1
+    }
+
+    // T8, T23, T29: an integer widens into a wider one (Widens), an integer and a `float` into a floating-point type (RealWidens), and
+    // a time value into the wide one of its pair (TimeWidens)
+    return Widens(from, to) || RealWidens(from, to) || TimeWidens(from, to)
+}
+
+// T23, T26: whether a number widens into a floating-point type without a word, as the C# compiler's `Types.Widens` reads it: every
+// integer into either, the nearest value, and a `float` into a `double`.
+bool RealWidens(Type from, Type to) => from != to && ((IsReal(to) && IsInteger(from)) || (from == FloatType() && to == DoubleType()))
+
+// The cases of a union a value of a type goes to, as the C# compiler's `Types.CasesFor` finds them: the case of its own type where
+// there is one, else every case it is assignable to.
+List<Type> CasesFor(Emit e, Type from, List<Type> cases) {
+    mut found = List<Type>()
+    if HasType(cases, from) {
+        found.Add(from)
+        return found
+    }
+
+    for c in cases {
+        if Assignable(e, from, c) {
+            found.Add(c)
+        }
+    }
+
+    return found
+}
+
+// O4: whether a written type keeps the cases of a call's whole result, as the C# compiler's `Types.KeepsCases` reads it: a written
+// unnamed union that names a case of the result after its first.
+bool KeepsCases(Emit e, Type written, Type whole) {
+    if !IsUnnamed(e, written) || IsNamedUnion(e, whole) {
+        return false
+    }
+
+    if !IsUnion(whole) {
+        return true
+    }
+
+    cases = CasesOf(e, whole)
+    mine = CasesOf(e, written)
+    for i in 1..<cases.Count {
+        if HasType(mine, cases[i]) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// The size and the alignment of a type in bytes, as the C# emitter's `Layout` measures it: a `data` value as a structure of its
+// fields, a block as its address, a union as its tag and its room (Room), `void` as nothing.
+data Size(long Bytes, long Align)
+
+// The size of a `data` type or a union is a function of the type alone, so Measure keeps it in `Sizes` by the type's name
+// (TypeName) and sizes each such type once for the build, as rustc's `layout_of` answers each type once through its query cache;
+// an alignment of 0, which no type has, is a type not sized. A walk of the fields and the cases that kept no size sized a type
+// once for every path to it, twice the work for each type more of a tree whose types each hold two of the one after it (issue 838).
+Size Measure(Emit e, Type type) {
+    if !IsData(type) && !IsUnion(type) {
+        return Sized(e, type)
+    }
+
+    key = TypeName(type)
+    known = e.Sizes[key] ?? Size(0, 0)
+    if known.Align > 0 {
+        return known
+    }
+
+    size = Sized(e, type)
+    e.Sizes[key] = size
+    return size
+}
+
+// The size of a type measured from its own form, a `data` type's from its fields' sizes and a union's from its cases' (Measure).
+Size Sized(Emit e, Type type) {
+    mut size = Size(0, 1)
+    match type {
+        Prim p => size = match p.Name {
+            "int" => Size(4, 4)
+            "long" => Size(8, 8)
+            "bool" => Size(1, 1)
+            "string" => Size(16, 8)
+            "byte" => Size(1, 1)
+            "sbyte" => Size(1, 1)
+            "short" => Size(2, 2)
+            "ushort" => Size(2, 2)
+            "uint" => Size(4, 4)
+            "ulong" => Size(8, 8)
+            "instant" => Size(8, 8)
+            "duration" => Size(8, 8)
+            "timestamp" => Size(8, 8)
+            "longduration" => Size(16, 16)
+            "longtimestamp" => Size(16, 16)
+            "double" => Size(8, 8)
+            "float" => Size(4, 4)
+            else => Size(0, 1)
+        }
+        EnumOf => size = Size(4, 4)
+        DataOf d => {
+            if IsBlock(e, type) {
+                return Size(8, 8)
+            }
+
+            mut long at = 0
+            mut long align = 1
+            for f in TheRecord(e, d.Name).Fields {
+                s = Measure(e, f.Type)
+                at = Round(at, s.Align) + s.Bytes
+                if s.Align > align {
+                    align = s.Align
+                }
+            }
+
+            size = Size(Round(at, align), align)
+        }
+        UnionOf => {
+            if Niche(e, type) != "" {
+                // N1: an address alone (Niche)
+                return Size(8, 8)
+            }
+
+            room = Room(e, type)
+            size = Size(room.Align + room.Bytes, room.Align)
+        }
+        ListOf => size = Size(8, 8)
+        MapOf => size = Size(8, 8)
+        WeakOf => size = Size(8, 8)
+        PtrOf => size = Size(8, 8)
+        CFunOf => size = Size(8, 8)
+        Named => size = Size(0, 1)
+    }
+
+    return size
+}
+
+long Round(long n, long to) => (n + to - 1) / to * to
+
+// The room of a union: its largest case rounded up to its largest alignment, in words of that alignment (`Layout.UnionRoom`).
+Size Room(Emit e, Type type) {
+    mut long most = 0
+    mut long align = 1
+    for c in CasesOf(e, type) {
+        s = Measure(e, c)
+        if s.Bytes > most {
+            most = s.Bytes
+        }
+
+        if s.Align > align {
+            align = s.Align
+        }
+    }
+
+    return Size(Round(most, align), align)
+}
+
+// A union's structure in the IR: its tag, an `i8`, and its room; of a union laid out as an address (Niche), `ptr`.
+string UnionIr(Emit e, Shape s) {
+    if Niche(e, UnionOf(s.Key)) != "" {
+        return "ptr"
+    }
+
+    room = Room(e, UnionOf(s.Key))
+    return "\{ i8, [{room.Bytes / room.Align} x i{room.Align * 8}] }"
+}
+
+// The tag of a case: its type's number, the one the runtime's line `; types:` names for it, so that a union the runtime gives holds
+// the tags stage 1 reads, or else given in the order in which the program first needs one, as the C# emitter numbers types, the
+// first number that neither that line nor an earlier type holds (section 5).
+int TagOf(Emit e, Type type) {
+    key = TypeName(type)
+    if !e.Tags.ContainsKey(key) {
+        mut number = e.Rt.Numbers[key.Replace(" ", "")] ?? -1
+        if number < 0 {
+            number = e.Tags.Count
+            while Taken(e, number) {
+                number = number + 1
+            }
+        }
+
+        e.Tags[key] = number
+    }
+
+    return e.Tags[key] ?? 0
+}
+
+// Whether a type holds the number already: one the runtime's line `; types:` names, or an earlier type of the program.
+bool Taken(Emit e, int number) {
+    mut found = false
+    for name, n in e.Rt.Numbers {
+        if n == number {
+            found = true
+        }
+    }
+
+    for name, n in e.Tags {
+        if n == number {
+            found = true
+        }
+    }
+
+    return found
+}
+
+// D9: a value of a union, made of its case's tag and the value in its room (`MakeUnion`); a `void` case puts nothing there. N1: of a
+// union laid out as an address (Niche), the value's address, or the niche for its `null`.
+string MakeUnion(Emit e, Type whole, Type c, string payload) {
+    niche = Niche(e, whole)
+    if niche != "" {
+        if c == NullType() {
+            return niche
+        }
+
+        return payload
+    }
+
+    u = Ir(whole)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca {u}\n")
+    tag = Temp(e)
+    Line(e, "  {tag} = getelementptr {u}, ptr {slot}, i32 0, i32 0")
+    Line(e, "  store i8 {TagOf(e, c)}, ptr {tag}")
+    if !IsEmpty(c) {
+        room = Temp(e)
+        Line(e, "  {room} = getelementptr {u}, ptr {slot}, i32 0, i32 1")
+        Line(e, "  store {Ir(c)} {payload}, ptr {room}")
+    }
+
+    made = Temp(e)
+    Line(e, "  {made} = load {u}, ptr {slot}")
+    return made
+}
+
+// The value of a union's case, read from its room (`Payload`); N1: of a union laid out as an address (Niche), the address itself, and
+// of a nullable union's cases beside `null` where they are more than one, the union of them, case by case (Recase).
+Value Payload(Emit e, Value v, Type c) {
+    if IsEmpty(c) {
+        return Value(c, "", false)
+    }
+
+    if IsUnnamed(e, c) && IsNullable(e, v.Type) {
+        return Recase(e, v, CasesOf(e, c), c, false)
+    }
+
+    if Niche(e, v.Type) != "" {
+        return Value(c, v.Ir, false)
+    }
+
+    u = Ir(v.Type)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca {u}\n")
+    Line(e, "  store {u} {v.Ir}, ptr {slot}")
+    room = Temp(e)
+    value = Temp(e)
+    Line(e, "  {room} = getelementptr {u}, ptr {slot}, i32 0, i32 1")
+    Line(e, "  {value} = load {Ir(c)}, ptr {room}")
+    return Value(c, value, false)
+}
+
+// The tag of a union value (`Tag`); N1: of a union laid out as an address (Niche), made from it, the number of `null` where the address
+// is the niche, else the number of the case it makes nullable.
+string Tag(Emit e, Value v) {
+    niche = Niche(e, v.Type)
+    if niche != "" {
+        none = Got(e, "icmp eq ptr {v.Ir}, {niche}")
+        return Got(e, "select i1 {none}, i8 {TagOf(e, NullType())}, i8 {TagOf(e, NonNull(e, v.Type))}")
+    }
+
+    tag = Temp(e)
+    Line(e, "  {tag} = extractvalue {Ir(v.Type)} {v.Ir}, 0")
+    return tag
+}
+
+// A switch on a union's tag (`ByCase`): a label for each case given, in their order; a tag of no case given goes to a block that
+// nothing reaches.
+List<string> ByCase(Emit e, Value v, List<Type> cases) {
+    tag = Tag(e, v)
+    other = Label(e)
+    mut labels = List<string>()
+    mut arms = ""
+    for c in cases {
+        label = Label(e)
+        labels.Add(label)
+        arms = "{arms} i8 {TagOf(e, c)}, label %{label}"
+    }
+
+    Line(e, "  switch i8 {tag}, label %{other} [{arms} ]")
+    Open(e, other)
+    Line(e, "  unreachable")
+    return labels
+}
+
+// A value given where a type it is assignable to stands (Assignable): an `int` widened (T8); a value into a union as the one case it
+// goes to (CasesFor), made a value of that case first; an unnamed union into another case by case (Recase).
+Value Convert(Emit e, Value v, Type target) {
+    if v.Type == target {
+        return v
+    }
+
+    if IsWeak(target) {
+        return Weakened(e, v, target)
+    }
+
+    if !IsUnion(target) {
+        return Widen(e, v, target)
+    }
+
+    if IsUnnamed(e, v.Type) && IsUnnamed(e, target) {
+        return Recase(e, v, CasesOf(e, v.Type), target, true)
+    }
+
+    c = CasesFor(e, v.Type, CasesOf(e, target))[0]
+    inner = Convert(e, v, c)
+    return Value(target, MakeUnion(e, target, c, inner.Ir), false)
+}
+
+// A value of a union as a value of another union, case by case (`ConvertUnion`): each of the cases given, by a switch on the tag,
+// into the case of the target it goes to, the first into the target's first where `first` holds (Assignable); a tag of no case
+// given is a path nothing takes.
+Value Recase(Emit e, Value v, List<Type> cases, Type target, bool first) {
+    targets = CasesOf(e, target)
+    mut rest = List<Type>()
+    for i in 1..<targets.Count {
+        rest.Add(targets[i])
+    }
+
+    t = Ir(target)
+    e.Slots = e.Slots + 1
+    slot = "%v{e.Slots}"
+    Alloca(e, "  {slot} = alloca {t}\n")
+    done = Label(e)
+    labels = ByCase(e, v, cases)
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        payload = Payload(e, v, cases[i])
+        mut to = targets[0]
+        if first && i > 0 {
+            to = CasesFor(e, cases[i], rest)[0]
+        } else if !first {
+            to = CasesFor(e, cases[i], targets)[0]
+        }
+
+        inner = Convert(e, payload, to)
+        made = MakeUnion(e, target, to, inner.Ir)
+        Line(e, "  store {t} {made}, ptr {slot}")
+        Line(e, "  br label %{done}")
+    }
+
+    Open(e, done)
+    r = Temp(e)
+    Line(e, "  {r} = load {t}, ptr {slot}")
+    return Value(target, r, false)
+}
+
+// O2, O3, O9: a call whose result is an unnamed union stands for its first case, its success; every other case leaves the calling
+// function, as the case of its result after the first that it goes to (CasesFor), which has to be one, else `unlisted-case` at the
+// call; top-level code has no caller, and passes no case on (O9). A named union is one value and is no such result (D23). The call's
+// result is no loose value of a region here (`EmitCall` makes none, and the callers make the success loose after this), so the case
+// passed on takes over the count the result holds, and `Leaving` lets go of the regions' other values and of the variables alone; a
+// count taken before it would be one nobody lets go of.
+Value | Fail Unwrap(Emit e, Value v, int line) {
+    if !IsUnnamed(e, v.Type) || IsNullable(e, v.Type) {
+        // N8: a `T?` is no list of outcomes, and a call that gives one gives it whole
+        return v
+    }
+
+    cases = CasesOf(e, v.Type)
+    if !e.InFunction {
+        return Fail(line, "unlisted-case", "top-level code has no caller to pass `{TypeName(cases[1])}` to: handle every case at the call (O9)")
+    }
+
+    mut listed = List<Type>()
+    if IsUnnamed(e, e.Returns) {
+        returned = CasesOf(e, e.Returns)
+        for i in 1..<returned.Count {
+            listed.Add(returned[i])
+        }
+    }
+
+    for i in 1..<cases.Count {
+        if CasesFor(e, cases[i], listed).Count != 1 {
+            return Fail(line, "unlisted-case", "the case `{TypeName(cases[i])}` can leave this function, whose return type lists it as no case after the success (O3)")
+        }
+    }
+
+    labels = ByCase(e, v, cases)
+    for i in 1..<cases.Count {
+        Open(e, labels[i])
+        payload = Payload(e, v, cases[i])
+        to = CasesFor(e, cases[i], listed)[0]
+        inner = Convert(e, payload, to)
+        made = MakeUnion(e, e.Returns, to, inner.Ir)
+        Leaving(e, 0, 0)
+        Line(e, "  ret {Ir(e.Returns)} {made}")
+    }
+
+    Open(e, labels[0])
+    return Payload(e, v, cases[0])
+}
+
+// The IR text grows in place, as Rust's `String::push_str` grows its buffer (X16), by the measurement of the ways of building it
+// (the owner, 2026-12-13, issue 763, comment 7682210617, "idk the most performant and bug free one"; *(assumed: the reading,
+// the fastest way whose tests and fenced runs pass and, where two are within noise, the string grown in place, which the
+// measurement of 2026-12-14 found)*): a field of `Emit` that holds a text gives its block to a local and holds the empty string
+// while the local grows, so that no other value holds the block then, and the local's text goes back into it.

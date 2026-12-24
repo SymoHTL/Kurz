@@ -13,7 +13,7 @@ paths, so that it read a data type once for every simple path from the type it s
 types whose cases reach one union by many fields multiplies the paths: issue 821's table, of trees of 7 to 12 types, runs from
 0.53 s to 53.20 s of the check (53.20 s logged as `check 53195.1 ms`).
 
-Stage 1's own tree, `compiler/kz/compiler.kz`, is such a tree: its expressions are a union, `Expr`, whose cases hold `Expr` in
+Stage 1's own tree, `compiler/kz/syntax.kz`, is such a tree: its expressions are a union, `Expr`, whose cases hold `Expr` in
 their fields. A member's call that held a list of expressions and a string whose parts held an expression each added paths into
 `Expr`, and the C# compiler's check of stage 1 grew slower with them, from 7.1 s to 86.2 s (issue 821). The build of pull request 831
 keeps a hole of a string as its source text and a member's call as a call of `.`, which add no path.

@@ -1,0 +1,419 @@
+// The compiler written in Kurz, stage 1 (compiler/README.md, "The compiler written in Kurz"). It reads the files of a program
+// of a subset of Kurz: `print` of an `int`, a `long`, a `bool`, a `string`, a value of an `enum` and a `data` value; declarations, inferred,
+// typed and `mut`; `+`, `-`, `*`, `/` and `%` with their overflow, which a test build raises and a release build wraps;
+// comparisons and logic; `if`, `while` and `for` over a range; functions and their calls; `data` types, their values, fields,
+// equality and fields assigned through a `mut` variable, and enums, their values, equality, numbers and order. In that subset it
+// finds the errors `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
+// `break-outside-loop`, `enum-number`, `argument-mismatch` and, for an enum's number, `constant-overflow` at the line the C#
+// compiler names, and it says `not supported`, in the C# compiler's form, to every other construct and to every other error.
+// `stage1 build` joins the IR it writes to the IR of the runtime that `kurz runtime-ir` writes and builds the whole with the
+// clang and the options that IR names, or where that IR names the object `kurz runtime-ir --object` compiled it into, builds
+// its own module and links the object to it, once the object's SHA-256 is the one the IR names; `stage1 check` reads files and
+// builds nothing.
+
+return Main(args)
+
+// ---- the command ----------------------------------------------------------------------------------------------------------
+
+int Main(List<string> words) {
+    if words.Count == 0 || (words[0] != "build" && words[0] != "check" && words[0] != "ir") {
+        return Usage()
+    }
+
+    // `ir` takes the words of `build`, and writes the IR of the module where `build` hands it to clang
+    building = words[0] == "build" || words[0] == "ir"
+    mut release = false
+    mut files = List<string>()
+    mut runtimePath = ""
+    mut output = ""
+    mut allow = List<string>()
+    mut at = 1
+    while at < words.Count {
+        word = words[at]
+        if word == "--release" && building && !release {
+            release = true
+        } else if word == "--runtime" && runtimePath == "" && at + 1 < words.Count {
+            at = at + 1
+            runtimePath = words[at]
+        } else if word == "--allow" && at + 1 < words.Count && IsGrant(words[at + 1]) && !Has(allow, words[at + 1]) {
+            // R7: a grant of the package the file stands in, which the caller reads (section 8), so that no source grants itself one
+            at = at + 1
+            allow.Add(words[at])
+        } else if word == "-o" && building && output == "" && at + 1 < words.Count {
+            at = at + 1
+            output = words[at]
+        } else if word != "" && !word.StartsWith("-") {
+            files.Add(word)
+        } else {
+            return Usage()
+        }
+
+        at = at + 1
+    }
+
+    if files.Count == 0 || runtimePath == "" || (building && output == "") {
+        return Usage()
+    }
+
+    if building && files.Contains(output) {
+        mut made = "executable"
+        if words[0] == "ir" {
+            made = "IR"
+        }
+
+        Failure("the {made} would be written over its source", "both are {output}", "name another output with -o")
+        return 1
+    }
+
+    mut runtime = Unbuilt()
+    mut loaded = false
+    match LoadRuntime(runtimePath) {
+        Runtime r => {
+            runtime = r
+            loaded = true
+        }
+        Fail => loaded = false
+    }
+
+    if !loaded {
+        return 1
+    }
+
+    if !building {
+        mut failed = 0
+        for file in files {
+            if !CheckFile(file, allow, runtime) {
+                failed = failed + 1
+            }
+        }
+
+        if failed > 0 {
+            return 1
+        }
+
+        return 0
+    }
+
+    mut want = "test"
+    if release {
+        want = "release"
+    }
+
+    if runtime.Build != want {
+        Failure("the runtime's IR is of another build", "it is of a {runtime.Build} build, and this is a {want} build", "write it with kurz runtime-ir, with --release for a release build")
+        return 1
+    }
+
+    if words[0] == "ir" {
+        return WriteIr(files, allow, runtime, output, release)
+    }
+
+    return Build(files, allow, runtime, output, release)
+}
+
+// R7, R16: the grants `--allow` takes, the ones the C# compiler reads: `raw`, `native` and `keywords`.
+bool IsGrant(string word) => word == "raw" || word == "native" || word == "keywords"
+
+int Usage() {
+    eprint("usage: stage1 build [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <output>\n       stage1 ir [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>\n       stage1 check [--allow <grant>]... --runtime <runtime.ll> <file.kz>...\n       the files of build and ir are one program, and each file of check is one of its own")
+    return 1
+}
+
+// The lines of a failure the command writes, as the C# compiler writes its own: `error:`, then `note:` and `help:` indented.
+void Failure(string what, string note, string help) {
+    eprint("error: {what}\n  note: {note}\n  help: {help}")
+}
+
+// The runtime's IR the file holds, or its failure, written.
+Runtime | Fail LoadRuntime(string path) {
+    mut text = Bytes()
+    mut read = true
+    match File.ReadAll(path) {
+        Bytes bytes => text = bytes
+        IoError x => {
+            Failure("the runtime's IR cannot be read", "{x}", "write it with kurz runtime-ir")
+            read = false
+        }
+    }
+
+    if !read {
+        return Fail(0, "", "")
+    }
+
+    mut runtime = Unbuilt()
+    match ReadRuntime(text) {
+        Runtime r => runtime = r
+        Fail f => {
+            Failure("the runtime's IR is not what kurz runtime-ir writes", f.Text, "write it with kurz runtime-ir")
+            read = false
+        }
+    }
+
+    if !read {
+        return Fail(0, "", "")
+    }
+
+    return runtime
+}
+
+// A file of a program: its path as the command names it, and its bytes.
+data Source(string Path, Bytes Text)
+
+// F10: where a file stands in the program's lines: the lines of a program's files are counted on, the first line of a file after the
+// last one of the file before it, as the C# compiler's `SourceText.FromFiles` counts them, so that a line names its file too.
+data FilePart(string Path, int First)
+
+// The files the command names, read, in their order, or the failure of the first that cannot be read, written.
+List<Source> | Fail Sources(List<string> files) {
+    mut sources = List<Source>()
+    mut read = true
+    for file in files {
+        if read {
+            match File.ReadAll(file) {
+                Bytes text => sources.Add(Source(file, text))
+                IoError x => {
+                    Failure("the source cannot be read", "{x}", "name a Kurz source file that can be read")
+                    read = false
+                }
+            }
+        }
+    }
+
+    if !read {
+        return Fail(0, "", "")
+    }
+
+    return sources
+}
+
+// Where each file stands in the program's lines.
+List<FilePart> Parts(List<Source> sources) {
+    mut parts = List<FilePart>()
+    mut first = 1
+    for s in sources {
+        parts.Add(FilePart(s.Path, first))
+        for b in s.Text {
+            if b == 10 {
+                first = first + 1
+            }
+        }
+
+        first = first + 1
+    }
+
+    return parts
+}
+
+// The place among the files of the one that holds a line of the program.
+int PartAt(List<FilePart> parts, int line) {
+    mut at = 0
+    while at + 1 < parts.Count && parts[at + 1].First <= line {
+        at = at + 1
+    }
+
+    return at
+}
+
+// A line of the program as its file counts it.
+int OwnLine(List<FilePart> parts, int line) => line - parts[PartAt(parts, line)].First + 1
+
+// A line as the text of a message names it, with its file in a program of several, as the C# compiler's `SourceText.Lined` does.
+string Lined(List<FilePart> parts, int line) {
+    if parts.Count == 1 {
+        return "line {line}"
+    }
+
+    return "line {OwnLine(parts, line)} of {parts[PartAt(parts, line)].Path}"
+}
+
+bool CheckFile(string file, List<string> allow, Runtime runtime) {
+    mut ok = false
+    match Sources([file]) {
+        List<Source> sources => {
+            match CompileAll(sources, false, allow, runtime) {
+                Bytes ir => ok = ir.Count > 0
+                Fail f => Report(Parts(sources), f)
+            }
+        }
+        Fail => ok = false
+    }
+
+    return ok
+}
+
+void Report(List<FilePart> parts, Fail f) {
+    place = "{parts[PartAt(parts, f.Line)].Path}:{OwnLine(parts, f.Line)}"
+    if f.Id == "" {
+        eprint("{place}: not supported: {f.Text}")
+    } else {
+        eprint("{place}: {f.Id}: {f.Text}")
+    }
+}
+
+// `stage1 ir`: the IR of the module stage 1 makes of the files, one program, nothing joined or linked to it, written to the output,
+// which a build of the compiler written in Kurz by itself compares with stage 1's (section 2, issue 763; the command and its spelling
+// assumed); 0, or 1 with the failure written.
+int WriteIr(List<string> files, List<string> allow, Runtime runtime, string output, bool release) {
+    mut code = 1
+    match Sources(files) {
+        List<Source> sources => {
+            match CompileAll(sources, release, allow, runtime) {
+                Bytes ir => code = Written(output, ir)
+                Fail f => Report(Parts(sources), f)
+            }
+        }
+        Fail => code = 1
+    }
+
+    return code
+}
+
+// The IR written to the output, as `kurz runtime-ir` writes its text: 0, or 1 with the failure written.
+int Written(string output, Bytes ir) {
+    mut code = 0
+    match File.WriteAll(output, ir) {
+        IoError x => {
+            Failure("the IR cannot be written", "{x}", "name a file that can be written with -o")
+            code = 1
+        }
+        else => code = 0
+    }
+
+    return code
+}
+
+int Build(List<string> files, List<string> allow, Runtime runtime, string output, bool release) {
+    mut sources = List<Source>()
+    match Sources(files) {
+        List<Source> read => sources = read
+        Fail => sources = List<Source>()
+    }
+
+    if sources.Count == 0 {
+        return 1
+    }
+
+    mut code = 1
+    match Linkable(sources, release, allow, runtime) {
+        Module made => {
+            ir = made.Ir
+            libraries = made.Libraries
+            if runtime.Object != "" {
+                fault = ObjectFault(runtime)
+                if fault == "" {
+                    code = Clang(runtime, ir, output, libraries)
+                } else {
+                    Failure("the runtime's object is not the one its IR names", fault, "write the runtime's IR and its object again with kurz runtime-ir --object")
+                }
+            } else {
+                mut whole = Bytes()
+                whole.AddRange(runtime.Ir)
+                whole.Add(byte(10))
+                whole.AddRange(ir)
+                code = Clang(runtime, whole, output, libraries)
+            }
+        }
+        Fail f => Report(Parts(sources), f)
+    }
+
+    return code
+}
+
+// Whether the function of the runtime's IR is the one a key of Wanted names: the key itself, or a name that starts with a key that
+// ends in a dot; the write of a descriptor, `rt.sys.WriteFile.`, is `rt.sys.WriteHandle.` in the runtime of Windows, since kernel32's
+// `WriteFile` takes that name there, as the C# emitter's `SysFunction` reads it (R16).
+bool Names(string key, string name) {
+    if key == "rt.sys.WriteFile." && name.StartsWith("rt.sys.WriteHandle.") {
+        return true
+    }
+
+    return name == key || (key.EndsWith(".") && name.StartsWith(key))
+}
+
+// The note of a runtime's object that is not the one its IR names, "" where it is: the SHA-256 of the object's bytes is the one its
+// line `; object:` names, so that no object other than the one the text names is linked, one another build, target or release wrote
+// to that path among them, as rustc refuses a crate another release of it built (E0514), a text and its object written together by
+// another release passing it (assumed: the digest and its check, Q2 of the reading of pull request 816's round at its default, issue
+// 39, comment 7689935930, which the owner's answer to its Q1, comment 7690979429, did not decide).
+string ObjectFault(Runtime runtime) {
+    mut fault = ""
+    match File.ReadAll(runtime.Object) {
+        Bytes bytes => {
+            if Hex.Encode(Sha256.Hash(bytes)) != runtime.Digest {
+                fault = "{runtime.Object} is not the object whose SHA-256 the IR names"
+            }
+        }
+        IoError x => fault = "{runtime.Object} cannot be read: {x}"
+    }
+
+    return fault
+}
+
+// Hands the IR to the clang the runtime's IR names, on its standard input, with the options it names after the output, as the C#
+// compiler's build hands its IR to clang; where the runtime's IR names its object, the IR is the program's module alone, and clang
+// links the object to it, which `-x none` has it read as the file its name says.
+int Clang(Runtime runtime, Bytes ir, string output, List<string> libraries) {
+    mut words = List<string>()
+    words.Add("-x")
+    words.Add("ir")
+    words.Add("-")
+    if runtime.Object != "" {
+        words.Add("-x")
+        words.Add("none")
+        words.Add(runtime.Object)
+    }
+
+    words.Add("-o")
+    words.Add(output)
+    for option in Words(runtime.Options) {
+        words.Add(option)
+    }
+
+    for library in libraries {
+        // R16: the library a block of C functions names
+        words.Add("-l{library}")
+    }
+
+    mut code = 1
+    match Command.New(runtime.Clang).Args(words).Input(ir).Output() {
+        ProcessOutput done => code = done.Status.Code
+        IoError x => Failure("clang cannot be started", "{x}", "write the runtime's IR again with kurz runtime-ir, which names the clang it finds")
+        ExitError x => Failure("clang did not build the program", Indented(string.FromUtf8Lossy(x.Output.Stderr)), "check that the clang found runs; the compiler accepted the program, so a clang that runs and fails on it is the compiler's defect")
+    }
+
+    return code
+}
+
+// The words of a line, split at its spaces.
+List<string> Words(string text) {
+    mut words = List<string>()
+    mut word = Bytes()
+    for b in text.Bytes {
+        if b == 32 {
+            if word.Count > 0 {
+                words.Add(string.FromUtf8Lossy(word))
+                word = Bytes()
+            }
+        } else {
+            word.Add(b)
+        }
+    }
+
+    if word.Count > 0 {
+        words.Add(string.FromUtf8Lossy(word))
+    }
+
+    return words
+}
+
+string Indented(string text) {
+    mut out = Bytes()
+    for b in text.Bytes {
+        out.Add(b)
+        if b == 10 {
+            out.AddRange("    ".Bytes)
+        }
+    }
+
+    return string.FromUtf8Lossy(out)
+}
