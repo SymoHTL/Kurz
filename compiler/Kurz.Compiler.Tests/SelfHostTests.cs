@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 845;
+    private static readonly int Floor = 862;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1377,6 +1377,238 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         }
 
         print(kept)
+        """;
+
+    /// <summary>
+    /// X8: the sorts of a program stage 1 builds, over lists of thirteen lengths and seven shapes, runs that rise and that fall among them, of
+    /// items of one, four, eight, sixteen and more bytes, give what the C# compiler's program gives, which <see cref="SortTests"/> holds to
+    /// .NET's; and the lists McIlroy's adversary builds against the two quicksorts, which reach the heapsort and driftsort's eager form in a
+    /// copy of the two, are sorted.
+    /// </summary>
+    [Fact]
+    public void The_sorts_of_a_program_stage_1_builds_give_what_the_csharp_compiler_s_give()
+    {
+        var compilation = Builder.Compile(SourceText.FromString("sorts.kz", Sorts), [], stage1.Toolchain.Runtime, testBuild: true);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        var expected = Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program, "kurz-sorts")));
+        Assert.Equal(1 + (13 * 7 * 3), expected.Count);
+        Assert.Equal(expected, BuiltByStage1(Sorts, "sorts", stage1.Toolchain.Runtime));
+
+        const int count = 1000;
+        var starts = Enumerable.Range(0, count / 64).Select(i => i * 64).Where(s => count - s >= 64).Select(s => s + 1).ToArray();
+        foreach (var (sort, least) in new[] { ("SortUnstable", new[] { 1 }), ("Sort", starts) })
+        {
+            var (adversary, values) = SortTests.McIlroy(count, least);
+            var falls = 0;
+            if (sort == "Sort")
+            {
+                SortTests.Stable(Enumerable.Range(0, count).ToArray(), adversary, ref falls);
+            }
+            else
+            {
+                SortTests.Unstable(Enumerable.Range(0, count).ToArray(), adversary, ref falls);
+            }
+
+            Assert.True(falls > 0, $"the adversary's list of {sort} does not reach the form it falls back on");
+            var program = $"mut xs = [{string.Join(", ", values)}]\nxs.{sort}()\nprint(xs)\n";
+            Assert.Equal(["exit 0", $"out: [{string.Join(", ", values.Order())}]"], BuiltByStage1(program, $"adversary-{sort}", stage1.Toolchain.Runtime));
+        }
+    }
+
+    private const string Sorts = """
+        List<int> Made(int n, int kind) {
+            mut out = List<int>()
+            mut long s = n * 31 + kind
+            for i in 0..<n {
+                s = (s * 1103515245 + 12345) % 2147483648
+                r = int(s / 65536)
+                if kind == 0 {
+                    out.Add(r)
+                } else if kind == 1 {
+                    out.Add(r % 4)
+                } else if kind == 2 {
+                    out.Add(i)
+                } else if kind == 3 {
+                    out.Add(n - i)
+                } else if kind == 4 {
+                    out.Add(i % 70)
+                } else if kind == 5 {
+                    if i % 100 == 99 {
+                        out.Add(r)
+                    } else {
+                        out.Add(i)
+                    }
+                } else {
+                    out.Add((i * 2 - n) * (i * 2 - n) / 7)
+                }
+            }
+
+            return out
+        }
+
+        int? Maybe(int x) {
+            if x % 5 == 0 {
+                return null
+            }
+
+            return x
+        }
+
+        string? Wide(string x) {
+            if x == "s3" {
+                return null
+            }
+
+            return x
+        }
+
+        long Hash(List<string> xs) {
+            mut h = 7L
+            for x in xs {
+                for b in x.Bytes {
+                    h = (h * 31 + int(b)) % 1000000007
+                }
+
+                h = (h * 31 + 1) % 1000000007
+            }
+
+            return h
+        }
+
+        for n in [3, 19, 21, 31, 33, 50, 63, 65, 90, 129, 300, 1100, 4200] {
+            for kind in 0..<7 {
+                xs = Made(n, kind)
+                mut bytes = xs.Select(x => byte(x % 251))
+                mut doubles = xs.Select(x => double(x % 1000) / 3.0)
+                mut strings = xs.Select(x => "s{x % 1500}")
+                mut maybes = xs.Select(x => Maybe(x))
+                mut wide = strings.Select(x => Wide(x))
+                mut longs = xs.Select(x => long(x) * 100000)
+                bytes.Sort()
+                doubles.Sort()
+                strings.Sort()
+                maybes.Sort()
+                wide.Sort()
+                longs.Sort()
+                a = "{Hash(bytes.Select(x => "{x}"))} {Hash(doubles.Select(x => "{x}"))} {Hash(strings)} {Hash(maybes.Select(x => "{x ?? -1}"))} {Hash(wide.Select(x => x ?? "none"))} {Hash(longs.Select(x => "{x}"))}"
+                bytes = xs.Select(x => byte(x % 251))
+                doubles = xs.Select(x => double(x % 1000) / 3.0)
+                strings = xs.Select(x => "s{x % 1500}")
+                longs = xs.Select(x => long(x) * 100000)
+                bytes.SortUnstable()
+                doubles.SortUnstable()
+                strings.SortUnstable()
+                maybes.SortBy(x => x ?? 7)
+                wide.SortUnstable()
+                longs.SortUnstable()
+                b = "{Hash(bytes.Select(x => "{x}"))} {Hash(doubles.Select(x => "{x}"))} {Hash(strings)} {Hash(maybes.Select(x => "{x ?? -1}"))} {Hash(wide.Select(x => x ?? "none"))} {Hash(longs.Select(x => "{x}"))}"
+                c = "{Hash(xs.OrderBy(x => x % 10).Select(x => "{x}"))} {Hash(xs.OrderBy(x => "{x % 100}").Select(x => "{x}"))} {Hash(strings.OrderBy(x => x.Bytes.Count).Select(x => x))} {Hash(xs.OrderBy(x => double(x % 9)).Select(x => "{x}"))}"
+                print("{n} {kind} {a}")
+                print("{b}")
+                print("{c}")
+            }
+        }
+        """;
+
+    /// <summary>
+    /// R1, X8, X12: a program stage 1 builds holds every block its sorts take, the keys of <c>SortBy</c> and <c>OrderBy</c>, the buffers, the
+    /// copies of a list another value holds and a list its own key puts another in the place of, and lets go of each once: four rounds under
+    /// the fenced allocator and sixty behind the count, and this compiler's program of it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_once_of_every_value_the_sorts_of_its_lists_take()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 4, 256), ("counted", ListTests.Bytes(), 60, 3840) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Sorted(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("sorted.kz", Sorted(60)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 3840"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-sorted"))));
+    }
+
+    private static string Sorted(int rounds) => $$"""
+        class Shelf(mut List<string> Names) {
+            pub void Order(string tail) {
+                Names.SortBy(n => {
+                    Names = ["{n}{tail}"]
+                    return n
+                })
+            }
+        }
+
+        class Rack(mut Shelf On)
+
+        string? Unless(string word, string none) {
+            if word == none {
+                return null
+            }
+
+            return word
+        }
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Pass(int n) {
+            tail = Grown("t", 14)
+            mut words = List<string>()
+            for i in 0..<60 {
+                words.Add("{10 + (i * 37 + n) % 60}{tail}")
+            }
+
+            kept = words
+            words.Sort()
+            mut sum = 0
+            for i in 1..<words.Count {
+                if words[i - 1] < words[i] {
+                    sum = sum + 1
+                }
+            }
+
+            words = kept
+            words.SortUnstable()
+            if words[0].StartsWith("10") && kept[0] == "{10 + n % 60}{tail}" {
+                sum = sum + 1
+            }
+
+            words.SortBy(w => "{99 - w.Bytes.Count % 7}{w}")
+            ordered = words.OrderBy(w => "{w.Bytes[1]}{tail}")
+            if ordered[0].Bytes[1] == 48 && words[59].StartsWith("69") {
+                sum = sum + 1
+            }
+
+            mut maybes = words.Select(w => Unless(w, "12{tail}"))
+            maybes.Sort()
+            maybes.SortBy(w => w)
+            if maybes[0] == null && maybes[1] != null {
+                sum = sum + 1
+            }
+
+            shelf = Shelf(["b{tail}", "a{tail}"])
+            shelf.Order(tail)
+            sum = sum + shelf.Names.Count
+            shelf.Names.SortBy(w => w)
+            rack = Rack(Shelf(["d{tail}", "c{tail}", "e{tail}"]))
+            rack.On.Names.SortBy(w => {
+                rack.On = Shelf([tail])
+                return w
+            })
+            return sum + rack.On.Names.Count
+        }
+
+        mut total = 0
+        for n in 0..<{{rounds}} {
+            total = total + Pass(n)
+        }
+
+        print(total)
         """;
 
     /// <summary>

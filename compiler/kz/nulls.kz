@@ -1034,7 +1034,7 @@ bool ChangesHeld(Expr x, string id) {
         Call c => {
             if c.Callee.StartsWith(".") && c.Args.Count > 0 && Root(c.Args[0]) == id {
                 member = After(c.Callee, 1)
-                found = IsChange(member) || member == "Remove"
+                found = IsChange(member) || IsSort(member) || member == "Remove"
             }
 
             for a in c.Args {

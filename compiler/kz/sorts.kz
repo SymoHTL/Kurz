@@ -1,0 +1,1616 @@
+// ---- the sorts of a list (X8, X12) ----------------------------------------------------------------------------------------------
+
+// X8: whether a member of a list sorts it in place.
+bool IsSort(string id) => id == "Sort" || id == "SortUnstable" || id == "SortBy"
+
+// X8: `Sort`, `SortUnstable` and `SortBy` of a list, through the place `slot` names once the arguments are read, as the C# emitter's
+// `EmitListSort` and `EmitListSortBy` have them. `Sort` keeps equal items in their order (Rust's driftsort), `SortUnstable` takes no
+// buffer (Rust's ipnsort), and `SortBy` makes each item's key once and sorts pairs of a key and a position (Rust's `sort_by_cached_key`).
+Value | Fail EmitListSort(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    item = ItemType(e, ListTypeOf(e, m.Args[0]))
+    if id != "SortBy" {
+        if m.Args.Count != 1 {
+            return Fail(m.Line, "argument-mismatch", "`{id}` takes no arguments (X8, D11)")
+        }
+
+        Sortable(e, item, m.Line, "`{id}` orders the items of {Article(ItemList(item))}")
+        slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
+        mut kind = "sorted.stable"
+        if id == "SortUnstable" {
+            kind = "sorted.unstable"
+        }
+
+        Line(e, "  call void {SortNamed(e, "{kind}#{TypeName(item)}")}(ptr {slot})")
+        return Value(VoidType(), "", false)
+    }
+
+    f = ItemFunction(e, m, item, "keySelector", "X8")
+    key = ResultPart(e, f.Type)
+    Sortable(e, key, m.Line, "`SortBy` orders the keys its selector gives")
+    HoldOwner(e, m)
+    slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
+    Unchangeable(e)
+    Line(e, "  call void {SortNamed(e, "sorted.by#{TypeName(item)}#{TypeName(key)}")}(ptr {slot}, %kz.fn {f.Ir})")
+    return Value(VoidType(), "", false)
+}
+
+// X8, K2: the instance whose field holds the list `SortBy` sorts, held to the end of the statement, since a key can let go of it; it is
+// read a second time for its place, so a path of fields alone is read.
+void | Fail HoldOwner(Emit e, Call m) {
+    match m.Args[0] {
+        Member f => {
+            if PathOf(e, f.Target) == "" {
+                return Unsupported(m.Line, "`SortBy` of a list in a field of what a call gives")
+            }
+
+            owner = Evaluate(e, f.Target, NoType())
+            Retained(e, owner)
+            e.Held.Add(owner)
+        }
+        else => return
+    }
+}
+
+// X12: `OrderBy(keySelector)`, a new list of the items sorted as `SortBy` sorts them.
+Value | Fail EmitOrderBy(Emit e, Call m, Value list) {
+    item = ItemType(e, list.Type)
+    if m.Args.Count > 1 {
+        Borrowed(e, m, list)
+    }
+
+    f = ItemFunction(e, m, item, "keySelector", "X12")
+    key = ResultPart(e, f.Type)
+    Sortable(e, key, m.Line, "`OrderBy` orders the keys its selector gives")
+    Unchangeable(e)
+    return Value(list.Type, Got(e, "call ptr {SortNamed(e, "sorted.order#{TypeName(item)}#{TypeName(key)}")}(ptr {list.Ir}, %kz.fn {f.Ir})"), false)
+}
+
+// The name of the function of the module a key names, written once (SortBody).
+string SortNamed(Emit e, string key) {
+    Registered(e, key)
+    return "@\"stage1.{key}\""
+}
+
+// The place of a key among the functions of the module that SortBody writes, registered with its first use.
+int Registered(Emit e, string key) {
+    if !e.CountAt.ContainsKey(key) {
+        e.CountAt[key] = e.Others.Count
+        e.Others.Add(key)
+    }
+
+    return e.CountAt[key] ?? 0
+}
+
+// What a sort moves and compares, as the C# emitter's `SortOf`: the key that names it, the IR type of an item, the function that gives
+// whether one item sorts before another, and an item's bytes and alignment.
+data SortOf(string Key, string Item, string Less, long Bytes, long Align)
+
+// X8: the sort of the items of a list, `item`, or of `SortBy`'s pairs of a key and a position, `pair`.
+SortOf SortFor(Emit e, string what, Type type) {
+    if what == "item" {
+        size = Measure(e, type)
+        return SortOf("item#{TypeName(type)}", Ir(type), OtherHelper(e, "less", type), size.Bytes, size.Align)
+    }
+
+    place = PairPlace(e, type)
+    size = PairSize(e, type, place)
+    return SortOf("pair#{TypeName(type)}", "\{ {Ir(type)}, {place} }", SortNamed(e, "sort.pair#{TypeName(type)}"), size.Bytes, size.Align)
+}
+
+// The bytes and the alignment of a pair of a key and a position of the IR type `place`.
+Size PairSize(Emit e, Type key, string place) {
+    size = Measure(e, key)
+    mut long word = 8
+    if place == "i32" {
+        word = 4
+    }
+
+    mut align = size.Align
+    if align < word {
+        align = word
+    }
+
+    return Size(Round(Round(size.Bytes, word) + word, align), align)
+}
+
+// The IR type of the position in a pair of `SortBy`: 4 bytes where that makes the pair smaller than 8 do, as Rust's
+// `sort_by_cached_key` takes a `u32`; a list's count is an `int`, so every position fits.
+string PairPlace(Emit e, Type key) {
+    narrow = PairSize(e, key, "i32")
+    wide = PairSize(e, key, "i64")
+    if narrow.Bytes < wide.Bytes {
+        return "i32"
+    }
+
+    return "i64"
+}
+
+// The functions of a group for a sort, written where the module has none (SortBody), and what their names end with.
+string Group(Emit e, string group, SortOf s) {
+    Registered(e, "sort.{group}#{s.Key}")
+    return Ending(e, s)
+}
+
+// What the names of the functions of one sort end with: the place of its first group, `common`.
+string Ending(Emit e, SortOf s) => ".{Registered(e, "sort.common#{s.Key}")}"
+
+// The body of a function of SortNamed, or the functions of a group (Group), by the kind its key starts with.
+void SortBody(Emit e, string key) {
+    parts = key.Split("#")
+    kind = parts[0]
+    if kind == "sorted.by" {
+        SortByBody(e, key, KeyType(e, parts[1]), KeyType(e, parts[2]))
+        return
+    }
+
+    if kind == "sorted.order" {
+        // X12: the block of the list in a place of its own, which the sort copies before it moves an item (M3)
+        list = Value(ItemList(KeyType(e, parts[1])), "%a0", false)
+        slot = NewSlot(e, "ptr")
+        Retained(e, list)
+        Line(e, "  store ptr %a0, ptr {slot}")
+        Line(e, "  call void {SortNamed(e, "sorted.by#{parts[1]}#{parts[2]}")}(ptr {slot}, %kz.fn %a1)")
+        Line(e, "  ret ptr {Got(e, "load ptr, ptr {slot}")}")
+        Close(e, "define internal ptr @\"stage1.{key}\"(ptr %a0, %kz.fn %a1) \{")
+        return
+    }
+
+    if kind.StartsWith("sorted.") {
+        SortedBody(e, key, After(kind, 7), KeyType(e, parts[1]))
+        return
+    }
+
+    if kind == "sort.pair" {
+        PairLess(e, key, KeyType(e, parts[1]))
+        return
+    }
+
+    s = SortFor(e, parts[1], KeyType(e, parts[2]))
+    small = s.Bytes <= 16
+    if kind == "sort.common" {
+        WriteSort(e, s, "{SortBefore(s)}{InsertionText()}{RunText()}{PivotText()}{MergeText()}")
+        return
+    }
+
+    if kind == "sort.general" {
+        WriteSort(e, s, GeneralText(small))
+        return
+    }
+
+    Use(e, "llvm.ctlz.i64", "declare i64 @llvm.ctlz.i64(i64, i1)")
+    Use(e, "llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)")
+    if kind == "sort.stable" {
+        Group(e, "general", s)
+        text = "{StableText()}{DriftText()}{StableQuickText()}{StablePartition(false, small)}{StablePartition(true, small)}{StableMergeText()}"
+        freeing = text.Replace("$E", Fn(e, "std.Free."))
+        WriteSort(e, s, freeing.Replace("$N", Fn(e, "rt.common.Allocate.")))
+        return
+    }
+
+    mut last = NetworkText()
+    if s.Bytes > 8 {
+        Group(e, "general", s)
+        last = WideText()
+    }
+
+    WriteSort(e, s, "{UnstableText()}{Partition(false, small)}{Partition(true, small)}{HeapText()}{last}")
+}
+
+// The text of a sort's functions with what its item is put in: `$I` its type, `$M` the type it is moved as, `$A` its alignment, `$S` its
+// bytes, `$F` and `$T` the items of a whole buffer and of the one on the stack, and `#` the end of the functions' names (Ending). An item
+// of 8 or 16 bytes with fields is moved as one integer, as the C# emitter's `SortOf.Move` has it.
+void WriteSort(Emit e, SortOf s, string text) {
+    typed = text.Replace("$I", s.Item)
+    moved = typed.Replace("$M", MovedAs(s))
+    aligned = moved.Replace("$A", "{s.Align}")
+    sized = aligned.Replace("$S", "{s.Bytes}")
+    whole = sized.Replace("$F", "{8000000 / s.Bytes}")
+    stacked = whole.Replace("$T", "{4096 / s.Bytes}")
+    named = stacked.Replace("#(", "{Ending(e, s)}(")
+    mut code = e.Code
+    e.Code = ""
+    code = "{code}{named}"
+    e.Code = code
+}
+
+string MovedAs(SortOf s) {
+    if (s.Item.StartsWith("\{") || s.Item.StartsWith("%")) && (s.Bytes == 8 || s.Bytes == 16) {
+        return "i{s.Bytes * 8}"
+    }
+
+    return s.Item
+}
+
+// The lines of a text of the IR.
+string Lines(List<string> lines) => "{string.Join("\n", lines)}\n\n"
+
+// X8: `Sort` and `SortUnstable` of the list at the place `%a0`: a list of two items or more, in a block no other value holds (OwnItems),
+// whose items move with no count changed.
+void SortedBody(Emit e, string key, string kind, Type item) {
+    count = ListCount(e, Got(e, "load ptr, ptr %a0"))
+    some = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sge i32 {count}, 2")}, label %{some}, label %{done}")
+    Open(e, some)
+    items = OwnItems(e, item)
+    n = Got(e, "sext i32 {count} to i64")
+    ending = Group(e, kind, SortFor(e, "item", item))
+    Line(e, "  call void @stage1.sort.{kind}{ending}(ptr {items}, i64 {n})")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    Line(e, "  ret void")
+    Close(e, "define internal void @\"stage1.{key}\"(ptr %a0) \{")
+}
+
+// M3: the items of the list at the place `%a0`, in a block no other value holds: a block others hold is copied first, as `Add` copies it.
+string OwnItems(Emit e, Type item) {
+    block = Got(e, "load ptr, ptr %a0")
+    copy = Label(e)
+    own = Label(e)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.ListShared.")}(ptr {block})")}, label %{copy}, label %{own}")
+    Open(e, copy)
+    CopyInto(e, "%a0", block, item)
+    Line(e, "  br label %{own}")
+    Open(e, own)
+    return Got(e, "call ptr {Fn(e, "std.ListItems.")}(ptr {Got(e, "load ptr, ptr %a0")})")
+}
+
+// X8: `SortBy` of the list at the place `%a0` by the key the function `%a1` gives, as the C# emitter's `SortByHelper` sorts it: each key
+// made once, in order, over the list as it was read, which is held while they are made; the pairs sorted by their keys and then their
+// positions; then the items moved where the pairs say, unless the place holds another block after the keys, where the change stands.
+void SortByBody(Emit e, string name, Type item, Type key) {
+    list = ItemList(item)
+    place = PairPlace(e, key)
+    pair = "\{ {Ir(key)}, {place} }"
+    block = Got(e, "load ptr, ptr %a0")
+    count = ListCount(e, block)
+    some = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i32 {count}, 0")}, label %{some}, label %{done}")
+    Open(e, some)
+    n = Got(e, "sext i32 {count} to i64")
+    sort = SortFor(e, "pair", key)
+    bytes = Got(e, "mul i64 {n}, {sort.Bytes}")
+    pairs = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {bytes})")
+    at = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {at}")
+    Retained(e, Value(list, block, false))
+    each = Items(e, block, item)
+    i = Got(e, "load i64, ptr {at}")
+    made = FunctionCall(e, "%a1", key, ["{Ir(item)} {each.Item}"])
+    keyed = Got(e, "insertvalue {pair} undef, {Ir(key)} {made}, 0")
+    numbered = Got(e, "insertvalue {pair} {keyed}, {place} {Narrowed(e, place, i)}, 1")
+    Line(e, "  store {pair} {numbered}, ptr {Got(e, "getelementptr {pair}, ptr {pairs}, i64 {i}")}")
+    Line(e, "  store i64 {Got(e, "add i64 {i}, 1")}, ptr {at}")
+    NextItem(e, each)
+    kept = Got(e, "icmp eq ptr {Got(e, "load ptr, ptr %a0")}, {block}")
+    Released(e, Value(list, block, false))
+    sortable = Label(e)
+    move = Label(e)
+    release = Label(e)
+    Line(e, "  br i1 {kept}, label %{sortable}, label %{release}")
+    Open(e, sortable)
+    Line(e, "  br i1 {Got(e, "icmp sge i32 {count}, 2")}, label %{move}, label %{release}")
+    Open(e, move)
+    Line(e, "  call void @stage1.sort.unstable{Group(e, "unstable", sort)}(ptr {pairs}, i64 {n})")
+    items = OwnItems(e, item)
+    Permuted(e, pair, place, Ir(item), items, pairs, n, at, release)
+    Open(e, release)
+    if Counted(e, key) {
+        FreedKeys(e, pair, key, pairs, n, at)
+    }
+
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr {pairs}, i64 {bytes})")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    Line(e, "  ret void")
+    Close(e, "define internal void @\"stage1.{name}\"(ptr %a0, %kz.fn %a1) \{")
+}
+
+string Narrowed(Emit e, string place, string position) {
+    if place == "i64" {
+        return position
+    }
+
+    return Got(e, "trunc i64 {position} to {place}")
+}
+
+string Widened(Emit e, string place, string position) {
+    if place == "i64" {
+        return position
+    }
+
+    return Got(e, "zext {place} {position} to i64")
+}
+
+// The position the pair at `at` holds, as an `i64`.
+string PositionIn(Emit e, string pair, string place, string pairs, string at) =>
+    Widened(e, place, Got(e, "load {place}, ptr {Got(e, "getelementptr {pair}, ptr {pairs}, i64 {at}, i32 1")}"))
+
+// X8: the items moved where the sorted pairs say, as Rust's `sort_by_cached_key` permutes them: the item for a position is where its pair
+// names it, followed through the positions the swaps before moved it on from. It ends at the label `release`.
+void Permuted(Emit e, string pair, string place, string item, string items, string pairs, string n, string at, string release) {
+    chased = NewSlot(e, "i64")
+    each = Label(e)
+    start = Label(e)
+    follow = Label(e)
+    moved = Label(e)
+    swap = Label(e)
+    Line(e, "  store i64 0, ptr {at}")
+    Line(e, "  br label %{each}")
+    Open(e, each)
+    position = Got(e, "load i64, ptr {at}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {position}, {n}")}, label %{start}, label %{release}")
+    Open(e, start)
+    Line(e, "  store i64 {PositionIn(e, pair, place, pairs, position)}, ptr {chased}")
+    Line(e, "  br label %{follow}")
+    Open(e, follow)
+    index = Got(e, "load i64, ptr {chased}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {index}, {position}")}, label %{moved}, label %{swap}")
+    Open(e, moved)
+    Line(e, "  store i64 {PositionIn(e, pair, place, pairs, index)}, ptr {chased}")
+    Line(e, "  br label %{follow}")
+    Open(e, swap)
+    Line(e, "  store {place} {Narrowed(e, place, index)}, ptr {Got(e, "getelementptr {pair}, ptr {pairs}, i64 {position}, i32 1")}")
+    first = Got(e, "getelementptr {item}, ptr {items}, i64 {position}")
+    second = Got(e, "getelementptr {item}, ptr {items}, i64 {index}")
+    x = Got(e, "load {item}, ptr {first}")
+    y = Got(e, "load {item}, ptr {second}")
+    Line(e, "  store {item} {y}, ptr {first}")
+    Line(e, "  store {item} {x}, ptr {second}")
+    Line(e, "  store i64 {Got(e, "add i64 {position}, 1")}, ptr {at}")
+    Line(e, "  br label %{each}")
+}
+
+// R1: the keys of the pairs let go of.
+void FreedKeys(Emit e, string pair, Type key, string pairs, string n, string at) {
+    check = Label(e)
+    next = Label(e)
+    freed = Label(e)
+    Line(e, "  store i64 0, ptr {at}")
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    i = Got(e, "load i64, ptr {at}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {i}, {n}")}, label %{next}, label %{freed}")
+    Open(e, next)
+    held = Got(e, "load {Ir(key)}, ptr {Got(e, "getelementptr {pair}, ptr {pairs}, i64 {i}, i32 0")}")
+    Released(e, Value(key, held, false))
+    Line(e, "  store i64 {Got(e, "add i64 {i}, 1")}, ptr {at}")
+    Line(e, "  br label %{check}")
+    Open(e, freed)
+}
+
+// X8: whether the pair `%a0` sorts before `%a1`: by the keys, and by the positions where neither key sorts before the other. A key that
+// `<` orders as an integer of 64 bits or fewer is compared with the position in one integer, as the C# emitter's `PairLess` does.
+void PairLess(Emit e, string name, Type key) {
+    place = PairPlace(e, key)
+    pair = "\{ {Ir(key)}, {place} }"
+    header = "define internal i1 @\"stage1.{name}\"({pair} %a0, {pair} %a1) \{"
+    if IsInteger(key) || IsEnum(key) || (IsTime(TypeName(key)) && Measure(e, key).Bytes == 8) {
+        mut extend = "sext"
+        mut order = "slt"
+        if IsInteger(key) && !IsSigned(key) {
+            extend = "zext"
+            order = "ult"
+        }
+
+        mut low = 64
+        if place == "i32" {
+            low = 32
+        }
+
+        wide = "i{Measure(e, key).Bytes * 8 + low}"
+        left = PackedPair(e, "%a0", pair, Ir(key), place, wide, extend, low)
+        right = PackedPair(e, "%a1", pair, Ir(key), place, wide, extend, low)
+        Line(e, "  ret i1 {Got(e, "icmp {order} {wide} {left}, {right}")}")
+        Close(e, header)
+        return
+    }
+
+    a = Got(e, "extractvalue {pair} %a0, 0")
+    b = Got(e, "extractvalue {pair} %a1, 0")
+    before = Label(e)
+    other = Label(e)
+    after = Label(e)
+    tied = Label(e)
+    less = OtherHelper(e, "less", key)
+    Line(e, "  br i1 {Got(e, "call i1 {less}({Ir(key)} {a}, {Ir(key)} {b})")}, label %{before}, label %{other}")
+    Open(e, before)
+    Line(e, "  ret i1 true")
+    Open(e, other)
+    Line(e, "  br i1 {Got(e, "call i1 {less}({Ir(key)} {b}, {Ir(key)} {a})")}, label %{after}, label %{tied}")
+    Open(e, after)
+    Line(e, "  ret i1 false")
+    Open(e, tied)
+    x = Got(e, "extractvalue {pair} %a0, 1")
+    y = Got(e, "extractvalue {pair} %a1, 1")
+    Line(e, "  ret i1 {Got(e, "icmp slt {place} {x}, {y}")}")
+    Close(e, header)
+}
+
+// The key of a pair above its position in one integer.
+string PackedPair(Emit e, string value, string pair, string key, string place, string wide, string extend, int low) {
+    high = Got(e, "{extend} {key} {Got(e, "extractvalue {pair} {value}, 0")} to {wide}")
+    position = Got(e, "zext {place} {Got(e, "extractvalue {pair} {value}, 1")} to {wide}")
+    return Got(e, "or {wide} {Got(e, "shl {wide} {high}, {low}")}, {position}")
+}
+
+// ---- the functions of a sort, as Rust's `core::slice::sort` has them (X8) --------------------------------------------------------
+
+// Whether one item, moved as `$M`, sorts before another.
+string SortBefore(SortOf s) {
+    if MovedAs(s) == s.Item {
+        return Lines([
+            "define internal i1 @stage1.sort.before#($M %a, $M %b) alwaysinline \{",
+            "  %r = call i1 {s.Less}($I %a, $I %b)",
+            "  ret i1 %r",
+            "}"
+        ])
+    }
+
+    return Lines([
+        "define internal i1 @stage1.sort.before#($M %a, $M %b) alwaysinline \{",
+        "  %a.at = alloca $I, align $A",
+        "  %b.at = alloca $I, align $A",
+        "  store $M %a, ptr %a.at, align $A",
+        "  store $M %b, ptr %b.at, align $A",
+        "  %x = load $I, ptr %a.at, align $A",
+        "  %y = load $I, ptr %b.at, align $A",
+        "  %r = call i1 {s.Less}($I %x, $I %y)",
+        "  ret i1 %r",
+        "}"
+    ])
+}
+
+// `insert_tail`, which moves the item at `%at` left past the sorted items from `%first` on that it sorts before, and
+// `insertion_sort_shift_left`, which sorts `%count` items of which the first `%sorted` are sorted.
+string InsertionText() {
+    tail = Lines([
+        "define internal void @stage1.sort.tail#(ptr %first, ptr %at) \{",
+        "entry:",
+        "  %before = getelementptr $I, ptr %at, i64 -1",
+        "  %item = load $M, ptr %at, align $A",
+        "  %b = load $M, ptr %before, align $A",
+        "  %under = call i1 @stage1.sort.before#($M %item, $M %b)",
+        "  br i1 %under, label %step, label %done",
+        "step:",
+        "  %gap = phi ptr [ %at, %entry ], [ %sift, %next ]",
+        "  %sift = phi ptr [ %before, %entry ], [ %lower, %next ]",
+        "  %moved = load $M, ptr %sift, align $A",
+        "  store $M %moved, ptr %gap, align $A",
+        "  %end = icmp eq ptr %sift, %first",
+        "  br i1 %end, label %put, label %next",
+        "next:",
+        "  %lower = getelementptr $I, ptr %sift, i64 -1",
+        "  %l = load $M, ptr %lower, align $A",
+        "  %more = call i1 @stage1.sort.before#($M %item, $M %l)",
+        "  br i1 %more, label %step, label %put",
+        "put:",
+        "  store $M %item, ptr %sift, align $A",
+        "  ret void",
+        "done:",
+        "  ret void",
+        "}"
+    ])
+    sort = Lines([
+        "define internal void @stage1.sort.insertion#(ptr %items, i64 %count, i64 %sorted) \{",
+        "entry:",
+        "  %end = getelementptr $I, ptr %items, i64 %count",
+        "  %start = getelementptr $I, ptr %items, i64 %sorted",
+        "  br label %loop",
+        "loop:",
+        "  %at = phi ptr [ %start, %entry ], [ %after, %insert ]",
+        "  %more = icmp ne ptr %at, %end",
+        "  br i1 %more, label %insert, label %done",
+        "insert:",
+        "  call void @stage1.sort.tail#(ptr %items, ptr %at)",
+        "  %after = getelementptr $I, ptr %at, i64 1",
+        "  br label %loop",
+        "done:",
+        "  ret void",
+        "}"
+    ])
+    return "{tail}{sort}"
+}
+
+// `find_existing_run`, the length of the run the items begin with and whether it falls, and `reverse`.
+string RunText() {
+    run = Lines([
+        "define internal \{ i64, i1 } @stage1.sort.run#(ptr %items, i64 %count) \{",
+        "entry:",
+        "  %few = icmp ult i64 %count, 2",
+        "  br i1 %few, label %short, label %scan",
+        "short:",
+        "  %whole = insertvalue \{ i64, i1 } \{ i64 0, i1 false }, i64 %count, 0",
+        "  ret \{ i64, i1 } %whole",
+        "scan:",
+        "  %second = getelementptr $I, ptr %items, i64 1",
+        "  %b = load $M, ptr %second, align $A",
+        "  %a = load $M, ptr %items, align $A",
+        "  %falls = call i1 @stage1.sort.before#($M %b, $M %a)",
+        "  br i1 %falls, label %falling, label %rising"
+    ])
+    falling = RunLoop("falling", "f", "f.longer", "done")
+    rising = RunLoop("rising", "r", "done", "r.longer")
+    rest = Lines([
+        "done:",
+        "  %length = phi i64 [ %f, %falling ], [ %f, %f.test ], [ %r, %rising ], [ %r, %r.test ]",
+        "  %x = insertvalue \{ i64, i1 } undef, i64 %length, 0",
+        "  %y = insertvalue \{ i64, i1 } %x, i1 %falls, 1",
+        "  ret \{ i64, i1 } %y",
+        "}",
+        "",
+        "define internal void @stage1.sort.reverse#(ptr %items, i64 %count) \{",
+        "entry:",
+        "  %half = lshr i64 %count, 1",
+        "  %last = sub i64 %count, 1",
+        "  br label %loop",
+        "loop:",
+        "  %i = phi i64 [ 0, %entry ], [ %i.next, %swap ]",
+        "  %more = icmp ult i64 %i, %half",
+        "  br i1 %more, label %swap, label %done",
+        "swap:",
+        "  %mirror = sub i64 %last, %i",
+        "  %low = getelementptr $I, ptr %items, i64 %i",
+        "  %high = getelementptr $I, ptr %items, i64 %mirror",
+        "  %x = load $M, ptr %low, align $A",
+        "  %y = load $M, ptr %high, align $A",
+        "  store $M %y, ptr %low, align $A",
+        "  store $M %x, ptr %high, align $A",
+        "  %i.next = add i64 %i, 1",
+        "  br label %loop",
+        "done:",
+        "  ret void",
+        "}"
+    ])
+    return "{run}{falling}{rising}{rest}"
+}
+
+// One loop of `find_existing_run`: where the next item sorts before the one before it, on to `under`, else to `other`.
+string RunLoop(string label, string r, string under, string other) => Lines([
+    "{label}:",
+    "  %{r} = phi i64 [ 2, %scan ], [ %{r}.next, %{r}.longer ]",
+    "  %{r}.more = icmp ult i64 %{r}, %count",
+    "  br i1 %{r}.more, label %{r}.test, label %done",
+    "{r}.test:",
+    "  %{r}.at = getelementptr $I, ptr %items, i64 %{r}",
+    "  %{r}.item = load $M, ptr %{r}.at, align $A",
+    "  %{r}.last = getelementptr $I, ptr %{r}.at, i64 -1",
+    "  %{r}.prior = load $M, ptr %{r}.last, align $A",
+    "  %{r}.under = call i1 @stage1.sort.before#($M %{r}.item, $M %{r}.prior)",
+    "  br i1 %{r}.under, label %{under}, label %{other}",
+    "{r}.longer:",
+    "  %{r}.next = add i64 %{r}, 1",
+    "  br label %{label}"
+])
+
+// `median3`, `median3_rec` and `choose_pivot`, which gives the position of the pivot of 8 items or more.
+string PivotText() => Lines([
+    "define internal ptr @stage1.sort.median#(ptr %a, ptr %b, ptr %c) \{",
+    "  %av = load $M, ptr %a, align $A",
+    "  %bv = load $M, ptr %b, align $A",
+    "  %cv = load $M, ptr %c, align $A",
+    "  %x = call i1 @stage1.sort.before#($M %av, $M %bv)",
+    "  %y = call i1 @stage1.sort.before#($M %av, $M %cv)",
+    "  %same = icmp eq i1 %x, %y",
+    "  br i1 %same, label %outside, label %between",
+    "outside:",
+    "  %z = call i1 @stage1.sort.before#($M %bv, $M %cv)",
+    "  %third = xor i1 %z, %x",
+    "  %m = select i1 %third, ptr %c, ptr %b",
+    "  ret ptr %m",
+    "between:",
+    "  ret ptr %a",
+    "}",
+    "",
+    "define internal ptr @stage1.sort.medians#(ptr %a, ptr %b, ptr %c, i64 %n) \{",
+    "  %all = mul i64 %n, 8",
+    "  %deep = icmp uge i64 %all, 64",
+    "  br i1 %deep, label %deeper, label %three",
+    "deeper:",
+    "  %eighth = udiv i64 %n, 8",
+    "  %four = mul i64 %eighth, 4",
+    "  %seven = mul i64 %eighth, 7",
+    "  %a4 = getelementptr $I, ptr %a, i64 %four",
+    "  %a7 = getelementptr $I, ptr %a, i64 %seven",
+    "  %am = call ptr @stage1.sort.medians#(ptr %a, ptr %a4, ptr %a7, i64 %eighth)",
+    "  %b4 = getelementptr $I, ptr %b, i64 %four",
+    "  %b7 = getelementptr $I, ptr %b, i64 %seven",
+    "  %bm = call ptr @stage1.sort.medians#(ptr %b, ptr %b4, ptr %b7, i64 %eighth)",
+    "  %c4 = getelementptr $I, ptr %c, i64 %four",
+    "  %c7 = getelementptr $I, ptr %c, i64 %seven",
+    "  %cm = call ptr @stage1.sort.medians#(ptr %c, ptr %c4, ptr %c7, i64 %eighth)",
+    "  %m = call ptr @stage1.sort.median#(ptr %am, ptr %bm, ptr %cm)",
+    "  ret ptr %m",
+    "three:",
+    "  %t = call ptr @stage1.sort.median#(ptr %a, ptr %b, ptr %c)",
+    "  ret ptr %t",
+    "}",
+    "",
+    "define internal i64 @stage1.sort.pivot#(ptr %items, i64 %count) \{",
+    "  %eighth = udiv i64 %count, 8",
+    "  %four = mul i64 %eighth, 4",
+    "  %seven = mul i64 %eighth, 7",
+    "  %b = getelementptr $I, ptr %items, i64 %four",
+    "  %c = getelementptr $I, ptr %items, i64 %seven",
+    "  %few = icmp ult i64 %count, 64",
+    "  br i1 %few, label %one, label %many",
+    "one:",
+    "  %x = call ptr @stage1.sort.median#(ptr %items, ptr %b, ptr %c)",
+    "  br label %done",
+    "many:",
+    "  %y = call ptr @stage1.sort.medians#(ptr %items, ptr %b, ptr %c, i64 %eighth)",
+    "  br label %done",
+    "done:",
+    "  %chosen = phi ptr [ %x, %one ], [ %y, %many ]",
+    "  %to = ptrtoint ptr %chosen to i64",
+    "  %from = ptrtoint ptr %items to i64",
+    "  %bytes = sub i64 %to, %from",
+    "  %at = udiv exact i64 %bytes, $S",
+    "  ret i64 %at",
+    "}"
+])
+
+// `bidirectional_merge`: the two sorted halves of the items merged into `%out` from both ends at once.
+string MergeText() => Lines([
+    "define internal void @stage1.sort.bimerge#(ptr %items, i64 %count, ptr %out) \{",
+    "entry:",
+    "  %half = lshr i64 %count, 1",
+    "  %last = sub i64 %count, 1",
+    "  %left.last = sub i64 %half, 1",
+    "  %r.first = getelementptr $I, ptr %items, i64 %half",
+    "  %lb.first = getelementptr $I, ptr %items, i64 %left.last",
+    "  %rb.first = getelementptr $I, ptr %items, i64 %last",
+    "  %ob.first = getelementptr $I, ptr %out, i64 %last",
+    "  br label %loop",
+    "loop:",
+    "  %i = phi i64 [ 0, %entry ], [ %i.next, %body ]",
+    "  %l = phi ptr [ %items, %entry ], [ %l.next, %body ]",
+    "  %r = phi ptr [ %r.first, %entry ], [ %r.next, %body ]",
+    "  %o = phi ptr [ %out, %entry ], [ %o.next, %body ]",
+    "  %lb = phi ptr [ %lb.first, %entry ], [ %lb.next, %body ]",
+    "  %rb = phi ptr [ %rb.first, %entry ], [ %rb.next, %body ]",
+    "  %ob = phi ptr [ %ob.first, %entry ], [ %ob.next, %body ]",
+    "  %more = icmp ult i64 %i, %half",
+    "  br i1 %more, label %body, label %odd",
+    "body:",
+    "  %lv = load $M, ptr %l, align $A",
+    "  %rv = load $M, ptr %r, align $A",
+    "  %right = call i1 @stage1.sort.before#($M %rv, $M %lv)",
+    "  %left = xor i1 %right, true",
+    "  %front = select i1 %left, $M %lv, $M %rv",
+    "  store $M %front, ptr %o, align $A",
+    "  %right.by = zext i1 %right to i64",
+    "  %left.by = zext i1 %left to i64",
+    "  %r.next = getelementptr $I, ptr %r, i64 %right.by",
+    "  %l.next = getelementptr $I, ptr %l, i64 %left.by",
+    "  %o.next = getelementptr $I, ptr %o, i64 1",
+    "  %lbv = load $M, ptr %lb, align $A",
+    "  %rbv = load $M, ptr %rb, align $A",
+    "  %back.left = call i1 @stage1.sort.before#($M %rbv, $M %lbv)",
+    "  %back.right = xor i1 %back.left, true",
+    "  %back = select i1 %back.right, $M %rbv, $M %lbv",
+    "  store $M %back, ptr %ob, align $A",
+    "  %rb.by = sext i1 %back.right to i64",
+    "  %lb.by = sext i1 %back.left to i64",
+    "  %rb.next = getelementptr $I, ptr %rb, i64 %rb.by",
+    "  %lb.next = getelementptr $I, ptr %lb, i64 %lb.by",
+    "  %ob.next = getelementptr $I, ptr %ob, i64 -1",
+    "  %i.next = add i64 %i, 1",
+    "  br label %loop",
+    "odd:",
+    "  %bit = trunc i64 %count to i1",
+    "  br i1 %bit, label %one, label %done",
+    "one:",
+    "  %l.end = getelementptr $I, ptr %lb, i64 1",
+    "  %l.left = icmp ult ptr %l, %l.end",
+    "  %from = select i1 %l.left, ptr %l, ptr %r",
+    "  %v = load $M, ptr %from, align $A",
+    "  store $M %v, ptr %o, align $A",
+    "  ret void",
+    "done:",
+    "  ret void",
+    "}"
+])
+
+// `sort4_stable`, `sort8_stable` and `small_sort_general_with_scratch`, the stable sort of 32 items or fewer through a scratch of 16
+// items more; `small` where an item has 16 bytes or fewer, of which 16 items or more start with two sorted eights.
+string GeneralText(bool small) {
+    four = Lines([
+        "define internal void @stage1.sort.four#(ptr %v0, ptr %to) \{",
+        "  %v1 = getelementptr $I, ptr %v0, i64 1",
+        "  %v2 = getelementptr $I, ptr %v0, i64 2",
+        "  %v3 = getelementptr $I, ptr %v0, i64 3",
+        "  %x0 = load $M, ptr %v0, align $A",
+        "  %x1 = load $M, ptr %v1, align $A",
+        "  %x2 = load $M, ptr %v2, align $A",
+        "  %x3 = load $M, ptr %v3, align $A",
+        "  %c1 = call i1 @stage1.sort.before#($M %x1, $M %x0)",
+        "  %c2 = call i1 @stage1.sort.before#($M %x3, $M %x2)",
+        "  %n1 = xor i1 %c1, true",
+        "  %n2 = xor i1 %c2, true",
+        "  %a.by = zext i1 %c1 to i64",
+        "  %b.by = zext i1 %n1 to i64",
+        "  %c.by = zext i1 %c2 to i64",
+        "  %d.by = zext i1 %n2 to i64",
+        "  %a = getelementptr $I, ptr %v0, i64 %a.by",
+        "  %b = getelementptr $I, ptr %v0, i64 %b.by",
+        "  %c = getelementptr $I, ptr %v2, i64 %c.by",
+        "  %d = getelementptr $I, ptr %v2, i64 %d.by",
+        "  %av = load $M, ptr %a, align $A",
+        "  %bv = load $M, ptr %b, align $A",
+        "  %cv = load $M, ptr %c, align $A",
+        "  %dv = load $M, ptr %d, align $A",
+        "  %c3 = call i1 @stage1.sort.before#($M %cv, $M %av)",
+        "  %c4 = call i1 @stage1.sort.before#($M %dv, $M %bv)",
+        "  %least = select i1 %c3, ptr %c, ptr %a",
+        "  %greatest = select i1 %c4, ptr %b, ptr %d",
+        "  %cb = select i1 %c4, ptr %c, ptr %b",
+        "  %bc = select i1 %c3, ptr %b, ptr %c",
+        "  %left = select i1 %c3, ptr %a, ptr %cb",
+        "  %right = select i1 %c4, ptr %d, ptr %bc",
+        "  %rv = load $M, ptr %right, align $A",
+        "  %lv = load $M, ptr %left, align $A",
+        "  %c5 = call i1 @stage1.sort.before#($M %rv, $M %lv)",
+        "  %low = select i1 %c5, $M %rv, $M %lv",
+        "  %high = select i1 %c5, $M %lv, $M %rv",
+        "  %first = load $M, ptr %least, align $A",
+        "  %last = load $M, ptr %greatest, align $A",
+        "  %to1 = getelementptr $I, ptr %to, i64 1",
+        "  %to2 = getelementptr $I, ptr %to, i64 2",
+        "  %to3 = getelementptr $I, ptr %to, i64 3",
+        "  store $M %first, ptr %to, align $A",
+        "  store $M %low, ptr %to1, align $A",
+        "  store $M %high, ptr %to2, align $A",
+        "  store $M %last, ptr %to3, align $A",
+        "  ret void",
+        "}"
+    ])
+    mut eight = ""
+    mut entry = "  br label %four"
+    mut eights = ""
+    mut presorted = ""
+    if small {
+        eight = Lines([
+            "define internal void @stage1.sort.eight#(ptr %items, ptr %to, ptr %scratch) \{",
+            "  call void @stage1.sort.four#(ptr %items, ptr %scratch)",
+            "  %second = getelementptr $I, ptr %items, i64 4",
+            "  %half = getelementptr $I, ptr %scratch, i64 4",
+            "  call void @stage1.sort.four#(ptr %second, ptr %half)",
+            "  call void @stage1.sort.bimerge#(ptr %scratch, i64 8, ptr %to)",
+            "  ret void",
+            "}"
+        ])
+        entry = "  %wide = icmp uge i64 %count, 16\n  br i1 %wide, label %eights, label %four"
+        eights = Lines([
+            "eights:",
+            "  %past = getelementptr $I, ptr %scratch, i64 %count",
+            "  call void @stage1.sort.eight#(ptr %items, ptr %scratch, ptr %past)",
+            "  %more = add i64 %count, 8",
+            "  %past.more = getelementptr $I, ptr %scratch, i64 %more",
+            "  call void @stage1.sort.eight#(ptr %second, ptr %into, ptr %past.more)",
+            "  br label %fill"
+        ])
+        presorted = "[ 8, %eights ], "
+    }
+
+    general = Lines([
+        "define internal void @stage1.sort.extend#(ptr %from, ptr %to, i64 %sorted, i64 %count) \{",
+        "entry:",
+        "  br label %loop",
+        "loop:",
+        "  %i = phi i64 [ %sorted, %entry ], [ %i.next, %insert ]",
+        "  %more = icmp ult i64 %i, %count",
+        "  br i1 %more, label %insert, label %done",
+        "insert:",
+        "  %source = getelementptr $I, ptr %from, i64 %i",
+        "  %tail = getelementptr $I, ptr %to, i64 %i",
+        "  %v = load $M, ptr %source, align $A",
+        "  store $M %v, ptr %tail, align $A",
+        "  call void @stage1.sort.tail#(ptr %to, ptr %tail)",
+        "  %i.next = add i64 %i, 1",
+        "  br label %loop",
+        "done:",
+        "  ret void",
+        "}",
+        "",
+        "define internal void @stage1.sort.general#(ptr %items, i64 %count, ptr %scratch) \{",
+        "  %few = icmp ult i64 %count, 2",
+        "  br i1 %few, label %done, label %some",
+        "some:",
+        "  %half = lshr i64 %count, 1",
+        "  %rest = sub i64 %count, %half",
+        "  %second = getelementptr $I, ptr %items, i64 %half",
+        "  %into = getelementptr $I, ptr %scratch, i64 %half",
+        entry,
+        eights,
+        "four:",
+        "  %enough = icmp uge i64 %count, 8",
+        "  br i1 %enough, label %fours, label %one",
+        "fours:",
+        "  call void @stage1.sort.four#(ptr %items, ptr %scratch)",
+        "  call void @stage1.sort.four#(ptr %second, ptr %into)",
+        "  br label %fill",
+        "one:",
+        "  %x = load $M, ptr %items, align $A",
+        "  store $M %x, ptr %scratch, align $A",
+        "  %y = load $M, ptr %second, align $A",
+        "  store $M %y, ptr %into, align $A",
+        "  br label %fill",
+        "fill:",
+        "  %sorted = phi i64 {presorted}[ 4, %fours ], [ 1, %one ]",
+        "  call void @stage1.sort.extend#(ptr %items, ptr %scratch, i64 %sorted, i64 %half)",
+        "  call void @stage1.sort.extend#(ptr %second, ptr %into, i64 %sorted, i64 %rest)",
+        "  call void @stage1.sort.bimerge#(ptr %scratch, i64 %count, ptr %items)",
+        "  ret void",
+        "done:",
+        "  ret void",
+        "}"
+    ])
+    return "{four}{eight}{general}"
+}
+
+// ---- the unstable sort, Rust's ipnsort (X8) --------------------------------------------------------------------------------------
+
+// `sort_unstable`: 20 items or fewer by insertion, more by `ipnsort`, a list that is one run as it is or reversed, any other by the
+// quicksort, with twice the base-2 logarithm of the count as the bound on its splits.
+string UnstableText() => Lines([
+    "define internal void @stage1.sort.unstable#(ptr %items, i64 %count) \{",
+    "  %few = icmp ule i64 %count, 20",
+    "  br i1 %few, label %small, label %many",
+    "small:",
+    "  call void @stage1.sort.insertion#(ptr %items, i64 %count, i64 1)",
+    "  ret void",
+    "many:",
+    "  %run = call \{ i64, i1 } @stage1.sort.run#(ptr %items, i64 %count)",
+    "  %length = extractvalue \{ i64, i1 } %run, 0",
+    "  %falls = extractvalue \{ i64, i1 } %run, 1",
+    "  %one = icmp eq i64 %length, %count",
+    "  br i1 %one, label %whole, label %quick",
+    "whole:",
+    "  br i1 %falls, label %reverse, label %done",
+    "reverse:",
+    "  call void @stage1.sort.reverse#(ptr %items, i64 %count)",
+    "  ret void",
+    "done:",
+    "  ret void",
+    "quick:",
+    "  %odd = or i64 %count, 1",
+    "  %zeros = call i64 @llvm.ctlz.i64(i64 %odd, i1 true)",
+    "  %log = sub i64 63, %zeros",
+    "  %limit = shl i64 %log, 1",
+    "  call void @stage1.sort.quick#(ptr %items, i64 %count, ptr null, i64 %limit)",
+    "  ret void",
+    "}",
+    "",
+    "define internal void @stage1.sort.quick#(ptr %items, i64 %count, ptr %ancestor, i64 %limit) \{",
+    "entry:",
+    "  br label %top",
+    "top:",
+    "  %v = phi ptr [ %items, %entry ], [ %v.equal, %equal ], [ %v.less, %less ]",
+    "  %n = phi i64 [ %count, %entry ], [ %n.equal, %equal ], [ %n.less, %less ]",
+    "  %before = phi ptr [ %ancestor, %entry ], [ null, %equal ], [ %pivot.less, %less ]",
+    "  %bound = phi i64 [ %limit, %entry ], [ %lower, %equal ], [ %lower, %less ]",
+    "  %few = icmp ule i64 %n, 32",
+    "  br i1 %few, label %small, label %large",
+    "small:",
+    "  call void @stage1.sort.small#(ptr %v, i64 %n)",
+    "  ret void",
+    "large:",
+    "  %spent = icmp eq i64 %bound, 0",
+    "  br i1 %spent, label %heap, label %split",
+    "heap:",
+    "  call void @stage1.sort.heap#(ptr %v, i64 %n)",
+    "  ret void",
+    "split:",
+    "  %lower = sub i64 %bound, 1",
+    "  %p = call i64 @stage1.sort.pivot#(ptr %v, i64 %n)",
+    "  %some = icmp ne ptr %before, null",
+    "  br i1 %some, label %check, label %less",
+    "check:",
+    "  %pivot = getelementptr $I, ptr %v, i64 %p",
+    "  %x = load $M, ptr %before, align $A",
+    "  %y = load $M, ptr %pivot, align $A",
+    "  %under = call i1 @stage1.sort.before#($M %x, $M %y)",
+    "  br i1 %under, label %less, label %equal",
+    "equal:",
+    "  %equals = call i64 @stage1.sort.partition.equal#(ptr %v, i64 %n, i64 %p)",
+    "  %past = add i64 %equals, 1",
+    "  %v.equal = getelementptr $I, ptr %v, i64 %past",
+    "  %n.equal = sub i64 %n, %past",
+    "  br label %top",
+    "less:",
+    "  %below = call i64 @stage1.sort.partition.less#(ptr %v, i64 %n, i64 %p)",
+    "  call void @stage1.sort.quick#(ptr %v, i64 %below, ptr %before, i64 %lower)",
+    "  %next = add i64 %below, 1",
+    "  %pivot.less = getelementptr $I, ptr %v, i64 %below",
+    "  %v.less = getelementptr $I, ptr %v, i64 %next",
+    "  %n.less = sub i64 %n, %next",
+    "  br label %top",
+    "}"
+])
+
+// One item of `partition`: read from `at`, counted where it goes before the pivot, the item at the end of those before it moved into the
+// gap `gap` and the one read in its place, `%below.FROM` the count before it and `%below.TO` after it.
+string PartitionStep(bool same, string at, string gap, string from, string to) {
+    mut goes = "  %goes.{to} = call i1 @stage1.sort.before#($M %item.{to}, $M %pivot)"
+    if same {
+        goes = "  %under.{to} = call i1 @stage1.sort.before#($M %pivot, $M %item.{to})\n  %goes.{to} = xor i1 %under.{to}, true"
+    }
+
+    return string.Join("\n", [
+        "  %item.{to} = load $M, ptr {at}, align $A",
+        goes,
+        "  %left.{to} = getelementptr $I, ptr %rest, i64 %below.{from}",
+        "  %moved.{to} = load $M, ptr %left.{to}, align $A",
+        "  store $M %moved.{to}, ptr {gap}, align $A",
+        "  store $M %item.{to}, ptr %left.{to}, align $A",
+        "  %by.{to} = zext i1 %goes.{to} to i64",
+        "  %below.{to} = add i64 %below.{from}, %by.{to}",
+        "  %right.{to} = getelementptr $I, ptr {at}, i64 1"
+    ])
+}
+
+// `partition_lomuto_branchless_cyclic` around the pivot at the position `%p`: gives the count of the items before it, those that sort
+// before it, or where `same` those it does not sort before; two items to a step where an item has 16 bytes or fewer, `small`.
+string Partition(bool same, bool small) {
+    mut name = "less"
+    if same {
+        name = "equal"
+    }
+
+    mut steps = PartitionStep(same, "%right.u", "%gap.u", "u", "s")
+    mut gap = "%right.u"
+    mut others = "  %unrolled.last = add i64 %others, 0"
+    if small {
+        first = PartitionStep(same, "%right.u", "%gap.u", "u", "t")
+        second = PartitionStep(same, "%right.t", "%right.u", "t", "s")
+        steps = "{first}\n{second}"
+        gap = "%right.t"
+        others = "  %unrolled.last = sub i64 %others, 1"
+    }
+
+    return Lines([
+        "define internal i64 @stage1.sort.partition.{name}#(ptr %items, i64 %count, i64 %p) \{",
+        "entry:",
+        "  %gap.value = alloca $I, align $A",
+        "  %pivot.at = getelementptr $I, ptr %items, i64 %p",
+        "  %x = load $M, ptr %items, align $A",
+        "  %pivot = load $M, ptr %pivot.at, align $A",
+        "  store $M %pivot, ptr %items, align $A",
+        "  store $M %x, ptr %pivot.at, align $A",
+        "  %rest = getelementptr $I, ptr %items, i64 1",
+        "  %others = sub i64 %count, 1",
+        "  %first = load $M, ptr %rest, align $A",
+        "  store $M %first, ptr %gap.value, align $A",
+        "  %right.first = getelementptr $I, ptr %rest, i64 1",
+        others,
+        "  %unrolled.end = getelementptr $I, ptr %rest, i64 %unrolled.last",
+        "  %end = getelementptr $I, ptr %rest, i64 %others",
+        "  br label %unrolled",
+        "unrolled:",
+        "  %below.u = phi i64 [ 0, %entry ], [ %below.s, %steps ]",
+        "  %gap.u = phi ptr [ %rest, %entry ], [ {gap}, %steps ]",
+        "  %right.u = phi ptr [ %right.first, %entry ], [ %right.s, %steps ]",
+        "  %more = icmp ult ptr %right.u, %unrolled.end",
+        "  br i1 %more, label %steps, label %left",
+        "steps:",
+        steps,
+        "  br label %unrolled",
+        "left:",
+        "  %below.r = phi i64 [ %below.u, %unrolled ], [ %below.z, %left ]",
+        "  %gap.r = phi ptr [ %gap.u, %unrolled ], [ %at, %left ]",
+        "  %right.r = phi ptr [ %right.u, %unrolled ], [ %right.z, %left ]",
+        "  %last = icmp eq ptr %right.r, %end",
+        "  %at = select i1 %last, ptr %gap.value, ptr %right.r",
+        PartitionStep(same, "%at", "%gap.r", "r", "z"),
+        "  br i1 %last, label %done, label %left",
+        "done:",
+        "  %middle = getelementptr $I, ptr %items, i64 %below.z",
+        "  %a = load $M, ptr %items, align $A",
+        "  %b = load $M, ptr %middle, align $A",
+        "  store $M %b, ptr %items, align $A",
+        "  store $M %a, ptr %middle, align $A",
+        "  ret i64 %below.z",
+        "}"
+    ])
+}
+
+// `heapsort`, past the bound on the splits: the items made a heap, then its first item swapped to its end until one is left.
+string HeapText() => Lines([
+    "define internal void @stage1.sort.heap#(ptr %items, i64 %count) \{",
+    "entry:",
+    "  %half = lshr i64 %count, 1",
+    "  br label %build",
+    "build:",
+    "  %at = phi i64 [ %half, %entry ], [ %below, %sink ]",
+    "  %more = icmp sgt i64 %at, 0",
+    "  br i1 %more, label %sink, label %take",
+    "sink:",
+    "  %below = sub i64 %at, 1",
+    "  call void @stage1.sort.sift#(ptr %items, i64 %below, i64 %count)",
+    "  br label %build",
+    "take:",
+    "  %end = phi i64 [ %count, %build ], [ %shorter, %swap ]",
+    "  %two = icmp sgt i64 %end, 1",
+    "  br i1 %two, label %swap, label %done",
+    "swap:",
+    "  %shorter = sub i64 %end, 1",
+    "  %last = getelementptr $I, ptr %items, i64 %shorter",
+    "  %x = load $M, ptr %items, align $A",
+    "  %y = load $M, ptr %last, align $A",
+    "  store $M %y, ptr %items, align $A",
+    "  store $M %x, ptr %last, align $A",
+    "  call void @stage1.sort.sift#(ptr %items, i64 0, i64 %shorter)",
+    "  br label %take",
+    "done:",
+    "  ret void",
+    "}",
+    "",
+    "define internal void @stage1.sort.sift#(ptr %items, i64 %first, i64 %count) \{",
+    "entry:",
+    "  br label %down",
+    "down:",
+    "  %node = phi i64 [ %first, %entry ], [ %c, %swap ]",
+    "  %double = shl i64 %node, 1",
+    "  %child = add i64 %double, 1",
+    "  %some = icmp slt i64 %child, %count",
+    "  br i1 %some, label %children, label %done",
+    "children:",
+    "  %other = add i64 %child, 1",
+    "  %two = icmp slt i64 %other, %count",
+    "  br i1 %two, label %compare, label %chosen",
+    "compare:",
+    "  %a.at = getelementptr $I, ptr %items, i64 %child",
+    "  %b.at = getelementptr $I, ptr %items, i64 %other",
+    "  %a = load $M, ptr %a.at, align $A",
+    "  %b = load $M, ptr %b.at, align $A",
+    "  %under = call i1 @stage1.sort.before#($M %a, $M %b)",
+    "  %larger = select i1 %under, i64 %other, i64 %child",
+    "  br label %chosen",
+    "chosen:",
+    "  %c = phi i64 [ %child, %children ], [ %larger, %compare ]",
+    "  %p.at = getelementptr $I, ptr %items, i64 %node",
+    "  %c.at = getelementptr $I, ptr %items, i64 %c",
+    "  %p = load $M, ptr %p.at, align $A",
+    "  %cv = load $M, ptr %c.at, align $A",
+    "  %sinks = call i1 @stage1.sort.before#($M %p, $M %cv)",
+    "  br i1 %sinks, label %swap, label %done",
+    "swap:",
+    "  store $M %cv, ptr %p.at, align $A",
+    "  store $M %p, ptr %c.at, align $A",
+    "  br label %down",
+    "done:",
+    "  ret void",
+    "}"
+])
+
+// The unstable small sort of items wider than 8 bytes: the general one through a scratch of 48 items on the stack.
+string WideText() => Lines([
+    "define internal void @stage1.sort.small#(ptr %items, i64 %count) \{",
+    "  %scratch = alloca [48 x $I], align $A",
+    "  call void @stage1.sort.general#(ptr %items, i64 %count, ptr %scratch)",
+    "  ret void",
+    "}"
+])
+
+// `small_sort_network`, for items of 8 bytes or fewer: one region of fewer than 18 items, or two merged through a scratch, each sorted by
+// a network of 13 or 9 items and by insertion after them.
+string NetworkText() {
+    nine = Network(9, [0, 3, 1, 7, 2, 5, 4, 8, 0, 7, 2, 4, 3, 8, 5, 6, 0, 2, 1, 3, 4, 5, 7, 8, 1, 4, 3, 6, 5, 7, 0, 1, 2, 4, 3, 5, 6, 8, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 6])
+    thirteen = Network(13, [0, 12, 1, 10, 2, 9, 3, 7, 5, 11, 6, 8, 1, 6, 2, 3, 4, 11, 7, 9, 8, 10, 0, 4, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 4, 6, 5, 9, 8, 11, 10, 12, 0, 5, 3, 8, 4, 7, 6, 11, 9, 10, 0, 1, 2, 5, 6, 9, 7, 8, 10, 11, 1, 3, 2, 4, 5, 6, 9, 10, 1, 2, 3, 4, 5, 7, 6, 8, 2, 3, 4, 5, 6, 7, 8, 9, 3, 4, 5, 6])
+    sort = Lines([
+        "define internal void @stage1.sort.region#(ptr %items, i64 %count) \{",
+        "entry:",
+        "  %many = icmp uge i64 %count, 13",
+        "  br i1 %many, label %thirteen, label %fewer",
+        "thirteen:",
+        "  call void @stage1.sort.network.13#(ptr %items)",
+        "  br label %insert",
+        "fewer:",
+        "  %enough = icmp uge i64 %count, 9",
+        "  br i1 %enough, label %nine, label %insert",
+        "nine:",
+        "  call void @stage1.sort.network.9#(ptr %items)",
+        "  br label %insert",
+        "insert:",
+        "  %sorted = phi i64 [ 13, %thirteen ], [ 1, %fewer ], [ 9, %nine ]",
+        "  call void @stage1.sort.insertion#(ptr %items, i64 %count, i64 %sorted)",
+        "  ret void",
+        "}",
+        "",
+        "define internal void @stage1.sort.small#(ptr %items, i64 %count) \{",
+        "  %scratch = alloca [32 x $I], align $A",
+        "  %few = icmp ult i64 %count, 2",
+        "  br i1 %few, label %done, label %some",
+        "some:",
+        "  %half = lshr i64 %count, 1",
+        "  %alone = icmp ult i64 %count, 18",
+        "  %first = select i1 %alone, i64 %count, i64 %half",
+        "  call void @stage1.sort.region#(ptr %items, i64 %first)",
+        "  br i1 %alone, label %done, label %merge",
+        "merge:",
+        "  %second = getelementptr $I, ptr %items, i64 %half",
+        "  %rest = sub i64 %count, %half",
+        "  call void @stage1.sort.region#(ptr %second, i64 %rest)",
+        "  call void @stage1.sort.bimerge#(ptr %items, i64 %count, ptr %scratch)",
+        "  %bytes = mul i64 %count, $S",
+        "  call void @llvm.memcpy.p0.p0.i64(ptr %items, ptr %scratch, i64 %bytes, i1 false)",
+        "  ret void",
+        "done:",
+        "  ret void",
+        "}"
+    ])
+    return "{nine}{thirteen}{sort}"
+}
+
+// `sort9_optimal` and `sort13_optimal`: each two numbers of `pairs` a comparator, `swap_if_less`, the two items swapped with no branch
+// where the second sorts before the first.
+string Network(int items, List<int> pairs) {
+    mut lines = ["define internal void @stage1.sort.network.{items}#(ptr %items) \{"]
+    for i in 0..<items {
+        lines.Add("  %at{i} = getelementptr $I, ptr %items, i64 {i}")
+    }
+
+    mut k = 0
+    while k < pairs.Count {
+        a = pairs[k]
+        b = pairs[k + 1]
+        lines.Add("  %x{k} = load $M, ptr %at{a}, align $A")
+        lines.Add("  %y{k} = load $M, ptr %at{b}, align $A")
+        lines.Add("  %s{k} = call i1 @stage1.sort.before#($M %y{k}, $M %x{k})")
+        lines.Add("  %l{k} = select i1 %s{k}, $M %y{k}, $M %x{k}")
+        lines.Add("  %h{k} = select i1 %s{k}, $M %x{k}, $M %y{k}")
+        lines.Add("  store $M %l{k}, ptr %at{a}, align $A")
+        lines.Add("  store $M %h{k}, ptr %at{b}, align $A")
+        k = k + 2
+    }
+
+    lines.Add("  ret void")
+    lines.Add("}")
+    return Lines(lines)
+}
+
+// ---- the stable sort, Rust's driftsort (X8) --------------------------------------------------------------------------------------
+
+// `sort`: 20 items or fewer by insertion, more by `driftsort_main`, through a scratch of every item up to 8,000,000 bytes of them and of
+// half the items past that, 48 at the least, on the stack where 4096 bytes hold it and from the allocator else (M9); and `create_run`.
+string StableText() => Lines([
+    "define internal void @stage1.sort.stable#(ptr %items, i64 %count) \{",
+    "  %few = icmp ule i64 %count, 20",
+    "  br i1 %few, label %small, label %many",
+    "small:",
+    "  call void @stage1.sort.insertion#(ptr %items, i64 %count, i64 1)",
+    "  ret void",
+    "many:",
+    "  call void @stage1.sort.drift.main#(ptr %items, i64 %count)",
+    "  ret void",
+    "}",
+    "",
+    "define internal void @stage1.sort.drift.main#(ptr %items, i64 %count) \{",
+    "  %area = alloca [4096 x i8], align $A",
+    "  %fits = icmp ult i64 %count, $F",
+    "  %whole = select i1 %fits, i64 %count, i64 $F",
+    "  %half = lshr i64 %count, 1",
+    "  %past = icmp ugt i64 %half, %whole",
+    "  %most = select i1 %past, i64 %half, i64 %whole",
+    "  %enough = icmp ugt i64 %most, 48",
+    "  %asked = select i1 %enough, i64 %most, i64 48",
+    "  %eager = icmp ule i64 %count, 64",
+    "  %on.stack = icmp ule i64 %asked, $T",
+    "  br i1 %on.stack, label %stack, label %heap",
+    "stack:",
+    "  call void @stage1.sort.drift#(ptr %items, i64 %count, ptr %area, i64 $T, i1 %eager)",
+    "  ret void",
+    "heap:",
+    "  %bytes = mul i64 %asked, $S",
+    "  %buffer = call ptr $N(i64 %bytes)",
+    "  call void @stage1.sort.drift#(ptr %items, i64 %count, ptr %buffer, i64 %asked, i1 %eager)",
+    "  call void $E(ptr %buffer, i64 %bytes)",
+    "  ret void",
+    "}",
+    "",
+    "define internal i64 @stage1.sort.create#(ptr %items, i64 %count, ptr %scratch, i64 %good, i1 %eager) \{",
+    "  %long = icmp uge i64 %count, %good",
+    "  br i1 %long, label %find, label %none",
+    "find:",
+    "  %run = call \{ i64, i1 } @stage1.sort.run#(ptr %items, i64 %count)",
+    "  %length = extractvalue \{ i64, i1 } %run, 0",
+    "  %falls = extractvalue \{ i64, i1 } %run, 1",
+    "  %enough = icmp uge i64 %length, %good",
+    "  br i1 %enough, label %found, label %none",
+    "found:",
+    "  br i1 %falls, label %reverse, label %sorted",
+    "reverse:",
+    "  call void @stage1.sort.reverse#(ptr %items, i64 %length)",
+    "  br label %sorted",
+    "sorted:",
+    "  %twice = shl i64 %length, 1",
+    "  %done = or i64 %twice, 1",
+    "  ret i64 %done",
+    "none:",
+    "  br i1 %eager, label %small, label %lazy",
+    "small:",
+    "  %under = icmp ult i64 %count, 32",
+    "  %first = select i1 %under, i64 %count, i64 32",
+    "  call void @stage1.sort.general#(ptr %items, i64 %first, ptr %scratch)",
+    "  %first.twice = shl i64 %first, 1",
+    "  %first.done = or i64 %first.twice, 1",
+    "  ret i64 %first.done",
+    "lazy:",
+    "  %short = icmp ult i64 %good, %count",
+    "  %taken = select i1 %short, i64 %good, i64 %count",
+    "  %open = shl i64 %taken, 1",
+    "  ret i64 %open",
+    "}"
+])
+
+// `drift::sort`: the list read as runs, each a length shifted left by one with its lowest bit set where it is sorted, and the runs on a
+// stack of 66 merged as powersort puts them in the merge tree; and `logical_merge` and `stable_quicksort`.
+string DriftText() => Lines([
+    "define internal void @stage1.sort.drift#(ptr %items, i64 %count, ptr %scratch, i64 %room, i1 %eager) \{",
+    "entry:",
+    "  %runs = alloca [66 x i64]",
+    "  %depths = alloca [66 x i8]",
+    "  %few = icmp ult i64 %count, 2",
+    "  br i1 %few, label %done, label %go",
+    "go:",
+    "  %rounded = add i64 4611686018427387903, %count",
+    "  %scale = udiv i64 %rounded, %count",
+    "  %odd = or i64 %count, 1",
+    "  %leading = call i64 @llvm.ctlz.i64(i64 %odd, i1 true)",
+    "  %log = sub i64 63, %leading",
+    "  %log.more = add i64 %log, 1",
+    "  %shift = lshr i64 %log.more, 1",
+    "  %power = shl i64 1, %shift",
+    "  %quotient = lshr i64 %count, %shift",
+    "  %sum = add i64 %power, %quotient",
+    "  %root = lshr i64 %sum, 1",
+    "  %half = lshr i64 %count, 1",
+    "  %upper = sub i64 %count, %half",
+    "  %under = icmp ult i64 %upper, 64",
+    "  %least = select i1 %under, i64 %upper, i64 64",
+    "  %short = icmp ule i64 %count, 4096",
+    "  %good = select i1 %short, i64 %least, i64 %root",
+    "  br label %loop",
+    "loop:",
+    "  %at = phi i64 [ 0, %go ], [ %at.next, %advance ]",
+    "  %prior = phi i64 [ 1, %go ], [ %next.run, %advance ]",
+    "  %stacked = phi i64 [ 0, %go ], [ %pushed, %advance ]",
+    "  %more = icmp ult i64 %at, %count",
+    "  br i1 %more, label %make, label %collapse",
+    "make:",
+    "  %from = getelementptr $I, ptr %items, i64 %at",
+    "  %rest = sub i64 %count, %at",
+    "  %made = call i64 @stage1.sort.create#(ptr %from, i64 %rest, ptr %scratch, i64 %good, i1 %eager)",
+    "  %prior.length = lshr i64 %prior, 1",
+    "  %prior.start = sub i64 %at, %prior.length",
+    "  %x.sum = add i64 %prior.start, %at",
+    "  %x = mul i64 %scale, %x.sum",
+    "  %made.length = lshr i64 %made, 1",
+    "  %made.end = add i64 %at, %made.length",
+    "  %y.sum = add i64 %at, %made.end",
+    "  %y = mul i64 %scale, %y.sum",
+    "  %apart = xor i64 %x, %y",
+    "  %zeros = call i64 @llvm.ctlz.i64(i64 %apart, i1 false)",
+    "  %deep = trunc i64 %zeros to i8",
+    "  br label %collapse",
+    "collapse:",
+    "  %next.run = phi i64 [ 1, %loop ], [ %made, %make ], [ %next.run, %merge ]",
+    "  %depth = phi i8 [ 0, %loop ], [ %deep, %make ], [ %depth, %merge ]",
+    "  %run = phi i64 [ %prior, %loop ], [ %prior, %make ], [ %merged, %merge ]",
+    "  %on = phi i64 [ %stacked, %loop ], [ %stacked, %make ], [ %top, %merge ]",
+    "  %two = icmp ugt i64 %on, 1",
+    "  br i1 %two, label %check, label %push",
+    "check:",
+    "  %top = sub i64 %on, 1",
+    "  %top.depth.at = getelementptr i8, ptr %depths, i64 %top",
+    "  %top.depth = load i8, ptr %top.depth.at",
+    "  %deeper = icmp uge i8 %top.depth, %depth",
+    "  br i1 %deeper, label %merge, label %push",
+    "merge:",
+    "  %left.at = getelementptr i64, ptr %runs, i64 %top",
+    "  %left = load i64, ptr %left.at",
+    "  %left.length = lshr i64 %left, 1",
+    "  %run.length = lshr i64 %run, 1",
+    "  %length = add i64 %left.length, %run.length",
+    "  %start = sub i64 %at, %length",
+    "  %start.at = getelementptr $I, ptr %items, i64 %start",
+    "  %merged = call i64 @stage1.sort.logical#(ptr %start.at, i64 %length, ptr %scratch, i64 %room, i64 %left, i64 %run)",
+    "  br label %collapse",
+    "push:",
+    "  %run.at = getelementptr i64, ptr %runs, i64 %on",
+    "  store i64 %run, ptr %run.at",
+    "  %depth.at = getelementptr i8, ptr %depths, i64 %on",
+    "  store i8 %depth, ptr %depth.at",
+    "  %pushed = add i64 %on, 1",
+    "  %ended = icmp uge i64 %at, %count",
+    "  br i1 %ended, label %end, label %advance",
+    "advance:",
+    "  %next.length = lshr i64 %next.run, 1",
+    "  %at.next = add i64 %at, %next.length",
+    "  br label %loop",
+    "end:",
+    "  %sorted = trunc i64 %run to i1",
+    "  br i1 %sorted, label %done, label %quick",
+    "quick:",
+    "  call void @stage1.sort.stable.quicksort#(ptr %items, i64 %count, ptr %scratch, i64 %room)",
+    "  ret void",
+    "done:",
+    "  ret void",
+    "}",
+    "",
+    "define internal i64 @stage1.sort.logical#(ptr %items, i64 %count, ptr %scratch, i64 %room, i64 %left, i64 %right) \{",
+    "  %left.sorted = trunc i64 %left to i1",
+    "  %right.sorted = trunc i64 %right to i1",
+    "  %long = icmp ugt i64 %count, %room",
+    "  %either = or i1 %left.sorted, %right.sorted",
+    "  %now = or i1 %long, %either",
+    "  %twice = shl i64 %count, 1",
+    "  br i1 %now, label %physical, label %lazy",
+    "physical:",
+    "  %length = lshr i64 %left, 1",
+    "  br i1 %left.sorted, label %check, label %sort.left",
+    "sort.left:",
+    "  call void @stage1.sort.stable.quicksort#(ptr %items, i64 %length, ptr %scratch, i64 %room)",
+    "  br label %check",
+    "check:",
+    "  br i1 %right.sorted, label %merge, label %sort.right",
+    "sort.right:",
+    "  %second = getelementptr $I, ptr %items, i64 %length",
+    "  %rest = sub i64 %count, %length",
+    "  call void @stage1.sort.stable.quicksort#(ptr %second, i64 %rest, ptr %scratch, i64 %room)",
+    "  br label %merge",
+    "merge:",
+    "  call void @stage1.sort.merge#(ptr %items, i64 %count, ptr %scratch, i64 %room, i64 %length)",
+    "  %one = or i64 %twice, 1",
+    "  ret i64 %one",
+    "lazy:",
+    "  ret i64 %twice",
+    "}",
+    "",
+    "define internal void @stage1.sort.stable.quicksort#(ptr %items, i64 %count, ptr %scratch, i64 %room) \{",
+    "  %odd = or i64 %count, 1",
+    "  %zeros = call i64 @llvm.ctlz.i64(i64 %odd, i1 true)",
+    "  %log = sub i64 63, %zeros",
+    "  %limit = shl i64 %log, 1",
+    "  call void @stage1.sort.stable.quick#(ptr %items, i64 %count, ptr %scratch, i64 %room, i64 %limit, ptr null)",
+    "  ret void",
+    "}"
+])
+
+// The stable `quicksort`: 32 items or fewer by the small sort, past the bound on the splits by driftsort's eager form, else split around a
+// copy of the pivot, the items after it sorted by a call and those before it in the same loop; the items equal to a pivot that the pivot
+// before does not sort before, or that no item sorts before, are split off to the front and left there.
+string StableQuickText() => Lines([
+    "define internal void @stage1.sort.stable.quick#(ptr %items, i64 %count, ptr %scratch, i64 %room, i64 %limit, ptr %ancestor) \{",
+    "entry:",
+    "  %pivot.copy = alloca $I, align $A",
+    "  br label %top",
+    "top:",
+    "  %v = phi ptr [ %items, %entry ], [ %v.equal, %equal ], [ %v, %recurse ]",
+    "  %n = phi i64 [ %count, %entry ], [ %n.equal, %equal ], [ %below, %recurse ]",
+    "  %bound = phi i64 [ %limit, %entry ], [ %lower, %equal ], [ %lower, %recurse ]",
+    "  %before = phi ptr [ %ancestor, %entry ], [ null, %equal ], [ %before, %recurse ]",
+    "  %few = icmp ule i64 %n, 32",
+    "  br i1 %few, label %small, label %large",
+    "small:",
+    "  call void @stage1.sort.general#(ptr %v, i64 %n, ptr %scratch)",
+    "  ret void",
+    "large:",
+    "  %spent = icmp eq i64 %bound, 0",
+    "  br i1 %spent, label %drift, label %split",
+    "drift:",
+    "  call void @stage1.sort.drift#(ptr %v, i64 %n, ptr %scratch, i64 %room, i1 true)",
+    "  ret void",
+    "split:",
+    "  %lower = sub i64 %bound, 1",
+    "  %p = call i64 @stage1.sort.pivot#(ptr %v, i64 %n)",
+    "  %pivot.at = getelementptr $I, ptr %v, i64 %p",
+    "  %pivot = load $M, ptr %pivot.at, align $A",
+    "  store $M %pivot, ptr %pivot.copy, align $A",
+    "  %some = icmp ne ptr %before, null",
+    "  br i1 %some, label %check, label %less",
+    "check:",
+    "  %x = load $M, ptr %before, align $A",
+    "  %under = call i1 @stage1.sort.before#($M %x, $M %pivot)",
+    "  br i1 %under, label %less, label %equal",
+    "less:",
+    "  %below = call i64 @stage1.sort.stable.less#(ptr %v, i64 %n, ptr %scratch, i64 %p, i1 false)",
+    "  %none = icmp eq i64 %below, 0",
+    "  br i1 %none, label %equal, label %recurse",
+    "equal:",
+    "  %equals = call i64 @stage1.sort.stable.equal#(ptr %v, i64 %n, ptr %scratch, i64 %p, i1 true)",
+    "  %v.equal = getelementptr $I, ptr %v, i64 %equals",
+    "  %n.equal = sub i64 %n, %equals",
+    "  br label %top",
+    "recurse:",
+    "  %after = getelementptr $I, ptr %v, i64 %below",
+    "  %rest = sub i64 %n, %below",
+    "  call void @stage1.sort.stable.quick#(ptr %after, i64 %rest, ptr %scratch, i64 %room, i64 %lower, ptr %pivot.copy)",
+    "  br label %top",
+    "}"
+])
+
+// One item of `stable_partition`: read from `%scan.FROM` and written to the front of the scratch where `goes` holds, else to its back.
+string StableStep(string goes, string from, string to) => string.Join("\n", [
+    "  %item.{to} = load $M, ptr %scan.{from}, align $A",
+    goes.Replace("@TO", to),
+    "  %back.{to} = getelementptr $I, ptr %back.{from}, i64 -1",
+    "  %base.{to} = select i1 %goes.{to}, ptr %scratch, ptr %back.{to}",
+    "  %target.{to} = getelementptr $I, ptr %base.{to}, i64 %front.{from}",
+    "  store $M %item.{to}, ptr %target.{to}, align $A",
+    "  %by.{to} = zext i1 %goes.{to} to i64",
+    "  %front.{to} = add i64 %front.{from}, %by.{to}",
+    "  %scan.{to} = getelementptr $I, ptr %scan.{from}, i64 1"
+])
+
+// `stable_partition` around the pivot at the position `%p`, through the scratch, the front of which takes the items that sort before the
+// pivot, or where `same` those it does not sort before, and the pivot itself where `%pivot.front`; gives the count of the front. Four
+// items to a step where an item has 16 bytes or fewer, `small`.
+string StablePartition(bool same, bool small) {
+    mut name = "less"
+    mut goes = "  %goes.@TO = call i1 @stage1.sort.before#($M %item.@TO, $M %pivot)"
+    if same {
+        name = "equal"
+        goes = "  %under.@TO = call i1 @stage1.sort.before#($M %pivot, $M %item.@TO)\n  %goes.@TO = xor i1 %under.@TO, true"
+    }
+
+    mut unrolled = "  br label %plain"
+    mut from = "loop"
+    mut state = "l"
+    if small {
+        unrolled = Lines([
+            "  %big = icmp ugt i64 %end, 3",
+            "  %less = sub i64 %end, 3",
+            "  %unrolled.last = select i1 %big, i64 %less, i64 0",
+            "  %unrolled.end = getelementptr $I, ptr %items, i64 %unrolled.last",
+            "  br label %unrolled",
+            "unrolled:",
+            "  %scan.u = phi ptr [ %scan.l, %loop ], [ %scan.d, %steps ]",
+            "  %front.u = phi i64 [ %front.l, %loop ], [ %front.d, %steps ]",
+            "  %back.u = phi ptr [ %back.l, %loop ], [ %back.d, %steps ]",
+            "  %more = icmp ult ptr %scan.u, %unrolled.end",
+            "  br i1 %more, label %steps, label %plain",
+            "steps:",
+            StableStep(goes, "u", "a"),
+            StableStep(goes, "a", "b"),
+            StableStep(goes, "b", "c"),
+            StableStep(goes, "c", "d"),
+            "  br label %unrolled"
+        ])
+        from = "unrolled"
+        state = "u"
+    }
+
+    return Lines([
+        "define internal i64 @stage1.sort.stable.{name}#(ptr %items, i64 %count, ptr %scratch, i64 %p, i1 %pivot.front) \{",
+        "entry:",
+        "  %pivot.at = getelementptr $I, ptr %items, i64 %p",
+        "  %pivot = load $M, ptr %pivot.at, align $A",
+        "  %back.first = getelementptr $I, ptr %scratch, i64 %count",
+        "  br label %loop",
+        "loop:",
+        "  %scan.l = phi ptr [ %items, %entry ], [ %scan.p, %pivot.step ]",
+        "  %front.l = phi i64 [ 0, %entry ], [ %front.p, %pivot.step ]",
+        "  %back.l = phi ptr [ %back.first, %entry ], [ %back.p, %pivot.step ]",
+        "  %end = phi i64 [ %p, %entry ], [ %count, %pivot.step ]",
+        "  %stop = getelementptr $I, ptr %items, i64 %end",
+        unrolled,
+        "plain:",
+        "  %scan.w = phi ptr [ %scan.{state}, %{from} ], [ %scan.o, %one ]",
+        "  %front.w = phi i64 [ %front.{state}, %{from} ], [ %front.o, %one ]",
+        "  %back.w = phi ptr [ %back.{state}, %{from} ], [ %back.o, %one ]",
+        "  %some = icmp ult ptr %scan.w, %stop",
+        "  br i1 %some, label %one, label %after",
+        "one:",
+        StableStep(goes, "w", "o"),
+        "  br label %plain",
+        "after:",
+        "  %whole = icmp eq i64 %end, %count",
+        "  br i1 %whole, label %out, label %pivot.step",
+        "pivot.step:",
+        StableStep("  %goes.@TO = or i1 %pivot.front, false", "w", "p"),
+        "  br label %loop",
+        "out:",
+        "  %bytes = mul i64 %front.w, $S",
+        "  call void @llvm.memcpy.p0.p0.i64(ptr %items, ptr %scratch, i64 %bytes, i1 false)",
+        "  %rest = sub i64 %count, %front.w",
+        "  %last = sub i64 %count, 1",
+        "  br label %copy",
+        "copy:",
+        "  %i = phi i64 [ 0, %out ], [ %i.next, %each ]",
+        "  %left = icmp ult i64 %i, %rest",
+        "  br i1 %left, label %each, label %done",
+        "each:",
+        "  %source = sub i64 %last, %i",
+        "  %source.at = getelementptr $I, ptr %scratch, i64 %source",
+        "  %into = add i64 %front.w, %i",
+        "  %into.at = getelementptr $I, ptr %items, i64 %into",
+        "  %copied = load $M, ptr %source.at, align $A",
+        "  store $M %copied, ptr %into.at, align $A",
+        "  %i.next = add i64 %i, 1",
+        "  br label %copy",
+        "done:",
+        "  ret i64 %front.w",
+        "}"
+    ])
+}
+
+// The stable `merge` of the first `%length` items and the rest, two sorted runs, through the scratch: the shorter run copied into it and
+// merged with the other, from the front where it is the first and from the back where it is the second.
+string StableMergeText() => Lines([
+    "define internal void @stage1.sort.merge#(ptr %items, i64 %count, ptr %scratch, i64 %room, i64 %length) \{",
+    "  %right.length = sub i64 %count, %length",
+    "  %no.left = icmp eq i64 %length, 0",
+    "  %no.right = icmp uge i64 %length, %count",
+    "  %left.shorter = icmp ule i64 %length, %right.length",
+    "  %saved = select i1 %left.shorter, i64 %length, i64 %right.length",
+    "  %tight = icmp ult i64 %room, %saved",
+    "  %none = or i1 %no.left, %no.right",
+    "  %skip = or i1 %none, %tight",
+    "  br i1 %skip, label %done, label %go",
+    "go:",
+    "  %middle = getelementptr $I, ptr %items, i64 %length",
+    "  %save = select i1 %left.shorter, ptr %items, ptr %middle",
+    "  %saved.bytes = mul i64 %saved, $S",
+    "  call void @llvm.memcpy.p0.p0.i64(ptr %scratch, ptr %save, i64 %saved.bytes, i1 false)",
+    "  %saved.end = getelementptr $I, ptr %scratch, i64 %saved",
+    "  %items.end = getelementptr $I, ptr %items, i64 %count",
+    "  br i1 %left.shorter, label %up, label %down",
+    "up:",
+    "  %u.start = phi ptr [ %scratch, %go ], [ %u.start.next, %up.body ]",
+    "  %u.right = phi ptr [ %middle, %go ], [ %u.right.next, %up.body ]",
+    "  %u.target = phi ptr [ %items, %go ], [ %u.target.next, %up.body ]",
+    "  %u.some = icmp ne ptr %u.start, %saved.end",
+    "  %u.other = icmp ne ptr %u.right, %items.end",
+    "  %u.more = and i1 %u.some, %u.other",
+    "  br i1 %u.more, label %up.body, label %finish",
+    "up.body:",
+    "  %u.rv = load $M, ptr %u.right, align $A",
+    "  %u.lv = load $M, ptr %u.start, align $A",
+    "  %u.takes = call i1 @stage1.sort.before#($M %u.rv, $M %u.lv)",
+    "  %u.keeps = xor i1 %u.takes, true",
+    "  %u.v = select i1 %u.keeps, $M %u.lv, $M %u.rv",
+    "  store $M %u.v, ptr %u.target, align $A",
+    "  %u.left.by = zext i1 %u.keeps to i64",
+    "  %u.right.by = zext i1 %u.takes to i64",
+    "  %u.start.next = getelementptr $I, ptr %u.start, i64 %u.left.by",
+    "  %u.right.next = getelementptr $I, ptr %u.right, i64 %u.right.by",
+    "  %u.target.next = getelementptr $I, ptr %u.target, i64 1",
+    "  br label %up",
+    "down:",
+    "  %d.target = phi ptr [ %middle, %go ], [ %d.target.next, %down ]",
+    "  %d.end = phi ptr [ %saved.end, %go ], [ %d.end.next, %down ]",
+    "  %d.out = phi ptr [ %items.end, %go ], [ %d.out.next, %down ]",
+    "  %d.left = getelementptr $I, ptr %d.target, i64 -1",
+    "  %d.right = getelementptr $I, ptr %d.end, i64 -1",
+    "  %d.out.next = getelementptr $I, ptr %d.out, i64 -1",
+    "  %d.lv = load $M, ptr %d.left, align $A",
+    "  %d.rv = load $M, ptr %d.right, align $A",
+    "  %d.first = call i1 @stage1.sort.before#($M %d.rv, $M %d.lv)",
+    "  %d.v = select i1 %d.first, $M %d.lv, $M %d.rv",
+    "  store $M %d.v, ptr %d.out.next, align $A",
+    "  %d.second = xor i1 %d.first, true",
+    "  %d.left.by = zext i1 %d.second to i64",
+    "  %d.right.by = zext i1 %d.first to i64",
+    "  %d.target.next = getelementptr $I, ptr %d.left, i64 %d.left.by",
+    "  %d.end.next = getelementptr $I, ptr %d.right, i64 %d.right.by",
+    "  %d.no.left = icmp eq ptr %d.target.next, %items",
+    "  %d.no.right = icmp eq ptr %d.end.next, %scratch",
+    "  %d.stop = or i1 %d.no.left, %d.no.right",
+    "  br i1 %d.stop, label %finish, label %down",
+    "finish:",
+    "  %start = phi ptr [ %u.start, %up ], [ %scratch, %down ]",
+    "  %end = phi ptr [ %saved.end, %up ], [ %d.end.next, %down ]",
+    "  %target = phi ptr [ %u.target, %up ], [ %d.target.next, %down ]",
+    "  %end.at = ptrtoint ptr %end to i64",
+    "  %start.at = ptrtoint ptr %start to i64",
+    "  %left.bytes = sub i64 %end.at, %start.at",
+    "  call void @llvm.memcpy.p0.p0.i64(ptr %target, ptr %start, i64 %left.bytes, i1 false)",
+    "  ret void",
+    "done:",
+    "  ret void",
+    "}"
+])

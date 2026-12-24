@@ -64,8 +64,3 @@ test "a query that is given a function can run code that changes a field, and on
     check(Verdict(held.Replace("HERE", "print(xs.Sum())")) == "ok true")
     check(Verdict(held.Replace("HERE", "print(xs.Sum(x => x))")) == "5 nullable-unchecked")
 }
-
-test "the sorts of a list are not read (X8)" {
-    check(Verdict("mut xs = [2, 1]\nxs.Sort()\n") == "2 not supported")
-    check(Verdict("{Numbers()}print(xs.OrderBy(x => x))\n") == "2 not supported")
-}

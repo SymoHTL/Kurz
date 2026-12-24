@@ -517,6 +517,11 @@ void OtherBody(Emit e, string key) {
         return
     }
 
+    if key.StartsWith("sort") {
+        SortBody(e, key)
+        return
+    }
+
     if key.StartsWith("env.") {
         TakenBody(e, key)
         return
@@ -556,7 +561,12 @@ void KindBody(Emit e, string kind, Type type) {
     }
 
     if kind == "less" {
-        NullableLess(e, type)
+        if IsNullable(e, type) {
+            NullableLess(e, type)
+        } else {
+            Line(e, "  ret i1 {SortsBefore(e, type, "%a0", "%a1")}")
+        }
+
         Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
         return
     }
