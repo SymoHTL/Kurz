@@ -92,7 +92,7 @@ test "an assignment of a counted place declared before an arm of else inside an 
     check(Verdict("{find}mut s = \"\{n}abc\"\nfound = s.Contains(Find(2) else \{\n{arm}})\nprint(found)\nprint(s)\n") == "21 not supported")
     check(Verdict("{find}mut s = \"\{n}abc\"\nfound = Has(s, Find(2) else \{\n{arm}})\nprint(found)\nprint(s)\n") == "21 not supported")
     check(Verdict("{find}mut s = \"\{n}abc\"\nless = s < (Find(2) else \{\n{arm}})\nprint(less)\nprint(s)\n") == "21 not supported")
-    check(Verdict("{find}mut s = \"\{n}abc\"\nt = Find(2) else \{\n{arm}}\nprint(t)\nprint(s)\n") == "21 not supported")
+    check(Verdict("{find}mut s = \"\{n}abc\"\nk = Find(2) else \{\n{arm}}\nprint(k)\nprint(s)\n") == "ok true")
     check(Verdict("{find}mut b = B(\"\{n}abc\")\nfound = b.T.StartsWith(Find(2) else \{\n    NotFound => \{\n        b.T = \"\{n}zz\"\n        Same(\"7\")\n    }\n})\nprint(found)\nprint(b.T)\n") == "21 not supported")
     // a field of no counted type on a path through a block: the path copies the block and lets go of the one the call borrowed
     check(Verdict("{find}data End\ndata L(int V, L | End Rest)\nbool Big(L x, string t) => x.V > 1 && t == \"c\"\nmut l = L(n, End)\nfound = Big(l, Find(2) else \{\n    NotFound => \{\n        l.V = 2\n        Same(\"c\")\n    }\n})\nprint(found)\nprint(l.V)\n") == "24 not supported")

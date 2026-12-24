@@ -949,18 +949,25 @@ int Times(Expr x, string id) {
     return times
 }
 
-// M7, O5: whether an arm of a postfix `else`, which runs after the call, names the variable, or may: a statement in it that is no print,
-// call, `return`, `throw`, `break` or `continue` counts as one that does.
-bool ArmMentions(MatchArm a, string id) {
-    mut found = Mentions(a.Result, id)
-    for s in a.Body.Items {
+// M7, O5: whether an arm of a postfix `else`, which runs after the call, names the variable, or may.
+bool ArmMentions(MatchArm a, string id) => Mentions(a.Result, id) || BlockMentions(a.Body, id)
+
+// M7: whether a statement of a block names the variable, or may: a loop, a `match`, a call with an `else` of its own, a use of a keyword, a
+// `raw` block and an `asm` count as ones that do.
+bool BlockMentions(Block b, string id) {
+    mut found = false
+    for s in b.Items {
         named = match s {
             Print p => Mentions(p.Value, id)
             Run r => Mentions(r.Target, id)
             Return r => Mentions(r.Value, id)
             Throw t => Mentions(t.Value, id)
-            Break b => Mentions(b.Value, id)
+            Break k => Mentions(k.Value, id)
             Continue => false
+            Assign a => a.Id == id || Mentions(a.Value, id)
+            SetField f => f.Root == id || Mentions(f.Value, id)
+            Declare d => d.Id == id || Mentions(d.Value, id)
+            If i => Mentions(i.Condition, id) || BlockMentions(i.Then, id) || BlockMentions(i.Else, id)
             else => true
         }
 

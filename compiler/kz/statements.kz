@@ -426,8 +426,9 @@ string Joined(Emit e, List<Piece> pieces) {
 // `else` inside an expression (`Kept`), when the variable was declared
 // before that arm: the expression around the call may have read its string or its block and borrowed it (a member's target, an
 // argument, an operand of an order), and the assignment would let go of the block that borrow still reads, which the C# checker
-// refuses as `changed-while-held`. Stage 1 says `not supported` to every such assignment, a declaration's whole value among them,
-// which the C# checker lets pass: a narrower reading, with no id of its own (Q10). A change
+// refuses as `changed-while-held`. Stage 1 says `not supported` to every such assignment, one whose place the expression read nothing of
+// among them, which the C# checker lets pass: a narrower reading, with no id of its own (Q10). A call that is its statement's whole value
+// holds nothing while its arms run (IsWhole). A change
 // of a list a variable declared before the arm holds, by `Add`, `AddRange`, `Insert`, `RemoveAt`, `Clear` or a write of an item, is
 // such a change too, since the expression may have read the list with no count of its own (an item, a part, `Contains`, an
 // argument) and `AddRange` or `Add` may free the block it read as the list grows: `ListPlace`, which every such change goes through,

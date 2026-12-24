@@ -357,6 +357,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
 Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
     exit = e.Exit
     again = e.Again
+    whole = statement || IsWhole(e.Stated, r)
     v = EmitCall(e, r.Target)
     if !IsUnnamed(e, v.Type) {
         if r.Arms.Count == 0 {
@@ -370,12 +371,62 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
         return Unwrap(e, v, r.Line)
     }
 
-    return ArmsTaken(e, r.Arms, r.Line, v, statement, exit, again)
+    return ArmsTaken(e, r.Arms, r.Line, v, statement, whole, exit, again)
+}
+
+// M7: whether a call with a postfix `else` is the whole value a statement declares or assigns a variable with, returns or prints, so that
+// nothing of the statement is read before its arms run: the statement's own `else` by its line, where no other one stands in it on that line.
+bool IsWhole(Expr stated, Rescue r) {
+    mut whole = false
+    match stated {
+        Rescue s => {
+            whole = s.Line == r.Line && !HoldsRescue(s.Target, r.Line)
+            for arm in s.Arms {
+                if HoldsRescue(arm.Result, r.Line) {
+                    whole = false
+                }
+            }
+        }
+        Binary b => {
+            if b.Op == "=" {
+                whole = IsWhole(b.Right, r)
+            }
+        }
+        else => whole = false
+    }
+
+    return whole
+}
+
+// Whether an expression holds a postfix `else` on the line, or may: a part of it that this walk does not read counts as one that does.
+bool HoldsRescue(Expr x, int line) {
+    mut found = false
+    match x {
+        Call c => {
+            for a in c.Args {
+                if HoldsRescue(a, line) {
+                    found = true
+                }
+            }
+        }
+        Unary u => found = HoldsRescue(u.Operand, line)
+        Binary b => found = HoldsRescue(b.Left, line) || HoldsRescue(b.Right, line)
+        Member m => found = HoldsRescue(m.Target, line)
+        Either c => found = HoldsRescue(c.Condition, line) || HoldsRescue(c.Then, line) || HoldsRescue(c.Else, line)
+        Num => found = false
+        Str => found = false
+        Truth => found = false
+        Letter => found = false
+        Name => found = false
+        else => found = true
+    }
+
+    return found
 }
 
 // O5, S16: the arms of an `else` on `line`, which take the cases of the outcome `v` after its first: a call's (EmitRescue) or a loop's
 // over the lines of a file (EmitForLines).
-Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, bool statement, string exit, string again) {
+Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, bool statement, bool whole, string exit, string again) {
     cases = CasesOf(e, v.Type)
     success = cases[0]
     mut rest = List<Type>()
@@ -500,7 +551,7 @@ Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, bool stat
 
         // M7: an arm inside an expression assigns no counted place declared before it (ArmAssigns)
         kept = e.Kept
-        if !statement {
+        if !whole {
             e.Kept = e.Depth
         }
 

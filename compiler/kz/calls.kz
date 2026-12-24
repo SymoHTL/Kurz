@@ -264,7 +264,12 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
     mut types = List<Type>()
     for a in c.Args {
         operand = Unmarked(a)
-        mut type = ArgumentType(e, operand)
+        mut type = WeighedPlace(e, operand)
+        if Find(e, Root(operand)) >= 0 && MutOf(Nameless(a), Root(operand)) {
+            // M7: a `mut` argument is the variable, of the type it was declared with, whatever a test showed
+            type = e.Vars[Find(e, Root(operand))].Type
+        }
+
         mut whole = false
         match operand {
             // N6: `null` has no type of its own and fits each parameter here, as in the C# checker (Untyped)
@@ -393,6 +398,32 @@ Expr Unmarked(Expr a) {
 // arithmetic's (T8, T28), a raw pointer's and what it points to (R10, R14), a count's, an item's, and the result of a call (CallType); `NoType()` for every other argument, a value that may be `null` and a
 // call's whole result among them (O4).
 Type ArgumentType(Emit e, Expr written) {
+    type = WeighedType(e, written)
+    if IsNullable(e, type) || IsWeak(type) {
+        return NoType()
+    }
+
+    return type
+}
+
+// F13, N1: the type of an argument of a name with more than one function: ArgumentType's, and of a variable or a field that may be `null`
+// its nullable type, which a parameter of that type alone takes.
+Type WeighedPlace(Emit e, Expr written) {
+    place = match written {
+        Name => true
+        Member => true
+        else => false
+    }
+
+    if place {
+        return WeighedType(e, written)
+    }
+
+    return ArgumentType(e, written)
+}
+
+// ArgumentType with the type of a value that may be `null` as it is.
+Type WeighedType(Emit e, Expr written) {
     mut type = NoType()
     x = Lowered(e, written)
     match x {
@@ -437,12 +468,7 @@ Type ArgumentType(Emit e, Expr written) {
             owner = Root(m.Target)
             held = e.StaticAt["{owner}.{m.Id}"] ?? -1
             if Find(e, owner) < 0 && InReach(e, owner) < 0 && StaticHere(e, owner) < 0 && held >= 0 && (e.Statics[held].Pub || e.Class == owner) {
-                type = e.Statics[held].Type
-                if IsNullable(e, type) || IsWeak(type) {
-                    return NoType()
-                }
-
-                return type
+                return ReadType(e, e.Statics[held].Type)
             }
 
             target = ArgumentType(e, m.Target)
@@ -526,10 +552,6 @@ Type ArgumentType(Emit e, Expr written) {
             }
         }
         else => type = NoType()
-    }
-
-    if IsNullable(e, type) || IsWeak(type) {
-        return NoType()
     }
 
     return type
