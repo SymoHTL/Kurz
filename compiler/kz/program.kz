@@ -242,6 +242,10 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
         }
 
         program = ParseProgram(FileReader(tokens, first, keywords[i]), mut named, parts)
+        if Has(allow, Library()) {
+            FolderTypes(program, mut uses)
+        }
+
         for line in Lonely(tokens, program.Spans) {
             // V5, R13: a field of a type's body and state outside a function are no variables, named once or not
             if !FieldLine(program, line) {
