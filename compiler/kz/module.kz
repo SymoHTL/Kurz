@@ -1,3 +1,9 @@
+// The IR text grows in place, as Rust's `String::push_str` grows its buffer (X16), by the measurement of the ways of building it
+// (the owner, 2026-12-13, issue 763, comment 7682210617, "idk the most performant and bug free one"; *(assumed: the reading,
+// the fastest way whose tests and fenced runs pass and, where two are within noise, the string grown in place, which the
+// measurement of 2026-12-14 found)*): a field of `Emit` that holds a text gives its block to a local and holds the empty string
+// while the local grows, so that no other value holds the block then, and the local's text goes back into it.
+
 // A line of a function's body; an instruction of a test build carries the place of the statement it belongs to (`!dbg`), as the C#
 // compiler's do, so that the line tables name the line of a frame.
 void Line(Emit e, string text) {

@@ -427,7 +427,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
         return Fail(a.Line, "assign-immutable", "`{a.Id}` is a `static` field, which holds one immutable value for the program (K18)")
     }
 
-    if InStatic(e) && FieldIndex(TheRecord(e, e.Class), a.Id) >= 0 {
+    if at < 0 && InStatic(e) && FieldIndex(TheRecord(e, e.Class), a.Id) >= 0 {
         return Fail(a.Line, "static-mismatch", NoInstance(a.Id, e.Class))
     }
 
@@ -539,7 +539,7 @@ void | Fail EmitSetField(Emit e, SetField s) {
     }
 
     self = s.Root == "this"
-    fixed = !v.Mut || (v.Kind != 0 && !self)
+    fixed = !v.Mut
     mut type = v.Type
     mut indexes = List<int>()
     mut owners = List<Type>()

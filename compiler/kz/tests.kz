@@ -42,6 +42,34 @@ test "a function reads no top-level variable and declares none of their names" {
     check(Verdict("data P(int X)\nmut p = P(1)\nvoid F() \{\n    p.X = 2\n}\nF()\nprint(p)\n") == "4 unknown-name")
 }
 
+test "a line's end inside parentheses and square brackets ends nothing, before an operator and a member too, and in a block inside them it does (L4)" {
+    check(Verdict("a = 1\nb = (a\n    + 2\n    * 3)\nprint(b)\n") == "ok true")
+    check(Verdict("data P(int X)\np = P(1)\nprint(p\n    .X)\nxs = [1\n    + 2, 3]\nprint(xs[0\n    + 1])\n") == "ok true")
+    check(Verdict("n = 1\nprint(match n \{\n    1 => 2\n    else => 3\n})\n") == "ok true")
+    check(Verdict("a = 1\nb = a\n    + 2\nprint(b)\n") != "ok true")
+}
+
+test "a statement in the place of a block is braces-required, whatever word opens it (C1)" {
+    check(Verdict("void Stop() \{\n    print(1)\n}\nx = 1\nif x == 1 Stop()\n") == "5 braces-required")
+    check(Verdict("x = 1\nif x == 1 mut y = 2\n") == "2 braces-required")
+    check(Verdict("x = 1\nwhile x == 1 if x == 1 \{\n    print(x)\n}\n") == "2 braces-required")
+    check(Verdict("int F(int n) requires n > 0 \{\n    return n\n}\nprint(F(1))\n") == "1 not supported")
+    check(Verdict("test \"a\" skip \"why\" \{\n    check true\n}\n") == "1 not supported")
+}
+
+test "an arm of else gives a count with a unit, and a write of an item gives no value (O5)" {
+    wait = "duration | string Wait(int n) \{\n    if n > 0 \{\n        return 3s\n    }\n\n    return \"x\"\n}\n"
+    check(Verdict("{wait}d = Wait(0) else \{\n    string s => 5s\n}\nprint(d)\n") == "ok true")
+    check(Verdict("{wait}void Go(mut List<int> ys) \{\n    Wait(0) else \{\n        string s => ys[ys[0]] = 1\n    }\n}\nmut xs = [1, 2]\nGo(mut xs)\n") == "10 syntax")
+    check(Verdict("{wait}ds = [4s, 5s]\nd = Wait(0) else \{\n    string s => ds[1]\n}\nprint(d)\n") == "ok true")
+}
+
+test "a field of a pointer to void is read, and a union in a function's result goes on after its `|` (R10, L4)" {
+    check(Verdict("data Handle(void* P)\nprint(1)\n") == "ok true")
+    check(Verdict("data Handle(void P)\nprint(1)\n") == "1 syntax")
+    check(Verdict("data No\nint |\n    No F() => 1\nx = F() else \{\n    No => 2\n}\nprint(x)\n") == "ok true")
+}
+
 test "a name nothing declared is unknown-name" {
     check(Verdict("print(y)\n") == "1 unknown-name")
 }

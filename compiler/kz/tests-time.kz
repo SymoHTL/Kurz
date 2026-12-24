@@ -37,6 +37,12 @@ test "time values add and subtract as T31 and T36 type them, raising overflow in
     check(Writes("t = instant.Now\nprint(t)\n", "rt.common.TextOfDuration."))
 }
 
+test "a count with a fraction reaches to the end of a duration's range and no further (L14)" {
+    check(Verdict("print(2562047.5h)\nprint(106751.5days)\n") == "ok true")
+    check(Verdict("print(2562047.9h)\n") == "1 not supported")
+    check(Verdict("print(2562048.0h)\n") == "1 not supported")
+}
+
 test "a count of a unit of time with a fraction is its nanoseconds where the fraction falls on a whole one, else inexact-literal" {
     check(Writes("print(1.5s)\n", "i64 1500000000,"))
     check(Writes("print(-0.5us)\n", "i64 -500,"))
