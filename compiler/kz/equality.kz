@@ -1,7 +1,7 @@
 // T32: two strings are ordered by their bytes, the runtime's `Order` compared with 0; the left one is borrowed, kept unchanged while
 // the right one runs by the refusal of an assignment of its variable in an arm of a postfix `else` (ArmAssigns, M7). D18: two
 // values of an enum that numbers its values compare by their numbers, as C# compares them; an enum that numbers none has no order
-// (`enum-number`, D20). An order of the values of another type is not read.
+// (`enum-number`, D20). T21: two `char`s compare by their code points. An order of the values of another type is not read.
 Value | Fail Order(Emit e, string op, Value left, Value right, int line) {
     if left.Type == StringType() {
         order = Temp(e)
@@ -9,6 +9,10 @@ Value | Fail Order(Emit e, string op, Value left, Value right, int line) {
         Line(e, "  {order} = call i32 {Fn(e, "rt.common.Order.")}(%kz.str {left.Ir}, %kz.str {right.Ir})")
         Line(e, "  {t} = icmp {Predicate(op)} i32 {order}, 0")
         return Value(BoolType(), t, false)
+    }
+
+    if left.Type == CharType() {
+        return Compare(e, op, left, right, CharType())
     }
 
     mut name = ""
@@ -170,8 +174,8 @@ Value Compare(Emit e, string op, Value l, Value r, Type type) {
         else => "sge"
     }
 
-    // T3: an unsigned type in the order of its values without a sign
-    if IsInteger(type) && !IsSigned(type) && condition.StartsWith("s") {
+    // T3, T21: an unsigned type and a `char` in the order of their values without a sign
+    if (type == CharType() || (IsInteger(type) && !IsSigned(type))) && condition.StartsWith("s") {
         condition = "u{After(condition, 1)}"
     }
 

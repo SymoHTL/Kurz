@@ -161,6 +161,11 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
                     ir = "{t.Value}"
                     key = "b{t.Value}"
                 }
+                Letter l => {
+                    type = CharType()
+                    ir = l.Point
+                    key = "c{l.Point}"
+                }
                 Member m => {
                     mut owner = ""
                     match m.Target {

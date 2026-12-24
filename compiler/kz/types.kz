@@ -575,12 +575,12 @@ void | Fail Keyed(Emit e, Type key, int line) {
 }
 
 // M9, K4, K5: whether a map of this compiler takes keys of the type, whose hash is the hash of the key's one word or of a string's bytes
-// (KeyHash), 0: an `int`, a `long`, a `byte`, a `bool`, a time of 64 bits, a value of an enum, a `string`, and an instance of a class, hashed by its address where it
+// (KeyHash), 0: an `int`, a `long`, a `byte`, a `bool`, a `char`, a time of 64 bits, a value of an enum, a `string`, and an instance of a class, hashed by its address where it
 // compares by identity and else by its fields that count, each of such a type (FieldsThatCount), each class read once (`Seen`); 1 for a
 // map, which takes no `==`; 2 for another type, and for a class held in a key whose `equal by` names a `mut` field, which section 14
 // leaves open (K12).
 int KeyKind(Emit e, Type type) {
-    if type == IntType() || type == LongType() || type == ByteType() || type == BoolType() || type == StringType() || (IsTime(TypeName(type)) && !IsWideTime(type)) {
+    if type == IntType() || type == LongType() || type == ByteType() || type == BoolType() || type == CharType() || type == StringType() || (IsTime(TypeName(type)) && !IsWideTime(type)) {
         return 0
     }
 
@@ -808,6 +808,7 @@ string PrimIr(string name) => match name {
     "int" => "i32"
     "long" => "i64"
     "bool" => "i1"
+    "char" => "i32"
     "string" => "%kz.str"
     "byte" => "i8"
     "sbyte" => "i8"
@@ -1114,6 +1115,7 @@ Size Sized(Emit e, Type type) {
             "int" => Size(4, 4)
             "long" => Size(8, 8)
             "bool" => Size(1, 1)
+            "char" => Size(4, 4)
             "string" => Size(16, 8)
             "byte" => Size(1, 1)
             "sbyte" => Size(1, 1)

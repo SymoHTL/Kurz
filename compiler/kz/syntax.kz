@@ -34,6 +34,9 @@ Type BoolType() => Prim("bool")
 
 Type StringType() => Prim("string")
 
+// T21: one code point, an `i32` of its number.
+Type CharType() => Prim("char")
+
 Type VoidType() => Prim("void")
 
 Type ByteType() => Prim("byte")
@@ -128,6 +131,8 @@ string ListName(string item) {
 data Num(int Line, long Value, string Suffix, string Digits, string Past)
 data Str(int Line, string Value)
 data Truth(int Line, bool Value)
+// T21: a `char` literal, its code point in decimal digits.
+data Letter(int Line, string Point)
 data Name(int Line, string Id)
 data Call(int Line, string Callee, List<Expr> Args)
 data Unary(int Line, string Op, Expr Operand)
@@ -156,7 +161,7 @@ data Interp(int Line, List<Part> Parts)
 // braces, the `return` of its expression alone, which this compiler makes. The statements stand in it with no `Block` around them, the
 // shape of those tried that the C# compiler checks this file in the least time with.
 data Lambda(int Line, List<Param> Params, bool Braced, List<Stmt> Body)
-union Expr(Num, Str, Truth, Name, Call, Unary, Binary, Member, MatchExpr, Rescue, Interp, Lambda, Either, Endless)
+union Expr(Num, Str, Truth, Letter, Name, Call, Unary, Binary, Member, MatchExpr, Rescue, Interp, Lambda, Either, Endless)
 
 // A1, A17: `print` writes to standard output (1), `eprint` to standard error (2).
 data Print(int Line, Expr Value, int Fd)
@@ -261,6 +266,7 @@ int LineOf(Expr x) {
         Num a => line = a.Line
         Str a => line = a.Line
         Truth a => line = a.Line
+        Letter a => line = a.Line
         Name a => line = a.Line
         Call a => line = a.Line
         Unary a => line = a.Line

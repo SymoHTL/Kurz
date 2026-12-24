@@ -595,6 +595,7 @@ bool OfLiterals(Expr x) {
         Num => only = true
         Str => only = true
         Truth => only = true
+        Letter => only = true
         Unary u => only = OfLiterals(u.Operand)
         Binary b => only = b.Op != "??" && OfLiterals(b.Left) && OfLiterals(b.Right)
         Call c => only = c.Callee == "duration"

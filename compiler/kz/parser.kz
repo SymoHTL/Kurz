@@ -86,6 +86,10 @@ string Describe(Token t) {
         return "a string"
     }
 
+    if t.Kind == Tk.Char {
+        return "a `char` literal"
+    }
+
     if t.Kind == Tk.Word && IsName(t) {
         return "a name"
     }
@@ -458,7 +462,7 @@ bool IsString(Token t) => t.Kind == Tk.Text || t.Kind == Tk.Template
 // Y1: `check` starts its statement before a token that can start an expression and is no `[`, a word among them, a core word as a
 // name, as the C# parser's `CanStartExpression` takes a keyword's token or a name's; before `=`, `.` and `[` it is a name.
 bool StartsCheck(Token t) {
-    if t.Kind == Tk.Number || t.Kind == Tk.Unit || IsString(t) || IsSign(t, "(") || IsSign(t, "-") || IsSign(t, "!") {
+    if t.Kind == Tk.Number || t.Kind == Tk.Unit || t.Kind == Tk.Char || IsString(t) || IsSign(t, "(") || IsSign(t, "-") || IsSign(t, "!") {
         return true
     }
 
@@ -2366,7 +2370,7 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
         if IsName(Peek(c)) {
             bind = Take(c).Text
         }
-    } else if t.Kind == Tk.Number || t.Kind == Tk.Text || IsWord(t, "true") || IsWord(t, "false") || (IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Number) {
+    } else if t.Kind == Tk.Number || t.Kind == Tk.Text || t.Kind == Tk.Char || IsWord(t, "true") || IsWord(t, "false") || (IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Number) {
         kind = 1
         first = Take(c)
         if IsSign(first, "-") || first.Kind == Tk.Number {
@@ -2387,6 +2391,8 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
             value = literal
         } else if first.Kind == Tk.Text {
             value = Str(first.Line, first.Text)
+        } else if first.Kind == Tk.Char {
+            value = Letter(first.Line, first.Text)
         } else {
             value = Truth(first.Line, first.Text == "true")
         }
@@ -2460,7 +2466,7 @@ Rescue | Fail ParseRescue(Cursor c, Call call) {
 bool StartsValue(Cursor c) {
     t = Peek(c)
     after = PeekAt(c, 1)
-    if t.Kind == Tk.Number || t.Kind == Tk.Unit || t.Kind == Tk.Text || t.Kind == Tk.Template || IsSign(t, "-") || IsSign(t, "!") || IsSign(t, "(") || IsWord(t, "true") || IsWord(t, "false") {
+    if t.Kind == Tk.Number || t.Kind == Tk.Unit || t.Kind == Tk.Text || t.Kind == Tk.Char || t.Kind == Tk.Template || IsSign(t, "-") || IsSign(t, "!") || IsSign(t, "(") || IsWord(t, "true") || IsWord(t, "false") {
         return true
     }
 
@@ -3120,6 +3126,10 @@ Expr | Fail ParseAtom(Cursor c) {
 
     if t.Kind == Tk.Text {
         return Str(t.Line, t.Text)
+    }
+
+    if t.Kind == Tk.Char {
+        return Letter(t.Line, t.Text)
     }
 
     if t.Kind == Tk.Template {

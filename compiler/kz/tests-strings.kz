@@ -29,8 +29,7 @@ test "an escape of one character, four digits after u and eight after U writes t
     check(Verdict("print(\"\\u00E\")\n") == "1 unknown-escape")
 }
 
-test "a char and string.Join of a string are not supported" {
-    check(Verdict("c = 'a'\nprint(c)\n") == "1 not supported")
+test "string.Join of a string is not supported" {
     check(Verdict("print(string.Join(\",\", \"a\"))\n") == "1 not supported")
 }
 

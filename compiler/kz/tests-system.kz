@@ -195,7 +195,7 @@ test "Replace gives the string with each part that is the first argument replace
     check(Writes(program, " = call ptr @\"std.Replace.\"(ptr "))
     check(Writes(program, " = icmp eq i64 ") && Writes(program, ", -1\n") && Writes(program, "  call void @\"retain.string\"(%kz.str "))
     check(Verdict("s = \"ab\"\nprint(s.Replace(\"a\"))\n") == "2 argument-mismatch")
-    check(Verdict("s = \"ab\"\nprint(s.Replace(1, 2))\n") == "2 not supported")
+    check(Verdict("s = \"ab\"\nprint(s.Replace(1, 2))\n") == "2 argument-mismatch")
 }
 
 test "the line `; types:` gives each type it names the runtime's number, wherever it stands, and a text without it is refused (section 5)" {

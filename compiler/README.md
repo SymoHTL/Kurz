@@ -383,8 +383,8 @@ the call and its place, `CommandTests` the flag and the link of `winmm`, which o
 `kurz runtime-ir [--release] -o <file.ll>` writes to the file the IR of the runtime of the machine's target and of `std/` that a
 test build, or with `--release` a release build, emits, for the compiler written in Kurz (the section "The compiler written in
 Kurz"), which joins its own IR to it and hands the whole to clang (design record, section 2: the owner, 2026-12-11, issue 763,
-"New kurz flag"; the command's spelling is *(assumed)*). The text is the module the emitter writes for a program of 26 lines,
-which reaches every function of the runtime a program of stage 1 calls, each called by `kz.main` itself or by a helper of the
+"New kurz flag"; the command's spelling is *(assumed)*). The text is the module the emitter writes for one program,
+`RuntimeHarness` in `Build/Command.cs`, which reaches every function of the runtime a program of stage 1 calls, each called by `kz.main` itself or by a helper of the
 emitter's that `kz.main` reaches, the release of a list, its text and the room of an item added among them: `rt.common.Print.`, the
 print of a text that every print ends in, `rt.common.TextOfLong.`, the text of a number, `rt.common.Raise.`, the raise of an
 exception, `rt.common.Same.`, the comparison of two strings, and the four that write an interpolation's pieces in one block,
@@ -393,7 +393,8 @@ counted and written, and `std.StringTakeOver.`, the block taken over as a string
 count of a string's block raised and lowered (R1); `rt.common.FormatHex.` and `rt.common.FormatLong.`, the text of an integer with
 its format (X13); `rt.common.Order.`, the order of two strings (T32); `std.Find.` and `std.BytesAt.`, a string's search (X1);
 `std.SubstringCut.`, `rt.common.NotCharBoundary.` and `piece.string`, a part of a string checked, its refusal written and the
-part made (X2); `std.TrimStart.` and `std.TrimEnd.`, the ends of a trim (X4); the block of a list (M9, M11), `std.ListAllocate.`,
+part made (X2); `std.TrimStart.` and `std.TrimEnd.`, the ends of a trim (X4), and of a trim of a `char`, `std.RunStart.` and `std.RunEnd.`; the text
+of a `char` (A8), `rt.common.TextOfChar.`, and its bytes in UTF-8, `std.Utf8.`; the block of a list (M9, M11), `std.ListAllocate.`,
 `std.ListTakeOver.` and `std.ListOf.`, a block made, `std.ListCount.` and `std.ListItems.`, its count and its items read,
 `std.ListRetain.`, `std.ListRelease.` and `std.ListFree.`, its count raised and lowered and the block freed (R1),
 `std.ListShared.` and `std.ListCopy.`, a block other values hold copied before it changes (M3), `std.ListHasRoom.`,
@@ -647,10 +648,15 @@ of its statement, the arm's name or the hold of the call's result. It reads inte
 (L6): a string's holes, of every type it reads, each written as `print` shows it (A2 to A4) and all of them in one block, as the
 C# emitter writes them, a `}` outside a hole a character of the text (L7), and a number's format after the first `:` outside the
 brackets of its hole, written by the runtime's `FormatHex` and `FormatLong` (X13); the members `Contains`, `StartsWith` and
-`EndsWith` of a string, given a string (X1), `Substring`, given two `int`s, a `long` among them `narrowing-conversion` (T7), whose
+`EndsWith` of a string, given a string or a `char` (X1), `Substring`, given two `int`s, a `long` among them `narrowing-conversion` (T7), whose
 part past the string raises
-`index-out-of-range` and whose cut inside a code point `not-char-boundary` (X2, X10), and `Trim`, `TrimStart` and `TrimEnd`
-(X4); and `<`, `<=`, `>` and `>=` on two strings, by their bytes (T32). It reads lists (M9, M11): `List<T>` and `Bytes`, a
+`index-out-of-range` and whose cut inside a code point `not-char-boundary` (X2, X10), and `Trim`, `TrimStart` and `TrimEnd`,
+without an argument or of a `char` (X4); and `<`, `<=`, `>` and `>=` on two strings, by their bytes (T32). It reads a `char`, an `i32` of
+its code point, and its literal, one code point or one escape between two `'`, in a hole of a string too (T21, L7, L16), where a
+literal of none, of several or with no `'` on its line is `syntax` and a wrong escape `unknown-escape`: compared with another
+`char`, by the code points, shown as its text, by the runtime's `TextOfChar` (A8), an arm of a `match`, a default value, the value of a
+`static` field, an item sorted by and a map's key, its search in a string that of its bytes in UTF-8, by the standard library's `Utf8`;
+`type-mismatch` beside a number or a string and in a conversion to a number (T1, T10, T18). It reads lists (M9, M11): `List<T>` and `Bytes`, a
 `List<byte>`, of every type it reads, lists among them, made by `List<T>()` and `Bytes()` and by a literal `[a, b]`, which takes
 the list type that stands there or the one list type among the cases of a union there, and else the type of its items, `[]` and
 items of no one type `cannot-infer` (T27), but items of more than one type that are all integers, a `byte` among them, or among
@@ -953,8 +959,8 @@ bytes than the count were written (S4), or the case `IoError` of its kind, the s
 `InvalidInput` with the number 0, and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
 words alone where the path is empty, and `Other`'s with the system's number after them (S1, S6); `Sha256.Hash` and `Hex.Encode`
 of bytes (H1, H2); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
-that is not UTF-8 (T15); `string.Join` of a string and a list of strings (X6); and a string's `Split` of a string and `Replace` of
-two (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
+that is not UTF-8 (T15); `string.Join` of a string or a `char` and a list of strings (X6); and a string's `Split` of a string or a `char` and `Replace` of
+two strings, of a `char` and a string or of two `char`s (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
 in one chain, `Command.New(program)`, with `Args` of a list of strings and `Input` of bytes after it, in any number and order,
 which `Output()` ends, the union of `ProcessOutput`, `IoError` and `ExitError` the runtime gives (S17, S18), with
 `argument-mismatch` for an argument of `Output`; `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `Stdio`, `ProcessOutput` and `ExitError`
@@ -1022,7 +1028,7 @@ a union with generic parameters, one that holds itself through lists alone, with
 reads since issue 823, a file whose unions have more than one error among
 them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
-among its cases, a `char`, `string.Join` of other than a string and a list of strings, a `Command` other than one chain that
+among its cases, a string's `Chars` as a list and a conversion to a `char`, which the C# compiler does not read either, `string.Join` of other than a string or a `char` and a list of strings, a `Command` other than one chain that
 `Output()` ends, `Input` of a string, the text of an `ExitError` (S18), a case of a union whose number is past 255, a list's
 `IndexOf` of a run of items, a member that changes a list or a map after `?.` or in a chain on a `mut` variable or a path, which
 changes the place the chain names, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map

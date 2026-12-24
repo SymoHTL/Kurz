@@ -902,6 +902,7 @@ bool Mentions(Expr x, string id) {
         Num => found = false
         Str => found = false
         Truth => found = false
+        Letter => found = false
         else => found = true
     }
 
@@ -962,6 +963,7 @@ bool Calls(Expr x) {
         Num => found = false
         Str => found = false
         Truth => found = false
+        Letter => found = false
         else => found = true
     }
 
@@ -1158,9 +1160,9 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
         return Unsupported(line, ArmAssigns())
     }
 
-    // a number, a `bool` or a raw pointer another argument reads is copied out of the variable before the call runs; a string, a list or a
+    // a number, a `bool`, a `char` or a raw pointer another argument reads is copied out of the variable before the call runs; a string, a list or a
     // map is borrowed, and the call could end what it reads
-    copied = IsInteger(v.Type) || IsReal(v.Type) || v.Type == BoolType() || IsPointer(v.Type)
+    copied = IsInteger(v.Type) || IsReal(v.Type) || v.Type == BoolType() || v.Type == CharType() || IsPointer(v.Type)
     for j in 0..<args.Count {
         if j != k && !copied && !MutOf(args[j], name) && Mentions(args[j], name) {
             return Unsupported(line, "a `mut` argument whose variable another argument of the call names")
@@ -1199,6 +1201,7 @@ List<string> Wanted() {
     keys.Add("rt.common.FormatFloat.")
     keys.Add("rt.common.TextOfDuration.")
     keys.Add("rt.common.TextOfTimestamp.")
+    keys.Add("rt.common.TextOfChar.")
     keys.Add("rt.common.Order.")
     keys.Add("rt.common.NotCharBoundary.")
     keys.Add("std.Find.")
@@ -1206,6 +1209,9 @@ List<string> Wanted() {
     keys.Add("std.SubstringCut.")
     keys.Add("std.TrimStart.")
     keys.Add("std.TrimEnd.")
+    keys.Add("std.Utf8.")
+    keys.Add("std.RunStart.")
+    keys.Add("std.RunEnd.")
     keys.Add("rt.common.Allocate.")
     keys.Add("rt.common.AllocationFailed.")
     keys.Add("rt.common.ListText.")

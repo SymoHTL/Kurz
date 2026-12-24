@@ -277,7 +277,7 @@ void | Fail Declarations(Emit e) {
 }
 
 // M7: whether a `mut` parameter of the type is read.
-bool TakesMut(Type type) => IsList(type) || IsMap(type) || IsInteger(type) || IsReal(type) || type == BoolType() || type == StringType() || IsPointer(type)
+bool TakesMut(Type type) => IsList(type) || IsMap(type) || IsInteger(type) || IsReal(type) || type == BoolType() || type == CharType() || type == StringType() || IsPointer(type)
 
 int SecondLine(int a, int b) {
     if a > b {
@@ -1477,6 +1477,7 @@ Expr | Fail Constants(Emit e, Expr x) {
         Num => constant = true
         Str => constant = true
         Truth => constant = true
+        Letter => constant = true
         Name n => {
             at = StaticHere(e, n.Id)
             if at >= 0 {

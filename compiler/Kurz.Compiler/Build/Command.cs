@@ -723,8 +723,9 @@ public static partial class Command
     /// <c>std.ListReserve.</c>, <c>std.BytesEnd.</c> and <c>std.BytesAdded.</c>; and the text of a <c>double</c> and of a <c>float</c> (A8, A14),
     /// <c>rt.common.TextOfDouble.</c> and <c>rt.common.TextOfFloat.</c>, and with a format (X13), <c>rt.common.FormatDouble.</c> and
     /// <c>rt.common.FormatFloat.</c>; and the text of a duration (A12), <c>rt.common.TextOfDuration.</c>; and the reading of the wall clock
-    /// (S15), <c>rt.sys.Now.</c>, and the text of a timestamp (A16), <c>rt.common.TextOfTimestamp.</c>; and the end of a <c>throw</c> (O6),
-    /// <c>rt.common.Throw.</c>.
+    /// (S15), <c>rt.sys.Now.</c>, and the text of a timestamp (A16), <c>rt.common.TextOfTimestamp.</c>; and the text of a <c>char</c> (A8),
+    /// <c>rt.common.TextOfChar.</c>, its bytes in UTF-8, <c>std.Utf8.</c>, and the ends of a trim of one (X4), <c>std.RunStart.</c> and
+    /// <c>std.RunEnd.</c>; and the end of a <c>throw</c> (O6), <c>rt.common.Throw.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(ulong(n))\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
         + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n"
@@ -739,6 +740,7 @@ public static partial class Command
         + "print(string.Join(s, ys))\n"
         + "print(u.Split(s))\n"
         + "print(u.Replace(s, t))\n"
+        + "c = 'x'\nprint(c)\nprint(u.Trim(c))\n"
         + "mut grows = s\ngrows = \"{grows}{n}\"\nprint(grows)\n"
         + "d = n / 2.0\nf = float(d)\nprint(d)\nprint(f)\nprint(\"{d:F1}{f:F1}\")\n"
         + "match File.WriteAll(s, b) {\n    IoError x => print(x.Code)\n    else => print(0)\n}\n"

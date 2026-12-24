@@ -106,6 +106,13 @@ Shown ShowOf(Emit e, Value v) {
         return Shown(text, true)
     }
 
+    if v.Type == CharType() {
+        // A8: a `char` by the runtime's `TextOfChar`, its code point in UTF-8
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.TextOfChar.")}(i32 {v.Ir})")
+        return Shown(text, true)
+    }
+
     if v.Type == BoolType() {
         text = Temp(e)
         Line(e, "  {text} = select i1 {v.Ir}, %kz.str {e.TrueText}, %kz.str {e.FalseText}")
