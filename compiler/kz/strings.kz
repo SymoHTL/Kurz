@@ -424,6 +424,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return FileCall(e, m)
     }
 
+    if named == "TcpListener" || named == "TcpStream" {
+        return SocketCall(e, m, named)
+    }
+
     if named == "Sha256" || named == "Hex" {
         return Quieted(e, HashCall(e, m, named))
     }
@@ -454,6 +458,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
     }
 
     target = Evaluate(e, m.Args[0], NoType())
+    if IsHandle(target.Type) {
+        return HandleCall(e, m, target, whole)
+    }
+
     return MemberCallOn(e, m, target)
 }
 
@@ -502,6 +510,10 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
 
     if IsVector(target.Type) {
         return VectorCall(e, m, target)
+    }
+
+    if IsHandle(target.Type) {
+        return HandleCall(e, m, target, false)
     }
 
     if IsClass(e, target.Type) {

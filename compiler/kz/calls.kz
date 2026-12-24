@@ -629,13 +629,10 @@ Type CallGives(Emit e, Call c) {
 }
 
 // F1, K7: the call of a function of the file, each argument given as its parameter takes it, after `first`, the instance a method
-// takes as `this`, read before them, where the function is a method; D11, F12: the arguments in the order written, then the default of
-// each parameter the call leaves out, read outside the class around the call. M7: a `mut` parameter takes the place of the variable after `mut` (MutArgument), and `mut` stands before its argument and
-// before no other, else `mut-at-call` at the argument's line, after the argument's type, as the C# checker reads them.
+// takes as `this`, read before them, where the function is a method (Arranged, CalledWith).
 Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
     whole = e.Whole
     e.Whole = false
-    mut passed = List<string>()
     mut skip = 0
     mut parts = List<string>()
     if first != "" {
@@ -655,7 +652,22 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         }
     }
 
-    found = Matched(c.Line, args, f.Params, skip)
+    placed = Arranged(e, f, args, skip, c.Line, whole)
+    for k in skip..<f.Params.Count {
+        parts.Add(placed[k])
+    }
+
+    return CalledWith(e, c, f, first, parts)
+}
+
+// D11, F12: the arguments of a call at `line`, in the order written, then the default of each parameter the call leaves out, read outside
+// the class around the call: for each parameter after the first `skip` the type and the IR of what it is given, as the call's IR writes
+// them. M7: a `mut` parameter takes the place of the variable after `mut` (MutArgument), and `mut` stands before its argument and before
+// no other, else `mut-at-call` at the argument's line, after the argument's type, as the C# checker reads them; `whole` says whether the
+// call is its statement whole.
+List<string> | Fail Arranged(Emit e, Function f, List<Expr> args, int skip, int line, bool whole) {
+    mut passed = List<string>()
+    found = Matched(line, args, f.Params, skip)
     given = found.Args
     owner = e.Class
     mut placed = List<string>()
@@ -684,7 +696,7 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         value = Given(e, operand, p.Type)
         e.Class = owner
         if !Assignable(e, value.Type, p.Type) {
-            return Unsupported(c.Line, "an argument of another type than its parameter's")
+            return Unsupported(line, "an argument of another type than its parameter's")
         }
 
         if p.Mut && !marked {
@@ -705,10 +717,13 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         }
     }
 
-    for k in skip..<f.Params.Count {
-        parts.Add(placed[k])
-    }
+    return placed
+}
 
+// F1, K7: the call itself, given `before`, the instance and the arguments as the IR writes them (Called); K14: a constructor's instance,
+// its block made after the arguments, stands before them.
+Value CalledWith(Emit e, Call c, Function f, string first, List<string> before) {
+    mut parts = before
     mut made = Value(VoidType(), "", false)
     if first == "new" {
         mut values = List<string>()

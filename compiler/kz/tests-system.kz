@@ -150,7 +150,7 @@ test "File.ReadAll gives the bytes of a file or the case IoError, whose text nam
     check(KindWords("NotADirectory") == "not a directory" && KindWords("Other") == "other")
     check(Verdict("match File.ReadAll() \{\n    Bytes b => print(b.Count)\n    IoError x => print(x)\n}\n") == "1 argument-mismatch")
     check(Verdict("match File.ReadAll(1) \{\n    Bytes b => print(b.Count)\n    IoError x => print(x)\n}\n") == "1 type-mismatch")
-    check(Verdict("match File.Open(\"a\") \{\n    IoError x => print(x)\n    else => print(1)\n}\n") == "1 not supported")
+    check(Verdict("match File.Delete(\"a\") \{\n    IoError x => print(x)\n    else => print(1)\n}\n") == "1 not supported")
 }
 
 test "Sha256.Hash gives the digest of bytes and Hex.Encode their hexadecimal digits, each by a function of the standard library (H1, H2)" {

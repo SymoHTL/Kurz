@@ -205,6 +205,11 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         return ListOf(TypeName(item))
     }
 
+    if IsHandleWord(name) {
+        // S5: a file or a socket
+        return Prim(name)
+    }
+
     return Unsupported(line, "a type that is none of the file's types and no `int`, `long`, `bool`, `string` or `byte`, nor a list of one")
 }
 
@@ -566,8 +571,8 @@ void | Fail Keyed(Emit e, Type key, int line) {
     e.Seen = Map<string, int>()
     kind = KeyKind(e, key)
     if kind == 1 {
-        // T18: a key is compared with `==`, which a map does not take
-        return Fail(line, "type-mismatch", "a map's key is compared with `==`, which a map does not take (M9, T18)")
+        // T18: a key is compared with `==`, which a map, a file and a socket do not take
+        return Fail(line, "type-mismatch", "a map's key is compared with `==`, which a map, a file and a socket do not take (M9, T18)")
     }
 
     if kind == 2 {
@@ -578,14 +583,14 @@ void | Fail Keyed(Emit e, Type key, int line) {
 // M9, K4, K5: whether a map of this compiler takes keys of the type, whose hash is the hash of the key's one word or of a string's bytes
 // (KeyHash), 0: an `int`, a `long`, a `byte`, a `bool`, a `char`, a time of 64 bits, a value of an enum, a `string`, and an instance of a class, hashed by its address where it
 // compares by identity and else by its fields that count, each of such a type (FieldsThatCount), each class read once (`Seen`); 1 for a
-// map, which takes no `==`; 2 for another type, and for a class held in a key whose `equal by` names a `mut` field, which section 14
+// map, a file or a socket, which take no `==`; 2 for another type, and for a class held in a key whose `equal by` names a `mut` field, which section 14
 // leaves open (K12).
 int KeyKind(Emit e, Type type) {
     if type == IntType() || type == LongType() || type == ByteType() || type == BoolType() || type == CharType() || type == StringType() || (IsTime(TypeName(type)) && !IsWideTime(type)) {
         return 0
     }
 
-    if IsMap(type) {
+    if IsMap(type) || IsHandle(type) {
         return 1
     }
 
@@ -824,6 +829,9 @@ string PrimIr(string name) => match name {
     "longtimestamp" => "i128"
     "double" => "double"
     "float" => "float"
+    "File" => "ptr"
+    "TcpListener" => "ptr"
+    "TcpStream" => "ptr"
     else => "void"
 }
 
@@ -1131,6 +1139,9 @@ Size Sized(Emit e, Type type) {
             "longtimestamp" => Size(16, 16)
             "double" => Size(8, 8)
             "float" => Size(4, 4)
+            "File" => Size(8, 8)
+            "TcpListener" => Size(8, 8)
+            "TcpStream" => Size(8, 8)
             else => Size(0, 1)
         }
         EnumOf => size = Size(4, 4)

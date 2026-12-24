@@ -487,6 +487,11 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
     mut fields = ""
     mut drop = "env.{number}"
     for i in taken {
+        if HoldsHandle(e, outer.Inner[i].Type) {
+            // R1: its release closes the handles before it ends what its other variables hold, in walks TakenBody does not write
+            return Unsupported(l.Line, "a lambda that takes a variable that holds a file or a socket (F15, S5)")
+        }
+
         fields = "{fields}, {Ir(outer.Inner[i].Type)}"
         drop = "{drop}\n{TypeName(outer.Inner[i].Type)}"
     }

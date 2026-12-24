@@ -726,7 +726,9 @@ public static partial class Command
     /// (S15), <c>rt.sys.Now.</c>, and the text of a timestamp (A16), <c>rt.common.TextOfTimestamp.</c>; and the text of a <c>char</c> (A8),
     /// <c>rt.common.TextOfChar.</c>, its bytes in UTF-8, <c>std.Utf8.</c>, and the ends of a trim of one (X4), <c>std.RunStart.</c> and
     /// <c>std.RunEnd.</c>; and a string's change of case in ASCII (X3), <c>std.AsciiCase.</c>, and the size of a file (S6),
-    /// <c>rt.sys.FileSize.</c>; and the end of a <c>throw</c> (O6), <c>rt.common.Throw.</c>.
+    /// <c>rt.sys.FileSize.</c>; and a file and a socket as values (S2 to S5, S9, S24, S27), the functions of a handle's count, of its calls in
+    /// flight, of its close and of its reader's lock, the calls of the system on it and the list of the handles of a heap (issue 799); and
+    /// the end of a <c>throw</c> (O6), <c>rt.common.Throw.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(ulong(n))\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
         + "print(u.Contains(s) || u.StartsWith(s))\nprint(u.Substring(0, 1))\nprint(u.Trim())\nprint(s < u)\nprint(\"{n:X}{n:D}\")\n"
@@ -737,6 +739,16 @@ public static partial class Command
         + "mut h = Map<List<int>, int>()\nh[xs] = n\nprint(h.Count)\n"
         + "i = instant.Now\nprint(i.Elapsed < 1s)\nprint(i.Elapsed)\nclock = timestamp.Now\nprint(clock)\n"
         + "match File.ReadAll(s) {\n    Bytes r => print(r.Count)\n    IoError x => print(x.Code)\n}\n"
+        + "match File.Open(s) {\n    File g => {\n        mut into = Bytes()\n        print(g.Read(mut into, n) else { IoError x => x.Code })\n"
+        + "        print(g.Fill(mut into) else { IoError x => x.Code })\n        g.Consume(n) else { IoError x => print(x.Code) }\n"
+        + "        g.Seek(0) else { IoError x => print(x.Code) }\n        g.Write(b) else { IoError x => print(x.Code) }\n"
+        + "        g.Close() else { IoError x => print(x.Code) }\n    }\n    IoError x => print(x.Code)\n}\n"
+        + "match TcpListener.Bind(s) {\n    TcpListener g => {\n        print(g.Port)\n        g.SetAcceptTimeout(1s) else { IoError x => print(x.Code) }\n"
+        + "        match g.Accept() {\n            TcpStream a => {\n                mut into = Bytes()\n"
+        + "                print(a.Read(mut into, n) else { IoError x => x.Code })\n                a.ShutdownWrite() else { IoError x => print(x.Code) }\n"
+        + "            }\n            IoError x => print(x.Code)\n        }\n    }\n    IoError x => print(x.Code)\n}\n"
+        + "match TcpStream.Connect(s) {\n    TcpStream g => print(0)\n    IoError x => print(x.Code)\n}\n"
+        + "match TcpStream.Connect(s, 1s) {\n    TcpStream g => print(0)\n    IoError x => print(x.Code)\n}\n"
         + "print(Hex.Encode(Sha256.Hash(b)))\n"
         + "print(string.Join(s, ys))\n"
         + "print(u.Split(s))\n"

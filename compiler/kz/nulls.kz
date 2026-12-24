@@ -394,7 +394,7 @@ Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right, EndCounts 
     }
 
     if ComparesMap(e, a) || ComparesMap(e, c) {
-        return Unsupported(b.Line, "`{b.Op}` on nullable values that hold a map")
+        return Unsupported(b.Line, "`{b.Op}` on nullable values that hold a map, a file or a socket")
     }
 
     mut common = a
@@ -931,6 +931,14 @@ int Times(Expr x, string id) {
         Binary b => times = Times(b.Left, id) + Times(b.Right, id)
         Member m => times = Times(m.Target, id)
         Either c => times = Times(c.Condition, id) + Times(c.Then, id) + Times(c.Else, id)
+        Rescue r => {
+            times = Times(r.Target, id)
+            for a in r.Arms {
+                if ArmMentions(a, id) {
+                    times = times + 2
+                }
+            }
+        }
         else => {
             if Mentions(x, id) {
                 times = 2
@@ -939,6 +947,29 @@ int Times(Expr x, string id) {
     }
 
     return times
+}
+
+// M7, O5: whether an arm of a postfix `else`, which runs after the call, names the variable, or may: a statement in it that is no print,
+// call, `return`, `throw`, `break` or `continue` counts as one that does.
+bool ArmMentions(MatchArm a, string id) {
+    mut found = Mentions(a.Result, id)
+    for s in a.Body.Items {
+        named = match s {
+            Print p => Mentions(p.Value, id)
+            Run r => Mentions(r.Target, id)
+            Return r => Mentions(r.Value, id)
+            Throw t => Mentions(t.Value, id)
+            Break b => Mentions(b.Value, id)
+            Continue => false
+            else => true
+        }
+
+        if named {
+            found = true
+        }
+    }
+
+    return found
 }
 
 // M3: whether an expression holds a call, or may: a part of it that this compiler does not walk counts as one that does, and an item
@@ -1190,7 +1221,8 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
 // deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2); the strings of a list joined (X6);
 // a string split (X5); a part of a string replaced (X5); a command made, its arguments and its input appended and its child run, its
-// output, its status or its failure given (S17, S18); a file created or emptied, written and closed (S6); the end of a `throw` (O6).
+// output, its status or its failure given (S17, S18); a file created or emptied, written and closed (S6); a handle's count, its calls in flight, its
+// close and its reader's lock, the calls of the system on it, and the list of the handles of a heap (S3 to S5, S9, S24, S27); the end of a `throw` (O6).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -1267,6 +1299,10 @@ List<string> Wanted() {
     keys.Add("rt.sys.OpenFile.")
     keys.Add("rt.sys.WriteFile.")
     keys.Add("rt.sys.CloseFile.")
+    for name in ["retain.File", "release.File", "enter.handle", "leave.handle", "close.handle", "woken.socket", "lock.reader", "unlock.reader", "rt.sys.SocketErrorKind.", "rt.sys.ReadFile.", "rt.sys.Seek.", "rt.sys.Listen.", "rt.sys.Accept.", "rt.sys.Connect.", "rt.sys.ConnectWithin.", "rt.sys.SetTimeout.", "rt.sys.ShutdownWrite.", "rt.common.HandleListed.", "std.HandleUnlisted.", "std.BytesReserve."] {
+        keys.Add(name)
+    }
+
     for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk", "HashStart", "HashWord", "HashEnd"] {
         keys.Add("std.{name}.")
     }

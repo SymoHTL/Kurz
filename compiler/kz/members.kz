@@ -496,6 +496,10 @@ void | Fail Showable(Emit e, Type type, int line) {
         return Fail(line, "no-text", "`{Written(type)}` has no text (A4, F7)")
     }
 
+    if HoldsHandle(e, type) {
+        return Fail(line, "no-text", "{Article(type)} has no text (A4, S5)")
+    }
+
     e.Seen = Map<string, int>()
     if HoldsAddress(e, type, true) {
         // R10: the C# checker says `not supported` to a raw pointer too, and `no-text` to an atomic (R19)

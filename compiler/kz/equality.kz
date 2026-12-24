@@ -15,6 +15,10 @@ Value | Fail Order(Emit e, string op, Value left, Value right, int line) {
         return Compare(e, op, left, right, CharType())
     }
 
+    if IsHandle(left.Type) {
+        return Fail(line, "type-mismatch", "`{op}` takes no {Written(left.Type)} and {Written(right.Type)} (T18, S5)")
+    }
+
     mut name = ""
     match left.Type {
         EnumOf x => name = x.Name

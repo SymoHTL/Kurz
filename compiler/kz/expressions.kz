@@ -412,6 +412,10 @@ Value | Fail MemberOfValue(Emit e, Member m, Value target) {
         return Fail(m.Line, "unknown-name", "{Article(target.Type)} has no member `{m.Id}` (V10)")
     }
 
+    if IsHandle(target.Type) {
+        return HandleMember(e, m, target)
+    }
+
     if IsList(target.Type) {
         if m.Id == "Pointer" {
             return ListPointer(e, target, m.Line)

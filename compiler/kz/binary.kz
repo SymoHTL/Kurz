@@ -197,7 +197,7 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
     }
 
     if ComparesMap(e, left.Type) {
-        return Fail(b.Line, "type-mismatch", "`{op}` compares no values that hold a map, which takes no `==` (M9, T18)")
+        return Fail(b.Line, "type-mismatch", "`{op}` compares no values that hold a map, a file or a socket, which take no `==` (M9, T18)")
     }
 
     // N9, K5: the comparison is a call (Unchangeable), but not one a condition counts (CallRan): it reads fields and lets go of no

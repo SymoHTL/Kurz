@@ -419,7 +419,10 @@ function of a module the same one: on Windows LLVM reads the attribute's value a
 frame larger than a page. The harness also runs a command, `Command.New(s).Args(ys).Input(b).Output()`, so that the module holds
 `rt.common.CommandNew.`, `rt.common.CommandArgs.`, `rt.common.CommandInput.` and `rt.sys.CommandOutput.`, and writes a file,
 `File.WriteAll(s, b)`, so that it holds `rt.sys.OpenFile.`, `rt.sys.WriteFile.`, `rt.sys.WriteHandle.` on Windows, where
-kernel32's `WriteFile` takes that name (R16), and `rt.sys.CloseFile.`, and throws, `throw s`, so that it holds
+kernel32's `WriteFile` takes that name (R16), and `rt.sys.CloseFile.`, and uses a file, a listener and a stream as values, so that it holds the
+functions of a handle's count, `retain.File` and `release.File`, of its calls in flight, `enter.handle`, `leave.handle`, `close.handle` and
+`woken.socket`, of its reader's lock, `lock.reader` and `unlock.reader`, the calls of the system on it, `rt.sys.ReadFile.` among them, which is
+`rt.sys.ReadHandle.` on Windows, and the list of the handles of a heap, `rt.common.HandleListed.` and `std.HandleUnlisted.` (S5, issue 799), and throws, `throw s`, so that it holds
 `rt.common.Throw.`, the end of a `throw` (O6). The runtime's functions keep their names, which carry
 the line of their declaration (`rt.common.Print.292`), and stage 1 reads them from the text. The command fails as `build` does
 where it finds no clang of the pinned major and where the runtime has no directory for the machine, with `error: the output is
@@ -986,7 +989,12 @@ constructor whose every parameter has a default is the one without arguments (D1
 `File.ReadAll(path)`, the file's bytes, `File.Size(path)`, their count as a `long`, and `File.WriteAll(path, bytes)`, `void`, with `WriteZero` and the number 0 where fewer
 bytes than the count were written (S4), or the case `IoError` of its kind, the system's number and the path, a path with a NUL byte
 `InvalidInput` with the number 0, and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
-words alone where the path is empty, and `Other`'s with the system's number after them (S1, S6); `Sha256.Hash` and `Hex.Encode`
+words alone where the path is empty, and `Other`'s with the system's number after them (S1, S6); a file and a socket as
+values, `File`, `TcpListener` and `TcpStream` (S2 to S5, S9, S24, S27): `File.Open` and `File.Create`, `TcpListener.Bind`, and `TcpStream.Connect` with and
+without its time; `Read`, `Fill`, `Consume`, `Seek`, `Write` and `Close` of a `File`, `Port`, `Accept`, `SetAcceptTimeout` and `Close` of a `TcpListener`, and `Read`,
+`Fill`, `Consume`, `Seek`, `Write`, `ShutdownWrite`, `SetReadTimeout`, `SetWriteTimeout` and `Close` of a `TcpStream`, each a call in flight that a `Close` waits for or wakes, by
+the functions of the runtime the C# emitter calls; a copy of one is the same open file, closed when the last goes, and one has no text (`no-text`) and
+no `==`, order or hash (`type-mismatch`); `Sha256.Hash` and `Hex.Encode`
 of bytes (H1, H2); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
 that is not UTF-8 (T15); `string.Join` of a string or a `char` and a list of strings (X6); and a string's `Split` of a string or a `char` and `Replace` of
 two strings, of a `char` and a string or of two `char`s (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
@@ -1094,7 +1102,7 @@ count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a second method of one name in a `data` type, in an interface or in a class with a base, an interface or a derived class,
 one named `Text` and one beside another that is `static` or `pub` where it is not, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a path of fields as a `mut` argument, a `mut` argument of a call that is no statement and no value
-of a declaration whole or whose variable, of another type than a number, a `bool`, a `char` or a raw pointer, another argument of the call names, a `weak` reference as a `mut` argument or parameter, `null` as an argument that leaves more than one function of a name to fit, of a keyword a type slot with a limit, in an optional part or named with no capital, a type slot's name before `.` or `(` or in a hole of a string, a value whose type stage 1 does not find before it reads it in a slot whose type names a type slot, a repeated part, an optional part inside another, more than eight optional parts that change what the template reads, a quoted literal, the quoted token `>>`, `into` in a program of several files, or that ends no pattern or stands in one with a type slot or a name slot its template reads, an entry whose
+of a declaration whole, with its postfix `else` where no arm of it names the variable, or whose variable, of another type than a number, a `bool`, a `char` or a raw pointer, another argument of the call names, a `weak` reference as a `mut` argument or parameter, `null` as an argument that leaves more than one function of a name to fit, of a keyword a type slot with a limit, in an optional part or named with no capital, a type slot's name before `.` or `(` or in a hole of a string, a value whose type stage 1 does not find before it reads it in a slot whose type names a type slot, a repeated part, an optional part inside another, more than eight optional parts that change what the template reads, a quoted literal, the quoted token `>>`, `into` in a program of several files, or that ends no pattern or stands in one with a type slot or a name slot its template reads, an entry whose
 constant takes code to write, a nullable value and a union's among them, or of a generic type or function, of a `data` type with fields in its body or laid out as a block, a use as an expression after another part of its statement was read, in a header, a hole of a string, the slot of another use or a function's `=>`, with a `break` or a `continue` in its block, with statements that may end before its value, with a value that can hold a function, or of a template that ends in another keyword's use, a use of a keyword in a detached block, a jump in an arm or a lambda in one and a `break` or a `continue` there with a label or a value, a template that reads a name slot before it declares it, one that declares a name slot at its outermost level but for one with `mut` or of an optional part beside a block slot, or assigns one it does not declare or calls a member of it, a label in one with the name of a variable it declares or of a slot that is no expression slot, a slot's or a template's name in a hole that holds a string, a `char` or a `:`, a `break` or a `continue` in a block the template runs in a loop, a keyword's word where no statement starts, a plain block slot in an arm, a lambda or an `attempt` of a template, a template that declares the name of an expression slot, a slot named with a capital or a word of a statement or with a limit, a name a template leaves free that may be a variable or a member's, and a declaration without the grant beside another or beside an error, and the keywords of `std/`, `ToLower` and `ToUpper`, a bare `throw` as an arm of a `match` used as a value, `Substring` given a value that is no number, a list's other
 members, a change
 of a list or a map that no variable holds, a field of a `data` value and a field reached through another field among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
@@ -1108,8 +1116,9 @@ within which stage 1 folds constants in a `long` *(assumed: the bound)*, but for
 conversion to an integer of an operation of real constants, which the C# checker folds, a call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
 keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
-call on a type's name other than the calls this section names on `duration`, `timestamp`, `string`, `File`, `Sha256`, `Hex` and
-`Command`, two
+call on a type's name other than the calls this section names on `duration`, `timestamp`, `string`, `File`, `TcpListener`, `TcpStream`, `Sha256`, `Hex` and
+`Command`, the lines of a file, `f.Lines()`, a lambda that takes a variable that holds a file or a socket, a list or a map whose items hold both a file or a
+socket and an instance or a function, whose release closes the handles first (R1), two
 variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a
 second one, a variable a function or the top-level code declares and names nowhere else in it or a function of a value whose end
 can be reached, since the C#

@@ -332,10 +332,11 @@ int Build(List<string> files, List<string> allow, Runtime runtime, string output
 }
 
 // Whether the function of the runtime's IR is the one a key of Wanted names: the key itself, or a name that starts with a key that
-// ends in a dot; the write of a descriptor, `rt.sys.WriteFile.`, is `rt.sys.WriteHandle.` in the runtime of Windows, since kernel32's
-// `WriteFile` takes that name there, as the C# emitter's `SysFunction` reads it (R16).
+// ends in a dot; the write and the read of a descriptor, `rt.sys.WriteFile.` and `rt.sys.ReadFile.`, are `rt.sys.WriteHandle.` and
+// `rt.sys.ReadHandle.` in the runtime of Windows, since kernel32's `WriteFile` and `ReadFile` take those names there, as the C# emitter's
+// `SysFunction` reads them (R16).
 bool Names(string key, string name) {
-    if key == "rt.sys.WriteFile." && name.StartsWith("rt.sys.WriteHandle.") {
+    if (key == "rt.sys.WriteFile." && name.StartsWith("rt.sys.WriteHandle.")) || (key == "rt.sys.ReadFile." && name.StartsWith("rt.sys.ReadHandle.")) {
         return true
     }
 

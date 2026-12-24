@@ -727,7 +727,7 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
 }
 
 // M7: the expression a statement evaluates, among whose names MutArgument looks for the variable a `mut` argument changes: a call that is
-// the statement, the value it prints, declares a variable with, assigns, beside the variable it assigns, or returns, and the condition of an `if`
+// the statement, with its postfix `else` where it has one, the value it prints, declares a variable with, assigns, beside the variable it assigns, or returns, and the condition of an `if`
 // or a `while`; a literal, which names nothing, where the statement is another.
 Expr StatedBy(Stmt s) {
     mut Expr stated = Truth(0, false)
@@ -741,6 +741,7 @@ Expr StatedBy(Stmt s) {
         While w => stated = w.Condition
         Break b => stated = b.Value
         Gives g => stated = g.Value
+        Handle h => stated = h.Value
         else => stated = Truth(0, false)
     }
 

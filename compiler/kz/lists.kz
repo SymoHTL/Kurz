@@ -1008,8 +1008,12 @@ Value | Fail ListRead(Emit e, Call m, Value list) {
         return Fail(m.Line, "argument-mismatch", "`Contains` takes one argument (D11)")
     }
 
+    if IsHandle(ItemType(e, list.Type)) {
+        return Fail(m.Line, "type-mismatch", "`Contains` compares its items with `==`, which a file and a socket do not take (X10, S5)")
+    }
+
     if ComparesMap(e, list.Type) {
-        return Unsupported(m.Line, "`Contains` on a list whose items hold a map")
+        return Unsupported(m.Line, "`Contains` on a list whose items hold a map, a file or a socket")
     }
 
     item = ItemType(e, list.Type)
