@@ -17,7 +17,7 @@ test "the options say what an `asm` keeps, and its templates are joined by line 
     check(Writes(Asked("asm(\"nop\", options(nomem, preserves_flags))"), "asm sideeffect alignstack inteldialect \"nop\", \"\"() nounwind memory(inaccessiblemem: readwrite)"))
     check(Writes(Asked("asm(\"movq $7, \{r}\", r = out(reg) n, options(att_syntax))"), "asm sideeffect alignstack \"movq $$7, $\{0:q}\""))
     check(Writes(Asked("asm(\"nop\",\n        \"nop\")"), "\"nop\\0Anop\"") && Writes(Asked("asm(\"# \{\{}}\")"), "\"# \{}\""))
-    check(Writes(Asked("asm(\"ud2\", options(noreturn))"), "  unreachable"))
+    check(Writes(Asked("asm(\"ud2\", options(noreturn))"), "!srcloc !\{i64 6}\n  unreachable\n"))
     check(Writes(Asked("asm(\"mov ecx, 3\", clobber_abi(\"sysv64\"))"), "\"=\{ax},=\{cx},=\{dx},=\{si},=\{di},=\{r8},"))
     check(!Writes(Asked("asm(\"mov ecx, 3\", clobber_abi(\"win64\"))"), "=\{si}") && Writes(Asked("asm(\"mov ecx, 3\", clobber_abi(\"win64\"))"), "~\{xmm16}"))
 }
@@ -54,6 +54,9 @@ test "an `asm` stands in raw code, and its operands are Rust's (R11)" {
     }
 
     check(Verdict(Asked("asm(\"nop\", options(pure))")) == "6 not supported") // two errors, as the C# checker gives them
+    check(Verdict("n = 1L\nm = 2L\nraw \{\n    asm(\"nop\", out(\"rax\") n, out(\"rcx\") m)\n}\n") == "4 not supported") // two errors in values
+    check(Verdict("n = 1L\nmut long m = 2\nraw \{\n    asm(\"nop\", out(\"rax\") n, out(\"rcx\") m)\n}\n") == "4 assign-immutable")
+    check(ErrorText(Asked("asm(\"nop\tnop\")")) == "a byte of control in a template of an `asm` (R11)")
     check(Verdict(Asked("asm(\"nop\", in(\"rax\") n, lateout(\"rax\") n)")) == "ok true")
     check(Verdict("n = 1\nraw \{\n    asm(\"mov \{r}, 1\", r = out(reg) n)\n}\nprint(n)\n") == "3 assign-immutable")
     check(Verdict(Asked("asm(n)")) == "6 not supported" && Verdict(Asked("asm(\"vaddps \{r}\", r = in(ymm_reg) x)")) == "6 not supported" && Verdict(Asked("asm(\"nop\", out(\"k1\") _)")) == "6 not supported")
@@ -82,6 +85,7 @@ test "a `naked` function is assembly at the module's level, called in the C call
     check(Verdict("naked long Seven() \{\n    asm(\"mov eax, \{r}\", r = out(reg) _)\n}\nprint(Seven())\n") == "2 naked-body")
     check(Verdict("naked long Seven() \{\n    return 7\n}\nprint(Seven())\n") == "2 naked-body" && Verdict("naked void Nothing() \{\n}\nNothing()\n") == "1 naked-body")
     check(Verdict("naked void Twice() \{\n    asm(\"ret\")\n    asm(\"ret\")\n}\nTwice()\n") == "3 naked-body")
+    check(Verdict("naked void F() \{ x = 1\n    asm(\"ret\")\n}\nF()\n") == "1 naked-body")
     check(VerdictWith(seven, List<string>()) == "1 naked-not-allowed" && VerdictWith("{seven}x = 1\nx = 2\nprint(x)\n", List<string>()) == "6 not supported")
     check(VerdictWith("{seven}{seven.Replace("Seven", "Eight")}", List<string>()) == "1 not supported")
     check(Verdict("data P(int X) \{\n    naked int Seven() \{\n        asm(\"ret\")\n    }\n}\nprint(P(1))\n") == "2 syntax")
@@ -104,6 +108,7 @@ test "an `asm` is read on every processor and built for x86-64 alone, a `naked` 
     windows = "module asm \".pushsection .text,\\22xr\\22\"\nmodule asm \".def \\22rt.sys.Switch.1\\22\"\nmodule asm \".intel_syntax noprefix\"\n"
     seven = "naked long Seven() \{\n    asm(\"ret\")\n}\nprint(Seven())\n"
     check(OnProcessor(x86, "raw \{\n    asm(\"nop\")\n}\n") == "built" && OnProcessor(arm, "raw \{\n    asm(\"nop\")\n}\n") == "2 not supported")
+    check(OnProcessor(arm, "test \"one\" \{\n    raw \{\n        asm(\"nop\")\n    }\n}\nprint(1)\n") == "built") // Y7: no build holds a test
     check(OnProcessor(arm, seven) == "built, %function, ret" && OnProcessor(windows, seven) == "built, .def, .intel_syntax, ret, .att_syntax")
     check(RefusesAsm("<inline asm>:2:1: error: invalid instruction") && !RefusesAsm("error: no such file"))
 }

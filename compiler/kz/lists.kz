@@ -538,9 +538,9 @@ Value | Fail ListPart(Emit e, Call c, Value list) {
 // The slot of the list or the map a change goes through: a `mut` local variable that holds one, or a `mut` field of an instance a path of
 // fields reaches (FieldListPlace, K1); through another variable the error
 // given (`mut-required` for a member, M5, M7; `assign-immutable` for a write of an item, D4, M4), at the line, its words naming the
-// list or the map. A path through a `weak` reference, a write of an item through one that may be `null`, a list no variable holds, and a
-// variable declared before an arm of `else` inside an expression in which the change stands
-// (ArmAssigns, M7), are not read.
+// list or the map. A path through a `weak` reference, a list no variable holds, and a variable declared before an arm of `else` inside an
+// expression in which the change stands (ArmAssigns, M7), are not read; a write of an item through a place that may be `null` is refused
+// by PlaceKnown.
 string | Fail ListPlace(Emit e, Expr target, string id, int line) {
     mut owner = ListOwner(e, target)
     if owner == "" {

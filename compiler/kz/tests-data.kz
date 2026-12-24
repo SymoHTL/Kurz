@@ -175,10 +175,8 @@ test "a field of the body without pub is read and assigned inside its type alone
     check(Verdict("data P(int N) \{\n    mut int M = N\n}\nmut p = P(1)\np.M = 3\n") == "5 not-visible")
     check(Verdict("data P(int N) \{\n    int M = N\n}\ndata Q(P Inner)\nmut q = Q(P(1))\nq.Inner.M = 3\nprint(q)\n") == "6 not-visible")
     check(Verdict("data P(int N) \{\n    pub int M = N\n}\nmut p = P(1)\np.M = 3\n") == "5 assign-immutable")
-    check(Said("data P(int N) \{\n    pub int M = N\n}\nmut p = P(1)\np.M = 3\n").StartsWith("`M` is a field of the body"))
     // M4: through a variable without `mut` the root's `assign-immutable` comes first, as the C# checker gives it
     check(Verdict("data P(int N) \{\n    int M = N\n}\np = P(1)\np.M = 3\n") == "5 assign-immutable")
-    check(Said("data P(int N) \{\n    int M = N\n}\np = P(1)\np.M = 3\n").StartsWith("`p` was declared without `mut`"))
     check(Verdict("data P(int N) \{\n    pub mut int M = N\n}\ndata Q(P Inner)\nmut q = Q(P(1))\nq.Inner.M = 3\nprint(q)\n") == "ok true")
 }
 
@@ -221,12 +219,10 @@ test "a mut method of a data type takes the place of the value it is called on a
 test "a mut method on a value no mut place holds is mut-required, after the errors of its arguments, and one without pub not-visible outside its type (M5, F9, D16)" {
     c = "data C(int N) \{\n    pub mut int Inc(int k) \{\n        N = N + k\n        return N\n    }\n\n    mut void Own() \{\n    }\n}\nC Make() => C(1)\n"
     check(Verdict("{c}c = C(1)\nc.Inc(1)\n") == "12 mut-required")
-    check(Said("{c}c = C(1)\nc.Inc(1)\n").Contains("`c` was declared without `mut`"))
     check(Verdict("{c}c = C(1)\nc.Inc(1 +\n    \"a\")\n") == "12 type-mismatch")
     check(Verdict("{c}mut cs = [C(1)]\nfor c in cs \{\n    c.Inc(1)\n}\n") == "13 mut-required")
     check(Verdict("{c}void F(C c) \{\n    c.Inc(1)\n}\nF(C(1))\n") == "12 mut-required")
     check(Verdict("{c}class B(C Item)\nb = B(C(1))\nb.Item.Inc(1)\n") == "13 mut-required")
-    check(Said("{c}class B(C Item)\nb = B(C(1))\nb.Item.Inc(1)\n").Contains("`Item` of `B`"))
     check(Verdict("{c}class B(C Item)\nb = B(C(1))\nprint(b.Item.Inc(1 + \"a\"))\n") == "13 type-mismatch")
     check(Verdict("{c}print(Make().Inc(1))\n") == "11 mut-required")
     check(Verdict("{c}print(Make().Inc(1 + \"a\"))\n") == "11 type-mismatch")

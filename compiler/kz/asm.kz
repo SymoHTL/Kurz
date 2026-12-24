@@ -72,7 +72,9 @@ Templated | Fail LexTemplate(Bytes source, int at, int line) {
             escape = Escape(source, i, line)
             text.AddRange(Utf8Of(escape.Point))
             i = escape.End
-        } else if d < 32 || d == 127 || d == 92 {
+        } else if d != 10 && d != 13 && (d < 32 || d == 127) {
+            return Unsupported(line, "a byte of control in a template of an `asm` (R11)")
+        } else if d == 10 || d == 13 || d == 92 {
             return Unsupported(line, "a string that does not end on its line")
         } else {
             text.Add(d)
@@ -210,7 +212,7 @@ Expr | Fail ParseAsmValue(Cursor c) {
 }
 
 // R12: `naked long Seven() { asm(...) }` at the top level of a file, read as a function whose line is the word's; one whose body stands after
-// `=>` is not read.
+// `=>` is not read, but for a body that ends in a `}`, a `match` say, which is `naked-body` as in the C# compiler (NakedAssembly).
 Function | Fail ParseNaked(Cursor c) {
     word = Take(c)
     if IsWord(Peek(c), "extern") {
@@ -939,25 +941,48 @@ AsmRead | Fail Operands(Emit e, AsmCheck k) {
     mut texts = List<string>()
     mut symbols = List<string>()
     for i in 0..<k.Whole.Operands.Count {
-        o = k.Whole.Operands[i]
-        mut text = ""
-        mut symbol = ""
-        if !k.Wrong.ContainsKey(i) {
-            if o.Word == "const" {
-                text = ConstantText(e, o)
-            } else if o.Word == "sym" {
-                symbol = SymbolNamed(e, o)
-            } else if IsRegisterWord(o.Word) {
-                register = RegisterRead(e, o, i)
-                registers.Add(register)
-            }
+        part = OperandRead(e, k, i) else {
+            Fail f => return OperandError(e, k, f, i + 1)
         }
 
-        texts.Add(text)
-        symbols.Add(symbol)
+        registers.AddRange(part.Registers)
+        texts.AddRange(part.Texts)
+        symbols.AddRange(part.Symbols)
     }
 
     return AsmRead(registers, texts, symbols)
+}
+
+// What the value of one operand gives: its register where it has one, its text and its symbol, each "" for one without and for one whose
+// words are an error.
+AsmRead | Fail OperandRead(Emit e, AsmCheck k, int i) {
+    o = k.Whole.Operands[i]
+    mut registers = List<AsmRegister>()
+    mut text = ""
+    mut symbol = ""
+    if !k.Wrong.ContainsKey(i) {
+        if o.Word == "const" {
+            text = ConstantText(e, o)
+        } else if o.Word == "sym" {
+            symbol = SymbolNamed(e, o)
+        } else if IsRegisterWord(o.Word) {
+            register = RegisterRead(e, o, i)
+            registers.Add(register)
+        }
+    }
+
+    return AsmRead(registers, [text], [symbol])
+}
+
+// The error of an operand's value; one in the value of an operand from `next` on too makes the `asm` `not supported`, as in AsmError.
+Fail OperandError(Emit e, AsmCheck k, Fail first, int next) {
+    for i in next..<k.Whole.Operands.Count {
+        OperandRead(e, k, i) else {
+            Fail => return Unsupported(k.Whole.Line, "an `asm` with more than one error")
+        }
+    }
+
+    return first
 }
 
 // R11: the value of a `const` operand, an integer constant, as its digits; whether one that names a `static` field or a member is a
@@ -1289,7 +1314,8 @@ string FormOf(string id, string modifier) {
 }
 
 // R11: the templates as one text, joined by line ends as Rust joins them: `{{` and `}}` a brace, each placeholder the text of its operand,
-// a register's the number of its constraint with its form; under `options(raw)` the text as it is. For LLVM's inline assembly (`inline`)
+// a register's the number of its constraint with its form; under `options(raw)`, which the `asm` of a `naked` function never has, since
+// `options` there is `naked-body`, the text as it is. For LLVM's inline assembly (`inline`)
 // a `$` is written `$$`.
 string Assembled(AsmCheck k, List<string> texts, List<string> classes, bool inline) {
     verbatim = inline && k.Options.ContainsKey("raw")
@@ -1688,19 +1714,22 @@ string | Fail NakedAssembly(Emit e, Function f) {
 
     items = f.Body.Items
     mut line = f.Line
+    mut found = false
     mut one = Asm(0, List<AsmPiece>(), List<AsmOperand>())
     for i in 0..<items.Count {
         match items[i] {
             Asm a => {
                 if i == 0 {
                     one = a
-                } else if line == f.Line {
+                } else if !found {
                     line = a.Line
+                    found = true
                 }
             }
             else => {
-                if i == 0 || (i == 1 && one.Line > 0) {
+                if !found {
                     line = StatementLine(items[i])
+                    found = true
                 }
             }
         }

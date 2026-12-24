@@ -46,10 +46,10 @@ test "a line's end inside parentheses and square brackets ends nothing, before a
     check(Verdict("a = 1\nb = (a\n    + 2\n    * 3)\nprint(b)\n") == "ok true")
     check(Verdict("data P(int X)\np = P(1)\nprint(p\n    .X)\nxs = [1\n    + 2, 3]\nprint(xs[0\n    + 1])\n") == "ok true")
     check(Verdict("n = 1\nprint(match n \{\n    1 => 2\n    else => 3\n})\n") == "ok true")
-    check(Verdict("a = 1\nb = a\n    + 2\nprint(b)\n") != "ok true")
+    check(Verdict("a = 1\nb = a\n    + 2\nprint(b)\n") == "3 not supported")
 }
 
-test "a statement in the place of a block is braces-required, whatever word opens it (C1)" {
+test "a call by name, `mut` or `if` in the place of a block is braces-required, and a clause before the block is not read (C1)" {
     check(Verdict("void Stop() \{\n    print(1)\n}\nx = 1\nif x == 1 Stop()\n") == "5 braces-required")
     check(Verdict("x = 1\nif x == 1 mut y = 2\n") == "2 braces-required")
     check(Verdict("x = 1\nwhile x == 1 if x == 1 \{\n    print(x)\n}\n") == "2 braces-required")

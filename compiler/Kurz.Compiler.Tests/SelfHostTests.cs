@@ -158,7 +158,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             failures.Add(Mismatch(relativePath, "the header", own, HeaderVerdict(headers[relativePath])));
         }
 
-        // R11: neither compiler builds an `asm` for 64-bit Arm, though both check it there
+        // R11: neither compiler builds an `asm` in a `raw` block for 64-bit Arm, though both check it there; R12: each builds a `naked`
+        // function there, and those of the corpus hold x86-64's instructions
         var arm = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
         var runs = handled.Where(c => verdicts[c].Id is null && headers[c].Expectation != Expectation.Error && !RunTests.NotRun(headers[c])
             && !(arm && File.ReadAllText(Path.Combine(CorpusDirectory, c)).Contains("asm(", StringComparison.Ordinal))).ToList();

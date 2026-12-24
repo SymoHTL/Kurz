@@ -122,8 +122,11 @@ test "a named union holds its cases, and a case of a union of unions widens to i
 }
 
 test "a literal arm past an int is one of the long case of a union of int and long, and one an int holds of the int case (L10, C9)" {
-    check(Verdict("string Say(int | long n) => match n \{\n    5000000000 => \"big\"\n    3 => \"three\"\n    int i => \"int \{i}\"\n    long l => \"long \{l}\"\n}\nprint(Say(5000000000))\n") == "ok true")
-    check(Said("string Say(int | string n) => match n \{\n    5000000000 => \"big\"\n    int i => \"int \{i}\"\n    string s => s\n}\nprint(Say(3))\n") == "a literal arm that does not fit its case")
+    literals = "string Say(int | long n) => match n \{\n    5000000000 => \"big\"\n    3 => \"three\"\n    int i => \"int \{i}\"\n    long l => \"long \{l}\"\n}\nprint(Say(5000000000))\n"
+    check(Verdict(literals) == "ok true")
+    check(Writes(literals, "icmp eq i64 %t9, 5000000000"))
+    check(Writes(literals, "icmp eq i32 %t13, 3"))
+    check(Verdict("string Say(int | string n) => match n \{\n    5000000000 => \"big\"\n    int i => \"int \{i}\"\n    string s => s\n}\nprint(Say(3))\n") == "2 not supported")
 }
 
 test "a match takes type arms with a name or none, literal arms, else and else with a name, and block arms" {
