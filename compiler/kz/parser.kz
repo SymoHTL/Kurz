@@ -142,6 +142,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     mut declared = List<CFunction>()
     mut own = List<int>()
     mut bare = List<int>()
+    mut generics = List<Generic>()
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
         public = StartsPublic(c)
@@ -208,6 +209,11 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
             f = ParseFunction(c)
             functions.Add(f)
             spans.Add(c.Pos)
+        } else if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsSign(PeekAt(c, n + 1), "<") {
+            spans.Add(c.Pos)
+            g = ParseGeneric(c)
+            generics.Add(g)
+            spans.Add(c.Pos)
         } else {
             start = c.Pos
             s = ParseStatement(c)
@@ -225,7 +231,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
         SkipNewlines(c)
     }
 
-    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare))
+    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics)
 }
 
 // K21: whether `closed` stands `ahead` tokens on before a class or an interface; another `closed` is a name (L12).
@@ -240,7 +246,7 @@ bool StartsPublic(Cursor c) {
 
     next = PeekAt(c, 1)
     n = TypeLength(c, 1)
-    return IsWord(next, "class") || IsWord(next, "interface") || StartsClosed(c, 1) || IsWord(next, "data") || IsWord(next, "enum") || IsWord(next, "flags") || IsWord(next, "naked") || (IsWord(next, "union") && IsCapital(PeekAt(c, 2))) || (IsWord(next, "extern") && PeekAt(c, 2).Kind == Tk.Text && !IsSign(PeekAt(c, 3), "\{") && !IsWord(PeekAt(c, 3), "in")) || (n > 0 && PeekAt(c, 1 + n).Kind == Tk.Word && IsSign(PeekAt(c, n + 2), "("))
+    return IsWord(next, "class") || IsWord(next, "interface") || StartsClosed(c, 1) || IsWord(next, "data") || IsWord(next, "enum") || IsWord(next, "flags") || IsWord(next, "naked") || (IsWord(next, "union") && IsCapital(PeekAt(c, 2))) || (IsWord(next, "extern") && PeekAt(c, 2).Kind == Tk.Text && !IsSign(PeekAt(c, 3), "\{") && !IsWord(PeekAt(c, 3), "in")) || (n > 0 && PeekAt(c, 1 + n).Kind == Tk.Word && (IsSign(PeekAt(c, n + 2), "(") || IsSign(PeekAt(c, n + 2), "<")))
 }
 
 // F10: a line `use shop/orders`, the names of a path with `/` between them, any other token there `syntax` and a core word
@@ -1636,6 +1642,11 @@ Function | Fail ParseFunction(Cursor c) {
         return Unsupported(name.Line, "the word `{name.Text}` as the name of a function")
     }
 
+    return FunctionOf(c, typeToken, result, name)
+}
+
+// A function from its parameters on (ParseFunction), a generic one's after its type parameters (ParseGeneric).
+Function | Fail FunctionOf(Cursor c, Token typeToken, Type result, Token name) {
     parameters = ParseParameters(c)
     t = Peek(c)
     mut items = List<Stmt>()
@@ -1856,6 +1867,11 @@ Stmt | Fail ParseStatement(Cursor c) {
         return Unexpected(t)
     }
 
+    if ArgumentsLength(c, 1) > 0 {
+        // T19: `Show<int>(5)`, a call with its type arguments
+        return CalledStatement(ParseExpr(c), t.Line)
+    }
+
     if IsSign(after, "=") {
         // V1, V7, V8: `name = value` assigns a variable of the name in sight and declares one where none is; the value may stand
         // on the line after the `=`, which L4 counts as a binary operator, a reading the record marks assumed
@@ -2067,7 +2083,8 @@ Stmt | Fail CalledStatement(Expr x, int line) {
         return ChainStatement(call, line)
     }
 
-    if !call.Callee.StartsWith(".") {
+    typed = call.Callee.Contains("<") && !Has(["List", "Map", "SizeOf", "Ptr", "Allocate"], Stem(call.Callee))
+    if !call.Callee.StartsWith(".") && !typed {
         return Unsupported(line, "a statement that goes on after a call and ends in no call")
     }
 
@@ -2995,13 +3012,18 @@ Expr | Fail ParseAtom(Cursor c) {
     }
 
     if t.Kind == Tk.Word && (IsName(t) || t.Text == "print") {
+        mut callee = t.Text
+        if ArgumentsLength(c, 0) > 0 {
+            callee = WithArguments(c, t.Text)
+        }
+
         if IsSign(Peek(c), "(") {
             arguments = ArgumentsOf(c, t.Text)
             if IsSign(Peek(c), "(") {
                 return Unsupported(t.Line, "a call of what a call gives")
             }
 
-            call = Call(t.Line, t.Text, arguments)
+            call = Call(t.Line, callee, arguments)
             if IsWord(Peek(c), "else") {
                 return ParseRescue(c, call)
             }

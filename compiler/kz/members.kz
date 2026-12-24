@@ -493,6 +493,10 @@ bool HoldsAddress(Emit e, Type type, bool views) {
         CFunOf => return true
         AtomOf => return views
         DataOf d => {
+            if e.Opaque.ContainsKey(d.Name) {
+                return true // T19: `==` on a value of a type parameter is not read, nor by the C# checker
+            }
+
             if !e.Seen.ContainsKey(d.Name) {
                 e.Seen[d.Name] = 1
                 for f in TheRecord(e, d.Name).Fields {

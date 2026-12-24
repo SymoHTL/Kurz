@@ -159,6 +159,10 @@ Value | Fail CallOf(Emit e, Call c) {
         ResolveMissed(e, c.Callee, c.Line)
     }
 
+    if e.Opaque.ContainsKey(c.Callee) {
+        return Unsupported(c.Line, "a call of a type parameter")
+    }
+
     // K7: a method of a `data` type by its name alone stands before a type of the name
     if e.RecordAt.ContainsKey(c.Callee) && !method {
         return EmitRecord(e, c)
@@ -190,6 +194,10 @@ Value | Fail CallOf(Emit e, Call c) {
 
         // K7, D16: a method of the value by its name alone, on `this`, a `data` value whole with a count of its own in a `mut` method
         return MethodCall(e, c, Placed(e, This(e)), c.Callee, c.Args)
+    }
+
+    if at < 0 && IsGeneric(e, c.Callee) {
+        return Called(e, c, CopyFor(e, c), c.Args, "")
     }
 
     if at < 0 {
@@ -471,6 +479,16 @@ Type CallType(Emit e, Call c) {
         return Prim(c.Callee)
     }
 
+    if c.Callee.StartsWith("List<") || c.Callee.StartsWith("Map<") {
+        mut made = NoType()
+        match Resolve(e, Named(c.Callee), c.Line, false) {
+            Type known => made = known
+            Fail => made = NoType()
+        }
+
+        return made
+    }
+
     if c.Callee.StartsWith("SizeOf<") {
         return LongType()
     }
@@ -510,6 +528,27 @@ Type CallType(Emit e, Call c) {
     }
 
     at = FindFunction(e, id)
+    if at < 0 && IsGeneric(e, id) {
+        // T19, T27: the result of the copy the call names, which the call itself makes
+        g = e.Generics[e.GenericAt[Stem(id)] ?? 0]
+        mut given = VoidType()
+        match Bindings(e, c, g) {
+            Map<string, string> bound => {
+                match Signature(e, g, bound) {
+                    Function f => given = f.Type
+                    Fail => given = VoidType()
+                }
+            }
+            Fail => given = VoidType()
+        }
+
+        if given == VoidType() || IsUnnamed(e, given) {
+            return NoType()
+        }
+
+        return given
+    }
+
     if at < 0 || e.Overloaded.ContainsKey(id) || e.Functions[at].Property || c.Callee.Contains(".") {
         return NoType()
     }

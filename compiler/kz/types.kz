@@ -152,6 +152,15 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         return ResolveVector(e, name, line)
     }
 
+    if e.Bound.ContainsKey(name) {
+        // T19: a type parameter, the type it stands for in the copy or on the text (Generics)
+        return KeyType(e, e.Bound[name] ?? "")
+    }
+
+    if e.Opaque.ContainsKey(name) {
+        return Unsupported(line, "a type named as a type parameter of the file and no type of it")
+    }
+
     if e.RecordAt.ContainsKey(name) {
         return RecordType(name)
     }
@@ -351,7 +360,7 @@ bool HoldsRaw(Emit e, Type type) {
 }
 
 // The refusal of `==` on a value that holds a raw pointer or a C function, which the C# compiler does not read.
-Fail RawEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a raw pointer or a C function (D3, M9, R10, R17)")
+Fail RawEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a raw pointer, a C function or a value of a type parameter (D3, M9, R10, R17, T19)")
 
 // The refusal of `==` on a value that holds a `weak` reference, as the C# checker does not read it.
 Fail WeakEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a `weak` reference (D3, M9, R3)")
@@ -563,7 +572,7 @@ int KeyKind(Emit e, Type type) {
         return 1
     }
 
-    if Fat(e, type) {
+    if Fat(e, type) || e.Opaque.ContainsKey(TypeName(type)) {
         return 2
     }
 

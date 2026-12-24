@@ -136,6 +136,10 @@ Value | Fail Load(Emit e, Name n) {
             return Value(RecordType(n.Id), "zeroinitializer", true)
         }
 
+        if e.Opaque.ContainsKey(n.Id) || e.GenericAt.ContainsKey(n.Id) {
+            return Unsupported(n.Line, "the name of a generic function or of a type parameter as a value")
+        }
+
         if e.RecordAt.ContainsKey(n.Id) || e.EnumAt.ContainsKey(n.Id) {
             return Fail(n.Line, "syntax", "`{n.Id}` is a type, and no value stands here (D2, D12, E4)")
         }

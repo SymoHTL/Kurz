@@ -227,7 +227,7 @@ data Alias(int Line, string Id, List<Param> Cases)
 // A file read: its declarations, its top-level code, its tests (Y1), each read as a `void` function of no parameters, and whether
 // the top-level code names `args` (S13); Spans holds, for each function declared at the top level, the place of its first token and
 // of the token after its last, which the scan of unread variables reads (Lonely).
-data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main, List<Function> Tests, bool Args, List<int> Spans, List<Static> Statics, List<State> States, CBlocks C)
+data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main, List<Function> Tests, bool Args, List<int> Spans, List<Static> Statics, List<State> States, CBlocks C, List<Generic> Generics)
 
 // R16: the C functions of a file: the lines of its blocks `extern "C"`, their declarations, and the lines of the file's own functions
 // written `extern "C"` or `naked`, those of the `naked` ones among them (R12).

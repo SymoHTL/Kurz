@@ -182,6 +182,10 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         return Compare(e, op, left, right, BoolType())
     }
 
+    if e.Opaque.ContainsKey(TypeName(left.Type)) {
+        return Fail(b.Line, "type-mismatch", "`{op}` takes no `{TypeName(left.Type)}`, a type parameter nothing is known of (T18, T19)")
+    }
+
     if HoldsWeak(e, left.Type) {
         return WeakEqual(b.Line, op)
     }
