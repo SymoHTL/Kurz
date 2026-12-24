@@ -55,6 +55,28 @@ internal sealed class LoopExits
 
     /// <summary>U12, C11: the regions of the values of a <c>loop</c>'s breaks, which its value joins, as a <c>match</c>'s value joins its arms'.</summary>
     public ImmutableHashSet<int> Regions { get; set; } = [];
+
+    /// <summary>
+    /// C12: the way back to the exits the loop has now, for a loop inside it whose body is read again (<c>CheckLoop</c>): a jump by a label
+    /// in a reading that does not stand is no exit of this loop, and what holds there names variables of that reading alone (issue 931).
+    /// </summary>
+    public Action Mark()
+    {
+        var (breaks, continues, values, bare, reported, regions) = (Breaks.Count, Continues.Count, Values.Count, Bare.Count, Reported, Regions);
+        var given = Given.Count;
+        return () =>
+        {
+            Breaks.RemoveRange(breaks, Breaks.Count - breaks);
+            BreakMoves.RemoveRange(breaks, BreakMoves.Count - breaks);
+            Continues.RemoveRange(continues, Continues.Count - continues);
+            ContinueMoves.RemoveRange(continues, ContinueMoves.Count - continues);
+            Values.RemoveRange(values, Values.Count - values);
+            Bare.RemoveRange(bare, Bare.Count - bare);
+            Given.RemoveRange(given, Given.Count - given);
+            Reported = reported;
+            Regions = regions;
+        };
+    }
 }
 
 /// <summary>
@@ -399,6 +421,7 @@ public sealed partial class Checker
         while (true)
         {
             var variables = declared.Count;
+            var around = frame.Loops.Select(l => l.Mark()).ToList();
             frame.Known = head;
             frame.Moves = headMoves;
             round?.Invoke();
@@ -455,6 +478,7 @@ public sealed partial class Checker
 
             Pop(commit: false);
             declared.RemoveRange(variables, declared.Count - variables); // the variables of a reading that does not stand
+            around.ForEach(back => back()); // C12: and its jumps by a label out of the loops around this one
             head = next;
             headMoves = nextMoves;
         }

@@ -167,6 +167,7 @@ public sealed partial class Checker
             or CallKind.TextBuilderRemove or CallKind.TextBuilderReplace or CallKind.TextBuilderClear or CallKind.TextBuilderToString or CallKind.TextBuilderEnsureCapacity
             or CallKind.Hash or CallKind.HmacHash or CallKind.HexEncode or CallKind.HexDecode or CallKind.HasherNew or CallKind.HmacNew or CallKind.HasherUpdate
             or CallKind.HasherFinish or CallKind.HmacVerify or CallKind.FixedTimeEqual or CallKind.Intrinsic or CallKind.BlackBox => c.Arguments.Any(a => MadeByText(a.Value)),
+        CallKind.ListSum or CallKind.ListMin or CallKind.ListMax or CallKind.ListAny when c.Arguments.Count == 0 => false,
         _ => true,
     });
 

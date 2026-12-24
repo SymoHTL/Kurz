@@ -6371,13 +6371,13 @@ public sealed class CheckerTests
     {
         // N9 (the owner, 2026-12-23, #905, comment 7985405503, "Only ones that matter (Recommended)"): `@` stands between the test and the use
         const string head = "class K(mut int Id) equal by Id\nclass A(mut string? E)\n\nvoid Note() {\n}\n\na = A(\"x\")\nk = K(1)\nmut n = 0\nmut xs = [1]\nmut ks = [k]\nmut m = Map<int, int>()\nif a.E != null {\n    @\n    print(a.E.Bytes.Count)\n}\nprint(\"{n}{xs}{ks.Count}{m}\")\n";
-        foreach (var kept in new[] { "print(1)", "eprint(\"a\")", "n = 2", "n = n + 1", "xs.Add(1)", "xs.Clear()", "xs = [2]", "m.Remove(1)", "print(xs.Contains(1))", "print(\"ab\".Contains(\"a\"))", "n = int(2L)", "ks.Clear()", "ys = List<int>()\n    print(ys.Count)" })
+        foreach (var kept in new[] { "print(1)", "eprint(\"a\")", "n = 2", "n = n + 1", "xs.Add(1)", "xs.Clear()", "xs = [2]", "m.Remove(1)", "print(xs.Contains(1))", "print(xs.Sum())", "print(xs.Min())", "print(xs.Max())", "print(xs.Any())", "print(\"ab\".Contains(\"a\"))", "n = int(2L)", "ks.Clear()", "ys = List<int>()\n    print(ys.Count)" })
         {
             Clean(head.Replace("@", kept, StringComparison.Ordinal));
         }
 
         // a function of the program, a function value and an instance among the arguments, and a field's assignment end it
-        foreach (var ended in new[] { "Note()", "xs.SortBy(x => 0 - x)", "ks.Add(k)", "print(ks.Contains(k))", "k.Id = 2", "print(K(1).Id)" })
+        foreach (var ended in new[] { "Note()", "xs.SortBy(x => 0 - x)", "print(xs.Sum(x => x))", "print(xs.Min(x => x))", "print(xs.Max(x => x))", "print(xs.Any(x => x > 0))", "ks.Add(k)", "print(ks.Contains(k))", "k.Id = 2", "print(K(1).Id)" })
         {
             Assert.Equal([(ErrorIds.NullableUnchecked, 15)], Errors(head.Replace("@", ended, StringComparison.Ordinal)));
         }
