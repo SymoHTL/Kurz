@@ -446,6 +446,7 @@ void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
         }
     }
 
+    labels = LabelsOf(body)
     mut declared = Map<string, int>()
     mut early = Map<string, int>() // the name slots read before a declaration of them
     mut around = List<int>() // for each open brace: a loop's (1), another way of statements (0), the body of a lambda, an arm or an `attempt` (2)
@@ -483,11 +484,19 @@ void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
             continue
         }
 
-        if i + 1 < body.Count && IsSign(body[i + 1], ":") && (i == 0 || Ends(body[i - 1])) {
-            return Unsupported(t.Line, "a label in a keyword's template")
+        slot = SlotNamed(k, t.Text)
+        if IsLabel(labels, body, i) {
+            if slot.Kind == 1 {
+                return Fail(t.Line, "label-shares-name", "the label `{t.Text}` shares its name with a slot, a variable of the template: give the label a name of its own (C12)")
+            }
+
+            if slot.Kind > 0 {
+                return Unsupported(t.Line, "a label with the name of a slot")
+            }
+
+            continue
         }
 
-        slot = SlotNamed(k, t.Text)
         if slot.Kind == 3 {
             alone = (i == 0 || Ends(body[i - 1]) || IsSign(body[i - 1], "\{")) && (i + 1 == body.Count || Ends(body[i + 1]) || IsSign(body[i + 1], "}"))
             if !alone {
@@ -536,6 +545,13 @@ void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
         }
     }
 
+    for name in k.Own {
+        if labels.ContainsKey(name) {
+            // C12: `label-shares-name`, which the variable's new name would hide
+            return Unsupported(labels[name] ?? 0, "a label with the name of a variable of its template")
+        }
+    }
+
     for e in k.Pattern {
         if e.Kind == 2 && !declared.ContainsKey(e.Id) {
             k.Reads.Add(e.Id)
@@ -551,11 +567,45 @@ void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
             for w in held {
                 LeaveFree(k, w, false)
             }
-        } else if t.Kind == Tk.Word && IsName(t) && !ByPlace(body, i, false) {
+        } else if t.Kind == Tk.Word && IsName(t) && !ByPlace(body, i, false) && !IsLabel(labels, body, i) {
             called = i + 1 < body.Count && IsSign(body[i + 1], "(")
             LeaveFree(k, t.Text, !words.At.ContainsKey(t.Text) && !words.Fixed.ContainsKey(t.Text) && (called || !IsCapital(t)))
         }
     }
+}
+
+// C12: the labels a template declares, each with its line; a label is no name, so it stays as it is written in every use.
+Map<string, int> LabelsOf(List<Token> body) {
+    mut found = Map<string, int>()
+    for i in 0..<body.Count {
+        if DeclaresLabel(body, i) {
+            found[body[i].Text] = body[i].Line
+        }
+    }
+
+    return found
+}
+
+// Whether the token is a label before its loop: at the start of a statement, or after `name =` before a `loop`.
+bool DeclaresLabel(List<Token> body, int i) {
+    if body[i].Kind != Tk.Word || !IsName(body[i]) || i + 1 >= body.Count || !IsSign(body[i + 1], ":") {
+        return false
+    }
+
+    if i == 0 || Ends(body[i - 1]) || IsSign(body[i - 1], "\{") {
+        return true
+    }
+
+    return IsSign(body[i - 1], "=") && i + 2 < body.Count && IsWord(body[i + 2], "loop")
+}
+
+// Whether the token stands for one of the labels: where it is declared, or after a `break` or a `continue`.
+bool IsLabel(Map<string, int> labels, List<Token> body, int i) {
+    if DeclaresLabel(body, i) {
+        return true
+    }
+
+    return i > 0 && (IsWord(body[i - 1], "break") || IsWord(body[i - 1], "continue")) && labels.ContainsKey(body[i].Text)
 }
 
 // Whether the pattern holds a slot of a block.

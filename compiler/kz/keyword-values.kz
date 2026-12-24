@@ -97,7 +97,8 @@ Stmt | Fail TemplateStatement(Cursor c, int mode) {
         return Unsupported(first.Line, "a use as an expression of a keyword whose template ends in a use of another")
     }
 
-    if StartsStatement(c, first) || !IsExpression(c) {
+    labelled = IsName(first) && IsSign(PeekAt(c, 1), ":")
+    if StartsStatement(c, first) || !IsExpression(c) || (labelled && !StartsLoop(c, 2)) {
         return ParseStatement(c)
     }
 
@@ -108,7 +109,7 @@ Stmt | Fail TemplateStatement(Cursor c, int mode) {
         return Gives(first.Line, Call(first.Line, "print", List<Expr>()), false)
     }
 
-    x = ParseExpr(c)
+    x = ParseAssigned(c)
     if mode < 2 && IsStatement(x) {
         c.Pos = from
         c.Last = last
