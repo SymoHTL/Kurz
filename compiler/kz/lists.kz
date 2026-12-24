@@ -294,6 +294,10 @@ Value | Fail ListLiteral(Emit e, Call c, Type want) {
             }
         }
 
+        if IsVector(item) {
+            return HeldVector(c.Line, "as an item of a list")
+        }
+
         type = ListOf(TypeName(item))
     }
 

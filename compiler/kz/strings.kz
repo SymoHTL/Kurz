@@ -348,6 +348,16 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         else => named = ""
     }
 
+    // R18: a call of a class's intrinsic or of a function of a vector type's name
+    owner = ClassWritten(e, m.Args[0])
+    if owner != "" {
+        return IntrinsicCall(e, m, owner)
+    }
+
+    if NamesIntrinsics(e, named.Split("<")[0]) {
+        return IntrinsicCall(e, m, named)
+    }
+
     held = Find(e, named)
     if named != "" && held >= 0 && e.Vars[held].Mut && (IsList(e.Vars[held].Type) || IsMap(e.Vars[held].Type)) {
         for k in 1..<m.Args.Count {
@@ -484,6 +494,10 @@ Value | Fail ClassCall(Emit e, Call m, string owner, bool whole) {
 Value | Fail MemberCallOn(Emit e, Call m, Value target) {
     if IsAtom(target.Type) {
         return ViewCall(e, m, target)
+    }
+
+    if IsVector(target.Type) {
+        return VectorCall(e, m, target)
     }
 
     if IsClass(e, target.Type) {

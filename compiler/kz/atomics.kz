@@ -3,8 +3,8 @@
 // R19: whether a word names one of the atomic types, before the type its word points to.
 bool IsAtomWord(string word) => word == "AtomicBool" || word == "AtomicInt" || word == "AtomicLong" || word == "AtomicPtr"
 
-// R19: whether a word before `<` starts a type of its own here: an atomic type's, and `NotExchanged<T>`.
-bool TakesTypes(string word) => IsAtomWord(word) || word == "NotExchanged"
+// R18, R19: whether a word before `<` starts a type of its own here: an atomic type's, `NotExchanged<T>` and a vector type's.
+bool TakesTypes(string word) => IsAtomWord(word) || word == "NotExchanged" || IsVectorWord(word)
 
 // R19: the name of the atomic type whose word is of the type named, `AtomicPtr<T>` for a pointer `T*`.
 string AtomName(string word) {

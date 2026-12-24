@@ -1,0 +1,822 @@
+// ---- the intrinsics and the vector types -----------------------------------------------------------------------------------
+
+// R18: a class of intrinsics, an instruction set under `X86` or `Arm` by C#'s name, the class C# derives it from, whose intrinsics a test
+// of it guards too, "" for none, the LLVM feature a function compiled for it carries, its bit in the CPU's word, 0 for none, and whether
+// the compiler builds its intrinsics; as the C# compiler's table `Intrinsics.Classes` lists them.
+data IntrinsicClass(string Name, string Base, string Feature, long Bit, bool Built)
+
+List<IntrinsicClass> IntrinsicClasses() => [
+    IntrinsicClass("X86.X86Base", "", "", 0, false),
+    IntrinsicClass("X86.Sse", "X86.X86Base", "sse", 0, false),
+    IntrinsicClass("X86.Sse2", "X86.Sse", "sse2", 0, true),
+    IntrinsicClass("X86.Sse3", "X86.Sse2", "sse3", 1, false),
+    IntrinsicClass("X86.Ssse3", "X86.Sse3", "ssse3", 512, true),
+    IntrinsicClass("X86.Sse41", "X86.Ssse3", "sse4.1", 524288, true),
+    IntrinsicClass("X86.Sse42", "X86.Sse41", "sse4.2", 1048576, false),
+    IntrinsicClass("X86.Avx", "X86.Sse42", "avx", 0, false),
+    IntrinsicClass("X86.Avx2", "X86.Avx", "avx2", 0, false),
+    IntrinsicClass("X86.Avx512F", "X86.Avx2", "avx512f", 0, false),
+    IntrinsicClass("X86.Avx512BW", "X86.Avx512F", "avx512bw", 0, false),
+    IntrinsicClass("X86.Avx512CD", "X86.Avx512F", "avx512cd", 0, false),
+    IntrinsicClass("X86.Avx512DQ", "X86.Avx512F", "avx512dq", 0, false),
+    IntrinsicClass("X86.Avx512Vbmi", "X86.Avx512BW", "avx512vbmi", 0, false),
+    IntrinsicClass("X86.AvxVnni", "X86.Avx2", "avxvnni", 0, false),
+    IntrinsicClass("X86.Fma", "X86.Avx", "fma", 0, false),
+    IntrinsicClass("X86.Aes", "X86.Sse2", "aes", 33554432, true),
+    IntrinsicClass("X86.Pclmulqdq", "X86.Sse2", "pclmul", 2, false),
+    IntrinsicClass("X86.Sha", "X86.Sse2", "sha", 2305843009213693952, true),
+    IntrinsicClass("X86.Gfni", "X86.Sse41", "gfni", 0, false),
+    IntrinsicClass("X86.Popcnt", "X86.Sse42", "popcnt", 0, false),
+    IntrinsicClass("X86.Lzcnt", "X86.X86Base", "lzcnt", 0, false),
+    IntrinsicClass("X86.Bmi1", "X86.X86Base", "bmi", 0, false),
+    IntrinsicClass("X86.Bmi2", "X86.X86Base", "bmi2", 0, false),
+    IntrinsicClass("X86.X86Serialize", "X86.X86Base", "serialize", 0, false),
+    IntrinsicClass("Arm.ArmBase", "", "", 0, true),
+    IntrinsicClass("Arm.AdvSimd", "Arm.ArmBase", "", 0, true),
+    IntrinsicClass("Arm.Aes", "Arm.ArmBase", "", 0, true),
+    IntrinsicClass("Arm.Crc32", "Arm.ArmBase", "", 0, true),
+    IntrinsicClass("Arm.Dp", "Arm.AdvSimd", "", 0, true),
+    IntrinsicClass("Arm.Rdm", "Arm.AdvSimd", "", 0, true),
+    IntrinsicClass("Arm.Sha1", "Arm.ArmBase", "", 0, true),
+    IntrinsicClass("Arm.Sha256", "Arm.ArmBase", "", 0, true),
+    IntrinsicClass("Arm.Sve", "Arm.AdvSimd", "", 0, true),
+    IntrinsicClass("Arm.Sve2", "Arm.Sve", "", 0, true)
+]
+
+// R18: the class of a name and every class it derives from, the class first; none for a name that is no class.
+List<IntrinsicClass> Included(string name) {
+    mut found = List<IntrinsicClass>()
+    mut wanted = name
+    mut more = true
+    while more {
+        more = false
+        for k in IntrinsicClasses() {
+            if !more && k.Name == wanted {
+                found.Add(k)
+                more = true
+            }
+        }
+
+        if more {
+            wanted = found[found.Count - 1].Base
+        }
+    }
+
+    return found
+}
+
+// R18: whether a test of the class `tested` guards an intrinsic of the class `needed`: it is that class or derives from it.
+bool Guards(string tested, string needed) {
+    for k in Included(tested) {
+        if k.Name == needed {
+            return true
+        }
+    }
+
+    return false
+}
+
+// R18: whether a class is in every x86-64 CPU, the target's baseline, so that its instructions stand in any function.
+bool InBaseline(string name) => name == "X86.Sse2"
+
+// R18: an intrinsic, or a lane operation of a vector, by C#'s name: the types it takes, a constant its instruction holds as the `int` a
+// literal is, the type it gives, the operation, the place of that constant among what it takes, -1 for none, and whether the constant
+// names a lane of its first vector.
+data Intrinsic(string Name, List<Type> Takes, Type Gives, string Op, int Constant, bool Lane)
+
+Intrinsic Plain(string name, List<Type> takes, Type gives, string op) => Intrinsic(name, takes, gives, op, -1, false)
+
+bool IsVectorWord(string word) => word == "Vector128" || word == "Vector256"
+
+// R18: the names that hold the classes of intrinsics.
+bool IsSetsWord(string word) => word == "X86" || word == "Arm"
+
+// R18: the ten types of a lane, C#'s.
+List<string> LaneWords() => ["byte", "sbyte", "short", "ushort", "int", "uint", "long", "ulong", "float", "double"]
+
+List<string> WholeLanes() => ["byte", "sbyte", "short", "ushort", "int", "uint", "long", "ulong"]
+
+Type V128(string lane) => VectorOf(lane, 128)
+
+bool IsVector(Type type) {
+    mut found = false
+    match type {
+        VectorOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// R18: a vector's lanes, by the type of one, their count and the vector's bits.
+data Lanes(Type Lane, int Count, int Bits)
+
+Lanes LanesOf(Type type) {
+    mut lanes = Lanes(VoidType(), 0, 0)
+    match type {
+        VectorOf v => {
+            mut size = Width(Prim(v.Lane))
+            if v.Lane == "float" {
+                size = 32
+            } else if v.Lane == "double" {
+                size = 64
+            }
+
+            lanes = Lanes(Prim(v.Lane), v.Bits / size, v.Bits)
+        }
+        else => lanes = Lanes(VoidType(), 0, 0)
+    }
+
+    return lanes
+}
+
+string VectorIr(Type type) {
+    lanes = LanesOf(type)
+    return "<{lanes.Count} x {Ir(lanes.Lane)}>"
+}
+
+// R18: the vector type of a name TypeName gives, `NoType()` for another name.
+Type VectorNamed(string name) {
+    if !name.EndsWith(">") || !IsVectorWord(name.Split("<")[0]) {
+        return NoType()
+    }
+
+    lane = name.Substring(10, name.Bytes.Count - 11)
+    for word in LaneWords() {
+        if word == lane {
+            if name.StartsWith("Vector128") {
+                return VectorOf(lane, 128)
+            }
+
+            return VectorOf(lane, 256)
+        }
+    }
+
+    return NoType()
+}
+
+// R18: a written vector type, `Vector128<int>`; one without the type of its lanes is `cannot-infer`, one with a type too many `syntax`
+// (T17), and one whose lanes are of no number type of C#'s ten `type-mismatch` (T19).
+Type | Fail ResolveVector(Emit e, string name, int line) {
+    word = name.Split("<")[0]
+    if name == word {
+        return Fail(line, "cannot-infer", "`{word}` takes one type argument, the type of its lanes (R18, T17)")
+    }
+
+    inner = name.Substring(10, name.Bytes.Count - 11)
+    if MapParts("Map<{inner}>")[0] != inner {
+        return Fail(line, "syntax", "`{word}` takes one type argument, the type of its lanes (R18, T17)")
+    }
+
+    lane = Resolve(e, WordType(inner), line, false)
+    vector = VectorNamed("{word}<{TypeName(lane)}>")
+    if vector == NoType() {
+        return Fail(line, "type-mismatch", "the lanes of `{word}` are a number type but `decimal`, as C#'s are, not `{TypeName(lane)}` (R18, T19)")
+    }
+
+    return vector
+}
+
+// R18: a vector where stage 1 lays out none: in a list, a map, a union, a field or a pointer's place, whose room it aligns to 8 bytes.
+Fail HeldVector(int line, string where) => Unsupported(line, "a vector {where} (R18)")
+
+// R18: the lane operations of `Vector128` and `Vector256` made by the type's name, `Create` of one value for each lane and of one for
+// all; the functions of a class, by the class's name; and the lane operations a vector's value is called on, by the vector type's name.
+List<Intrinsic> IntrinsicsOf(string owner) {
+    mut all = List<Intrinsic>()
+    if IsVectorWord(owner) {
+        for lane in LaneWords() {
+            vector = VectorNamed("{owner}<{lane}>")
+            mut each = List<Type>()
+            for i in 0..<LanesOf(vector).Count {
+                each.Add(Prim(lane))
+            }
+
+            all.Add(Plain("Create", each, vector, "create"))
+            all.Add(Plain("Create", [Prim(lane)], vector, "broadcast"))
+        }
+
+        return all
+    }
+
+    self = VectorNamed(owner)
+    if self != NoType() {
+        all.Add(Plain("GetElement", [IntType()], LanesOf(self).Lane, "get"))
+        names = ["AsByte", "AsSByte", "AsInt16", "AsUInt16", "AsInt32", "AsUInt32", "AsInt64", "AsUInt64", "AsSingle", "AsDouble"]
+        for i in 0..<names.Count {
+            all.Add(Plain(names[i], List<Type>(), VectorOf(LaneWords()[i], LanesOf(self).Bits), "as"))
+        }
+
+        return all
+    }
+
+    if owner == "X86.Sse2" {
+        for lane in LaneWords() {
+            if lane != "float" {
+                all.Add(Plain("Add", [V128(lane), V128(lane)], V128(lane), "add"))
+                all.Add(Plain("LoadVector128", [PtrOf(lane)], V128(lane), "load"))
+                all.Add(Plain("Store", [PtrOf(lane), V128(lane)], VoidType(), "store"))
+            }
+        }
+
+        for lane in ["int", "uint"] {
+            all.Add(Intrinsic("Shuffle", [V128(lane), IntType()], V128(lane), "pshufd", 1, false))
+        }
+
+        for lane in ["byte", "sbyte", "short", "ushort", "int", "uint"] {
+            all.Add(Plain("CompareEqual", [V128(lane), V128(lane)], V128(lane), "cmpeq"))
+        }
+
+        for lane in WholeLanes() {
+            all.Add(Plain("And", [V128(lane), V128(lane)], V128(lane), "and"))
+        }
+
+        for lane in ["byte", "sbyte"] {
+            all.Add(Plain("MoveMask", [V128(lane)], IntType(), "movemask"))
+        }
+    }
+
+    if owner == "X86.Ssse3" {
+        for lane in ["byte", "sbyte"] {
+            all.Add(Plain("Shuffle", [V128(lane), V128(lane)], V128(lane), "ssse3.pshuf.b.128"))
+        }
+
+        for lane in WholeLanes() {
+            all.Add(Intrinsic("AlignRight", [V128(lane), V128(lane), IntType()], V128(lane), "palignr", 2, false))
+        }
+    }
+
+    if owner == "X86.Sse41" {
+        for lane in ["byte", "int", "uint", "float"] {
+            all.Add(Intrinsic("Extract", [V128(lane), IntType()], Prim(lane), "extract", 1, true))
+        }
+
+        for lane in ["short", "ushort"] {
+            all.Add(Intrinsic("Blend", [V128(lane), V128(lane), IntType()], V128(lane), "pblendw", 2, false))
+        }
+    }
+
+    if owner == "X86.Sha" {
+        words = V128("uint")
+        all.Add(Plain("Sha256TwoRounds", [words, words, words], words, "sha256rnds2"))
+        all.Add(Plain("Sha256MessageSchedule1", [words, words], words, "sha256msg1"))
+        all.Add(Plain("Sha256MessageSchedule2", [words, words], words, "sha256msg2"))
+        all.Add(Intrinsic("Sha1FourRounds", [words, words, IntType()], words, "sha1rnds4", 2, false))
+        all.Add(Plain("Sha1NextE", [words, words], words, "sha1nexte"))
+        all.Add(Plain("Sha1MessageSchedule1", [words, words], words, "sha1msg1"))
+        all.Add(Plain("Sha1MessageSchedule2", [words, words], words, "sha1msg2"))
+    }
+
+    if owner == "X86.Aes" {
+        bytes = V128("byte")
+        all.Add(Plain("Encrypt", [bytes, bytes], bytes, "aesni.aesenc"))
+        all.Add(Plain("EncryptLast", [bytes, bytes], bytes, "aesni.aesenclast"))
+        all.Add(Plain("Decrypt", [bytes, bytes], bytes, "aesni.aesdec"))
+        all.Add(Plain("DecryptLast", [bytes, bytes], bytes, "aesni.aesdeclast"))
+        all.Add(Plain("InverseMixColumns", [bytes], bytes, "aesni.aesimc"))
+        all.Add(Intrinsic("KeygenAssist", [bytes, IntType()], bytes, "aesni.aeskeygenassist", 1, false))
+    }
+
+    if owner == "Arm.AdvSimd" {
+        for lane in LaneWords() {
+            all.Add(Plain("Add", [V128(lane), V128(lane)], V128(lane), "add"))
+        }
+    }
+
+    return all
+}
+
+// R18: the functions of one name among those of an owner (IntrinsicsOf), C#'s overloads.
+List<Intrinsic> IntrinsicsNamed(string owner, string name) {
+    mut among = List<Intrinsic>()
+    for x in IntrinsicsOf(owner) {
+        if x.Name == name {
+            among.Add(x)
+        }
+    }
+
+    return among
+}
+
+// R18: whether a name stands for the intrinsics here: it does but where a field in reach has it (K7).
+bool NamesIntrinsics(Emit e, string id) => (IsSetsWord(id) || IsVectorWord(id)) && InReach(e, id) < 0
+
+// R18: `X86.Sse41`, the name of a class an expression writes, "" for any other expression.
+string ClassWritten(Emit e, Expr x) {
+    mut path = ""
+    match x {
+        Member m => {
+            match m.Target {
+                Name n => {
+                    if IsSetsWord(n.Id) && NamesIntrinsics(e, n.Id) {
+                        path = "{n.Id}.{m.Id}"
+                    }
+                }
+                else => path = ""
+            }
+        }
+        else => path = ""
+    }
+
+    return path
+}
+
+// R18: a class by its name, `unknown-name` for one C# does not have, and `not supported` for one whose intrinsics the compiler does not
+// build.
+IntrinsicClass | Fail BuiltClass(string path, int line) {
+    found = Included(path)
+    if found.Count == 0 {
+        parts = path.Split(".")
+        return Fail(line, "unknown-name", "`{parts[0]}` has no class `{parts[1]}` (R18, V10)")
+    }
+
+    if !found[0].Built {
+        return Unsupported(line, "`{path}`, a class of C#'s whose intrinsics the compiler does not build (R18)")
+    }
+
+    return found[0]
+}
+
+// R18: `X86`, `Arm`, `Vector128` or `Vector256` read as a value, which none of them is.
+Fail IntrinsicsAsValue(string id, int line) {
+    if IsSetsWord(id) {
+        return Fail(line, "unknown-name", "`{id}` holds classes of intrinsics and is no value: a class's test is `{id}.<class>.IsSupported` (R18, V10)")
+    }
+
+    return Fail(line, "unknown-name", "`{id}` is a type and no value: a vector is made by `{id}.Create` (R18, V10)")
+}
+
+// R18: a member read from a class, whose test `IsSupported` is the one value, or from one of the names of the intrinsics; a function of
+// either is `syntax` where no call of it stands (F11). `NoType()` where the member is read from neither.
+Value | Fail IntrinsicMember(Emit e, Member m) {
+    path = ClassWritten(e, m.Target)
+    if path != "" {
+        k = BuiltClass(path, LineOf(m.Target))
+        if m.Id == "IsSupported" {
+            return Supported(e, k, m.Line)
+        }
+
+        if IntrinsicsNamed(path, m.Id).Count > 0 {
+            return Fail(m.Line, "syntax", "`{path}.{m.Id}` is a function, and no value stands here: it is called (R18, F11)")
+        }
+
+        return Fail(m.Line, "unknown-name", "`{path}` has no value `{m.Id}`: its test is `IsSupported` (R18, V10)")
+    }
+
+    mut id = ""
+    match m.Target {
+        Name n => id = n.Id
+        else => id = ""
+    }
+
+    if !NamesIntrinsics(e, id) {
+        return Value(NoType(), "", false)
+    }
+
+    if IntrinsicsNamed(id, m.Id).Count > 0 {
+        return Fail(m.Line, "syntax", "`{id}.{m.Id}` is a function, and no value stands here: it is called (R18, F11)")
+    }
+
+    if IsSetsWord(id) {
+        return Fail(m.Line, "unknown-name", "`{id}.{m.Id}` is a class of intrinsics and no value (R18, V10)")
+    }
+
+    return Fail(m.Line, "unknown-name", "`{id}` has no function `{m.Id}`: a vector is made by `{id}.Create` (R18, V10)")
+}
+
+// R18: the test of a class, `true` for one of the target's baseline, `false` for one of the other architecture, else the bits of the
+// class and of those it derives from in the CPU's word, which the runtime's `main` reads before the program starts. What it shows is kept
+// among what N3's flow knows, under the class's name, so that a test guards an intrinsic wherever it would narrow a variable that may be
+// `null`. The answer is an instruction's value where it is known too, since a condition is found again by its name (Showing).
+Value | Fail Supported(Emit e, IntrinsicClass k, int line) {
+    ofX86 = k.Name.StartsWith("X86.")
+    if e.Rt.Arm && !ofX86 {
+        return Unsupported(line, "a test of `{k.Name}`, a class whose intrinsics the compiler builds for x86-64 alone (R18)")
+    }
+
+    mut test = ""
+    if !ofX86 || e.Rt.Arm {
+        test = Got(e, "icmp eq i1 true, false")
+    } else if InBaseline(k.Name) {
+        test = Got(e, "icmp eq i1 true, true")
+    } else {
+        mut long mask = 0
+        for x in Included(k.Name) {
+            mask = mask + x.Bit
+        }
+
+        if e.Rt.Object != "" {
+            // the runtime's object defines the word, which its text does where that is joined
+            Use(e, "kz.cpu", "@kz.cpu = external global i64")
+        }
+
+        word = Got(e, "load i64, ptr @kz.cpu")
+        test = Got(e, "icmp eq i64 {Got(e, "and i64 {word}, {mask}")}, {mask}")
+    }
+
+    mut shown = Map<string, int>()
+    shown[k.Name] = 1
+    return Shows(e, Value(BoolType(), test, false), shown, Map<string, int>())
+}
+
+// R18, F3: whether a member is written as a class's test, `X86.Sse41.IsSupported`, which the C# checker folds to no constant (Dynamic).
+bool IsClassTest(Member m) {
+    mut test = false
+    match m.Target {
+        Member k => {
+            match k.Target {
+                Name n => test = m.Id == "IsSupported" && IsSetsWord(n.Id)
+                else => test = false
+            }
+        }
+        else => test = false
+    }
+
+    return test
+}
+
+// R18: whether a test known true where the code stands guards an intrinsic of the class.
+bool Guarded(Emit e, string needed) {
+    for k, v in e.Known {
+        if (k.StartsWith("X86.") || k.StartsWith("Arm.")) && Guards(k, needed) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// R18: a call of an intrinsic of a class, `X86.Sse41.Extract(v, 2)`, or of a function of a vector type's name, `Vector128.Create(1)`.
+Value | Fail IntrinsicCall(Emit e, Call c, string owner) {
+    id = After(c.Callee, 1)
+    if IsSetsWord(owner) || owner.Contains("<") {
+        return Unsupported(c.Line, "a call of a member of `X86`, of `Arm` or of a vector type with its lanes' type (R18)")
+    }
+
+    if !IsVectorWord(owner) {
+        BuiltClass(owner, LineOf(c.Args[0]))
+    }
+
+    among = IntrinsicsNamed(owner, id)
+    if among.Count == 0 {
+        if id == "IsSupported" && !IsVectorWord(owner) {
+            return Fail(c.Line, "type-mismatch", "`{owner}.IsSupported` is a `bool` and no function (R18, F11)")
+        }
+
+        return Unsupported(c.Line, "`{owner}.{id}`, which the compiler does not build (R18)")
+    }
+
+    return Picked(e, c, owner, among, "")
+}
+
+// R18: a lane operation called on a vector, `v.GetElement(2)`.
+Value | Fail VectorCall(Emit e, Call c, Value vector) {
+    id = After(c.Callee, 1)
+    among = IntrinsicsNamed(TypeName(vector.Type), id)
+    if among.Count == 0 {
+        return Unsupported(c.Line, "`{id}` of a vector, which the compiler does not build (R18)")
+    }
+
+    return Picked(e, c, TypeName(vector.Type), among, vector.Ir)
+}
+
+// F13, F14, R18: the intrinsic of the overloads that the arguments fit, each read in its order with its own type, a literal's own too;
+// then its constant held to the range of a `byte` (L10) and to the lanes of its vector, and an intrinsic of a class to a test that guards
+// it outside a `raw` block, as the C# checker's `CallIntrinsic` holds them. `self` is the vector a lane operation is called on.
+Value | Fail Picked(Emit e, Call c, string owner, List<Intrinsic> among, string self) {
+    mut given = List<Value>()
+    for i in 1..<c.Args.Count {
+        x = c.Args[i]
+        if Marked(x) {
+            return Unsupported(LineOf(x), "a `mut` argument of an intrinsic (R18)")
+        }
+
+        v = Handed(e, Evaluate(e, x, NoType()))
+        if v.Type == VoidType() || IsUnion(v.Type) {
+            return Unsupported(LineOf(x), "an argument of an intrinsic that is a call with no value or a value of a union (R18)")
+        }
+
+        given.Add(v)
+    }
+
+    at = Chosen(e, c, "{owner}.{among[0].Name}", among, given)
+    x = among[at]
+    mut passed = List<string>()
+    if self != "" {
+        passed.Add(self)
+    }
+
+    mut held = 0
+    for i in 0..<given.Count {
+        line = LineOf(c.Args[i + 1])
+        if i != x.Constant {
+            if Literal(c.Args[i + 1]) && !Assignable(e, given[i].Type, x.Takes[i]) {
+                return Unsupported(line, "a literal of another type than the one parameter it is given to (L17, R18)")
+            }
+
+            passed.Add(Coerce(e, given[i], x.Takes[i], line).Ir)
+        } else {
+            if !given[i].Fixed {
+                return Unsupported(line, "the constant of `{owner}.{x.Name}` that is no constant: C# compiles it with a slower path, which the compiler does not build (R18)")
+            }
+
+            if given[i].Ir.StartsWith("-") || NumberAt(given[i].Ir.Bytes, 0) > 255 {
+                return Fail(line, "constant-overflow", "{given[i].Ir} does not fit a `byte`, the type of the constant of `{owner}.{x.Name}` (L10, R18)")
+            }
+
+            held = int(NumberAt(given[i].Ir.Bytes, 0))
+            if x.Lane && held >= LanesOf(x.Takes[0]).Count {
+                return Fail(line, "lane-out-of-range", "lane {held} of `{owner}.{x.Name}` lies past the {LanesOf(x.Takes[0]).Count} lanes of a `{TypeName(x.Takes[0])}` (R18)")
+            }
+        }
+    }
+
+    if !owner.StartsWith("X86.") && !owner.StartsWith("Arm.") {
+        return Quieted(e, Value(x.Gives, Operated(e, x, VectorNamed(owner), passed, held, c.Line), false))
+    }
+
+    known = Guarded(e, owner)
+    if !known && e.Raw == 0 {
+        return Fail(c.Line, "intrinsic-unguarded", "`{owner}.{x.Name}` stands where no test of `{owner}.IsSupported` guards it (R18)")
+    }
+
+    if e.Rt.Arm || owner.StartsWith("Arm.") {
+        // a class the target cannot have: code a test guards is never reached, and any other is refused
+        if !known {
+            return Unsupported(c.Line, "`{owner}.{x.Name}` outside a test of `{owner}.IsSupported`, which the target does not have (R18)")
+        }
+
+        if x.Gives == VoidType() {
+            return Quieted(e, Value(VoidType(), "", false))
+        }
+
+        return Quieted(e, Value(x.Gives, Got(e, "freeze {Ir(x.Gives)} poison"), false))
+    }
+
+    if InBaseline(owner) {
+        return Quieted(e, Value(x.Gives, Operated(e, x, NoType(), passed, held, c.Line), false))
+    }
+
+    // an intrinsic past the baseline is a function of the module compiled for its class's set, as Rust's are functions with their features
+    mut typed = List<string>()
+    for i in 0..<passed.Count {
+        typed.Add("{Ir(x.Takes[i])} {passed[i]}")
+    }
+
+    made = Got(e, "call {Ir(x.Gives)} {IntrinsicHelper(e, "{owner}.{x.Name}.{at}.{held}")}({string.Join(", ", typed)})")
+    return Quieted(e, Value(x.Gives, made, false))
+}
+
+// F13: the place among the overloads of the one the arguments fit, as Fitting picks a function of the file: the one that takes them, or
+// among more the one that takes their own types. A name with one function has the errors of a call of one function (D11, T1).
+int | Fail Chosen(Emit e, Call c, string name, List<Intrinsic> among, List<Value> given) {
+    if among.Count == 1 {
+        if among[0].Takes.Count != given.Count {
+            return Fail(c.Line, "argument-mismatch", "`{name}` is given another count of arguments than it takes (D11, R18)")
+        }
+
+        return 0
+    }
+
+    mut fitting = List<int>()
+    mut exact = List<int>()
+    for i in 0..<among.Count {
+        takes = among[i].Takes
+        if takes.Count == given.Count {
+            mut fits = true
+            mut same = true
+            for k in 0..<takes.Count {
+                fits = fits && Assignable(e, given[k].Type, takes[k])
+                same = same && given[k].Type == takes[k]
+            }
+
+            if fits {
+                fitting.Add(i)
+            }
+
+            if same {
+                exact.Add(i)
+            }
+        }
+    }
+
+    if fitting.Count == 1 {
+        return fitting[0]
+    }
+
+    if exact.Count == 1 {
+        return exact[0]
+    }
+
+    if fitting.Count > 1 {
+        return Fail(c.Line, "ambiguous-call", "the call fits more than one function, none of them exactly (F13)")
+    }
+
+    return Fail(c.Line, "argument-mismatch", "the call fits none of the functions named `{name}` (F13, R18)")
+}
+
+// R18: the function of an intrinsic past the baseline, written once after the program's functions (OtherBody); its key joins the class,
+// the intrinsic's name, its place among the overloads and its constant.
+string IntrinsicHelper(Emit e, string of) {
+    key = "intrinsic.{of}"
+    if !e.CountAt.ContainsKey(key) {
+        e.CountAt[key] = e.Others.Count
+        e.Others.Add(key)
+    }
+
+    return "@\"stage1.{key}\""
+}
+
+void IntrinsicBody(Emit e, string key) {
+    parts = key.Split(".")
+    owner = "{parts[1]}.{parts[2]}"
+    x = IntrinsicsNamed(owner, parts[3])[int(NumberAt(parts[4].Bytes, 0))]
+    mut passed = List<string>()
+    mut typed = List<string>()
+    for i in 0..<x.Takes.Count {
+        if i != x.Constant {
+            passed.Add("%a{i}")
+            typed.Add("{Ir(x.Takes[i])} %a{i}")
+        }
+    }
+
+    mut features = List<string>()
+    for k in Included(owner) {
+        if k.Feature != "" {
+            features.Add("+{k.Feature}")
+        }
+    }
+
+    made = Operated(e, x, NoType(), passed, int(NumberAt(parts[5].Bytes, 0)), 0)
+    Line(e, "  ret {Ir(x.Gives)} {made}")
+    Close(e, "define internal {Ir(x.Gives)} @\"stage1.{key}\"({string.Join(", ", typed)}) \"target-features\"=\"{string.Join(",", features)}\" \{")
+}
+
+// A mask of a `shufflevector`: `count` lanes from the lane `first` on.
+string RunOf(int first, int count) {
+    mut lanes = List<string>()
+    for i in 0..<count {
+        lanes.Add("i32 {first + i}")
+    }
+
+    return "<{count} x i32> <{string.Join(", ", lanes)}>"
+}
+
+// R18: a call of LLVM's x86 intrinsic over its typed operands, declared once in the module.
+string X86Call(Emit e, string name, string gives, List<string> types, List<string> operands) {
+    mut typed = List<string>()
+    for i in 0..<types.Count {
+        typed.Add("{types[i]} {operands[i]}")
+    }
+
+    Use(e, "llvm.x86.{name}", "declare {gives} @llvm.x86.{name}({string.Join(", ", types)})")
+    return Got(e, "call {gives} @llvm.x86.{name}({string.Join(", ", typed)})")
+}
+
+// R18: the instructions of an intrinsic over its operands `a` and its constant `held`, or of a lane operation, whose first operand is the
+// vector of the type `on` it is called on, as the C# emitter's `Operation` writes them: what it gives, "" for a store.
+string Operated(Emit e, Intrinsic x, Type on, List<string> a, int held, int line) {
+    gives = Ir(x.Gives)
+    if x.Op == "create" {
+        mut made = "poison"
+        for i in 0..<a.Count {
+            made = Got(e, "insertelement {gives} {made}, {Ir(x.Takes[i])} {a[i]}, i32 {i}")
+        }
+
+        return made
+    }
+
+    if x.Op == "broadcast" {
+        one = Got(e, "insertelement {gives} poison, {Ir(x.Takes[0])} {a[0]}, i32 0")
+        return Got(e, "shufflevector {gives} {one}, {gives} poison, <{LanesOf(x.Gives).Count} x i32> zeroinitializer")
+    }
+
+    if x.Op == "add" {
+        mut word = "add"
+        if IsReal(LanesOf(x.Gives).Lane) {
+            word = "fadd"
+        }
+
+        return Got(e, "{word} {gives} {a[0]}, {a[1]}")
+    }
+
+    if x.Op == "and" {
+        return Got(e, "and {gives} {a[0]}, {a[1]}")
+    }
+
+    if x.Op == "cmpeq" {
+        // every lane all ones where the two are equal, else zero
+        alike = Got(e, "icmp eq {gives} {a[0]}, {a[1]}")
+        return Got(e, "sext <{LanesOf(x.Gives).Count} x i1> {alike} to {gives}")
+    }
+
+    if x.Op == "load" {
+        return Got(e, "load {gives}, ptr {a[0]}, align 1")
+    }
+
+    if x.Op == "store" {
+        Line(e, "  store {Ir(x.Takes[1])} {a[1]}, ptr {a[0]}, align 1")
+        return ""
+    }
+
+    if x.Op == "movemask" {
+        // bit i the top bit of byte i, the bits past the sixteenth zero
+        tops = Got(e, "icmp slt {Ir(x.Takes[0])} {a[0]}, zeroinitializer")
+        return Got(e, "zext i16 {Got(e, "bitcast <16 x i1> {tops} to i16")} to i32")
+    }
+
+    if x.Op == "extract" {
+        return Got(e, "extractelement {Ir(x.Takes[0])} {a[0]}, i32 {held}")
+    }
+
+    if x.Op == "pshufd" {
+        mut lanes = List<string>()
+        mut rest = held
+        for i in 0..<4 {
+            lanes.Add("i32 {rest % 4}")
+            rest = rest / 4
+        }
+
+        return Got(e, "shufflevector {gives} {a[0]}, {gives} poison, <4 x i32> <{string.Join(", ", lanes)}>")
+    }
+
+    if x.Op == "pblendw" {
+        mut lanes = List<string>()
+        mut rest = held
+        for i in 0..<8 {
+            lanes.Add("i32 {i + 8 * (rest % 2)}")
+            rest = rest / 2
+        }
+
+        return Got(e, "shufflevector {gives} {a[0]}, {gives} {a[1]}, <8 x i32> <{string.Join(", ", lanes)}>")
+    }
+
+    if x.Op == "palignr" {
+        // the 32 bytes of the first above the second, shifted right by the constant's bytes, the low 16 kept, zeros shifted in
+        bytes = "<16 x i8>"
+        if held >= 32 {
+            return Got(e, "bitcast {bytes} zeroinitializer to {gives}")
+        }
+
+        upper = Got(e, "bitcast {gives} {a[0]} to {bytes}")
+        lower = Got(e, "bitcast {gives} {a[1]} to {bytes}")
+        mut shifted = ""
+        if held > 16 {
+            shifted = Got(e, "shufflevector {bytes} {upper}, {bytes} zeroinitializer, {RunOf(held - 16, 16)}")
+        } else {
+            shifted = Got(e, "shufflevector {bytes} {lower}, {bytes} {upper}, {RunOf(held, 16)}")
+        }
+
+        return Got(e, "bitcast {bytes} {shifted} to {gives}")
+    }
+
+    if x.Op.StartsWith("aesni.") {
+        // LLVM's take two lanes of 64 bits, C#'s sixteen bytes: the same bits
+        mut types = List<string>()
+        mut words = List<string>()
+        for v in a {
+            types.Add("<2 x i64>")
+            words.Add(Got(e, "bitcast <16 x i8> {v} to <2 x i64>"))
+        }
+
+        if x.Constant >= 0 {
+            types.Add("i8")
+            words.Add("{held}")
+        }
+
+        return Got(e, "bitcast <2 x i64> {X86Call(e, x.Op, "<2 x i64>", types, words)} to <16 x i8>")
+    }
+
+    if x.Op == "get" || x.Op == "as" {
+        return LaneOperated(e, x, on, a, line)
+    }
+
+    mut types = List<string>()
+    mut words = a
+    for v in a {
+        types.Add(gives)
+    }
+
+    if x.Constant >= 0 {
+        types.Add("i8")
+        words.Add("{held % 4}")
+    }
+
+    return X86Call(e, x.Op, gives, types, words)
+}
+
+// R18: a lane operation on the first operand, a vector of the type `on`: the same bits as other lanes, and an element by an index read when
+// the call runs, `index-out-of-range` past the lanes, where C# throws; a negative index reads as a number past every count.
+string LaneOperated(Emit e, Intrinsic x, Type on, List<string> a, int line) {
+    if x.Op == "as" {
+        return Got(e, "bitcast {Ir(on)} {a[0]} to {Ir(x.Gives)}")
+    }
+
+    inside = Label(e)
+    outside = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ult i32 {a[1]}, {LanesOf(on).Count}")}, label %{inside}, label %{outside}")
+    Open(e, outside)
+    Raise(e, "index-out-of-range", line)
+    Open(e, inside)
+    return Got(e, "extractelement {Ir(on)} {a[0]}, i32 {a[1]}")
+}

@@ -204,6 +204,42 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare))
 }
 
+// F10: a line `use shop/orders`, the names of a path with `/` between them, any other token there `syntax` and a core word
+// `reserved-word` (L12); the C# checker says `not supported` to a folder a program names too.
+Fail ParseUse(Cursor c) {
+    line = Take(c).Line
+    if IsSign(Peek(c), "=") {
+        return Fail(line, "reserved-word", "`use` is a core word and cannot be the name of a variable (L12)")
+    }
+
+    mut more = true
+    while more {
+        name = Take(c)
+        if name.Kind == Tk.Word && (!IsName(name) || IsReserved(name.Text)) {
+            return Fail(name.Line, "reserved-word", "`{name.Text}` is a core word and cannot be a name in a `use` path (L12, F10)")
+        }
+
+        if !IsName(name) {
+            return Fail(name.Line, "syntax", "a `use` path has names with `/` between them, found {Describe(name)} (F10)")
+        }
+
+        more = IsSign(Peek(c), "/")
+        if more {
+            Take(c)
+        }
+    }
+
+    if IsSign(Peek(c), ";") {
+        return Fail(line, "semicolon", "a `;` ends the statement (L5)")
+    }
+
+    if !Ends(Peek(c)) {
+        return Fail(Peek(c).Line, "syntax", "a `use` path has `/` between its names, found {Describe(Peek(c))} (F10)")
+    }
+
+    return Unsupported(line, "use (F10)")
+}
+
 // R16: whether a block of C functions starts here, `extern "C" {` or `extern "C" in "lib" {`.
 bool StartsCBlock(Cursor c) => IsWord(Peek(c), "extern") && PeekAt(c, 1).Kind == Tk.Text && (IsSign(PeekAt(c, 2), "\{") || IsWord(PeekAt(c, 2), "in"))
 
@@ -1587,6 +1623,10 @@ Stmt | Fail ParseStatement(Cursor c) {
     if word == "extern" && TypeLength(c, 0) > 0 {
         // R17: a variable of the type of a C function
         return ParseDeclare(c)
+    }
+
+    if word == "use" {
+        return ParseUse(c)
     }
 
     if word == "raw" {

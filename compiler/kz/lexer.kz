@@ -552,11 +552,11 @@ List<Token> | Fail Lex(Bytes source, int first) {
             }
 
             // F9, K7, K18: `pub` and `static` at the start of a statement or after another modifier (Modifies), where the parser reads
-            // them before a member of a type's body alone; L12: a core
+            // them before a member of a type's body alone; F10: `use` there, which the parser reads as a statement; L12: a core
             // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`; K8: the
             // words of `equal by` after the head of a type (IsClauseWord)
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
-            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) {
+            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static" || word == "use") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) {
                 return Unsupported(line, "the word `{word}`")
             }
 

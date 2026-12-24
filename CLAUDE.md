@@ -655,7 +655,7 @@ Gate: review rule "rules for sessions".
       `compiler-windows` run holds. The bound is this rule's reading of the owner's approval of the
       floor (comment 6680659012), not the owner's own words, and the owner chose it on 2026-11-07
       (comment 6711916489): for a pull request that removes run cases, it lies below `main`'s floor;
-    - the floor of the cases stage 1 reads (`SelfHostTests.Floor`), one floor for every system, counted
+    - the floor of the cases stage 1 reads (`SelfHostTests.Floor`), one number for every system, 64-bit Arm's floor three less, counted
       on the merged tree as `RunFloor` is on Linux, in the image the `gates` job runs in with the floor
       set to 9999 for that one run only, and held to the same bound, `main`'s floor plus the pull
       request's own change to it, a count short of it needing the owner (pull request 869, comment

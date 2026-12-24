@@ -590,9 +590,16 @@ public sealed class CommandTests : IDisposable
             Assert.StartsWith("define internal ", Assert.Single(emitted, Defines), StringComparison.Ordinal);
         }
 
-        // nothing else differs: the second form's text is the first's with the object's line, those definitions and kz.main's declaration
+        // R18: the word of the CPU's features, which the test of an intrinsic's class in the other module loads; 64-bit Arm has none
+        var words = RuntimeInformation.ProcessArchitecture == Architecture.X64 ? 1 : 0;
+        Assert.Equal(words, lines.Count(l => l == "@kz.cpu = global i64 0"));
+        Assert.Equal(words, joined.Count(l => l == "@kz.cpu = internal global i64 0"));
+
+        // nothing else differs: the second form's text is the first's with the object's line, those definitions, that word and kz.main's
+        // declaration
         Assert.Equal(1, lines.Count(l => l == "declare void @kz.main()"));
-        var linkable = lines.Where((l, i) => i != 4 && l != "declare void @kz.main()").Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal));
+        var linkable = lines.Where((l, i) => i != 4 && l != "declare void @kz.main()").Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal)
+            .Replace("@kz.cpu = global ", "@kz.cpu = internal global ", StringComparison.Ordinal));
         Assert.Equal(joined.Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal)), linkable);
         Assert.Equal(joined.Length, lines.Length - 2);
         Assert.True(lines.Count(l => l.StartsWith("define internal ", StringComparison.Ordinal)) > 100, "the object made more than the functions a program calls linkable");

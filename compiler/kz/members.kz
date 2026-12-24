@@ -456,6 +456,10 @@ void | Fail Showable(Emit e, Type type, int line) {
         return
     }
 
+    if IsVector(type) {
+        return Unsupported(line, "the text of a vector, which C# writes as its lanes and no rule gives (A4, R18)")
+    }
+
     if IsAtom(type) {
         return Fail(line, "no-text", "`{TypeName(type)}` has no text (A4, R19)")
     }

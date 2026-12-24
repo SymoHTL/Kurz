@@ -94,10 +94,16 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// Q1: the floor of the cases stage 1 reads, one held on every system, where <c>RunFloor</c> is <see cref="RunTests"/>' per system: the
     /// count measured in the image the <c>gates</c> job runs in, which the jobs <c>compiler-arm</c> and <c>compiler-windows</c> hold on
-    /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
-    /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
+    /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
+    /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 698;
+    private static readonly int Floor = 716;
+
+    /// <summary>
+    /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
+    /// one calls an intrinsic of x86-64's baseline outside a test, to each of which both compilers say <c>not supported</c> there.
+    /// </summary>
+    private static readonly int FloorHere = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? Floor - 3 : Floor;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -192,7 +198,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
         var found = failures.OfType<string>().ToList();
         Assert.True(found.Count == 0, $"{found.Count} verdicts of stage 1 differ:\n{string.Join("\n", found.Take(30))}");
-        if (BelowFloor(handled.Count, Floor, cases.Count) is { } low)
+        if (BelowFloor(handled.Count, FloorHere, cases.Count) is { } low)
         {
             Assert.Fail(low);
         }
@@ -2055,7 +2061,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             clock.Stop();
             output.WriteLine($"stage 2 built and its IR compared with stage 1's for its own source and {read.Count} corpus cases in {clock.Elapsed.TotalSeconds:F1} s");
             Assert.True(failures.Count == 0, $"stage 2 writes other IR than stage 1 for {failures.Count} files:\n{string.Join("\n", failures.Take(10))}");
-            Assert.True(read.Count >= Floor, $"the compare read {read.Count} corpus cases, under the floor of {Floor}");
+            Assert.True(read.Count >= FloorHere, $"the compare read {read.Count} corpus cases, under the floor of {FloorHere}");
             Assert.True(clock.Elapsed < CompareBudget, $"the compare took {clock.Elapsed.TotalSeconds:F1} s, past its budget of {CompareBudget.TotalSeconds:F0} s");
         }
         finally
