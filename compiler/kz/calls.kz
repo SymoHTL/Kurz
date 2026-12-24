@@ -210,9 +210,15 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
     mut types = List<Type>()
     for a in c.Args {
         operand = Unmarked(a)
-        type = ArgumentType(e, operand)
+        mut type = ArgumentType(e, operand)
         mut whole = false
         match operand {
+            // N6: `null` has no type of its own and fits each parameter here, as in the C# checker (Untyped)
+            Name n => {
+                if n.Id == "null" {
+                    type = NullType()
+                }
+            }
             Call k => {
                 mut id = k.Callee
                 if IsMember(e, id) {
@@ -248,7 +254,7 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
             mut same = true
             for k in 0..<types.Count {
                 p = f.Params[k + skip]
-                if (p.Mut && types[k] != p.Type) || !Assignable(e, types[k], p.Type) {
+                if types[k] != NullType() && ((p.Mut && types[k] != p.Type) || !Assignable(e, types[k], p.Type)) {
                     fits = false
                 }
 
@@ -268,6 +274,10 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
 
     if fitting.Count == 1 {
         return among[fitting[0]]
+    }
+
+    if fitting.Count > 1 && types.Contains(NullType()) {
+        return Unsupported(c.Line, "`null` as an argument of a call that fits more than one function")
     }
 
     if fitting.Count > 1 && exact.Count == 1 {
@@ -468,6 +478,10 @@ Type CallType(Emit e, Call c) {
         }
 
         return NoType()
+    }
+
+    if c.Callee.StartsWith(".") && c.Args.Count > 0 && NamesFolder(e, NameOf(c.Args[0]), c.Line) {
+        return FolderType(e, NameOf(c.Args[0]), After(c.Callee, 1))
     }
 
     mut id = c.Callee

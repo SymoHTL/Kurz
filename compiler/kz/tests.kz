@@ -125,7 +125,7 @@ List<Source> Several(List<string> texts) {
     names = ["a.kz", "b.kz", "c.kz"]
     mut sources = List<Source>()
     for i in 0..<texts.Count {
-        sources.Add(Source(names[i], texts[i].Bytes))
+        sources.Add(Source(names[i], texts[i].Bytes, ""))
     }
 
     return sources
@@ -212,7 +212,7 @@ test "the top-level code stands in one file, and a second file with some is seco
     mut broken = Several(["print(\n"])
     mut torn = Bytes()
     torn.Add(255)
-    broken.Add(Source("b.kz", torn))
+    broken.Add(Source("b.kz", torn, ""))
     match CompileAll(broken, false, Granted(), Unbuilt()) {
         Bytes => check(false)
         Fail f => check(f.Text == "a file that is no UTF-8")

@@ -1,0 +1,73 @@
+// The folders a program uses (F10): `use sys` and the calls of its functions.
+
+// What stage 1 says of a program that uses the folder `sys` of one file: `ok`, or the file, the line and the id of its failure, and its
+// text; `part` is a text the module of a program without an error holds, or the verdict says it does not.
+string FolderVerdict(string text, string folder, string part) {
+    sources = [Source("a.kz", text.Bytes, ""), Source("sys.kz", folder.Bytes, "sys")]
+    parts = Parts(sources)
+    mut verdict = "ok"
+    match CompileAll(sources, false, Granted(), Unbuilt()) {
+        Bytes ir => {
+            if !string.FromUtf8Lossy(ir).Contains(part) {
+                verdict = "not in the module: {part}"
+            }
+        }
+        Fail f => {
+            mut id = f.Id
+            if id == "" {
+                id = "not supported"
+            }
+
+            verdict = "{parts[PartAt(parts, f.Line)].Path} {OwnLine(parts, f.Line)} {id}: {f.Text}"
+        }
+    }
+
+    return verdict
+}
+
+test "a call of a folder's function is declared by its unit, its name and its line in its own file (F10)" {
+    folder = "// a line\npub long Write(int fd, byte* p, long n) => n\npub void Bump(mut long at) \{\n    at = at + 1\n}\npub bool On() => true\n"
+    check(FolderVerdict("use sys\nraw \{\n    print(sys.Write(1, \"a\".Pointer, 1))\n}\n", folder, "declare i64 @\"rt.sys.Write.2\"(i32, ptr, i64)") == "ok")
+    check(FolderVerdict("use sys\nmut long at = 1\nsys.Bump(mut at)\nprint(at)\n", folder, "declare void @\"rt.sys.Bump.3\"(ptr)") == "ok")
+    check(FolderVerdict("use sys\nif sys.On() \{\n    print(1)\n}\n", folder, "call i1 @\"rt.sys.On.6\"()") == "ok")
+    // the folder's own bodies are none of the module's
+    check(FolderVerdict("use sys\nprint(sys.On())\n", folder, "define i64") == "not in the module: define i64")
+    // a function of the file keeps a name the folder has too
+    check(FolderVerdict("use sys\nint On() => 3\nprint(On())\nprint(sys.On())\n", folder, "@\"f.On.2\"()") == "ok")
+}
+
+test "a folder's function without `pub`, one it does not declare and a folder the file does not use are errors (F9, V10)" {
+    folder = "long Hidden() => 1\npub long Seen() => Hidden()\n"
+    check(FolderVerdict("use sys\nprint(sys.Hidden())\n", folder, "").StartsWith("a.kz 2 not-visible: "))
+    check(FolderVerdict("use sys\nprint(sys.Missing())\n", folder, "").StartsWith("a.kz 2 unknown-name: "))
+    check(FolderVerdict("print(sys.Seen())\n", folder, "").StartsWith("a.kz 1 "))
+    check(FolderVerdict("use other\nprint(1)\n", folder, "").StartsWith("a.kz 1 "))
+    // a variable of the folder's name is the variable
+    check(FolderVerdict("sys = \"ab\"\nprint(sys.Contains(\"a\"))\n", folder, "") == "ok")
+}
+
+test "the arguments pick among a folder's functions of one name (F13)" {
+    folder = "pub int Of(int n) => 1\npub int Of(string s) => 2\nint Of(bool b) => 3\n"
+    check(FolderVerdict("use sys\nprint(sys.Of(\"a\"))\n", folder, "call i32 @\"rt.sys.Of.2\"(") == "ok")
+    check(FolderVerdict("use sys\nprint(sys.Of(4))\n", folder, "call i32 @\"rt.sys.Of.1\"(") == "ok")
+    check(FolderVerdict("use sys\nprint(sys.Of(true))\n", folder, "").StartsWith("a.kz 2 argument-mismatch: "))
+}
+
+test "a folder's types are its own, and a function that names one is refused where it is called" {
+    folder = "pub data Crashed(int A)\npub Crashed Make() => Crashed(1)\npub int One() => 1\n"
+    check(FolderVerdict("use sys\nvoid Crashed(int n) \{\n    print(n)\n}\nCrashed(sys.One())\n", folder, "@\"f.Crashed.2\"") == "ok")
+    check(FolderVerdict("use sys\nsys.Make()\nprint(1)\n", folder, "") == "a.kz 2 not supported: a function of a folder that names a type this compiler does not read")
+}
+
+test "a number is copied out of its variable before a call that changes it, and a string or a list is not (M7)" {
+    step = "int Step(mut int at, int more) \{\n    at = at + more\n    return at\n}\nint Cut(mut string s, string more) \{\n    s = more\n    return 1\n}\nmut n = 1\nmut t = \"a\"\n"
+    check(Verdict("{step}Step(mut n, n + 2)\nprint(\"\{n}\{t}\")\n") == "ok true")
+    check(Said("{step}Cut(mut t, t)\nprint(t)\n") == "a `mut` argument whose variable another argument of the call names")
+}
+
+test "`null` fits each parameter of a call of a name with more than one function, and one of them is picked (F13, N6)" {
+    of = "string Of(int? n) => \"one\"\nstring Of(int? n, int m) => \"two\"\n"
+    check(Verdict("{of}print(Of(null))\nprint(Of(null, 1))\n") == "ok true")
+    check(Said("{of}string Of(string? s) => \"three\"\nprint(Of(null))\nprint(Of(null, 1))\n") == "`null` as an argument of a call that fits more than one function")
+    check(Verdict("enumless = Stdio.Piped\nprint(enumless == Stdio.Null)\n") == "ok true")
+}

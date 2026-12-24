@@ -285,7 +285,7 @@ test "the library a block of C functions names is linked where a function of it 
 
 List<string> Libraries(string text) {
     mut libraries = List<string>()
-    match Linkable([Source("t.kz", text.Bytes)], false, Granted(), Unbuilt()) {
+    match Linkable([Source("t.kz", text.Bytes, "")], false, Granted(), Unbuilt()) {
         Module m => libraries = m.Libraries
         Fail f => libraries.Add(f.Text)
     }
