@@ -116,6 +116,10 @@ void | Fail Declarations(Emit e) {
 
             seen[f.Id] = 1
             type = Resolve(e, f.Type, f.Line, false)
+            if IsVector(type) {
+                return HeldVector(f.Line, "in a field")
+            }
+
             fields.Add(Field(f.Line, type, f.Id, f.Mut, f.Body, f.Pub))
         }
 
@@ -688,7 +692,7 @@ void | Fail Unions(Emit e) {
             }
 
             if TakesTypes(name.Split("<")[0]) {
-                return Unsupported(p.Line, "an atomic type or `NotExchanged` as a case of a named union")
+                return Unsupported(p.Line, "an atomic type, `NotExchanged` or a vector as a case of a named union")
             }
 
             if name.EndsWith("?") || name.StartsWith("Map<") || name.EndsWith("*") || name.StartsWith("c[") {

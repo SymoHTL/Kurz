@@ -429,7 +429,8 @@ on Windows, with the clang and the options a build of the command compiles its I
 instead of joining its IR to the runtime's text for every program, in a test build and in a release build alike, as Rust links a
 `std` it compiled once in both profiles (design record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617,
 "Compile once, link", and 2026-12-14, issue 39, comment 7690979429, "Link in both, as Rust"; the spelling of the flag and of the
-line that names the object, and no global made linkable *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:`, the
+line that names the object, and no global made linkable but `@kz.cpu`, the word of the CPU's features (R18), which the test of an
+intrinsic's class in the other module loads *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:`, the
 SHA-256 of the object's bytes in 64 lowercase hexadecimal digits and the object's full path, which stage 1 compares with the
 object's bytes before each link, as rustc refuses a crate another release of it built (E0514; the digest and its check
 *(assumed)*: Q2 of the reading of pull request 816's round at its default, issue 39, comment 7689935930, which the owner's
@@ -762,6 +763,16 @@ name, `const`, `sym` of a function, a C function or state, `clobber_abi` and `op
 `binary-asm-label`, read for x86-64 on every machine, as the C# checker reads them; a build for 64-bit Arm says `not supported` to one, as
 the C# emitter does. It reads a `naked` function (R12), `naked-not-allowed` without the grant `raw`, `naked-body` where its body is
 no single `asm` of `sym` and `const` operands and `syntax` elsewhere than at the top level of a file, emitted whether the program calls it or not.
+It reads the vector types `Vector128<T>` and `Vector256<T>` of the ten number types, as variables, parameters and results, `Create` of one
+value or of one for each lane, `GetElement`, whose index past the lanes is `index-out-of-range`, and the members that read the same bits as
+other lanes, `AsByte()` and its siblings; the intrinsics of the classes of `X86` and `Arm` that the C# compiler has, `argument-mismatch`,
+`constant-overflow` and `lane-out-of-range` among their errors; and `IsSupported` of a class, whose test guards the intrinsics of that class
+and of those it derives from where the flow shows it true, as it shows a path not null, a call elsewhere than there and in a `raw` block
+`intrinsic-unguarded` (R18). An intrinsic of a set past the baseline is a call of a function of that set's features, which holds the one
+instruction, in a guarded block too, which the C# compiler emits as a function of the set's features itself ("What the emitter
+emits"), so that a guarded block pays a call for each such instruction in a program stage 1 builds (issue 923).
+It reads a line `use` as the C# compiler reads one that names a folder of names, `not supported`, and gives `syntax` to a path of another
+form and `reserved-word` to one with a core word (F10, L12).
 Where clang's assembler refuses an `asm`, stage 1 writes clang's lines and says that they show the `asm` to correct, and
 not `asm-refused` at the line of the `asm` that the C# compiler gives. It reads `args`, the
 program's arguments, a `List<string>` without `mut`, made before the first statement of a top-level code that names it, whose
@@ -941,7 +952,8 @@ pointer to a `data` value, a union or a value of an enum, `&` before a field, an
 the address of one and a variable named as one, a variable named as a C function, a lambda where the type of a C function stands, a
 comparison of two C functions and the text of one, the value of a C function that takes `...`, a name that starts with `_`, a call of a C function
 whose arguments do not fit its parameters, a default value of a parameter and an argument by name but for a C declaration's, a `raw` block without the
-grant that holds an error too, `NotExchanged` of another type than a word's, a view of a word as a map's value or a case of a named union, an
+grant that holds an error too, `NotExchanged` of another type than a word's, a view of a word as a map's value or a case of a named union, a vector in a field, as an item of a list, a map's value, a case of a union,
+a type that may be `null` and what a pointer points to, the text of one and an operator on one, an
 `asm` with more than one error, an `asm` output into a field, `sym` of a thread's own state or of a function with overloads, a `const`
 operand that names a member, a character that is no ASCII in a template, a template over several lines, `"""`, a `naked` function without the
 grant that holds an error too or in the C calling convention, `naked extern "C"`, a list and a `data` value that hold a view of an atomic

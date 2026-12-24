@@ -493,6 +493,11 @@ string OtherHelper(Emit e, string kind, Type type) {
 
 // The body of a function of OtherHelper, by the kind its key starts with.
 void OtherBody(Emit e, string key) {
+    if key.StartsWith("intrinsic.") {
+        IntrinsicBody(e, key)
+        return
+    }
+
     for kind in ["release.ends", "release.listed", "upgrade", "append.room", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))

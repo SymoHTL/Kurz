@@ -1,0 +1,98 @@
+// ---- the tests of the intrinsics and the vector types ------------------------------------------------------------------------
+
+// A program whose first line is a vector `v` of four `int` lanes.
+string Vectored(string rest) => "v = Vector128.Create(1, 2, 3, 4)\n{rest}"
+
+// The same with `rest` on the third line, in the block of a test of the class.
+string Under(string tested, string rest) => Vectored("if {tested}.IsSupported \{\n    {rest}\n}\n")
+
+test "an intrinsic stands under a test of its class or of one derived from it, or in raw code (R18)" {
+    check(Verdict(Vectored("print(X86.Sse41.Extract(v, 2))\n")) == "2 intrinsic-unguarded" && Verdict(Vectored("print(X86.Sse2.Add(v, v).GetElement(2))\n")) == "2 intrinsic-unguarded")
+    check(Verdict(Under("X86.Sse41", "print(X86.Sse41.Extract(v, 2))")) == "ok true" && Verdict(Under("X86.Sse41", "print(X86.Ssse3.AlignRight(v, v, 4).GetElement(2))")) == "ok true")
+    check(Verdict(Under("X86.Aes", "print(X86.Sse41.Extract(v, 2))")) == "3 intrinsic-unguarded" && Verdict(Under("X86.Ssse3", "print(X86.Sse41.Extract(v, 2))")) == "3 intrinsic-unguarded")
+    check(Verdict(Vectored("raw \{\n    print(X86.Sse41.Extract(v, 2))\n}\n")) == "ok true")
+}
+
+test "a test guards what N3's flow would narrow: !, &&, ||, an early return and not the else block (R18, N3)" {
+    call = "print(X86.Sse41.Extract(v, 2))"
+    check(Verdict(Vectored("if !X86.Sse41.IsSupported \{\n    print(1)\n} else \{\n    {call}\n}\n")) == "ok true")
+    check(Verdict(Vectored("if X86.Sse41.IsSupported \{\n    print(1)\n} else \{\n    {call}\n}\n")) == "5 intrinsic-unguarded")
+    check(Verdict(Vectored("print(X86.Sse41.IsSupported && X86.Sse41.Extract(v, 2) == 3)\n")) == "ok true" && Verdict(Vectored("print(X86.Sse41.IsSupported || X86.Sse41.Extract(v, 2) == 3)\n")) == "2 intrinsic-unguarded")
+    check(Verdict(Vectored("print(!X86.Sse41.IsSupported || X86.Sse41.Extract(v, 2) == 3)\n")) == "ok true")
+    check(Verdict("int F(Vector128<int> v) \{\n    if !X86.Sse41.IsSupported \{\n        return 0\n    }\n    print(1)\n    return X86.Sse41.Extract(v, 2)\n}\nprint(F(Vector128.Create(1)))\n") == "ok true")
+    check(Verdict(Vectored("if X86.Sse2.IsSupported \{\n    print(X86.Sse2.Add(v, v).GetElement(2))\n}\n")) == "ok true" && Verdict(Vectored("if X86.Sse2.IsSupported \{\n    print(1)\n} else \{\n    print(X86.Sse2.Add(v, v).GetElement(2))\n}\n")) == "5 intrinsic-unguarded")
+    check(Verdict(Vectored("mut n = 0\nif X86.Sse41.IsSupported \{\n    while n < 2 \{\n        {call}\n        n = n + 1\n    }\n}\n{call}\n")) == "9 intrinsic-unguarded")
+}
+
+test "a test reads the bits of its class and of those it derives from in the CPU's word, and one of the baseline or of Arm none (R18)" {
+    check(Writes(Under("X86.Sse41", "print(v.GetElement(0))"), "load i64, ptr @kz.cpu") && Writes(Under("X86.Sse41", "print(v.GetElement(0))"), ", 524801") && Writes(Under("X86.Sha", "print(v.GetElement(0))"), ", 2305843009213693952"))
+    check(!Writes(Under("X86.Sse2", "print(v.GetElement(0))"), "@kz.cpu") && Writes(Under("X86.Sse2", "print(v.GetElement(0))"), "icmp eq i1 true, true") && Writes(Under("Arm.AdvSimd", "print(v.GetElement(0))"), "icmp eq i1 true, false"))
+    check(Verdict(Under("Arm.AdvSimd", "print(Arm.AdvSimd.Add(v, v).GetElement(2))")) == "ok true")
+    check(Verdict(Vectored("raw \{\n    print(Arm.AdvSimd.Add(v, v).GetElement(2))\n}\n")) == "3 not supported")
+    check(Verdict(Under("Arm.AdvSimd", "print(Arm.AdvSimd.Add(v, Vector128.Create(byte(1))).GetElement(2))")) == "3 argument-mismatch")
+}
+
+test "an intrinsic past the baseline is a function of its set's features, written once (R18)" {
+    program = Under("X86.Sse41", "print(X86.Sse41.Extract(v, 2) + X86.Sse41.Extract(v, 2) + X86.Sse41.Extract(v, 1))")
+    check(Writes(program, "define internal i32 @\"stage1.intrinsic.X86.Sse41.Extract.1.2\"(<4 x i32> %a0) \"target-features\"=\"+sse4.1,+ssse3,+sse3,+sse2,+sse\" \{"))
+    check(WritesWithin(program, "@\"stage1.intrinsic.X86.Sse41.Extract.1.1\"(<4 x i32> %a0)", "extractelement <4 x i32> %a0, i32 1"))
+    check(!Writes(Under("X86.Sse2", "print(X86.Sse2.Add(v, v).GetElement(0))"), "stage1.intrinsic"))
+    check(Writes("w = Vector128.Create(uint(1))\nif X86.Sha.IsSupported \{\n    print(X86.Sha.Sha1FourRounds(w, w, 7).GetElement(0))\n}\n", "@llvm.x86.sha1rnds4(<4 x i32> %a0, <4 x i32> %a1, i8 3)"))
+    check(Writes("b = Vector128.Create(byte(1))\nif X86.Aes.IsSupported \{\n    print(X86.Aes.KeygenAssist(b, 27).GetElement(0))\n}\n", "declare <2 x i64> @llvm.x86.aesni.aeskeygenassist(<2 x i64>, i8)"))
+}
+
+test "the constant of an intrinsic is one that fits a byte, and a lane one of its vector's (R18, L10)" {
+    check(Verdict(Under("X86.Sse41", "print(X86.Sse41.Extract(v, 256))")) == "3 constant-overflow" && Verdict(Under("X86.Sse41", "print(X86.Sse41.Extract(v, -1))")) == "3 constant-overflow")
+    check(Verdict(Under("X86.Sse41", "print(X86.Sse41.Extract(v, 4))")) == "3 lane-out-of-range" && Verdict(Under("X86.Sse41", "print(X86.Sse41.Extract(v,\n        4))")) == "4 lane-out-of-range")
+    check(Verdict(Under("X86.Sse41", "print(X86.Sse41.Extract(v.AsByte(), 15))")) == "ok true" && Verdict(Vectored("n = 2\nif X86.Sse41.IsSupported \{\n    print(X86.Sse41.Extract(v, n))\n}\n")) == "4 not supported")
+}
+
+test "a vector is made of one value, or of one for each lane, and read by an index within its lanes (R18, F13)" {
+    check(Verdict("print(Vector128.Create(1, 2, 3).GetElement(0))\n") == "1 argument-mismatch" && Verdict("print(Vector256.Create(1, 2, 3, 4).GetElement(0))\n") == "1 ambiguous-call")
+    check(Writes("print(Vector256.Create(7).GetElement(3))\n", "shufflevector <8 x i32> %") && Writes("print(Vector256.Create(7).GetElement(3))\n", "icmp ult i32 3, 8") && Writes(Vectored("print(v.GetElement(4))\n"), "index-out-of-range"))
+    check(Writes(Vectored("print(v.AsByte().GetElement(3))\n"), "bitcast <4 x i32> %") && Writes(Vectored("print(v.AsDouble().GetElement(1))\n"), "extractelement <2 x double> %"))
+    check(Verdict(Vectored("print(v.GetElement(long(1)))\n")) == "2 narrowing-conversion" && Verdict(Vectored("print(v.GetElement())\n")) == "2 argument-mismatch" && Verdict(Vectored("print(v.Sum())\n")) == "2 not supported")
+}
+
+test "each instruction of the baseline is what C#'s name says (R18)" {
+    b = "b = Vector128.Create(sbyte(1))\nif X86.Sse2.IsSupported \{\n    "
+    check(Writes("{b}print(X86.Sse2.MoveMask(b))\n}\n", "icmp slt <16 x i8> %") && Writes("{b}print(X86.Sse2.CompareEqual(b, b).GetElement(0))\n}\n", "sext <16 x i1> %") && Writes("{b}print(X86.Sse2.And(b, b).GetElement(0))\n}\n", "and <16 x i8> %"))
+    check(Writes(Under("X86.Sse2", "print(X86.Sse2.Shuffle(v, 27).GetElement(0))"), "<4 x i32> <i32 3, i32 2, i32 1, i32 0>"))
+    check(Writes("d = Vector128.Create(1.5, 2.5)\nif X86.Sse2.IsSupported \{\n    print(X86.Sse2.Add(d, d).GetElement(0))\n}\n", "fadd <2 x double> %"))
+    room = "mut long n = 1\nmut long* p = &n\nv = Vector128.Create(long(1))\nraw \{\n    "
+    check(Writes("{room}X86.Sse2.Store(p, v)\n}\n", "store <2 x i64> %") && Writes("{room}print(X86.Sse2.Add(v, X86.Sse2.LoadVector128(p)).GetElement(0))\n}\n", "load <2 x i64>, ptr %"))
+}
+
+test "the bytes of AlignRight and the lanes of Blend are chosen by the constant (R18)" {
+    for shift in ["4 i32&4,", "16 i32&16,", "20 i32&4,"] {
+        words = shift.Split(" ")
+        check(Writes(Under("X86.Ssse3", "print(X86.Ssse3.AlignRight(v, v, {words[0]}).GetElement(0))"), "<16 x i32> <{words[1].Replace("&", " ")}"))
+    }
+
+    check(Writes(Under("X86.Ssse3", "print(X86.Ssse3.AlignRight(v, v, 32).GetElement(0))"), "bitcast <16 x i8> zeroinitializer to <4 x i32>"))
+    check(Writes("s = Vector128.Create(short(1))\nif X86.Sse41.IsSupported \{\n    print(X86.Sse41.Blend(s, s, 129).GetElement(0))\n}\n", "<8 x i32> <i32 8, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 15>"))
+}
+
+test "the names of the intrinsics are no values, and their functions are called (R18, F11, V10)" {
+    check(Verdict("print(Vector128.Create)\n") == "1 syntax" && Verdict("print(X86.Sse41.Extract)\n") == "1 syntax")
+    check(Verdict("print(X86)\n") == "1 unknown-name" && Verdict("print(Vector256)\n") == "1 unknown-name" && Verdict("print(X86.Sse41)\n") == "1 unknown-name" && Verdict("print(X86.Sse41.Name)\n") == "1 unknown-name" && Verdict("print(Vector128.Zero)\n") == "1 unknown-name")
+    check(Verdict("print(X86.Sse9.IsSupported)\n") == "1 unknown-name" && Verdict("print(X86.Avx2.IsSupported)\n") == "1 not supported" && Verdict("print(X86.Sse41.IsSupported())\n") == "1 type-mismatch")
+    check(Verdict("data Lanes(int X86, int Vector128)\nlanes = Lanes(1, 2)\nprint(lanes.X86 + lanes.Vector128)\n") == "ok true")
+}
+
+test "a vector type names one number type, and its values stand in variables, parameters and results (R18, T17, T19)" {
+    check(Verdict("Vector128<int> F(Vector128<int> v) \{\n    Vector128<int> w = v\n    return w\n}\nprint(F(Vector128.Create(1)).GetElement(0))\n") == "ok true")
+    check(Verdict("void F(Vector128 v) \{\n    print(1)\n}\nprint(2)\n") == "1 cannot-infer" && Verdict("void F(Vector128<int, int> v) \{\n    print(1)\n}\nprint(2)\n") == "1 syntax" && Verdict("void F(Vector128<bool> v) \{\n    print(1)\n}\nprint(2)\n") == "1 type-mismatch")
+    for held in ["List<Vector128<int>>", "Map<string, Vector128<int>>", "Vector128<int>?", "Vector128<int> | string", "Vector128<int>*"] {
+        check(Verdict("void F({held} v) \{\n    print(1)\n}\nprint(2)\n") == "1 not supported")
+    }
+
+    check(Verdict("data Held(Vector128<int> V)\nprint(1)\n") == "1 not supported" && Verdict(Vectored("print([v].Count)\n")) == "2 not supported" && Verdict(Vectored("print(v)\n")) == "2 not supported" && Verdict(Vectored("print(v == v)\n")) == "2 not supported")
+}
+
+test "a line use names a folder by a path of names (F10)" {
+    check(Verdict("use ../util\nprint(1)\n") == "1 syntax" && Verdict("use shop.orders\nprint(1)\n") == "1 syntax" && Verdict("use shop/\nprint(1)\n") == "1 syntax")
+    check(Verdict("use shop orders\nprint(1)\n") == "1 syntax" && Verdict("use shop;\nprint(1)\n") == "1 semicolon")
+    check(Verdict("use = 1\nprint(1)\n") == "1 reserved-word" && Verdict("use shop/data\nprint(1)\n") == "1 reserved-word" && ErrorText("if 1 < 2 \{\n    use sys\n}\n") == "use (F10)")
+    check(ErrorText("use shop/orders\nprint(1)\n") == "use (F10)" && Verdict("print(1)\nuse sys\n") == "2 not supported")
+}

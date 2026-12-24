@@ -140,6 +140,10 @@ Value | Fail Load(Emit e, Name n) {
             return Fail(n.Line, "syntax", "`Fence` is a function, and no value stands here (R19, F11)")
         }
 
+        if NamesIntrinsics(e, n.Id) {
+            return IntrinsicsAsValue(n.Id, n.Line)
+        }
+
         if IsAtomWord(n.Id) {
             return Fail(n.Line, "syntax", "`{n.Id}` is a type, and no value stands here (R19, E4)")
         }
@@ -216,6 +220,11 @@ Value | Fail EmitMember(Emit e, Member m) {
             }
         }
         else => type = ""
+    }
+
+    intrinsic = IntrinsicMember(e, m)
+    if intrinsic.Type != NoType() {
+        return intrinsic
     }
 
     if type != "" && NamesTwo(e, type) {

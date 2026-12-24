@@ -7,7 +7,7 @@
 // no type of the tree reaches a union through it; and a `weak` reference to an instance (R3), by the name of its class; and a raw
 // pointer (R10, R14), by the name of the type it points to, `void` for the untyped one; and the type of a C function (R17), by a name of
 // its own, `c[long;int*:void]`, the names of its parameters' types, then its result's (CParts); and a view of a word (R19), by the name of
-// the word's type, `long*` for an `AtomicPtr<long>` (AtomName).
+// the word's type, `long*` for an `AtomicPtr<long>` (AtomName); and a vector (R18), by the name of its lanes' type and its bits.
 data Prim(string Name)
 data Named(string Name)
 data DataOf(string Name)
@@ -19,7 +19,8 @@ data WeakOf(string Target)
 data PtrOf(string Key)
 data CFunOf(string Key)
 data AtomOf(string Word)
-union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf, PtrOf, CFunOf, AtomOf)
+data VectorOf(string Lane, int Bits)
+union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf, PtrOf, CFunOf, AtomOf, VectorOf)
 
 Type NoType() => Prim("")
 
@@ -101,6 +102,7 @@ string TypeName(Type type) {
         PtrOf p => name = "{p.Key}*"
         CFunOf f => name = f.Key
         AtomOf a => name = AtomName(a.Word)
+        VectorOf v => name = "Vector{v.Bits}<{v.Lane}>"
     }
 
     return name

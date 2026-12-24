@@ -35,6 +35,10 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
                 return Unsupported(line, "a union that names a case twice")
             }
 
+            if IsVector(c) {
+                return HeldVector(line, "as a case of a union")
+            }
+
             cases.Add(c)
         }
 
@@ -78,6 +82,10 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
             return Unsupported(line, "`void?`")
         }
 
+        if IsVector(inner) {
+            return HeldVector(line, "that may be `null`")
+        }
+
         return Nullable(e, inner)
     }
 
@@ -115,6 +123,10 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
             return Unsupported(line, "a map whose values are raw pointers (M9, N1)")
         }
 
+        if IsVector(value) {
+            return HeldVector(line, "as a value of a map")
+        }
+
         if IsAtom(value) {
             return Unsupported(line, "a map whose values are views of a word (M9, R19)")
         }
@@ -133,6 +145,10 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
 
     if name.StartsWith("NotExchanged<") {
         return ResolveMissed(e, name, line)
+    }
+
+    if IsVectorWord(name.Split("<")[0]) {
+        return ResolveVector(e, name, line)
     }
 
     if e.RecordAt.ContainsKey(name) {
@@ -163,6 +179,10 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         }
 
         item = Resolve(e, word, line, false)
+        if IsVector(item) {
+            return HeldVector(line, "as an item of a list")
+        }
+
         return ListOf(TypeName(item))
     }
 
@@ -181,7 +201,7 @@ Type | Fail PointerTo(Emit e, Type pointee, int line, string what) {
         return Fail(line, "counted-pointee", "{what} takes a type that holds no counted reference, and {Article(pointee)} holds one (R10)")
     }
 
-    if IsData(pointee) || IsUnion(pointee) || (IsEnum(pointee) && !IsFlags(e, pointee)) || pointee == NoType() || pointee == NullType() || IsAtom(pointee) {
+    if IsData(pointee) || IsUnion(pointee) || (IsEnum(pointee) && !IsFlags(e, pointee)) || pointee == NoType() || pointee == NullType() || IsAtom(pointee) || IsVector(pointee) {
         return Unsupported(line, "a pointer to {Article(pointee)}")
     }
 
@@ -399,6 +419,11 @@ Type KeyType(Emit e, string key) {
     view = AtomNamed(key)
     if view != NoType() {
         return view
+    }
+
+    vector = VectorNamed(key)
+    if vector != NoType() {
+        return vector
     }
 
     return Prim(key)
@@ -776,6 +801,7 @@ string Ir(Type type) {
         PtrOf => ir = "ptr"
         CFunOf => ir = "ptr"
         AtomOf => ir = "ptr"
+        VectorOf => ir = VectorIr(type)
         Named => ir = "void"
     }
 
@@ -1087,6 +1113,7 @@ Size Sized(Emit e, Type type) {
         PtrOf => size = Size(8, 8)
         CFunOf => size = Size(8, 8)
         AtomOf => size = Size(8, 8)
+        VectorOf v => size = Size(v.Bits / 8, v.Bits / 8)
         Named => size = Size(0, 1)
     }
 

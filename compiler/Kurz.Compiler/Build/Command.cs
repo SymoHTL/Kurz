@@ -924,8 +924,8 @@ public static partial class Command
     /// and each function a helper of the emitter's that it reaches through such helpers calls (<see cref="IsHelper"/>), defined without
     /// <c>internal</c>, so that the other module links to it by its name, which carries the line of its declaration. Every
     /// other function and global keeps its linkage, so that the optimiser of a release build drops and inlines them inside the object as a
-    /// build does; the code of a program of the compiler written in Kurz names no global of the runtime (that no global is made linkable is
-    /// assumed there).
+    /// build does, but for <c>@kz.cpu</c>, the word of the CPU's features (R18), which the test of an intrinsic's class in a program of the
+    /// compiler written in Kurz loads, the one global of the runtime such a program names.
     /// </summary>
     internal static string Linkable(string ir, int start, int stop, string newline)
     {
@@ -949,7 +949,8 @@ public static partial class Command
             }
         }
 
-        var rest = ir[..start] + "declare void @kz.main()" + newline + ir[stop..];
+        var rest = (ir[..start] + "declare void @kz.main()" + newline + ir[stop..])
+            .Replace(newline + "@kz.cpu = internal global ", newline + "@kz.cpu = global ", StringComparison.Ordinal);
         return InternalDefinition().Replace(rest, m => called.Contains(m.Groups["name"].Value) ? "define " + m.Groups["rest"].Value : m.Value);
     }
 
