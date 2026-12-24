@@ -1,0 +1,80 @@
+// The conditional, the labels of loops and the value of a `loop` (T40, C11, C12).
+
+test "a conditional reads each side on its branch, and its type is the one a side widens to (T40, T23)" {
+    sides = "n = 3\nl = 4L\nprint(n > 2 ? n : l)\n"
+    check(Verdict(sides) == "ok true")
+    check(Writes(sides, "sext i32"))
+    check(Verdict("n = 3\nprint(n > 2 ? n : 0.5)\n") == "ok true")
+    check(Verdict("n = 3\nprint(n > 2 ? 0.5 : n)\n") == "ok true")
+    check(Verdict("n = 3\nint x = n > 2 ? n : 2.5\nprint(x)\n") == "2 type-mismatch")
+    check(Verdict("n = 3\nprint(n > 2 ?\n    n :\n    \"a\")\n") == "4 type-mismatch")
+    check(Verdict("n = 3\nprint(n ? 1 : 2)\n") == "2 type-mismatch")
+}
+
+test "a side of literals or of `null` takes the type of the other side, whichever stands first (T40, L17, N1, N6)" {
+    check(Verdict("byte b = 5\nprint(b > 2 ? 300 : b)\n") == "2 constant-overflow")
+    check(Verdict("byte b = 5\nprint(b > 2 ? b : 300)\n") == "2 constant-overflow")
+    nullable = "n = 3\ns = n > 2 ? null : \"a\{n}\"\nprint(s ?? \"none\")\n"
+    check(Verdict(nullable) == "ok true")
+    check(Verdict("n = 3\ns = n > 2 ? \"a\{n}\" : null\nprint(s ?? \"none\")\n") == "ok true")
+    check(Verdict("n = 3\ns = n > 2 ? null : null\nprint(s)\n") == "2 type-mismatch")
+}
+
+test "each side holds what the condition shows on its branch, and after it holds what both keep (T40, N3)" {
+    find = "string? Find(int n) => n > 0 ? \"a\{n}\" : null\nv = Find(1)\n"
+    check(Verdict("{find}print(v != null ? v.Bytes.Count : 0)\n") == "ok true")
+    check(Verdict("{find}print(v == null ? v.Bytes.Count : 0)\n") == "3 nullable-unchecked")
+    check(Verdict("{find}n = v != null ? 1 : 0\nprint(v.Bytes.Count + n)\n") == "4 nullable-unchecked")
+}
+
+test "a `?` before a `[` on its line starts no conditional, and in a hole the first `:` starts the format (T40, N5, L6)" {
+    check(Verdict("n = 3\nprint((n > 2 ? ([1]) : ([2, 3])).Count)\n") == "ok true")
+    check(Verdict("n = 3\nprint(\"\{n > 2 ? 1 : 2}\")\n") == "2 syntax")
+    check(Verdict("n = 3\nprint(\"\{(n > 2 ? 1 : 2)}\")\n") == "ok true")
+}
+
+test "a conditional is no statement, and a `:` after a statement on its line is `syntax` (T40, L2)" {
+    check(Verdict("n = 7\nn > 5 ? n : 0\n") == "2 syntax")
+    check(Verdict("n = 7\nxs = n > 5 ? [1] : [2, 3]\nprint(xs.Count)\n") == "2 syntax")
+    check(Verdict("n = 7\nif n > 5 \{\n    n > 5 ? n : 0\n}\n") == "3 syntax")
+    check(Verdict("n = 7\nn > 5\n") == "2 not supported")
+}
+
+test "a jump by a label leaves or goes on with the loop that carries it (C12)" {
+    check(Verdict("a: for i in 1..3 \{\n    for k in 1..3 \{\n        if k == i \{\n            continue a\n        }\n        print(k)\n    }\n}\n") == "ok true")
+    check(Verdict("a: for i in 1..3 \{\n    a: while i > 5 \{\n        break\n    }\n}\n") == "2 duplicate-label")
+    check(Verdict("a: for i in 1..2 \{\n    print(i)\n}\na: for i in 1..2 \{\n    print(i)\n}\n") == "ok true")
+    check(Verdict("n = 1\nn: loop \{\n    break\n}\nprint(n)\n") == "2 label-shares-name")
+    check(Verdict("int F() => 1\nF: loop \{\n    break\n}\nprint(F())\n") == "2 label-shares-name")
+    check(Verdict("loop \{\n    continue up\n}\n") == "2 unknown-label")
+    check(Verdict("a: print(1)\n") == "1 label-not-loop")
+    check(Verdict("x = a: loop \{\n    break a 1\n} + 1\nprint(x)\n") == "1 label-not-loop")
+    check(Verdict("a: for i in 1..3 \{\n    print(i)\n    continue a 5\n}\n") == "3 syntax")
+}
+
+test "a lambda in a loop reaches no loop around it, by a label neither (C7, C12)" {
+    check(Verdict("a: for i in 1..3 \{\n    f = () => \{\n        break a\n    }\n    f()\n}\n") == "3 break-outside-loop")
+}
+
+test "a `while true` ends through a `break` by its label in a loop inside it alone (F3, C12)" {
+    check(Verdict("int F() \{\n    a: while true \{\n        loop \{\n            break a\n        }\n    }\n}\nprint(F())\n") == "1 missing-return")
+    check(Verdict("int F() \{\n    while true \{\n        loop \{\n            break\n        }\n    }\n}\nprint(F())\n") == "ok true")
+}
+
+test "the breaks of a `loop` give its value, of the type around it or of the first of them (C11)" {
+    check(Verdict("mut n = 0\nx = loop \{\n    n = n + 1\n    if n > 3 \{\n        break \"a\{n}\"\n    }\n}\nprint(x)\n") == "ok true")
+    check(Verdict("mut n = 0\ndouble x = loop \{\n    n = n + 1\n    if n > 3 \{\n        break 2.5\n    }\n    break 1\n}\nprint(x)\n") == "ok true")
+    check(Verdict("mut n = 0\nx = loop \{\n    n = n + 1\n    if n > 3 \{\n        break 2.5\n    }\n    break 1\n}\nprint(x)\n") == "7 type-mismatch")
+    check(Verdict("x = loop \{\n    break null\n}\nprint(x)\n") == "2 type-mismatch")
+    check(Verdict("x = loop \{\n    break\n}\nprint(x)\n") == "1 syntax")
+    check(Verdict("mut n = 0\nloop \{\n    n = n + 1\n    if n > 3 \{\n        break 4\n    }\n    break\n}\n") == "7 break-value")
+    check(Verdict("while true \{\n    break 4\n}\n") == "2 break-value")
+}
+
+test "`loop` is a name but before a `\{` outside a header (L12, C11)" {
+    check(Verdict("loop = true\nif loop \{\n    print(1)\n}\nwhile loop \{\n    break\n}\n") == "ok true")
+}
+
+test "a `loop` inside a larger expression, whose body could change what stands before it, is not read (C11, M7)" {
+    check(Verdict("x = 1 + loop \{\n    break 2\n}\nprint(x)\n") == "1 not supported")
+}

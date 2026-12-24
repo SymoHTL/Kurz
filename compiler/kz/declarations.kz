@@ -657,7 +657,7 @@ Type CFunctionType(Emit e, string id) {
 void | Fail BuiltIns(Emit e) {
     tokens = Lex(BuiltInText().Bytes, 1)
     mut named = Map<string, int>()
-    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens), false), mut named, e.Files)
+    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens), false, List<string>(), 0), mut named, e.Files)
     for x in program.Enums {
         if !e.EnumAt.ContainsKey(x.Id) && !e.RecordAt.ContainsKey(x.Id) {
             e.EnumAt[x.Id] = e.Enums.Count
@@ -1662,6 +1662,7 @@ bool NamesState(Emit e, Expr x) {
         Member m => found = e.StaticAt.ContainsKey("{Root(m.Target)}.{m.Id}")
         Unary u => found = NamesState(e, u.Operand)
         Binary b => found = NamesState(e, b.Left) || NamesState(e, b.Right)
+        Either c => found = NamesState(e, c.Condition) || NamesState(e, c.Then) || NamesState(e, c.Else)
         Call c => {
             for a in c.Args {
                 found = found || NamesState(e, a)

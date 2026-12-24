@@ -1,0 +1,156 @@
+// ---- the conditional operator (T40) ----------------------------------------------------------------------------------------
+
+// T40: one side of `c ? a : b` as it was read: its value, what holds at its end, and the place it stands in as a value of its own type.
+data Side(Type Type, Map<string, int> Known, string Slot)
+
+// T40: `c ? a : b`, as the C# checker's `CheckConditional` reads it: the condition a `bool` (C3), and each side read, and run, on its branch
+// alone, with what the condition shows there (N3); after it holds what both sides keep. Where no type stands around it, a side of literals
+// alone, or of `null`, beside one that is neither is read second and takes the type of the first (L17, N1), and the type of the whole is the
+// one the other widens to (T8, T23), else `type-mismatch` at the side after the `:`, where it starts (E1). A value of its own, a loose value
+// of the region.
+Value | Fail EmitEither(Emit e, Either c, Type want) {
+    ran = e.Ran
+    condition = Condition(e, c.Condition)
+    tested = e.Known
+    whenTrue = Both(tested, Unweakened(e, Showing(e, condition, true), ran))
+    whenFalse = Both(tested, Unweakened(e, Showing(e, condition, false), ran))
+    then = Label(e)
+    other = Label(e)
+    joins = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {condition.Ir}, label %{then}, label %{other}")
+    mut first = c.Then
+    mut second = c.Else
+    mut firstAt = then
+    mut secondAt = other
+    mut firstKnown = whenTrue
+    mut secondKnown = whenFalse
+    if want == NoType() && IsNullName(c.Then) && IsNullName(c.Else) {
+        return Fail(StartOf(c.Then), "type-mismatch", "`null` where no nullable type stands (N6, T40)")
+    }
+
+    swapped = want == NoType() && TakesOther(c.Then, c.Else)
+    if swapped {
+        first = c.Else
+        second = c.Then
+        firstAt = other
+        secondAt = then
+        firstKnown = whenFalse
+        secondKnown = whenTrue
+    }
+
+    one = EmitSide(e, first, firstAt, firstKnown, want, true, c.Line)
+    Line(e, "  br label %{joins}")
+    mut reach = want
+    if want == NoType() && IsNullName(second) {
+        // R10, N1: beside `null`, a pointer takes it itself, and a side of another type is nullable
+        reach = one.Type
+        if !IsPointer(one.Type) {
+            reach = Nullable(e, one.Type)
+        }
+    } else if want == NoType() && TakesOther(second, first) {
+        reach = one.Type
+    }
+
+    two = EmitSide(e, second, secondAt, secondKnown, reach, want != NoType(), c.Line)
+    mut result = want
+    if want == NoType() {
+        if Assignable(e, one.Type, two.Type) {
+            result = two.Type
+        } else if Assignable(e, two.Type, one.Type) {
+            result = one.Type
+        } else {
+            return Fail(StartOf(c.Else), "type-mismatch", "one side of `c ? a : b` is {Article(one.Type)} and the other {Article(two.Type)}, neither of which widens to the other (T40)")
+        }
+    }
+
+    slot = NewSlot(e, Ir(result))
+    Joined(e, two, slot, result, done)
+    Open(e, joins)
+    Joined(e, one, slot, result, done)
+    Open(e, done)
+    e.Known = Common(one.Known, two.Known)
+    return Loose(e, Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false))
+}
+
+// T40: whether a side is read after the other and takes its type: `null` beside a side that is not `null` (N6), and a side of literals alone
+// beside one that is neither (L17), as the C# checker's `TakesOther`.
+bool TakesOther(Expr side, Expr other) {
+    if IsNullName(side) {
+        return !IsNullName(other)
+    }
+
+    return (Literal(side) || UnitOnly(side)) && !Literal(other) && !UnitOnly(other) && !IsNullName(other)
+}
+
+// T40: a side, read where its branch starts with the type `want`, a value of that type where it stands around the whole (`fits`), while a side
+// of literals that takes the other's type keeps its own where that one does not hold it, `0.5` beside an `int`; a call with a `void` success is
+// `syntax` where the side starts (O10). The place its value stands in holds a count of its own.
+Side | Fail EmitSide(Emit e, Expr side, string at, Map<string, int> known, Type want, bool fits, int line) {
+    Open(e, at)
+    e.Known = known
+    if NewGuards(e).Count > 0 {
+        return Unsupported(line, "a side of `c ? a : b` that a test of a class of instructions guards")
+    }
+
+    Enter(e)
+    value = Owned(e, Given(e, side, want))
+    if value.Type == VoidType() {
+        return Fail(StartOf(side), "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    if value.Type == NoType() {
+        return Unsupported(StartOf(side), "a side of `c ? a : b` with no type")
+    }
+
+    mut given = value
+    if fits && want != NoType() {
+        given = Coerce(e, value, want, StartOf(side))
+    }
+
+    slot = NewSlot(e, Ir(given.Type))
+    Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {slot}")
+    Leave(e)
+    return Side(given.Type, e.Known, slot)
+}
+
+// T40: a side's value, given to the place of the whole as a value of its type, its count with it.
+void Joined(Emit e, Side side, string slot, Type result, string done) {
+    value = Value(side.Type, Got(e, "load {Ir(side.Type)}, ptr {side.Slot}"), false)
+    given = Convert(e, value, result)
+    Line(e, "  store {Ir(result)} {given.Ir}, ptr {slot}")
+    Line(e, "  br label %{done}")
+}
+
+// E1: the line an expression starts at, as the C# checker's `BoundLine` finds it: an operator's at its left side, a member's, an item's and a
+// `with`'s at the value before it, a postfix `else`'s at its call.
+int StartOf(Expr x) {
+    mut line = LineOf(x)
+    match x {
+        Binary b => line = StartOf(b.Left)
+        Either c => line = StartOf(c.Condition)
+        Member m => line = StartOf(m.Target)
+        Rescue r => line = StartOf(r.Target)
+        Call c => {
+            after = c.Callee.StartsWith(".") || c.Callee.StartsWith("?") || (c.Callee.StartsWith("[") && c.Callee != "[") || IsWith(c.Callee)
+            if after && c.Args.Count > 0 {
+                line = StartOf(c.Args[0])
+            }
+        }
+        else => line = LineOf(x)
+    }
+
+    return line
+}
+
+// T40, C3: the type that stands around an expression where it is a conditional, whose sides take it, and none for another, which its reader
+// judges.
+Type Around(Expr x, Type want) {
+    mut type = NoType()
+    match x {
+        Either => type = want
+        else => type = NoType()
+    }
+
+    return type
+}

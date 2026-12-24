@@ -331,7 +331,7 @@ int StatementFlow(Stmt s) {
                         if !t.Value {
                             flow = 0
                         } else {
-                            breaks = Breaks(w.Body)
+                            breaks = Breaks(w.Body, w.Label, false)
                             if breaks == 0 {
                                 flow = 1
                             } else if breaks == 1 {
@@ -395,39 +395,54 @@ int Branches(Expr condition, int then, int other) {
 // Whether a `while true` has a `break` of its own: none (0), one that is reached (1), or one in an `if` whose condition this compiler
 // does not judge (2); a `break` of a loop inside it is that loop's. A `break` in an arm of a postfix `else` of a call a statement
 // holds, in its value, its condition, its subject or a `for`'s range, is the loop's too (O5, HeldBreaks), as the C# checker's flow
-// reads it.
-int Breaks(Block b) {
+// reads it. In a loop inside it (`inner`), a `break` is its own by its label alone (C12).
+int Breaks(Block b, string label, bool inner) {
+    if inner && label == "" {
+        return 0
+    }
+
     mut found = 0
     for s in b.Items {
         mut f = 0
         match s {
-            Break => f = 1
-            RawBlock r => f = Breaks(r.Body)
+            Break k => {
+                f = HeldBreaks(k.Value, label, inner)
+                if (k.Label == "" && !inner) || (k.Label != "" && k.Label == label) {
+                    f = Max(f, 1)
+                }
+            }
+            RawBlock r => f = Breaks(r.Body, label, inner)
             If x => {
-                inner = Max(Breaks(x.Then), Breaks(x.Else))
-                if inner > 0 && !Dynamic(x.Condition) {
+                f = Max(Breaks(x.Then, label, inner), Breaks(x.Else, label, inner))
+                if f > 0 && !Dynamic(x.Condition) {
                     f = 2
-                } else {
-                    f = inner
                 }
 
-                f = Max(f, HeldBreaks(x.Condition))
+                f = Max(f, HeldBreaks(x.Condition, label, inner))
             }
             MatchStmt m => {
-                f = HeldBreaks(m.Subject)
+                f = HeldBreaks(m.Subject, label, inner)
                 for arm in m.Arms {
-                    f = Max(f, Breaks(arm.Body))
+                    f = Max(f, Breaks(arm.Body, label, inner))
                 }
             }
-            Handle h => f = HeldBreaks(h.Value)
-            Print p => f = HeldBreaks(p.Value)
-            Run r => f = HeldBreaks(r.Target)
-            Assign a => f = HeldBreaks(a.Value)
-            SetField t => f = HeldBreaks(t.Value)
-            Declare d => f = HeldBreaks(d.Value)
-            Return r => f = HeldBreaks(r.Value)
-            Throw t => f = HeldBreaks(t.Value)
-            For l => f = Max(HeldBreaks(l.From), HeldBreaks(l.To))
+            Handle h => f = HeldBreaks(h.Value, label, inner)
+            Print p => f = HeldBreaks(p.Value, label, inner)
+            Run r => f = HeldBreaks(r.Target, label, inner)
+            Assign a => f = HeldBreaks(a.Value, label, inner)
+            SetField t => f = HeldBreaks(t.Value, label, inner)
+            Declare d => f = HeldBreaks(d.Value, label, inner)
+            Return r => f = HeldBreaks(r.Value, label, inner)
+            Throw t => f = HeldBreaks(t.Value, label, inner)
+            While w => {
+                f = Breaks(w.Body, label, true)
+                if f > 0 && !Dynamic(w.Condition) && !IsTruth(w.Condition) {
+                    f = 2
+                }
+
+                f = Max(f, HeldBreaks(w.Condition, label, true))
+            }
+            For l => f = Max(Breaks(l.Body, label, true), Max(HeldBreaks(l.From, label, inner), HeldBreaks(l.To, label, inner)))
             else => f = 0
         }
 
@@ -441,33 +456,35 @@ int Breaks(Block b) {
 // of such an arm counts as one the loop around the call takes, reached (1) as one in an `if` of a condition read when the program
 // runs is; a call's arguments, an operand, a member's target, a valued `match`'s subject and values and a string's holes are walked,
 // 0 for the rest.
-int HeldBreaks(Expr x) {
+int HeldBreaks(Expr x, string label, bool inner) {
     mut found = 0
     match x {
         Rescue r => {
-            found = HeldBreaks(r.Target)
+            found = HeldBreaks(r.Target, label, inner)
             for arm in r.Arms {
-                found = Max(found, Max(Breaks(arm.Body), HeldBreaks(arm.Result)))
+                found = Max(found, Max(Breaks(arm.Body, label, inner), HeldBreaks(arm.Result, label, inner)))
             }
         }
         Call c => {
             for a in c.Args {
-                found = Max(found, HeldBreaks(a))
+                found = Max(found, HeldBreaks(a, label, inner))
             }
         }
-        Unary u => found = HeldBreaks(u.Operand)
-        Binary b => found = Max(HeldBreaks(b.Left), HeldBreaks(b.Right))
-        Member m => found = HeldBreaks(m.Target)
+        Unary u => found = HeldBreaks(u.Operand, label, inner)
+        Binary b => found = Max(HeldBreaks(b.Left, label, inner), HeldBreaks(b.Right, label, inner))
+        Member m => found = HeldBreaks(m.Target, label, inner)
+        Either c => found = Max(HeldBreaks(c.Condition, label, inner), Max(HeldBreaks(c.Then, label, inner), HeldBreaks(c.Else, label, inner)))
+        Endless l => found = Breaks(Block(l.Body), label, true)
         MatchExpr m => {
-            found = HeldBreaks(m.Subject)
+            found = HeldBreaks(m.Subject, label, inner)
             for arm in m.Arms {
-                found = Max(found, HeldBreaks(arm.Result))
+                found = Max(found, HeldBreaks(arm.Result, label, inner))
             }
         }
         Interp s => {
             for p in s.Parts {
                 if p.Hole {
-                    found = Max(found, HoleBreaks(p, s.Line))
+                    found = Max(found, HoleBreaks(p, s.Line, label, inner))
                 }
             }
         }
@@ -479,12 +496,23 @@ int HeldBreaks(Expr x) {
 
 // O5, L6: the `HeldBreaks` of a hole's expression, parsed again as the emitter parses it (`ParseHole`); `ParseTemplate` parsed every
 // hole before, so none fails here, and one that did would give 2.
-int HoleBreaks(Part p, int line) {
+int HoleBreaks(Part p, int line, string label, bool inner) {
     hole = ParseHole(p, line) else {
         Fail => return 2
     }
 
-    return HeldBreaks(hole)
+    return HeldBreaks(hole, label, inner)
+}
+
+// Whether an expression is the literal `true`.
+bool IsTruth(Expr x) {
+    mut truth = false
+    match x {
+        Truth t => truth = t.Value
+        else => truth = false
+    }
+
+    return truth
 }
 
 int Max(int a, int b) {
@@ -496,7 +524,7 @@ int Max(int a, int b) {
 }
 
 // Whether an expression's value depends on a variable or a call, and so is no constant the C# checker folds: a name that starts
-// with a lowercase letter, a call, a `match`.
+// with a lowercase letter, a call, a `match`, a conditional.
 bool Dynamic(Expr x) {
     mut dynamic = false
     match x {
@@ -505,6 +533,8 @@ bool Dynamic(Expr x) {
         MatchExpr => dynamic = true
         Rescue => dynamic = true
         Lambda => dynamic = true
+        Either => dynamic = true
+        Endless => dynamic = true
         Unary u => dynamic = Dynamic(u.Operand)
         Binary b => dynamic = Dynamic(b.Left) || Dynamic(b.Right)
         Member m => dynamic = Dynamic(m.Target) || IsClassTest(m)
@@ -651,44 +681,8 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
         If x => EmitIf(e, x, exit, again)
         While => Looped(e, s, exit, again)
         For => Looped(e, s, exit, again)
-        Break b => {
-            if exit == "" {
-                return Fail(b.Line, "break-outside-loop", "`break` stands outside every loop (C7)")
-            }
-
-            if exit == "while-condition" {
-                return Fail(b.Line, "break-outside-loop", "`break` in a `while`'s condition, which each round reads (C7, O5)")
-            }
-
-            Leaving(e, e.LoopRegion, e.LoopDepth)
-            Line(e, "  br label %{exit}")
-            // N3: what holds after the loop, from a `break` a path reaches or one this compiler does not decide, its way kept for
-            // the loop's Meet, as EmitIf hands its branches' ways to it
-            if e.Gone != 1 {
-                e.Breaks.Add(Jump(e.Known, e.Gone))
-            }
-
-            Ended(e)
-        }
-        Continue k => {
-            if again == "" {
-                return Fail(k.Line, "break-outside-loop", "`continue` stands outside every loop (C7)")
-            }
-
-            if again == "while-condition" {
-                return Fail(k.Line, "break-outside-loop", "`continue` in a `while`'s condition, which each round reads (C7, O5)")
-            }
-
-            Leaving(e, e.LoopRegion, e.LoopDepth)
-            Line(e, "  br label %{again}")
-            // N3: what holds at the loop's head, from a `continue` a path reaches or one this compiler does not decide, its way kept
-            // for the loop's Meet
-            if e.Gone != 1 {
-                e.Continues.Add(Jump(e.Known, e.Gone))
-            }
-
-            Ended(e)
-        }
+        Break b => EmitBreak(e, b, exit)
+        Continue k => EmitContinue(e, k, again)
         Return r => EmitReturn(e, r)
         MatchStmt m => {
             EmitMatch(e, m.Line, m.Subject, m.Arms, false, NoType(), exit, again)
@@ -722,6 +716,7 @@ Expr StatedBy(Stmt s) {
         Return r => stated = r.Value
         If x => stated = x.Condition
         While w => stated = w.Condition
+        Break b => stated = b.Value
         else => stated = Truth(0, false)
     }
 
@@ -895,13 +890,8 @@ void | Fail EmitWhile(Emit e, While w, string exit, string again) {
     e.Gone = Unreached(gone, way)
     Line(e, "  br i1 {condition.Ir}, label %{body}, label %{done}")
     Open(e, body)
-    region = e.LoopRegion
-    depth = e.LoopDepth
-    e.LoopRegion = e.Regions.Count
-    e.LoopDepth = e.Depth
+    Into(e, w.Label, w.Kind, done, head)
     Scoped(e, w.Body, done, head)
-    e.LoopRegion = region
-    e.LoopDepth = depth
     Line(e, "  br label %{head}")
     Open(e, done)
     e.Gone = gone
@@ -911,52 +901,48 @@ void | Fail EmitWhile(Emit e, While w, string exit, string again) {
 // N3: what held at a `break` or a `continue`, and the way to it, one a path reaches (0) or one this compiler does not decide (2).
 data Jump(Map<string, int> Known, int Way)
 
-// N3: a loop's reading as it starts at its head: what held before it, or the head `Looped` gave the loop of this line, and the
-// `break`s and `continue`s of the loop around it, kept aside while its own are read.
-data Entered(Map<string, int> Head, List<Jump> Breaks, List<Jump> Continues)
-
-Entered Rounds(Emit e, int line) {
+// N3: a loop's reading as it starts at its head: what held before it, or the head `Looped` gave the loop of this line.
+Map<string, int> Rounds(Emit e, int line) {
     if e.HeadAt == line {
         e.Known = e.Head
         e.HeadAt = 0
     }
 
-    round = Entered(e.Known, e.Breaks, e.Continues)
-    e.Breaks = List<Jump>()
-    e.Continues = List<Jump>()
-    return round
+    return e.Known
 }
 
 // C5, C6, C8, N3: a loop's reading as it ends, as the C# checker's `CheckLoop` reads it: `LoopNext`, its head less what a round leaves
 // nullable at a `continue` or at the end of its body, whose way is `end`; and after the loop `leaving`, what holds where its condition
 // ends it, which a way `ends` reaches, joined with what held at each `break`; each `break` and `continue` joins by its own way (Meet).
-void | Fail LoopEnded(Emit e, Entered round, Map<string, int> tested, Map<string, int> leaving, int ends, int end, int line) {
+// The loop is the last of those around the code, and leaves them.
+void | Fail LoopEnded(Emit e, Map<string, int> round, Map<string, int> tested, Map<string, int> leaving, int ends, int end, int line) {
     mut rounds = List<Map<string, int>>()
     mut flows = List<int>()
-    for k in e.Continues {
+    left = e.Loops[e.Loops.Count - 1]
+    e.Loops.RemoveAt(e.Loops.Count - 1)
+    Gave(e, left, line)
+    for k in left.Continues {
         rounds.Add(k.Known)
         flows.Add(k.Way)
     }
 
     rounds.Add(e.Known)
     flows.Add(end)
-    next = Meet(rounds, flows, round.Head)
+    next = Meet(rounds, flows, round)
     mut leaves = [leaving]
     mut ways = [ends]
-    for b in e.Breaks {
+    for b in left.Breaks {
         leaves.Add(b.Known)
         ways.Add(b.Way)
     }
 
     after = Meet(leaves, ways, tested)
-    e.Breaks = round.Breaks
-    e.Continues = round.Continues
     if !next.Sure || !after.Sure {
         return Unsupported(line, Undecided())
     }
 
-    e.Head = round.Head
-    e.LoopNext = Common(round.Head, next.Known)
+    e.Head = round
+    e.LoopNext = Common(round, next.Known)
     e.Known = after.Known
 }
 
@@ -967,6 +953,7 @@ void | Fail LoopEnded(Emit e, Entered round, Map<string, int> tested, Map<string
 // from a head that may hold less (Unstood).
 void | Fail Looped(Emit e, Stmt s, string exit, string again) {
     line = StatementLine(s)
+    LabelAllowed(e, s)
     if e.Known.Count == 0 {
         Looping(e, s, exit, again)
         return
@@ -1016,7 +1003,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Takes, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced, e.Stated, e.Uses, e.Derived, e.Making, e.Generics, e.GenericAt, e.Opaque, e.Bound, e.Copies, e.CopyAt, e.Drafting, e.Passed, e.Forming)
+Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.Loops, e.Gift, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Takes, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced, e.Stated, e.Uses, e.Derived, e.Making, e.Generics, e.GenericAt, e.Opaque, e.Bound, e.Copies, e.CopyAt, e.Drafting, e.Passed, e.Forming)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -1067,8 +1054,8 @@ void Restored(Emit e, Emit s) {
     e.TypeMeta = s.TypeMeta
     e.Held = s.Held
     e.Regions = s.Regions
-    e.LoopRegion = s.LoopRegion
-    e.LoopDepth = s.LoopDepth
+    e.Loops = s.Loops
+    e.Gift = s.Gift
     e.Kept = s.Kept
     e.Counts = s.Counts
     e.CountAt = s.CountAt
@@ -1095,8 +1082,6 @@ void Restored(Emit e, Emit s) {
     e.Copies = s.Copies
     e.CopyAt = s.CopyAt
     e.Passed = s.Passed
-    e.Breaks = s.Breaks
-    e.Continues = s.Continues
     e.TestIr = s.TestIr
     e.WhenTrue = s.WhenTrue
     e.WhenFalse = s.WhenFalse

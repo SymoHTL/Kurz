@@ -386,10 +386,7 @@ void | Fail EmitForInMap(Emit e, For f, Value map) {
     each = OpenSlots(e, map.Ir, map.Type, false, exit)
     k = EntryKey(e, map.Type, each.Slot)
     v = EntryValue(e, map.Type, each.Slot)
-    region = e.LoopRegion
-    depth = e.LoopDepth
-    e.LoopRegion = e.Regions.Count
-    e.LoopDepth = e.Depth
+    Into(e, f.Label, 0, exit, each.Onward)
     round = Rounds(e, f.Line)
     Push(e)
     keySlot = Declared(e, f.Id, key, false, 2, f.Line)
@@ -398,9 +395,7 @@ void | Fail EmitForInMap(Emit e, For f, Value map) {
     Line(e, "  store {Ir(value)} {v}, ptr {valueSlot}")
     EmitBlock(e, f.Body, exit, each.Onward)
     Pop(e)
-    LoopEnded(e, round, round.Head, round.Head, 0, Flow(f.Body), f.Line)
-    e.LoopRegion = region
-    e.LoopDepth = depth
+    LoopEnded(e, round, round, round, 0, Flow(f.Body), f.Line)
     CloseSlots(e, each)
 }
 

@@ -59,6 +59,8 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
         Rescue r => v = Loose(e, EmitRescue(e, r, false))
         Interp s => v = EmitInterp(e, s)
         Lambda l => v = Loose(e, EmitLambda(e, l, want))
+        Either c => v = EmitEither(e, c, want)
+        Endless l => v = EmitEndless(e, l, want)
     }
 
     // M7: a value that can hold no function keeps no lambda, as a borrow of Rust's closure ends with a call whose result does not hold it

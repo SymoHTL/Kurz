@@ -1,6 +1,6 @@
 // ---- the parser -----------------------------------------------------------------------------------------------------------
 
-class Cursor(List<Token> Tokens, mut int Pos, mut int Last, List<string> CNames, mut bool NoLambda)
+class Cursor(List<Token> Tokens, mut int Pos, mut int Last, List<string> CNames, mut bool NoLambda, mut List<string> Labels, mut int Headers)
 
 // R16: the names a file's blocks of C functions declare, a name before `(` after a type inside the braces of an `extern "C"`, found before
 // the file is parsed, so that a call that stands before the block reads its arguments' names.
@@ -223,6 +223,10 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
             start = c.Pos
             s = ParseStatement(c)
             items.Add(s)
+            if IsSign(Peek(c), ":") {
+                return AfterStatement(Peek(c))
+            }
+
             names = NamesArgs(c, start)
             args = args || names
         }
@@ -869,6 +873,16 @@ void | Fail EndStatement(Cursor c) {
 
     if IsSign(t, ";") {
         return Fail(t.Line, "semicolon", "a `;` ends the statement (L5)")
+    }
+
+    return Unsupported(t.Line, "{Describe(t)} after a statement on its line")
+}
+
+// L2: what stands after a statement on its line: a `:` ends no conditional there and is `syntax`, `n > 5 ? [1] : [2]` among them, whose
+// `?[` reads an item (T40, N5); another token may start a form that is not read.
+Fail AfterStatement(Token t) {
+    if IsSign(t, ":") {
+        return Fail(t.Line, "syntax", "a statement ends where its line ends, found the sign `:` (L2)")
     }
 
     return Unsupported(t.Line, "{Describe(t)} after a statement on its line")
@@ -1722,6 +1736,17 @@ Stmt | Fail ParseStatement(Cursor c) {
         return Unexpected(t)
     }
 
+    if IsName(t) && IsSign(PeekAt(c, 1), ":") {
+        return ParseLabelled(c)
+    }
+
+    if StartsLoop(c, 0) {
+        // C11: a `loop` that is a statement, whose value it drops
+        Take(c)
+        body = ParseBlockAfter(c, t.Line)
+        return While(t.Line, Truth(t.Line, true), body, "", 1)
+    }
+
     word = t.Text
     if word == "pub" {
         return Unsupported(t.Line, "the word `pub`")
@@ -1774,9 +1799,9 @@ Stmt | Fail ParseStatement(Cursor c) {
 
     if word == "while" {
         Take(c)
-        condition = ParseExpr(c)
+        condition = ParseHeader(c)
         body = ParseBlockAfter(c, c.Last)
-        return While(t.Line, condition, body)
+        return While(t.Line, condition, body, "", 0)
     }
 
     if word == "for" {
@@ -1785,12 +1810,12 @@ Stmt | Fail ParseStatement(Cursor c) {
 
     if word == "break" {
         Take(c)
-        return Break(t.Line)
+        return ParseBreak(c, t.Line)
     }
 
     if word == "continue" {
         Take(c)
-        return Continue(t.Line)
+        return ParseContinue(c, t.Line)
     }
 
     if word == "return" {
@@ -1816,7 +1841,7 @@ Stmt | Fail ParseStatement(Cursor c) {
 
     if word == "match" {
         Take(c)
-        subject = ParseExpr(c)
+        subject = ParseHeader(c)
         arms = ParseArms(c, t.Line, 0)
         return MatchStmt(t.Line, subject, arms)
     }
@@ -1881,7 +1906,7 @@ Stmt | Fail ParseStatement(Cursor c) {
         Take(c)
         Take(c)
         SkipNewlines(c)
-        value = ParseExpr(c)
+        value = ParseAssigned(c)
         return Assign(t.Line, word, value)
     }
 
@@ -1915,6 +1940,15 @@ Stmt | Fail ParseStatement(Cursor c) {
 
     if IsSign(after, "[") {
         return ParseItemWrite(c)
+    }
+
+    if after.Kind == Tk.Sign && !Ends(after) {
+        // T40: a conditional on its own is no statement, since its value goes nowhere
+        whole = ParseExpr(c)
+        match whole {
+            Either e => return Fail(t.Line, "syntax", "a conditional is no statement: its value goes nowhere (T40)")
+            else => return Unexpected(after)
+        }
     }
 
     return Unexpected(after)
@@ -2135,7 +2169,7 @@ Stmt | Fail ParseDeclare(Cursor c) {
 // `if`, its condition and its block (C1), and `else` or `else if` after the closing brace on its line (C2).
 Stmt | Fail ParseIf(Cursor c) {
     word = Take(c)
-    condition = ParseExpr(c)
+    condition = ParseHeader(c)
     then = ParseBlockAfter(c, c.Last)
     mut other = Block(List<Stmt>())
     if IsWord(Peek(c), "else") {
@@ -2180,18 +2214,22 @@ Stmt | Fail ParseFor(Cursor c) {
         return Unexpected(within)
     }
 
+    c.Headers = c.Headers + 1
     from = ParseAdditive(c)
+    c.Headers = c.Headers - 1
     range = Peek(c)
     if !IsSign(range, "..") && !IsSign(range, "..<") {
         body = ParseBlockAfter(c, c.Last)
-        return For(word.Line, name.Text, second, from, Num(0, 0, "", "", ""), false, 0, body)
+        return For(word.Line, name.Text, second, from, Num(0, 0, "", "", ""), false, 0, body, "")
     }
 
     Take(c)
     SkipNewlines(c)
+    c.Headers = c.Headers + 1
     to = ParseAdditive(c)
+    c.Headers = c.Headers - 1
     body = ParseBlockAfter(c, c.Last)
-    return For(word.Line, name.Text, second, from, to, range.Text == "..", range.Line, body)
+    return For(word.Line, name.Text, second, from, to, range.Text == "..", range.Line, body, "")
 }
 
 // C1, C4, C9, O5: the arms of a `match` or of a postfix `else`, between braces that open on the line of `match` or `else`,
@@ -2461,7 +2499,7 @@ Block | Fail ParseBlockBody(Cursor c) {
             }
 
             if !Ends(u) && !IsSign(u, "}") {
-                return Unsupported(u.Line, "{Describe(u)} after a statement on its line")
+                return AfterStatement(u)
             }
         }
     }
@@ -2527,7 +2565,30 @@ List<Expr> | Fail ArgumentsRead(Cursor c, string callee) {
     return arguments
 }
 
-Expr | Fail ParseExpr(Cursor c) => ParseCoalesce(c)
+// T40: `c ? a : b` binds less tightly than `??` and groups to the right, as in C#; the line goes on after the `?` and after the `:` (L4).
+Expr | Fail ParseExpr(Cursor c) {
+    condition = ParseCoalesce(c)
+    if !IsSign(Peek(c), "?") {
+        return condition
+    }
+
+    question = Take(c)
+    SkipNewlines(c)
+    then = ParseExpr(c)
+    colon = Take(c)
+    if colon.Kind == Tk.End || colon.Kind == Tk.Newline {
+        // L6: in a hole of a string the first `:` outside brackets starts the hole's format, so none stands here
+        return Fail(question.Line, "syntax", "a `?` without the `:` of `c ? a : b` (T40)")
+    }
+
+    if !IsSign(colon, ":") {
+        return Unexpected(colon)
+    }
+
+    SkipNewlines(c)
+    other = ParseExpr(c)
+    return Either(question.Line, condition, then, other)
+}
 
 // The levels of T18 as C# binds them, lowest first: `??` (N4), which groups to the right, `||`, `&&`, `==` and `!=`, the
 // comparisons, `+` and `-`, then `*`, `/` and `%`; a line that ends in an operator goes on (L4).
@@ -2957,7 +3018,12 @@ Expr | Fail ParseAtom(Cursor c) {
     }
 
     if StartsLambda(c) {
-        return ParseLambda(c)
+        // C7, C12: no loop around a lambda is one of the code in it, so no label of one either
+        labels = c.Labels
+        c.Labels = List<string>()
+        lambda = ParseLambda(c)
+        c.Labels = labels
+        return lambda
     }
 
     t = Take(c)
@@ -3008,16 +3074,25 @@ Expr | Fail ParseAtom(Cursor c) {
         return Name(t.Line, "this")
     }
 
+    if IsWord(t, "loop") && IsSign(Peek(c), "\{") && c.Headers == 0 {
+        // C11
+        body = ParseBlockAfter(c, t.Line)
+        return Endless(t.Line, "", body.Items)
+    }
+
     if IsWord(t, "match") {
-        subject = ParseExpr(c)
+        subject = ParseHeader(c)
         arms = ParseArms(c, t.Line, 1)
         return MatchExpr(t.Line, subject, arms)
     }
 
     if IsSign(t, "(") {
+        headers = c.Headers
+        c.Headers = 0
         SkipNewlines(c)
         inner = ParseExpr(c)
         SkipNewlines(c)
+        c.Headers = headers
         close = Take(c)
         if !IsSign(close, ")") {
             return Unexpected(close)
@@ -3110,7 +3185,8 @@ Expr | Fail ParseHole(Part p, int line) {
 
 // L6: the expression of a hole, read from its own tokens, on the line of its literal. A hole of more than one expression is `syntax`.
 Expr | Fail HoleOn(List<Token> tokens, int line, List<string> cNames) {
-    inner = Cursor(tokens, 0, line, cNames, false)
+    // C12: the labels of the loops around the string are not known here, which `?` stands for (ParseBreak)
+    inner = Cursor(tokens, 0, line, cNames, false, ["?"], 0)
     value = ParseExpr(inner)
     if Peek(inner).Kind != Tk.End {
         return Fail(line, "syntax", "an interpolation holds one expression (L6)")

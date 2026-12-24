@@ -476,6 +476,16 @@ Type ArgumentType(Emit e, Expr x) {
                 type = LongType()
             }
         }
+        Either c => {
+            // T40: the type both sides have, a side of literals alone that of the other
+            then = ArgumentType(e, c.Then)
+            other = ArgumentType(e, c.Else)
+            if then == other || (Literal(c.Else) && !Literal(c.Then) && IsInteger(then)) {
+                type = then
+            } else if Literal(c.Then) && !Literal(c.Else) && IsInteger(other) {
+                type = other
+            }
+        }
         else => type = NoType()
     }
 

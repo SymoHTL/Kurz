@@ -133,6 +133,10 @@ data Call(int Line, string Callee, List<Expr> Args)
 data Unary(int Line, string Op, Expr Operand)
 data Binary(int Line, string Op, Expr Left, Expr Right)
 data Member(int Line, Expr Target, string Id)
+// T40: `c ? a : b`, at the line of the `?`.
+data Either(int Line, Expr Condition, Expr Then, Expr Else)
+// C11, C12: `loop { ... }` used as a value, with its label or the empty string.
+data Endless(int Line, string Label, List<Stmt> Body)
 
 // An arm of a `match` or of a postfix `else` (C4, C9, O5): a type, with a name for the value as that type or none (Kind 0); a
 // literal or a value of an enum (Kind 1); or `else`, with a name for what no arm before it matched or none (Kind 2); its body, a
@@ -152,7 +156,7 @@ data Interp(int Line, List<Part> Parts)
 // braces, the `return` of its expression alone, which this compiler makes. The statements stand in it with no `Block` around them, the
 // shape of those tried that the C# compiler checks this file in the least time with.
 data Lambda(int Line, List<Param> Params, bool Braced, List<Stmt> Body)
-union Expr(Num, Str, Truth, Name, Call, Unary, Binary, Member, MatchExpr, Rescue, Interp, Lambda)
+union Expr(Num, Str, Truth, Name, Call, Unary, Binary, Member, MatchExpr, Rescue, Interp, Lambda, Either, Endless)
 
 // A1, A17: `print` writes to standard output (1), `eprint` to standard error (2).
 data Print(int Line, Expr Value, int Fd)
@@ -161,10 +165,12 @@ data Assign(int Line, string Id, Expr Value)
 data SetField(int Line, string Root, List<string> Path, Expr Value)
 data Declare(int Line, bool Mut, Type Type, string Id, Expr Value)
 data If(int Line, Expr Condition, Block Then, Block Else)
-data While(int Line, Expr Condition, Block Body)
-data For(int Line, string Id, string Second, Expr From, Expr To, bool Inclusive, int RangeLine, Block Body)
-data Break(int Line)
-data Continue(int Line)
+// C5, C11, C12: a `while` (`Kind` 0) and a `loop`, read as a `while true`, that is a statement (1) or gives a value (2), with its label or the
+// empty string.
+data While(int Line, Expr Condition, Block Body, string Label, int Kind)
+data For(int Line, string Id, string Second, Expr From, Expr To, bool Inclusive, int RangeLine, Block Body, string Label)
+data Break(int Line, string Label, bool Valued, Expr Value)
+data Continue(int Line, string Label)
 data Return(int Line, bool Valued, Expr Value)
 // O6, O7: `throw` and its value, or bare, the case an arm of `else` took.
 data Throw(int Line, bool Valued, Expr Value)
@@ -262,6 +268,8 @@ int LineOf(Expr x) {
         Rescue a => line = a.Line
         Interp a => line = a.Line
         Lambda a => line = a.Line
+        Either a => line = a.Line
+        Endless a => line = a.Line
     }
 
     return line

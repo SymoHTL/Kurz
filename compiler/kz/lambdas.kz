@@ -517,7 +517,7 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
 
 // The state of the function around a lambda, which waits while the lambda's code is written: `Inner` holds what the lambda has in sight, and
 // `From` the place in `Vars` of the variable of the function around it that each stands for.
-class Waits(string Body, string Allocas, List<Var> Vars, Map<string, int> VarAt, List<Value> Held, List<int> Regions, Map<string, int> Known, List<Jump> Breaks, List<Jump> Continues, string Exit, string Again, int Depth, bool InFunction, bool InTest, Type Returns, int LoopRegion, int LoopDepth, int Kept, int Scope, int ScopeFile, int Here, string Traced, Expr Stated, BareCase Bare, bool Whole, int Gone, List<string> Takes, List<Var> Inner, List<int> From)
+class Waits(string Body, string Allocas, List<Var> Vars, Map<string, int> VarAt, List<Value> Held, List<int> Regions, Map<string, int> Known, string Exit, string Again, int Depth, bool InFunction, bool InTest, Type Returns, List<Loop> Loops, int Kept, int Scope, int ScopeFile, int Here, string Traced, Expr Stated, BareCase Bare, bool Whole, int Gone, List<string> Takes, List<Var> Inner, List<int> From)
 
 // F15, N3, N9: puts the emitter at the start of a lambda's code: a state outside a function stays as it is, every other variable in sight gets
 // a stand-in without `mut`, and what was known of a variable not null is known of its stand-in, but for a path a call can change.
@@ -552,7 +552,7 @@ Waits Aside(Emit e) {
         }
     }
 
-    waits = Waits(e.Body, e.Allocas, e.Vars, e.VarAt, e.Held, e.Regions, e.Known, e.Breaks, e.Continues, e.Exit, e.Again, e.Depth, e.InFunction, e.InTest, e.Returns, e.LoopRegion, e.LoopDepth, e.Kept, e.Scope, e.ScopeFile, e.Here, e.Traced, e.Stated, e.Bare, e.Whole, e.Gone, e.Takes, inner, from)
+    waits = Waits(e.Body, e.Allocas, e.Vars, e.VarAt, e.Held, e.Regions, e.Known, e.Exit, e.Again, e.Depth, e.InFunction, e.InTest, e.Returns, e.Loops, e.Kept, e.Scope, e.ScopeFile, e.Here, e.Traced, e.Stated, e.Bare, e.Whole, e.Gone, e.Takes, inner, from)
     e.Body = ""
     e.Allocas = ""
     e.Vars = inner
@@ -560,15 +560,12 @@ Waits Aside(Emit e) {
     e.Held = List<Value>()
     e.Regions = List<int>()
     e.Known = known
-    e.Breaks = List<Jump>()
-    e.Continues = List<Jump>()
     e.Exit = ""
     e.Again = ""
     e.Depth = 0
     e.InFunction = true
     e.InTest = false
-    e.LoopRegion = 0
-    e.LoopDepth = 0
+    e.Loops = List<Loop>()
     e.Kept = 0
     e.Bare = NoBare()
     e.Whole = false
@@ -586,16 +583,13 @@ void Back(Emit e, Waits w) {
     e.Held = w.Held
     e.Regions = w.Regions
     e.Known = w.Known
-    e.Breaks = w.Breaks
-    e.Continues = w.Continues
     e.Exit = w.Exit
     e.Again = w.Again
     e.Depth = w.Depth
     e.InFunction = w.InFunction
     e.InTest = w.InTest
     e.Returns = w.Returns
-    e.LoopRegion = w.LoopRegion
-    e.LoopDepth = w.LoopDepth
+    e.Loops = w.Loops
     e.Kept = w.Kept
     e.Scope = w.Scope
     e.ScopeFile = w.ScopeFile

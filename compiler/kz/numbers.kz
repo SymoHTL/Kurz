@@ -14,7 +14,7 @@ Value | Fail Number(Emit e, Expr x, int line) {
 
 // C3: a condition is a `bool`; N2: a nullable value there is `nullable-unchecked`, as the C# checker's `CheckCondition` reads it.
 Value | Fail Condition(Emit e, Expr x) {
-    v = Evaluate(e, x, NoType())
+    v = Evaluate(e, x, Around(x, BoolType()))
     if IsNullable(e, v.Type) {
         return Fail(LineOf(x), "nullable-unchecked", "{Article(v.Type)} as a condition without a check (N2)")
     }

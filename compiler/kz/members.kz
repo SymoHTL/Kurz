@@ -74,7 +74,7 @@ void | Fail FieldWrite(Emit e, int line, Type type, string slot, List<string> pa
     value = Owned(e, Given(e, x, f.Type))
     first = building && e.Known.ContainsKey("-{f.Id}")
     if building && !first && !f.Mut {
-        if e.LoopDepth > 0 && !e.Known.ContainsKey("+{f.Id}") {
+        if e.Loops.Count > 0 && !e.Known.ContainsKey("+{f.Id}") {
             // the C# compiler gives a second error where the loop may end with no turn
             return Unsupported(line, "an assignment in a loop of a field a constructor assigns")
         }

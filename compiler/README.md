@@ -750,7 +750,13 @@ lambda given to one taking the item's type for a parameter it does not type and,
 `argument-mismatch`, `type-mismatch`, `overflow` of a sum at the call's line, and `enum-number` for `Min` and `Max` of an enum without numbers (D20). `Sum()`,
 `Min()`, `Max()` and `Any()` without a function end no null check (N9). It reads the sorts
 of a list a `mut` variable or a `mut` field holds, `Sort`, `SortUnstable` and `SortBy` (X8), and the sorted copy `OrderBy` gives (X12), with `mut-required`,
-`argument-mismatch`, `type-mismatch` for an item or a key `<` does not order, `enum-number` and `changed-while-held`. It reads
+`argument-mismatch`, `type-mismatch` for an item or a key `<` does not order, `enum-number` and `changed-while-held`. It reads the
+conditional `c ? a : b` (T40): each side on its branch, with what the condition shows there (N3), of the type written around it or of the one a side widens
+to, a side of literals or of `null` after the other side and in its type, and the call with cases as a side; a conditional that is a statement and a `:`
+after a statement on its line are `syntax`. It reads the label of a loop and the `break` and the `continue` that name it (C12), also in an arm of a postfix
+`else`, with `duplicate-label`, `label-shares-name`, `label-not-loop` and `unknown-label`, and a `loop` whose breaks give a value (C11), as the whole value
+of an assignment of a variable, a declaration, a `print`, a `return` or a `break`, and as a statement, which drops it, with `break-value`,
+`type-mismatch` and the `syntax` of a `loop` none of whose breaks gives one. It reads
 the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
 parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
 as an argument is, called on a value and by its name alone inside another method of the type, where a field named alone is the
@@ -954,7 +960,10 @@ that is not nullable as a type argument, `null`, or an operator on literals that
 the value of a field, in a `raw` block and in code a test of a class of instructions guards, one that takes a variable of a vector's type or whose
 result its body alone gives and is `null`, a change of a variable elsewhere in an expression with a lambda that reads it, one as an argument of a generic call that writes no type arguments, a field of a class that is or
 holds a function (R9), a `static` field that is or holds one (K18), a function type with a `void` parameter, and one with a union in it, or another type in parentheses, as a case of a named union, `==`, `Contains` and `IndexOf` on values that hold a function (D3), a call of what a call or a field gives, a call with another count of arguments than the function takes or
-with one of another type, `Parallel` of a list (Z9), a sort in place, `Sort`, `SortUnstable` or `SortBy`, of a list that a call gives, that a nullable variable holds or that stands in a chain (X8), a seed of `Aggregate` that is `null` or a vector, of a `data` type's body a
+with one of another type, `Parallel` of a list (Z9), a sort in place, `Sort`, `SortUnstable` or `SortBy`, of a list that a call gives, that a nullable variable holds or that stands in a chain (X8), a side of a
+conditional that a test of a class of instructions guards or that has no type, a jump by a label and the value of a `break` out of a block such a test guards,
+a `loop` inside a larger expression, as an argument of a call and as the value a field or an item is given, one whose breaks stage 1 does not know to be reached, used as a value (F3), a call with cases as the value of a `break`
+where a union stands, a `break` before a name in a hole of a string, a seed of `Aggregate` that is `null` or a vector, of a `data` type's body a
 property, a method named `Equals` or `GetHashCode`, a `mut` method named `Text`, a method as a value, a body after a type without parentheses, a change of the list
 or the map a field holds, named alone in a method, which the C# compiler reads in a `mut` method and refuses in another as `mut-required` or `assign-immutable`,
 a call of a `mut` method on a `mut` variable or on `this` inside a larger expression or as the value an assignment gives a variable,
@@ -1115,7 +1124,9 @@ stands on and its number, and takes the block before its arguments. A block with
 such blocks (issue 829). A query of a list is a function of the module for its kind and its types, `@"stage1.query.where#int#int"`, which holds the list while
 it walks it where it calls a function it is given, as the C# emitter's is; `Sum` and `Any()` are written where they stand. A sort is one too, `@"stage1.sorted.stable#int"`, over the functions
 of Rust's driftsort and ipnsort, which `sorts.kz` holds as texts of the IR written once for each type of an item, after the C# emitter's, with
-whose program's output theirs is compared, and whose texts `$I`, `$M`, `$A` and `$S` stand for the item's type, the type it is moved as, its alignment and its bytes. The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
+whose program's output theirs is compared, and whose texts `$I`, `$M`, `$A` and `$S` stand for the item's type, the type it is moved as, its alignment and its bytes. The value of a
+conditional and of a `loop` stands in a place of the function's frame that each side and each `break` writes, as the C# emitter's does.
+The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
 `stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
 Its programs count their strings, lists and maps as R1 decides and as the C# emitter emits them, so that both compilers give one program (design
