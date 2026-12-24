@@ -1,0 +1,251 @@
+// ---- the blocks a test of a class guards, each a function of the class's features (R18) ----------------------------------------
+
+// R18: the classes whose tests are known true where the emitter reads and whose sets the function being emitted lacks: none of the
+// baseline's, and none on 64-bit Arm, where a class of `X86` is never there and one of `Arm` is refused at its test (Supported).
+List<string> NewGuards(Emit e) {
+    mut added = List<string>()
+    if e.Rt.Arm {
+        return added
+    }
+
+    for k, v in e.Known {
+        if k.StartsWith("X86.") && !InBaseline(k) && !Compiled(e, k) {
+            added.Add(k)
+        }
+    }
+
+    return added
+}
+
+// R18: whether the function being emitted, that of a guarded block, has the set of the class: one of its classes is it or derives from it.
+bool Compiled(Emit e, string name) {
+    for k in e.Sets {
+        if Guards(k, name) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// R18: the attribute of a function compiled for the sets of the classes and of those they derive from.
+string FeaturesOf(List<string> classes) {
+    mut features = List<string>()
+    for name in classes {
+        for k in Included(name) {
+            feature = "+{k.Feature}"
+            if k.Feature != "" && !features.Contains(feature) {
+                features.Add(feature)
+            }
+        }
+    }
+
+    return "\"target-features\"=\"{string.Join(",", features)}\""
+}
+
+// The end of the function being emitted with a value, `{type} {value}`, or with none, the empty string: from the function of a guarded
+// block (EmitGuarded), the value stored for its caller to return, and the code 1.
+void Returned(Emit e, string value) {
+    if e.Outlined == 0 {
+        if value == "" {
+            Line(e, "  ret void")
+        } else {
+            Line(e, "  ret {value}")
+        }
+
+        return
+    }
+
+    if value != "" {
+        Line(e, "  store {value}, ptr %result")
+    }
+
+    Line(e, "  ret i32 1")
+}
+
+// Whether a label stands for a loop's, which a `break` or a `continue` reaches, and not for the place outside every loop or a `while`'s
+// condition (C7).
+bool IsLoopLabel(string label) => label != "" && label != "while-condition"
+
+// R18: the statements of a block from the place `from` on, which tests of the classes `added` guard, as a function of its own compiled
+// for the sets of the function being emitted and theirs, and its call, as the C# emitter's `EmitGuarded` writes them (section 13, the
+// owner, 2026-11-01, "Guarded block"). The function gives how it ended: 0 at its end, 1 at a `return`, whose value it stored in
+// `%result`, 2 at a `break` and 3 at a `continue` of the loop around the call; what the way out lets go of, the caller's variables among
+// it, the function lets go of itself. The names of values and slots are the program's own function's, which count on, so that each
+// name the text of the block reads and does not give a value is a parameter of that name (Captured).
+void | Fail EmitGuarded(Emit e, List<string> added, Block b, int from, string exit, string again, bool arm) {
+    line = StatementLine(b.Items[from])
+    body = e.Body
+    allocas = e.Allocas
+    scope = e.Scope
+    scopeFile = e.ScopeFile
+    here = e.Here
+    traced = e.Traced
+    sets = e.Sets
+    outer = Around(e)
+    e.Body = ""
+    e.Allocas = ""
+    e.GuardedCount = e.GuardedCount + 1
+    name = "{traced}.guarded"
+    key = "f.{name}.{OwnLine(e.Files, line)}.{e.GuardedCount}"
+    debug = Subprogram(e, name, key, line)
+    e.Outlined = e.Outlined + 1
+    mut both = List<string>()
+    for k in sets {
+        both.Add(k)
+    }
+
+    for k in added {
+        both.Add(k)
+    }
+
+    e.Sets = both
+    mut leave = ""
+    mut next = ""
+    if IsLoopLabel(exit) {
+        leave = Label(e)
+        next = Label(e)
+        Push(e)
+        StatementsFrom(e, b, from, leave, next, arm)
+    } else {
+        Push(e)
+        StatementsFrom(e, b, from, exit, again, arm)
+    }
+
+    Pop(e)
+    Line(e, "  ret i32 0")
+    if leave != "" {
+        Open(e, leave)
+        Line(e, "  ret i32 2")
+        Open(e, next)
+        Line(e, "  ret i32 3")
+    }
+
+    mut parameters = List<string>()
+    valued = e.InFunction && e.Returns != VoidType()
+    if valued {
+        parameters.Add("ptr %result")
+    }
+
+    for c in Captured("{e.Allocas}{e.Body}") {
+        mut type = outer[c] ?? "ptr"
+        if !outer.ContainsKey(c) && c.StartsWith("%t") {
+            type = ""
+        }
+
+        if type == "" {
+            return Unsupported(line, "a block a test of `{added[0]}` guards that reads a value the code around it holds with no name (R18)")
+        }
+
+        parameters.Add("{type} {c}")
+    }
+
+    Close(e, "define internal i32 @\"{key}\"({string.Join(", ", parameters)}) uwtable{e.Rt.Probe} {FeaturesOf(e.Sets)}{debug} \{")
+    e.Body = body
+    e.Allocas = allocas
+    e.Scope = scope
+    e.ScopeFile = scopeFile
+    e.Here = here
+    e.Located = -1
+    e.Traced = traced
+    e.Sets = sets
+    e.Outlined = e.Outlined - 1
+    mut result = "%result"
+    if valued {
+        if e.Outlined == 0 {
+            result = NewSlot(e, Ir(e.Returns))
+        }
+
+        parameters[0] = "ptr {result}"
+    }
+
+    code = Got(e, "call i32 @\"{key}\"({string.Join(", ", parameters)})")
+    done = Label(e)
+    left = Label(e)
+    mut ways = "i32 1, label %{left}"
+    if leave != "" {
+        ways = "{ways} i32 2, label %{exit} i32 3, label %{again}"
+    }
+
+    Line(e, "  switch i32 {code}, label %{done} [ {ways} ]")
+    Open(e, left)
+    if e.Outlined > 0 {
+        // the block's caller is a guarded block's function too, whose `%result` holds the value
+        Line(e, "  ret i32 1")
+    } else if valued {
+        Line(e, "  ret {Ir(e.Returns)} {Got(e, "load {Ir(e.Returns)}, ptr {result}")}")
+    } else {
+        Line(e, "  ret void")
+    }
+
+    Open(e, done)
+}
+
+// The IR types of the values the code around a guarded block holds, by their names: those a way out of the block lets go of (Leaving),
+// what a bare `throw` throws and the places of variables; a name that is none of them and no temporary's is a slot's or that of a `mut`
+// parameter, a `ptr`.
+Map<string, string> Around(Emit e) {
+    mut types = Map<string, string>()
+    for h in e.Held {
+        types[h.Ir] = Ir(h.Type)
+    }
+
+    if e.Bare.Kind == 1 {
+        types[e.Bare.Value.Ir] = Ir(e.Bare.Value.Type)
+    }
+
+    for v in e.Vars {
+        if v.Live {
+            types[v.Slot] = "ptr"
+        }
+    }
+
+    return types
+}
+
+// The names of values the text of a function reads and gives no value, each once, in the order of their first reads: `%t`, `%v` or `%p`
+// and digits, as this compiler names them, outside a quoted text; a line that gives a value starts with its name.
+List<string> Captured(string text) {
+    bytes = text.Bytes
+    mut given = Map<string, int>()
+    mut read = List<string>()
+    mut known = Map<string, int>()
+    mut quoted = false
+    mut at = 0
+    while at < bytes.Count {
+        if bytes[at] == 34 {
+            quoted = !quoted
+        }
+
+        if quoted || bytes[at] != 37 || at + 2 >= bytes.Count || (bytes[at + 1] != 116 && bytes[at + 1] != 118 && bytes[at + 1] != 112) {
+            at = at + 1
+            continue
+        }
+
+        mut close = at + 2
+        while close < bytes.Count && IsDigit(bytes[close]) {
+            close = close + 1
+        }
+
+        if close > at + 2 && !(close < bytes.Count && (IsLetter(bytes[close]) || bytes[close] == 46)) {
+            name = Cut(bytes, at, close)
+            if at >= 3 && bytes[at - 3] == 10 && close + 1 < bytes.Count && bytes[close + 1] == 61 || at == 2 && close + 1 < bytes.Count && bytes[close + 1] == 61 {
+                given[name] = 1
+            } else if !known.ContainsKey(name) {
+                known[name] = 1
+                read.Add(name)
+            }
+        }
+
+        at = close
+    }
+
+    mut captured = List<string>()
+    for name in read {
+        if !given.ContainsKey(name) {
+            captured.Add(name)
+        }
+    }
+
+    return captured
+}

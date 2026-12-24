@@ -138,7 +138,11 @@ class Emit(
     mut List<List<Value>> CDefaults,
     mut List<string> Libraries,
     mut int AsmLine,
-    mut List<string> AsmUsed)
+    mut List<string> AsmUsed,
+    mut List<string> Sets,
+    mut int Outlined,
+    mut int GuardedCount,
+    mut string Traced)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -479,7 +483,7 @@ int FirstNode(Runtime rt) {
 }
 
 Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed) {
-    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>())
+    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "")
     for name in rt.Names {
         e.Sees[name] = 1
     }

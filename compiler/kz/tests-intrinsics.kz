@@ -47,13 +47,35 @@ test "a test reads the bits of its class and of those it derives from in the CPU
 }
 
 test "an intrinsic past the baseline is a function of its set's features, written once (R18)" {
-    program = Under("X86.Sse41", "print(X86.Sse41.Extract(v, 2) + X86.Sse41.Extract(v, 2) + X86.Sse41.Extract(v, 1))")
+    program = Vectored("raw \{\n    print(X86.Sse41.Extract(v, 2) + X86.Sse41.Extract(v, 2) + X86.Sse41.Extract(v, 1))\n}\n")
     check(Writes(program, "define internal i32 @\"stage1.intrinsic.X86.Sse41.Extract.1.2\"(<4 x i32> %a0) \"target-features\"=\"+sse4.1,+ssse3,+sse3,+sse2,+sse\" \{"))
     check(WritesWithin(program, "@\"stage1.intrinsic.X86.Sse41.Extract.1.1\"(<4 x i32> %a0)", "extractelement <4 x i32> %a0, i32 1"))
     check(TimesWritten(program, "define internal i32 @\"stage1.intrinsic.X86.Sse41.Extract.1.2\"") == 1)
     check(!Writes(Under("X86.Sse2", "print(X86.Sse2.Add(v, v).GetElement(0))"), "stage1.intrinsic"))
-    check(Writes("w = Vector128.Create(uint(1))\nif X86.Sha.IsSupported \{\n    print(X86.Sha.Sha1FourRounds(w, w, 7).GetElement(0))\n}\n", "@llvm.x86.sha1rnds4(<4 x i32> %a0, <4 x i32> %a1, i8 3)"))
+    check(Writes("w = Vector128.Create(uint(1))\nraw \{\n    print(X86.Sha.Sha1FourRounds(w, w, 7).GetElement(0))\n}\n", "@llvm.x86.sha1rnds4(<4 x i32> %a0, <4 x i32> %a1, i8 3)"))
     check(Writes("b = Vector128.Create(byte(1))\nif X86.Aes.IsSupported \{\n    print(X86.Aes.KeygenAssist(b, 27).GetElement(0))\n}\n", "declare <2 x i64> @llvm.x86.aesni.aeskeygenassist(<2 x i64>, i8)"))
+}
+
+test "a guarded block is a function of its class's features, whose intrinsics are instructions in it (R18)" {
+    program = Under("X86.Sse41", "print(X86.Sse41.Extract(v, 2))")
+    check(Writes(program, "define internal i32 @\"f.main.guarded.3.1\"(ptr %v1) uwtable") && Writes(program, "\"target-features\"=\"+sse4.1,+ssse3,+sse3,+sse2,+sse\"") && Writes(program, "call i32 @\"f.main.guarded.3.1\"(ptr %v1)"))
+    check(!Writes(program, "stage1.intrinsic") && !Writes(Under("X86.Sse2", "print(X86.Sse2.Add(v, v).GetElement(0))"), "guarded"))
+    nested = Vectored("if X86.Ssse3.IsSupported \{\n    if X86.Sse41.IsSupported \{\n        print(X86.Sse41.Extract(v, 2))\n    }\n\n    if X86.Sse2.IsSupported \{\n        print(X86.Ssse3.AlignRight(v, v, 4).GetElement(0))\n    }\n}\n")
+    check(Writes(nested, "@\"f.main.guarded.guarded.4.2\"(ptr %v1)") && !Writes(nested, "guarded.7") && !Writes(nested, "stage1.intrinsic"))
+}
+
+test "a guarded block hands a return, a break and a continue to the code around it (R18, C7, F3)" {
+    loop = Vectored("for i in 0..<4 \{\n    if X86.Sse41.IsSupported \{\n        if X86.Sse41.Extract(v, 0) == i \{\n            continue\n        }\n\n        break\n    }\n}\n")
+    check(Writes(loop, "  ret i32 2") && Writes(loop, "  ret i32 3") && Writes(loop, " i32 2, label %"))
+    valued = "int F(Vector128<int> given) \{\n    if !X86.Sse41.IsSupported \{\n        return 0\n    }\n\n    return X86.Sse41.Extract(given, 1)\n}\nprint(F(Vector128.Create(1)))\n"
+    check(Writes(valued, "@\"f.F.guarded.6.1\"(ptr %result, ptr %v") && Writes(valued, ", ptr %result") && !Writes(valued, "  ret i32 2"))
+    check(Verdict(Under("X86.Sse41", "unread = X86.Sse41.Extract(v, 1)")) == "3 unused-variable" && Verdict(Under("X86.Sse41", "print(v.GetElement(0))\n    break")) == "4 break-outside-loop")
+}
+
+test "the values a text of IR reads and does not give are those of the code around it (R18)" {
+    names = Captured("  %t3 = load i32, ptr %v1, !dbg !7\n  store i32 %t3, ptr %p0\n  %t4 = add i32 %t2, %t3\n  call void asm \"mov %t9\", \"\"()\n  br label %L5\n  store %\"t.1\" %t2, ptr %v2\n  ret %kz.str %t4\n")
+    check(string.Join(" ", names) == "%v1 %p0 %t2 %v2")
+    check(Captured("  %t1 = add i32 1, 2\n").Count == 0)
 }
 
 test "the constant of an intrinsic is one that fits a byte, and a lane one of its vector's (R18, L10)" {

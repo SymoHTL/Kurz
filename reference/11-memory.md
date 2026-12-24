@@ -2341,6 +2341,86 @@ int Third(Vector128<int> lanes) {
 print(Third(Vector128.Create(1, 2, 3, 4)))
 ```
 
+Case: [memory/intrinsic-ways-out.kz](../corpus/memory/intrinsic-ways-out.kz)
+```kurz
+string Walk(Vector128<int> lanes, List<string> words) {
+    mut seen = "walk"
+    for word in words {
+        joined = "{word}!"
+        if X86.Sse41.IsSupported {
+            // each way out of a guarded block lets go of what the block and the code around it hold
+            at = "{joined}{X86.Sse41.Extract(lanes, 1)}"
+            if word == "skip" {
+                continue
+            }
+
+            if word == "stop" {
+                break
+            }
+
+            if X86.Aes.IsSupported {
+                if word == "back" {
+                    return "{seen} {at}"
+                }
+            }
+
+            if word == "back" {
+                return "{seen} {at}"
+            }
+
+            seen = "{seen} {at}"
+        } else {
+            if word == "skip" {
+                continue
+            }
+
+            if word == "stop" {
+                break
+            }
+
+            if word == "back" {
+                return "{seen} {joined}{lanes.GetElement(1)}"
+            }
+
+            seen = "{seen} {joined}{lanes.GetElement(1)}"
+        }
+    }
+
+    if words.Contains("stop") {
+        return seen
+    }
+
+    return "{seen} end"
+}
+
+void Grow(mut List<int> items) {
+    if X86.Ssse3.IsSupported {
+        items.Add(items.Count + 1)
+        if items.Count == 2 {
+            return
+        }
+    } else {
+        items.Add(items.Count + 1)
+    }
+}
+
+v = Vector128.Create(1, 2, 3, 4)
+print(Walk(v, ["one", "skip", "two"]))
+print(Walk(v, ["one", "stop", "two"]))
+print(Walk(v, ["one", "back", "two"]))
+mut grown = List<int>()
+Grow(mut grown)
+Grow(mut grown)
+print("{grown} kept {grown.Count}")
+if !X86.Sse41.IsSupported {
+    print(7)
+    return
+}
+
+rest = "{X86.Sse41.Extract(v, 2) + 4}"
+print(rest)
+```
+
 Case: [memory/intrinsic-other-target-checked.kz](../corpus/memory/intrinsic-other-target-checked.kz)
 ```kurz
 v = Vector128.Create(1, 2, 3, 4)

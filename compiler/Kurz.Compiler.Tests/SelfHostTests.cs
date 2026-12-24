@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 716;
+    private static readonly int Floor = 717;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1752,11 +1752,140 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         """;
 
     /// <summary>
+    /// R1, R18: each way out of a guarded block in a program stage 1 builds lets go of what the block and the code around it hold, once,
+    /// under the fenced allocator and behind the count of <see cref="ListTests.Bytes"/>: a <c>continue</c>, a <c>break</c>, a
+    /// <c>return</c> of a string and of a case, a case a call in the block gives and the function passes on, and the block's end; this
+    /// compiler's program of it prints the same lines. A trace of a crash in such a block names its function, <c>Pick.guarded</c>, in both
+    /// compilers' programs, on x86-64, where the test of the class guards the block.
+    /// </summary>
+    [Fact]
+    public void Each_way_out_of_a_guarded_block_stage_1_builds_lets_go_of_what_is_held_once()
+    {
+        List<string> printed = ["exit 0", "out: skip 40965", "out: stop 40965", "out: back 81929", "out: return 81931", "out: pass 81931", "out: go 40965", "out: 38605800"];
+        foreach (var (name, runtime) in new[] { ("guarded-fenced", ListTests.Fenced), ("guarded-counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(printed, BuiltByStage1(GuardedWays, name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("guarded.kz", GuardedWays), [], ListTests.Bytes(), testBuild: true);
+        Assert.True(compilation.Program is not null, string.Join("; ", compilation.Diagnostics.Sorted));
+        Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program, "kurz-guarded"))));
+
+        const string crash = "int Pick(Vector128<int> lanes, List<int> items, int at) {\n    if X86.Sse41.IsSupported {\n        first = X86.Sse41.Extract(lanes, 1)\n        return items[at] + first\n    }\n\n    return items[at] + 2\n}\n\nprint(Pick(Vector128.Create(1, 2, 3, 4), [5, 6], 2))\n";
+        var crashed = BuiltByStage1(crash, "guarded-trace", ListTests.Fenced, null, []);
+        var guarded = RuntimeInformation.ProcessArchitecture == Architecture.X64;
+        var line = guarded ? 4 : 7;
+        string[] frames = !OperatingSystem.IsLinux() ? []
+            : guarded ? ["err:   at Pick.guarded in program.kz:4", "err:   at Pick in program.kz:2", "err:   at main in program.kz:10"]
+            : ["err:   at Pick in program.kz:7", "err:   at main in program.kz:10"];
+        Assert.Equal(["exit 1", $"err: error: index-out-of-range at program.kz:{line}", .. frames], crashed);
+    }
+
+    /// <summary>The program of <see cref="Each_way_out_of_a_guarded_block_stage_1_builds_lets_go_of_what_is_held_once"/>.</summary>
+    private const string GuardedWays = """
+        data Bad(string Why)
+
+        string | Bad Inner(string text) {
+            if text.Bytes.Count > 70000 {
+                return Bad("{text}!")
+            }
+
+            return text
+        }
+
+        string | Bad Ways(Vector128<int> lanes, List<string> words, string big) {
+            mut seen = big
+            for word in words {
+                joined = "{big}{word}"
+                if X86.Sse41.IsSupported {
+                    at = "{joined}{X86.Sse41.Extract(lanes, 1)}"
+                    if word == "skip" {
+                        continue
+                    }
+
+                    if word == "stop" {
+                        break
+                    }
+
+                    if word == "back" {
+                        return "{seen}{at}"
+                    }
+
+                    if word == "return" {
+                        return Bad("{seen}{at}")
+                    }
+
+                    if word == "pass" {
+                        seen = Inner("{at}{at}")
+                    }
+
+                    seen = "{at}+"
+                } else {
+                    at = "{joined}{lanes.GetElement(1)}"
+                    if word == "skip" {
+                        continue
+                    }
+
+                    if word == "stop" {
+                        break
+                    }
+
+                    if word == "back" {
+                        return "{seen}{at}"
+                    }
+
+                    if word == "return" {
+                        return Bad("{seen}{at}")
+                    }
+
+                    if word == "pass" {
+                        seen = Inner("{at}{at}")
+                    }
+
+                    seen = "{at}+"
+                }
+            }
+
+            return "{seen}."
+        }
+
+        int Count(Vector128<int> lanes, string word, string big) {
+            ended = Ways(lanes, ["go", word, "go"], big) else {
+                Bad b => return b.Why.Bytes.Count
+            }
+
+            return ended.Bytes.Count
+        }
+
+        mut large = "0123456789"
+        while large.Bytes.Count < 40000 {
+            large = "{large}{large}"
+        }
+
+        v = Vector128.Create(1, 2, 3, 4)
+        for word in ["skip", "stop", "back", "return", "pass", "go"] {
+            print("{word} {Count(v, word, large)}")
+        }
+
+        mut total = 0
+        for round in 0..<300 {
+            for word in ["skip", "stop", "back", "return", "pass", "go"] {
+                total = total + Count(v, word, large) - 40000
+            }
+        }
+
+        print(total)
+        """;
+
+    /// <summary>
     /// Stage 1's build of a program, with the runtime given, a test build, and its run as <see cref="Run"/> runs a case: its exit code
     /// and the lines of both its streams, or stage 1's failure to build it. The runtime's IR is the module of
     /// <see cref="Command.RuntimeHarness"/> built with that runtime, as <c>kurz runtime-ir</c> writes it, under the head of its file.
     /// </summary>
-    private List<string> BuiltByStage1(string text, string name, CheckedRuntime runtime, params string[] allow)
+    private List<string> BuiltByStage1(string text, string name, CheckedRuntime runtime, params string[] allow) => BuiltByStage1(text, name, runtime, "0", allow);
+
+    /// <summary>As the form without it, the program run with <c>KURZ_TRACE</c> set to <paramref name="trace"/>, or taken away where it is null, so that the trace is on.</summary>
+    private List<string> BuiltByStage1(string text, string name, CheckedRuntime runtime, string? trace, string[] allow)
     {
         var directory = Path.Combine(stage1.Toolchain.Directory, "stage1-" + name);
         Directory.CreateDirectory(directory);
@@ -1775,7 +1904,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 return [$"stage 1 did not build it: exit {built}", .. Toolchain.Lines(refused)];
             }
 
-            return Ran(Toolchain.Run(executable));
+            return Ran(Toolchain.Run(executable, trace));
         }
         finally
         {

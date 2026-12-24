@@ -401,7 +401,7 @@ Value | Fail Supported(Emit e, IntrinsicClass k, int line) {
     mut test = ""
     if !ofX86 || e.Rt.Arm {
         test = Got(e, "icmp eq i1 true, false")
-    } else if InBaseline(k.Name) {
+    } else if InBaseline(k.Name) || Compiled(e, k.Name) {
         test = Got(e, "icmp eq i1 true, true")
     } else {
         mut long mask = 0
@@ -559,7 +559,7 @@ Value | Fail Picked(Emit e, Call c, string owner, List<Intrinsic> among, string 
         return Quieted(e, Value(x.Gives, Got(e, "freeze {Ir(x.Gives)} poison"), false))
     }
 
-    if InBaseline(owner) {
+    if InBaseline(owner) || Compiled(e, owner) {
         return Quieted(e, Value(x.Gives, Operated(e, x, NoType(), passed, held, c.Line), false))
     }
 
@@ -646,16 +646,9 @@ void IntrinsicBody(Emit e, string key) {
         }
     }
 
-    mut features = List<string>()
-    for k in Included(owner) {
-        if k.Feature != "" {
-            features.Add("+{k.Feature}")
-        }
-    }
-
     made = Operated(e, x, NoType(), passed, int(NumberAt(parts[5].Bytes, 0)), 0)
     Line(e, "  ret {Ir(x.Gives)} {made}")
-    Close(e, "define internal {Ir(x.Gives)} @\"stage1.{key}\"({string.Join(", ", typed)}) \"target-features\"=\"{string.Join(",", features)}\" \{")
+    Close(e, "define internal {Ir(x.Gives)} @\"stage1.{key}\"({string.Join(", ", typed)}) {FeaturesOf([owner])} \{")
 }
 
 // A mask of a `shufflevector`: `count` lanes from the lane `first` on.

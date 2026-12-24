@@ -60,6 +60,7 @@ int Metadata(Emit e, string node) {
 // In a test build, the function's node of the line tables, which the instructions of its body name: ` !dbg !N` for its
 // header; else nothing.
 string Subprogram(Emit e, string name, string symbol, int line) {
+    e.Traced = name
     if e.FileMeta < 0 {
         return ""
     }
@@ -372,7 +373,7 @@ string Declared(Emit e, string id, Type type, bool isMut, int kind, int line) {
     Alloca(e, "  {slot} = alloca {Ir(type)}\n")
     e.VarAt[id] = e.Vars.Count
     e.Vars.Add(Var(id, type, isMut, kind, line, e.Depth, slot, false, true))
-    if !e.InFunction && e.Depth == 1 {
+    if !e.InFunction && e.Depth == 1 + e.Outlined {
         e.TopNames[id] = 1
     }
 

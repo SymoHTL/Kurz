@@ -485,14 +485,27 @@ void | Fail EmitBlock(Emit e, Block b, string exit, string again) {
 // of the block, as the C# checker's `CheckStatements` reads them. In the block of an arm of `else` (`arm`), the statements before the
 // last read no case a bare `throw` throws, as the C# checker's `CheckElseArmBody` reads them (O7).
 void | Fail Statements(Emit e, Block b, string exit, string again, bool arm) {
+    StatementsFrom(e, b, 0, exit, again, arm)
+}
+
+// The statements of a block from the place `from` on (Statements); from the first that a test guards for sets the function being emitted
+// lacks, the rest as a guarded block's function (R18, EmitGuarded).
+void | Fail StatementsFrom(Emit e, Block b, int from, string exit, string again, bool arm) {
     mut ended = false
     gone = e.Gone
     bare = e.Bare
     last = b.Items.Count - 1
-    for i in 0..<b.Items.Count {
+    for i in from..<b.Items.Count {
         s = b.Items[i]
         if ended {
             return Unsupported(StatementLine(s), "a statement after `return`, `throw`, `break` or `continue` in its block")
+        }
+
+        guards = NewGuards(e)
+        if guards.Count > 0 {
+            e.Bare = bare
+            EmitGuarded(e, guards, b, i, exit, again, arm)
+            break
         }
 
         if arm && i < last {
@@ -936,7 +949,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed)
+Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -1007,6 +1020,10 @@ void Restored(Emit e, Emit s) {
     e.Weakened = s.Weakened
     e.Ran = s.Ran
     e.Quiet = s.Quiet
+    e.Sets = s.Sets
+    e.Outlined = s.Outlined
+    e.GuardedCount = s.GuardedCount
+    e.Traced = s.Traced
     e.Breaks = s.Breaks
     e.Continues = s.Continues
     e.TestIr = s.TestIr

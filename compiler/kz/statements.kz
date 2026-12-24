@@ -752,7 +752,7 @@ void | Fail EmitReturn(Emit e, Return r) {
         }
 
         Leaving(e, 0, 0)
-        Line(e, "  ret void")
+        Returned(e, "")
     } else if !r.Valued {
         // F3: a bare `return` gives the result's `void` case; a result with none is `missing-return`
         if !HasType(CasesOf(e, e.Returns), VoidType()) {
@@ -761,7 +761,7 @@ void | Fail EmitReturn(Emit e, Return r) {
 
         made = MakeUnion(e, e.Returns, VoidType(), "")
         Leaving(e, 0, 0)
-        Line(e, "  ret {Ir(e.Returns)} {made}")
+        Returned(e, "{Ir(e.Returns)} {made}")
     } else {
         value = Given(e, r.Value, e.Returns)
         if value.Type == VoidType() {
@@ -770,7 +770,7 @@ void | Fail EmitReturn(Emit e, Return r) {
 
         given = Coerce(e, Owned(e, value), e.Returns, r.Line)
         Leaving(e, 0, 0)
-        Line(e, "  ret {Ir(e.Returns)} {given.Ir}")
+        Returned(e, "{Ir(e.Returns)} {given.Ir}")
     }
 
     Ended(e)
