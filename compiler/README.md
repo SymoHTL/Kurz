@@ -550,7 +550,7 @@ that holds `project.kz` *(assumed: the files on the command line)*.
 `ir`, a stable tool, takes the words of `build` and writes the IR of the module `build` makes of the files to the output, nothing
 joined or linked to it: where the runtime's IR names an object, the module `build` hands clang; where it names none, the IR
 `build` joins to the runtime's text. Stage 1 builds its own source into stage 2, which writes the same IR for a file as stage 1
-does: `SelfHostTests` holds that, byte for byte, with the exit codes and the lines on standard error, for stage 1's source and every
+does: `SelfHostTests` holds that in a test `SelfHostTestsAlone` runs while no other test does, byte for byte, with the exit codes and the lines on standard error, for stage 1's source and every
 corpus case stage 1 reads, within a budget per system, 75 s on Linux, about four times its 18.5 s in the image the `gates` job runs
 in, which pull request 855's description gives, 360 s on Windows, about four times the 89.7 s of run 49936539676 of
 `compiler-windows`, and on Arm Linux's 75 s, within which runs 49929021331 and 49936539670 of `compiler-arm` passed, with no time

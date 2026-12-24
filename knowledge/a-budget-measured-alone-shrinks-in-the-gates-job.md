@@ -1,13 +1,13 @@
 ---
 name: a-budget-measured-alone-shrinks-in-the-gates-job
-description: The compare of the stages in `SelfHostTests` got 75 s on Linux, about four times the 18.5 s it took in a run of `SelfHostTests` alone in the image the `gates` job runs in. On 2026-12-17 the `gates` job ran it in 80.8 s on a head where it took 35.8 s alone (run 49999328679), about 2.3 times as long, since the job runs it beside the suite's other tests. A budget of time a test holds is sized against the time of the job that holds it, not against a run of the test alone
+description: The compare of the stages in `SelfHostTests` got 75 s on Linux, about four times the 18.5 s it took in a run of `SelfHostTests` alone in the image the `gates` job runs in. On 2026-12-17 the `gates` job ran it in 80.8 s on a head where it took 35.8 s alone (run 49999328679), about 2.3 times as long, since the job runs it beside the suite's other tests, and on 2026-12-24 in 77.8 s where it took 14.4 s alone. The compare runs beside no other test since, in the collection `alone`, where another test with a budget of time belongs
 metadata:
   type: feedback
 ---
 
 ## What happened
 
-The compare of stage 2 with stage 1 (`SelfHostTests.Stage_2_writes_the_ir_stage_1_writes_for_its_own_source_and_every_case_stage_1_reads`)
+The compare of stage 2 with stage 1 (then `SelfHostTests.Stage_2_writes_the_ir_stage_1_writes_for_its_own_source_and_every_case_stage_1_reads`)
 holds its time to a budget per system, `CompareBudget`. Linux's 75 s was set at about four times the
 18.5 s the compare took, over 322 corpus cases, in a run of the three tests of `SelfHostTests` alone in the
 image the `gates` job runs in, as the comment of `CompareBudget` gives it; no run of the job that passes prints the test's time, so the job's own time was
@@ -21,11 +21,16 @@ of the suite, passed. The same compare took 35.8 s alone in the image with the s
 the budget's four times was about 1.76 times there, and the growth of the compare from the budget's own
 18.5 s to 35.8 s, about 1.9 times, crossed it.
 
+On 2026-12-24 the budget failed the same way again, on pull request 932: 77.8 s in run 51571971310, while run
+51571971000 on the same commit passed, and 14.4 s alone in the image, as `main` took 14.6 s. The job's factor was
+5.4 there, not 2.3: it follows the load of the runner, so no budget sized by one factor holds. The compare runs
+while no other test does since (issue 933).
+
 ## Why
 
-The `gates` job runs the whole suite, and the compare shares the machine with the suite's other tests,
-which xunit runs beside it, since the suite sets no limit of its own on that (no `CollectionBehavior`
-and no runner file under `compiler/`): the lock file pins xunit 2.9.3, whose documentation ("Running
+The `gates` job runs the whole suite, and until issue 933 the compare shared the machine with the suite's other tests,
+which xunit ran beside it, since the suite sets no limit of its own on that but the collection `alone` (no
+`CollectionBehavior` and no runner file under `compiler/`): the lock file pins xunit 2.9.3, whose documentation ("Running
 Tests in Parallel", read on 2026-12-17) gives v2 a test collection per test class, runs the collections
 in parallel by default and caps the threads at the number of the machine's CPU threads. That a test
 that starts many short programs one after another, as the compare did, waits for the machine at each
@@ -34,8 +39,8 @@ here, has the machine to itself.
 
 ## What to do
 
-- Size a budget of time a test holds against the time of the job that runs it, about 2.3 times its
-  time alone for the compare in the `gates` job, and name that factor beside the number.
+- Run a test that holds a budget of time in the collection `alone` (`RunsAlone`), which xunit runs beside no
+  other, so that its time is the one a run of the test alone measures.
 - A test that starts many independent programs runs them on as many threads as the machine has
   processors, as Rust's compiletest hands its tests to libtest; the compare took 8.3 s so in place of
   31.6 s alone (pull request 869).
@@ -43,5 +48,6 @@ here, has the machine to itself.
   that a growth of the work is told from a slower machine.
 
 Gate: `compiler-tests` holds the compare's time to its budget in every job that runs it
-(`SelfHostTests.Stage_2_writes_the_ir_stage_1_writes_for_its_own_source_and_every_case_stage_1_reads`); that a
-budget is sized against the job's time, and the factor named beside it, is a `judgment step`.
+(`SelfHostTestsAlone.Stage_2_writes_the_ir_stage_1_writes_for_its_own_source_and_every_case_stage_1_reads`) and that
+test to a collection that runs alone (`SelfHostTestsAlone.The_compare_of_the_stages_runs_beside_no_other_test`); that
+another test with a budget of time stands in that collection is a `judgment step`.
