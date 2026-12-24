@@ -198,13 +198,55 @@ test "a name slot the template reads stands for what the use's name names (J7)" 
     check(Verdict("keyword k <name t> \{\n    mut t = 1\n    print(t)\n}\n") == "2 not supported")
 }
 
+test "a keyword's use as an expression has the value its template ends in (J11)" {
+    // the pattern's end is the use's, a slot at it takes the whole expression, and an empty pattern is the word alone
+    check(Verdict("keyword k <int n> \{\n    m = n * 2\n    m\n}\nprint(k 3)\n") == "ok true")
+    check(Verdict("keyword k <block b> \{\n    b\n    1\n}\nv = k \{\n    print(2)\n} + 1\nprint(v)\n") == "ok true")
+    check(Verdict("keyword k \{\n    7\n}\nint F() \{\n    return k - 1\n}\nmut long n = k\nn = k + n\nprint(F() + n)\n") == "ok true")
+    check(Verdict("int F(int n) => n\nkeyword k <int n> \{\n    F(n)\n}\nk 3\nprint(k 3)\n") == "ok true")
+    check(Verdict("keyword k <name c> \{\n    c.Count + 1\n}\nxs = [1, 2]\nprint(k xs)\n") == "ok true")
+    check(Verdict("keyword k \{\n    loop \{\n        break 4\n    }\n}\nk\nprint(k)\n") == "ok true")
+    // its type is the last expression's, against the type that stands around the use
+    check(Verdict("keyword k <int n> \{\n    n * 2\n}\nstring s = k 3\nprint(s)\nprint(s)\n") == "4 type-mismatch")
+    check(Verdict("keyword k \{\n    700\n}\nbyte b = k\nprint(b)\nprint(b)\n") == "4 constant-overflow")
+    // an error of the last expression is the declaration's
+    check(Verdict("data P(int X)\nkeyword k <int n> \{\n    P(n).Y\n}\nprint(1)\n") == "3 unknown-name")
+    check(Verdict("keyword k \{\n    null\n}\nprint(1)\n") == "2 type-mismatch")
+}
+
+test "a use as an expression whose template gives no value is refused at the use (J11, O10, C11)" {
+    check(Verdict("keyword k <int n> \{\n    m = n\n}\nx = k 2\nprint(x)\n") == "4 keyword-place")
+    check(Verdict("keyword k <block b> \{\n    b\n}\nx = k \{\n    print(1)\n}\nprint(x)\n") == "4 keyword-place")
+    check(Verdict("keyword k <int n> \{\n    print(n)\n}\nx = k 1\nprint(x)\nprint(x)\n") == "4 syntax")
+    check(Verdict("void F(int n) \{\n    print(n)\n}\nkeyword k <int n> \{\n    F(n)\n}\nx = k 1\nprint(x)\nprint(x)\n") == "7 syntax")
+    check(Verdict("keyword k \{\n    loop \{\n        break\n    }\n}\nx = k\nprint(x)\nprint(x)\n") == "6 syntax")
+    // a value alone is no statement (F5)
+    check(Verdict("keyword k <int n> \{\n    n + 1\n}\nk 3\n") == "4 syntax")
+}
+
+test "a use as an expression that its statement does not evaluate first is not read (J11, M7)" {
+    k = "keyword k <block b> \{\n    b\n    1\n}\nkeyword seven \{\n    7\n}\nmut n = 5\n"
+    check(Verdict("{k}print(k \{\n    n = 9\n} + n)\n") == "ok true")
+    check(Verdict("{k}print(n + k \{\n    n = 9\n})\n") == "9 not supported")
+    check(Verdict("{k}xs = [seven, 2]\nprint(xs.Count + n)\n") == "9 not supported")
+    // in a header, in a hole, a block with a jump or an end, a template that ends in another's use, a value that can hold a function
+    check(Verdict("{k}if seven > n \{\n    print(1)\n}\n") == "9 not supported")
+    check(Verdict("{k}print(\"\{seven}\")\n") == "9 not supported")
+    check(Verdict("{k}for i in 0..<2 \{\n    n = k \{\n        break\n    }\n}\n") == "11 not supported")
+    check(Verdict("{k}int F() \{\n    v = k \{\n        return 2\n    }\n    return v\n}\nprint(F() + n)\n") == "10 not supported")
+    check(Verdict("{k}keyword more \{\n    seven\n}\nprint(more)\n") == "12 not supported")
+    check(Verdict("{k}keyword f <int a> \{\n    () => a\n}\ng = f 3\nprint(g())\n") == "12 not supported")
+    // a word that names a parameter is a name
+    check(Verdict("{k}f = (seven) => 1\n") == "9 not supported")
+    check(Verdict("{k}void F(seven a) \{\n    print(1)\n}\n") == "9 not supported")
+}
+
 test "the forms of a keyword stage 1 does not read are not supported at their line (J2, J6, J11, J12, J17)" {
     check(Verdict("keyword k <int n> [to <int m> [by2 <int s>]] \{\n    print(n)\n}\n") == "1 not supported")
     check(Verdict("keyword k <int... n> \{\n    print(n)\n}\n") == "1 not supported")
     check(Verdict("keyword k <int n> \"5\" \{\n    print(n)\n}\n") == "1 not supported")
     check(Verdict("keyword k <type T> \{\n    print(1)\n}\n") == "1 not supported")
     check(Verdict("keyword k <int n> into2 <name t> \{\n    t = n\n}\n") == "2 not supported")
-    check(Verdict("keyword k <int n> \{\n    print(n)\n}\nx = k 1\n") == "4 not supported")
     check(Verdict("keyword k <int n> \{\n    print(n)\n}\nprint(\"\{k}\")\n") == "4 not supported")
     // a jump out of a block that the template runs in a loop of its own
     r = "keyword r <int n> <block b> \{\n    for i in 0..<n \{\n        b\n    }\n}\n"

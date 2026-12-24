@@ -537,6 +537,7 @@ bool Dynamic(Expr x) {
         Lambda => dynamic = true
         Either => dynamic = true
         Endless => dynamic = true
+        KeywordValue => dynamic = true
         Unary u => dynamic = Dynamic(u.Operand)
         Binary b => dynamic = Dynamic(b.Left) || Dynamic(b.Right)
         Member m => dynamic = Dynamic(m.Target) || IsClassTest(m)
@@ -705,6 +706,7 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
                 Scoped(e, x.Body, exit, again)
             }
         }
+        Gives g => EmitGives(e, g)
         Asm a => EmitAsm(e, a)
     }
 
@@ -730,6 +732,7 @@ Expr StatedBy(Stmt s) {
         If x => stated = x.Condition
         While w => stated = w.Condition
         Break b => stated = b.Value
+        Gives g => stated = g.Value
         else => stated = Truth(0, false)
     }
 

@@ -349,17 +349,7 @@ void | Fail ReadSets(Cursor c, Keyword k, Map<string, string> renames, Map<strin
 Block | Fail ReadSet(Cursor c, Keyword k, List<int> left, Map<string, string> renames, Map<string, int> fills, List<Block> given) {
     tokens = Standing(Grouped(k, left), renames, 0)
     // J8: one level deep, wherever the use stands that reads it first
-    body = TemplateBlock(c, tokens, fills, given, 1) else {
-        Fail f => {
-            if f.Text.StartsWith("a conditional is no statement") {
-                return Unsupported(f.Line, "a keyword's template that ends in a value")
-            }
-
-            return f
-        }
-    }
-
-    return body
+    return TemplateBlock(c, tokens, fills, given, 1, 0)
 }
 
 // Whether the function is one a keyword's declaration is read as (ReadSets), whose name no program can write.

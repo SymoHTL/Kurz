@@ -259,8 +259,8 @@ PatternPart | Fail ReadSlot(Cursor p, Token open, int part) {
     return PatternPart(open.Line, kind, name.Text, type, part, detached)
 }
 
-// J9, J11: a keyword's word stands where a statement starts, in a list of statements; its place in an expression, in a hole of a string, as a
-// declared name or in the body of a type is not read. The word a declaration gives it is passed over.
+// J9, J11: a keyword's word stands where a statement starts, in a list of statements, or where a use starts as an expression (UseStarts); its
+// place in a hole of a string, as a declared name or in the body of a type is not read. The word a declaration gives it is passed over.
 void | Fail KeywordPlaces(Cursor c) {
     mut code = List<bool>()
     mut typed = false
@@ -287,7 +287,13 @@ void | Fail KeywordPlaces(Cursor c) {
 
             declares = i > 0 && StartsKeyword(c.Tokens, i - 1)
             starts = i == 0 || Ends(c.Tokens[i - 1]) || IsSign(c.Tokens[i - 1], "\{") || IsSign(c.Tokens[i - 1], "}")
-            if c.Words.At.ContainsKey(t.Text) && !declares && (!starts || (code.Count > 0 && !code[code.Count - 1])) {
+            mut valued = false
+            if c.Words.At.ContainsKey(t.Text) && !declares && !starts && !typed {
+                k = c.Words.All[c.Words.At[t.Text] ?? 0]
+                valued = UseStarts(c.Tokens, i, k.Pattern.Count == 0)
+            }
+
+            if c.Words.At.ContainsKey(t.Text) && !declares && ((!starts && !valued) || (code.Count > 0 && !code[code.Count - 1])) {
                 return Unsupported(t.Line, "a keyword's word where no statement starts")
             }
         }
@@ -760,13 +766,13 @@ string | Fail RenamedHoles(string text, Map<string, string> renames, int line) {
     return "{made}{rest}"
 }
 
-// The statements of a template from its tokens, read in the file of the cursor, `deep` templates inside each other.
-Block | Fail TemplateBlock(Cursor c, List<Token> tokens, Map<string, int> fills, List<Block> given, int deep) {
+// The statements of a template from its tokens, read in the file of the cursor, `deep` templates inside each other (TemplateStatement for `mode`).
+Block | Fail TemplateBlock(Cursor c, List<Token> tokens, Map<string, int> fills, List<Block> given, int deep, int mode) {
     inner = Cursor(tokens, 0, tokens[0].Line, false, List<string>(), 0, c.Words, deep, fills, given)
     mut items = List<Stmt>()
     SkipNewlines(inner)
     while Peek(inner).Kind != Tk.End {
-        s = ParseStatement(inner)
+        s = TemplateStatement(inner, mode)
         items.Add(s)
         EndStatement(inner)
         SkipNewlines(inner)
@@ -872,6 +878,12 @@ bool MayStart(Token t) {
 // J3 to J7: a use as a statement: matched against the pattern, its expression slots variables in front of the template, in the pattern's
 // order (J5), and the template read again on the use's line with fresh names, its blocks the use's.
 Stmt | Fail ParseKeywordUse(Cursor c, Keyword k) {
+    filled = FillKeyword(c, k, false)
+    return filled
+}
+
+// What a use stands for, `valued` where it is an expression, which ends where its pattern does (J11).
+Expansion | Fail FillKeyword(Cursor c, Keyword k, bool valued) {
     word = Take(c)
     if IsSign(Peek(c), "=") {
         return Fail(word.Line, "reserved-word", "`{word.Text}` is a keyword this file declares, and cannot be a variable's name (J9)")
@@ -942,6 +954,10 @@ Stmt | Fail ParseKeywordUse(Cursor c, Keyword k) {
             }
 
             for at in from..<c.Pos {
+                if valued && (IsWord(c.Tokens[at], "break") || IsWord(c.Tokens[at], "continue")) {
+                    return Unsupported(c.Tokens[at].Line, "a `break` or a `continue` in a block of a use as an expression")
+                }
+
                 if !e.Detached && (IsWord(c.Tokens[at], "break") || IsWord(c.Tokens[at], "continue")) {
                     // J6: known once the template is read (JumpsOut)
                     fills["{e.Id} jumps"] = c.Tokens[at].Line
@@ -953,7 +969,7 @@ Stmt | Fail ParseKeywordUse(Cursor c, Keyword k) {
         }
     }
 
-    if !Ends(Peek(c)) && !IsSign(Peek(c), "}") && !IsSign(Peek(c), ";") {
+    if !valued && !Ends(Peek(c)) && !IsSign(Peek(c), "}") && !IsSign(Peek(c), ";") {
         return NoMatch(c, "the line goes on after its pattern")
     }
 
@@ -983,7 +999,12 @@ Stmt | Fail ParseKeywordUse(Cursor c, Keyword k) {
 
     k.Seen.Add(SetName(k.Moving, left))
     tokens = Standing(Grouped(k, left), renames, word.Line)
-    body = TemplateBlock(c, tokens, fills, given, c.Deep + 1)
+    mut mode = 1
+    if valued {
+        mode = 2
+    }
+
+    body = TemplateBlock(c, tokens, fills, given, c.Deep + 1, mode)
     items.AddRange(body.Items)
     return Expansion(word.Line, Block(items), k.Free, ReadsName(k, left))
 }

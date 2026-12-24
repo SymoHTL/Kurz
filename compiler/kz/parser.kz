@@ -3098,6 +3098,10 @@ Expr | Fail ParseAtom(Cursor c) {
         return ParseList(c)
     }
 
+    if Peek(c).Kind == Tk.Word && c.Words.At.ContainsKey(Peek(c).Text) {
+        return ParseValuedUse(c, c.Words.All[c.Words.At[Peek(c).Text] ?? 0])
+    }
+
     if (IsWord(Peek(c), "List") || IsWord(Peek(c), "Map")) && IsSign(PeekAt(c, 1), "<") {
         line = Peek(c).Line
         type = ParseOneType(c)

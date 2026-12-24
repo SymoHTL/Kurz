@@ -161,7 +161,10 @@ data Interp(int Line, List<Part> Parts)
 // braces, the `return` of its expression alone, which this compiler makes. The statements stand in it with no `Block` around them, the
 // shape of those tried that the C# compiler checks this file in the least time with.
 data Lambda(int Line, List<Param> Params, bool Braced, List<Stmt> Body)
-union Expr(Num, Str, Truth, Letter, Name, Call, Unary, Binary, Member, MatchExpr, Rescue, Interp, Lambda, Either, Endless)
+// J11: a use of a keyword as an expression: the statements before the last of what it stands for, the last, whose value it has, and a name of
+// its own, by which it is found in its statement (IsFirst).
+data KeywordValue(int Line, Expansion Use, Expr Last, string Id)
+union Expr(Num, Str, Truth, Letter, Name, Call, Unary, Binary, Member, MatchExpr, Rescue, Interp, Lambda, Either, Endless, KeywordValue)
 
 // A1, A17: `print` writes to standard output (1), `eprint` to standard error (2).
 data Print(int Line, Expr Value, int Fd)
@@ -187,6 +190,8 @@ data RawBlock(int Line, Block Body)
 // J4: what a use of a keyword stands for, or the use's block where the template runs it: a block of its own scope.
 // `Free` holds the names the template leaves free (J7).
 data Expansion(int Line, Block Body, List<string> Free, bool Reads)
+// J11: the expression a keyword's template ends in, `Used` where a use as a statement stands around it.
+data Gives(int Line, Expr Value, bool Used)
 // R11: an `asm`: its templates and its operands in their order.
 data Asm(int Line, List<AsmPiece> Templates, List<AsmOperand> Operands)
 // A template of an `asm`, its escapes read.
@@ -196,7 +201,7 @@ data AsmPiece(int Line, string Text)
 data AsmOperand(int Line, string Id, string Word, bool Listed, List<AsmWord> Words, List<Expr> Values)
 // A word in the parentheses of an operand, `reg`, or a string there, `"eax"`.
 data AsmWord(int Line, string Text, bool Quoted)
-union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw, RawBlock, Expansion, Asm)
+union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw, RawBlock, Expansion, Gives, Asm)
 
 // A parameter, with its default value where it is `Defaulted` (F12).
 data Param(int Line, Type Type, string Id, bool Mut, bool Defaulted = false, Expr Default = Truth(0, false))
@@ -281,6 +286,7 @@ int LineOf(Expr x) {
         Lambda a => line = a.Line
         Either a => line = a.Line
         Endless a => line = a.Line
+        KeywordValue a => line = a.Line
     }
 
     return line
@@ -305,6 +311,7 @@ int StatementLine(Stmt s) {
         Throw a => line = a.Line
         RawBlock a => line = a.Line
         Expansion a => line = a.Line
+        Gives a => line = a.Line
         Asm a => line = a.Line
     }
 
