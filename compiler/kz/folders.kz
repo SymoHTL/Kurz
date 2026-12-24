@@ -92,8 +92,11 @@ Function FolderTyped(Emit e, Function f) {
 
         match Resolve(e, p.Type, p.Line, false) {
             Fail => read = false
-            Type type => parameters.Add(Param(p.Line, type, p.Id, p.Mut))
+            Type type => parameters.Add(p with { Type = type })
         }
+
+        // F12: a default that names a type of the folder's file names nothing in the file that calls it
+        read = read && (!p.Defaulted || OfLiterals(p.Default) || IsNullName(p.Default))
     }
 
     mut result = NoType()

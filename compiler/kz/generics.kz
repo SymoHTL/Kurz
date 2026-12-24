@@ -105,7 +105,7 @@ Generic | Fail ParseGenericData(Cursor c) {
 
     mut parameters = List<Param>()
     for f in PrimaryFields(c) {
-        parameters.Add(Param(f.Line, f.Type, f.Id, false))
+        parameters.Add(Param(f.Line, f.Type, f.Id, false, f.Defaulted, f.Default))
     }
 
     if !Ends(Peek(c)) {
@@ -322,7 +322,7 @@ Function | Fail Typed(Emit e, Generic g) {
             return Unsupported(p.Line, "a `mut` parameter of a generic function whose type is another than a number, a `bool`, a string, a raw pointer, a list or a map")
         }
 
-        parameters.Add(Param(p.Line, type, p.Id, p.Mut))
+        parameters.Add(p with { Type = type })
     }
 
     result = Resolve(e, f.Type, f.Line, true)
@@ -402,7 +402,7 @@ List<Field> | Fail InstanceFields(Emit e, Generic g) {
             return HeldVector(p.Line, "in a field")
         }
 
-        fields.Add(Field(p.Line, type, p.Id, false, false, false))
+        fields.Add(Field(p.Line, type, p.Id, false, false, false, p.Defaulted, p.Default))
     }
 
     return fields
@@ -437,10 +437,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
         }
     }
 
-    if c.Args.Count != f.Params.Count {
-        return Fail(c.Line, "argument-mismatch", "the call passes {c.Args.Count} arguments to {f.Params.Count} parameters (D11)")
-    }
-
+    places = Matched(c.Line, c.Args, f.Params, 0).Places
     if bound.Count > 0 {
         return bound
     }
@@ -449,7 +446,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
     mut types = List<Type>()
     for k in 0..<c.Args.Count {
         x = Unmarked(c.Args[k])
-        written = TypeName(f.Params[k].Type)
+        written = TypeName(f.Params[places[k]].Type)
         mut type = NoType()
         if NamesAny(written, g.Types) && IsNull(x) {
             return Unsupported(c.Line, "`null` given to a parameter of a generic function that names a type parameter, in a call that writes no type arguments")
@@ -478,7 +475,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
     }
 
     for k in 0..<types.Count {
-        written = TypeName(f.Params[k].Type)
+        written = TypeName(f.Params[places[k]].Type)
         if types[k] != NoType() && !Has(g.Types, written) && !Unify(e, g.Types, mut bound, written, types[k]) {
             return CannotInfer(c, g)
         }
@@ -487,7 +484,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
     for t in g.Types {
         mut known = List<Type>()
         for k in 0..<types.Count {
-            if types[k] != NoType() && TypeName(f.Params[k].Type) == t {
+            if types[k] != NoType() && TypeName(f.Params[places[k]].Type) == t {
                 known.Add(types[k])
             }
         }
@@ -516,7 +513,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
     mut listed = Map<string, string>()
     for k in 0..<c.Args.Count {
         x = Unmarked(c.Args[k])
-        written = TypeName(f.Params[k].Type)
+        written = TypeName(f.Params[places[k]].Type)
         if IsListLiteral(x) && NamesAny(written, g.Types) {
             whole = Has(g.Types, written)
             if !whole && (!written.StartsWith("List<") || !Has(g.Types, written.Substring(5, written.Bytes.Count - 6))) {
@@ -553,7 +550,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
             mut fixed = NoType()
             for k in 0..<c.Args.Count {
                 x = Unmarked(c.Args[k])
-                written = TypeName(f.Params[k].Type)
+                written = TypeName(f.Params[places[k]].Type)
                 mut among = List<Expr>()
                 if IsListLiteral(x) && written == "List<{t}>" {
                     among = ItemsOf(x)

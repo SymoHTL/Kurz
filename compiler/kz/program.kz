@@ -177,27 +177,9 @@ Bytes | Fail CompileAll(List<Source> sources, bool release, List<string> allow, 
 data Module(Bytes Ir, List<string> Libraries, int AsmLine)
 
 // F10: the module of a program of the files given, or its first error, at its line among the program's (Parts): each file is read to
-// its own end, so that no construct starts in one file and ends in another, and what they declare is one program's. The names of the C
-// functions are every file's before the first is parsed (CNames): the files whose words can be read, up to the first that cannot, whose
-// error comes in its turn.
+// its own end, so that no construct starts in one file and ends in another, and what they declare is one program's.
 Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, Runtime rt) {
     parts = Parts(sources)
-    mut lexed = List<List<Token>>()
-    mut cNames = List<string>()
-    for i in 0..<sources.Count {
-        if lexed.Count == i {
-            match Lex(sources[i].Text, parts[i].First) {
-                List<Token> read => {
-                    lexed.Add(read)
-                    if sources[i].Folder == "" {
-                        cNames.AddRange(CNames(read))
-                    }
-                }
-                Fail => { }
-            }
-        }
-    }
-
     mut folders = List<string>()
     for s in sources {
         if s.Folder != "" {
@@ -229,16 +211,12 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
     for i in 0..<sources.Count {
         source = sources[i].Text
         first = parts[i].First
-        if lexed.Count == i {
-            failed = Lex(source, first)
-            lexed.Add(failed)
-        }
-
-        tokens = WithoutUses(lexed[i], folders, i, mut uses)
+        lexed = Lex(source, first)
+        tokens = WithoutUses(lexed, folders, i, mut uses)
         if sources[i].Folder != "" {
             // F10: a file of a folder the program uses, read whole and seen as its functions alone (FolderFunctions)
             mut others = Map<string, int>()
-            read = ParseProgram(Cursor(tokens, 0, first, CNames(tokens), false, List<string>(), 0), mut others, parts)
+            read = ParseProgram(Cursor(tokens, 0, first, false, List<string>(), 0), mut others, parts)
             if read.Generics.Count > 0 {
                 return Unsupported(read.Generics[0].Of.Line, "a generic function or `data` type in a folder a program uses")
             }
@@ -250,7 +228,7 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
             continue
         }
 
-        program = ParseProgram(Cursor(tokens, 0, first, cNames, false, List<string>(), 0), mut named, parts)
+        program = ParseProgram(Cursor(tokens, 0, first, false, List<string>(), 0), mut named, parts)
         for line in Lonely(tokens, program.Spans) {
             // V5, R13: a field of a type's body and state outside a function are no variables, named once or not
             if !FieldLine(program, line) {

@@ -364,7 +364,7 @@ Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<
     }
 
     for k in 0..<args.Count {
-        if k + 1 < f.Params.Count && Counted(e, f.Params[k + 1].Type) && (Mentions(args[k], root) || (self && MentionsField(e, args[k]))) {
+        if (ArgumentName(args[k]) != "" || (k + 1 < f.Params.Count && Counted(e, f.Params[k + 1].Type))) && (Mentions(args[k], root) || (self && MentionsField(e, args[k]))) {
             return Unsupported(c.Line, "an argument of a `mut` method that names the value the method changes")
         }
     }

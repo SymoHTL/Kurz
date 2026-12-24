@@ -942,7 +942,12 @@ core word where a variable's name stands, a word stage 1 reads nowhere else, `Pt
 `=` (L12); and
 functions of one name told apart by their parameters, two of the same types `duplicate-function` at the second one's line, a call
 picking the one its arguments fit, each of its own type, the one alone or the one alone that fits exactly, `ambiguous-call` where
-more fit and `argument-mismatch` where none does, unless an argument has an error of its own (F12 to F14, E1). It reads
+more fit and `argument-mismatch` where none does, unless an argument has an error of its own (F12 to F14, E1). A
+parameter of a function, of a method and of a constructor and a field of a primary constructor may have a default value, a
+literal, literals it folds, `null`, a value of an enum, a `data` value of such arguments or one without fields (F12), which a call that leaves the argument out reads anew, outside the class it
+stands in, after its arguments; an argument may name its parameter, the arguments then run in the order written; and a
+constructor whose every parameter has a default is the one without arguments (D11, K14). Its errors are `argument-mismatch`, before an argument's own,
+`default-not-constant` and the default's own (F12, T1). It reads
 `File.ReadAll(path)`, the file's bytes, and `File.WriteAll(path, bytes)`, `void`, with `WriteZero` and the number 0 where fewer
 bytes than the count were written (S4), or the case `IoError` of its kind, the system's number and the path, a path with a NUL byte
 `InvalidInput` with the number 0, and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
@@ -957,7 +962,9 @@ are declared as the C# checker declares the types every file sees, after the fil
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
-construct and every other error, a base and a default of a `data` type among them, of generics a class, a method, a union and an interface with type
+construct and every other error, a base of a `data` type among them, a default value that is an operation on values of an enum or of `flags`, a list literal or a case of a union or of a nullable type
+other than `null`, one of a `mut` parameter, one of a parameter whose type names a type parameter, one of a `static` method that names a member of its class, one that names a type in a folder a program uses,
+one on a field that the short form passes to the base (K16), an argument by name in a call of a member of the standard library or of a function value, or after the base of a class, of generics a class, a method, a union and an interface with type
 parameters, a type parameter with a default or a constant (T35), `Crosses`, a generic type and a class after another limit as a limit (T19), a field or a property of
 a class limit, a method with parameters that two limits declare, a call of a name with more than one function whose argument's type names a type parameter with
 a limit, `weak` before a type parameter, one read as a type or named in a hole (T33), one with the name of
@@ -1037,7 +1044,7 @@ pointer to a `data` value, a union or a value of an enum, `&` before a field, an
 `IndexOf` on one, a pointer as a map's value or a case of a named union, state outside a function of a `data` type,
 the address of one and a variable named as one, a variable named as a C function, a
 comparison of two C functions and the text of one, the value of a C function that takes `...`, a type and a field whose name starts with `_`, a call of a C function
-whose arguments do not fit its parameters, a default value of a parameter and an argument by name but for a C declaration's, a `raw` block without the
+whose arguments do not fit its parameters, a `raw` block without the
 grant that holds an error too, `NotExchanged` of another type than a word's, a view of a word as a map's value or a case of a named union, a vector in a field, as an item of a list, a map's value, a case of a union,
 a type that may be `null` and what a pointer points to, the text of one and an operator on one, an
 `asm` with more than one error, an `asm` output into a field, `sym` of a thread's own state or of a function with overloads, a `const`

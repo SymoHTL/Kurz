@@ -126,6 +126,10 @@ Record | Fail ParseFace(Cursor c, mut List<Function> methods, bool shut) {
 
         mut parameters = [Param(t.Line, Named(name.Text), "this", false)]
         for p in ParseParameters(c) {
+            if p.Defaulted {
+                return Unsupported(t.Line, "a default of a parameter of a method of an interface (K7, F12)")
+            }
+
             for given in parameters {
                 if given.Id == p.Id {
                     return Unsupported(p.Line, "two parameters of one name")

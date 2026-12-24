@@ -3,6 +3,10 @@ Value | Fail EmitUnary(Emit e, Unary u, Type want) {
         return Unsupported(u.Line, "`mut` before an argument of a parameter that is not `mut`")
     }
 
+    if u.Op.StartsWith(":") {
+        return Unsupported(u.Line, "an argument by the name of its parameter in a call of a member of the standard library or of a function value (D11)")
+    }
+
     if u.Op == "&" {
         return AddressOf(e, u)
     }

@@ -230,9 +230,9 @@ Value | Fail CallOf(Emit e, Call c) {
 }
 
 // F13, F14: the function a call of a name with more than one function picks, by the types of its arguments, each of its own type
-// (ArgumentType), a literal's its own too where more than one function has the name (L10, L17): of those that take as many
-// arguments, each given where its parameter's type is or takes it (Assignable), the same type for a `mut` parameter, the one alone,
-// or among more the one alone whose parameters are the arguments' own types; more is `ambiguous-call` and none
+// (ArgumentType), a literal's its own too where more than one function has the name (L10, L17): of those whose parameters its
+// arguments find, a default given for each other one (Matched), each given where its parameter's type is or takes it (Assignable), the same type for a `mut` parameter, the one alone,
+// or among more the one alone whose parameters are the arguments' own types and which takes no default; more is `ambiguous-call` and none
 // `argument-mismatch`, at the call's line, the first of the errors the C# checker gives where an argument holds one inside it. An
 // argument whose type stage 1 does not find before it reads it is read for its own error, which stands alone there (E1), and is not
 // read where it has none.
@@ -297,11 +297,18 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
     mut exact = List<int>()
     for i in 0..<among.Count {
         f = among[i]
-        if f.Params.Count == types.Count + skip {
+        mut places = List<int>()
+        mut found = true
+        match Matched(c.Line, c.Args, f.Params, skip) {
+            Placing read => places = read.Places
+            Fail => found = false
+        }
+
+        if found {
             mut fits = true
-            mut same = true
+            mut same = places.Count == types.Count
             for k in 0..<types.Count {
-                p = f.Params[k + skip]
+                p = f.Params[places[k]]
                 if types[k] != NullType() && ((p.Mut && types[k] != p.Type) || !Assignable(e, types[k], p.Type)) {
                     fits = false
                 }
@@ -343,16 +350,17 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
     return Fail(c.Line, "argument-mismatch", "the call fits none of the functions named `{c.Callee}` (F13)")
 }
 
-// An argument without the `mut` written before it (M7).
+// An argument without the name it is passed by (D11) and the `mut` written before it (M7).
 Expr Unmarked(Expr a) {
-    mut operand = a
-    match a {
+    bare = Nameless(a)
+    mut operand = bare
+    match bare {
         Unary u => {
             if u.Op == "mut" {
                 operand = u.Operand
             }
         }
-        else => operand = a
+        else => operand = bare
     }
 
     return operand
@@ -613,8 +621,8 @@ Type CallGives(Emit e, Call c) {
 }
 
 // F1, K7: the call of a function of the file, each argument given as its parameter takes it, after `first`, the instance a method
-// takes as `this`, read before them, where the function is a method; a call with other than an argument for each parameter is not
-// read. M7: a `mut` parameter takes the place of the variable after `mut` (MutArgument), and `mut` stands before its argument and
+// takes as `this`, read before them, where the function is a method; D11, F12: the arguments in the order written, then the default of
+// each parameter the call leaves out, read outside the class around the call. M7: a `mut` parameter takes the place of the variable after `mut` (MutArgument), and `mut` stands before its argument and
 // before no other, else `mut-at-call` at the argument's line, after the argument's type, as the C# checker reads them.
 Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
     whole = e.Whole
@@ -639,19 +647,19 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         }
     }
 
-    if args.Count != f.Params.Count - skip && IsPrimary(f) {
-        return Fail(c.Line, "argument-mismatch", "the call passes {args.Count} arguments to {f.Params.Count - skip} fields (D11, K10)")
+    found = Matched(c.Line, args, f.Params, skip)
+    given = found.Args
+    owner = e.Class
+    mut placed = List<string>()
+    for k in 0..<f.Params.Count {
+        placed.Add("")
     }
 
-    if args.Count != f.Params.Count - skip {
-        return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
-    }
-
-    for k in 0..<args.Count {
-        p = f.Params[k + skip]
-        mut operand = args[k]
+    for k in 0..<given.Count {
+        p = f.Params[found.Places[k]]
+        mut operand = given[k]
         mut marked = false
-        match args[k] {
+        match given[k] {
             Unary u => {
                 if u.Op == "mut" {
                     operand = u.Operand
@@ -661,27 +669,36 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
             else => marked = false
         }
 
+        if k >= args.Count {
+            e.Class = ""
+        }
+
         value = Given(e, operand, p.Type)
+        e.Class = owner
         if !Assignable(e, value.Type, p.Type) {
             return Unsupported(c.Line, "an argument of another type than its parameter's")
         }
 
         if p.Mut && !marked {
-            return Fail(LineOf(args[k]), "mut-at-call", "the parameter `{p.Id}` is `mut`: the call writes `mut` before the argument (M7)")
+            return Fail(LineOf(given[k]), "mut-at-call", "the parameter `{p.Id}` is `mut`: the call writes `mut` before the argument (M7)")
         }
 
         if marked && !p.Mut {
-            return Fail(LineOf(args[k]), "mut-at-call", "the parameter `{p.Id}` is not `mut`: no `mut` before the argument (M7)")
+            return Fail(LineOf(given[k]), "mut-at-call", "the parameter `{p.Id}` is not `mut`: no `mut` before the argument (M7)")
         }
 
         if marked {
-            place = MutArgument(e, operand, LineOf(args[k]), p, passed, args, k, whole)
+            place = MutArgument(e, operand, LineOf(given[k]), p, passed, given, k, whole)
             passed.Add(Root(operand))
-            parts.Add("ptr {place}")
+            placed[found.Places[k]] = "ptr {place}"
         } else {
-            given = Convert(e, value, p.Type)
-            parts.Add("{Passed(e, f, p.Type)} {given.Ir}")
+            converted = Convert(e, value, p.Type)
+            placed[found.Places[k]] = "{Passed(e, f, p.Type)} {converted.Ir}"
         }
+    }
+
+    for k in skip..<f.Params.Count {
+        parts.Add(placed[k])
     }
 
     mut made = Value(VoidType(), "", false)
@@ -717,9 +734,9 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
     return Value(f.Type, t, false)
 }
 
-// D2: a `data` value, made by its type's name and an argument for each field in order, each given as its field's type takes it
-// (Coerce), a block's after them all (MakeBlock), then the fields of its body (BodyFields, D16); a call with other than an argument
-// for each field of the primary constructor is `argument-mismatch` (D11), a
+// D2: a `data` value, made by its type's name and an argument for each field, in order or by its name, or its default, each given as its
+// field's type takes it (Coerce), a block's after them all (MakeBlock), then the fields of its body (BodyFields, D16); a call whose
+// arguments do not find the fields of the primary constructor is `argument-mismatch` (D11), a
 // call of a type without fields, whose value is its bare name, `syntax` (D8). An argument put into the value is counted as R1
 // counts a string a field holds: taken over from its region, or counted once more where something else holds it; a `data` value
 // is a structure in its variable's own place, no block, but where IsBlock reads its type as one (D10).
@@ -757,25 +774,27 @@ Value | Fail EmitRecord(Emit e, Call c) {
 // `into` where a constructor calls the primary one (Chain).
 Value | Fail Filled(Emit e, Call c, Record r, string into) {
     // D16: an argument for each field of the primary constructor, which stand before the fields of the body
-    mut primary = 0
-    for f in r.Fields {
-        if !f.Body {
-            primary = primary + 1
-        }
-    }
-
-    if c.Args.Count != primary {
-        return Fail(c.Line, "argument-mismatch", "the call passes {c.Args.Count} arguments to {primary} fields (D11)")
-    }
-
+    found = Matched(c.Line, c.Args, SlotsOf(r), 0)
     type = RecordType(r.Id)
     block = IsBlock(e, type)
     mut made = "undef"
     mut taken = List<string>()
     mut values = List<string>()
-    for k in 0..<c.Args.Count {
-        f = r.Fields[k]
-        value = Given(e, c.Args[k], f.Type)
+    for k in 0..<found.Args.Count {
+        values.Add("")
+    }
+
+    owner = e.Class
+    for k in 0..<found.Args.Count {
+        at = found.Places[k]
+        f = r.Fields[at]
+        if k >= c.Args.Count {
+            // D11, F12: a default, read outside the class around the call
+            e.Class = ""
+        }
+
+        value = Given(e, found.Args[k], f.Type)
+        e.Class = owner
         if Counted(e, value.Type) && !IsLiteral(value.Ir) && !IsHeld(e, value.Ir) {
             Retained(e, value)
             e.Held.Add(value)
@@ -784,10 +803,10 @@ Value | Fail Filled(Emit e, Call c, Record r, string into) {
         taken.Add(value.Ir)
         given = Coerce(e, value, f.Type, c.Line)
         if block {
-            values.Add(given.Ir)
+            values[at] = given.Ir
         } else {
             t = Temp(e)
-            Line(e, "  {t} = insertvalue {Ir(type)} {made}, {Ir(f.Type)} {given.Ir}, {k}")
+            Line(e, "  {t} = insertvalue {Ir(type)} {made}, {Ir(f.Type)} {given.Ir}, {at}")
             made = t
         }
     }

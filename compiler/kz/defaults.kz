@@ -1,0 +1,259 @@
+// ---- default values and arguments by name (F12, D11) -------------------------------------------------------------------------
+
+// D11: the arguments of a call as its parameters take them: each without its name, in the order written, then the default of each
+// parameter the call leaves out; and the place among the parameters of each of them.
+data Placing(List<Expr> Args, List<int> Places)
+
+// D11: the arguments placed among the parameters after the first `skip`, which the call gives no argument for, as the C# checker's `Bind`
+// places them, or its error, at the call's line, which that checker gives before an argument's own.
+Placing | Fail Matched(int line, List<Expr> args, List<Param> parameters, int skip) {
+    mut bare = List<Expr>()
+    mut places = List<int>()
+    mut named = false
+    for i in 0..<args.Count {
+        name = ArgumentName(args[i])
+        mut place = i + skip
+        if name != "" {
+            named = true
+            place = -1
+            for k in skip..<parameters.Count {
+                if parameters[k].Id == name {
+                    place = k
+                }
+            }
+
+            if place < 0 {
+                return Fail(line, "argument-mismatch", "no parameter is named `{name}` (D11)")
+            }
+
+            if places.Contains(place) {
+                return Fail(line, "argument-mismatch", "the parameter `{name}` gets two arguments (D11)")
+            }
+        } else if named {
+            return Fail(line, "argument-mismatch", "an argument without a name stands after a named one: it comes first, or gets a name (D11)")
+        } else if place >= parameters.Count {
+            return Fail(line, "argument-mismatch", "the call passes {args.Count} arguments to {parameters.Count - skip} parameters (D11)")
+        }
+
+        bare.Add(Nameless(args[i]))
+        places.Add(place)
+    }
+
+    for k in skip..<parameters.Count {
+        if !places.Contains(k) {
+            if !parameters[k].Defaulted {
+                return Fail(line, "argument-mismatch", "the parameter `{parameters[k].Id}` gets no argument and has no default (D11)")
+            }
+
+            bare.Add(parameters[k].Default)
+            places.Add(k)
+        }
+    }
+
+    return Placing(bare, places)
+}
+
+// D11: the name an argument is passed by, which the parser reads as the operator `:` and the name on it; "" for one without a name.
+string ArgumentName(Expr a) {
+    mut name = ""
+    match a {
+        Unary u => {
+            if u.Op.StartsWith(":") {
+                name = u.Op.Substring(1, u.Op.Bytes.Count - 1)
+            }
+        }
+        else => name = ""
+    }
+
+    return name
+}
+
+// D11: an argument without the name it is passed by.
+Expr Nameless(Expr a) {
+    mut bare = a
+    match a {
+        Unary u => {
+            if u.Op.StartsWith(":") {
+                bare = u.Operand
+            }
+        }
+        else => bare = a
+    }
+
+    return bare
+}
+
+// D2: the fields of a type's primary constructor as the parameters a construction gives arguments for.
+List<Param> SlotsOf(Record r) {
+    mut slots = List<Param>()
+    for f in r.Fields {
+        if !f.Body {
+            slots.Add(Param(f.Line, f.Type, f.Id, false, f.Defaulted, f.Default))
+        }
+    }
+
+    return slots
+}
+
+// Whether every parameter from the place `from` on has a default, so that a call without arguments reaches the function (K14).
+bool AllDefaulted(List<Param> parameters, int from) {
+    for k in from..<parameters.Count {
+        if !parameters[k].Defaulted {
+            return false
+        }
+    }
+
+    return true
+}
+
+// F12: the default of every parameter of a function, a method, a constructor and a type's primary constructor, a constant expression of
+// its type, in the order the C# checker's `CheckDefaults` reads them. One of a generic function or type is read where its parameter's
+// type names no type parameter.
+void | Fail DefaultsRead(Emit e) {
+    for f in e.Functions {
+        if !f.Id.Contains(".") && !IsFolders(f) {
+            for p in f.Params {
+                DefaultRead(e, p, "")
+            }
+        }
+    }
+
+    for g in e.Generics {
+        for p in g.Of.Params {
+            if p.Defaulted {
+                if NamesAny(TypeName(p.Type), g.Types) {
+                    return Unsupported(p.Line, "a default value of a parameter whose type names a type parameter (F12, T19)")
+                }
+
+                DefaultRead(e, p with { Type = Resolve(e, p.Type, p.Line, false) }, "")
+            }
+        }
+    }
+
+    for r in e.Records {
+        mut own = r.Fields
+        if r.Kin.Base != "" {
+            own = r.Kin.Own
+        }
+
+        for f in own {
+            if f.Defaulted && r.Kin.Base != "" && FieldIndex(TheRecord(e, r.Kin.Base), f.Id) >= 0 && !r.Kin.Given {
+                return Unsupported(f.Line, "a default on a field that the short form passes to the base, whose default is the field's (K16)")
+            }
+
+            if f.Defaulted && r.Line > 0 {
+                DefaultRead(e, Param(f.Line, f.Type, f.Id, false, true, f.Default), "")
+            }
+        }
+    }
+
+    for f in e.Functions {
+        if f.Id.Contains(".") && !IsFolders(f) && !IsPrimary(f) {
+            for p in f.Params {
+                if p.Defaulted && IsStatic(f) && NamesMemberOf(e, p.Default, OwnerOf(f)) {
+                    return Unsupported(p.Line, "a default of a `static` method that names a member of its class (F12, K19)")
+                }
+
+                if IsConstructor(f) {
+                    // K14: no instance exists where a constructor's arguments are read, and no member is in sight
+                    DefaultRead(e, p, "")
+                } else {
+                    DefaultRead(e, p, OwnerOf(f))
+                }
+            }
+        }
+    }
+}
+
+void | Fail DefaultRead(Emit e, Param p, string owner) {
+    if !p.Defaulted {
+        return
+    }
+
+    outer = e.Class
+    e.Class = owner
+    ConstantDefault(e, p.Default, p.Type, p.Line)
+    e.Class = outer
+}
+
+// F12: whether an expression is a constant of the type, for a default at `line`: `null`, a literal, an expression of literals, a value of an
+// enum, a `data` value without fields, and one made of constants (ConstantData); state, a call of a function, an instance of a class and
+// a member of the class around it are none. One that stage 1 writes code for is not read.
+void | Fail ConstantDefault(Emit e, Expr x, Type type, int line) {
+    match x {
+        Call c => {
+            if e.GenericAt.ContainsKey(Stem(c.Callee)) {
+                return Unsupported(line, "a default value that names a generic function or type")
+            }
+
+            if e.RecordAt.ContainsKey(c.Callee) {
+                if TheRecord(e, c.Callee).Class {
+                    return NoConstant(line)
+                }
+
+                return ConstantData(e, c, type, line)
+            }
+        }
+        else => { }
+    }
+
+    if NamesState(e, x) || CallsFunction(e, x) || NamesMember(e, x) {
+        return NoConstant(line)
+    }
+
+    if IsNullName(x) {
+        NullValue(e, Name(LineOf(x), "null"), type)
+        return
+    }
+
+    before = e.Body.Bytes.Count
+    read = Given(e, x, type)
+    Coerce(e, read, type, LineOf(x))
+    if e.Body.Bytes.Count != before {
+        return Unsupported(line, "a default value that stage 1 folds to no constant")
+    }
+}
+
+Fail NoConstant(int line) => Fail(line, "default-not-constant", "a default value is a constant expression: a literal, a data value without fields or of constant arguments, or literals that T6 folds (F12)")
+
+// F12: a `data` value made by its name whose every argument is a constant; a field it leaves out takes its own default.
+void | Fail ConstantData(Emit e, Call c, Type type, int line) {
+    r = TheRecord(e, c.Callee)
+    if r.Fields.Count == 0 {
+        return Unsupported(line, "a default value that calls a `data` type without fields (D8)")
+    }
+
+    slots = SlotsOf(r)
+    found = Matched(c.Line, c.Args, slots, 0)
+    for k in 0..<c.Args.Count {
+        ConstantDefault(e, found.Args[k], slots[found.Places[k]].Type, line)
+    }
+
+    if !Assignable(e, RecordType(r.Id), type) {
+        return Fail(c.Line, "type-mismatch", "the default is {Article(RecordType(r.Id))} where {Article(type)} is required (T1)")
+    }
+}
+
+// K7: whether an expression of a default names a member of the class given, by its name alone.
+bool NamesMemberOf(Emit e, Expr x, string owner) {
+    outer = e.Class
+    e.Class = owner
+    found = NamesMember(e, x)
+    e.Class = outer
+    return found
+}
+
+// K7: whether an expression of a default names a member of the class around it, by its name alone.
+bool NamesMember(Emit e, Expr x) {
+    mut found = false
+    match x {
+        Name n => found = IsMember(e, n.Id)
+        Unary u => found = NamesMember(e, u.Operand)
+        Binary b => found = NamesMember(e, b.Left) || NamesMember(e, b.Right)
+        Member m => found = NamesMember(e, m.Target)
+        Call c => found = IsMember(e, c.Callee)
+        else => found = false
+    }
+
+    return found
+}

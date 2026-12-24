@@ -257,15 +257,15 @@ int Makers(Emit e, string id) {
     return count
 }
 
-// K14: whether a construction with no arguments has a constructor of the class to pick, C#'s implied `base()`. The primary one is none: it
-// takes an argument, since the parser says `not supported` to a class with empty parentheses.
+// K14: whether a construction with no arguments has a constructor of the class to pick, C#'s implied `base()`, one whose every parameter has a
+// default among them (D11).
 bool TakesNothing(Emit e, Record r) {
-    if !HasPrimary(r) && Makers(e, r.Id) == 0 {
+    if (HasPrimary(r) || Makers(e, r.Id) == 0) && AllDefaulted(Primary(e, r).Params, 1) {
         return true
     }
 
     for f in e.Functions {
-        if f.Id.StartsWith("{r.Id}.new ") && !IsPrimary(f) && f.Params.Count == 1 {
+        if f.Id.StartsWith("{r.Id}.new ") && !IsPrimary(f) && AllDefaulted(f.Params, 1) {
             return true
         }
     }
@@ -442,7 +442,7 @@ bool SameMembers(Function a, Function b) {
 Function Maker(Emit e, Record r) {
     mut parameters = [Param(r.Line, RecordType(r.Id), "this", false)]
     for f in Taken(e, r) {
-        parameters.Add(Param(f.Line, f.Type, f.Id, false))
+        parameters.Add(Param(f.Line, f.Type, f.Id, false, f.Defaulted, f.Default))
     }
 
     mut given = r.Kin.Args
