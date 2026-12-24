@@ -523,6 +523,25 @@ test "a field of void is syntax" {
     check(Verdict("print(1)\ndata Box(void Content)\n") == "2 syntax")
 }
 
+test "a field and a value of an enum may start with a small letter, and a variable of a field's name in a method is redeclared (V9, D1, D12)" {
+    point = "data P(int x, int y) \{\n    pub int F(int n) => x * n + y\n}\n"
+    check(Verdict("{point}p = P(y: 1, x: 2) with \{ x = 3 }\nprint(\"\{p.x} \{p.F(2)}\")\n") == "ok true")
+    check(Verdict("class C(mut int n) \{\n    pub void Up() \{\n        n = n + 1\n    }\n}\nc = C(1)\nc.Up()\nprint(c.n)\n") == "ok true")
+    check(Verdict("data P(int x) \{\n    int y = x + 1\n    pub int F() => y\n}\nprint(P(1).F())\n") == "ok true")
+    check(Verdict("enum Color \{ red, green }\nprint(Color.green)\n") == "ok true")
+    check(Verdict("flags Access \{ read, write }\nprint(Access.read | Access.write)\n") == "ok true")
+    // V9: a variable, a parameter, a loop's name, a lambda's and a pattern's
+    method = "data P(int x) \{\n    pub int F(int | string v) \{\n"
+    check(Verdict("{method}        mut x = 5\n        return x\n    }\n}\nprint(P(1).F(2))\n") == "3 redeclared")
+    check(Verdict("data P(int x) \{\n    pub int F(int x) => x\n}\nprint(P(1).F(2))\n") == "2 redeclared")
+    check(Verdict("{method}        for x in 0..<3 \{\n            print(x)\n        }\n        return x\n    }\n}\nprint(P(1).F(2))\n") == "3 redeclared")
+    check(Verdict("data P(int x) \{\n    pub int F() => [1, 2].Where(x => x > 1).Count\n}\nprint(P(1).F())\n") == "2 redeclared")
+    check(Verdict("{method}        match v \{\n            int x => return x\n            string s => return 0\n        }\n    }\n}\nprint(P(1).F(2))\n") == "4 redeclared")
+    // M5: no variable is declared by an assignment of a field's name
+    check(Verdict("{method}        x = 5\n        return x\n    }\n}\nprint(P(1).F(2))\n") == "3 assign-immutable")
+    check(Verdict("enum Color \{ red, red }\nprint(Color.red)\n") == "1 redeclared")
+}
+
 test "a method of a data type by its name alone stands before a type of its name (K7, D16)" {
     check(Writes("data Q(int A)\ndata P(int X) \{\n    int Q(int n) => n + X\n    pub int Go() => Q(1)\n}\nprint(P(1).Go())\nprint(Q(2).A)\n", "@\"f.P.Q.3\"("))
     check(Verdict("enum Q \{ A }\ndata P(int X) \{\n    int Q(int n) => n + X\n    pub int Go() => Q(1)\n}\nprint(P(1).Go())\nprint(Q.A)\n") == "ok true")

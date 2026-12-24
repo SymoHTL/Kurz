@@ -932,7 +932,7 @@ List<Field> | Fail PrimaryFields(Cursor c) {
 
         type = ParseType(c)
         id = Take(c)
-        if !IsCapital(id) {
+        if !IsName(id) {
             return Unexpected(id)
         }
 
@@ -1026,7 +1026,7 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                 methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false))
             } else if isPub && (IsWord(marked, "virtual") || IsWord(marked, "override")) {
                 return Unsupported(marked.Line, "`{marked.Text}` before a field of the body of a `data` type (D16, F9)")
-            } else if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsCapital(PeekAt(c, n)) && (PeekAt(c, n + 1).Kind == Tk.Newline || IsSign(PeekAt(c, n + 1), "}") || IsSign(PeekAt(c, n + 1), "=")) {
+            } else if n > 0 && IsName(PeekAt(c, n)) && (PeekAt(c, n + 1).Kind == Tk.Newline || IsSign(PeekAt(c, n + 1), "}") || IsSign(PeekAt(c, n + 1), "=")) {
                 id = PeekAt(c, n)
                 if IsWord(Peek(c), "void") {
                     // F4, D16: the C# checker gives `syntax` and then `field-unassigned` too
@@ -1112,7 +1112,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
 
         type = ParseType(c)
         id = Take(c)
-        if !IsCapital(id) {
+        if !IsName(id) {
             return Unsupported(id.Line, "{Describe(id)} as the name of a field of a class")
         }
 
@@ -1475,7 +1475,7 @@ Enumeration | Fail ParseEnum(Cursor c) {
     mut more = true
     while more {
         id = Take(c)
-        if !IsCapital(id) {
+        if !IsName(id) {
             return Unexpected(id)
         }
 
@@ -1578,7 +1578,7 @@ Enumeration | Fail ParseFlags(Cursor c) {
             more = false
         } else {
             id = Take(c)
-            if !IsCapital(id) {
+            if !IsName(id) {
                 return Unexpected(id)
             }
 
