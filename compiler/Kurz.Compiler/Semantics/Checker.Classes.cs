@@ -2032,9 +2032,9 @@ public sealed partial class Checker
                     return Typed.Error;
                 }
 
-                var value = new Typed(field.Type);
+                var value = Narrowed(m, new Typed(field.Type)); // N3: a nullable field a test showed is not null (issue 940)
                 model.RecordType(m, value);
-                return CallValue(field.Type, c); // F11: a field of function type is called as any function value
+                return CallValue(value.Type, c); // F11: a field of function type is called as any function value
             }
 
             if (type.Symbol.StaticField(m.Member) is not null)

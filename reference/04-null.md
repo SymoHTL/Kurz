@@ -519,6 +519,24 @@ Case: [null/nullable-union.kz](../corpus/null/nullable-union.kz)
 
 Case: [null/nullable-function.kz](../corpus/null/nullable-function.kz)
 
+Case: [null/checked-function-field.kz](../corpus/null/checked-function-field.kz)
+```kurz
+// a nullable field of a class that holds a function is called through an instance where a test has shown it is not null (N3): it is
+// not `mut`, so that nothing can change it between the test and the call (N9)
+class Timer((() => int)? OnEnd)
+
+void End(Timer t) {
+    if t.OnEnd != null {
+        print(t.OnEnd())
+    } else {
+        print("none")
+    }
+}
+
+End(Timer(() => 5))
+End(Timer(null))
+```
+
 Case: [values/map-function-value.kz](../corpus/values/map-function-value.kz)
 
 Case: [null/constant-false-adds-nothing.kz](../corpus/null/constant-false-adds-nothing.kz)
