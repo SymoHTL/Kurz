@@ -424,7 +424,9 @@ functions of a handle's count, `retain.File` and `release.File`, of its calls in
 `woken.socket`, of its reader's lock, `lock.reader` and `unlock.reader`, the calls of the system on it, `rt.sys.ReadFile.` among them, which is
 `rt.sys.ReadHandle.` on Windows, and the list of the handles of a heap, `rt.common.HandleListed.` and `std.HandleUnlisted.` (S5, issue 799), and reads that file's lines, standard input's and what is left of it,
 so that it holds `lines.pull`, `stdin.pull` and `read.rest`, and `rt.common.StdinAllocate.` and `rt.common.StdinFree.`, the heap of standard input's buffer (S16, S22, issue 771), and reads a `long`, a `double` and a `float` from a string,
-so that it holds `std.ParseInteger.`, `parse.double` and `parse.float` (X7), and throws, `throw s`, so that it holds
+so that it holds `std.ParseInteger.`, `parse.double` and `parse.float` (X7), and calls every function of `File` and `Directory` that takes paths alone,
+so that it holds `rt.sys.DeleteFile.`, `rt.sys.RenameFile.`, `rt.sys.FileExists.`, `rt.sys.FileModified.`, `rt.sys.CreateDirectories.` with `rt.sys.StatModeAt.`, `rt.sys.ListDirectory.`,
+`rt.sys.DeleteDirectory.` and `std.FileReadAllLines.` (S7, S8, S15, S29), and throws, `throw s`, so that it holds
 `rt.common.Throw.`, the end of a `throw` (O6). The runtime's functions keep their names, which carry
 the line of their declaration (`rt.common.Print.292`), and stage 1 reads them from the text. The command fails as `build` does
 where it finds no clang of the pinned major and where the runtime has no directory for the machine, with `error: the output is
@@ -990,7 +992,10 @@ constructor whose every parameter has a default is the one without arguments (D1
 `default-not-constant` and the default's own (F12, T1). It reads
 `File.ReadAll(path)`, the file's bytes, `File.Size(path)`, their count as a `long`, and `File.WriteAll(path, bytes)`, `void`, with `WriteZero` and the number 0 where fewer
 bytes than the count were written (S4), or the case `IoError` of its kind, the system's number and the path, a path with a NUL byte
-`InvalidInput` with the number 0, and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
+`InvalidInput` with the number 0; `File.Delete`, `File.Rename`, `File.Exists` and `File.Modified`, `Directory.Create`, `Directory.List` and
+`Directory.Delete`, by the runtime's functions (S7, S8, S15), and `File.ReadAllLines`, by the standard library's, with the case `InvalidUtf8` beside `IoError` (S29), any
+other name of `File` or `Directory` `unknown-name` (V10), and a path that is a call with no value or a value of a union, a `string?` among
+them, `not supported`; and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
 words alone where the path is empty, and `Other`'s with the system's number after them (S1, S6); a file and a socket as
 values, `File`, `TcpListener` and `TcpStream` (S2 to S5, S9, S24, S27): `File.Open` and `File.Create`, `TcpListener.Bind`, and `TcpStream.Connect` with and
 without its time; `Read`, `Fill`, `Consume`, `Seek`, `Write` and `Close` of a `File`, `Port`, `Accept`, `SetAcceptTimeout` and `Close` of a `TcpListener`, and `Read`,
@@ -1121,7 +1126,7 @@ within which stage 1 folds constants in a `long` *(assumed: the bound)*, but for
 conversion to an integer of an operation of real constants, which the C# checker folds, a call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
 keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
-call on a type's name other than the calls this section names on a number type, `duration`, `timestamp`, `string`, `File`, `Stdin`, `TcpListener`, `TcpStream`, `Sha256`, `Hex` and
+call on a type's name other than the calls this section names on a number type, `duration`, `timestamp`, `string`, `File`, `Directory`, `Stdin`, `TcpListener`, `TcpStream`, `Sha256`, `Hex` and
 `Command`, an `else` after a loop over the fields of a type, two arms or an arm with a value's pattern in an `else` after a loop over a list, a map or a range, a lambda that takes a variable that holds a file or a socket, a list or a map whose items hold both a file or a
 socket and an instance or a function, whose release closes the handles first (R1), two
 variables of one scope that nothing reads, and an error it meets in a file where a scan before its walk finds a

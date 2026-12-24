@@ -1,0 +1,24 @@
+// ---- files and directories by their path (S7, S8, S15, S29) ---------------------------------------------------------------------------
+
+test "a call on a path is the runtime's function, the paths given back after it (S7, S8, S15)" {
+    check(Writes("File.Delete(\"a\") else \{ IoError x => print(x) }\n", " = call i64 @\"rt.sys.DeleteFile.\"(ptr ") && Writes("File.Rename(\"a\", \"b\") else \{ IoError x => print(x) }\n", " = call i64 @\"rt.sys.RenameFile.\"(ptr "))
+    check(Verdict("match File.Exists(\"a\") \{\n    bool b => print(b)\n    IoError x => print(x)\n}\n") == "ok true" && Verdict("match File.Modified(\"a\") \{\n    timestamp t => print(t)\n    IoError x => print(x)\n}\n") == "ok true")
+    check(Writes("Directory.Create(\"a\") else \{ IoError x => print(x) }\n", " = call i64 @\"rt.sys.StatModeAt.\"()") && Writes("Directory.Delete(\"a\") else \{ IoError x => print(x) }\n", " = call i64 @\"rt.sys.DeleteDirectory.\"(ptr "))
+    check(Verdict("match Directory.List(\"a\") \{\n    List<string> names => print(names)\n    IoError x => print(x)\n}\n") == "ok true")
+}
+
+test "a call on a path takes strings, as many as its function has, and another name is unknown (F13, T1, V10)" {
+    check(Verdict("File.Delete() else \{ IoError x => print(x) }\n") == "1 argument-mismatch" && Verdict("File.Rename(\"a\") else \{ IoError x => print(x) }\n") == "1 argument-mismatch" && Verdict("print(Directory.List(\"a\", \"b\"))\n") == "1 argument-mismatch")
+    check(Verdict("File.Rename(\"a\", 1) else \{ IoError x => print(x) }\n") == "1 type-mismatch" && Verdict("print(File.Exists(1))\n") == "1 type-mismatch" && Verdict("print(File.ReadAllLines(1))\n") == "1 type-mismatch")
+    // N2: a `string?` is not checked; the C# checker has an error of its own for a call with no value (E4)
+    maybe = "string? s = args.Count > 9 ? \"a\" : null\n"
+    check(Verdict("{maybe}print(File.Exists(s))\n") == "2 nullable-unchecked" && Verdict("{maybe}print(File.ReadAll(s))\n") == "2 nullable-unchecked")
+    check(Verdict("void G() \{\n    print(1)\n}\nprint(File.Exists(G()))\n") == "4 not supported")
+    check(Verdict("print(File.Copy(\"a\"))\n") == "1 unknown-name" && Verdict("print(Directory.Exists(\"a\"))\n") == "1 unknown-name" && Verdict("print(File.ReadAllLines())\n") == "1 argument-mismatch")
+}
+
+test "File.ReadAllLines is the library's, a union of the lines, IoError and InvalidUtf8 (S29)" {
+    program = "match File.ReadAllLines(\"a\") \{\n    List<string> lines => print(lines)\n    IoError x => print(x)\n    InvalidUtf8 x => print(x.At)\n}\n"
+    check(Verdict(program) == "ok true" && Writes(program, " @\"std.FileReadAllLines.\"(%kz.str "))
+    check(Verdict("match File.ReadAllLines(\"a\") \{\n    List<string> lines => print(lines)\n    IoError x => print(x)\n}\n") == "1 match-not-exhaustive")
+}

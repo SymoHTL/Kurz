@@ -428,6 +428,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return FileCall(e, m)
     }
 
+    if named == "Directory" {
+        return PathCall(e, m, named)
+    }
+
     if named == "Stdin" {
         return StdinCall(e, m, whole)
     }

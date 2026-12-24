@@ -1299,7 +1299,7 @@ List<string> Wanted() {
     keys.Add("rt.sys.OpenFile.")
     keys.Add("rt.sys.WriteFile.")
     keys.Add("rt.sys.CloseFile.")
-    for name in ["retain.File", "release.File", "enter.handle", "leave.handle", "close.handle", "woken.socket", "lock.reader", "unlock.reader", "rt.sys.SocketErrorKind.", "rt.sys.ReadFile.", "rt.sys.Seek.", "rt.sys.Listen.", "rt.sys.Accept.", "rt.sys.Connect.", "rt.sys.ConnectWithin.", "rt.sys.SetTimeout.", "rt.sys.ShutdownWrite.", "rt.common.HandleListed.", "std.HandleUnlisted.", "std.BytesReserve.", "lines.pull", "stdin.pull", "read.rest", "rt.common.StdinAllocate.", "rt.common.StdinFree.", "std.ParseInteger.", "parse.double", "parse.float"] {
+    for name in ["retain.File", "release.File", "enter.handle", "leave.handle", "close.handle", "woken.socket", "lock.reader", "unlock.reader", "rt.sys.SocketErrorKind.", "rt.sys.ReadFile.", "rt.sys.Seek.", "rt.sys.Listen.", "rt.sys.Accept.", "rt.sys.Connect.", "rt.sys.ConnectWithin.", "rt.sys.SetTimeout.", "rt.sys.ShutdownWrite.", "rt.common.HandleListed.", "std.HandleUnlisted.", "std.BytesReserve.", "lines.pull", "stdin.pull", "read.rest", "rt.common.StdinAllocate.", "rt.common.StdinFree.", "std.ParseInteger.", "parse.double", "parse.float", "rt.sys.DeleteFile.", "rt.sys.RenameFile.", "rt.sys.FileExists.", "rt.sys.FileModified.", "rt.sys.StatModeAt.", "rt.sys.CreateDirectories.", "rt.sys.ListDirectory.", "rt.sys.DeleteDirectory.", "std.FileReadAllLines."] {
         keys.Add(name)
     }
 

@@ -6,7 +6,8 @@
 // whole by the function the C# emitter writes for it, `file.read.all`, which stage 1 calls in the runtime's IR as it calls the
 // runtime's own; a result below 0 the case `IoError` of the kind and the number the runtime's `ErrorKind` and `ErrorCode` give, with
 // the path, and the bytes read let go of; then the runtime's `WaitCut`, which ends a call a deadline cut (issue 750). The path is
-// borrowed for the call. `WriteAll` is WriteCall, `Open` and `Create` are OpenCall, and the other functions of `File` are not read.
+// borrowed for the call. `WriteAll` is WriteCall, `Open` and `Create` are OpenCall, `ReadAllLines` is AllLinesCall, and every other function of `File` is
+// PathCall.
 Value | Fail FileCall(Emit e, Call m) {
     id = After(m.Callee, 1)
     if id == "WriteAll" {
@@ -17,23 +18,19 @@ Value | Fail FileCall(Emit e, Call m) {
         return OpenCall(e, m, "File")
     }
 
+    if id == "ReadAllLines" {
+        return AllLinesCall(e, m)
+    }
+
     if id != "ReadAll" && id != "Size" {
-        return Unsupported(m.Line, "the member `{id}` of `File`")
+        return PathCall(e, m, "File")
     }
 
     if m.Args.Count != 2 {
         return Fail(m.Line, "argument-mismatch", "`File.{id}` takes one argument, a path (S6, F13)")
     }
 
-    path = Evaluate(e, m.Args[1], StringType())
-    if IsNullable(e, path.Type) && NonNull(e, path.Type) == StringType() {
-        return Fail(m.Line, "nullable-unchecked", "a `string?` where a `string` is required (N2)")
-    }
-
-    if path.Type != StringType() {
-        return Fail(m.Line, "type-mismatch", "{Article(path.Type)} where a `string` is required (T1)")
-    }
-
+    path = PathGiven(e, m, 1)
     sized = id == "Size"
     mut success = BytesType()
     if sized {
@@ -210,8 +207,7 @@ Value | Fail WriteCall(Emit e, Call m) {
 // appended to it in the order of the chain by the runtime's `CommandArgs` and `CommandInput`, its argument borrowed for its call;
 // `Output()` the system's `CommandOutput`, which starts the child, waits for its end and gives the union of `ProcessOutput`,
 // `IoError` and `ExitError` with the tags of the numbers the runtime's line `; types:` names (TagOf), then the runtime's `WaitCut`;
-// the command is let go of at the statement's end. The kind of the case `IoError`, an `i8` where the C# emitter lays it out
-// (Lower.EnumBits), is widened in place to stage 1's `i32`.
+// the command is let go of at the statement's end. The kind of the case `IoError` is widened in place (KindWidened).
 Value | Fail CommandCall(Emit e, Call m) {
     if m.Args.Count != 1 {
         return Fail(m.Line, "argument-mismatch", "`Output` takes no argument (S18, F13)")
@@ -231,14 +227,7 @@ Value | Fail CommandCall(Emit e, Call m) {
     given = UnionIr(e, ShapeOf(e, whole))
     Line(e, "  store {given} {Got(e, "call {given} {Fn(e, "rt.sys.CommandOutput.")}(ptr {run}, ptr {failed})")}, ptr {result}")
     Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {Got(e, "load i64, ptr {failed}")}, {Site(e, m.Line)})")
-    widen = Label(e)
-    done = Label(e)
-    Line(e, "  br i1 {Got(e, "icmp eq i8 {Got(e, "load i8, ptr {result}")}, {TagOf(e, RecordType("IoError"))}")}, label %{widen}, label %{done}")
-    Open(e, widen)
-    at = Got(e, "getelementptr {Ir(whole)}, ptr {result}, i32 0, i32 1")
-    Line(e, "  store i32 {Got(e, "zext i8 {Got(e, "load i8, ptr {at}")} to i32")}, ptr {at}")
-    Line(e, "  br label %{done}")
-    Open(e, done)
+    KindWidened(e, whole, result)
     Loose(e, Value(TextsType(), run, false))
     return Value(whole, Got(e, "load {Ir(whole)}, ptr {result}"), false)
 }
