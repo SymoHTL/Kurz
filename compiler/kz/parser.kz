@@ -523,13 +523,77 @@ Function | Fail ParseTest(Cursor c, mut Map<string, int> named, List<FilePart> p
     }
 
     named[name.Text] = t.Line
-    if IsName(Peek(c)) {
-        // Y18, Y27: `skip`, `tags` and the other words of a test's header, which stage 1 does not read, stand before the block
-        return Unexpected(Peek(c))
+    bound = TestWords(c, t.Line)
+    body = ParseBlockAfter(c, name.Line)
+    return Function(t.Line, VoidType(), "test", List<Param>(), body, false, false, bound)
+}
+
+// Y16, Y18, Y27: the words after a test's name, in any order, each once, and the bound that `within` gives, `true` where none stands
+// there. A build runs no test (Y7), so the tags and the reason are held to their forms alone.
+Expr | Fail TestWords(Cursor c, int line) {
+    mut Expr bound = Truth(line, true)
+    mut seen = List<string>()
+    while IsWord(Peek(c), "within") || IsWord(Peek(c), "tags") || IsWord(Peek(c), "skip") {
+        word = Take(c)
+        if seen.Contains(word.Text) {
+            return Fail(line, "syntax", "the word `\{word.Text}` stands once after a test's name (Y27)")
+        }
+
+        seen.Add(word.Text)
+        if word.Text == "within" {
+            first = Peek(c)
+            negative = IsSign(first, "-")
+            digits = negative ? PeekAt(c, 1) : first
+            if digits.Kind != Tk.Number && digits.Kind != Tk.Unit {
+                return Fail(first.Line, "syntax", "a number literal stands after `within` (Y16)")
+            }
+
+            if negative {
+                Take(c)
+            }
+
+            // the literal alone, with no member after it
+            Take(c)
+            if digits.Kind == Tk.Unit {
+                bound = UnitLiteral(digits, negative)
+            } else {
+                bound = NumberOf(digits, negative)
+            }
+        } else if word.Text == "tags" {
+            TestTags(c, line)
+        } else {
+            reason = Take(c)
+            // a reason of several lines, a `"""` block, ends on a line after its own
+            if reason.Kind != Tk.Text || reason.Text == "" || Peek(c).Line != reason.Line {
+                return Fail(line, "syntax", "`skip` takes its reason, a string literal of one line with no hole and at least one character (Y18)")
+            }
+        }
     }
 
-    body = ParseBlockAfter(c, name.Line)
-    return Function(t.Line, VoidType(), "test", List<Param>(), body, false, false)
+    return bound
+}
+
+// Y27: the names after `tags`, separated by commas, none twice, and none a word of a test.
+void | Fail TestTags(Cursor c, int line) {
+    mut tags = List<string>()
+    mut more = true
+    while more {
+        tag = Peek(c)
+        if (!IsName(tag) && !IsWord(tag, "print")) || Has(["within", "skip", "tags", "rows"], tag.Text) {
+            return Fail(line, "syntax", "`tags` takes the names of the test's tags, separated by commas, and a word of a test is none (Y27)")
+        }
+
+        if tags.Contains(tag.Text) {
+            return Fail(line, "syntax", "the tag `\{tag.Text}` stands once among a test's tags (Y27)")
+        }
+
+        tags.Add(tag.Text)
+        Take(c)
+        more = IsSign(Peek(c), ",")
+        if more {
+            Take(c)
+        }
+    }
 }
 
 // D9: how many tokens the type that starts `ahead` tokens on stands on, one type (OneTypeLength), then `|` and one type for each

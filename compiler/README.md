@@ -868,7 +868,8 @@ program's arguments, a `List<string>` without `mut`, made before the first state
 argument that is no UTF-8 ends the process with `invalid-argument` (S13); `eprint`, which writes to standard error, a name every
 file sees (A17); a top-level `return` with a value, held to `int`, which ends the program with that exit code at once (F17); and
 `test` blocks, each checked as a function of no parameters whose code sees no top-level variable and no `args` (Y1, Y5) and
-emitted by no build (Y7), and `check` with a `bool` condition inside a test (Y6). It reads `Map<K, V>` (M9) of keys of an
+emitted by no build (Y7), the words `within`, `tags` and `skip` after its name held to their forms and the bound to a `duration` of
+more than 0 ns (Y16, Y18, Y27), and `check` with a `bool` condition inside a test (Y6). It reads `Map<K, V>` (M9) of keys of an
 integer type, a `bool`, a value of an enum, a `string` or an instance of a class, which the map finds by its address where its class
 compares by identity and else by its fields that count, each of a key's type (K4, K5), `mutable-key` for a class whose `equal
 by` names a `mut` field, at the line that names the map's type (K12), and of values of every type it reads but an unnamed union and

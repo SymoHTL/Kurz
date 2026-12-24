@@ -696,6 +696,7 @@ Bytes | Fail Generated(Emit e, Program program) {
         // R11: nor does an `asm` in a test count as one of the module, which a build for 64-bit Arm refuses
         built = e.AsmLine
         e.InTest = true
+        CheckBound(e, test.Bound)
         EmitFunction(e, test)
         e.InTest = false
         e.AsmLine = built

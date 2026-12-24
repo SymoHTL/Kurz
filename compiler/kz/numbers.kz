@@ -26,6 +26,24 @@ Value | Fail Condition(Emit e, Expr x) {
     return v
 }
 
+// Y16: a test's bound of time is a `duration` of more than 0 ns, a literal, so that its value is known here.
+void | Fail CheckBound(Emit e, Expr bound) {
+    match bound {
+        Truth t => return
+        else => {
+        }
+    }
+
+    v = Evaluate(e, bound, DurationType())
+    if v.Type != DurationType() {
+        return Fail(LineOf(bound), "type-mismatch", "the bound of a test is a `duration`, not {Article(v.Type)} (Y16)")
+    }
+
+    if v.Ir == "0" || v.Ir.StartsWith("-") {
+        return Fail(LineOf(bound), "bound-not-positive", "the bound of a test is positive (Y16, U40)")
+    }
+}
+
 void Raise(Emit e, string id, int line) {
     Line(e, "  call void {Callee(e, e.Rt.Raise)}(%kz.str {Constant(e, id)}, {Site(e, line)})")
     Line(e, "  unreachable")
