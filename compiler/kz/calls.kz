@@ -138,11 +138,12 @@ Value | Fail CallOf(Emit e, Call c) {
         return Unsupported(c.Line, "`print` as a value")
     }
 
-    if e.RecordAt.ContainsKey(c.Callee) {
+    // K7: a method of a `data` type by its name alone stands before a type of the name
+    if e.RecordAt.ContainsKey(c.Callee) && !method {
         return EmitRecord(e, c)
     }
 
-    if e.EnumAt.ContainsKey(c.Callee) {
+    if e.EnumAt.ContainsKey(c.Callee) && !method {
         return Fail(c.Line, "syntax", "a value of an enum is no call of its type (D18)")
     }
 
@@ -204,7 +205,15 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
         type = ArgumentType(e, operand)
         mut whole = false
         match operand {
-            Call k => whole = FindFunction(e, k.Callee) >= 0 && IsUnnamed(e, e.Functions[FindFunction(e, k.Callee)].Type)
+            Call k => {
+                mut id = k.Callee
+                if IsMember(e, id) {
+                    // K7: a method of the type around the call, as CallType finds it
+                    id = "{e.Class}.{id}"
+                }
+
+                whole = FindFunction(e, id) >= 0 && IsUnnamed(e, e.Functions[FindFunction(e, id)].Type)
+            }
             else => whole = false
         }
 
@@ -285,10 +294,10 @@ Expr Unmarked(Expr a) {
 
 // F13: the type of an argument as the C# checker weighs it against each function of a name, found before stage 1 reads it: a
 // literal's own, the first type of its ladder that holds it (L10, LadderType), a string's, a `bool`'s, a duration's, a variable's
-// in sight, of its type without `null` where the flow before it shows it not null (N3), a field's of a `data` value or an instance,
-// `!`'s and a comparison's, integer arithmetic's (T8, T28), and the result of
-// a call of a name with one function of the file or of a `data` type's constructor; `NoType()` for every other argument, a value
-// that may be `null` and a call's whole result among them (O4).
+// in sight, of its type without `null` where the flow before it shows it not null (N3), a field's of a `data` value or an instance, a
+// `static` field's (K18), a property's (K7), the name of a C function's (R17), `!`'s, a comparison's and `&&`'s and `||`'s, integer
+// arithmetic's (T8, T28), and the result of a call (CallType); `NoType()` for every other argument, a value that may be `null` and a
+// call's whole result among them (O4).
 Type ArgumentType(Emit e, Expr x) {
     mut type = NoType()
     match x {
@@ -330,7 +339,12 @@ Type ArgumentType(Emit e, Expr x) {
             owner = Root(m.Target)
             held = e.StaticAt["{owner}.{m.Id}"] ?? -1
             if Find(e, owner) < 0 && InReach(e, owner) < 0 && StaticHere(e, owner) < 0 && held >= 0 && (e.Statics[held].Pub || e.Class == owner) {
-                return e.Statics[held].Type
+                type = e.Statics[held].Type
+                if IsNullable(e, type) || IsWeak(type) {
+                    return NoType()
+                }
+
+                return type
             }
 
             match ArgumentType(e, m.Target) {
@@ -386,9 +400,9 @@ Type ArgumentType(Emit e, Expr x) {
     return type
 }
 
-// F13: the result of a call as an argument (ArgumentType): a duration's (UnitLiteral), a conversion's (T10), a `data` type's
-// constructor's, and a function's of the file, or a method's of the type around the call, that is the one of its name and gives no
-// unnamed union.
+// F13: the result of a call as an argument (ArgumentType): a duration's (UnitLiteral), a conversion's (T10), `SizeOf<T>()`'s, a `data`
+// type's constructor's, a C function's (R16), and a function's of the file, or a method's of the type around the call, that is the one
+// of its name and gives no unnamed union.
 Type CallType(Emit e, Call c) {
     if c.Callee == "duration" {
         return DurationType()

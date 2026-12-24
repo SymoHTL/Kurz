@@ -527,3 +527,8 @@ test "a named union that lists itself is union-cycle at the union of the cycle r
 test "a field of void is syntax" {
     check(Verdict("print(1)\ndata Box(void Content)\n") == "2 syntax")
 }
+
+test "a method of a data type by its name alone stands before a type of its name (K7, D16)" {
+    check(Writes("data Q(int A)\ndata P(int X) \{\n    int Q(int n) => n + X\n    pub int Go() => Q(1)\n}\nprint(P(1).Go())\nprint(Q(2).A)\n", "@\"f.P.Q.3\"("))
+    check(Verdict("enum Q \{ A }\ndata P(int X) \{\n    int Q(int n) => n + X\n    pub int Go() => Q(1)\n}\nprint(P(1).Go())\nprint(Q.A)\n") == "ok true")
+}
