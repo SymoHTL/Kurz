@@ -375,6 +375,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return Unsupported(m.Line, "a call of a member of a type")
     }
 
+    if IsAtomWord(named.Split("<")[0]) && Find(e, named) < 0 {
+        return ViewOf(e, m, named)
+    }
+
     if named == "string" && (m.Callee == ".FromRaw" || m.Callee == ".Allocate") {
         return StringRaw(e, m)
     }
@@ -478,6 +482,10 @@ Value | Fail ClassCall(Emit e, Call m, string owner, bool whole) {
 // of a string (EmitMemberCall), its other arguments read after the value; N5: on a link's case where the call stands after `?.` or
 // in a chain (ChainCall).
 Value | Fail MemberCallOn(Emit e, Call m, Value target) {
+    if IsAtom(target.Type) {
+        return ViewCall(e, m, target)
+    }
+
     if IsClass(e, target.Type) {
         mut rest = List<Expr>()
         for k in 1..<m.Args.Count {

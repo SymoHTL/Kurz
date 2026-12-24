@@ -116,12 +116,24 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
             return Unsupported(line, "a map whose values are raw pointers (M9, N1)")
         }
 
+        if IsAtom(value) {
+            return Unsupported(line, "a map whose values are views of a word (M9, R19)")
+        }
+
         if IsUnnamed(e, value) && (!IsNullable(e, value) || CasesOf(e, value).Count != 2) {
             // N1: a read gives the union's nullable form, which this compiler does not read
             return Unsupported(line, "a map whose values are of an unnamed union")
         }
 
         return MapOf(TypeName(key), TypeName(value))
+    }
+
+    if IsAtomWord(name.Split("<")[0]) {
+        return ResolveAtom(e, name, line)
+    }
+
+    if name.StartsWith("NotExchanged<") {
+        return ResolveMissed(e, name, line)
     }
 
     if e.RecordAt.ContainsKey(name) {
@@ -170,7 +182,7 @@ Type | Fail PointerTo(Emit e, Type pointee, int line, string what) {
         return Fail(line, "counted-pointee", "{what} takes a type that holds no counted reference, and {Article(pointee)} holds one (R10)")
     }
 
-    if IsData(pointee) || IsUnion(pointee) || (IsEnum(pointee) && !IsFlags(e, pointee)) || pointee == NoType() || pointee == NullType() {
+    if IsData(pointee) || IsUnion(pointee) || (IsEnum(pointee) && !IsFlags(e, pointee)) || pointee == NoType() || pointee == NullType() || IsAtom(pointee) {
         return Unsupported(line, "a pointer to {Article(pointee)}")
     }
 
@@ -308,10 +320,10 @@ bool HoldsWeak(Emit e, Type type) {
     return held
 }
 
-// R10: whether a value of the type holds a raw pointer (HoldsPointer), read afresh.
+// R10, R19: whether a value of the type holds a raw pointer or a view of a word (HoldsAddress), read afresh.
 bool HoldsRaw(Emit e, Type type) {
     e.Seen = Map<string, int>()
-    return HoldsPointer(e, type)
+    return HoldsAddress(e, type, true)
 }
 
 // The refusal of `==` on a value that holds a raw pointer or a C function, which the C# compiler does not read.
@@ -383,6 +395,11 @@ Type KeyType(Emit e, string key) {
 
     if e.EnumAt.ContainsKey(key) {
         return EnumType(key)
+    }
+
+    view = AtomNamed(key)
+    if view != NoType() {
+        return view
     }
 
     return Prim(key)
@@ -759,6 +776,7 @@ string Ir(Type type) {
         WeakOf => ir = "ptr"
         PtrOf => ir = "ptr"
         CFunOf => ir = "ptr"
+        AtomOf => ir = "ptr"
         Named => ir = "void"
     }
 
@@ -1069,6 +1087,7 @@ Size Sized(Emit e, Type type) {
         WeakOf => size = Size(8, 8)
         PtrOf => size = Size(8, 8)
         CFunOf => size = Size(8, 8)
+        AtomOf => size = Size(8, 8)
         Named => size = Size(0, 1)
     }
 

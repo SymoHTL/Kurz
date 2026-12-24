@@ -157,6 +157,10 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         return Fail(b.Line, "type-mismatch", "`{op}` compares no {TypeName(left.Type)} and {TypeName(right.Type)} (T18, D3)")
     }
 
+    if IsAtom(left.Type) {
+        return Fail(b.Line, "type-mismatch", "`{op}` compares no views of a word (T18, R19)")
+    }
+
     if op != "==" && op != "!=" {
         if IsList(left.Type) {
             return Unsupported(b.Line, "`{op}` on lists")

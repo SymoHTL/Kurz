@@ -118,6 +118,10 @@ Value | Fail CallOf(Emit e, Call c) {
         return Fail(c.Line, "type-mismatch", "`{c.Callee}` is a field and no function, and cannot be called (F11)")
     }
 
+    if c.Callee == "Fence" {
+        return FenceCall(e, c)
+    }
+
     if c.Callee == "Bytes" || c.Callee.StartsWith("List<") {
         return Quieted(e, NewList(e, c))
     }
@@ -136,6 +140,10 @@ Value | Fail CallOf(Emit e, Call c) {
 
     if c.Callee == "print" {
         return Unsupported(c.Line, "`print` as a value")
+    }
+
+    if c.Callee.StartsWith("NotExchanged<") {
+        ResolveMissed(e, c.Callee, c.Line)
     }
 
     // K7: a method of a `data` type by its name alone stands before a type of the name

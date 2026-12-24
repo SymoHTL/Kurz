@@ -6,7 +6,8 @@
 // `|` where the parser reads them; and a list (M9), by the name of its item's type (ItemOf), and a map, by the names of its key's and its value's, which hold no type of the tree, so that
 // no type of the tree reaches a union through them; and a `weak` reference to an instance (R3), by the name of its class; and a raw
 // pointer (R10, R14), by the name of the type it points to, `void` for the untyped one; and the type of a C function (R17), by a name of
-// its own, `c[long;int*:void]`, the names of its parameters' types, then its result's (CParts).
+// its own, `c[long;int*:void]`, the names of its parameters' types, then its result's (CParts); and a view of a word (R19), by the name of
+// the word's type, `long*` for an `AtomicPtr<long>` (AtomName).
 data Prim(string Name)
 data Named(string Name)
 data DataOf(string Name)
@@ -17,7 +18,8 @@ data MapOf(string Key, string Value)
 data WeakOf(string Target)
 data PtrOf(string Key)
 data CFunOf(string Key)
-union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf, PtrOf, CFunOf)
+data AtomOf(string Word)
+union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf, PtrOf, CFunOf, AtomOf)
 
 Type NoType() => Prim("")
 
@@ -98,6 +100,7 @@ string TypeName(Type type) {
         WeakOf w => name = "weak {w.Target}?"
         PtrOf p => name = "{p.Key}*"
         CFunOf f => name = f.Key
+        AtomOf a => name = AtomName(a.Word)
     }
 
     return name
@@ -161,7 +164,16 @@ data MatchStmt(int Line, Expr Subject, List<MatchArm> Arms)
 data Handle(int Line, Rescue Value)
 // R7: a `raw` block.
 data RawBlock(int Line, Block Body)
-union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw, RawBlock)
+// R11: an `asm`: its templates and its operands in their order.
+data Asm(int Line, List<AsmPiece> Templates, List<AsmOperand> Operands)
+// A template of an `asm`, its escapes read.
+data AsmPiece(int Line, string Text)
+// An operand of an `asm`: its name, "" where it has none, its word, the words in the parentheses after it, `Listed` where these stand, and its
+// value and its place after `=>`, each where it has one.
+data AsmOperand(int Line, string Id, string Word, bool Listed, List<AsmWord> Words, List<Expr> Values)
+// A word in the parentheses of an operand, `reg`, or a string there, `"eax"`.
+data AsmWord(int Line, string Text, bool Quoted)
+union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw, RawBlock, Asm)
 
 data Param(int Line, Type Type, string Id, bool Mut)
 // A function, or a method of a class (K7), named by its class and its name, which takes the instance first as `this`, and called
@@ -206,8 +218,8 @@ data Alias(int Line, string Id, List<Param> Cases)
 data Program(List<Function> Functions, List<Record> Records, List<Enumeration> Enums, List<Alias> Unions, Block Main, List<Function> Tests, bool Args, List<int> Spans, List<Static> Statics, List<State> States, CBlocks C)
 
 // R16: the C functions of a file: the lines of its blocks `extern "C"`, their declarations, and the lines of the file's own functions
-// written `extern "C"`.
-data CBlocks(List<int> Lines, List<CFunction> Functions, List<int> Own)
+// written `extern "C"` or `naked`, those of the `naked` ones among them (R12).
+data CBlocks(List<int> Lines, List<CFunction> Functions, List<int> Own, List<int> Naked)
 
 // R16: a declaration of a block of C functions, the library after `in` of its block, "" where it names none; `Variadic` where its last
 // parameter is `...`.
@@ -253,6 +265,7 @@ int StatementLine(Stmt s) {
         Handle a => line = a.Line
         Throw a => line = a.Line
         RawBlock a => line = a.Line
+        Asm a => line = a.Line
     }
 
     return line

@@ -456,8 +456,12 @@ void | Fail Showable(Emit e, Type type, int line) {
         return
     }
 
+    if IsAtom(type) {
+        return Fail(line, "no-text", "`{TypeName(type)}` has no text (A4, R19)")
+    }
+
     e.Seen = Map<string, int>()
-    if HoldsPointer(e, type) {
+    if HoldsAddress(e, type, true) {
         // R10: the C# checker says `not supported` to it too
         return Unsupported(line, "the text of a value that holds a raw pointer")
     }
@@ -475,11 +479,15 @@ void | Fail Showable(Emit e, Type type, int line) {
 }
 
 // R10, R17: whether a value of the type is or holds a raw pointer or a C function, each type walked once (`Seen`).
-bool HoldsPointer(Emit e, Type type) {
+bool HoldsPointer(Emit e, Type type) => HoldsAddress(e, type, false)
+
+// R10, R17, R19: the walk of HoldsPointer, which counts a view of a word too where `views` says so.
+bool HoldsAddress(Emit e, Type type, bool views) {
     mut parts = List<Type>()
     match type {
         PtrOf => return true
         CFunOf => return true
+        AtomOf => return views
         DataOf d => {
             if !e.Seen.ContainsKey(d.Name) {
                 e.Seen[d.Name] = 1
@@ -500,7 +508,7 @@ bool HoldsPointer(Emit e, Type type) {
     }
 
     for part in parts {
-        if HoldsPointer(e, part) {
+        if HoldsAddress(e, part, views) {
             return true
         }
     }

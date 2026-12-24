@@ -753,7 +753,17 @@ values and a `...` at their end, `native-type` for a `mut` parameter and for a t
 widen and one that does not cross; a function of the file in the C calling convention, `extern "C" long F(long x)`, called without a `raw`
 block; and the type of a C function, `extern "C" (long) => long`, with its nullable form, whose values are the names of such functions
 and which is called in a `raw` block (R17). A name that C declares is the file's one name of it, `redeclared` at the second (V9). The
-libraries the blocks name are linked where a program calls or names a function of theirs. It reads `args`, the
+libraries the blocks name are linked where a program calls or names a function of theirs. It reads the atomic types (R19):
+`AtomicBool`, `AtomicInt`, `AtomicLong` and `AtomicPtr<T>`, each a view `FromPtr` makes of a word, their members and `Fence` in a `raw`
+block alone, else `raw-required`, `NotExchanged<T>` of a word's type, and `MemoryOrder`, an order written at the call that Rust refuses
+there `invalid-ordering` and one read when the call runs chosen among the forms of the operation. It reads `asm` in a `raw` block (R11), its
+operands `in`, `out`, `lateout`, `inout` and `inlateout` of the classes `reg`, `reg_abcd`, `reg_byte` and `xmm_reg` or of a register by its
+name, `const`, `sym` of a function, a C function or state, `clobber_abi` and `options`, with `asm-operand`, `named-asm-label` and
+`binary-asm-label`, read for x86-64 on every machine, as the C# checker reads them; a build for 64-bit Arm says `not supported` to one, as
+the C# emitter does. It reads a `naked` function (R12), `naked-not-allowed` without the grant `raw`, `naked-body` where its body is
+no single `asm` of `sym` and `const` operands and `syntax` elsewhere than at the top level of a file, emitted whether the program calls it or not.
+Where clang's assembler refuses an `asm`, stage 1 writes clang's lines and says that they show the `asm` to correct, and
+not `asm-refused` at the line of the `asm` that the C# compiler gives. It reads `args`, the
 program's arguments, a `List<string>` without `mut`, made before the first statement of a top-level code that names it, whose
 argument that is no UTF-8 ends the process with `invalid-argument` (S13); `eprint`, which writes to standard error, a name every
 file sees (A17); a top-level `return` with a value, held to `int`, which ends the program with that exit code at once (F17); and
@@ -931,7 +941,11 @@ pointer to a `data` value, a union or a value of an enum, `&` before a field, an
 the address of one and a variable named as one, a variable named as a C function, a lambda where the type of a C function stands, a
 comparison of two C functions and the text of one, the value of a C function that takes `...`, a name that starts with `_`, a call of a C function
 whose arguments do not fit its parameters, a default value of a parameter and an argument by name but for a C declaration's, a `raw` block without the
-grant that holds an error too, a time of a
+grant that holds an error too, `NotExchanged` of another type than a word's, a view of a word as a map's value or a case of a named union, an
+`asm` with more than one error, an `asm` output into a field, `sym` of a thread's own state or of a function with overloads, a `const`
+operand that names a member, a character that is no ASCII in a template, a template over several lines, `"""`, a `naked` function without the
+grant that holds an error too or in the C calling convention, `naked extern "C"`, a list and a `data` value that hold a view of an atomic
+as a text, a time of a
 count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a count of a unit of bytes, a second method of one name, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value

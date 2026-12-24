@@ -128,6 +128,11 @@ void | Fail Declarations(Emit e) {
         records.Add(Record(r.Line, r.Id, fields, r.Class, r.Clause))
     }
 
+    // a type the fields named first (Missed) follows the file's own
+    for i in records.Count..<e.Records.Count {
+        records.Add(e.Records[i])
+    }
+
     e.Records = records
     for a in e.Aliases {
         e.Seen = Map<string, int>()
@@ -247,7 +252,7 @@ int SecondLine(int a, int b) {
     return b
 }
 
-// R16: whether a function of the file is one of the C calling convention.
+// R12, R16: whether a function of the file is one of the C calling convention, `extern "C"` or `naked`.
 bool IsOwnC(Emit e, Function f) => HasNumber(e.C.Own, f.Line)
 
 bool HasNumber(List<int> numbers, int number) {
@@ -261,13 +266,18 @@ bool HasNumber(List<int> numbers, int number) {
 }
 
 // R16: a function of the file's own in the C calling convention needs the grant `allow native`; one beside another of its name, with a
-// `mut` parameter or with a type that does not cross to C is not read, as the C# checker reads none.
+// `mut` parameter or with a type that does not cross to C is not read, as the C# checker reads none. A `naked` one needs the grant `raw`
+// in its place (R12), whose error stands where the function is emitted (EmitNaked).
 void | Fail OwnC(Emit e, Function f) {
     if !IsOwnC(e, f) {
         return
     }
 
-    if !Has(e.Allow, "native") {
+    if IsNaked(e, f) {
+        if !Has(e.Allow, "raw") {
+            return
+        }
+    } else if !Has(e.Allow, "native") {
         return Fail(f.Line, "native-not-allowed", "a function of the C calling convention needs the grant `allow native`, which this package does not have (R16)")
     }
 
@@ -344,7 +354,7 @@ void | Fail CDeclared(Emit e) {
         made.Add(CFunction(f.Line, result, f.Id, parameters, f.Variadic, f.Library))
     }
 
-    e.C = CBlocks(e.C.Lines, made, e.C.Own)
+    e.C = CBlocks(e.C.Lines, made, e.C.Own, e.C.Naked)
 }
 
 // F12, D11, R16: the default values of the parameters of the C declarations, each a constant of its parameter's type.
@@ -609,8 +619,8 @@ Type CFunctionType(Emit e, string id) {
 }
 
 // S1, T15: the types every file sees, which no file declares (V9), read from their declarations as the C# checker's `BuiltInTypes`
-// declares them, after the file's own types: of those, stage 1 reads `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `ProcessOutput`
-// and `ExitError`.
+// declares them, after the file's own types: of those, stage 1 reads `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `ProcessOutput`,
+// `ExitError` and `MemoryOrder` (R19), and `NotExchanged<T>` where a program names it (Missed).
 void | Fail BuiltIns(Emit e) {
     tokens = Lex(BuiltInText().Bytes, 1)
     mut named = Map<string, int>()
@@ -630,7 +640,7 @@ void | Fail BuiltIns(Emit e) {
     }
 }
 
-string BuiltInText() => "data InvalidUtf8(int At)\nenum IoKind \{ NotFound, PermissionDenied, AlreadyExists, NotADirectory, IsADirectory, DirectoryNotEmpty, ReadOnlyFilesystem, FilesystemLoop, StaleNetworkFileHandle, InvalidInput, InvalidFilename, ArgumentListTooLong, StorageFull, FilesystemQuotaExceeded, FileTooLarge, NotSeekable, TooManyLinks, CrossesDevices, ResourceBusy, ExecutableFileBusy, Deadlock, Interrupted, WouldBlock, OutOfMemory, Unsupported, TimedOut, BrokenPipe, AddressInUse, AddressNotAvailable, NetworkDown, NetworkUnreachable, HostUnreachable, ConnectionRefused, ConnectionReset, ConnectionAborted, NotConnected, WriteZero, InvalidData, Other }\ndata IoError(IoKind Kind, int Code, string Path)\ndata ExitStatus(int Code, int? Signal, bool Success)\ndata ProcessOutput(ExitStatus Status, Bytes Stdout, Bytes Stderr)\ndata ExitError(string Program, ProcessOutput Output)\n"
+string BuiltInText() => "data InvalidUtf8(int At)\nenum IoKind \{ NotFound, PermissionDenied, AlreadyExists, NotADirectory, IsADirectory, DirectoryNotEmpty, ReadOnlyFilesystem, FilesystemLoop, StaleNetworkFileHandle, InvalidInput, InvalidFilename, ArgumentListTooLong, StorageFull, FilesystemQuotaExceeded, FileTooLarge, NotSeekable, TooManyLinks, CrossesDevices, ResourceBusy, ExecutableFileBusy, Deadlock, Interrupted, WouldBlock, OutOfMemory, Unsupported, TimedOut, BrokenPipe, AddressInUse, AddressNotAvailable, NetworkDown, NetworkUnreachable, HostUnreachable, ConnectionRefused, ConnectionReset, ConnectionAborted, NotConnected, WriteZero, InvalidData, Other }\ndata IoError(IoKind Kind, int Code, string Path)\ndata ExitStatus(int Code, int? Signal, bool Success)\ndata ProcessOutput(ExitStatus Status, Bytes Stdout, Bytes Stderr)\ndata ExitError(string Program, ProcessOutput Output)\nenum MemoryOrder \{ Relaxed, Release, Acquire, AcqRel, SeqCst }\n"
 
 // F12: whether two functions take as many parameters of the same types, each at its place.
 bool SameParameters(Function a, Function b) {
@@ -675,6 +685,10 @@ void | Fail Unions(Emit e) {
             if name.StartsWith("weak ") {
                 // R3, D9: the errors of the reference first (ResolveWeak)
                 ResolveWeak(e, name, p.Line)
+            }
+
+            if TakesTypes(name.Split("<")[0]) {
+                return Unsupported(p.Line, "an atomic type or `NotExchanged` as a case of a named union")
             }
 
             if name.EndsWith("?") || name.StartsWith("Map<") || name.EndsWith("*") || name.StartsWith("c[") {

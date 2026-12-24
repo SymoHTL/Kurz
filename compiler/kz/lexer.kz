@@ -8,8 +8,9 @@ Fail Unsupported(int line, string text) => Fail(line, "", text)
 // ---- the tokens -----------------------------------------------------------------------------------------------------------
 
 // A sign is `Glued` where it is a `>` written directly before another `>`, the first half of the shift `>>` where an operator
-// stands (T22, ParseShift), which closes a list of a type elsewhere, as a `Sign` does (IsSign).
-enum Tk { Word, Number, Unit, Text, Template, Sign, Glued, Newline, End }
+// stands (T22, ParseShift), which closes a list of a type elsewhere, as a `Sign` does (IsSign). `Asm` is a template of an `asm`, whose
+// braces name its operands (R11, AtTemplate).
+enum Tk { Word, Number, Unit, Text, Template, Asm, Sign, Glued, Newline, End }
 
 data Token(Tk Kind, string Text, int Line)
 
@@ -66,6 +67,8 @@ bool IsKeyword(string word) => match word {
     "raw" => true
     "Ptr" => true
     "SizeOf" => true
+    "asm" => true
+    "naked" => true
     else => false
 }
 
@@ -186,8 +189,6 @@ bool IsRefused(string word) => match word {
     "use" => true
     "decimal" => true
     "char" => true
-    "asm" => true
-    "naked" => true
     "internal" => true
     "actor" => true
     "spawn" => true
@@ -506,7 +507,8 @@ string SuffixOf(string tail) {
 // number literal (LexNumber); a name of ASCII letters, digits and `_` (L9), one that starts
 // with `_` not read; a word of the subset or one this compiler refuses (IsKeyword, IsRefused); a string literal (LexString); and
 // a sign (LexSign). A string literal with holes is one token of its source, from its `"` to its `"`, which the parser reads again
-// (ParseTemplate); the lines start at `first`.
+// (ParseTemplate); one that stands as a template of an `asm` holds no hole (LexTemplate), and among the operands after it stand words this
+// compiler refuses elsewhere (AtOperand) and the name `_`; the lines start at `first`.
 List<Token> | Fail Lex(Bytes source, int first) {
     n = source.Count
     mut tokens = List<Token>()
@@ -514,6 +516,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
     mut line = first
     // L4: the brackets open at a place; where the last of them is a `(` or a `[`, a line's end ends nothing and is no token
     mut open = List<string>()
+    mut depth = 0
     while at < n {
         c = source[at]
         if c == 10 {
@@ -540,7 +543,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
             }
 
             word = Cut(source, start, at)
-            if c == 95 {
+            if c == 95 && !(depth > 0 && word == "_") {
                 return Unsupported(line, "a name that starts with `_`")
             }
 
@@ -553,11 +556,15 @@ List<Token> | Fail Lex(Bytes source, int first) {
             // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`; K8: the
             // words of `equal by` after the head of a type (IsClauseWord)
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
-            if IsRefused(word) && !named && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) {
+            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) {
                 return Unsupported(line, "the word `{word}`")
             }
 
             tokens.Add(Token(Tk.Word, word, line))
+        } else if c == 34 && AtTemplate(tokens) {
+            template = LexTemplate(source, at, line)
+            tokens.Add(Token(Tk.Asm, template.Text, line))
+            at = template.End + 1
         } else if c == 34 {
             quoted = LexString(source, at, line)
             if quoted.Holes {
@@ -589,6 +596,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
                 open.RemoveAt(open.Count - 1)
             }
 
+            depth = AsmDepth(tokens, depth, sign)
             tokens.Add(Token(kind, sign, line))
             at = at + sign.Bytes.Count
         }

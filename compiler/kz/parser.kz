@@ -110,7 +110,7 @@ string Describe(Token t) {
         return "a number"
     }
 
-    if t.Kind == Tk.Text {
+    if t.Kind == Tk.Text || t.Kind == Tk.Asm {
         return "a string"
     }
 
@@ -141,6 +141,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     mut blocks = List<int>()
     mut declared = List<CFunction>()
     mut own = List<int>()
+    mut bare = List<int>()
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
         t = Peek(c)
@@ -156,6 +157,13 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
             spans.Add(c.Pos)
             f = ParseCOwn(c)
             own.Add(f.Line)
+            functions.Add(f)
+            spans.Add(c.Pos)
+        } else if IsWord(t, "naked") && !IsSign(PeekAt(c, 1), "=") {
+            spans.Add(c.Pos)
+            f = ParseNaked(c)
+            own.Add(f.Line)
+            bare.Add(f.Line)
             functions.Add(f)
             spans.Add(c.Pos)
         } else if StartsState(c) {
@@ -193,7 +201,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
         SkipNewlines(c)
     }
 
-    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own))
+    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare))
 }
 
 // R16: whether a block of C functions starts here, `extern "C" {` or `extern "C" in "lib" {`.
@@ -511,6 +519,26 @@ int BareTypeLength(Cursor c, int ahead) {
         return key + value + 4
     }
 
+    if t.Kind == Tk.Word && TakesTypes(t.Text) && IsSign(PeekAt(c, ahead + 1), "<") {
+        mut n = 2
+        mut more = true
+        while more {
+            inner = TypeLength(c, ahead + n)
+            if inner == 0 {
+                return 0
+            }
+
+            n = n + inner + 1
+            more = IsSign(PeekAt(c, ahead + n - 1), ",")
+        }
+
+        if !IsSign(PeekAt(c, ahead + n - 1), ">") {
+            return 0
+        }
+
+        return n
+    }
+
     if IsWord(t, "extern") {
         // R17: `extern "C" (long) => long`
         if PeekAt(c, ahead + 1).Kind != Tk.Text || !IsSign(PeekAt(c, ahead + 2), "(") {
@@ -643,6 +671,21 @@ Type | Fail ParseBareType(Cursor c) {
         }
 
         return Named("Map<{TypeName(key)}, {TypeName(value)}>")
+    }
+
+    if first.Kind == Tk.Word && TakesTypes(first.Text) && IsSign(Peek(c), "<") {
+        // R19: `AtomicPtr<T>` and `NotExchanged<T>`, a type too many read here and refused where the name is (ResolveAtom)
+        mut names = List<string>()
+        mut separator = Take(c)
+        while !IsSign(separator, ">") {
+            names.Add(TypeName(ParseType(c)))
+            separator = Take(c)
+            if !IsSign(separator, ">") && !IsSign(separator, ",") {
+                return Unexpected(separator)
+            }
+        }
+
+        return Named("{first.Text}<{string.Join(", ", names)}>")
     }
 
     if IsWord(first, "extern") {
@@ -847,6 +890,12 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                 isMut = true
             }
 
+            word = Peek(c)
+            if IsWord(word, "naked") {
+                ParseNaked(c)
+                return NakedPlace(word)
+            }
+
             n = TypeLength(c, 0)
             if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsSign(PeekAt(c, n + 1), "(") {
                 f = ParseFunction(c)
@@ -1036,6 +1085,12 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
                 isPub = isPub || word.Text == "pub"
                 isStatic = isStatic || word.Text == "static"
                 isMut = isMut || word.Text == "mut"
+            }
+
+            if IsWord(Peek(c), "naked") {
+                word = Peek(c)
+                ParseNaked(c)
+                return NakedPlace(word)
             }
 
             n = TypeLength(c, 0)
@@ -1541,7 +1596,16 @@ Stmt | Fail ParseStatement(Cursor c) {
         return RawBlock(t.Line, body)
     }
 
-    if (word == "Ptr" || word == "SizeOf" || word == "extern") && IsSign(PeekAt(c, 1), "=") {
+    if (word == "asm" || word == "naked") && !IsSign(PeekAt(c, 1), "=") {
+        if word == "asm" {
+            return ParseAsm(c)
+        }
+
+        ParseNaked(c)
+        return NakedPlace(t)
+    }
+
+    if (word == "Ptr" || word == "SizeOf" || word == "extern" || word == "asm" || word == "naked") && IsSign(PeekAt(c, 1), "=") {
         // L12, as ParseDeclare reads a core word where a variable's name stands
         return Fail(t.Line, "reserved-word", "`{word}` is a core word and cannot be the name of a variable (L12)")
     }
@@ -1604,7 +1668,7 @@ Stmt | Fail ParseStatement(Cursor c) {
         return MatchStmt(t.Line, subject, arms)
     }
 
-    if word == "mut" || word == "weak" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) {
+    if word == "mut" || word == "weak" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) || (TakesTypes(word) && IsSign(PeekAt(c, 1), "<") && PeekAt(c, OneTypeLength(c, 0)).Kind == Tk.Word) {
         return ParseDeclare(c)
     }
 
@@ -2673,6 +2737,21 @@ Expr | Fail ParseAtom(Cursor c) {
         }
 
         return Call(line, TypeName(type), ParseArguments(c))
+    }
+
+    if Peek(c).Kind == Tk.Word && TakesTypes(Peek(c).Text) && IsSign(PeekAt(c, 1), "<") {
+        // R19: `AtomicPtr<T>` before a member, its name whole, and `NotExchanged<T>(value)`, the call of the type's name
+        line = Peek(c).Line
+        type = ParseBareType(c)
+        if IsSign(Peek(c), "(") {
+            return Call(line, TypeName(type), ParseArguments(c))
+        }
+
+        if !IsSign(Peek(c), ".") {
+            return Unexpected(Peek(c))
+        }
+
+        return Name(line, TypeName(type))
     }
 
     t = Take(c)

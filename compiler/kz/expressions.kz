@@ -136,6 +136,14 @@ Value | Fail Load(Emit e, Name n) {
             return Fail(n.Line, "syntax", "`{n.Id}` is a type, and no value stands here (D2, D12, E4)")
         }
 
+        if n.Id == "Fence" {
+            return Fail(n.Line, "syntax", "`Fence` is a function, and no value stands here (R19, F11)")
+        }
+
+        if IsAtomWord(n.Id) {
+            return Fail(n.Line, "syntax", "`{n.Id}` is a type, and no value stands here (R19, E4)")
+        }
+
         foreign = CFunctionValue(e, n)
         if foreign.Type != NoType() {
             return foreign
@@ -242,6 +250,10 @@ Value | Fail EmitMember(Emit e, Member m) {
 
     if type != "" && e.RecordAt.ContainsKey(type) && TheRecord(e, type).Fields.Count > 0 {
         return Fail(m.Line, "unknown-name", "`{type}` is a type and has no member `{m.Id}` (D1, V10)")
+    }
+
+    if IsAtomWord(type.Split("<")[0]) && Find(e, type) < 0 {
+        return ViewMember(type, m)
     }
 
     if type == "string" {

@@ -7,7 +7,8 @@
 // declaration of each function a program calls, by its name, the definition of each of its types, by its name, and the nodes
 // of its module's flags; the number of its compile unit, -1 where it has no line tables, the first number of metadata it leaves
 // free, its text, the attribute of a probe of the stack after `uwtable` that its functions carry, "" where they carry none, and the
-// directory its compile unit names, "" where it names none.
+// directory its compile unit names, "" where it names none; and whether its `naked` functions, assembly at the module's level (R12), are
+// written for Windows, whose symbols start with `.def`, and for 64-bit Arm, whose assembler has no Intel syntax to name.
 data Runtime(
     string Build,
     string Clang,
@@ -34,10 +35,12 @@ data Runtime(
     Map<string, string> Calls,
     Map<string, int> Numbers,
     string Probe,
-    string Folder)
+    string Folder,
+    bool Windows,
+    bool Arm)
 
 // The runtime of the tests of stage 1, whose programs are read and not built: it names no function the IR defines.
-Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "", "")
+Runtime Unbuilt() => Runtime("check", "", "", List<string>(), "", "", "@print", "@text", "@raise", "@same", "@release", "@allocate", "@digits", "@write", "@take", List<string>(), Map<string, string>(), Map<string, string>(), List<string>(), -1, 0, Bytes(), Map<string, string>(), Map<string, int>(), "", "", false, false)
 
 Runtime | Fail ReadRuntime(Bytes text) {
     n = text.Count
@@ -122,6 +125,12 @@ Runtime | Fail ReadRuntime(Bytes text) {
     mut numbers = Map<string, int>()
     mut typed = false
     mut probe = ""
+    assemblyWord = "module asm ".Bytes
+    definitionWord = "module asm \".def ".Bytes
+    intelWord = "module asm \".intel_syntax ".Bytes
+    mut assembly = false
+    mut windows = false
+    mut intel = false
     mut line = start
     while line < n {
         mut end = line
@@ -170,6 +179,10 @@ Runtime | Fail ReadRuntime(Bytes text) {
             if called && object != "" {
                 callees[callee] = Declaration(text, line, end)
             }
+        } else if Starts(text, line, assemblyWord) {
+            assembly = true
+            windows = windows || Starts(text, line, definitionWord)
+            intel = intel || Starts(text, line, intelWord)
         } else if Starts(text, line, declare) {
             declared.Add(NameIn(text, line, end))
         } else if Starts(text, line, typesLine) {
@@ -280,7 +293,7 @@ Runtime | Fail ReadRuntime(Bytes text) {
         }
     }
 
-    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, digest, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls, numbers, probe, folder)
+    return Runtime(After(head[0], 9), After(head[1], 9), After(head[2], 11), Words(After(head[3], 9)), object, digest, printer, number, raise, same, release, allocate, digits, write, takeOver, declared, callees, types, moduleFlags, unit, free, text, calls, numbers, probe, folder, windows, assembly && !intel)
 }
 
 // The directory a node of a file names, `!1 = !DIFile(filename: "a.kz", directory: "/shop")`, as the node writes it, its escapes among it;

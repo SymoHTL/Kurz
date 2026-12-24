@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since stage 1's check of a case reads no machine and every system checks the corpus out with LF line
     /// ends (<c>.gitattributes</c>, <c>eol=lf</c>) (assumed).
     /// </summary>
-    private static readonly int Floor = 656;
+    private static readonly int Floor = 698;
 
     /// <summary>
     /// Q3: the time the cases of a run get in both builds, in seconds, measured from the first one's build (assumed: its value). Every
@@ -152,7 +152,10 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             failures.Add(Mismatch(relativePath, "the header", own, HeaderVerdict(headers[relativePath])));
         }
 
-        var runs = handled.Where(c => verdicts[c].Id is null && headers[c].Expectation != Expectation.Error && !RunTests.NotRun(headers[c])).ToList();
+        // R11: neither compiler builds an `asm` for 64-bit Arm, though both check it there
+        var arm = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+        var runs = handled.Where(c => verdicts[c].Id is null && headers[c].Expectation != Expectation.Error && !RunTests.NotRun(headers[c])
+            && !(arm && File.ReadAllText(Path.Combine(CorpusDirectory, c)).Contains("asm(", StringComparison.Ordinal))).ToList();
         // Q8: a case that expects a stack-overflow keeps the build its header names alone, since a release build need not keep its recursion
         // as calls (reference/12-errors.md, the row of `stack-overflow`), and both compilers' programs of it can run to the limit of a run (assumed)
         var others = runs.Where(c => headers[c].ErrorId != "stack-overflow").ToList();
