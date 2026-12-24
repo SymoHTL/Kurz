@@ -1,0 +1,62 @@
+// The check of the standard library's own source, `--library` (W1), and the forms it writes.
+
+// What stage 1 says of a program read as the standard library's own file, as Verdict says it.
+string LibraryVerdict(string text) {
+    mut verdict = "ok"
+    mut allow = Granted()
+    allow.Add(Library())
+    match Compile("t.kz", text.Bytes, false, allow, Unbuilt()) {
+        Bytes ir => verdict = "ok {ir.Count > 0}"
+        Fail f => {
+            mut id = f.Id
+            if id == "" {
+                id = "not supported"
+            }
+
+            verdict = "{f.Line} {id}"
+        }
+    }
+
+    return verdict
+}
+
+test "a stream's SetNoDelay and WriteWithin are the library's own, and unknown to a program (W10, W11)" {
+    for call in ["SetNoDelay(true)", "WriteWithin(b, 1s)"] {
+        text = "void F(TcpStream s, Bytes b) \{\n    s.{call} else \{ IoError e => print(e.Code) }\n    print(b.Count)\n}\nprint(1)\n"
+        check(LibraryVerdict(text) == "ok true")
+        check(Verdict(text) == "2 unknown-name")
+    }
+
+    check(LibraryVerdict("void F(TcpListener s) \{\n    s.SetNoDelay(true) else \{ IoError e => print(e.Code) }\n}\nprint(1)\n") == "2 unknown-name")
+    check(LibraryVerdict("void F(TcpStream s) \{\n    s.SetNoDelay(1) else \{ IoError e => print(e.Code) }\n}\nprint(1)\n") == "2 not supported")
+}
+
+test "a trim over ASCII's whitespace tells the standard library so, and takes no argument (X4)" {
+    check(Writes("print(\" a \".TrimAscii())\n", " = call i64 @\"std.TrimEnd.\"(ptr ") && Writes("print(\" a \".TrimAscii())\n", ", i1 true)") && !Writes("print(\" a \".Trim())\n", "i1 true)"))
+    check(!Writes("print(\" a \".TrimStartAscii())\n", "call i64 @\"std.TrimEnd.\"(") && !Writes("print(\" a \".TrimEndAscii())\n", "call i64 @\"std.TrimStart.\"("))
+    check(Verdict("print(\" a \".TrimAscii(' '))\n") == "1 argument-mismatch")
+}
+
+test "the bytes of a string and a sum of time values pick among the functions of a name (F13, T31, T36, T29)" {
+    of = "string Of(instant a) => \"i\"\nstring Of(duration a) => \"d\"\nstring Of(longduration a, int n) => \"l\"\nstring Of(Bytes a) => \"b\"\nstring Of(string a) => \"s\"\nt = instant.Now\nprint(t == t)\n"
+    check(Writes("{of}print(Of(\"a\".Bytes))\n", "@\"f.Of.4\"("))
+    check(Writes("{of}print(Of(t + 1s))\n", "@\"f.Of.1\"(") && Writes("{of}print(Of(1s + t))\n", "@\"f.Of.1\"("))
+    check(Writes("{of}print(Of(t - t))\n", "@\"f.Of.2\"("))
+    check(Verdict("{of}print(Of(1s - t))\n") == "8 type-mismatch")
+}
+
+test "an arm of an else names what its call takes as mut, where the call is the statement's whole value (M7, O5)" {
+    more = "a `mut` argument of a call inside a larger expression that names its variable once more, or may"
+    step = "data Bad(int N)\nint | Bad Step(mut int at) \{\n    at = at + 1\n    if at > 5 \{\n        return Bad(at)\n    }\n    return at\n}\nmut p = 1\n"
+    check(Verdict("{step}a = Step(mut p) else \{ Bad b => p }\nprint(a + p)\n") == "ok true")
+    check(Verdict("{step}p = Step(mut p) else \{ Bad b => p }\nprint(p)\n") == "ok true")
+    check(Verdict("{step}int F() \{\n    mut q = 1\n    return Step(mut q) else \{ Bad b => q }\n}\np = F()\nprint(p)\n") == "ok true")
+    check(Said("{step}a = 1 + (Step(mut p) else \{ Bad b => p })\nprint(a)\n") == more)
+}
+
+test "a method takes a mut argument beside a value copied out of it, and not one it borrows (M7, R1)" {
+    pen = "class Pen(string Name) \{\n    pub int Set(int at, mut List<int> all) \{\n        all.Clear()\n        return at\n    }\n    pub int Turn(mut Pen other) \{\n        other = Pen(\"b\")\n        return Name.Bytes.Count\n    }\n    pub int Run() \{\n        mut ys = [1, 2]\n        a = Set(ys[1], mut ys)\n        return a + ys.Count\n    }\n}\nint Cut(string s, mut List<string> all) \{\n    all.Clear()\n    return s.Bytes.Count\n}\nmut p = Pen(\"a\")\nmut q = Pen(\"c\")\nmut xs = [1, 2]\nmut ss = [\"a\"]\n"
+    check(Verdict("{pen}n = p.Set(xs[0] + xs.Count, mut xs)\nm = p.Turn(mut q)\nprint(n + m + p.Run())\nss.Add(q.Name)\n") == "ok true")
+    check(Said("{pen}n = p.Turn(mut p)\nprint(n)\n") == "a `mut` argument of a call inside a larger expression that names its variable once more, or may")
+    check(Said("{pen}n = Cut(ss[0], mut ss)\nprint(n)\n") == "a `mut` argument whose variable another argument of the call names")
+}

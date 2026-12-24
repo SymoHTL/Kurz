@@ -1240,42 +1240,58 @@ Value | Fail RealArithmetic(Emit e, string op, Value left, Value right, int line
 // T2: an integer or a floating-point type, a number an operator of T18 takes beside a floating-point one.
 bool IsNumberType(Type type) => IsInteger(type) || IsReal(type)
 
-// T31, T36: `+` and `-` of time values, as the C# checker's `TimeArithmetic` types them: two durations give a duration, two instants
-// their difference, a duration, and an instant and a duration, in either order for `+` and the instant first for `-`, an instant;
+// T31, T36: the type of `+` and `-` of time values, as the C# checker's `TimeArithmetic` gives it: two durations give a duration, two
+// instants their difference, a duration, and an instant and a duration, in either order for `+` and the instant first for `-`, an instant;
 // two timestamps their difference, a duration, and a timestamp and a duration, in either order for `+` and the timestamp first for
-// `-`, a timestamp (T13, T24); two spans of which one is a `longduration` a `longduration`, the other its sign extended, and a
-// `longduration` beside an instant `type-mismatch` (T29, T36); each raises `overflow` in every build where the result leaves the range
-// of its type, as the C# emitter writes it, and two constants are folded at the build, `constant-overflow` where the result leaves
-// that range (T6). A `timestamp` beside a wide operand, a `longduration` or a `longtimestamp`, gives a wide result (T29). Another
-// operator, and an operand of another type beside a time value, are `type-mismatch` (T13, T18).
-Value | Fail TimeArithmetic(Emit e, Binary b, string op, Value left, Value right) {
-    wide = IsWideTime(left.Type) || IsWideTime(right.Type)
-    mut type = NoType()
-    if IsSpan(left.Type) && IsSpan(right.Type) && (op == "+" || op == "-") {
-        type = DurationType()
-        if wide {
-            type = LongDurationType()
-        }
-    } else if wide {
-        if IsStamp(left.Type) && IsStamp(right.Type) && op == "-" {
-            type = LongDurationType()
-        } else if (IsStamp(left.Type) && IsSpan(right.Type) && (op == "+" || op == "-")) || (IsSpan(left.Type) && IsStamp(right.Type) && op == "+") {
-            type = LongTimestampType()
-        }
-    } else if left.Type == InstantType() && right.Type == InstantType() && op == "-" {
-        type = DurationType()
-    } else if left.Type == InstantType() && right.Type == DurationType() && (op == "+" || op == "-") {
-        type = InstantType()
-    } else if left.Type == DurationType() && right.Type == InstantType() && op == "+" {
-        type = InstantType()
-    } else if left.Type == TimestampType() && right.Type == TimestampType() && op == "-" {
-        type = DurationType()
-    } else if left.Type == TimestampType() && right.Type == DurationType() && (op == "+" || op == "-") {
-        type = TimestampType()
-    } else if left.Type == DurationType() && right.Type == TimestampType() && op == "+" {
-        type = TimestampType()
+// `-`, a timestamp (T13, T24); two spans of which one is a `longduration` a `longduration` (T29, T36). A `timestamp` beside a wide
+// operand, a `longduration` or a `longtimestamp`, gives a wide result (T29). `NoType()` for every other operator and pair.
+Type TimeSum(string op, Type left, Type right) {
+    if op != "+" && op != "-" {
+        return NoType()
     }
 
+    wide = IsWideTime(left) || IsWideTime(right)
+    if IsSpan(left) && IsSpan(right) {
+        if wide {
+            return LongDurationType()
+        }
+
+        return DurationType()
+    }
+
+    if wide {
+        if IsStamp(left) && IsStamp(right) && op == "-" {
+            return LongDurationType()
+        }
+
+        if (IsStamp(left) && IsSpan(right)) || (IsSpan(left) && IsStamp(right) && op == "+") {
+            return LongTimestampType()
+        }
+
+        return NoType()
+    }
+
+    if op == "-" && left == right && (left == InstantType() || left == TimestampType()) {
+        return DurationType()
+    }
+
+    if right == DurationType() && (left == InstantType() || left == TimestampType()) {
+        return left
+    }
+
+    if op == "+" && left == DurationType() && (right == InstantType() || right == TimestampType()) {
+        return right
+    }
+
+    return NoType()
+}
+
+// T31, T36: `+` and `-` of time values, of the type TimeSum gives, the operand of 64 bits beside a wide one sign extended; a
+// `longduration` beside an instant is `type-mismatch`; each raises `overflow` in every build where the result leaves the range
+// of its type, as the C# emitter writes it, and two constants are folded at the build, `constant-overflow` where the result leaves
+// that range (T6). Another operator, and an operand of another type beside a time value, are `type-mismatch` (T13, T18).
+Value | Fail TimeArithmetic(Emit e, Binary b, string op, Value left, Value right) {
+    type = TimeSum(op, left.Type, right.Type)
     if type == NoType() {
         mut rule = "T13"
         if left.Type == InstantType() || right.Type == InstantType() {

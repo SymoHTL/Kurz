@@ -476,6 +476,10 @@ Type WeighedType(Emit e, Expr written) {
                 return PtrOf("byte")
             }
 
+            if m.Id == "Bytes" && target == StringType() {
+                return BytesType()
+            }
+
             if m.Id == "Pointer" && IsList(target) && !Counted(e, ItemType(e, target)) {
                 return PtrOf(TypeName(ItemType(e, target)))
             }
@@ -539,6 +543,8 @@ Type WeighedType(Emit e, Expr written) {
                 type = r
             } else if b.Op == "-" && IsPointer(l) && l == r {
                 type = LongType()
+            } else if IsTime(TypeName(l)) && IsTime(TypeName(r)) {
+                type = TimeSum(b.Op, l, r) // T31, T36
             }
         }
         Either c => {

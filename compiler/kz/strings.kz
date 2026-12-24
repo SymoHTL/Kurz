@@ -486,7 +486,33 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return HandleCall(e, m, target, whole)
     }
 
+    if whole && IsClass(e, target.Type) && CalledField(e, m, target.Type) < 0 && !Lends(m) {
+        // M7: a method of an instance as the statement whole, whose `mut` argument changes nothing the statement holds
+        mut rest = List<Expr>()
+        for k in 1..<m.Args.Count {
+            rest.Add(m.Args[k])
+        }
+
+        f = MethodFor(e, m, MethodOf(e, m, target.Type, After(m.Callee, 1)), rest, 1)
+        e.Whole = true
+        return Called(e, m, f, rest, Viewed(e, target))
+    }
+
     return MemberCallOn(e, m, target)
+}
+
+// M7: whether a call of a member passes as `mut` a variable its target is read from, `x.F(mut x)`: the target is borrowed for the call,
+// which could end what it reads.
+bool Lends(Call m) {
+    mut lends = false
+    for k in 1..<m.Args.Count {
+        operand = Unmarked(m.Args[k])
+        if MutOf(Nameless(m.Args[k]), Root(operand)) && Mentions(m.Args[0], Root(operand)) {
+            lends = true
+        }
+    }
+
+    return lends
 }
 
 // K18, W1: whether the name of a `static` field is a type's of the file or one every file sees, which the C# checker reads before a
@@ -657,6 +683,14 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
 
         if args.Count == 1 {
             return TrimmedOf(e, id, target, args[0])
+        }
+
+        return Trimmed(e, id, target)
+    }
+
+    if id == "TrimAscii" || id == "TrimStartAscii" || id == "TrimEndAscii" {
+        if args.Count > 0 {
+            return Fail(m.Line, "argument-mismatch", "`{id}` takes no argument (X4, F13)")
         }
 
         return Trimmed(e, id, target)
@@ -908,20 +942,21 @@ Value TrimmedOf(Emit e, string id, Value text, Value letter) {
 }
 
 // X4: `Trim`, `TrimStart` and `TrimEnd`, the part of the string between the positions the standard library's `TrimStart` and
-// `TrimEnd` give over Unicode's White_Space, made by the runtime's `piece.string`, as the C# emitter's `EmitStringTrim` makes it.
+// `TrimEnd` give over Unicode's White_Space, or over ASCII's whitespace for a name that ends in `Ascii`, made by the runtime's `piece.string`, as the C# emitter's `EmitStringTrim` makes it.
 Value Trimmed(Emit e, string id, Value text) {
     bytes = TextBytes(e, text)
     n = TextCount(e, text)
+    ascii = id.EndsWith("Ascii")
     mut start = "0"
-    if id != "TrimEnd" {
+    if id != "TrimEnd" && id != "TrimEndAscii" {
         start = Temp(e)
-        Line(e, "  {start} = call i64 {Fn(e, "std.TrimStart.")}(ptr {bytes}, i64 {n}, i1 false)")
+        Line(e, "  {start} = call i64 {Fn(e, "std.TrimStart.")}(ptr {bytes}, i64 {n}, i1 {ascii})")
     }
 
     mut end = n
-    if id != "TrimStart" {
+    if id != "TrimStart" && id != "TrimStartAscii" {
         end = Temp(e)
-        Line(e, "  {end} = call i64 {Fn(e, "std.TrimEnd.")}(ptr {bytes}, i64 {start}, i64 {n}, i1 false)")
+        Line(e, "  {end} = call i64 {Fn(e, "std.TrimEnd.")}(ptr {bytes}, i64 {start}, i64 {n}, i1 {ascii})")
     }
 
     length = Temp(e)

@@ -862,13 +862,16 @@ Link | Fail MutChainCall(Emit e, Call c, bool conditional, string id, Type from)
     return Unsupported(c.Line, "a member that changes a list or a map after `?.` or in a chain of `?.` or `?[`, which changes the place the chain names (N5, M5)")
 }
 
+// R1: whether a value of the type is held whole where it is read, with nothing borrowed: a number, a `bool`, a `char` or a raw pointer.
+bool IsCopied(Type type) => IsInteger(type) || IsReal(type) || type == BoolType() || type == CharType() || IsPointer(type)
+
 // M7, M5: whether a statement's call is the whole statement, or the whole value a declaration gives its variable: a call of a function
-// of the file, which a `mut` argument is passed to with no value of the statement held while it changes its variable (Called), or of a
+// of the file or of a method of the class around it (K7), which a `mut` argument is passed to with no value of the statement held while it changes its variable (Called), or of a
 // member, which may be a `mut` method that changes the variable it is called on (MutCall).
 bool WholeCall(Emit e, Expr x) {
     mut whole = false
     match x {
-        Call c => whole = c.Callee.StartsWith(".") || (!c.Callee.StartsWith("[") && (FindFunction(e, c.Callee) >= 0 || (e.Class != "" && MutMethod(e, RecordType(e.Class), c.Callee))))
+        Call c => whole = c.Callee.StartsWith(".") || (!c.Callee.StartsWith("[") && (FindFunction(e, c.Callee) >= 0 || (e.Class != "" && (MutMethod(e, RecordType(e.Class), c.Callee) || (IsClass(e, RecordType(e.Class)) && FindFunction(e, "{e.Class}.{c.Callee}") >= 0)))))
         else => whole = false
     }
 
@@ -1201,11 +1204,11 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
         return Unsupported(line, ArmAssigns())
     }
 
-    // a number, a `bool`, a `char` or a raw pointer another argument reads is copied out of the variable before the call runs; a string, a list or a
-    // map is borrowed, and the call could end what it reads
-    copied = IsInteger(v.Type) || IsReal(v.Type) || v.Type == BoolType() || v.Type == CharType() || IsPointer(v.Type)
+    // a number, a `bool`, a `char` or a raw pointer another argument reads is copied out of the variable before the call runs, one read from an
+    // item of its list, `xs[0]`, too; a string, a list or a map is borrowed, and the call could end what it reads
+    copied = IsCopied(v.Type)
     for j in 0..<args.Count {
-        if j != k && !copied && !MutOf(args[j], name) && Mentions(args[j], name) {
+        if j != k && !copied && !MutOf(args[j], name) && Mentions(args[j], name) && !IsCopied(ArgumentType(e, Nameless(args[j]))) {
             return Unsupported(line, "a `mut` argument whose variable another argument of the call names")
         }
     }

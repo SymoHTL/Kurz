@@ -57,9 +57,10 @@ test "each member of a handle is a call in flight on it, which a closed handle r
     check(!Writes(OnFile(writing), "@\"woken.socket\"(") && !Writes(OnFile(writing), "SocketErrorKind"))
 }
 
-test "a `mut` argument stands in a call with a postfix `else` whose arms do not name its variable (M7, O5)" {
-    check(Verdict(OnFile(Filled("h.Read(mut into, 3) else \{ IoError x => into.Count }"))) == "3 not supported")
-    check(Verdict(OnFile(Filled("n = h.Read(mut into, into.Count) else \{ IoError x => 0 }\nprint(n)"))) == "3 not supported")
+test "a `mut` argument stands in a call with a postfix `else` whose arms name its variable, beside a count of it (M7, O5)" {
+    check(Verdict(OnFile(Filled("h.Read(mut into, 3) else \{ IoError x => into.Count }"))) == "ok true")
+    check(Verdict(OnFile(Filled("n = h.Read(mut into, into.Count) else \{ IoError x => 0 }\nprint(n)"))) == "ok true")
+    check(Verdict(OnFile(Filled("n = 1 + (h.Read(mut into, 3) else \{ IoError x => into.Count })\nprint(n)"))) == "3 not supported")
 }
 
 test "a wrong call on a handle is the C# checker's error (V10, M7, D11, O9)" {

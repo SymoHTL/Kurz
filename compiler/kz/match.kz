@@ -358,7 +358,11 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
     exit = e.Exit
     again = e.Again
     whole = statement || IsWhole(e.Stated, r)
+    // M7: its arms run after the call, so that a `mut` argument they name changes nothing the statement holds, as in a call that is its
+    // statement whole; an assignment of a path is not read so, whose place may be found before
+    e.Whole = whole && !AssignsPath(e.Stated) && WholeCall(e, r.Target)
     v = EmitCall(e, r.Target)
+    e.Whole = false
     if !IsUnnamed(e, v.Type) {
         if r.Arms.Count == 0 {
             return Fail(r.Line, "unreachable-arm", "an `else` with no arms after a call with no case beside its success (O5, C4)")
@@ -396,6 +400,21 @@ bool IsWhole(Expr stated, Rescue r) {
     }
 
     return whole
+}
+
+// Whether a statement assigns a path, a field or an item, and not a variable by its name.
+bool AssignsPath(Expr stated) {
+    mut path = false
+    match stated {
+        Binary b => {
+            if b.Op == "=" {
+                path = NameOf(b.Left) == ""
+            }
+        }
+        else => path = false
+    }
+
+    return path
 }
 
 // Whether an expression holds a postfix `else` on the line, or may: a part of it that this walk does not read counts as one that does.

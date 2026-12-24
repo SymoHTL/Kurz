@@ -360,6 +360,18 @@ List<Param> | Fail HandleParams(Emit e, Call m, Type type) {
         return parameters
     }
 
+    if stream && Has(e.Allow, Library()) && (id == "SetNoDelay" || id == "WriteWithin") {
+        // W10, W11: a stream's `TCP_NODELAY` and a write held to a time, which the standard library's own source alone reaches
+        if id == "SetNoDelay" {
+            parameters.Add(Param(m.Line, BoolType(), "on", false))
+            return parameters
+        }
+
+        parameters.Add(Param(m.Line, BytesType(), "bytes", false))
+        parameters.Add(Param(m.Line, DurationType(), "bound", false))
+        return parameters
+    }
+
     if id == "Lines" && type == FileType() {
         return Fail(m.Line, "syntax", "`f.Lines()` stands as the collection of a `for` loop alone (S16)")
     }
@@ -376,7 +388,7 @@ Value | Fail HandleCall(Emit e, Call m, Value target, bool whole) {
     handle = target.Ir
     socket = target.Type != FileType()
     mut kinds = "ErrorKind"
-    if socket && (id == "Read" || id == "Fill" || id == "Consume" || id == "Seek" || id == "Write" || id == "Accept") {
+    if socket && (id == "Read" || id == "Fill" || id == "Consume" || id == "Seek" || id == "Write" || id == "WriteWithin" || id == "Accept") {
         kinds = "SocketErrorKind"
     }
 
@@ -426,12 +438,19 @@ Value | Fail HandleCall(Emit e, Call m, Value target, bool whole) {
         Unlocked(e, word)
         IoGiven(e, o, "")
         HandleLeft(e, o, outer, handle)
-    } else if id == "Write" {
-        // S4: every byte, a write of which the system takes none `WriteZero`
+    } else if id == "Write" || id == "WriteWithin" {
+        // S4: every byte, a write of which the system takes none `WriteZero`; W10: held to the time across the system's calls
         items = ItemsOf(e, given[0])
         count = Got(e, "zext i32 {ListCount(e, given[0])} to i64")
         o = HandleEntered(e, outer, handle, kinds)
-        wrote = Got(e, "call i64 {Fn(e, "rt.sys.WriteFile.")}(i32 {HandleDescriptor(e, handle)}, ptr {items}, i64 {count})")
+        mut callee = "rt.sys.WriteFile."
+        mut bound = ""
+        if id == "WriteWithin" {
+            callee = "rt.sys.WriteWithin."
+            bound = ", i64 {given[1]}"
+        }
+
+        wrote = Got(e, "call i64 {Fn(e, callee)}(i32 {HandleDescriptor(e, handle)}, ptr {items}, i64 {count}{bound})")
         r = Woken(e, handle, wrote, kinds, false)
         path = HandlePath(e, handle)
         IoChecked(e, o, r, path, kinds, "")
@@ -446,9 +465,14 @@ Value | Fail HandleCall(Emit e, Call m, Value target, bool whole) {
         IoChecked(e, o, r, address, kinds, "")
         IoGiven(e, o, HandleMade(e, r, address))
         HandleLeft(e, o, outer, handle)
-    } else if id == "ShutdownWrite" {
+    } else if id == "ShutdownWrite" || id == "SetNoDelay" {
         o = HandleEntered(e, outer, handle, kinds)
-        r = Got(e, "call i64 {Fn(e, "rt.sys.ShutdownWrite.")}(i32 {HandleDescriptor(e, handle)})")
+        mut on = ""
+        if id == "SetNoDelay" {
+            on = ", i1 {given[0]}"
+        }
+
+        r = Got(e, "call i64 {Fn(e, "rt.sys.{id}.")}(i32 {HandleDescriptor(e, handle)}{on})")
         IoChecked(e, o, r, HandlePath(e, handle), kinds, "")
         IoGiven(e, o, "")
         HandleLeft(e, o, outer, handle)
