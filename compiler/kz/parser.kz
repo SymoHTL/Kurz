@@ -192,6 +192,11 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
         } else if IsWord(t, "interface") {
             r = ParseFace(c, mut functions, false)
             records.Add(r)
+        } else if IsWord(t, "data") && IsCapital(PeekAt(c, 1)) && IsSign(PeekAt(c, 2), "<") {
+            spans.Add(c.Pos)
+            g = ParseGenericData(c)
+            generics.Add(g)
+            spans.Add(c.Pos)
         } else if IsWord(t, "data") {
             r = ParseRecord(c, mut functions)
             records.Add(r)
@@ -600,7 +605,7 @@ int BareTypeLength(Cursor c, int ahead) {
         return key + value + 4
     }
 
-    if t.Kind == Tk.Word && TakesTypes(t.Text) && IsSign(PeekAt(c, ahead + 1), "<") {
+    if t.Kind == Tk.Word && (TakesTypes(t.Text) || IsCapital(t)) && IsSign(PeekAt(c, ahead + 1), "<") {
         mut n = 2
         mut more = true
         while more {
@@ -754,8 +759,8 @@ Type | Fail ParseBareType(Cursor c) {
         return Named("Map<{TypeName(key)}, {TypeName(value)}>")
     }
 
-    if first.Kind == Tk.Word && TakesTypes(first.Text) && IsSign(Peek(c), "<") {
-        // R19: `AtomicPtr<T>` and `NotExchanged<T>`, a type too many read here and refused where the name is (ResolveAtom)
+    if first.Kind == Tk.Word && (TakesTypes(first.Text) || IsCapital(first)) && IsSign(Peek(c), "<") {
+        // T19: `Pair<int, string>`, a generic type of the file; R19: `AtomicPtr<T>` and `NotExchanged<T>`, a type too many read here and refused where the name is (ResolveAtom)
         mut names = List<string>()
         mut separator = Take(c)
         while !IsSign(separator, ">") {
@@ -888,15 +893,30 @@ Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
         return Unsupported(name.Line, "{Describe(name)} as the name of a `data` type")
     }
 
-    mut fields = List<Field>()
     if !IsSign(Peek(c), "(") {
         if IsSign(Peek(c), "\{") {
             return Unsupported(Peek(c).Line, "the body of a `data` type without parentheses")
         }
 
-        return Record(word.Line, name.Text, fields, false, List<string>(), NoKin())
+        return Record(word.Line, name.Text, List<Field>(), false, List<string>(), NoKin())
     }
 
+    mut fields = PrimaryFields(c)
+    if IsSign(Peek(c), "\{") {
+        DataBody(c, name.Text, mut fields, mut methods)
+    }
+
+    if IsWord(Peek(c), "equal") {
+        // K8 gives the clause to a class; the C# checker says `not supported` to it on a `data` type too
+        return Unsupported(word.Line, "`equal by` on a `data` type (K8)")
+    }
+
+    return Record(word.Line, name.Text, fields, false, List<string>(), NoKin())
+}
+
+// D2: the fields in the parentheses of a `data` type, at least one.
+List<Field> | Fail PrimaryFields(Cursor c) {
+    mut fields = List<Field>()
     Take(c)
     SkipNewlines(c)
     if IsSign(Peek(c), ")") {
@@ -927,16 +947,7 @@ Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
         }
     }
 
-    if IsSign(Peek(c), "\{") {
-        DataBody(c, name.Text, mut fields, mut methods)
-    }
-
-    if IsWord(Peek(c), "equal") {
-        // K8 gives the clause to a class; the C# checker says `not supported` to it on a `data` type too
-        return Unsupported(word.Line, "`equal by` on a `data` type (K8)")
-    }
-
-    return Record(word.Line, name.Text, fields, false, List<string>(), NoKin())
+    return fields
 }
 
 // D16: the body of a `data` type in braces, as the C# checker's `DeclareDataBodies` reads it: a method, `pub` or not, written as a
@@ -1818,7 +1829,7 @@ Stmt | Fail ParseStatement(Cursor c) {
         return MatchStmt(t.Line, subject, arms)
     }
 
-    if word == "mut" || word == "weak" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) || (TakesTypes(word) && IsSign(PeekAt(c, 1), "<") && (PeekAt(c, OneTypeLength(c, 0)).Kind == Tk.Word || IsSign(PeekAt(c, OneTypeLength(c, 0)), "|"))) {
+    if word == "mut" || word == "weak" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) || (TakesTypes(word) && IsSign(PeekAt(c, 1), "<") && (PeekAt(c, OneTypeLength(c, 0)).Kind == Tk.Word || IsSign(PeekAt(c, OneTypeLength(c, 0)), "|"))) || (IsCapital(t) && IsSign(PeekAt(c, 1), "<") && TypeLength(c, 0) > 0 && PeekAt(c, TypeLength(c, 0)).Kind == Tk.Word) {
         return ParseDeclare(c)
     }
 

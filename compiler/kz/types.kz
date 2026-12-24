@@ -157,6 +157,10 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         return KeyType(e, e.Bound[name] ?? "")
     }
 
+    if IsGeneric(e, name) {
+        return Instance(e, name, line)
+    }
+
     if e.Opaque.ContainsKey(name) {
         return Unsupported(line, "a type named as a type parameter of the file and no type of it")
     }

@@ -730,7 +730,15 @@ that is no case itself, which takes the instances that are of it, held as the ar
 takes each of them. An arm is reached no more after one of its type or of a type above it, and arms of each type that names a `closed`
 one take all of that (O8). A thrown value whose type declares no `Text()` gives that of the class the instance was made of, or its
 name (O7). The errors are `interface-method-private` and `missing-member` (K7), `closed-made` (K21), and `syntax` for a body of a method in an
-interface and for arguments after one (K7, K10). It reads the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
+interface and for arguments after one (K7, K10). It reads a generic function (T19), whose body is checked once on its text, a value
+of a type parameter being one of a type nothing is known of, and which is a function of the module for each list of type arguments a call
+writes or its arguments give (T27): from those whose type is known, a value of a generic type, a list, a map and a nullable type
+among them, then from the list literals and the literals. It reads a generic `data` type with fields in parentheses, a type of its own
+for each list of type arguments, declared where the program names it first, whose text has the name its declaration gives (A3) and
+whose type arguments a call that makes a value takes from the fields. The errors are `cannot-infer`, for a generic type written without
+its type arguments too, and for arguments of a class and of its base, `Pick(Dog(), Animal())`, which T27 gives the base and the C# compiler
+refuses as well, `syntax` for another count of them, `argument-mismatch`, and `growing-type-argument` (T34) at the call that
+passes a function its own type parameter inside another type. It reads the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
 parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
 as an argument is, called on a value and by its name alone inside another method of the type, where a field named alone is the
 value's, `not-visible` for one without `pub` called outside its type (F9), `redeclared` for a method or a field of the body named as a
@@ -923,7 +931,13 @@ are declared as the C# checker declares the types every file sees, after the fil
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
-construct and every other error, a base, generic parameters and a default among them, of a `data` type's body a
+construct and every other error, a base and a default of a `data` type among them, of generics a class, a method, a union and an interface with type
+parameters, a type parameter with a limit, a default or a constant (T19, T35), one read as a type or named in a hole (T33), one with the name of
+a type of the file, a generic function in a folder a program uses, a generic function or type beside another declaration of its name, a list literal given
+to a parameter that is neither a type parameter nor a list of one, a list literal or another argument whose type this compiler does not find before it
+reads it, where a call takes a type argument from it, a generic `data` type with a body, without fields or
+that holds itself, through a list too, which the C# compiler reads, a `weak` reference, a raw pointer, an atomic, a vector and an unnamed union
+that is not nullable as a type argument, `null`, or an operator on literals that are no numbers, as an argument a type argument is read from, of a `data` type's body a
 property, a method named `Equals` or `GetHashCode`, a `mut` method named `Text`, a method as a value, a body after a type without parentheses, a change of the list
 or the map a field holds, named alone in a method, which the C# compiler reads in a `mut` method and refuses in another as `mut-required` or `assign-immutable`,
 a call of a `mut` method on a `mut` variable or on `this` inside a larger expression or as the value an assignment gives a variable,
@@ -1077,7 +1091,7 @@ makes the pair of the address and the class's table and calls the method. The ta
 methods, its table for each interface it names that its base does not implement, and an instance held as the class goes where the interface
 stands with the table read there. An arm that tests the class of an instance compares its table with that of each class of the program
 the arm takes, where the C# emitter walks the tables of the bases *(assumed: a comparison for each such class, and no word more in a
-table)*. The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
+table)*. A copy of a generic function is named by its type arguments, `@"f.Turn<int, string>.2"`, and stands once in the module. The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
 `stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
 Its programs count their strings, lists and maps as R1 decides and as the C# emitter emits them, so that both compilers give one program (design

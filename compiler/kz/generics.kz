@@ -1,9 +1,10 @@
-// ---- generic functions (T19, T27, T34) -------------------------------------------------------------------------------------------
+// ---- generic functions and `data` types (T19, T27, T34) -------------------------------------------------------------------------------------------
 
 // T19: a function with type parameters. Its body is emitted once for each list of type arguments a program gives it (Copy), as Rust and the
 // C# compiler make one copy of the code for each, with no copy of the syntax: every written type goes through Resolve by its name, which
 // reads a type parameter in the table of the copy (`Bound`).
-data Generic(Function Of, List<string> Types)
+// A generic `data` type (`Data`) stands as the function that makes a value of it: its fields are the parameters, and its result is the type.
+data Generic(Function Of, List<string> Types, bool Data)
 
 // A copy of a generic function: the function with the types of its parameters and its result, named `Pick<int>`, and the type each type
 // parameter stands for, by its name.
@@ -71,7 +72,29 @@ Generic | Fail ParseGeneric(Cursor c) {
         }
     }
 
-    return Generic(f, names)
+    return Generic(f, names, false)
+}
+
+// T19: a generic `data` type of the file, `data Pair<A, B>(A First, B Second)`; one with a body, with no fields or with a base is not read.
+Generic | Fail ParseGenericData(Cursor c) {
+    word = Take(c)
+    name = Take(c)
+    names = ParseTypeParameters(c)
+    if !IsSign(Peek(c), "(") {
+        return Unsupported(word.Line, "a generic `data` type without fields in parentheses")
+    }
+
+    mut parameters = List<Param>()
+    for f in PrimaryFields(c) {
+        parameters.Add(Param(f.Line, f.Type, f.Id, false))
+    }
+
+    if !Ends(Peek(c)) {
+        return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the fields of a generic `data` type")
+    }
+
+    whole = Named("{name.Text}<{string.Join(", ", names)}>")
+    return Generic(Function(word.Line, whole, name.Text, parameters, Block(List<Stmt>()), true, false), names, true)
 }
 
 // T19, T20: how many tokens type arguments that start here stand on, `<int, string>` before a `(`, as the C# parser tells them from a
@@ -171,12 +194,12 @@ void | Fail Generics(Emit e) {
         g = e.Generics[i]
         id = g.Of.Id
         if e.GenericAt.ContainsKey(id) || e.Sees.ContainsKey(id) || id == "print" || id == "eprint" || id == "main" || id == "args" || id == "test" || id == "check" {
-            return Unsupported(g.Of.Line, "a generic function beside another declaration of its name (F12)")
+            return Unsupported(g.Of.Line, "a generic function or type beside another declaration of its name (F12, V9)")
         }
 
         for f in e.Functions {
             if f.Id == id {
-                return Unsupported(g.Of.Line, "a generic function beside another declaration of its name (F12)")
+                return Unsupported(g.Of.Line, "a generic function or type beside another declaration of its name (F12, V9)")
             }
         }
 
@@ -219,7 +242,7 @@ void | Fail GenericNames(Emit e) {
     for g in e.Generics {
         id = g.Of.Id
         if e.RecordAt.ContainsKey(id) || e.EnumAt.ContainsKey(id) || e.UnionAt.ContainsKey(id) || e.CAt.ContainsKey(id) {
-            return Unsupported(g.Of.Line, "a generic function beside another declaration of its name (F12)")
+            return Unsupported(g.Of.Line, "a generic function or type beside another declaration of its name (F12, V9)")
         }
     }
 }
@@ -240,7 +263,7 @@ Function | Fail CopyFor(Emit e, Call c) {
         for to in g.Types {
             for from in e.Generics[e.GenericAt[e.Drafting] ?? 0].Types {
                 if NamesType(bound[to] ?? "", from) {
-                    e.Passed.Add(Passes("{e.Drafting} {from}", "{g.Of.Id} {to}", bound[to] != from, c.Line))
+                    e.Passed.Add(Passes("{e.Drafting} {from}", "{g.Of.Id} {to}", Larger(bound[to] ?? "", from), c.Line))
                 }
             }
         }
@@ -291,6 +314,79 @@ Function | Fail Typed(Emit e, Generic g) {
     return Function(f.Line, result, "{f.Id}<{string.Join(", ", names)}>", parameters, f.Body, f.Pub, false)
 }
 
+// T19: the type a written generic type names, `Pair<int, string>`, a `data` type of its own that is declared where the program names it
+// first, as `NotExchanged<T>` is (Missed). One that holds itself, or another type of its declaration, is not read.
+Type | Fail Instance(Emit e, string name, int line) {
+    stem = Stem(name)
+    g = e.Generics[e.GenericAt[stem] ?? 0]
+    if !g.Data {
+        return Unsupported(line, "a generic function as a type")
+    }
+
+    if stem == name {
+        return Fail(line, "cannot-infer", "`{stem}` takes {g.Types.Count} type arguments, and a type names them (T19, T27)")
+    }
+
+    written = TypeParts(name.Substring(stem.Bytes.Count + 1, name.Bytes.Count - stem.Bytes.Count - 2))
+    if written.Count != g.Types.Count {
+        return Fail(line, "syntax", "`{stem}` takes {g.Types.Count} type arguments (T19, E4)")
+    }
+
+    mut bound = Map<string, string>()
+    mut names = List<string>()
+    for i in 0..<written.Count {
+        type = Resolve(e, WordType(written[i]), line, false)
+        taken = Argument(e, type, line)
+        bound[g.Types[i]] = taken
+        names.Add(taken)
+    }
+
+    id = "{stem}<{string.Join(", ", names)}>"
+    if e.RecordAt.ContainsKey(id) {
+        return RecordType(id)
+    }
+
+    if e.Forming.Contains(stem) {
+        return Unsupported(line, "a generic `data` type that holds itself")
+    }
+
+    outer = e.Bound
+    e.Bound = bound
+    e.Forming.Add(stem)
+    fields = InstanceFields(e, g) else {
+        Fail x => {
+            e.Bound = outer
+            e.Forming.RemoveAt(e.Forming.Count - 1)
+            return x
+        }
+    }
+    e.Bound = outer
+    e.Forming.RemoveAt(e.Forming.Count - 1)
+    e.RecordAt[id] = e.Records.Count
+    e.Records.Add(Record(0, id, fields, false, List<string>(), NoKin()))
+    return RecordType(id)
+}
+
+List<Field> | Fail InstanceFields(Emit e, Generic g) {
+    mut fields = List<Field>()
+    mut seen = Map<string, int>()
+    for p in g.Of.Params {
+        if seen.ContainsKey(p.Id) {
+            return Fail(p.Line, "redeclared", "the field `{p.Id}` is declared already (V9)")
+        }
+
+        seen[p.Id] = 1
+        type = Resolve(e, p.Type, p.Line, false)
+        if IsVector(type) {
+            return HeldVector(p.Line, "in a field")
+        }
+
+        fields.Add(Field(p.Line, type, p.Id, false, false, false))
+    }
+
+    return fields
+}
+
 // T19: a type a type parameter stands for: a type of one value; `void`, a union that is no nullable type, a `weak` reference, a raw pointer, a
 // view of a word and a vector are not read.
 string | Fail Argument(Emit e, Type type, int line) {
@@ -311,7 +407,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
         from = Stem(c.Callee).Bytes.Count + 1
         written = TypeParts(c.Callee.Substring(from, c.Callee.Bytes.Count - from - 1))
         if written.Count != g.Types.Count {
-            return Unsupported(c.Line, "a call with other than a type argument for each type parameter")
+            return Fail(c.Line, "syntax", "`{f.Id}` takes {g.Types.Count} type arguments (T19, E4)")
         }
 
         for i in 0..<written.Count {
@@ -323,7 +419,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
     }
 
     if c.Args.Count != f.Params.Count {
-        return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
+        return Fail(c.Line, "argument-mismatch", "the call passes {c.Args.Count} arguments to {f.Params.Count} parameters (D11)")
     }
 
     // the types of the arguments that have one of their own, `NoType()` for a literal and a list literal, read below
@@ -338,6 +434,18 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
 
         if NamesAny(written, g.Types) && !OfLiterals(x) && !IsListLiteral(x) {
             type = ArgumentType(e, x)
+            match x {
+                Call made => {
+                    type = CallGives(e, made)
+                    if IsUnnamed(e, type) && !IsNullable(e, type) {
+                        // O4: the success alone, whether the parameter keeps the call's cases or not; a case the union does not name is
+                        // the misfit of the argument
+                        type = CasesOf(e, type)[0]
+                    }
+                }
+                else => type = type
+            }
+
             if type == NoType() {
                 return Unsupported(c.Line, "a call of a generic function, of an argument whose type stage 1 does not find before it reads it")
             }
@@ -575,6 +683,9 @@ Type LiteralBoth(Type a, Type b) {
     return NoType()
 }
 
+// O4, T27: whether a type has the shape of a written one, whose parts Unify reads: a list, a map, or the same generic type.
+bool SameShape(Emit e, string written, Type type) => (written.StartsWith("List<") && IsList(type)) || (written.StartsWith("Map<") && IsMap(type)) || (IsGeneric(e, written) && Stem(TypeName(type)) == Stem(written))
+
 // T27: binds the type parameters inside a written type to the parts of an argument's type; a part bound already has to be the same.
 bool Unify(Emit e, List<string> names, mut Map<string, string> bound, string written, Type type) {
     if Has(names, written) {
@@ -610,11 +721,8 @@ bool Unify(Emit e, List<string> names, mut Map<string, string> bound, string wri
         }
 
         if own == "" {
-            if parts.Count == 1 && IsNullable(e, type) {
-                return Unify(e, names, mut bound, named[0], NonNull(e, type))
-            }
-
-            return parts.Count > 1 || Unify(e, names, mut bound, named[0], type)
+            // a union with no type parameter as a case of its own, `List<T>?`, gives none a type
+            return true
         }
 
         mut rest = List<Type>()
@@ -625,7 +733,19 @@ bool Unify(Emit e, List<string> names, mut Map<string, string> bound, string wri
 
         for x in cases {
             if !Has(named, TypeName(x)) {
-                rest.Add(x)
+                // O4: a case whose shape another case of the union has, one that holds the type parameter, is read through that case
+                mut shaped = ""
+                for w in named {
+                    if shaped == "" && w != own && NamesType(w, own) && SameShape(e, w, x) {
+                        shaped = w
+                    }
+                }
+
+                if shaped == "" {
+                    rest.Add(x)
+                } else if !Unify(e, names, mut bound, shaped, x) {
+                    return false
+                }
             }
         }
 
@@ -638,6 +758,20 @@ bool Unify(Emit e, List<string> names, mut Map<string, string> bound, string wri
 
     if written.StartsWith("List<") && IsList(type) {
         return Unify(e, names, mut bound, written.Substring(5, written.Bytes.Count - 6), ItemType(e, type))
+    }
+
+    if IsGeneric(e, written) && Stem(TypeName(type)) == Stem(written) {
+        from = Stem(written).Bytes.Count + 1
+        own = TypeName(type)
+        inside = TypeParts(written.Substring(from, written.Bytes.Count - from - 1))
+        given = TypeParts(own.Substring(from, own.Bytes.Count - from - 1))
+        for i in 0..<inside.Count {
+            if i >= given.Count || !Unify(e, names, mut bound, inside[i], KeyType(e, given[i])) {
+                return false
+            }
+        }
+
+        return true
     }
 
     if written.StartsWith("Map<") && IsMap(type) {
@@ -661,6 +795,13 @@ void | Fail Drafts(Emit e) {
             bound[name] = name
         }
 
+        if g.Data {
+            mut fields = Saved(e)
+            fields.Bound = bound
+            Instance(fields, TypeName(g.Of.Type), g.Of.Line)
+            continue
+        }
+
         // a copy of the emitter's state takes what the text needs, of which the module keeps nothing
         draft = Saved(e)
         f = Signature(draft, g, bound)
@@ -676,6 +817,18 @@ void | Fail Drafts(Emit e) {
             return Fail(p.Line, "growing-type-argument", "the call gives `{p.To.Split(" ")[0]}` a type larger than the `{p.From.Split(" ")[1]}` it is made from, and that type comes back to it, so each copy makes a larger one without end (T34)")
         }
     }
+}
+
+// T34: whether a type argument holds the type parameter `from` inside a form of a type, a list or a `data` type among them, so that a copy
+// made for it is larger; a union holds each case once, so `T?` is no larger than `T`, as the C# checker's `Grows` reads it.
+bool Larger(string type, string from) {
+    for part in Cases(type) {
+        if part != from && NamesType(part, from) {
+            return true
+        }
+    }
+
+    return false
 }
 
 // T34: whether the type argument of one type parameter goes on to the other, through any number of calls.

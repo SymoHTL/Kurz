@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 770;
+    private static readonly int Floor = 793;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1255,6 +1255,128 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 kept = kept + 1000000
             }
 
+            round = round + 1
+        }
+
+        print(kept)
+        """;
+
+    /// <summary>
+    /// T19, T27, R1: a program stage 1 builds lets go once of every string, list, map and instance that a copy of a generic function takes,
+    /// holds and gives back, and that a value of a generic <c>data</c> type holds, under the fenced allocator and behind the count: a
+    /// parameter given back, an item put into a <c>mut</c> list and moved in it, a nullable result, a value of a generic type given to a
+    /// function that takes its type arguments from it, copied by <c>with</c>, compared, printed and held as a map's value, a result that
+    /// is not kept, and a value laid out as a block; thirty rounds under the fence and three hundred behind the count, and this compiler's
+    /// program of it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_once_of_every_value_the_copies_of_generic_functions_and_types_hold()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 750), ("counted", ListTests.Bytes(), 300, 7500) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Copies(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("copies.kz", Copies(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 7500"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-copies"))));
+    }
+
+    private static string Copies(int rounds) => $$"""
+        data Pair<A, B>(A First, B Second)
+
+        data Held<T>(T Item, List<T> More, T? Last)
+
+        class Node(mut string Name) {
+            pub string Text() => Name
+        }
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(string s) => s.Bytes.Count / 262144
+
+        T Same<T>(T x) => x
+
+        T Pick<T>(bool first, T a, T b) {
+            if first {
+                return a
+            }
+
+            return b
+        }
+
+        List<T> Turned<T>(List<T> xs) {
+            mut out = List<T>()
+            for i in 0..<xs.Count {
+                out.Add(xs[xs.Count - 1 - i])
+            }
+
+            return out
+        }
+
+        T? Last<T>(List<T> xs) {
+            if xs.Count == 0 {
+                return null
+            }
+
+            return xs[xs.Count - 1]
+        }
+
+        void Put<T>(mut List<T> to, T x, int n) {
+            for i in 0..<n {
+                to.Add(Same(x))
+            }
+
+            if to.Count > 1 {
+                held = to[0]
+                to[0] = to[to.Count - 1]
+                to[to.Count - 1] = held
+            }
+        }
+
+        Pair<Y, X> Swapped<X, Y>(Pair<X, Y> p) => Pair(p.Second, p.First)
+
+        Held<T> Hold<T>(T x, List<T> more) => Held(x, more, Last(more))
+
+        T Read<T>(Map<string, T> m, string key, T other) => m[key] ?? other
+
+        mut round = 0
+        mut kept = 0
+        while round < {{rounds}} {
+            a = Pick(round % 2 == 0, Grown("a", 18), Grown("b", 18))
+            kept = kept + Size(a)
+            mut xs = [a, Grown("c", 18)]
+            Put(mut xs, Grown("d", 18), 2)
+            ys = Turned(xs)
+            kept = kept + Size(ys[0]) + ys.Count
+            kept = kept + Size(Last(ys) ?? "") + Size(Last(List<string>()) ?? "")
+            n = Same(Node(Grown("e", 18)))
+            n.Name = Grown("f", 18)
+            mut nodes = List<Node>()
+            Put(mut nodes, n, 3)
+            kept = kept + Size(Turned(nodes)[2].Name) + nodes.Count
+            p = Swapped(Pair(Grown("g", 18), n))
+            kept = kept + Size(p.First.Name) + Size(p.Second)
+            q = Swapped(p) with { First = Grown("h", 18) }
+            kept = kept + Size(q.First)
+            h = Hold(q, [q, Swapped(p)])
+            kept = kept + Size(h.Item.First) + Size(h.More[1].First) + Size(h.Last?.First ?? "")
+            if Pair(a, 1) == Pair(a, 1) {
+                kept = kept + 1
+            }
+
+            mut m = Map<string, Pair<string, int>>()
+            m["a"] = Pair(Grown("i", 18), 1)
+            m["a"] = Pair(Grown("j", 18), 2)
+            kept = kept + Size(Read(m, "a", Pair("", 0)).First) + Read(m, "b", Pair("", 5)).Second
+            kept = kept + Size("{Pair(a, 1)}")
+            Same<string>(Grown("k", 18))
             round = round + 1
         }
 
