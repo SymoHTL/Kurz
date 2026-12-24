@@ -61,7 +61,7 @@ test "a guarded block is a function of its class's features, whose intrinsics ar
     check(Writes(program, "define internal i32 @\"f.main.guarded.3.1\"(ptr %v1) uwtable") && Writes(program, "\"target-features\"=\"+sse4.1,+ssse3,+sse3,+sse2,+sse\"") && Writes(program, "call i32 @\"f.main.guarded.3.1\"(ptr %v1)"))
     check(!Writes(program, "stage1.intrinsic") && !Writes(Under("X86.Sse2", "print(X86.Sse2.Add(v, v).GetElement(0))"), "guarded"))
     nested = Vectored("if X86.Ssse3.IsSupported \{\n    if X86.Sse41.IsSupported \{\n        print(X86.Sse41.Extract(v, 2))\n    }\n\n    if X86.Sse2.IsSupported \{\n        print(X86.Ssse3.AlignRight(v, v, 4).GetElement(0))\n    }\n}\n")
-    check(Writes(nested, "@\"f.main.guarded.guarded.4.2\"(ptr %v1)") && !Writes(nested, "guarded.7") && !Writes(nested, "stage1.intrinsic"))
+    check(Writes(nested, "@\"f.main.guarded.guarded.4.2\"(ptr %v1)") && !Writes(nested, "guarded.8") && !Writes(nested, "stage1.intrinsic"))
 }
 
 test "a guarded block hands a return, a break and a continue to the code around it (R18, C7, F3)" {

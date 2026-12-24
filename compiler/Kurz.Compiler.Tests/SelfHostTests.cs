@@ -1755,8 +1755,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// R1, R18: each way out of a guarded block in a program stage 1 builds lets go of what the block and the code around it hold, once,
     /// under the fenced allocator and behind the count of <see cref="ListTests.Bytes"/>: a <c>continue</c>, a <c>break</c>, a
     /// <c>return</c> of a string and of a case, a case a call in the block gives and the function passes on, and the block's end; this
-    /// compiler's program of it prints the same lines. A trace of a crash in such a block names its function, <c>Pick.guarded</c>, in both
-    /// compilers' programs, on x86-64, where the test of the class guards the block.
+    /// compiler's program of it prints the same lines. The trace of a crash in such a block of a program stage 1 builds names its function,
+    /// <c>Pick.guarded</c>, on Linux on x86-64, where the test of the class guards the block.
     /// </summary>
     [Fact]
     public void Each_way_out_of_a_guarded_block_stage_1_builds_lets_go_of_what_is_held_once()
