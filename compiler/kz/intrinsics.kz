@@ -377,6 +377,10 @@ Value | Fail IntrinsicMember(Emit e, Member m) {
         return Fail(m.Line, "syntax", "`{id}.{m.Id}` is a function, and no value stands here: it is called (R18, F11)")
     }
 
+    if IsSetsWord(id) && Included("{id}.{m.Id}").Count == 0 {
+        return Fail(m.Line, "unknown-name", "`{id}` has no class `{m.Id}` (R18, V10)")
+    }
+
     if IsSetsWord(id) {
         return Fail(m.Line, "unknown-name", "`{id}.{m.Id}` is a class of intrinsics and no value (R18, V10)")
     }
@@ -516,15 +520,17 @@ Value | Fail Picked(Emit e, Call c, string owner, List<Intrinsic> among, string 
 
             passed.Add(Coerce(e, given[i], x.Takes[i], line).Ir)
         } else {
-            if !given[i].Fixed {
+            // D11: the constant is taken as the `int` its place names, as any other argument is as its type, before its number is read
+            taken = Coerce(e, given[i], x.Takes[i], line)
+            if !taken.Fixed {
                 return Unsupported(line, "the constant of `{owner}.{x.Name}` that is no constant: C# compiles it with a slower path, which the compiler does not build (R18)")
             }
 
-            if given[i].Ir.StartsWith("-") || NumberAt(given[i].Ir.Bytes, 0) > 255 {
-                return Fail(line, "constant-overflow", "{given[i].Ir} does not fit a `byte`, the type of the constant of `{owner}.{x.Name}` (L10, R18)")
+            if taken.Ir.StartsWith("-") || NumberAt(taken.Ir.Bytes, 0) > 255 {
+                return Fail(line, "constant-overflow", "{taken.Ir} does not fit a `byte`, the type of the constant of `{owner}.{x.Name}` (L10, R18)")
             }
 
-            held = int(NumberAt(given[i].Ir.Bytes, 0))
+            held = int(NumberAt(taken.Ir.Bytes, 0))
             if x.Lane && held >= LanesOf(x.Takes[0]).Count {
                 return Fail(line, "lane-out-of-range", "lane {held} of `{owner}.{x.Name}` lies past the {LanesOf(x.Takes[0]).Count} lanes of a `{TypeName(x.Takes[0])}` (R18)")
             }
