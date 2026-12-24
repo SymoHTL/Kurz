@@ -12,7 +12,7 @@
 Value | Fail EmitInterp(Emit e, Interp s) {
     first = s.Parts[0]
     if s.Parts.Count == 1 && first.Hole && !first.Formatted {
-        h = HoleOf(e, first, s.Line)
+        h = HoleOf(e, first)
         if h.Written.Type == StringType() {
             Retained(e, h.Written)
             return Loose(e, h.Written)
@@ -29,8 +29,8 @@ Value | Fail EmitInterp(Emit e, Interp s) {
 // L6: the value of a hole and its line, which a call with a `void` success has none of (O10).
 data HoleValue(Value Written, int Line)
 
-HoleValue | Fail HoleOf(Emit e, Part p, int line) {
-    hole = ParseHole(p, line)
+HoleValue | Fail HoleOf(Emit e, Part p) {
+    hole = ParseHole(p)
     at = LineOf(hole)
     written = Evaluate(e, hole, NoType())
     if written.Type == VoidType() {
@@ -73,7 +73,7 @@ List<Piece> | Fail Pieces(Emit e, Interp s) {
     mut pieces = List<Piece>()
     for p in s.Parts {
         if p.Hole {
-            h = HoleOf(e, p, s.Line)
+            h = HoleOf(e, p)
             pieces.Add(HolePiece(e, p, h))
         } else {
             pieces.Add(Piece(Constant(e, string.FromUtf8Lossy(p.Text)), false, false))
@@ -146,7 +146,7 @@ bool | Fail AppendParts(Emit e, Interp s, string id, Var v) {
         return false
     }
 
-    if NameOf(ParseHole(first, s.Line)) != id {
+    if NameOf(ParseHole(first)) != id {
         return false
     }
 

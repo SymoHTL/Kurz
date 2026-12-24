@@ -505,13 +505,18 @@ bool | Fail NamesArgs(Cursor c, int start) {
 }
 
 // Y1: `test "name" { ... }` at the top level, read as a `void` function of no parameters named `test`, which the build checks and
-// does not emit: a name with a hole, the empty name and a name an earlier test has are `syntax`, the first two at the line of the
-// `test`, as E4 reads them, and its block opens on the line of its name (C1).
+// does not emit: a name with a hole, one of several lines, the empty name and a name an earlier test has are `syntax`, the first three at
+// the line of the `test`, as E4 reads them, and its block opens on the line of its name (C1).
 Function | Fail ParseTest(Cursor c, mut Map<string, int> named, List<FilePart> parts) {
     t = Take(c)
     name = Take(c)
     if name.Kind == Tk.Template {
         return Fail(name.Line, "syntax", "the name of a test holds no hole (Y1)")
+    }
+
+    // a `"""` block ends on a line after its own
+    if Peek(c).Line != name.Line {
+        return Fail(name.Line, "syntax", "the name of a test is a string literal of one line, not a `\"\"\"` block (Y1)")
     }
 
     if name.Text == "" {
@@ -3412,7 +3417,7 @@ Expr | Fail ParseTemplate(Token t) {
     quoted = LexString(t.Text.Bytes, 0, t.Line)
     for p in quoted.Parts {
         if p.Hole {
-            HoleOn(Lex(p.Text, t.Line), t.Line)
+            HoleOn(Lex(p.Text, p.Line), p.Line)
         }
     }
 
@@ -3420,9 +3425,9 @@ Expr | Fail ParseTemplate(Token t) {
 }
 
 // L6: the expression of a hole ParseTemplate has read, read again.
-Expr | Fail ParseHole(Part p, int line) => HoleOn(Lex(p.Text, line), line)
+Expr | Fail ParseHole(Part p) => HoleOn(Lex(p.Text, p.Line), p.Line)
 
-// L6: the expression of a hole, read from its own tokens, on the line of its literal. A hole of more than one expression is `syntax`.
+// L6: the expression of a hole, read from its own tokens, on its line, which is the literal's but in a block (L13). A hole of more than one expression is `syntax`.
 Expr | Fail HoleOn(List<Token> tokens, int line) {
     // C12: the labels of the loops around the string are not known here, which `?` stands for (ParseBreak)
     inner = Reader(tokens, line)
@@ -3441,7 +3446,7 @@ List<string> | Fail HoleWords(Token t) {
     quoted = LexString(t.Text.Bytes, 0, t.Line)
     for p in quoted.Parts {
         if p.Hole {
-            words.AddRange(WordsOf(Lex(p.Text, t.Line)))
+            words.AddRange(WordsOf(Lex(p.Text, p.Line)))
         }
     }
 

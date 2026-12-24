@@ -498,7 +498,7 @@ int HeldBreaks(Expr x, string label, bool inner) {
         Interp s => {
             for p in s.Parts {
                 if p.Hole {
-                    found = Max(found, HoleBreaks(p, s.Line, label, inner))
+                    found = Max(found, HoleBreaks(p, label, inner))
                 }
             }
         }
@@ -510,8 +510,8 @@ int HeldBreaks(Expr x, string label, bool inner) {
 
 // O5, L6: the `HeldBreaks` of a hole's expression, parsed again as the emitter parses it (`ParseHole`); `ParseTemplate` parsed every
 // hole before, so none fails here, and one that did would give 2.
-int HoleBreaks(Part p, int line, string label, bool inner) {
-    hole = ParseHole(p, line) else {
+int HoleBreaks(Part p, string label, bool inner) {
+    hole = ParseHole(p) else {
         Fail => return 2
     }
 

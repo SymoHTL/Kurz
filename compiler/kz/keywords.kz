@@ -379,7 +379,7 @@ List<string> | Fail HoleNames(Token t) {
             continue
         }
 
-        tokens = Lex(p.Text, t.Line)
+        tokens = Lex(p.Text, p.Line)
         for i in 0..<tokens.Count {
             if tokens[i].Kind == Tk.Word && !ByPlace(tokens, i, false) {
                 words.Add(tokens[i].Text)
@@ -429,6 +429,11 @@ void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
     mut named = Map<string, int>()
     for i in 0..<body.Count {
         t = body[i]
+        if t.Kind == Tk.Template && t.Text.StartsWith("\"\"\"") {
+            // J10: each token of a template stands on the use's line, which a hole on a line of its own would leave (Standing)
+            return Unsupported(t.Line, "a string over several lines with a hole in the template of a keyword")
+        }
+
         if t.Kind == Tk.Word && !ByPlace(body, i, false) {
             named[t.Text] = 1
         } else if t.Kind == Tk.Template {
@@ -673,7 +678,7 @@ void | Fail HoleCalls(Keyword k, Map<string, int> declared, Token t) {
     quoted = LexString(t.Text.Bytes, 0, t.Line)
     for p in quoted.Parts {
         if p.Hole {
-            tokens = Lex(p.Text, t.Line)
+            tokens = Lex(p.Text, p.Line)
             for i in 0..<tokens.Count {
                 w = tokens[i]
                 if w.Kind == Tk.Template {

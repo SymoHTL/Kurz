@@ -588,7 +588,7 @@ string | Fail AssertText(Emit e, Interp s) {
     for p in s.Parts {
         mut part = string.FromUtf8Lossy(p.Text)
         if p.Hole {
-            hole = ParseHole(p, s.Line)
+            hole = ParseHole(p)
             if p.Formatted {
                 return Unsupported(s.Line, "a format in a hole of the text of a `const assert` (X13, T37)")
             }

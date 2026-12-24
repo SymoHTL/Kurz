@@ -896,7 +896,7 @@ bool Mentions(Expr x, string id) {
         Either c => found = Mentions(c.Condition, id) || Mentions(c.Then, id) || Mentions(c.Else, id)
         Interp s => {
             for p in s.Parts {
-                if !found && p.Hole && HoleMentions(p, s.Line, id) {
+                if !found && p.Hole && HoleMentions(p, id) {
                     found = true
                 }
             }
@@ -1011,8 +1011,8 @@ bool Calls(Expr x) {
 }
 
 // The Mentions of a hole's expression, parsed again as the emitter parses it (`ParseHole`), as HoleBreaks reads one.
-bool HoleMentions(Part p, int line, string id) {
-    hole = ParseHole(p, line) else {
+bool HoleMentions(Part p, string id) {
+    hole = ParseHole(p) else {
         Fail => return true
     }
 
@@ -1103,7 +1103,7 @@ bool ChangesHeld(Expr x, string id) {
         }
         Interp s => {
             for p in s.Parts {
-                if !found && p.Hole && HoleChanges(p, s.Line, id) {
+                if !found && p.Hole && HoleChanges(p, id) {
                     found = true
                 }
             }
@@ -1115,8 +1115,8 @@ bool ChangesHeld(Expr x, string id) {
 }
 
 // The ChangesHeld of a hole's expression, parsed again as the emitter parses it (`ParseHole`), as HoleBreaks reads one.
-bool HoleChanges(Part p, int line, string id) {
-    hole = ParseHole(p, line) else {
+bool HoleChanges(Part p, string id) {
+    hole = ParseHole(p) else {
         Fail => return false
     }
 

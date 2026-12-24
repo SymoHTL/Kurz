@@ -660,7 +660,11 @@ outside every arm, in a statement before an arm's last and in an arm that took t
 `throw` ends its block, its function and the way to it as a `return` does (F3, N3), and stage 1 says `not supported` to the text of a
 thrown value whose field, item or case holds an instance of a class and to a statement after a `throw` in its block. Nothing runs after a `throw`, so
 it lets go of nothing and takes no count: what its text reads is kept to the end of the process by its variable, a loose value
-of its statement, the arm's name or the hold of the call's result. It reads interpolation
+of its statement, the arm's name or the hold of the call's result. It reads a string over
+several lines, a `"""` block: each line of its text without the indentation of the closing line, `block-indentation` at a line that
+does not start with it, the text's holes and escapes those of a string on one line, a hole's errors at the hole's own line, and
+`syntax` for text beside the opening quotes, a closing `"""` after text on its line and a block never closed (L13, L15); and a raw literal,
+`r"..."`, `r#"..."#` with at most 255 `#` and `r"""`, its text as it is written (L20), in a hole of a string too, but for a block there. It reads interpolation
 (L6): a string's holes, of every type it reads, each written as `print` shows it (A2 to A4) and all of them in one block, as the
 C# emitter writes them, a `}` outside a hole a character of the text (L7), and a number's format after the first `:` outside the
 brackets of its hole, written by the runtime's `FormatHex` and `FormatLong` (X13); the members `Contains`, `StartsWith` and
@@ -1116,7 +1120,7 @@ whose arguments do not fit its parameters, a `raw` block without the
 grant that holds an error too, `NotExchanged` of another type than a word's, a view of a word as a map's value or a case of a named union, a vector in a field, as an item of a list, a map's value, a case of a union,
 a type that may be `null` and what a pointer points to, the text of one and an operator on one, an
 `asm` with more than one error, an `asm` output into a field, `sym` of a thread's own state or of a function with overloads, a `const`
-operand that names a member, a character that is no ASCII or a byte of control in a template, a template over several lines, `"""`, a `naked` function without the
+operand that names a member, a character that is no ASCII or a byte of control in a template, a raw template and one over several lines, `"""`, a `naked` function without the
 grant that holds an error too or in the C calling convention, `naked extern "C"`, a list and a `data` value that hold a view of an atomic
 as a text, a time of a
 count that is an operation of real constants,
@@ -1134,7 +1138,7 @@ a `match` on a floating-point value, a number literal
 with the suffix `m`, a literal arm with a suffix or of a real literal, an enum's number and a literal arm past a `long`, a
 conversion to an integer of an operation of real constants, which the C# checker folds, a call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
 keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
-list and of every other member of a string, a raw literal, `?` in a hole and a member's
+list and of every other member of a string, a `"""` block in a hole or, with a hole of its own, in a keyword's template, a hole of a block with a brace in a literal of its own, a byte of control other than a tab in a string over several lines or a raw one, `?` in a hole and a member's
 call on a type's name other than the calls this section names on a number type, `duration`, `timestamp`, `string`, `File`, `Directory`, `Stdin`, `TcpListener`, `TcpStream`, `Environment`, `Hint`, `Sha256`, `Hex` and
 `Command`, an `else` after a loop over the fields of a type, two arms or an arm with a value's pattern in an `else` after a loop over a list, a map or a range, a lambda that takes a variable that holds a file or a socket, a list or a map whose items hold both a file or a
 socket and an instance or a function, whose release closes the handles first (R1), two
