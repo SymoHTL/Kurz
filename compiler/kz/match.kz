@@ -620,7 +620,7 @@ void | Fail Pass(Emit e, Value v, List<Type> cases, int line) {
         inner = Convert(e, payload, to)
         made = MakeUnion(e, e.Returns, to, inner.Ir)
         Leaving(e, 0, 0)
-        Line(e, "  ret {Ir(e.Returns)} {made}")
+        Returned(e, "{Ir(e.Returns)} {made}")
     }
 }
 

@@ -768,9 +768,12 @@ value or of one for each lane, `GetElement`, whose index past the lanes is `inde
 other lanes, `AsByte()` and its siblings; the intrinsics of the classes of `X86` and `Arm` that the C# compiler has, `argument-mismatch`,
 `constant-overflow` and `lane-out-of-range` among their errors; and `IsSupported` of a class, whose test guards the intrinsics of that class
 and of those it derives from where the flow shows it true, as it shows a path not null, a call elsewhere than there and in a `raw` block
-`intrinsic-unguarded` (R18). An intrinsic of a set past the baseline is a call of a function of that set's features, which holds the one
-instruction, in a guarded block too, which the C# compiler emits as a function of the set's features itself ("What the emitter
-emits"), so that a guarded block pays a call for each such instruction in a program stage 1 builds (issue 923).
+`intrinsic-unguarded` (R18). A block a test guards is a function of the class's features, as the C# compiler writes it ("What the emitter
+emits"), which takes the address of each variable it reads and gives back how it ended, and an intrinsic in it is its instruction.
+Elsewhere, in a `raw` block and on the right side of `&&` and `||`, an intrinsic of a set past the baseline is a call of a function of that
+set's features that holds the one instruction. The C# compiler compiles the right side as a guarded block too, and each function a
+guarded block calls again for the block's sets, which stage 1 calls as it is, with the same results and, in the trace of a crash, the function's own name (issue 939).
+A guarded block that reads a value the code around it holds in no variable is `not supported`; no program of the tests reaches that refusal.
 It reads a line `use` as the C# compiler reads one that names a folder of names, `not supported`, and gives `syntax` to a path of another
 form and `reserved-word` to one with a core word (F10, L12).
 Where clang's assembler refuses an `asm`, stage 1 writes clang's lines and says that they show the `asm` to correct, and
