@@ -189,7 +189,7 @@ data Handle(int Line, Rescue Value)
 data RawBlock(int Line, Block Body)
 // J4: what a use of a keyword stands for, or the use's block where the template runs it: a block of its own scope.
 // `Free` holds the names the template leaves free (J7).
-data Expansion(int Line, Block Body, List<string> Free, bool Reads)
+data Expansion(int Line, Block Body, List<string> Free, bool Reads, List<string> Types, int Given)
 // J11: the expression a keyword's template ends in, `Used` where a use as a statement stands around it.
 data Gives(int Line, Expr Value, bool Used)
 // R11: an `asm`: its templates and its operands in their order.

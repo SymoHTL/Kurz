@@ -1,0 +1,162 @@
+// ---- the type slots of a keyword (chapter 21, J2, J5, J7, J8) ----------------------------------------------------------------
+
+// ---- the parser's part --------------------------------------------------------------------------------------------------------
+
+// J2: a type slot, `<type K>`, after its `type`: a name that starts with a capital and is no core word, with no limit and no default.
+PatternPart | Fail TypeSlot(Cursor p, Token open, int part) {
+    name = Take(p)
+    if name.Kind == Tk.Word && (IsReserved(name.Text) || IsType(name.Text)) {
+        return Fail(name.Line, "reserved-word", "`{name.Text}` is a core word and cannot be the name of a slot (L12, J7)")
+    }
+
+    if part > 0 {
+        return Unsupported(open.Line, "a type slot in an optional part of a keyword's pattern")
+    }
+
+    if !IsCapital(name) {
+        return Unsupported(name.Line, "a type slot of a keyword's pattern whose name starts with no capital")
+    }
+
+    if IsSign(Peek(p), ":") {
+        return Unsupported(name.Line, "a limit on a slot of a keyword's pattern")
+    }
+
+    if !IsSign(Take(p), ">") {
+        return Fail(open.Line, "syntax", "a slot of a keyword's pattern ends with `>` (J2)")
+    }
+
+    return PatternPart(open.Line, 5, name.Text, NoType(), part, false)
+}
+
+// J2: a type slot takes its type from the expression slots whose types name it, so one that none names is `syntax`.
+void | Fail TypesNamed(Keyword k) {
+    for t in k.Pattern {
+        if t.Kind != 5 {
+            continue
+        }
+
+        mut found = false
+        for e in k.Pattern {
+            found = found || (e.Kind == 1 && NamesType(TypeName(e.Type), t.Id))
+        }
+
+        if !found {
+            return Fail(t.Line, "syntax", "the type of no expression slot names the type slot `{t.Id}` (J2)")
+        }
+    }
+}
+
+// J7, J8: what the template may do with the name of a type slot, a type parameter's: name a type, and no variable.
+void | Fail NamesSlotType(List<Token> body, int at) {
+    t = body[at]
+    if Binds(body, at) {
+        return Fail(t.Line, "redeclared", "`{t.Text}` is a type slot of the keyword already (V9, J7)")
+    }
+
+    after = Beside(body, at, 1)
+    if IsSign(after, ".") || IsSign(after, "(") {
+        return Unsupported(t.Line, "a type slot read as a type in a keyword's template (T33)")
+    }
+}
+
+// J2, T19: a type slot named in a hole of a string of the template.
+void | Fail NoTypeInHole(Keyword k, Token t) {
+    words = HoleWords(t)
+    for w in words {
+        if SlotNamed(k, w).Kind == 5 {
+            return Unsupported(t.Line, "a type slot named in a hole of a string of a keyword's template")
+        }
+    }
+}
+
+// J7: the names the type slots of the pattern have in this reading of the template.
+List<string> SlotTypes(Keyword k, Map<string, string> renames) {
+    mut names = List<string>()
+    for e in k.Pattern {
+        if e.Kind == 5 {
+            names.Add(renames[e.Id] ?? "")
+        }
+    }
+
+    return names
+}
+
+// J7: the type of an expression slot, which names the type slots as this reading of the template does.
+Type Reworded(Type type, Map<string, string> renames) {
+    mut name = ""
+    match type {
+        Named n => name = n.Name
+        else => return type
+    }
+
+    mut made = ""
+    mut word = List<byte>()
+    for b in name.Bytes {
+        if IsLetter(b) || IsDigit(b) {
+            word.Add(b)
+        } else {
+            read = string.FromUtf8Lossy(word)
+            sign = string.FromUtf8Lossy([b])
+            made = "{made}{renames[read] ?? read}{sign}"
+            word = List<byte>()
+        }
+    }
+
+    rest = string.FromUtf8Lossy(word)
+    return Named("{made}{renames[rest] ?? rest}")
+}
+
+// ---- the emitter's part -------------------------------------------------------------------------------------------------------
+
+// J5: gives the type slots of a use the types that the values of its expression slots have, as T27 infers the type arguments of a call
+// (Bindings), in force until the caller puts the types around the use back.
+void | Fail BindTypes(Emit e, Expansion x) {
+    if x.Types.Count == 0 {
+        return
+    }
+
+    mut params = List<Param>()
+    mut values = List<Expr>()
+    for i in 0..<x.Given {
+        match x.Body.Items[i] {
+            Declare d => {
+                params.Add(Param(d.Line, d.Type, d.Id, false))
+                values.Add(d.Value)
+            }
+            else => params = params
+        }
+    }
+
+    slots = Generic(Function(x.Line, Prim("void"), "keyword", params, Block(List<Stmt>()), false, false), x.Types, false, List<Param>())
+    bound = Bindings(e, Call(x.Line, "keyword", values), slots)
+    mut types = e.Bound
+    for name, type in bound {
+        types[name] = type
+    }
+
+    e.Bound = types
+}
+
+// Whether the function stands for the slots of a keyword's use (BindTypes).
+bool IsUse(Generic g) => g.Of.Id == "keyword"
+
+// J5: two values that give one type slot two types.
+Fail TwoTypes(int line) => Fail(line, "type-mismatch", "the values of this use give one type slot of its keyword two types (J5, T1)")
+
+// J8, T19: the templates with type slots, each read once on its text with a type parameter for every type slot, those before the line, or
+// all that are left where it is 0; `drafted` counts them.
+void | Fail DraftTemplates(Emit e, mut int drafted, int line) {
+    mut at = 0
+    for g in e.Generics {
+        if !IsTemplate(g.Of) {
+            continue
+        }
+
+        if at >= drafted && (line == 0 || g.Of.Line < line) {
+            Draft(e, g)
+            drafted = drafted + 1
+        }
+
+        at = at + 1
+    }
+}

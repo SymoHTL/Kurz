@@ -62,7 +62,7 @@ Expr | Fail ParseValuedUse(Cursor c, Keyword k) {
     items = filled.Body.Items
     if items.Count > 0 {
         match items[items.Count - 1] {
-            Gives g => return KeywordValue(line, Expansion(line, Block(Front(items)), filled.Free, filled.Reads), g.Value, Fresh(c.Words, "use"))
+            Gives g => return KeywordValue(line, Expansion(line, Block(Front(items)), filled.Free, filled.Reads, filled.Types, filled.Given), g.Value, Fresh(c.Words, "use"))
             else => return Fail(line, "keyword-place", "`{k.Word}` cannot stand as an expression: its template ends in no expression (J11)")
         }
     }
@@ -219,6 +219,8 @@ Value | Fail ValueOfUse(Emit e, KeywordValue v, Type want) {
     whole = e.Whole
     bare = e.Bare
     guarded = e.GuardedCount
+    types = e.Bound
+    BindTypes(e, v.Use)
     e.Whole = false
     Push(e)
     EmitBlock(e, v.Use.Body, "", "")
@@ -257,6 +259,7 @@ Value | Fail ValueOfUse(Emit e, KeywordValue v, Type want) {
     e.Stated = stated
     e.Whole = whole
     e.Bare = bare
+    e.Bound = types
     return Loose(e, Value(value.Type, Got(e, "load {Ir(value.Type)}, ptr {slot}"), false))
 }
 

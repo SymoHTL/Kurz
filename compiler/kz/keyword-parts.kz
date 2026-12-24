@@ -87,6 +87,12 @@ void | Fail SlotsEnd(List<PatternPart> found) {
         mut j = i + 1
         while j < found.Count {
             next = found[j]
+            if next.Kind == 5 {
+                // a use writes nothing for a type slot
+                j = j + 1
+                continue
+            }
+
             if next.Kind == 1 || (next.Kind == 0 && (next.Id == "else" || next.Id == "with")) || (next.Kind == 4 && GoesOn(next.Id)) {
                 return Fail(next.Line, "syntax", "nothing ends the expression slot before it (J2)")
             }
@@ -323,7 +329,7 @@ void | Fail ReadSets(Cursor c, Keyword k, Map<string, string> renames, Map<strin
             mut params = List<Param>()
             for e in k.Pattern {
                 if e.Kind == 1 && !left.Contains(e.Part) {
-                    params.Add(Param(e.Line, e.Type, renames[e.Id] ?? "", false))
+                    params.Add(Param(e.Line, Reworded(e.Type, renames), renames[e.Id] ?? "", false))
                 }
             }
 
@@ -341,7 +347,13 @@ void | Fail ReadSets(Cursor c, Keyword k, Map<string, string> renames, Map<strin
                 body = Block(List<Stmt>())
             }
 
-            k.Checks.Add(Function(k.Line, Prim("void"), id, params, body, false, false))
+            read = Function(k.Line, Prim("void"), id, params, body, false, false)
+            types = SlotTypes(k, renames)
+            if types.Count > 0 {
+                k.Drafts.Add(Generic(read, types, false, List<Param>()))
+            } else {
+                k.Checks.Add(read)
+            }
         }
     }
 }
@@ -358,8 +370,10 @@ bool IsTemplate(Function f) => f.Id.StartsWith("keyword ") || f.Id.StartsWith("t
 // J2, E1: the templates are read before the code that uses them, so that an error of one is its declaration's; a build emits none, so their
 // text leaves the module, as a test's does.
 void | Fail EmitTemplates(Emit e) {
+    mut drafted = 0
     for f in e.Functions {
         if IsTemplate(f) {
+            DraftTemplates(e, mut drafted, f.Line)
             code = e.Code
             built = e.AsmLine
             e.Code = ""
@@ -368,6 +382,8 @@ void | Fail EmitTemplates(Emit e) {
             e.Code = code
         }
     }
+
+    DraftTemplates(e, mut drafted, 0)
 }
 
 // J7: a template that reads a name slot is read whole at a use alone, so a set of its parts that no use of the file writes is not read.

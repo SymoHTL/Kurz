@@ -697,6 +697,8 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
         RawBlock r => EmitRaw(e, r, exit, again)
         Expansion x => {
             ReadsNoVariable(e, x)
+            types = e.Bound
+            BindTypes(e, x)
             if x.Reads {
                 // J7: an error may be the template's, at its line there, or the use's
                 Scoped(e, x.Body, exit, again) else {
@@ -705,6 +707,8 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
             } else {
                 Scoped(e, x.Body, exit, again)
             }
+
+            e.Bound = types
         }
         Gives g => EmitGives(e, g)
         Asm a => EmitAsm(e, a)

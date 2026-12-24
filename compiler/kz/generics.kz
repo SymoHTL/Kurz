@@ -473,7 +473,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
     for k in 0..<types.Count {
         written = TypeName(f.Params[places[k]].Type)
         if types[k] != NoType() && !Has(g.Types, written) && !Unify(e, g.Types, mut bound, written, types[k]) {
-            return CannotInfer(c, g)
+            return TypesDiffer(c, g)
         }
     }
 
@@ -498,7 +498,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
             }
 
             if common == NoType() || !AllAre(e, known, common) {
-                return CannotInfer(c, g)
+                return TypesDiffer(c, g)
             }
 
             bound[t] = Argument(e, common, c.Line)
@@ -529,7 +529,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
                 }
 
                 if listed.ContainsKey(t) && listed[t] != TypeName(type) {
-                    return CannotInfer(c, g)
+                    return TypesDiffer(c, g)
                 }
 
                 listed[t] = Argument(e, type, c.Line)
@@ -562,7 +562,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
 
                     both = LiteralBoth(fixed, own)
                     if both == NoType() {
-                        return CannotInfer(c, g)
+                        return TypesDiffer(c, g)
                     }
 
                     fixed = both
@@ -579,6 +579,9 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
 
     return bound
 }
+
+// T27: two arguments that give one type parameter two types, which are `type-mismatch` for a type slot (J5).
+Fail TypesDiffer(Call c, Generic g) => IsUse(g) ? TwoTypes(c.Line) : CannotInfer(c, g)
 
 Fail CannotInfer(Call c, Generic g) => Fail(c.Line, "cannot-infer", "the arguments of `{g.Of.Id}` do not give each of its type parameters one type; the call writes them, `{g.Of.Id}<...>(...)` (T27)")
 
@@ -824,27 +827,9 @@ bool Unify(Emit e, List<string> names, mut Map<string, string> bound, string wri
 // known of (Generics) but its limits (Limited).
 void | Fail Drafts(Emit e) {
     for g in e.Generics {
-        mut bound = Map<string, string>()
-        for name in g.Types {
-            bound[name] = name
+        if !IsTemplate(g.Of) {
+            Draft(e, g)
         }
-
-        if g.Data {
-            mut fields = Saved(e)
-            Limited(fields, g)
-            fields.Bound = bound
-            Instance(fields, TypeName(g.Of.Type), g.Of.Line)
-            continue
-        }
-
-        // a copy of the emitter's state takes what the text needs, of which the module keeps nothing
-        draft = Saved(e)
-        Limited(draft, g)
-        f = Signature(draft, g, bound)
-        draft.Drafting = g.Of.Id
-        draft.Bound = bound
-        EmitFunction(draft, f)
-        e.Passed = draft.Passed
     }
 
     // T34: a type parameter that reaches itself through calls of which one makes it larger has copies without end
@@ -853,6 +838,30 @@ void | Fail Drafts(Emit e) {
             return Fail(p.Line, "growing-type-argument", "the call gives `{p.To.Split(" ")[0]}` a type larger than the `{p.From.Split(" ")[1]}` it is made from, and that type comes back to it, so each copy makes a larger one without end (T34)")
         }
     }
+}
+
+void | Fail Draft(Emit e, Generic g) {
+    mut bound = Map<string, string>()
+    for name in g.Types {
+        bound[name] = name
+    }
+
+    if g.Data {
+        mut fields = Saved(e)
+        Limited(fields, g)
+        fields.Bound = bound
+        Instance(fields, TypeName(g.Of.Type), g.Of.Line)
+        return
+    }
+
+    // a copy of the emitter's state takes what the text needs, of which the module keeps nothing
+    draft = Saved(e)
+    Limited(draft, g)
+    f = Signature(draft, g, bound)
+    draft.Drafting = g.Of.Id
+    draft.Bound = bound
+    EmitFunction(draft, f)
+    e.Passed = draft.Passed
 }
 
 // T34: whether a type argument holds the type parameter `from` inside a form of a type, a list or a `data` type among them, so that a copy
