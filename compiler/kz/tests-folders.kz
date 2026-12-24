@@ -40,8 +40,11 @@ test "a folder's function without `pub`, one it does not declare and a folder th
     folder = "long Hidden() => 1\npub long Seen() => Hidden()\n"
     check(FolderVerdict("use sys\nprint(sys.Hidden())\n", folder, "").StartsWith("a.kz 2 not-visible: "))
     check(FolderVerdict("use sys\nprint(sys.Missing())\n", folder, "").StartsWith("a.kz 2 unknown-name: "))
-    check(FolderVerdict("print(sys.Seen())\n", folder, "").StartsWith("a.kz 1 "))
-    check(FolderVerdict("use other\nprint(1)\n", folder, "").StartsWith("a.kz 1 "))
+    check(FolderVerdict("print(sys.Seen())\n", folder, "") == "a.kz 1 unknown-name: no variable `sys` is in sight (V10)")
+    check(FolderVerdict("use other\nprint(1)\n", folder, "") == "a.kz 1 not supported: use (F10)")
+    // a `use` after a declaration is the file's, as the C# checker takes it, and one inside a body is none
+    check(FolderVerdict("int One() => 1\nuse sys\nprint(sys.Seen() + One())\n", folder, "") == "ok")
+    check(FolderVerdict("void F() \{\n    use sys\n    print(1)\n}\nF()\n", folder, "") == "a.kz 2 not supported: use (F10)")
     // a variable of the folder's name is the variable
     check(FolderVerdict("sys = \"ab\"\nprint(sys.Contains(\"a\"))\n", folder, "") == "ok")
 }
@@ -54,7 +57,12 @@ test "the arguments pick among a folder's functions of one name (F13)" {
 }
 
 test "a folder's types are its own, and a function that names one is refused where it is called" {
-    folder = "pub data Crashed(int A)\npub Crashed Make() => Crashed(1)\npub int One() => 1\n"
+    folder = "pub data Crashed(int A)\npub Crashed Make() => Crashed(1)\npub int One() => 1\npub int Of(List<Crashed> all) => 1\n"
+    refused = "a.kz 3 not supported: a function of a folder that names a type this compiler does not read"
+    // the program's own type of that name is another one
+    check(FolderVerdict("use sys\ndata Crashed(string S)\nsys.Make()\nprint(Crashed(\"a\").S)\n", folder, "") == refused)
+    check(FolderVerdict("use sys\ndata Crashed(string S)\nprint(sys.Of([Crashed(\"a\")]))\n", folder, "") == refused)
+    check(FolderVerdict("use sys\ndata Crashed(string S)\nprint(\"\{Crashed(\"a\").S} \{sys.One()}\")\n", folder, "") == "ok")
     check(FolderVerdict("use sys\nvoid Crashed(int n) \{\n    print(n)\n}\nCrashed(sys.One())\n", folder, "@\"f.Crashed.2\"") == "ok")
     check(FolderVerdict("use sys\nsys.Make()\nprint(1)\n", folder, "") == "a.kz 2 not supported: a function of a folder that names a type this compiler does not read")
 }
