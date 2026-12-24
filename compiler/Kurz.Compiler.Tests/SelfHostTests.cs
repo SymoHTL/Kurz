@@ -2137,7 +2137,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         {
             var heads = File.ReadAllLines(Path.Combine(CorpusTests.Root, "std", "std.kz")).Select(StdHead).ToList();
             Assert.InRange(heads.Count(h => h.Length > 0), 100, int.MaxValue);
-            File.WriteAllLines(std, heads);
+            // a line feed after each line on every system, since stage 1 reads no carriage return outside a string and a comment
+            File.WriteAllText(std, string.Join("\n", heads) + "\n");
             string[] grants = ["--allow", "raw", "--allow", "native"];
             foreach (var system in (string[])["linux", "windows"])
             {
