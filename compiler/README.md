@@ -996,7 +996,9 @@ other than `null`, one that names a generic function or type, one of a `mut` par
 one on a field that the short form passes to the base (K16), an argument by name in a call of a member of the standard library or of a function value, or after the base of a class, of generics a class, a method, a union and an interface with type
 parameters, a type parameter with a default or a constant (T35), `Crosses`, a generic type and a class after another limit as a limit (T19), a value of a type parameter where its limit is required and a type meets that limit by its text alone (A10), a field or a property of
 a class limit, a method with parameters that two limits declare, a call of a name with more than one function whose argument's type names a type parameter with
-a limit, `weak` before a type parameter, one read as a type or named in a hole (T33), one with the name of
+a limit, `weak` before a type parameter, `T.Make`, a loop over `T.Fields` that a `break` or a `continue` names or whose body does not reach its end, a type
+parameter named in a hole but in `T.Kind` (T33), a limit of a function that reads its type or calls one that does, and one of a function
+that a function that reads its type names (T19, T33), one with the name of
 a type of the file, a generic function or `data` type in a folder a program uses, a generic function or type beside another declaration of its name, a list literal given
 to a parameter that is neither a type parameter nor a list of one, a list literal or another argument whose type this compiler does not find before it
 reads it, where a call takes a type argument from it, a generic `data` type with a body, without fields or

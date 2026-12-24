@@ -350,7 +350,7 @@ void | Fail ReadSets(Cursor c, Keyword k, Map<string, string> renames, Map<strin
             read = Function(k.Line, Prim("void"), id, params, body, false, false)
             types = SlotTypes(k, renames)
             if types.Count > 0 {
-                k.Drafts.Add(Generic(read, types, false, List<Param>()))
+                k.Drafts.Add(Generic(read, types, false, List<Param>(), false, List<string>()))
             } else {
                 k.Checks.Add(read)
             }

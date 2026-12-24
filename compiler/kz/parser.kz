@@ -667,6 +667,10 @@ int BareTypeLength(Cursor c, int ahead) {
         return inner + 1
     }
 
+    if IsFieldType(c, ahead) {
+        return 3
+    }
+
     if !IsTypeWord(t) && !IsWord(t, "void") {
         return 0
     }
@@ -801,6 +805,13 @@ Type | Fail ParseBareType(Cursor c) {
 
         inner = ParseOneType(c)
         return Named("weak {TypeName(inner)}")
+    }
+
+    if IsName(first) && !IsCapital(first) && IsSign(Peek(c), ".") && IsWord(PeekAt(c, 1), "Type") {
+        // T33: `f.Type` of a loop over `T.Fields`
+        Take(c)
+        Take(c)
+        return Named("{first.Text}.Type")
     }
 
     if !IsTypeWord(first) && !IsWord(first, "void") {
@@ -1931,7 +1942,7 @@ Stmt | Fail ParseStatement(Cursor c) {
         return MatchStmt(t.Line, subject, arms)
     }
 
-    if word == "mut" || word == "weak" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) || (TakesTypes(word) && IsSign(PeekAt(c, 1), "<") && (PeekAt(c, OneTypeLength(c, 0)).Kind == Tk.Word || IsSign(PeekAt(c, OneTypeLength(c, 0)), "|"))) || (IsCapital(t) && IsSign(PeekAt(c, 1), "<") && TypeLength(c, 0) > 0 && PeekAt(c, TypeLength(c, 0)).Kind == Tk.Word) {
+    if word == "mut" || word == "weak" || DeclaresFieldType(c) || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) || (TakesTypes(word) && IsSign(PeekAt(c, 1), "<") && (PeekAt(c, OneTypeLength(c, 0)).Kind == Tk.Word || IsSign(PeekAt(c, OneTypeLength(c, 0)), "|"))) || (IsCapital(t) && IsSign(PeekAt(c, 1), "<") && TypeLength(c, 0) > 0 && PeekAt(c, TypeLength(c, 0)).Kind == Tk.Word) {
         return ParseDeclare(c)
     }
 
@@ -2524,7 +2535,7 @@ bool StartsValue(Cursor c) {
         return true
     }
 
-    if !IsName(t) || IsType(t.Text) || IsSign(after, "=") || IsSign(after, "(") || after.Kind == Tk.Word {
+    if !IsName(t) || IsType(t.Text) || IsSign(after, "=") || IsSign(after, "(") || after.Kind == Tk.Word || DeclaresFieldType(c) {
         return false
     }
 

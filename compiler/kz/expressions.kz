@@ -1,4 +1,10 @@
 Value | Fail Evaluate(Emit e, Expr x, Type want) {
+    FieldRead(e, x)
+    if Lowers(e, x) {
+        // T33: a field's name or value, or the kind of a type parameter
+        return Evaluate(e, Lowered(e, x), want)
+    }
+
     if Literal(x) {
         reach = Reach(e, want)
         if IsReal(reach) || HasReal(x) {

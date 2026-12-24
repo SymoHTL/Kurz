@@ -8,6 +8,22 @@
 // As a value, each arm gives a value of the type that stands there, or, with none, of the first arm's type, else `type-mismatch`
 // at the arm (C9); a `void` call there is `syntax` (O10).
 Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool valued, Type want, string exit, string again) {
+    if Lowers(e, subject) {
+        // T33: a field's value, or the kind of a type parameter, whose one arm the copy takes
+        FieldRead(e, subject)
+        mut taken = arms
+        match subject {
+            Member m => {
+                if m.Id == "Kind" {
+                    taken = [KindArm(e, Root(m.Target), line, arms)]
+                }
+            }
+            else => taken = arms
+        }
+
+        return EmitMatch(e, line, Lowered(e, subject), taken, valued, want, exit, again)
+    }
+
     mut v = Value(NoType(), "", false)
     match subject {
         Call c => {
