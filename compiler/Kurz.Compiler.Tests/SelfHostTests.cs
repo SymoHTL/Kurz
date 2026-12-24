@@ -2019,7 +2019,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// Section 2 (issue 763): <c>stage1 ir</c> writes the IR of the module stage 1 makes of a program, nothing joined or linked to it,
     /// which is what <c>stage1 build</c> hands clang where the runtime's text names an object; it refuses a command line without a file,
-    /// without <c>--runtime</c> or without <c>-o</c> with its usage, and a text <c>kurz runtime-ir</c> did not write with the lines of
+    /// without <c>--runtime</c>, without <c>-o</c> or with a <c>--folder</c> that has no name with its usage, and a text <c>kurz runtime-ir</c> did not write with the lines of
     /// the failure, as <c>stage1 build</c> does (the command and its spelling <i>(assumed)</i>).
     /// </summary>
     [Fact]
@@ -2036,7 +2036,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             Assert.Contains(ir, l => l.StartsWith("define void @kz.main() ", StringComparison.Ordinal));
             Assert.Contains(ir, l => l.StartsWith("declare void @\"rt.common.Print.", StringComparison.Ordinal));
             Assert.DoesNotContain(ir, l => l.StartsWith("; build: ", StringComparison.Ordinal) || l.StartsWith("define i32 @main(", StringComparison.Ordinal));
-            string[][] lacking = [["ir", "--runtime", stage1.TestIr, "-o", output], ["ir", "program.kz", "-o", output], ["ir", "program.kz", "--runtime", stage1.TestIr]];
+            string[][] lacking = [["ir", "--runtime", stage1.TestIr, "-o", output], ["ir", "program.kz", "-o", output], ["ir", "program.kz", "--runtime", stage1.TestIr], ["ir", "--folder", "=program.kz", "program.kz", "--runtime", stage1.TestIr, "-o", output]];
             foreach (var words in lacking)
             {
                 var (code, written, error) = Processes.Capture(stage1.Executable, words, directory, CheckLimit);

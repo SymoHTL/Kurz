@@ -957,7 +957,7 @@ what the flow shows where it rests on a condition of literals other than `true` 
 way whose end this compiler does not know to be reached, an error in a loop with something known before it, whose head the C#
 checker reads again from less, `null` where no type stands or where a type holds `null` in another form, a map of keys of another type or of
 values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a word that means something in one form alone, `cache` or `mock`, as
-a name before a `.` or a `(` (L12), a map's other members, a `for` of one name over a map,
+a name before a `.`, a `(` or a `{` (L12), a map's other members, a `for` of one name over a map,
 whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
 pointer to a `data` value, a union or a value of an enum, `&` before a field, an item or what a pointer points to, the text of a value that holds a pointer and `==`, `Contains` and
 `IndexOf` on one, a pointer as a map's value or a case of a named union, state outside a function of a `data` type,
