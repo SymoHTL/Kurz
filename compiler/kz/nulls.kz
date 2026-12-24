@@ -903,6 +903,38 @@ bool Mentions(Expr x, string id) {
     return found
 }
 
+// M7: how many times an expression names the variable: a part of it that this compiler does not walk, and one with a hole that names it,
+// count as two, since the caller asks for one alone.
+int Times(Expr x, string id) {
+    mut times = 0
+    match x {
+        Name n => {
+            if n.Id == id {
+                times = 1
+            }
+        }
+        Call c => {
+            if c.Callee == id {
+                times = 1
+            }
+
+            for a in c.Args {
+                times = times + Times(a, id)
+            }
+        }
+        Unary u => times = Times(u.Operand, id)
+        Binary b => times = Times(b.Left, id) + Times(b.Right, id)
+        Member m => times = Times(m.Target, id)
+        else => {
+            if Mentions(x, id) {
+                times = 2
+            }
+        }
+    }
+
+    return times
+}
+
 // M3: whether an expression holds a call, or may: a part of it that this compiler does not walk counts as one that does, and an item
 // of a list is no call.
 bool Calls(Expr x) {
@@ -1059,9 +1091,10 @@ bool MutOf(Expr x, string id) {
 
 // M7: `mut x` at a call whose parameter is `mut`, the place of the variable passed, which the function changes in place: after `mut`
 // stands a variable (`mut-at-call` for another expression, a path of fields not read), declared with `mut` (`mut-required`), passed
-// as `mut` once, the names `passed` holds (`mut-at-call`), as the C# checker's `MutArgument` reads it, all at the argument's line. A call that is not its
-// statement whole (WholeCall), and one whose other arguments name the variable, are not read: the C# checker's `changed-while-held`
-// reads what a statement holds of the variable while the call changes it.
+// as `mut` once, the names `passed` holds (`mut-at-call`), as the C# checker's `MutArgument` reads it, all at the argument's line. A call
+// that is not its statement whole (WholeCall) is read where the statement's expression names the variable nowhere else (Times), so that it
+// holds nothing read from it, `line + Sleb(mut p)`; one whose other arguments name the variable is not read: the C# checker's
+// `changed-while-held` reads what a statement holds of the variable while the call changes it.
 string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> passed, List<Expr> args, int k, bool whole) {
     mut name = ""
     match operand {
@@ -1100,8 +1133,12 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
         return Unsupported(line, "a `mut` argument of another type than its parameter's")
     }
 
-    if !whole {
-        return Unsupported(line, "a `mut` argument of a call that is not its statement whole")
+    if IsState(v) {
+        return Unsupported(line, "a `static mut` variable after `mut` (R13)")
+    }
+
+    if !whole && Times(e.Stated, name) != 1 {
+        return Unsupported(line, "a `mut` argument of a call inside a larger expression that names its variable once more, or may")
     }
 
     if v.Depth < e.Kept {

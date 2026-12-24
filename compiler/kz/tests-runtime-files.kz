@@ -1,0 +1,53 @@
+// The forms the files of `runtime/` are written in.
+
+test "a `mut` parameter of a number, a bool, a string and a raw pointer is the place of the caller's variable (M7)" {
+    step = "int Step(mut int at, int size) \{\n    before = at\n    at = at + size\n    return before\n}\nmut p = 1\n"
+    check(Writes("{step}Step(mut p, 2)\nprint(p)\n", "(ptr %p0, i32 %p1)"))
+    check(Verdict("{step}line = 10 + Step(mut p, 5)\nprint(line)\nif Step(mut p, 1) == 6 \{\n    print(p)\n}\nwhile Step(mut p, 1) < 9 \{\n    print(\"round\")\n}\nprint(Step(mut p, 5))\n") == "ok true")
+    check(Verdict("void Flip(mut bool on, mut double d, mut byte b, mut string s) \{\n    on = !on\n    d = d * 2.0\n    b = 7\n    s = \"\{s}!\"\n}\nmut u = false\nmut x = 1.5\nmut byte y = 1\nmut t = \"a\"\nFlip(mut u, mut x, mut y, mut t)\nprint(\"\{u}\{x}\{y}\{t}\")\n") == "ok true")
+    check(Verdict("int Next(mut int* p) \{\n    raw \{\n        p = p + 1\n        return *p\n    }\n}\nraw \{\n    mut xs = [1, 2, 3]\n    mut q = xs.Pointer\n    print(Next(mut q))\n    xs.Add(1)\n}\n") == "ok true")
+    check(Verdict("{step}Step(p, 2)\n") == "7 mut-at-call" && Verdict("{step}Step(mut p, mut p)\n") == "7 mut-at-call")
+    check(Said("void Set(mut int? n) \{\n    n = null\n}\nprint(1)\n") == "a `mut` parameter of another type than a number, a `bool`, a string, a raw pointer, a list or a map")
+}
+
+test "a `mut` argument stands in an expression that names its variable nowhere else (M7)" {
+    step = "int Step(mut int at) \{\n    at = at + 1\n    return at\n}\nint Sum(int a, int b) => a + b\nmut p = 1\nmut q = 1\n"
+    more = "a `mut` argument of a call inside a larger expression that names its variable once more, or may"
+    check(Verdict("{step}x = Sum(Step(mut p), Step(mut q))\nprint(x)\n") == "ok true")
+    check(Said("{step}x = Sum(Step(mut p), Step(mut p))\nprint(x)\n") == more)
+    check(Said("{step}x = p + Step(mut p)\nprint(x)\n") == more)
+    check(Said("{step}x = Step(mut p) + p\nprint(x)\n") == more)
+    check(Said("{step}p = 1 + Step(mut p)\nprint(p)\n") == more)
+    check(Said("{step}print(\"\{Step(mut p)}\")\n") == more)
+    check(Said("{step}for i in 0..<Step(mut p) \{\n    print(i)\n}\n") == more)
+    // an expression of an `if` is none of its block's statements
+    check(Said("{step}if Step(mut p) > 1 \{\n    for i in 0..<Step(mut p) \{\n        print(i)\n    }\n}\n") == more)
+}
+
+test "a `static mut` variable is no `mut` argument (R13)" {
+    check(Said("static mut int total = 0\nint Step(mut int at) \{\n    at = at + 1\n    return at\n}\nraw \{\n    print(Step(mut total))\n}\n") == "a `static mut` variable after `mut` (R13)")
+}
+
+test "an argument of a raw pointer, a count, an item and a number with a sign picks among the functions of a name (F13)" {
+    of = "string Of(byte* p) => \"byte*\"\nstring Of(long* p) => \"long*\"\nstring Of(int n) => \"int\"\nstring Of(long n) => \"long\"\nstring Of(string s, mut int n) \{\n    n = 1\n    return s\n}\nxs = [4L, 5L]\nmut k = 0\n"
+    check(Verdict("{of}raw \{\n    print(Of(\"a\".Pointer))\n    print(Of(xs.Pointer + 1))\n    print(Of(Ptr<byte>(xs.Pointer)))\n    print(Of(*xs.Pointer))\n    print(Of(xs.Pointer - xs.Pointer))\n    print(Of(xs.Pointer[1]))\n}\nprint(Of(xs[0]))\nprint(Of(xs.Count))\nprint(Of(-3))\nprint(Of(-3000000000))\nprint(Of(\"a\", mut k))\n") == "ok true")
+    check(Writes("{of}print(Of(xs[0]))\nOf(\"a\", mut k)\n", "@\"f.Of.4\"(i64 "))
+    check(Writes("{of}print(Of(xs.Count))\nOf(\"a\", mut k)\n", "@\"f.Of.3\"(i32 "))
+    check(Verdict("int Of(byte n) => 1\nint Of(string n) => 2\nprint(Of(-3))\n") == "3 argument-mismatch")
+}
+
+test "`pub` before a type and a function of the file changes nothing in a program of one folder (F9)" {
+    check(Verdict("pub data A(int X)\npub enum B \{ C }\npub class D(int X)\npub int F(A a) => a.X\npub union U(int, string)\nprint(F(A(1)))\n") == "ok true")
+    check(Verdict("pub int F(int a) \{\n    return missing\n}\nprint(F(1))\n") == "2 unknown-name")
+}
+
+test "a word of one form alone is a name where a name stands (L12)" {
+    check(Verdict("int F(int base, int as) => base + as\nint cache = 1\nmut mock = cache\nmock = F(mock, cache)\nprint(mock)\n") == "ok true")
+    check(Verdict("int F(int _a) => _a\nprint(F(1))\n") == "ok true")
+}
+
+test "a statement goes on after a call, and starts with a type and its arguments (R19)" {
+    check(Verdict("raw \{\n    mut n = 0\n    AtomicInt.FromPtr(&n).Store(1, MemoryOrder.Relaxed)\n    print(n)\n}\n") == "ok true")
+    check(Verdict("raw \{\n    mut xs = [1L]\n    AtomicPtr<byte>.FromPtr(Ptr<byte*>(xs.Pointer)).Store(null, MemoryOrder.Release)\n    print(xs[0])\n    xs.Add(2)\n}\n") == "ok true")
+    check(Said("data P(int X)\nP F() => P(1)\nF().X\n") == "a statement that goes on after a call and ends in no call")
+}

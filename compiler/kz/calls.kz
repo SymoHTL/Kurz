@@ -304,7 +304,7 @@ Expr Unmarked(Expr a) {
 // literal's own, the first type of its ladder that holds it (L10, LadderType), a string's, a `bool`'s, a duration's, a variable's
 // in sight, of its type without `null` where the flow before it shows it not null (N3), a field's of a `data` value or an instance, a
 // `static` field's (K18), a property's (K7), the name of a C function's (R17), `!`'s, a comparison's and `&&`'s and `||`'s, integer
-// arithmetic's (T8, T28), and the result of a call (CallType); `NoType()` for every other argument, a value that may be `null` and a
+// arithmetic's (T8, T28), a raw pointer's and what it points to (R10, R14), a count's, an item's, and the result of a call (CallType); `NoType()` for every other argument, a value that may be `null` and a
 // call's whole result among them (O4).
 Type ArgumentType(Emit e, Expr x) {
     mut type = NoType()
@@ -355,7 +355,20 @@ Type ArgumentType(Emit e, Expr x) {
                 return type
             }
 
-            match ArgumentType(e, m.Target) {
+            target = ArgumentType(e, m.Target)
+            if m.Id == "Pointer" && target == StringType() {
+                return PtrOf("byte")
+            }
+
+            if m.Id == "Pointer" && IsList(target) && !Counted(e, ItemType(e, target)) {
+                return PtrOf(TypeName(ItemType(e, target)))
+            }
+
+            if m.Id == "Count" && (IsList(target) || IsMap(target)) {
+                return IntType()
+            }
+
+            match target {
                 DataOf d => {
                     if e.RecordAt.ContainsKey(d.Name) {
                         r = TheRecord(e, d.Name)
@@ -379,6 +392,14 @@ Type ArgumentType(Emit e, Expr x) {
         Unary u => {
             if u.Op == "!" {
                 type = BoolType()
+            } else if u.Op == "*" && IsPointer(ArgumentType(e, u.Operand)) {
+                type = Pointee(e, ArgumentType(e, u.Operand))
+            } else if u.Op == "-" && (ArgumentType(e, u.Operand) == IntType() || ArgumentType(e, u.Operand) == LongType()) {
+                type = ArgumentType(e, u.Operand)
+            }
+
+            if type == VoidType() {
+                type = NoType() // R14: a read through a `void*`, an error of its own
             }
         }
         Binary b => {
@@ -396,6 +417,12 @@ Type ArgumentType(Emit e, Expr x) {
             } else if (b.Op == "+" || b.Op == "-" || b.Op == "*" || b.Op == "/" || b.Op == "%") && IsInteger(l) && IsInteger(r) {
                 // T9, T28: the operands' common type (CommonInteger), none where they mix the signedness
                 type = CommonInteger(l, r)
+            } else if (b.Op == "+" || b.Op == "-") && IsPointer(l) && IsOffset(r) {
+                type = l // R10: elements after or before an address
+            } else if b.Op == "+" && IsPointer(r) && IsOffset(l) {
+                type = r
+            } else if b.Op == "-" && IsPointer(l) && l == r {
+                type = LongType()
             }
         }
         else => type = NoType()
@@ -423,6 +450,24 @@ Type CallType(Emit e, Call c) {
 
     if c.Callee.StartsWith("SizeOf<") {
         return LongType()
+    }
+
+    if c.Callee.StartsWith("Ptr<") {
+        return PtrOf(c.Callee.Substring(4, c.Callee.Bytes.Count - 5))
+    }
+
+    if c.Callee == "[]" {
+        // M9, R10: an item of a list, or what an element after a pointer holds
+        target = ArgumentType(e, c.Args[0])
+        if IsPointer(target) && Pointee(e, target) != VoidType() {
+            return Pointee(e, target)
+        }
+
+        if IsList(target) {
+            return ReadType(e, ItemType(e, target))
+        }
+
+        return NoType()
     }
 
     mut id = c.Callee
@@ -675,7 +720,7 @@ string BodyFields(Emit e, Record r, string made, int line) {
 // borrowed while the fields' values run, as a field read is, and the copy counts the fields it keeps after them: nothing changes the
 // variable it is read from in the statement but the place `this` of a `mut` method is, whose fields are read with a count of their
 // own (Placed), since a function reaches no variable of its caller (F16), a `mut` argument stands only
-// at a call that is its statement whole or the value that declares a variable whole, a method changes the fields of its instance,
+// where the statement's expression names its variable nowhere else (MutArgument), a method changes the fields of its instance,
 // read with a count of their own (InstanceField), and no variable, and an arm of a postfix `else` inside the expression assigns no
 // counted place declared before it (ArmAssigns, M7); a value that changes the list or the map the value is read from through its
 // `mut` variable, `xs[1] with { Key = xs.RemoveAt(0).Key }`, which the C# checker refuses as `changed-while-held` (M7), is not read.

@@ -336,7 +336,7 @@ void | Fail NameAllowed(Emit e, string id, int line) {
         return Unsupported(line, "a variable named as a function")
     }
 
-    if !IsLower(id.Bytes[0]) {
+    if IsUpper(id.Bytes[0]) {
         return Unsupported(line, "a variable whose name starts with a capital")
     }
 

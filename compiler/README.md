@@ -819,8 +819,10 @@ where it is, in a hole with a format too (A4, X13); a string's `IndexOf` and a l
 `null` where none is found, and `argument-mismatch` for an integer the items' type does not take (X1, X9, N1, F14); a nullable
 value under an
 operator, as a condition, an index, the target of a member, the collection of a `for` and where the type it makes nullable
-stands, which is `nullable-unchecked` at that line (N2); and a `mut` parameter of a list or a map, passed by a `mut` variable marked `mut` at a call that
-is its statement or the value that declares a variable whole (M7). In that subset it finds
+stands, which is `nullable-unchecked` at that line (N2); and a `mut` parameter of a number, a `bool`, a string, a raw pointer, a list or a
+map, passed by a `mut` variable marked `mut`, `line = base + Step(mut at)`, at a call that is the statement, or that stands in the value
+a statement prints, assigns, declares a variable with or returns or in the condition of an `if` or a `while`, among calls, members and operators that name
+the variable nowhere else (M7); a `mut` argument in any other place and a `static mut` variable after `mut` are `not supported`. In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
 `break-outside-loop`, `enum-number`, `flags-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
 `narrowing-conversion`, `sign-mix`, `inexact-literal`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
@@ -953,7 +955,7 @@ whose value is an `Entry<K, V>`, a comparison of a time value and a value of ano
 pointer to a `data` value, a union or a value of an enum, `&` before a field, an item or what a pointer points to, the text of a value that holds a pointer and `==`, `Contains` and
 `IndexOf` on one, a pointer as a map's value or a case of a named union, state outside a function of a `data` type,
 the address of one and a variable named as one, a variable named as a C function, a lambda where the type of a C function stands, a
-comparison of two C functions and the text of one, the value of a C function that takes `...`, a name that starts with `_`, a call of a C function
+comparison of two C functions and the text of one, the value of a C function that takes `...`, a type and a field whose name starts with `_`, a call of a C function
 whose arguments do not fit its parameters, a default value of a parameter and an argument by name but for a C declaration's, a `raw` block without the
 grant that holds an error too, `NotExchanged` of another type than a word's, a view of a word as a map's value or a case of a named union, a vector in a field, as an item of a list, a map's value, a case of a union,
 a type that may be `null` and what a pointer points to, the text of one and an operator on one, an
@@ -1041,8 +1043,8 @@ over, or count once more where they take a value something else holds; each stat
 lets go of the values made in it that nothing took, the last made first, the end of a block, a `break`, a `continue` and a `return`
 of those its variables hold, and an assignment of the value its place held, after it stores the new one. A parameter, a field read and
 a loop's variable borrow their value, as nothing changes their place while it is in use: a function reaches no variable of the code
-that calls it (F16) and takes a `mut` parameter only at a call that is its statement whole or the value that declares a variable
-whole, a method changes the fields of its instance, whose read takes a count of its own, and no variable, a `mut` method of a `data` type
+that calls it (F16) and takes a `mut` argument only where the statement's expression is seen to name its variable nowhere else, a
+method changes the fields of its instance, whose read takes a count of its own, and no variable, a `mut` method of a `data` type
 changes the place of its value, which the code it calls can reach through an instance that holds it, so that a counted value it
 reads from `this`, the whole value for a call of a method without `mut` among them, and the block a path from `this` passes to a `mut`
 method take a count of their own to the end of the statement, and an arm of a postfix

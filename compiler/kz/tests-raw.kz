@@ -128,8 +128,8 @@ test "a string appended to itself grows in its block where nothing else holds it
     check(!Writes("mut s = \"a\"\ns = \"\{s}\"\nprint(s)\n", grows))
     check(!Writes("mut n = 1\nn = 2\nt = \"\{n}b\"\nprint(t)\n", grows))
     check(!Writes("class Box(mut string Text)\nb = Box(\"a\")\nb.Text = \"\{b.Text}b\"\nprint(b.Text)\n", grows))
-    // a `mut` parameter of a string, whose place a hole that calls could change, is not read
-    check(Verdict("void F(mut string s, string t) \{\n    s = \"\{s}\{t}\"\n}\nmut a = \"a\"\nF(mut a, \"b\")\nprint(a)\n") == "1 not supported")
+    // a `mut` parameter names a variable of the caller's, which grows in its place
+    check(Writes("void F(mut string s, string t) \{\n    s = \"\{s}\{t}\"\n}\nmut a = \"a\"\nF(mut a, \"b\")\nprint(a)\n", grows))
 }
 
 test "a longtimestamp is the 128 bits of a time, which a timestamp widens into and a wide span beside one gives (T29)" {

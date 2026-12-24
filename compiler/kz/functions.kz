@@ -463,7 +463,7 @@ int Max(int a, int b) {
 bool Dynamic(Expr x) {
     mut dynamic = false
     match x {
-        Name n => dynamic = IsLower(n.Id.Bytes[0])
+        Name n => dynamic = !IsUpper(n.Id.Bytes[0])
         Call => dynamic = true
         MatchExpr => dynamic = true
         Rescue => dynamic = true
@@ -576,6 +576,8 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
     At(e, StatementLine(s))
     e.Exit = exit
     e.Again = again
+    around = e.Stated
+    e.Stated = StatedBy(s)
     Enter(e)
     match s {
         Print p => EmitPrint(e, p)
@@ -658,7 +660,27 @@ void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
     // leaves its own labels to no `else` after it in the same statement, whose arms read them (EmitRescue)
     e.Exit = exit
     e.Again = again
+    e.Stated = around
     Leave(e)
+}
+
+// M7: the expression a statement evaluates, among whose names MutArgument looks for the variable a `mut` argument changes: a call that is
+// the statement, the value it prints, declares a variable with, assigns, beside the variable it assigns, or returns, and the condition of an `if`
+// or a `while`; a literal, which names nothing, where the statement is another.
+Expr StatedBy(Stmt s) {
+    mut Expr stated = Truth(0, false)
+    match s {
+        Run r => stated = r.Target
+        Print p => stated = p.Value
+        Assign a => stated = Binary(a.Line, "=", Name(a.Line, a.Id), a.Value)
+        Declare d => stated = d.Value
+        Return r => stated = r.Value
+        If x => stated = x.Condition
+        While w => stated = w.Condition
+        else => stated = Truth(0, false)
+    }
+
+    return stated
 }
 
 // C2, N3: each branch is read with what the condition shows there (Showing), and after the `if` holds what every branch whose end a
@@ -949,7 +971,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced)
+Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.LoopRegion, e.LoopDepth, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.Breaks, e.Continues, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced, e.Stated)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -1024,6 +1046,7 @@ void Restored(Emit e, Emit s) {
     e.Outlined = s.Outlined
     e.GuardedCount = s.GuardedCount
     e.Traced = s.Traced
+    e.Stated = s.Stated
     e.Breaks = s.Breaks
     e.Continues = s.Continues
     e.TestIr = s.TestIr
