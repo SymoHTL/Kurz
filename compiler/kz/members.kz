@@ -464,6 +464,10 @@ void | Fail Showable(Emit e, Type type, int line) {
         return Fail(line, "no-text", "`{TypeName(type)}` has no text (A4, R19)")
     }
 
+    if IsFunction(type) {
+        return Fail(line, "no-text", "`{Written(type)}` has no text (A4, F7)")
+    }
+
     e.Seen = Map<string, int>()
     if HoldsAddress(e, type, true) {
         // R10: the C# checker says `not supported` to a raw pointer too, and `no-text` to an atomic (R19)
@@ -482,7 +486,7 @@ void | Fail Showable(Emit e, Type type, int line) {
     }
 }
 
-// R10, R17: whether a value of the type is or holds a raw pointer or a C function, each type walked once (`Seen`).
+// R10, R17, F7: whether a value of the type is or holds a raw pointer, a C function or a function, each type walked once (`Seen`).
 bool HoldsPointer(Emit e, Type type) => HoldsAddress(e, type, false)
 
 // R10, R17, R19: the walk of HoldsPointer, which counts a view of a word too where `views` says so.
@@ -491,6 +495,7 @@ bool HoldsAddress(Emit e, Type type, bool views) {
     match type {
         PtrOf => return true
         CFunOf => return true
+        FunOf => return true
         AtomOf => return views
         DataOf d => {
             if e.Opaque.ContainsKey(d.Name) {
@@ -560,6 +565,8 @@ bool Holding(Emit e, Type type, bool texted) {
         MapOf m => found = Holding(e, KeyType(e, m.Key), texted) || Holding(e, KeyType(e, m.Value), texted)
         // R3: a `weak` reference names an instance, whose text the text of the value would show
         WeakOf => found = true
+        // F15: a function may hold one among the variables it took
+        FunOf => found = true
         else => found = false
     }
 

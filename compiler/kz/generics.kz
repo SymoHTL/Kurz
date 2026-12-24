@@ -684,7 +684,7 @@ Type LiteralBoth(Type a, Type b) {
 }
 
 // O4, T27: whether a type has the shape of a written one, whose parts Unify reads: a list, a map, or the same generic type.
-bool SameShape(Emit e, string written, Type type) => (written.StartsWith("List<") && IsList(type)) || (written.StartsWith("Map<") && IsMap(type)) || (IsGeneric(e, written) && Stem(TypeName(type)) == Stem(written))
+bool SameShape(Emit e, string written, Type type) => (written.StartsWith("List<") && IsList(type)) || (written.StartsWith("Map<") && IsMap(type)) || (written.StartsWith("f(") && IsFunction(type)) || (IsGeneric(e, written) && Stem(TypeName(type)) == Stem(written))
 
 // T27: binds the type parameters inside a written type to the parts of an argument's type; a part bound already has to be the same.
 bool Unify(Emit e, List<string> names, mut Map<string, string> bound, string written, Type type) {
@@ -781,6 +781,22 @@ bool Unify(Emit e, List<string> names, mut Map<string, string> bound, string wri
         }
 
         return Unify(e, names, mut bound, halves[1], ValueOfMap(e, type))
+    }
+
+    if written.StartsWith("f(") && IsFunction(type) {
+        inside = FunctionParts(written)
+        given = FunctionParts(TypeName(type))
+        if inside.Count != given.Count {
+            return false
+        }
+
+        for i in 0..<inside.Count {
+            if !Unify(e, names, mut bound, inside[i], KeyType(e, given[i])) {
+                return false
+            }
+        }
+
+        return true
     }
 
     return true

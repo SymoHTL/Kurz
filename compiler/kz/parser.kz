@@ -574,6 +574,23 @@ int OneTypeLength(Cursor c, int ahead) {
 int BareTypeLength(Cursor c, int ahead) {
     t = PeekAt(c, ahead)
     if IsSign(t, "(") {
+        taken = TakenLength(c, ahead + 1)
+        if taken == 0 {
+            return 0
+        }
+
+        if IsSign(PeekAt(c, ahead + 1 + taken), "=>") {
+            // F7: `(int) => bool`, the result the whole type after the arrow
+            at = ahead + 2 + taken
+            from = at + NewlinesAt(c, at)
+            result = TypeLength(c, from)
+            if result == 0 {
+                return 0
+            }
+
+            return from + result - ahead
+        }
+
         inner = TypeLength(c, ahead + 1)
         if inner == 0 || !IsSign(PeekAt(c, ahead + 1 + inner), ")") {
             return 0
@@ -631,36 +648,17 @@ int BareTypeLength(Cursor c, int ahead) {
             return 0
         }
 
-        mut n = 3 + NewlinesAt(c, ahead + 3)
-        while !IsSign(PeekAt(c, ahead + n), ")") {
-            taken = TypeLength(c, ahead + n)
-            if taken == 0 {
-                return 0
-            }
-
-            n = n + taken
-            n = n + NewlinesAt(c, ahead + n)
-            if IsSign(PeekAt(c, ahead + n), ",") {
-                n = n + 1
-                n = n + NewlinesAt(c, ahead + n)
-                if IsSign(PeekAt(c, ahead + n), ")") {
-                    return 0
-                }
-            } else if !IsSign(PeekAt(c, ahead + n), ")") {
-                return 0
-            }
-        }
-
-        if !IsSign(PeekAt(c, ahead + n + 1), "=>") {
+        taken = TakenLength(c, ahead + 3)
+        if taken == 0 || !IsSign(PeekAt(c, ahead + 3 + taken), "=>") {
             return 0
         }
 
-        result = OneTypeLength(c, ahead + n + 2)
+        result = OneTypeLength(c, ahead + 4 + taken)
         if result == 0 {
             return 0
         }
 
-        return n + 2 + result
+        return 4 + taken + result
     }
 
     if IsWord(t, "weak") {
@@ -721,14 +719,20 @@ Type | Fail ParseOneType(Cursor c) {
 Type | Fail ParseBareType(Cursor c) {
     first = Take(c)
     if IsSign(first, "(") {
-        // N1: `(int | string)?`, a union made nullable, as the C# parser reads a type in parentheses as the type inside them
-        inner = ParseType(c)
-        close = Take(c)
-        if !IsSign(close, ")") {
-            return Unexpected(close)
+        taken = TakenTypes(c)
+        if IsSign(Peek(c), "=>") {
+            // F7: the type of a function, `(int) => bool`
+            Take(c)
+            SkipNewlines(c)
+            return Named(TypeName(FunctionNamed(taken, TypeName(ParseType(c)))))
         }
 
-        return Named("({TypeName(inner)})")
+        if taken.Count != 1 {
+            return Unexpected(Peek(c))
+        }
+
+        // N1: `(int | string)?`, a union made nullable, as the C# parser reads a type in parentheses as the type inside them
+        return Named("({taken[0]})")
     }
 
     if IsWord(first, "List") && IsSign(Peek(c), "<") {
@@ -782,23 +786,7 @@ Type | Fail ParseBareType(Cursor c) {
         }
 
         Take(c)
-        SkipNewlines(c) // L4: inside parentheses a line's end ends nothing
-        mut taken = List<string>()
-        while !IsSign(Peek(c), ")") {
-            taken.Add(TypeName(ParseType(c)))
-            SkipNewlines(c)
-            if IsSign(Peek(c), ",") {
-                Take(c)
-                SkipNewlines(c)
-                if IsSign(Peek(c), ")") {
-                    return Unexpected(Peek(c))
-                }
-            } else if !IsSign(Peek(c), ")") {
-                return Unexpected(Peek(c))
-            }
-        }
-
-        Take(c)
+        taken = TakenTypes(c)
         arrow = Take(c)
         if !IsSign(arrow, "=>") {
             return Unexpected(arrow)
@@ -845,13 +833,17 @@ Alias | Fail ParseUnion(Cursor c) {
     while more {
         SkipNewlines(c)
         t = Peek(c)
-        if !IsTypeWord(t) && !IsWord(t, "void") && !IsWord(t, "weak") {
+        if !IsTypeWord(t) && !IsWord(t, "void") && !IsWord(t, "weak") && !IsSign(t, "(") {
             return Unexpected(Take(c))
         }
 
         type = ParseOneType(c)
         if IsSign(Peek(c), "|") {
             return Unsupported(t.Line, "an unnamed union as a case of a named union")
+        }
+
+        if IsSign(t, "(") && !TypeName(type).StartsWith("f(") {
+            return Unsupported(t.Line, "a type in parentheses as a case of a named union")
         }
 
         cases.Add(Param(t.Line, type, "", false))

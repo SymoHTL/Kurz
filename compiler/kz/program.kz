@@ -712,6 +712,10 @@ Bytes | Fail Generated(Emit e, Program program) {
     }
 
     for s in e.Unions {
+        if IsMaybeFunction(s.Key) {
+            continue // a function's own pair (Ir)
+        }
+
         line = "{Ir(UnionOf(s.Key))} = type {UnionIr(e, s)}\n"
         if Niche(e, UnionOf(s.Key)) != "" {
             addresses = "{addresses}{line}"
@@ -729,6 +733,10 @@ Bytes | Fail Generated(Emit e, Program program) {
         texts.Add("%kz.str")
         for i in 0..<e.Used.Count {
             texts.Add(e.Declarations[i])
+        }
+
+        if out.Contains("%kz.fn") || e.Code.Contains("%kz.fn") {
+            texts.Add("%kz.fn")
         }
 
         out = "{out}{TypesNamed(e.Rt, texts)}"

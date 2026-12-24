@@ -135,6 +135,14 @@ void | Fail Declarations(Emit e) {
     }
 
     e.Records = records
+    for r in e.Records {
+        for f in r.Fields {
+            if r.Class && HoldsFunction(e, f.Type) {
+                return Unsupported(f.Line, "a field of a class whose value is or holds a function (R9, F15)")
+            }
+        }
+    }
+
     InheritFields(e)
     for r in e.Records {
         for id in r.Clause {
@@ -724,6 +732,12 @@ void | Fail Unions(Emit e) {
             if name == "Bytes" || name.StartsWith("List<") {
                 if name.Contains("|") {
                     return Unsupported(p.Line, "a list of a union as a case of a named union")
+                }
+
+                type = Resolve(e, p.Type, p.Line, false)
+            } else if name.StartsWith("f(") {
+                if name.Contains("|") || name.Contains("?") {
+                    return Unsupported(p.Line, "the type of a function that takes or gives a union as a case of a named union")
                 }
 
                 type = Resolve(e, p.Type, p.Line, false)
@@ -1367,6 +1381,10 @@ void | Fail StaticFields(Emit e) {
         }
 
         type = Resolve(e, s.Type, s.Line, false)
+        if HoldsFunction(e, type) {
+            return Unsupported(s.Line, "a `static` field whose value is or holds a function (K18, F7)")
+        }
+
         e.Seen = Map<string, int>()
         if HoldsClass(e, type) {
             return Fail(s.Line, "static-state", "the `static` field `{s.Id}` would hold an instance of a class, which lives in one actor's heap (K18)")

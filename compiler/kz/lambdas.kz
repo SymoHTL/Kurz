@@ -1,0 +1,209 @@
+// ---- the types of functions (F7) --------------------------------------------------------------------------------------------
+
+// F7: whether a type is the type of a function, `(int) => bool`.
+bool IsFunction(Type type) {
+    mut found = false
+    match type {
+        FunOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// F15, issue 829: what the work list of the variables functions took holds, a type no program names (Enlist).
+Type TakenType() => Prim("fn")
+
+// F7: the type of a function of the types these names name, its parameters' and its result's, by the name `f(int, string:bool)`.
+FunOf FunctionNamed(List<string> taken, string result) => FunOf("f({string.Join(", ", taken)}:{result})")
+
+// F7: the names of the parameters' types in the name of a function's type, and after them its result's.
+List<string> FunctionParts(string name) {
+    bytes = name.Bytes
+    mut parts = List<string>()
+    mut depth = 0
+    mut start = 2
+    for i in 2..<bytes.Count - 1 {
+        b = bytes[i]
+        if b == 40 || b == 60 || b == 91 {
+            depth = depth + 1
+        } else if b == 41 || b == 62 || b == 93 {
+            depth = depth - 1
+        } else if b == 44 && depth == 0 {
+            parts.Add(name.Substring(start, i - start))
+            start = i + 2
+        } else if b == 58 && depth == 0 {
+            if i > start {
+                parts.Add(name.Substring(start, i - start))
+            }
+
+            start = i + 1
+        }
+    }
+
+    parts.Add(name.Substring(start, bytes.Count - 1 - start))
+    return parts
+}
+
+// F7, F4: the type of a function by the types its written parts name.
+Type | Fail ResolveFunction(Emit e, string name, int line) {
+    parts = FunctionParts(name)
+    mut taken = List<string>()
+    for i in 0..<parts.Count {
+        type = Resolve(e, WordType(parts[i]), line, i == parts.Count - 1)
+        if type == VoidType() && i < parts.Count - 1 {
+            return Unsupported(line, "the type of a function with a parameter of the type `void` (F4)")
+        }
+
+        if IsVector(type) {
+            return HeldVector(line, "in the type of a function")
+        }
+
+        taken.Add(TypeName(type))
+    }
+
+    result = taken[taken.Count - 1]
+    taken.RemoveAt(taken.Count - 1)
+    return FunctionNamed(taken, result)
+}
+
+// F7: the name of a function's type as a program writes it, `(int, string) => bool`.
+string WrittenFunction(string name) {
+    parts = FunctionParts(name)
+    mut taken = List<string>()
+    for i in 0..<parts.Count - 1 {
+        taken.Add(Written(WordType(parts[i])))
+    }
+
+    return "({string.Join(", ", taken)}) => {Written(WordType(parts[parts.Count - 1]))}"
+}
+
+// Whether a value of the type is or holds a function, each type walked once (`Seen`); an instance ends the walk, whose fields hold none
+// (Declarations).
+bool HoldsFunction(Emit e, Type type) {
+    e.Seen = Map<string, int>()
+    return FunctionIn(e, type)
+}
+
+bool FunctionIn(Emit e, Type type) {
+    if IsClass(e, type) {
+        return false
+    }
+
+    mut parts = List<Type>()
+    match type {
+        FunOf => return true
+        DataOf d => {
+            if !e.Seen.ContainsKey(d.Name) {
+                e.Seen[d.Name] = 1
+                for f in TheRecord(e, d.Name).Fields {
+                    parts.Add(f.Type)
+                }
+            }
+        }
+        UnionOf u => {
+            if !e.Seen.ContainsKey(u.Key) {
+                e.Seen[u.Key] = 1
+                parts = CasesOf(e, type)
+            }
+        }
+        ListOf l => parts = One(ItemOf(e, l))
+        MapOf m => parts = [KeyType(e, m.Key), KeyType(e, m.Value)]
+        else => parts = List<Type>()
+    }
+
+    for part in parts {
+        if FunctionIn(e, part) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// F7, N1: whether the key of a union is that of a function's nullable type, whose value is the function's own pair, `null` no address of code
+// (Niche).
+bool IsMaybeFunction(string key) => key.StartsWith("f(") && key.EndsWith(")|null") && Cases(key).Count == 2
+
+// R1, F15: the count of the variables a function took, which the function holds beside the address of its code, raised or lowered; the last
+// holder calls the function that lets go of them, whose address stands after the count. A function that took none holds no block.
+void FunctionCount(Emit e, string kind) {
+    some = Label(e)
+    none = Label(e)
+    held = Got(e, "extractvalue %kz.fn %a0, 1")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {held}, null")}, label %{none}, label %{some}")
+    Open(e, some)
+    count = Got(e, "load i64, ptr {held}")
+    if kind == "retain" {
+        Line(e, "  store i64 {Got(e, "add i64 {count}, 1")}, ptr {held}")
+    } else {
+        last = Label(e)
+        left = Got(e, "sub i64 {count}, 1")
+        Line(e, "  store i64 {left}, ptr {held}")
+        Line(e, "  br i1 {Got(e, "icmp eq i64 {left}, 0")}, label %{last}, label %{none}")
+        Open(e, last)
+        drop = Got(e, "load ptr, ptr {Got(e, "getelementptr i64, ptr {held}, i64 1")}")
+        Line(e, "  call void {drop}(ptr {held}, i32 0)")
+    }
+
+    Line(e, "  br label %{none}")
+    Open(e, none)
+    Line(e, "  ret void")
+}
+
+// ---- their reading ----------------------------------------------------------------------------------------------------------
+
+// F7: how many tokens the types in parentheses stand on, those of a function's parameters, from the token after the `(` through the `)`, inside
+// which a line's end ends nothing (L4); 0 where they are no such types.
+int TakenLength(Cursor c, int ahead) {
+    mut n = NewlinesAt(c, ahead)
+    if IsSign(PeekAt(c, ahead + n), ")") {
+        return n + 1
+    }
+
+    mut open = true
+    while open {
+        taken = TypeLength(c, ahead + n)
+        if taken == 0 {
+            return 0
+        }
+
+        n = n + taken
+        n = n + NewlinesAt(c, ahead + n)
+        if IsSign(PeekAt(c, ahead + n), ",") {
+            n = n + 1
+            n = n + NewlinesAt(c, ahead + n)
+        } else if IsSign(PeekAt(c, ahead + n), ")") {
+            open = false
+        } else {
+            return 0
+        }
+    }
+
+    return n + 1
+}
+
+// F7: the names of the types in parentheses, from the token after the `(`, with the `)`.
+List<string> | Fail TakenTypes(Cursor c) {
+    mut taken = List<string>()
+    SkipNewlines(c)
+    if IsSign(Peek(c), ")") {
+        Take(c)
+        return taken
+    }
+
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        taken.Add(TypeName(ParseType(c)))
+        SkipNewlines(c)
+        separator = Take(c)
+        if IsSign(separator, ")") {
+            open = false
+        } else if !IsSign(separator, ",") {
+            return Unexpected(separator)
+        }
+    }
+
+    return taken
+}
