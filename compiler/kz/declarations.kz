@@ -946,7 +946,7 @@ void | Fail Values(Enumeration x) {
         names[v.Id] = 1
         if v.Numbered {
             numbered = numbered + 1
-            if !Fits(v.Number, IntType()) {
+            if !InRange(v.Number, IntType()) {
                 return Fail(v.At, "constant-overflow", "{v.Number} does not fit an `int` (L10, T6)")
             }
 

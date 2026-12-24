@@ -471,21 +471,20 @@ Value | Fail ListPart(Emit e, Call c, Value list) {
     if Literal(a) && Literal(b) {
         start = FoldIn(a, NoType())
         end = FoldIn(b, NoType())
-        if end.Value < start.Value {
-            return Fail(c.Line, "reversed-range", "the range ends at {end.Value}, less than its start {start.Value} (C8, M9)")
+        from = Value(start.Type, WideText(start.Value), true)
+        to = Value(end.Type, WideText(end.Value), true)
+        if WideCompare(end.Value, start.Value) < 0 {
+            return Fail(c.Line, "reversed-range", "the range ends at {to.Ir}, less than its start {from.Ir} (C8, M9)")
         }
-
-        from = Value(start.Type, "{start.Value}", true)
-        to = Value(end.Type, "{end.Value}", true)
     } else if Literal(a) {
         to = Number(e, b, c.Line)
         start = FoldIn(a, to.Type)
-        from = Value(to.Type, "{start.Value}", true)
+        from = Value(to.Type, WideText(start.Value), true)
     } else {
         from = Number(e, a, c.Line)
         if Literal(b) {
             end = FoldIn(b, from.Type)
-            to = Value(from.Type, "{end.Value}", true)
+            to = Value(from.Type, WideText(end.Value), true)
         } else {
             to = Number(e, b, c.Line)
         }

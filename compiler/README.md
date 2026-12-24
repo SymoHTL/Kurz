@@ -1122,10 +1122,7 @@ of a list or a map that no variable holds, a field of a `data` value and a field
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,
 a `match` on one and a literal arm over a case of one, a map of keys of one and the format of one in a hole but for a `byte`'s,
 a `match` on a floating-point value, a number literal
-with the suffix `m`, a literal arm with a suffix or of a real literal, an operation on a
-literal past a `long`, an enum's number and a literal arm past one, and a constant of 64 bits past 2 to the 61st, the bound
-within which stage 1 folds constants in a `long` *(assumed: the bound)*, but for a literal or a limit of a type alone, the sum and the difference of two constants, the count of
-`duration.FromSeconds(n)` and its siblings and a real constant converted to an integer, whose value stage 1 computes at run time *(assumed)*, a
+with the suffix `m`, a literal arm with a suffix or of a real literal, an enum's number and a literal arm past a `long`, a
 conversion to an integer of an operation of real constants, which the C# checker folds, a call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
 keep whole (O4), `<<=` and two `>` with a space between them, a conversion of a union, a call of a member of a value that is no string and no
 list and of every other member of a string, a raw literal, `?` in a hole and a member's
@@ -1136,8 +1133,7 @@ variables of one scope that nothing reads, and an error it meets in a file where
 second one, a variable a function or the top-level code declares and names nowhere else in it or a function of a value whose end
 can be reached, since the C#
 compiler gives every error of a file and stage 1 the first it meets *(assumed)*, it says `not supported`, at the line where it stops, and never an error id the C# compiler
-does not give there (Q10); it folds an expression of literals within limits narrower than a `long`'s and says `not supported`
-past them, to a literal past an `int`'s range that no type reaches, and to a condition of literals other than `true` and
+does not give there (Q10); it says `not supported` to a condition of literals other than `true` and
 `false` on which the reach of a function's end depends.
 
 Its programs run on the runtime the C# compiler emits. The functions of the runtime it calls it finds in that IR by the start of

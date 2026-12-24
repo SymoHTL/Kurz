@@ -83,7 +83,7 @@ Value | Fail TimeFrom(Emit e, Call m, Type result, long scale) {
     match x {
         Num n => {
             if n.Digits == "" {
-                // L10: an integer literal alone, in its type's range past the bound this compiler folds operations in (Bound)
+                // L10: an integer literal alone
                 count = LoneValue(n, NoType())
             } else {
                 count = Evaluate(e, x, NoType())
@@ -110,7 +110,7 @@ Value | Fail TimeFrom(Emit e, Call m, Type result, long scale) {
         if !IsInteger(count.Type) {
             fits = NanosecondsFit(HexValue(count.Ir), scale)
         } else {
-            // the constant's digits, of any size, so that a `long` or a `ulong` past the bound this compiler folds in is read too
+            // the constant's digits, of any size
             if real {
                 fits = NanosecondsFit(RealOf(count.Ir, false).Bits, scale)
             } else {

@@ -338,7 +338,7 @@ Value | Fail ConstantRead(Emit e, Expr x, Type want) {
     }
 
     folded = FoldIn(WithConstants(e, x), v.Type)
-    return Value(v.Type, "{folded.Value}", true)
+    return Value(v.Type, WideText(folded.Value), true)
 }
 
 bool IsConstantName(Emit e, Expr x) => ConstantType(e, NameOf(x)) != ""
@@ -350,7 +350,7 @@ Value | Fail KnownOf(Emit e, Expr written) {
     filled = WithConstants(e, x)
     if Literal(filled) && !HasReal(filled) {
         f = FoldIn(filled, NoType())
-        return Value(f.Type, "{f.Value}", true)
+        return Value(f.Type, WideText(f.Value), true)
     }
 
     mut v = Value(NoType(), "", false)
@@ -413,33 +413,24 @@ Value KnownBinary(string op, Value left, Value right) {
         return none
     }
 
-    a = SignedDigits(left.Ir)
-    b = SignedDigits(right.Ir)
+    order = WideCompare(ConstantOf(left), ConstantOf(right))
     if op == "<" {
-        return Value(BoolType(), "{a < b}", true)
+        return Value(BoolType(), "{order < 0}", true)
     }
 
     if op == "<=" {
-        return Value(BoolType(), "{a <= b}", true)
+        return Value(BoolType(), "{order <= 0}", true)
     }
 
     if op == ">" {
-        return Value(BoolType(), "{a > b}", true)
+        return Value(BoolType(), "{order > 0}", true)
     }
 
     if op == ">=" {
-        return Value(BoolType(), "{a >= b}", true)
+        return Value(BoolType(), "{order >= 0}", true)
     }
 
     return none
-}
-
-long SignedDigits(string text) {
-    if text.StartsWith("-") {
-        return 0 - Digits(After(text, 1))
-    }
-
-    return Digits(text)
 }
 
 // T37: whether `const assert(` starts here as the statement; where `=>` or `{` follows the `)`, the line declares a function named `assert`

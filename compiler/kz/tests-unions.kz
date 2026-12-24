@@ -7,7 +7,7 @@ test "an integer literal past a long is a ulong where it fits one, else constant
     check(Verdict("print(9223372036854775808L)\n") == "ok true")
     check(Verdict("print(18446744073709551616UL)\n") == "1 constant-overflow")
     check(Verdict("print(-9223372036854775809)\n") == "1 constant-overflow")
-    check(Verdict("print(9223372036854775808 + 1)\n") == "1 not supported")
+    check(Verdict("print(9223372036854775808 + 1)\n") == "1 sign-mix")
     check(Verdict("double d = 18446744073709551616\nprint(d)\n") == "ok true")
     check(Writes("double d = 18446744073709551616\nprint(d)\n", "0x43F0000000000000"))
     check(Verdict("enum E \{ A = 9223372036854775808 }\nprint(E.A)\n") == "1 not supported")

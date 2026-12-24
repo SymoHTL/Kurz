@@ -1695,7 +1695,7 @@ Enumeration | Fail ParseFlags(Cursor c) {
                         } else {
                             wrong = Fail(t.Line, "sign-mix", "a `uint` where an `int` is required (D19, T23)")
                         }
-                    } else if !Fits(number, IntType()) {
+                    } else if !InRange(number, IntType()) {
                         wrong = Fail(t.Line, "constant-overflow", "{number} does not fit an `int` (L10, T6)")
                     }
                 } else if t.Kind == Tk.Text {

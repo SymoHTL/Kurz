@@ -408,18 +408,6 @@ bool UnitOnly(Expr x) {
     return only
 }
 
-// The bounds this compiler folds a `long` in, so that its own arithmetic stays inside a `long`.
-long Bound() => 2305843009213693952
-
-// Whether a constant lies in the range of an integer type (T3), within the bound this compiler folds in for one of 64 bits (Bound).
-bool Fits(long value, Type type) {
-    if Width(type) == 64 {
-        return value <= Bound() && ((value >= 0 - Bound() && IsSigned(type)) || value >= 0)
-    }
-
-    return InRange(value, type)
-}
-
 // Whether a value lies in the range of an integer type of at most 32 bits, or of one of 64 bits as a `long` holds it (T3).
 bool InRange(long value, Type type) {
     if !IsSigned(type) {
@@ -478,91 +466,51 @@ string Limit(Type type, bool most) {
     return "{0 - span / 2}"
 }
 
-// The value of an integer constant, as its IR writes it (Limit, FoldIn), where it lies within the bound this compiler folds in
-// (Bound); past it, a constant is not read.
-long | Fail ConstantOf(Value v, int line) {
-    bytes = v.Ir.Bytes
-    mut negative = false
-    mut from = 0
-    if bytes.Count > 0 && bytes[0] == 45 {
-        negative = true
-        from = 1
-    }
-
-    digits = After(v.Ir, from)
-    if bytes.Count - from > 19 || (bytes.Count - from == 19 && digits > "{Bound()}") {
-        // a constant of 19 digits, as many as the bound's, is read up to the bound, their digits compared in order
-        return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
-    }
-
-    mut long value = Digits(digits)
-    if negative {
-        value = 0 - value
-    }
-
-    return value
-}
+// The value of an integer constant, as its IR writes it (Limit, FoldIn), as an integer of any size.
+Wide ConstantOf(Value v) => WideOf(v.Ir)
 
 // A constant of an expression of literals: its type and its value (FoldIn).
-data Folded(Type Type, long Value)
+data Folded(Type Type, Wide Value)
 
 // L10, L17, T6, T9, T25: an expression of literals folded as the C# checker folds it. A literal takes the integer type that reaches it,
 // `constant-overflow` at its line where it does not fit, and with none, or with a suffix, the first type of its ladder that holds it
-// (LadderType), `constant-overflow` where none does; `-` and `~`
+// (LoneValue), `constant-overflow` where none does; `-` and `~`
 // of a constant give the operand's type; an operator of two constants their common type (CommonInteger, for a wrapping one
 // CommonWrapping), or the type both took, a shift the left one's, by a count of any integer type, `sign-mix` where they have none,
 // `constant-divide-by-zero` for `/` and `%` by zero and `constant-overflow` where the result of `+ - * / %` leaves the type, at the
-// operator's line (FoldBits for the others). A constant of 64 bits is folded within a bound of this compiler's own (Bound), past
-// which it is not read.
+// operator's line (FoldBits for the others).
 Folded | Fail FoldIn(Expr x, Type reach) {
-    mut Type type = IntType()
-    mut long value = 0
-    mut int line = LineOf(x)
     match x {
         Num n => {
-            if n.Past != "" {
-                return Unsupported(n.Line, "a literal past {Bound()}, the bound this compiler folds a `long` in")
-            }
-
-            // a literal alone is folded in no operation, so that its value may be any a `long` holds
-            return IntegerLiteral(n, reach)
+            lone = LoneValue(n, reach)
+            return Folded(lone.Type, WideOf(lone.Ir))
         }
         Unary u => {
             operand = FoldIn(u.Operand, reach)
-            type = operand.Type
-            if !Fits(operand.Value, type) {
-                return Unsupported(u.Line, "`{u.Op}` of a constant past {Bound()}, the bound this compiler folds a `long` in")
-            }
-
             if u.Op == "~" {
-                flipped = Flipped(operand.Value, type, u.Line)
-                return Folded(type, flipped)
+                return Folded(operand.Type, Flipped(operand.Value, operand.Type))
             }
 
-            if !IsSigned(type) && !IsNarrow(type) {
-                return Unsupported(u.Line, "`-` on {Article(type)}, which no rule gives a meaning")
+            if !IsSigned(operand.Type) && !IsNarrow(operand.Type) {
+                return Unsupported(u.Line, "`-` on {Article(operand.Type)}, which no rule gives a meaning")
             }
 
-            value = 0 - operand.Value
+            negated = Fold("-", Wide(false, List<long>()), operand.Value, operand.Type, u.Line)
+            return Folded(operand.Type, negated)
         }
         Binary b => {
             left = FoldIn(b.Left, reach)
-            if (b.Op == "<<" || b.Op == ">>") && !Fits(left.Value, left.Type) {
-                return Unsupported(b.Line, "a shift of a constant past {Bound()}, the bound this compiler folds a `long` in")
-            }
-
             if b.Op == "<<" || b.Op == ">>" {
                 // T22: the count of a shift is of any integer type, as Rust's `Shl` and `Shr` take one, a literal count with no suffix
                 // reached by `int`, as L10 reaches a literal, `constant-overflow` past it, and it is taken modulo the width of the left
                 // one's type after its promotion (T28), as C# masks it (FoldBits); two operands made of literals shift in the type the
                 // left one took, the count's type joining no other
                 count = FoldIn(b.Right, IntType())
-                shifted = FoldBits(b.Op, left.Value, count.Value, left.Type, b.Line)
-                return Folded(left.Type, shifted)
+                return Folded(left.Type, FoldBits(b.Op, left.Value, count.Value, left.Type))
             }
 
             right = FoldIn(b.Right, reach)
-            type = CommonInteger(left.Type, right.Type)
+            mut type = CommonInteger(left.Type, right.Type)
             if b.Op == "+%" || b.Op == "-%" || b.Op == "*%" {
                 type = CommonWrapping(left.Type, right.Type)
             }
@@ -575,56 +523,17 @@ Folded | Fail FoldIn(Expr x, Type reach) {
                 type = left.Type
             }
 
-            if !Fits(left.Value, type) || !Fits(right.Value, type) {
-                far = FarSum(b.Op, left.Value, right.Value, type, b.Line)
-                return Folded(type, far)
-            }
-
             folded = Fold(b.Op, left.Value, right.Value, type, b.Line)
             return Folded(type, folded)
         }
-        else => return Unsupported(line, "a constant of another form")
+        else => return Unsupported(LineOf(x), "a constant of another form")
     }
-
-    if !InRange(value, type) {
-        return Fail(line, "constant-overflow", "the result leaves the range of `{TypeName(type)}` (T6)")
-    }
-
-    if !Fits(value, type) {
-        return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
-    }
-
-    return Folded(type, value)
-}
-
-// T6: `+` and `-` of two constants of a `long`, one of them past the bound this compiler folds in (Bound), `constant-overflow` where
-// the result leaves the range of a `long`, asked before the sum, so that this compiler's own does not leave it; another operator, and
-// one of a `ulong`, are not read.
-long | Fail FarSum(string op, long left, long right, Type type, int line) {
-    if type != LongType() || (op != "+" && op != "-") {
-        return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
-    }
-
-    mut past = (right > 0 && left > long.MaxValue - right) || (right < 0 && left < long.MinValue - right)
-    if op == "-" {
-        past = (right < 0 && left > long.MaxValue + right) || (right > 0 && left < long.MinValue + right)
-    }
-
-    if past {
-        return Fail(line, "constant-overflow", "the result leaves the range of `long` (T6)")
-    }
-
-    if op == "-" {
-        return left - right
-    }
-
-    return left + right
 }
 
 // L10, L17: an integer literal a `long` holds, typed as the C# checker's `IntegerValue` types it: with a suffix, the first type of its
 // ladder that holds it (LadderType), `constant-overflow` where none does; else the integer type that reaches it, `constant-overflow`
 // where it does not fit; else an `int`, or a `long` past one.
-Folded | Fail IntegerLiteral(Num n, Type reach) {
+Value | Fail IntegerLiteral(Num n, Type reach) {
     if n.Digits != "" {
         return Unsupported(n.Line, "a real literal in a constant of integers")
     }
@@ -646,12 +555,12 @@ Folded | Fail IntegerLiteral(Num n, Type reach) {
         type = LongType()
     }
 
-    return Folded(type, value)
+    return Value(type, "{value}", true)
 }
 
 // L10: an integer literal past the range of a `long` (Num's `Past`), typed as the C# checker's `IntegerValue` types it: a `ulong`
 // where it lies in that type's range and a `ulong` reaches it, or no integer type and every ladder, which ends in `ulong`;
-// `constant-overflow` elsewhere. Its value is its decimal digits, which this compiler folds in no operation (ConstantOf, FoldIn).
+// `constant-overflow` elsewhere. Its value is its decimal digits (ConstantOf, FoldIn).
 Value | Fail PastValue(Num n, Type reach) {
     w = WideOf(n.Past)
     unsigned = !w.Negative && BigBits(w.Magnitude) <= 64
@@ -680,8 +589,7 @@ Value | Fail LoneValue(Num n, Type reach) {
         return PastValue(n, reach)
     }
 
-    f = IntegerLiteral(n, reach)
-    return Value(f.Type, "{f.Value}", true)
+    return IntegerLiteral(n, reach)
 }
 
 // The decimal digits of an integer literal's value, `Past` for one past the range of a `long`.
@@ -694,40 +602,33 @@ string IntegerText(Num n) {
 }
 
 // T6, T25: `+ - * / %` of two integer constants in their type, as the C# checker's `Arithmetic` folds them: `/` and `%` by zero
-// `constant-divide-by-zero`, and a result that leaves the type `constant-overflow`, at the operator's line; a product of factors
-// past 2 to the 31st and a result past the bound this compiler folds in (Bound) are not read.
-long | Fail Fold(string op, long left, long right, Type type, int line) {
+// `constant-divide-by-zero`, and a result that leaves the type `constant-overflow`, at the operator's line.
+Wide | Fail Fold(string op, Wide left, Wide right, Type type, int line) {
     if IsBits(op) {
-        return FoldBits(op, left, right, type, line)
+        return FoldBits(op, left, right, type)
     }
 
-    if (op == "/" || op == "%") && right == 0 {
+    if (op == "/" || op == "%") && right.Magnitude.Count == 0 {
         return Fail(line, "constant-divide-by-zero", "`{op}` by a constant zero can never succeed (T25)")
     }
 
-    mut long value = 0
+    mut value = left
     if op == "+" {
-        value = left + right
+        value = WideSum(left, right)
     } else if op == "-" {
-        value = left - right
+        value = WideSum(left, Negated(right))
     } else if op == "*" {
-        if Magnitude(left) > 2147483648 || Magnitude(right) > 2147483648 {
-            return Unsupported(line, "a product of constants this compiler does not fold")
-        }
-
-        value = left * right
-    } else if op == "/" {
-        value = left / right
+        value = Signed(left.Negative != right.Negative, BigProduct(left.Magnitude, right.Magnitude))
     } else {
-        value = left % right
+        quotient = BigQuotient(left.Magnitude, right.Magnitude)
+        value = Signed(left.Negative != right.Negative, quotient)
+        if op == "%" {
+            value = Signed(left.Negative, BigSub(left.Magnitude, BigProduct(quotient, right.Magnitude)))
+        }
     }
 
-    if !InRange(value, type) {
+    if !WideInRange(value, type) {
         return Fail(line, "constant-overflow", "the result leaves the range of `{TypeName(type)}` (T6)")
-    }
-
-    if !Fits(value, type) {
-        return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
     }
 
     return value
@@ -735,79 +636,61 @@ long | Fail Fold(string op, long left, long right, Type type, int line) {
 
 // T12, T22: the wrapping operators, `& | ^` and the shifts of two integer constants in their type, as the C# checker folds them: a
 // wrapping operator and `<<` wrap in the type, `& | ^` take the bits of both, `>>` keeps the sign, and a shift's count is taken
-// modulo the type's width, 32 for one narrower than an `int` (T28); no fold of one is `constant-overflow`. A product of factors past
-// 2 to the 31st and a result past the bound this compiler folds in (Bound) are not read.
-long | Fail FoldBits(string op, long left, long right, Type type, int line) {
-    mut long value = 0
-    if op == "&" {
-        value = left & right
-    } else if op == "|" {
-        value = left | right
-    } else if op == "^" {
-        value = left ^ right
-    } else if op == "<<" || op == ">>" {
-        mut long width = 32
+// modulo the type's width, 32 for one narrower than an `int` (T28); no fold of one is `constant-overflow`.
+Wide FoldBits(string op, Wide left, Wide right, Type type) {
+    if op == "&" || op == "|" || op == "^" {
+        return Wrapped(Wide(false, BigJoined(op, BitsIn(left, 64), BitsIn(right, 64))), type)
+    }
+
+    if op == "<<" || op == ">>" {
+        mut width = 32
         if !IsNarrow(type) {
             width = Width(type)
         }
 
-        count = ((right % width) + width) % width
+        mut count = 0
+        low = BitsIn(right, 64)
+        if low.Count > 0 {
+            count = int(low[0] % width)
+        }
+
         if op == "<<" {
-            value = left << count
-        } else {
-            value = left >> count
-        }
-    } else if op == "+%" {
-        value = left + right
-    } else if op == "-%" {
-        value = left - right
-    } else {
-        if Magnitude(left) > 2147483648 || Magnitude(right) > 2147483648 {
-            return Unsupported(line, "a product of constants this compiler does not fold")
+            return Wrapped(Wide(left.Negative, BigShift(left.Magnitude, count)), type)
         }
 
-        value = left * right
+        if left.Negative {
+            // the quotient rounded down, as the shift of a negative number's bits is
+            return Wide(true, BigAdd(BigShiftRight(BigSub(left.Magnitude, BigOf(1)), count), BigOf(1)))
+        }
+
+        return Wide(false, BigShiftRight(left.Magnitude, count))
     }
 
-    if Width(type) < 64 {
-        value = Wrapped(value, type)
+    if op == "+%" {
+        return Wrapped(WideSum(left, right), type)
     }
 
-    if !Fits(value, type) {
-        return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
+    if op == "-%" {
+        return Wrapped(WideSum(left, Negated(right)), type)
     }
 
-    return value
+    return Wrapped(Wide(left.Negative != right.Negative, BigProduct(left.Magnitude, right.Magnitude)), type)
 }
 
-// T12: a value wrapped into an integer type of at most 32 bits, taken modulo 2 to the type's width as the C# checker's `Wrap` takes it.
-long Wrapped(long value, Type type) {
-    span = Span(type)
-    mut long wrapped = value % span
-    if wrapped < 0 {
-        wrapped = wrapped + span
+// T12: a value wrapped into an integer type, taken modulo 2 to the type's width as the C# checker's `Wrap` takes it.
+Wide Wrapped(Wide value, Type type) {
+    width = Width(type)
+    bits = BitsIn(value, width)
+    if IsSigned(type) && BigBits(bits) == width {
+        return Wide(true, BigSub(BigShift(BigOf(1), width), bits))
     }
 
-    if IsSigned(type) && wrapped >= span / 2 {
-        wrapped = wrapped - span
-    }
-
-    return wrapped
+    return Wide(false, bits)
 }
 
-// T22: `~` of an integer constant in its type, as the C# checker folds it: the greatest value less the constant for an unsigned type,
-// minus the constant less one for a signed one; of a `ulong`, past the bound this compiler folds in (Bound), not read.
-long | Fail Flipped(long value, Type type, int line) {
-    if IsSigned(type) {
-        return 0 - value - 1
-    }
-
-    if Width(type) == 64 {
-        return Unsupported(line, "a constant past {Bound()}, the bound this compiler folds a `long` in")
-    }
-
-    return Span(type) - 1 - value
-}
+// T22: `~` of an integer constant in its type, as the C# checker folds it: minus the constant less one, wrapped in the type, which is
+// the greatest value less the constant for an unsigned one.
+Wide Flipped(Wide value, Type type) => Wrapped(WideSum(Negated(value), Wide(true, BigOf(1))), type)
 
 // L10, L17: the number type an expected type reaches a literal with, as the C# checker's `Reach` takes it: the type itself, or the one
 // case of a union that is a number type, an integer or a floating-point one; none for another.
@@ -832,14 +715,6 @@ Type Reach(Emit e, Type want) {
     }
 
     return found
-}
-
-long Magnitude(long value) {
-    if value < 0 {
-        return 0 - value
-    }
-
-    return value
 }
 
 // ---- real constants: the value of a literal's digits, rounded once ----------------------------------------------------------
@@ -1195,7 +1070,7 @@ bool HasReal(Expr x) {
 Value | Fail RealLiteral(Emit e, Expr x, Type reach, bool own) {
     if !IsReal(reach) && !HasReal(x) {
         f = FoldIn(x, reach)
-        return Value(f.Type, "{f.Value}", true)
+        return Value(f.Type, WideText(f.Value), true)
     }
 
     mut Value v = Value(NoType(), "", false)
@@ -1625,10 +1500,119 @@ Wide WideSum(Wide a, Wide b) {
     }
 
     if BigCompare(a.Magnitude, b.Magnitude) >= 0 {
-        return Wide(a.Negative, BigSub(a.Magnitude, b.Magnitude))
+        return Signed(a.Negative, BigSub(a.Magnitude, b.Magnitude))
     }
 
     return Wide(b.Negative, BigSub(b.Magnitude, a.Magnitude))
+}
+
+// An integer of any size with a sign, which 0 has none of.
+Wide Signed(bool negative, List<long> magnitude) => Wide(negative && magnitude.Count > 0, magnitude)
+
+// Minus an integer of any size with its sign.
+Wide Negated(Wide w) => Signed(!w.Negative, w.Magnitude)
+
+// -1, 0 or 1 as an integer of any size with its sign is less than, equal to or greater than another.
+int WideCompare(Wide a, Wide b) {
+    apart = WideSum(a, Negated(b))
+    if apart.Magnitude.Count == 0 {
+        return 0
+    }
+
+    if apart.Negative {
+        return -1
+    }
+
+    return 1
+}
+
+// T3: whether an integer of any size with its sign lies in the range of an integer type.
+bool WideInRange(Wide w, Type type) {
+    if IsSigned(type) {
+        return WideFits(w, Width(type))
+    }
+
+    return !w.Negative && BigBits(w.Magnitude) <= Width(type)
+}
+
+// The product of two integers of any size, by the halves of the limbs of the second, the greatest first, so that each product of a limb
+// and a half stays inside a `long`.
+List<long> BigProduct(List<long> a, List<long> b) {
+    mut List<long> product = List<long>()
+    mut i = b.Count - 1
+    while i >= 0 {
+        for half in [b[i] / 65536, b[i] % 65536] {
+            product = BigShift(product, 16)
+            if half > 0 {
+                product = BigAdd(product, BigMulAdd(a, half, 0))
+            }
+        }
+
+        i = i - 1
+    }
+
+    return product
+}
+
+// The quotient of two integers of any size, the rest dropped, bit by bit from the greatest; the second is not 0.
+List<long> BigQuotient(List<long> a, List<long> b) {
+    mut List<long> quotient = List<long>()
+    mut rest = a
+    mut bit = BigBits(a) - BigBits(b)
+    while bit >= 0 {
+        part = BigShift(b, bit)
+        if BigCompare(rest, part) >= 0 {
+            rest = BigSub(rest, part)
+            quotient = BigAdd(quotient, BigShift(BigOf(1), bit))
+        }
+
+        bit = bit - 1
+    }
+
+    return quotient
+}
+
+// The low `width` bits of an integer of any size with its sign, as two's complement writes them.
+List<long> BitsIn(Wide w, int width) {
+    low = BigSub(w.Magnitude, BigShift(BigShiftRight(w.Magnitude, width), width))
+    if w.Negative && low.Count > 0 {
+        return BigSub(BigShift(BigOf(1), width), low)
+    }
+
+    return low
+}
+
+// `&`, `|` or `^` of the bits of two integers of any size.
+List<long> BigJoined(string op, List<long> a, List<long> b) {
+    mut joined = List<long>()
+    mut i = 0
+    while i < a.Count || i < b.Count {
+        mut long x = 0
+        mut long y = 0
+        if i < a.Count {
+            x = a[i]
+        }
+
+        if i < b.Count {
+            y = b[i]
+        }
+
+        if op == "&" {
+            joined.Add(x & y)
+        } else if op == "|" {
+            joined.Add(x | y)
+        } else {
+            joined.Add(x ^ y)
+        }
+
+        i = i + 1
+    }
+
+    while joined.Count > 0 && joined[joined.Count - 1] == 0 {
+        joined.RemoveAt(joined.Count - 1)
+    }
+
+    return joined
 }
 
 // Whether an integer of any size with its sign lies in the range of a signed integer of `width` bits: a magnitude less than 2 to the

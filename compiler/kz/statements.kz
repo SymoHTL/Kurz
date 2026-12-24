@@ -1022,21 +1022,20 @@ void | Fail EmitFor(Emit e, For f) {
             return Unsupported(f.RangeLine, "a range of two literal ends whose suffixes give a type other than an `int` and a `long`")
         }
 
-        if end.Value < start.Value {
-            return Fail(f.RangeLine, "reversed-range", "the range ends at {end.Value}, less than its start {start.Value} (C8)")
+        from = Value(start.Type, WideText(start.Value), true)
+        to = Value(end.Type, WideText(end.Value), true)
+        if WideCompare(end.Value, start.Value) < 0 {
+            return Fail(f.RangeLine, "reversed-range", "the range ends at {to.Ir}, less than its start {from.Ir} (C8)")
         }
-
-        from = Value(start.Type, "{start.Value}", true)
-        to = Value(end.Type, "{end.Value}", true)
     } else if Literal(f.From) {
         to = Number(e, f.To, f.RangeLine)
         start = FoldIn(f.From, to.Type)
-        from = Value(to.Type, "{start.Value}", true)
+        from = Value(to.Type, WideText(start.Value), true)
     } else {
         from = Number(e, f.From, f.RangeLine)
         if Literal(f.To) {
             end = FoldIn(f.To, from.Type)
-            to = Value(from.Type, "{end.Value}", true)
+            to = Value(from.Type, WideText(end.Value), true)
         } else {
             to = Number(e, f.To, f.RangeLine)
         }

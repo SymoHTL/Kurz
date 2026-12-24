@@ -15,23 +15,8 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
             return RealLiteral(e, x, reach, false)
         }
 
-        // L10: a literal alone past the range of a `long` (PastValue)
-        mut past = Value(NoType(), "", false)
-        match x {
-            Num n => {
-                if n.Past != "" {
-                    past = PastValue(n, reach)
-                }
-            }
-            else => past = Value(NoType(), "", false)
-        }
-
-        if past.Type != NoType() {
-            return past
-        }
-
         f = FoldIn(x, reach)
-        return Value(f.Type, "{f.Value}", true)
+        return Value(f.Type, WideText(f.Value), true)
     }
 
     taken = e.Takes.Count

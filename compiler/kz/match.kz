@@ -152,7 +152,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
                         }
                     }
 
-                    if HasType(cases, IntType()) && (Fits(n.Value, IntType()) || !HasType(cases, LongType())) {
+                    if HasType(cases, IntType()) && (InRange(n.Value, IntType()) || !HasType(cases, LongType())) {
                         type = IntType()
                     } else if HasType(cases, LongType()) {
                         type = LongType()
@@ -160,7 +160,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
                         return Fail(arm.Line, "type-mismatch", "an integer is no case of the subject (C9)")
                     }
 
-                    if !Fits(n.Value, type) {
+                    if !InRange(n.Value, type) {
                         return Unsupported(arm.Line, "a literal arm that does not fit its case")
                     }
 
