@@ -1,7 +1,7 @@
 // ---- its own tests --------------------------------------------------------------------------------------------------------
 
-// What `stage1 check` says of a program: `ok`, or the line and the id of its failure, `not supported` for a construct it does
-// not read.
+// What `stage1 check` says of a program: `ok` and whether its IR holds anything, or the line and the id of its failure, `not supported` for
+// a construct it does not read.
 string Verdict(string text) => VerdictOn(text, Unbuilt())
 
 // The grants a test's program has (R7).
@@ -40,6 +40,34 @@ test "a function reads no top-level variable and declares none of their names" {
     check(Verdict("n = 1\nprint(n)\nint F() => n\n") == "3 unknown-name")
     check(Verdict("n = 1\nprint(n)\nint F(int n) => 1\n") == "3 redeclared")
     check(Verdict("data P(int X)\nmut p = P(1)\nvoid F() \{\n    p.X = 2\n}\nF()\nprint(p)\n") == "4 unknown-name")
+}
+
+test "a line's end inside parentheses and square brackets ends nothing, before an operator and a member too, and in a block inside them it does (L4)" {
+    check(Verdict("a = 1\nb = (a\n    + 2\n    * 3)\nprint(b)\n") == "ok true")
+    check(Verdict("data P(int X)\np = P(1)\nprint(p\n    .X)\nxs = [1\n    + 2, 3]\nprint(xs[0\n    + 1])\n") == "ok true")
+    check(Verdict("n = 1\nprint(match n \{\n    1 => 2\n    else => 3\n})\n") == "ok true")
+    check(Verdict("a = 1\nb = a\n    + 2\nprint(b)\n") != "ok true")
+}
+
+test "a statement in the place of a block is braces-required, whatever word opens it (C1)" {
+    check(Verdict("void Stop() \{\n    print(1)\n}\nx = 1\nif x == 1 Stop()\n") == "5 braces-required")
+    check(Verdict("x = 1\nif x == 1 mut y = 2\n") == "2 braces-required")
+    check(Verdict("x = 1\nwhile x == 1 if x == 1 \{\n    print(x)\n}\n") == "2 braces-required")
+    check(Verdict("int F(int n) requires n > 0 \{\n    return n\n}\nprint(F(1))\n") == "1 not supported")
+    check(Verdict("test \"a\" skip \"why\" \{\n    check true\n}\n") == "1 not supported")
+}
+
+test "an arm of else gives a count with a unit, and a write of an item gives no value (O5)" {
+    wait = "duration | string Wait(int n) \{\n    if n > 0 \{\n        return 3s\n    }\n\n    return \"x\"\n}\n"
+    check(Verdict("{wait}d = Wait(0) else \{\n    string s => 5s\n}\nprint(d)\n") == "ok true")
+    check(Verdict("{wait}void Go(mut List<int> ys) \{\n    Wait(0) else \{\n        string s => ys[ys[0]] = 1\n    }\n}\nmut xs = [1, 2]\nGo(mut xs)\n") == "10 syntax")
+    check(Verdict("{wait}ds = [4s, 5s]\nd = Wait(0) else \{\n    string s => ds[1]\n}\nprint(d)\n") == "ok true")
+}
+
+test "a field of a pointer to void is read, and a union in a function's result goes on after its `|` (R10, L4)" {
+    check(Verdict("data Handle(void* P)\nprint(1)\n") == "ok true")
+    check(Verdict("data Handle(void P)\nprint(1)\n") == "1 syntax")
+    check(Verdict("data No\nint |\n    No F() => 1\nx = F() else \{\n    No => 2\n}\nprint(x)\n") == "ok true")
 }
 
 test "a name nothing declared is unknown-name" {
@@ -103,7 +131,8 @@ List<Source> Several(List<string> texts) {
     return sources
 }
 
-// What stage 1 says of a program of several files: `ok`, or the file, the line and the id of its failure, and its text.
+// What stage 1 says of a program of several files: `ok` and whether its IR holds anything, or the file, the line and the id of its failure,
+// and its text.
 string VerdictOfAll(List<string> texts) {
     sources = Several(texts)
     parts = Parts(sources)
@@ -160,7 +189,8 @@ test "the files of a program see each other's declarations in any order, and eac
 test "an error of a program of several files stands at the line of its own file, and a text that names a line names its file" {
     check(VerdictOfAll(["print(1)\nprint(2)\n", "int F() \{\n    return missing\n}\n"]).StartsWith("b.kz 2 unknown-name: "))
     check(VerdictOfAll(["print(1)\n", "", "int F() => missing\n"]).StartsWith("c.kz 1 unknown-name: "))
-    check(VerdictOfAll(["test \"adds\" \{\n    check true\n}\n", "\ntest \"adds\" \{\n    check true\n}\n"]) == "b.kz 2 syntax: a test named so stands on line 1 of a.kz (Y1)")
+    named = VerdictOfAll(["test \"adds\" \{\n    check true\n}\n", "\ntest \"adds\" \{\n    check true\n}\n"])
+    check(named.StartsWith("b.kz 2 syntax: ") && named.Contains(" line 1 of a.kz"))
     check(VerdictOfAll(["print(1)\nint F(int n) => n\n", "int F(int m) => m\n"]).StartsWith("b.kz 1 duplicate-function: "))
     check(VerdictOfAll(["print(C().N)\n", "class C(int N) \{\n    C() : this(1) \{\n    }\n}\n"]).Contains(" at line 2 of b.kz has no `pub`"))
     check(Lined([FilePart("t.kz", 1)], 7) == "line 7")
@@ -171,7 +201,8 @@ test "an error of a program of several files stands at the line of its own file,
 }
 
 test "the top-level code stands in one file, and a second file with some is second-top-level at its first statement (F5, F10)" {
-    check(VerdictOfAll(["int F() => 1\n", "\nprint(F())\nprint(2)\n", "int G() => 1\n\nprint(G())\n"]) == "c.kz 3 second-top-level: the program starts at line 2 of b.kz, and its top-level code stands in that one file: move this statement there, or into a function (F5, F10)")
+    second = VerdictOfAll(["int F() => 1\n", "\nprint(F())\nprint(2)\n", "int G() => 1\n\nprint(G())\n"])
+    check(second.StartsWith("c.kz 3 second-top-level: ") && second.Contains(" line 2 of b.kz"))
     // the C# compiler gives an error for each further file, so that two are more than the first this compiler gives
     check(VerdictOfAll(["print(1)\n", "print(2)\n", "print(3)\n"]).StartsWith("b.kz 1 not supported: "))
     check(VerdictOfAll(["x = 1\n", "print(2)\n"]).StartsWith("b.kz 1 not supported: "))

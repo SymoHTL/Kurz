@@ -543,7 +543,8 @@ with a dot, read in the order of their paths, compared code point by code point;
 name get the error one file gets, at the second; an error names its file, `shop/users.kz:3`; and while the
 build reads no line of `project.kz`, one that holds more than comments is `not supported`; a named folder without `project.kz` is refused, `error: no project.kz in
 the folder`, and `kurz build`, `kurz run` and `kurz test` that name nothing take the current folder where it holds
-`project.kz`)* `use` brings in another folder or a package: a folder of the project by its path
+`project.kz`, and print the usage of `kurz` and end with 1 where it does not; the name `project.kz` is matched as the
+file system finds it, so that `Project.kz` is the file of the project on Windows and a source on Linux)* `use` brings in another folder or a package: a folder of the project by its path
 from the folder of `project.kz`, `use a/util`, and a package by the name of its line in
 `project.kz`, `use json`. A type it holds is visible unqualified, `Json.Parse<T>(text)`, and is named
 through the folder too, `json.Json`; a function at the top of the folder is reached through the

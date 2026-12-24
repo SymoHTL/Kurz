@@ -734,7 +734,7 @@ holds no instance, and a read gives the instance with a count of its own, or `nu
 walks among them; `weak-value` before another type and `weak-not-nullable` without the `?` (R5); a test of `null` shows such a
 path not null, which a call, a write of an item of a list or a map and the end of a block that declares a variable end, and nothing where
 its condition runs a call, as the C# checker reads it (N3, R4); a class that holds one in a field, directly, in a list, in a `data`
-value or in a map whose values hold one, in a list or a `data` value, compares by identity where it names no fields with `equal by` (K4); and
+value or in a map that holds one as its value, in a list or in a `data` value, compares by identity where it names no fields with `equal by` (K4); and
 `mut-required` for a call of a method that changes a list or a map through a variable that is `weak` (M5). It reads a `raw` block, `raw-not-allowed` where its caller names no grant `raw`, and in it, else
 `raw-required` (R7), what reads or writes raw memory: `*p` and `p[i]` with an `int` or a `long`, each read and written as the type `p`
 points to, `.Pointer` of a string and of a list, `string.Allocate` and `string.FromRaw`, and `List<T>.Allocate` and `List<T>.FromRaw`,
@@ -5463,15 +5463,15 @@ round can ask about it by the rule's id.
   `data` type among them (the owner, 2026-12-23, issue 886, comment 7985093524; the parameter itself *(assumed)*), is narrowed up to the next call or assignment of
   any kind, a copy by `with` that computes a field of the body again (D16), `print` and an interpolation of an instance, of a `data` value whose type or one derived from it declares `Text()`, or of a type parameter whose limit does, among the calls (A5), so a lambda,
   which runs after them, knows nothing of such a path; but a call of a function or a member the compiler writes that runs no
-  code of the program (`RunsCode`), `print(1)` and `xs.Add(1)` among them, with no function value, no instance and no value that holds one among its
+  code of the program (`RunsCode`), `print(1)` and `xs.Add(1)` among them, with no function value, no instance, no value that holds one and none whose type is a type parameter or holds one *(assumed)* among its
   arguments (`AssignsNothing`), and an assignment of a variable the function declares (`AssignsOwn`), end it only for a path with
   a `weak` reference in it (the owner, 2026-12-23, issue 905, comment 7985405503; the arguments, the `mut` parameter whose
   assignment ends it and the `weak` path *(assumed)*); a path through fields without `mut` that starts at no `mut` parameter keeps its
   narrowing, as N7 reads it. A read of a property is such a call, in a test of `null` too, and a path through a property is
-  no path a test narrows (K7, issue 893). A comparison shows a path through a `mut` field, or one that starts at a `mut` parameter, only where no call and no assignment that ends the check of such a path, as the sentence before has it, any one for a path with a `weak` reference, runs in it after its
+  no path a test narrows (K7, issue 893). A comparison shows a path through a `mut` field, or one that starts at a `mut` parameter, only where no call and no assignment that ends the check of such a path (`AssignsNothing`, `AssignsOwn`), any one for a path with a `weak` reference, runs in it after its
   read of the path, in the other side or in the index of a `?[` (issue 897), and any path only where no `mut` argument and no assignment in
   an arm changes it there (N7), as in `a?.Email == Clear(mut a)`, whose chain M7 holds nothing of. A call of a `mut` method on a value, after `?.` too, ends what was
-  known of the paths through that value and keeps what was known of the value itself (N7, issue 886). An assignment ends it after its value, and a write into a list or a map
+  known of the paths through that value and keeps what was known of the value itself, but where the value is a `mut` parameter and the call runs code of the program, which ends the check of the parameter too (N7, N9, issue 886). An assignment ends it after its value, and a write into a list or a map
   after its value and then its index or key, in the order they run (M4), so `Head = Head.Rest`
   reads a narrowed `Head`, while a call in the value ends it before the index; an assignment of a
   field that the checker refuses narrows nothing *(assumed)*. A write into a list or a map that a

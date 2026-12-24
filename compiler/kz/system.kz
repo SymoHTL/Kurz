@@ -168,7 +168,8 @@ string KindWords(string name) {
 // created or emptied by the system's `OpenFile`, the bytes written by its `WriteFile` and the file closed by its `CloseFile`, whose
 // result is not read; a result of `OpenFile` or `WriteFile` below 0 the case `IoError` of the kind and the number the system gives
 // (SystemFailed), and fewer bytes written than the count `WriteZero` with the number 0 (S4); then the runtime's `WaitCut`. The path
-// and the bytes are borrowed for the call; a path of another type and other than `Bytes` are not read.
+// and the bytes are borrowed for the call, and a path a field of an instance holds is read with a count of its own (InstanceField), so that
+// the bytes' expression can assign the field; a path of another type and other than `Bytes` are not read.
 Value | Fail WriteCall(Emit e, Call m) {
     if m.Args.Count != 3 {
         return Fail(m.Line, "argument-mismatch", "`File.WriteAll` takes two arguments, a path and bytes (S6, F13)")

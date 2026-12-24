@@ -316,12 +316,13 @@ bool IsFormat(string format) {
 
 // X1, X2, X4: a call of a member of a string, its target read before its arguments: `Contains`, `StartsWith` and `EndsWith` of a
 // string, over its bytes (Search); `Substring` of two `int`s (CutOf); `Trim`, `TrimStart` and `TrimEnd` over Unicode's White_Space
-// (Trimmed). A member given a count of arguments that none of its forms takes, and a search, a split, a trim and a change of case
+// (Trimmed); `Split`, the list of its parts, and `IndexOf`, an `int?` (X1, X9). A member of a list, a map, a `data` value, an instance or
+// a set of flags goes to its own reader. A member given a count of arguments that none of its forms takes, and a search, a split, a trim and a change of case
 // given an argument that none of their forms takes, are `argument-mismatch` at the call (F13, D11), and a part given a `long`
-// `narrowing-conversion` (T7). A `char`, a list a member gives (`Split`), a value that may be `null` (`IndexOf`), a change of case, a member of
-// a value that is no string, `Substring` given a value that is no number, which the C# checker refuses as `type-mismatch` (T1), and
-// every other member are not read. Its target is borrowed while its arguments run, which change no counted place: stage 1 reads no
-// `mut` argument, and says `not supported` to an assignment of a counted place and to a change of a list or a map in an arm of
+// `narrowing-conversion` (T7). A `char`, a change of case, `Substring` given a value that is no number, which the C# checker refuses as `type-mismatch` (T1), and
+// every other member are not read. Its target is borrowed while its arguments run, which change no counted place: a
+// `mut` argument stands only at a call that is its statement whole or the value that declares a variable whole (WholeCall), which an
+// argument is not, and stage 1 says `not supported` to an assignment of a counted place and to a change of a list or a map in an arm of
 // `else` inside an expression (ArmAssigns). A list's target is read before the arguments, with no count of its own: an item's read
 // counts its block (`ListItem`), a loose value its region holds, and an arm of a postfix `else` assigns no counted place and changes
 // no list or map declared before it (`ArmAssigns`, M7); a function reads no variable of its caller (F16), and stage 1 reads no `mut` parameter

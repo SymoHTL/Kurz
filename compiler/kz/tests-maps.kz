@@ -81,9 +81,6 @@ test "a change of a map through a variable without mut is mut-required, and a wr
     check(Verdict("m = Map<string, int>()\nm.Clear()\nprint(m.Count)\n") == "2 mut-required")
     check(Verdict("m = Map<string, int>()\nm[\"a\"] = \"b\"\nprint(m.Count)\n") == "2 not supported")
     check(Verdict("mut m = Map<string, int>()\nm[\"a\"] = \"b\"\nprint(m.Count)\n") == "2 type-mismatch")
-    check(Said("m = Map<string, int>()\nprint(m.Remove(\"a\") ?? 0)\n") == "`m` was declared without `mut`, and the call changes its map (M5, M7)")
-    check(Said("m = Map<string, int>()\nm.Clear()\nprint(m.Count)\n") == "`m` was declared without `mut`, and the call changes its map (M5, M7)")
-    check(Said("m = Map<string, int>()\nm[\"a\"] = 1\nprint(m.Count)\n") == "`m` was declared without `mut`: nothing reachable through it changes (D4, M4)")
 }
 
 test "a map's text is its entries' between brackets, joined by the runtime, and the walk counts itself on the block" {

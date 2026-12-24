@@ -87,7 +87,8 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
     }
 
     if name.StartsWith("Map<") {
-        // M9: a map of keys of one word or strings, whose values are of any type but `void`
+        // M9: a map of keys of one word or strings, whose values are of any type but `void`; a value that is a `weak` reference, a raw
+        // pointer or an unnamed union other than `T?` of one type is not read
         halves = MapParts(name)
         key = Resolve(e, WordType(halves[0]), line, false)
         value = Resolve(e, WordType(halves[1]), line, false)
@@ -520,7 +521,7 @@ void | Fail Keyed(Emit e, Type key, int line) {
 }
 
 // M9, K4, K5: whether a map of this compiler takes keys of the type, whose hash is the hash of the key's one word or of a string's bytes
-// (KeyHash), 0: an integer, a `bool`, a time of 64 bits, a value of an enum, a `string`, and an instance of a class, hashed by its address where it
+// (KeyHash), 0: an `int`, a `long`, a `byte`, a `bool`, a time of 64 bits, a value of an enum, a `string`, and an instance of a class, hashed by its address where it
 // compares by identity and else by its fields that count, each of such a type (FieldsThatCount), each class read once (`Seen`); 1 for a
 // map, which takes no `==`; 2 for another type, and for a class held in a key whose `equal by` names a `mut` field, which section 14
 // leaves open (K12).
@@ -1358,9 +1359,3 @@ Value | Fail Unwrap(Emit e, Value v, int line) {
     Open(e, labels[0])
     return Payload(e, v, cases[0])
 }
-
-// The IR text grows in place, as Rust's `String::push_str` grows its buffer (X16), by the measurement of the ways of building it
-// (the owner, 2026-12-13, issue 763, comment 7682210617, "idk the most performant and bug free one"; *(assumed: the reading,
-// the fastest way whose tests and fenced runs pass and, where two are within noise, the string grown in place, which the
-// measurement of 2026-12-14 found)*): a field of `Emit` that holds a text gives its block to a local and holds the empty string
-// while the local grows, so that no other value holds the block then, and the local's text goes back into it.

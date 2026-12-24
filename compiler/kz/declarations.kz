@@ -292,7 +292,7 @@ void | Fail OwnC(Emit e, Function f) {
 }
 
 // R16: the grant `allow native` each block of C functions needs, and the one name of each declaration, `redeclared` where a type of the
-// file, another declaration or a name every file sees has it; a function's clash is found with the function (Declare).
+// file, another declaration or a name every file sees has it; a function's clash is found with the function (Declarations).
 void | Fail CNamed(Emit e) {
     if e.C.Lines.Count > 0 && !Has(e.Allow, "native") {
         return Fail(e.C.Lines[0], "native-not-allowed", "a block of C functions needs the grant `allow native`, which this package does not have (R16)")
@@ -756,7 +756,7 @@ void | Fail Unions(Emit e) {
     }
 }
 
-// D22: a named union that lists itself, directly or through other named unions, is `union-cycle` at the union of the cycle read last,
+// D22: a named union that lists itself, directly or through other named unions, is `union-cycle` at the union of the cycle declared last,
 // once for the cycle, as the C# checker's `RefuseUnionCycles` reads the unions, the last declared first, and passes over a union of a
 // cycle it named; a union that a field of a `data` type reaches again is no such cycle.
 List<Fail> UnionCycles(Emit e) {
@@ -826,7 +826,7 @@ List<string> PathBack(Emit e, string from, string target) {
     return List<string>()
 }
 
-// Whether a value of the type holds the named union through the cases of unions and the items of lists alone, each union read once
+// Whether a value of the type holds the named union through the cases of unions, the items of lists and the keys and values of maps alone, each union read once
 // (`Seen`): a union that holds itself so, with no `data` type on the way, is not read, a type the C# compiler reads since issue 823 and
 // stage 1 says `not supported` to.
 bool Encloses(Emit e, Type type, string id) {
@@ -1081,7 +1081,7 @@ bool IsClass(Emit e, Type type) {
 }
 
 // R2: whether the class `id` reaches itself through the types its fields hold, the fields of `data` values and classes, the cases
-// of unions and the items of lists, with a field of a class marked `mut` on the way, as the C# checker judges it by the types alone,
+// of unions, the items of lists and the keys and values of maps, with a field of a class marked `mut` on the way, as the C# checker judges it by the types alone,
 // whose steps are a class's fields and not a `data` type's, a `mut` one of its body among them (D16); each type is walked once for
 // each of the two states of the way (`Seen`).
 bool Cycles(Emit e, string id) {

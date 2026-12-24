@@ -1,11 +1,6 @@
 // The compiler written in Kurz, stage 1 (compiler/README.md, "The compiler written in Kurz"). It reads the files of a program
-// of a subset of Kurz: `print` of an `int`, a `long`, a `bool`, a `string`, a value of an `enum` and a `data` value; declarations, inferred,
-// typed and `mut`; `+`, `-`, `*`, `/` and `%` with their overflow, which a test build raises and a release build wraps;
-// comparisons and logic; `if`, `while` and `for` over a range; functions and their calls; `data` types, their values, fields,
-// equality and fields assigned through a `mut` variable, and enums, their values, equality, numbers and order. In that subset it
-// finds the errors `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
-// `break-outside-loop`, `enum-number`, `argument-mismatch` and, for an enum's number, `constant-overflow` at the line the C#
-// compiler names, and it says `not supported`, in the C# compiler's form, to every other construct and to every other error.
+// of a subset of Kurz, whose constructs and errors that section lists, gives each error at the line the C# compiler names, and says
+// `not supported`, in the C# compiler's form, to every other construct and to every other error.
 // `stage1 build` joins the IR it writes to the IR of the runtime that `kurz runtime-ir` writes and builds the whole with the
 // clang and the options that IR names, or where that IR names the object `kurz runtime-ir --object` compiled it into, builds
 // its own module and links the object to it, once the object's SHA-256 is the one the IR names; `stage1 check` reads files and

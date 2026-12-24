@@ -397,7 +397,7 @@ Lexed | Fail UnitFraction(Bytes source, int start, int at, string unit, int stop
     }
 
     factor = UnitFactor(unit)
-    if unit != "ns" && whole >= UnitMost(unit) {
+    if unit != "ns" && whole > UnitMost(unit) {
         return Unsupported(line, "a duration past the range of a `duration` (L14, T29)")
     }
 
@@ -407,7 +407,12 @@ Lexed | Fail UnitFraction(Bytes source, int start, int at, string unit, int stop
         return Lexed(Token(Tk.Unit, "inexact", line), stop)
     }
 
-    return Lexed(Token(Tk.Unit, "{whole * factor + part / (scale / common) * (factor / common)}ns", line), stop)
+    rest = part / (scale / common) * (factor / common)
+    if rest > 9223372036854775807 - whole * factor {
+        return Unsupported(line, "a duration past the range of a `duration` (L14, T29)")
+    }
+
+    return Lexed(Token(Tk.Unit, "{whole * factor + rest}ns", line), stop)
 }
 
 // The greatest common divisor of two positive integers.
@@ -509,11 +514,16 @@ List<Token> | Fail Lex(Bytes source, int first) {
     mut tokens = List<Token>()
     mut at = 0
     mut line = first
+    // L4: the brackets open at a place; where the last of them is a `(` or a `[`, a line's end ends nothing and is no token
+    mut open = List<string>()
     mut depth = 0
     while at < n {
         c = source[at]
         if c == 10 {
-            tokens.Add(Token(Tk.Newline, "", line))
+            if open.Count == 0 || open[open.Count - 1] == "\{" {
+                tokens.Add(Token(Tk.Newline, "", line))
+            }
+
             line = line + 1
             at = at + 1
         } else if c == 32 {
@@ -578,6 +588,12 @@ List<Token> | Fail Lex(Bytes source, int first) {
             mut kind = Tk.Sign
             if sign == ">" && at + 1 < n && source[at + 1] == 62 {
                 kind = Tk.Glued
+            }
+
+            if sign == "(" || sign == "[" || sign == "\{" {
+                open.Add(sign)
+            } else if (sign == ")" || sign == "]" || sign == "}") && open.Count > 0 {
+                open.RemoveAt(open.Count - 1)
             }
 
             depth = AsmDepth(tokens, depth, sign)
@@ -665,7 +681,9 @@ Quoted | Fail LexString(Bytes source, int at, int line) {
             parts.Add(Part(true, source[i + 1..<end], hole.Colon >= 0, format))
             holes = true
             i = hole.End + 1
-        } else if d < 32 || d == 127 || d == 92 {
+        } else if (d < 32 && d != 10) || d == 127 {
+            return Unsupported(line, "a byte of control in a string")
+        } else if d == 10 || d == 92 {
             return Unsupported(line, "a string that does not end on its line")
         } else {
             text.Add(d)
@@ -851,7 +869,7 @@ HoleAt | Fail HoleEnd(Bytes source, int at, int line) {
 // The sign at `at`: `;`, which ends no statement (L5); the parentheses and the comma of a call and of parameters (F1); the braces
 // of a block (C1); the operators `+ - * / %`, `== != < <= > >=` and `&& || !` (T18); the `=` of a declaration or an assignment
 // (V1, V8); the `=>` of a function's body (F2) and of an arm (C4); the `|` between the cases of a union (D9); the ranges `..` and
-// `..<` (C8); the `.` of a member (D1, D12); the brackets of a list and of an index (M9, M11); the wrapping operators `+% -% *%`
+// `..<` (C8), and `...` (R16); the `?`, `??` and `?.` of a nullable value (N1, N4, N5); the `:` before `this(` and `base(` (K14); the `.` of a member (D1, D12); the brackets of a list and of an index (M9, M11); the wrapping operators `+% -% *%`
 // (T12); and the operators of an integer's bits, `& | ^ ~` and `<<` (T22). A `.` before a digit opens a fraction (LexNumber). A
 // sign of `+ - * / %` before an `=`, `<<=` and every other sign are `not supported`, while `+%=`, `-%=` and `*%=` are a wrapping
 // operator and an `=`, as the C# lexer reads them; `>>` is two signs `>`, which close two lists of a type, `List<List<int>>`, and which the parser
