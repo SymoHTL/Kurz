@@ -487,8 +487,9 @@ Value | Fail ClassCall(Emit e, Call m, string owner, bool whole) {
         rest.Add(m.Args[k])
     }
 
+    picked = MethodFor(e, m, f, rest, 0)
     e.Whole = whole
-    return Called(e, m, f, rest, "")
+    return Called(e, m, picked, rest, "")
 }
 
 // The call of a member `m` on the value `target` its first argument gave, a method of an instance, a member of a list, of a map or

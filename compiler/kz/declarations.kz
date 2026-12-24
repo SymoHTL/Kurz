@@ -2,8 +2,8 @@
 // then the types their fields, parameters and results name, each found among the file's (Resolve). A type or a function named as a
 // name every file sees is `redeclared` (V9, W1), and so is one named as a type of the file declared on a line before it (V9,
 // `NewType`); a second function of one name is told apart from the first by its parameters (F12, Overload), and two whose
-// parameters are of the same types are `duplicate-function` at the second one's line; a second method of one name, and a type or a
-// function named as a type of the file declared further down the file, are not read.
+// parameters are of the same types are `duplicate-function` at the second one's line, and so are methods (SecondMethod); a type or a
+// function named as a type of the file declared further down the file is not read.
 void | Fail Declarations(Emit e) {
     Generics(e)
     for i in 0..<e.Records.Count {
@@ -50,7 +50,7 @@ void | Fail Declarations(Emit e) {
             }
 
             if f.Id.Contains(".") && !IsFolders(f) {
-                return Unsupported(f.Line, "a second method of one name")
+                SecondMethod(e, f, e.Functions[e.FunctionAt[f.Id] ?? 0])
             }
 
             e.Overloaded[f.Id] = 1
@@ -270,6 +270,21 @@ void | Fail Declarations(Emit e) {
     FileStates(e)
     DefaultsRead(e)
     CDefaulted(e)
+}
+
+// F12: a method of a name another method of its class has. Two of which one is `static` or `pub` and the other is not, one named `Text`,
+// and one of a `data` type, of an interface or of a class with a base, an interface or a class derived from it are not read.
+void | Fail SecondMethod(Emit e, Function f, Function first) {
+    owner = OwnerOf(f)
+    r = TheRecord(e, owner)
+    mut alone = r.Class && r.Kin.Base == "" && r.Kin.Faces.Count == 0 && !r.Kin.Face
+    for other in e.Records {
+        alone = alone && other.Kin.Base != owner
+    }
+
+    if !alone || MemberName(f) == "Text" || IsStatic(f) != IsStatic(first) || f.Pub != first.Pub {
+        return Unsupported(f.Line, "a second method of one name in a `data` type, an interface or a class with a base, an interface or a derived class, one named `Text`, or beside one that is `static` or `pub` where it is not")
+    }
 }
 
 int SecondLine(int a, int b) {

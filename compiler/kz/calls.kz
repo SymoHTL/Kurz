@@ -112,7 +112,7 @@ Value | Fail CallOf(Emit e, Call c) {
     method = e.Class != "" && e.Initializing < 0 && named >= 0
     if e.Class != "" && named >= 0 && IsStatic(e.Functions[named]) {
         // K7, K19: a `static` method of the class by its name alone, in the value of a field too
-        return Called(e, c, e.Functions[named], c.Args, "")
+        return Called(e, c, MethodFor(e, c, e.Functions[named], c.Args, 0), c.Args, "")
     }
 
     if (method && InStatic(e)) || (InStatic(e) && FieldIndex(TheRecord(e, e.Class), c.Callee) >= 0) {
