@@ -273,7 +273,8 @@ data Lexed(Token Token, int End)
 // after a `.`, with or without digits before it (`.5`)" as L11 has it, an exponent (`e` or `E`, a sign or none and a digit) or the
 // suffix `f` or `d` in either case, holds its digits and its suffix in lower case (RealDigits); a `_` before the `.` or the exponent,
 // an integer suffix after a fraction or an exponent and a unit after an exponent are `syntax`. An integer past the range of a `long`
-// holds its value's decimal digits, with or without a unit. The suffix `m` and a unit of size, with a fraction or none, are not read.
+// holds its value's decimal digits, with or without a unit. A count with a unit of size is the integer literal of its bytes
+// (SizeToken). The suffix `m` is not read.
 Lexed | Fail LexNumber(Bytes source, int start, int line) {
     n = source.Count
     mut at = start
@@ -357,7 +358,7 @@ Lexed | Fail LexNumber(Bytes source, int start, int line) {
     }
 
     if size {
-        return Unsupported(line, "a number literal with a unit of size (L14)")
+        return Lexed(SizeToken(RealDigits(source, start, at), tail, line), stop)
     }
 
     if UnitFactor(tail) != 0 && fraction {
@@ -405,6 +406,51 @@ Lexed | Fail LexNumber(Bytes source, int start, int line) {
     }
 
     return Lexed(Token(Tk.Number, "{value}{suffix}", line), stop)
+}
+
+// L14: the bytes in a unit of size, in units of 1024.
+long SizeFactor(string unit) => match unit {
+    "kb" => 1024
+    "mb" => 1048576
+    else => 1073741824
+}
+
+// L14: a count with a unit of size, `4kb` and `1.5mb`, as the C# checker's `CheckUnit` scales it: the token of the integer literal of its
+// bytes, which is typed as one without a suffix (L10), where the fraction falls on a whole byte, else the token `inexact byte`, which
+// the read of the literal finds `inexact-literal` (UnitValue). The digits after the `.` are as many zeros at the end of the product of all
+// digits and the unit where it does.
+Token SizeToken(string digits, string unit, int line) {
+    mut plain = Bytes()
+    mut after = 0
+    mut fraction = false
+    for b in digits.Bytes {
+        if b == 46 {
+            fraction = true
+        } else {
+            plain.Add(b)
+            if fraction {
+                after = after + 1
+            }
+        }
+    }
+
+    scaled = WideText(Wide(false, BigTimes(BigDigits(string.FromUtf8Lossy(plain)), SizeFactor(unit))))
+    if scaled == "0" {
+        return Token(Tk.Number, scaled, line)
+    }
+
+    whole = scaled.Bytes.Count - after
+    if whole <= 0 {
+        return Token(Tk.Unit, "inexact byte", line)
+    }
+
+    for i in whole..<scaled.Bytes.Count {
+        if scaled.Bytes[i] != 48 {
+            return Token(Tk.Unit, "inexact byte", line)
+        }
+    }
+
+    return Token(Tk.Number, scaled.Substring(0, whole), line)
 }
 
 // L14: a count of a unit of time with a fraction, its nanoseconds, as the C# checker's `CheckUnit` scales it: the token of the count
@@ -586,12 +632,12 @@ List<Token> | Fail Lex(Bytes source, int first) {
                 return Unsupported(line, "a raw string literal")
             }
 
-            // F9, K7, K18: `pub`, `static`, `virtual` and `override` at the start of a statement or after another modifier (Modifies), where the parser reads
+            // F9, K7, K18: `pub`, `internal`, `static`, `virtual` and `override` at the start of a statement or after another modifier (Modifies), where the parser reads
             // them before a member of a type's body alone; F10: `use` there, which the parser reads as a statement; L12: a core
             // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`; K8: the
             // words of `equal by` after the head of a type (IsClauseWord)
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
-            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !Starts(source, at, word, tokens) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
+            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "internal" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !Starts(source, at, word, tokens) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
                 return Unsupported(line, "the word `{word}`")
             }
 
@@ -649,11 +695,11 @@ bool Starts(Bytes source, int at, string word, List<Token> tokens) {
         return false
     }
 
-    return (tokens.Count == 0 || tokens[tokens.Count - 1].Kind == Tk.Newline || IsWord(tokens[tokens.Count - 1], "pub") || IsWord(tokens[tokens.Count - 1], "closed"))
+    return (tokens.Count == 0 || tokens[tokens.Count - 1].Kind == Tk.Newline || IsWord(tokens[tokens.Count - 1], "pub") || IsWord(tokens[tokens.Count - 1], "internal") || IsWord(tokens[tokens.Count - 1], "closed"))
 }
 
 // K7: whether a modifier of a member may stand after the token: a line's end, the `{` of a body or another modifier.
-bool Modifies(Token before) => before.Kind == Tk.Newline || IsWord(before, "thread") || IsSign(before, "\{") || IsWord(before, "pub") || IsWord(before, "static") || IsWord(before, "mut") || IsWord(before, "virtual") || IsWord(before, "override")
+bool Modifies(Token before) => before.Kind == Tk.Newline || IsWord(before, "thread") || IsSign(before, "\{") || IsWord(before, "pub") || IsWord(before, "internal") || IsWord(before, "static") || IsWord(before, "mut") || IsWord(before, "virtual") || IsWord(before, "override")
 
 // K8: whether the word is the `equal` of `equal by` after a class's name, its base's or the `)` of a type's fields, or the `by` after it, which the
 // parser reads after a class's head alone (ParseClause).

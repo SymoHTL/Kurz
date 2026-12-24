@@ -79,7 +79,6 @@ test "a call of an enum is syntax" {
     check(Verdict("enum Plan \{ Free = 1, Pro = 2 }\n\nprint(Plan(2))\n") == "3 syntax")
 }
 
-test "an enum over several lines, and a number that is no literal, are not supported" {
-    check(Verdict("enum Plan \{\n    Free\n}\nprint(1)\n") == "1 not supported")
+test "an enum's number that is no literal is not supported" {
     check(Verdict("enum Plan \{ Free = Two() }\nprint(1)\nint Two() => 2\n") == "1 not supported")
 }

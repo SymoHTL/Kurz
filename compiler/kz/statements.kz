@@ -850,7 +850,7 @@ string | Fail ThrownText(Emit e, Value v, int line) {
             return OwnText(e, v, line)
         }
 
-        if Related(e, TypeName(v.Type)) && at >= 0 && !e.Functions[at].Pub {
+        if Related(e, TypeName(v.Type)) && at >= 0 && !Public(e, e.Functions[at]) {
             // O7: a private one, of the class or of a base
             return Unsupported(line, "the text of a thrown instance of a class in a chain with a private `Text()` (O7, K6)")
         }

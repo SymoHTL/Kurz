@@ -601,7 +601,7 @@ with their digits (L16), and comments. It reads `data` types written on one line
 those types, of other `data` types and of enums, and a type without fields, whose one value is its bare name (D1, D2, D8): their
 values, made by the type's name and an argument for each field, their fields, read with a dot (D14) and assigned through a `mut`
 variable that holds the value, through fields of fields too (D4), and `==` and `!=` on two values of one type, field by field
-(D3); and enums written on one line, their values numbered all or none by literals of an `int` (D12, D20), read as `Level.Low`,
+(D3); and enums on one line or over several, with a comma after the last value or none (L4), their values numbered all or none by literals of an `int` (D12, D20), read as `Level.Low`,
 compared with `==` and `!=`, and, where numbered, ordered by their numbers and read as an `int` by `Number` (D18). It reads
 `flags` types, their names on one line or more, numbered all or none by literals of an `int`, the names' bits 1, 2, 4 and so on
 where none is numbered (D13, D19): a set is an `i32` of its names' bits, made by `|`, `&`, `^` and `~` on sets of one type,
@@ -629,7 +629,7 @@ the print of a union, the text of its case; `match` as a statement and as a valu
 C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with arms of a type, with a name or none, of a literal,
 of an enum's value, `else` and `else` with a name, each arm a statement or a block, and an expression where the `match` gives a
 value; and a call whose result lists cases beside its success, whose success it takes where no type that holds those cases
-stands, and whose other cases leave the function where its result lists them (O1 to O3), or that a postfix `else` takes, each
+stands, and whose other cases leave the function where its result lists them (O1 to O3), or that a postfix `else` takes, after a call of a function or of a member, each
 arm a case's type, with a name or none, or `else`, with a name or none, recovering with a value of the success's type,
 returning, or a `break` or a `continue` of the loop around the call, or, after a `void` success, a statement or a block after
 which the code goes on (O5, O10). It reads `throw` (O6, O7): of a value of every type it reads (a call with a `void` success
@@ -722,7 +722,9 @@ constructor without arguments run first where none is written (K14); `==` of two
 made both and that class finds them equal (K13), with the base's `equal by` and the class's own after it (K15); and the text of the
 instance's own class (A9). Its errors are `hides-member`, `override-without-virtual`, `override-return-type`, `base-field-clash` (K11,
 K16, K17), `no-primary-constructor` (K16), `argument-mismatch` where the base has no constructor without arguments (K14), and for a
-private method or constructor of a base `not-visible` (F9). It reads an interface with the signatures of its
+private method or constructor of a base `not-visible` (F9). A member marked `internal` is seen in its folder, so everywhere in a program, by a derived
+class too, and `pub` beside it is `syntax`; it implements no method of an interface (`interface-method-private`, K7), and a `Text()` so marked is
+`not-visible` to `print` and to a hole (F9, A9). It reads an interface with the signatures of its
 methods (K7), a class that names one or more after `:`, after its base where it has one, each method of theirs its own or an inherited
 one, `pub` and of the same parameters, the marks `mut` among them, and result; an instance where an interface of its class stands, a call through one, and `==` of
 two (K13); `closed` before a class or an interface (K21); and in a `match` and after a postfix `else` an arm of a class or an interface
@@ -919,7 +921,8 @@ nanoseconds, into which a `timestamp` widens and which a `timestamp` and a `long
 the type of a count with a unit past a `duration` and of a sum or a difference with one, into which a `duration` widens and
 whose conversion to a `duration` raises `overflow` where it does not fit, its `TotalSeconds` and its siblings rounded from its
 128 bits and its text the runtime's `TextOfDuration` of its two words (T29), a count with a unit of time from `ns` to `days`, with a fraction
-that falls on a whole nanosecond, `inexact-literal` where it does not (L14), `instant.Now`, `t.Elapsed`, which raises
+that falls on a whole nanosecond, `inexact-literal` where it does not (L14), a count of `kb`, `mb` or `gb`, the integer literal of its bytes in units of
+1024, with a fraction where it falls on a whole byte (L14), `instant.Now`, `t.Elapsed`, which raises
 `overflow` in every build, another member of either `unknown-name` (S25, T31, V10), `timestamp.Now`, the wall clock (S15), `+` and `-` of two durations, a duration, the
 difference of two instants or of two timestamps, a duration, and an instant and a duration, an instant, and a timestamp and a
 duration, a timestamp, and `-` on a duration, each raising `overflow` in every build where it leaves the range
@@ -984,7 +987,7 @@ past the range of a `long`, followed by an operator, which the C# checker folds,
 no function of the file taking none and giving a value, or that is overloaded, `with` on a value laid out as a block, with its `{` on a line after it,
 with a field named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
 the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), of a class with a base or with classes derived
-from it `prot` and `internal`, a field in the body and a `static` member, a method with the name of one of a base and other
+from it `prot`, a field in the body and a `static` member, a method with the name of one of a base and other
 parameters, an override whose `mut` parameters are not those of the method it overrides, a field named as a method of a base, a field of the base listed again with another `mut` or passed on to a base with a constructor in its body, a `weak`
 reference to a class with derived classes and one as a map's key, a reference cycle of any class in a program that holds a class with a base, `this` and a method of the instance in
 a constructor of a class with derived classes, a call by its name alone of a private method of a base that is a function of the file too, and a thrown instance whose type or class in the program has a `Text` that is not `string Text()` or inherits a private one, of an
@@ -1028,7 +1031,8 @@ way whose end this compiler does not know to be reached, an error in a loop with
 checker reads again from less, `null` where no type stands or where a type holds `null` in another form, a map of keys of another type or of
 values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a word that means something in one form alone, `cache` or `mock`, as
 a name before a `.`, a `(` or a `{` (L12), a map's other members, a `for` of one name over a map,
-whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
+whose value is an `Entry<K, V>`, an `else` after a chain of `?.`, a constructor or a member of a `data` type marked `internal`, which the C# compiler does not
+read either, a second value with no number, on another line, of an enum that numbers some of its values, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
 pointer to a `data` value, a union or a value of an enum, `&` before a field, an item or what a pointer points to, the text of a value that holds a pointer and `==`, `Contains` and
 `IndexOf` on one, a pointer as a map's value or a case of a named union, state outside a function of a `data` type,
 the address of one and a variable named as one, a variable named as a C function, a
@@ -1041,7 +1045,7 @@ operand that names a member, a character that is no ASCII or a byte of control i
 grant that holds an error too or in the C calling convention, `naked extern "C"`, a list and a `data` value that hold a view of an atomic
 as a text, a time of a
 count that is an operation of real constants,
-a count with a fraction of a unit of time of more than 18 digits, a count of a unit of bytes, a second method of one name, an argument of a call of a name with more than one
+a count with a fraction of a unit of time of more than 18 digits, a second method of one name, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
 of a declaration whole or whose variable, of a string, a list or a map, another argument of the call names, `null` as an argument that leaves more than one function of a name to fit, a change of case, `Substring` given a value that is no number, a list's other
 members, a change
@@ -1049,7 +1053,7 @@ of a list or a map that no variable holds, a field of a `data` value and a field
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,
 a `match` on one and a literal arm over a case of one, a map of keys of one and the format of one in a hole but for a `byte`'s,
 a `match` on a floating-point value, a number literal
-with the suffix `m` or a unit of size, with a fraction or none, a literal arm with a suffix or of a real literal, an operation on a
+with the suffix `m`, a literal arm with a suffix or of a real literal, an operation on a
 literal past a `long`, an enum's number and a literal arm past one, and a constant of 64 bits past 2 to the 61st, the bound
 within which stage 1 folds constants in a `long` *(assumed: the bound)*, but for a literal or a limit of a type alone, the sum and the difference of two constants, the count of
 `duration.FromSeconds(n)` and its siblings and a real constant converted to an integer, whose value stage 1 computes at run time *(assumed)*, a

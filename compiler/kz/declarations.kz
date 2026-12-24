@@ -938,11 +938,11 @@ void | Fail Values(Enumeration x) {
         if v.Numbered {
             numbered = numbered + 1
             if !Fits(v.Number, IntType()) {
-                return Fail(v.Line, "constant-overflow", "{v.Number} does not fit an `int` (L10, T6)")
+                return Fail(v.At, "constant-overflow", "{v.Number} does not fit an `int` (L10, T6)")
             }
 
             if numbers.ContainsKey(v.Number) {
-                return Fail(x.Line, "enum-number", "two values of `{x.Id}` have one number (D20)")
+                return Fail(v.At, "enum-number", "two values of `{x.Id}` have one number (D20)")
             }
 
             numbers[v.Number] = 1
@@ -950,7 +950,18 @@ void | Fail Values(Enumeration x) {
     }
 
     if numbered > 0 && numbered < x.Values.Count {
-        return Fail(x.Line, "enum-number", "`{x.Id}` numbers some of its values and not the others (D20)")
+        mut line = 0
+        for v in x.Values {
+            if !v.Numbered {
+                if line != 0 && v.Line != line {
+                    return Unsupported(v.Line, "a second value with no number, on another line, of an enum that numbers some of its values (D20)")
+                }
+
+                line = v.Line
+            }
+        }
+
+        return Fail(line, "enum-number", "`{x.Id}` numbers some of its values and not the others (D20)")
     }
 }
 

@@ -1,0 +1,61 @@
+// The forms the library writes: a postfix `else` after a call of a member, `internal`, a unit of size and an enum over several lines.
+
+string Halves(string rest) => "data Bad(string Why)\nclass Box(int N) \{\n    pub int | Bad Half() \{\n        if N == 0 \{\n            return Bad(\"none\")\n        }\n        return N / 2\n    }\n    pub void | Bad Check() \{\n    }\n    pub Box Twice() => Box(N * 2)\n}\n{rest}"
+
+test "a postfix else stands after a call of a member, as a value and as a statement (O5)" {
+    check(Verdict(Halves("b = Box(7)\nx = b.Twice().Half() else \{ Bad e => 0 }\nprint(x)\nprint((b.Half() else \{ Bad e => 0 }) + 1)\n")) == "ok true")
+    check(Verdict(Halves("b = Box(7)\nb.Check() else \{ Bad e => print(e.Why) }\nBox(1).Check() else \{ Bad e => print(e.Why) }\nb.Twice().Check() else \{ Bad e => print(e.Why) }\n")) == "ok true")
+    check(Verdict(Halves("b = Box(7)\nx = b.Half() else \{ string s => 0 }\nprint(x)\n")) == "14 type-mismatch")
+    check(Verdict(Halves("b = Box(7)\nx = b.Twice() else \{}\nprint(x.N)\n")) == "14 unreachable-arm")
+    check(Verdict(Halves("b = Box(7)\nx = b.Half() else \{}\nprint(x)\n")) == "14 unlisted-case")
+}
+
+test "a postfix else after a chain or after a field is not read (O5, N5)" {
+    check(Verdict(Halves("Box? b = Box(7)\nx = b?.Half() else \{ Bad e => 0 }\nprint(x ?? 1)\n")) == "14 not supported")
+    check(Verdict(Halves("b = Box(7)\nx = b.N else \{ Bad e => 0 }\nprint(x)\n")) == "14 not supported")
+}
+
+test "a member marked internal is seen in the folder of its class, by a derived class too (F9)" {
+    check(Verdict("class A \{\n    internal mut int N = 1\n    internal int Next() => N + 1\n    internal int Size => N\n    internal static int Of() => 3\n}\na = A()\na.N = 4\nprint(a.Next() + a.Size + A.Of())\n") == "ok true")
+    check(Verdict("class A \{\n    internal virtual int M() => 1\n}\nclass B : A \{\n    internal override int M() => 2\n}\nprint(B().M())\n") == "ok true")
+    check(Verdict("class A \{\n    internal int M() => 1\n}\nclass B : A \{\n    internal int M() => 2\n}\nprint(B().M())\n") == "5 hides-member")
+    check(Verdict("internal class A(int N)\ninternal enum E \{ X, Y }\ninternal int F(int x) => x\nprint(F(A(2).N))\nprint(E.Y)\n") == "ok true")
+}
+
+test "internal beside pub is syntax, and on a constructor or in a data type it is not read (F9, K14, D16)" {
+    check(Verdict("class A \{\n    pub internal int N = 1\n}\nprint(A().N)\n") == "2 syntax" && Verdict("class A \{\n    internal pub int N = 1\n}\nprint(A().N)\n") == "2 syntax")
+    check(Verdict("class A \{\n    int N\n    internal A(int n) \{\n        N = n\n    }\n}\nprint(1)\n") == "3 not supported")
+    check(Verdict("data P(int X) \{\n    internal int Twice() => X * 2\n}\nprint(P(3).Twice())\n") == "2 not supported")
+}
+
+test "an internal method implements none of an interface, and an internal Text shows nothing (K7, A9)" {
+    check(Verdict("interface I \{\n    int M()\n}\nclass A : I \{\n    internal int M() => 1\n}\nprint(A().M())\n") == "5 interface-method-private")
+    check(Verdict("interface I \{\n    int M()\n}\nclass A \{\n    internal int M() => 1\n}\nclass B : A, I\nprint(B().M())\n") == "7 missing-member")
+    check(Verdict("class A \{\n    internal string Text() => \"a\"\n}\nprint(A().Text())\n") == "ok true" && Verdict("class A \{\n    internal string Text() => \"a\"\n}\nprint(A())\n") == "4 not-visible")
+}
+
+test "a call through an interface runs the override that stands in the place of the pub method, whatever its marks (K7)" {
+    chain = "interface I \{\n    int M()\n}\nclass A \{\n    pub virtual int M() => 5\n}\n"
+    via = "define internal i32 @\"stage1.via.M.C\"("
+    check(WritesWithin("{chain}class B : A \{\n    internal override int M() => 1\n}\nclass C : B, I\nI i = C()\nprint(i.M())\n", via, "@\"f.B.M.8\"("))
+    check(WritesWithin("{chain}class B : A\nclass C : B, I\nI i = C()\nprint(i.M())\n", via, "@\"f.A.M.5\"("))
+}
+
+test "a count with a unit of size is the integer literal of its bytes, in units of 1024 (L14, L10)" {
+    check(Token(Tk.Number, "4096", 1) == SizeToken("4", "kb", 1) && Token(Tk.Number, "1572864", 1) == SizeToken("1.5", "mb", 1) && Token(Tk.Number, "536870912", 1) == SizeToken(".5", "gb", 1))
+    check(Token(Tk.Number, "1", 1) == SizeToken("0.0009765625", "kb", 1) && Token(Tk.Number, "0", 1) == SizeToken("0.0", "gb", 1) && Token(Tk.Number, "10737418240000000000", 1) == SizeToken("10000000000", "gb", 1))
+    check(Token(Tk.Unit, "inexact byte", 1) == SizeToken("1.3", "kb", 1) && Token(Tk.Unit, "inexact byte", 1) == SizeToken("0.00001", "kb", 1))
+    check(Verdict("byte b = 0kb\nlong x = 3gb\nprint(b)\nprint(x)\nprint(-4kb)\n") == "ok true" && Verdict("int x = 2gb\nprint(x)\n") == "1 constant-overflow")
+    check(Verdict("print(1.3kb)\n") == "1 inexact-literal" && Verdict("print(1e3kb)\n") == "1 syntax" && Verdict("print(0x4kb)\n") == "1 syntax")
+}
+
+test "an enum stands over several lines, with a comma after its last value or none (D12, L4)" {
+    check(Verdict("enum Color \{\n    Red,\n    Green\n    ,\n\n    Blue,\n}\nprint(Color.Blue)\n") == "ok true" && Verdict("enum Color \{ Red, Green, }\nprint(Color.Green)\n") == "ok true")
+    check(Verdict("enum Color \{\n    Red =\n        1,\n    Green = -\n        2\n}\nprint(Color.Green.Number)\n") == "ok true")
+    check(Verdict("enum Color \{\n    Red\n    Green\n}\nprint(Color.Red)\n") == "3 not supported")
+}
+
+test "an error in an enum's numbers names the line of the value or of the number (D20)" {
+    check(Verdict("enum E \{\n    A = 1,\n    B\n}\nprint(E.A)\n") == "3 enum-number" && Verdict("enum E \{\n    A = 1,\n    B = 2,\n    C =\n        1\n}\nprint(E.A)\n") == "5 enum-number")
+    check(Verdict("enum E \{\n    A = 1,\n    B, C\n}\nprint(E.A)\n") == "3 enum-number" && Verdict("enum E \{\n    A = 1,\n    B,\n    C\n}\nprint(E.A)\n") == "4 not supported")
+}

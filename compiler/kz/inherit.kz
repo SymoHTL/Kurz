@@ -5,7 +5,7 @@
 // the block and of the table of the class the instance was made of (Paired), as Rust lays out `Rc<dyn Trait>` and the C# emitter's
 // `Layout.Fat` does; a value of a class no other derives from is the address alone, since its type says what the instance is.
 
-Heir NoKin() => Heir("", 0, false, false, List<Expr>(), List<Field>(), List<string>(), List<string>(), List<Upper>(), false, false)
+Heir NoKin() => Heir("", 0, false, false, List<Expr>(), List<Field>(), List<string>(), List<string>(), List<Upper>(), false, false, List<int>())
 
 // K6: whether the class has a base or a class derived from it, so that its methods take the pair as `this`.
 bool Related(Emit e, string id) => e.Derived.ContainsKey(id) || TheRecord(e, id).Kin.Base != ""

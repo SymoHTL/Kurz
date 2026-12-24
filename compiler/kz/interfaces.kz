@@ -172,7 +172,7 @@ void | Fail Fulfilled(Emit e, Record r, string face, Function m) {
     }
 
     f = e.Functions[at]
-    if !f.Pub {
+    if !Public(e, f) {
         return Fail(f.Line, "interface-method-private", "`{name}` implements the method of `{face}` and has no `pub`: a method that implements one of an interface is written `pub` (K7)")
     }
 }
@@ -199,8 +199,31 @@ int Implementer(Emit e, string id, string name) {
         return at
     }
 
-    return Seen(e, TheRecord(e, id).Kin.Base, name)
+    mut found = Seen(e, TheRecord(e, id).Kin.Base, name)
+    while found >= 0 && !Public(e, e.Functions[found]) {
+        above = TheRecord(e, OwnerOf(e.Functions[found])).Kin.Base
+        found = -1
+        if above != "" {
+            found = Seen(e, above, name)
+        }
+    }
+
+    return found
 }
+
+// K7: the place of the method a call through an interface runs for the class: the nearest one of the name where it is marked `override`, `pub`
+// or not, since it stands in the place of the one it overrides, else the one that implements the interface's (Implementer).
+int Reached(Emit e, string id, string name) {
+    at = FindFunction(e, "{id}.{name}")
+    if at >= 0 && Has(TheRecord(e, OwnerOf(e.Functions[at])).Kin.Override, name) {
+        return at
+    }
+
+    return Implementer(e, id, name)
+}
+
+// F9: whether a method of a class is marked `pub`, where `internal` does not do (K7, A9).
+bool Public(Emit e, Function f) => f.Pub && !TheRecord(e, OwnerOf(f)).Kin.Inner.Contains(f.Line)
 
 // K6: the pair of the address of an instance's block and a table.
 string Joined(Emit e, string place, string table) {
@@ -258,7 +281,7 @@ void FaceBody(Emit e, string key) {
         if Related(e, names[2]) {
             parts.Add("ptr {OtherHelper(e, "via.{name}", type)}")
         } else {
-            parts.Add("ptr {Symbol(e, e.Functions[Implementer(e, names[2], name)])}")
+            parts.Add("ptr {Symbol(e, e.Functions[Reached(e, names[2], name)])}")
         }
     }
 
@@ -269,7 +292,7 @@ void FaceBody(Emit e, string key) {
 void ViaBody(Emit e, string key) {
     names = key.Split(".")
     type = RecordType(names[2])
-    f = e.Functions[Implementer(e, names[2], names[1])]
+    f = e.Functions[Reached(e, names[2], names[1])]
     mut parameters = ["ptr %a0"]
     mut given = ["%stage1.obj {Paired(e, type, "%a0")}"]
     for k in 1..<f.Params.Count {
@@ -457,7 +480,7 @@ string | Fail OwnText(Emit e, Value v, int line) {
         Open(e, own)
         if at >= 0 && !IsStatic(e.Functions[at]) {
             f = e.Functions[at]
-            if f.Property || f.Params.Count != 1 || f.Type != StringType() || (!f.Pub && OwnerOf(f) != id) {
+            if f.Property || f.Params.Count != 1 || f.Type != StringType() || (!Public(e, f) && OwnerOf(f) != id) {
                 return Unsupported(line, "the text of a thrown instance one of whose classes has a `Text` other than its `string Text()` (O7)")
             }
 

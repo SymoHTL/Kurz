@@ -443,7 +443,7 @@ void | Fail Showable(Emit e, Type type, int line) {
             return Unsupported(line, "a `Text` method of other parameters or another result than `string Text()`")
         }
 
-        if !f.Pub {
+        if !Public(e, f) {
             return Fail(line, "not-visible", "the `Text()` of `{TypeName(type)}` has no `pub` (A9)")
         }
 
