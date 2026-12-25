@@ -293,6 +293,14 @@ bool | Fail Computed(Emit e, Expr x, Type want, Map<string, int> names, int line
             return !made.Ir.StartsWith("%")
         }
         Call c => return ComputedCall(e, c, names, line)
+        Either c => {
+            // a side that is a lambda reads what it captures
+            if ReadsVariable(e, x) || !Computed(e, c.Then, want, names, line) {
+                return false
+            }
+
+            return Computed(e, c.Else, want, names, line)
+        }
         Interp => return false
         else => { }
     }
@@ -327,8 +335,14 @@ bool | Fail ComputedCall(Emit e, Call c, Map<string, int> names, int line) {
 
     slots = SlotsOf(r)
     found = Matched(c.Line, c.Args, slots, 0)
-    for k in 0..<c.Args.Count {
-        if !Computed(e, found.Args[k], slots[found.Places[k]].Type, names, line) {
+    for k in 0..<found.Args.Count {
+        mut known = names
+        if k >= c.Args.Count {
+            // D11: a default reads no name of the use
+            known = Map<string, int>()
+        }
+
+        if !Computed(e, found.Args[k], slots[found.Places[k]].Type, known, line) {
             return false
         }
     }

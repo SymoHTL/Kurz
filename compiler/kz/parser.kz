@@ -568,7 +568,7 @@ Expr | Fail TestWords(Cursor c, int line) {
             TestTags(c, line)
         } else {
             reason = Take(c)
-            // a reason of several lines, a `"""` block, ends on a line after its own
+            // a reason of several lines, a `"""` block, ends on a line after its own; a compiler that reads none says so before
             if reason.Kind != Tk.Text || reason.Text == "" || Peek(c).Line != reason.Line {
                 return Fail(line, "syntax", "`skip` takes its reason, a string literal of one line with no hole and at least one character (Y18)")
             }

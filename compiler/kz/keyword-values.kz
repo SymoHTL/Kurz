@@ -11,7 +11,12 @@ bool UseStarts(List<Token> tokens, int at, bool bare) {
         return false
     }
 
-    if before.Kind != Tk.Word && !Has(["=", "(", "[", ",", "+", "-", "/", "%", "==", "!=", "<=", ">=", "&&", "||", "??", "!"], before.Text) {
+    compares = IsSign(before, "<") || IsSign(before, ">")
+    if compares && (bare || IsSign(tokens[at + 1], "(")) {
+        return false // the word may be a type's argument or, after one, the name of what is declared
+    }
+
+    if before.Kind != Tk.Word && !compares && !Has(["=", "(", "[", ",", "+", "-", "*", "/", "%", "==", "!=", "<=", ">=", "&&", "||", "??", "!"], before.Text) {
         return false
     }
 

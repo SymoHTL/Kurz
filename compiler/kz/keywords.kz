@@ -1093,7 +1093,8 @@ List<Token> | Fail UseTokens(Cursor c, Keyword k, int line, Map<string, int> fil
 }
 
 // J3: matches the use after its word, on `line`, against the pattern: the variables of its expression slots, the names its name slots and type
-// slots stand for, its blocks and the parts it leaves out. A function of its own, off the path the uses nest through (ParseStatement).
+// slots stand for, its blocks and the parts it leaves out. A function of its own: a use in a template nests through none of its frame, one in a block or an expression
+// given to a use through all of it (ParseStatement).
 void | Fail MatchUse(Cursor c, Keyword k, int line, bool valued, mut List<Stmt> items, mut Map<string, string> renames, mut Map<string, int> fills, mut List<Block> given, mut List<int> left) {
     for e in k.Pattern {
         if e.Kind == 5 {

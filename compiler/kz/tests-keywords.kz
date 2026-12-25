@@ -262,7 +262,12 @@ test "a use as an expression that its statement does not evaluate first is not r
     check(Verdict("{k}int F() \{\n    v = k \{\n        return 2\n    }\n    return v\n}\nprint(F() + n)\n") == "10 not supported")
     check(Verdict("{k}keyword more \{\n    seven\n}\nprint(more)\n") == "12 not supported")
     check(Verdict("{k}keyword f <int a> \{\n    () => a\n}\ng = f 3\nprint(g())\n") == "12 not supported")
-    // a word that names a parameter is a name
+    // after every operator that compares or calculates, the refusal names the use
+    for sign in ["+", "*", "<", ">"] {
+        check(ErrorText("keyword twice <int a> \{\n    a * 2\n}\nx = 5\nprint(x {sign} twice 3)\n").Contains("does not evaluate first"))
+    }
+
+    // the word as a lambda's parameter or in the place of a parameter's type is not read
     check(Verdict("{k}f = (seven) => 1\n") == "9 not supported")
     check(Verdict("{k}void F(seven a) \{\n    print(1)\n}\n") == "9 not supported")
 }
@@ -318,6 +323,9 @@ test "the uses of a keyword fill the list its declaration names, read-only data 
 }
 
 test "an entry is a value the build computes, of a use that stands alone at the top level (J12)" {
+    // a field's default is read as an argument is, and so is a lambda on a side of a conditional
+    check(Verdict("data Q(int A) \{\n    pub int B = 4\n}\ndata P(int X, Q Y = Q(3))\nkeyword p <int x> into ps \{\n    P(X: x)\n}\nList<P> ps\np 1\nprint(ps[0].X)\n") == "9 not supported")
+    check(Verdict("data F(int V, () => int G)\nkeyword p <int x> into ps \{\n    y = x\n    F(V: x, G: true ? () => y : () => 1)\n}\nList<F> ps\np 1\nprint(ps.Count)\n") == "7 keyword-entry-value")
     n = "keyword n <int a> into xs \{\n    a\n}\n"
     // the list: `mut`, of another type, with a value, declared nowhere
     check(Verdict("{n}mut List<int> xs\nprint(1)\n") == "4 keyword-entry")

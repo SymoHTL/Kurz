@@ -397,7 +397,7 @@ Function | Fail CopyFor(Emit e, Call c) {
             depth = ThisCopy(e).Depth + 1
         }
 
-        if depth > 64 {
+        if depth >= 64 {
             return Unsupported(line, "a chain of more than 64 copies of generic functions (T34)")
         }
 
