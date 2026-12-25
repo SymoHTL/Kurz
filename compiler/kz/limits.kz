@@ -103,7 +103,7 @@ void MembersThrough(Emit e, string name, string limit) {
             e.Opaque["{name}.{id}"] = 4
         } else if own < 0 || !e.Functions[own].Pub || IsStatic(e.Functions[own]) {
             e.FunctionAt["{name}.{id}"] = at
-        } else if SameMembers(e.Functions[own], f) {
+        } else if (e.Opaque["{name}.{id}"] ?? 0) != 3 && SameMembers(e.Functions[own], f) {
             e.Opaque["{name}.{id}"] = 2
         } else {
             e.Opaque["{name}.{id}"] = 3

@@ -609,13 +609,18 @@ Type WeighedType(Emit e, Expr written) {
             }
         }
         Either c => {
-            // T40: the type both sides have, a side of literals alone that of the other
+            // T40: the type both sides have, a side of literals alone that of the other, but for a literal of a real type beside an
+            // integer (`c ? i : 0.5`), whose type the whole has where the integer widens to it, as EmitEither gives it
             then = ArgumentType(e, c.Then)
             other = ArgumentType(e, c.Else)
-            if then == other || (Literal(c.Else) && !Literal(c.Then) && IsInteger(then)) {
+            if then == other || (Literal(c.Else) && !Literal(c.Then) && IsInteger(then) && !IsReal(other)) {
                 type = then
-            } else if Literal(c.Then) && !Literal(c.Else) && IsInteger(other) {
+            } else if Literal(c.Then) && !Literal(c.Else) && IsInteger(other) && !IsReal(then) {
                 type = other
+            } else if IsInteger(then) && IsReal(other) && Assignable(e, then, other) {
+                type = other
+            } else if IsInteger(other) && IsReal(then) && Assignable(e, other, then) {
+                type = then
             }
         }
         else => type = NoType()

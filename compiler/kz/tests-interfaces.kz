@@ -18,6 +18,9 @@ test "a class in a chain holds its tables for its interfaces in its own (K6, K7)
     check(Verdict(program) == "ok true")
     check(Writes(program, "ptr @\"stage1.face.Named.Dog\"]"))
     check(Writes(program, "ptr @\"stage1.via.Name.Dog\"]"))
+    // an override without `pub` that a class inherits is the one the interface reaches
+    inherited = "interface I \{\n    int N()\n}\nclass A(int X) : I \{\n    pub virtual int N() => 1\n}\nclass B(int Y) : A(1) \{\n    override int N() => 2\n}\nclass C(int Z) : B(2)\nI i = C(3)\nprint(i.N())\n"
+    check(WritesWithin(inherited, "define internal i32 @\"stage1.via.N.C\"(ptr %a0)", "call i32 @\"f.B.N."))
 }
 
 test "a class has each method of its interfaces, `pub`, of one signature, its own or inherited (K7)" {

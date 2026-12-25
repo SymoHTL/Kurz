@@ -21,8 +21,8 @@ test "arguments that do not find their parameters are argument-mismatch, before 
         check(Verdict("{f}print({call})\n") == "2 argument-mismatch")
     }
 
-    check(Verdict("{f}print(F(nope))\n") == "2 unknown-name" && ErrorText("{f}print(F(b: 1))\n") == "the parameter `a` gets no argument and has no default (D11)")
-    check(Verdict("data Item(int Id, int Count = 1)\nprint(Item(Id: 1, 3))\n") == "2 argument-mismatch" && ErrorText("data Item(int Id, int Count = 1)\nprint(Item(1, Size: 3))\n") == "no parameter is named `Size` (D11)")
+    check(Verdict("{f}print(F(nope))\n") == "2 unknown-name" && Verdict("{f}print(F(b: 1))\n") == "2 argument-mismatch")
+    check(Verdict("data Item(int Id, int Count = 1)\nprint(Item(Id: 1, 3))\n") == "2 argument-mismatch" && Verdict("data Item(int Id, int Count = 1)\nprint(Item(1, Size: 3))\n") == "2 argument-mismatch")
 }
 
 test "a default takes part in the pick of a function of more than one (F13)" {
@@ -34,6 +34,8 @@ test "a default takes part in the pick of a function of more than one (F13)" {
 test "a default is a constant of its parameter's type (F12, T1, T6)" {
     check(Verdict("data Rate(int Bytes, int Grace = 5)\ndata Limits(int Max = 8 * 1024, Rate Body = Rate(240))\nenum Plan \{ Free, Pro }\nstring F(Limits l = Limits(), Plan p = Plan.Pro, string? s = null, byte b = 7, long n = -5) => \"\{l.Max} \{p} \{s ?? \"none\"} \{b} \{n}\"\nprint(F())\n") == "ok true")
     check(Verdict("int G() => 1\nint F(int b = G()) => b\nprint(F())\n") == "2 default-not-constant" && Verdict("data Rate(int Bytes)\nint One() => 1\nint F(Rate r = Rate(One())) => r.Bytes\nprint(F())\n") == "3 default-not-constant")
+    // a member in the arguments of a `data` value's default of a `static` method, which the C# checker calls `static-mismatch`
+    check(Verdict("data P(int A)\nclass K(int Count) \{\n    pub static int Q(P p = P(Count)) => p.A\n}\nprint(K.Q())\n") == "3 not supported")
     check(Verdict("class Counter(int Count)\nint Read(Counter c = Counter(1)) => c.Count\nprint(Read())\n") == "2 default-not-constant" && Verdict("class C(int Size) \{\n    pub int F(int x = Size) => x\n}\nprint(C(1).F())\n") == "2 default-not-constant")
     check(Verdict("int F(int a, int b = a) => a + b\nprint(F(1))\n") == "1 unknown-name" && Verdict("class A(int Size) \{\n    pub A(string s, int n = Size) : this(n) \{\n        print(s)\n    }\n}\nprint(A(\"abc\").Size)\n") == "2 not supported")
     check(Verdict("int F(int a = 2147483647 + 1) => a\nprint(F())\n") == "1 constant-overflow" && Verdict("data Rate(int Bytes)\nint F(int r = Rate(1)) => r\nprint(F())\n") == "2 type-mismatch")

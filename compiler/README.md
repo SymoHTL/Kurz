@@ -786,7 +786,7 @@ constructor without arguments run first where none is written (K14); `==` of two
 made both and that class finds them equal (K13), with the base's `equal by` and the class's own after it (K15); and the text of the
 instance's own class (A9). Its errors are `hides-member`, `override-without-virtual`, `override-return-type`, `base-field-clash` (K11,
 K16, K17), `no-primary-constructor` (K16), `argument-mismatch` where the base has no constructor without arguments (K14), and for a
-private method or constructor of a base `not-visible` (F9). A member marked `internal` is seen in its folder, so everywhere in a program, by a derived
+private method or constructor of a base `not-visible` (F9). A member marked `internal` is seen in its folder, so everywhere in a program of one folder, by a derived
 class too, and `pub` beside it is `syntax`; it implements no method of an interface (`interface-method-private`, K7), and a `Text()` so marked is
 `not-visible` to `print` and to a hole (F9, A9). It reads an interface with the signatures of its
 methods (K7), a class that names one or more after `:`, after its base where it has one, each method of theirs its own or an inherited
@@ -1063,8 +1063,8 @@ the count of those it numbered on that neither the line nor an earlier type hold
 that names a type without its number, with a message that names the line. To every other
 construct and every other error, a base of a `data` type that is generic, a class or a type of the standard library, arguments after
 a base, a field in the body of a `data` type without parentheses, a method with the name of one of a base and other parameters, and
-the text of a value whose type a type derives from that holds a file, a socket or a value with a `Text()`, or declares a `Text()` without `pub` (D6, D16, A9), among them, a default value that is an operation on values of an enum or of `flags`, a list literal or a case of a union or of a nullable type
-other than `null`, one that names a generic function or type, one of a `mut` parameter, one of a parameter whose type names a type parameter, one of a `static` method that names a member of its class, one that names a type in a folder a program uses,
+the text of a value whose type a type derives from that holds a file, a socket or a value with a `Text()`, or declares a `Text()` without `pub` (D6, D16, A9), among them, a default value that is an operation on values of an enum or of `flags`, a list literal, a literal that is a case of a union or a value
+other than `null` for a nullable type, one that names a generic function or type, one of a `mut` parameter, one of a parameter whose type names a type parameter, one of a `static` method that names a member of its class, one that names a type in a folder a program uses,
 one on a field that the short form passes to the base (K16), an argument by name in a call of a member of the standard library or of a function value, or after the base of a class, of generics a class, a method, a union and an interface with type
 parameters, a type as the default of a type parameter, a type parameter that holds a constant of an integer type of fewer than 32 bits, whose name
 starts with a small letter or is that of a type of the file, and one of a `data` type (T35), a constant type parameter before a `.`, a floating-point
