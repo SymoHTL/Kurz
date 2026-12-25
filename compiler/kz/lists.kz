@@ -212,11 +212,37 @@ Value | Fail NewList(Emit e, Call c) {
     return Value(type, "null", true)
 }
 
+// M11, T27: whether an expression is `[]`, or a list literal of such items alone, which gives no type of its own.
+bool EmptyOnly(Expr x) {
+    if !IsListLiteral(x) {
+        return false
+    }
+
+    for i in ItemsOf(x) {
+        if !EmptyOnly(i) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// M11, T27: the error of such an expression where nothing gives its items a type, at the first `[]` in it.
+Fail NoItemType(Expr x) {
+    items = ItemsOf(x)
+    if items.Count > 0 {
+        return NoItemType(items[0])
+    }
+
+    return Fail(LineOf(x), "cannot-infer", "`[]` gives no type of its items where no list type stands (M11, T27)")
+}
+
 // M11: `[a, b, c]`, its items run in order, each counted and held by the statement, which hands it to the list, then one block
 // with room for all of them, as the C# emitter's `EmitListLiteral` makes it. The literal takes the list type that stands there, or
 // the one list type among the cases of a union that stands there, and each item is read under its item type, an item of another
 // type `type-mismatch`; where no list type stands, the items give it, the base where `data`
-// types derive from one among them (T27, D6), `[]` and items of no one type `cannot-infer`. Items of two integer types, a
+// types derive from one among them (T27, D6), `[]` and items of no one type `cannot-infer`. An item that is `[]`, or a list of such
+// alone, takes the type the other items give and is read after them (EmptyOnly). Items of two integer types, a
 // `byte` among them, and of a union beside another type are not read.
 Value | Fail ListLiteral(Emit e, Call c, Type want) {
     mut Type type = NoType()
@@ -237,7 +263,7 @@ Value | Fail ListLiteral(Emit e, Call c, Type want) {
 
     if c.Args.Count == 0 {
         if type == NoType() {
-            return Fail(c.Line, "cannot-infer", "`[]` gives no type of its items where no list type stands (M11, T27)")
+            return NoItemType(c)
         }
 
         return Value(type, "null", true)
@@ -246,13 +272,27 @@ Value | Fail ListLiteral(Emit e, Call c, Type want) {
     mut item = ItemType(e, type)
     mut values = List<Value>()
     mut taken = List<string>()
+    mut empties = List<int>()
     for x in c.Args {
         mut Type wanted = NoType()
         if type != NoType() {
             wanted = item
+        } else if EmptyOnly(x) {
+            empties.Add(values.Count)
+            values.Add(Value(NoType(), "null", true))
+            continue
         }
 
-        v = Given(e, x, wanted)
+        v = Given(e, x, wanted) else {
+            Fail f => {
+                // beside an item with an error of its own `[]` has its own too, and the first line is the one said
+                if f.Id != "" && empties.Count > 0 && LineOf(c.Args[empties[0]]) < f.Line {
+                    return NoItemType(c.Args[empties[0]])
+                }
+
+                return f
+            }
+        }
         if v.Type == VoidType() {
             return Unsupported(LineOf(x), "an item of a list that is a call with no value")
         }
@@ -272,10 +312,23 @@ Value | Fail ListLiteral(Emit e, Call c, Type want) {
     }
 
     if type == NoType() {
-        item = values[0].Type
+        mut given = List<Value>()
+        mut literals = true
+        for i in 0..<values.Count {
+            if values[i].Type != NoType() {
+                given.Add(values[i])
+                literals = literals && OfLiterals(c.Args[i])
+            }
+        }
+
+        if given.Count == 0 {
+            return NoItemType(c)
+        }
+
+        item = given[0].Type
         mut numbers = true
         mut unions = false
-        for v in values {
+        for v in given {
             if v.Type != item && (!IsInteger(v.Type) || !IsInteger(item)) {
                 numbers = false
             }
@@ -287,7 +340,7 @@ Value | Fail ListLiteral(Emit e, Call c, Type want) {
 
         // T27, D6: items of `data` types of which one is the base of the others have the base's
         mut types = List<Type>()
-        for v in values {
+        for v in given {
             types.Add(v.Type)
         }
 
@@ -302,11 +355,21 @@ Value | Fail ListLiteral(Emit e, Call c, Type want) {
                 return Unsupported(c.Line, "a list of items of more than one type where no list type stands")
             }
 
+            // T27: beside literals alone the error is the one of `[]`, as the C# checker says it
+            if literals && empties.Count > 0 {
+                return NoItemType(c.Args[empties[0]])
+            }
+
             return Fail(c.Line, "cannot-infer", "the items of the list have no one type where no list type stands (M11, T27)")
         }
 
+        for i in empties {
+            values[i] = Given(e, c.Args[i], item)
+            taken.Add(values[i].Ir)
+        }
+
         for i in 0..<values.Count {
-            if types[i] != item {
+            if values[i].Type != item {
                 values[i] = Coerce(e, values[i], item, c.Line)
             }
         }

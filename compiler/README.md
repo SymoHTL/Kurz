@@ -716,8 +716,8 @@ expression slots with nothing between, a group that names no one part or that no
 word declared twice `keyword-redefined` (J9), a use that does not match `keyword-no-match` (J3), a name of the template that a variable or a member around the use
 takes `unknown-name` there (J7), and a declaration without the grant `keywords` `keyword-grant` (J10). It reads lists (M9, M11): `List<T>` and `Bytes`, a
 `List<byte>`, of every type it reads, lists among them, made by `List<T>()` and `Bytes()` and by a literal `[a, b]`, which takes
-the list type that stands there or the one list type among the cases of a union there, and else the type of its items, `[]` and
-items of no one type `cannot-infer` (T27), but items of more than one type that are all integers, a `byte` among them, or among
+the list type that stands there or the one list type among the cases of a union there, and else the type of its items, which an
+item that is `[]` takes from the others, `[]` alone and items of no one type `cannot-infer` (T27), but items of more than one type that are all integers, a `byte` among them, or among
 which a union stands, which it says `not supported` to, a `..` before an item `syntax` and an item past a `byte` `constant-overflow`; a list's
 `Count`, its item `xs[i]` and its part `xs[a..<b]` and `xs[a..b]`, at positions of an `int`, a `long` or a `byte`, whose position
 outside the items raises `index-out-of-range` and whose end before its start `reversed-range-at-run-time`, or `reversed-range`
