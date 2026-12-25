@@ -741,7 +741,8 @@ public static partial class Command
     /// an actor made, called, sent a message and shown (U2, U4, U6, U10), its heap, its record, its messages and their replies, the copies that
     /// cross to it and the settings read at the start of a program with one, <c>rt.common.ActorNew.</c>, <c>rt.common.Enqueue.</c>,
     /// <c>rt.common.CopyPush.</c>, <c>rt.common.LogFilter.</c> and their siblings; the one actor of a <c>per node</c> type, found or started at a
-    /// message to its name (U51, U52), <c>rt.common.PerFind.</c>, <c>rt.common.PerStarted.</c> and <c>rt.common.PerBuilt.</c>; a block of
+    /// message to its name (U51, U52), <c>rt.common.PerFind.</c>, <c>rt.common.PerStarted.</c> and <c>rt.common.PerBuilt.</c>; the heap
+    /// of the root's jobs, which a use of <c>every</c> takes (J15), <c>rt.common.JobSideHeap.</c>; a block of
     /// <c>on crash</c> (U28 to U30), the thrown value kept, the decision and the texts of the crash, <c>rt.common.Thrown.</c>,
     /// <c>rt.common.Decide.</c>, <c>rt.common.TextAt.</c> and <c>rt.common.ChainText.</c>; the block of an <c>attempt</c> (U46), its child made, its reply read
     /// and the end of its children and of the message of its crash, <c>rt.common.AttemptNew.</c>, <c>rt.common.Attempted.</c>,
@@ -804,6 +805,7 @@ public static partial class Command
         + "within i.Elapsed {\n    print(n)\n}\n"
         + "guarded = spawn RuntimeIrActor(s) on crash (e) {\n    print(e.Chain)\n    restart\n}\nprint(guarded.Take())\n"
         + "tried = attempt { n } else {\n    Crashed => 0\n}\nprint(tried)\n"
+        + "every 1h {\n    print(n)\n}\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n"
         + "if args.Count < n {\n    throw s\n}\n";
 

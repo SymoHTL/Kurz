@@ -67,7 +67,7 @@ void | Fail FindKeywords(Cursor c) {
 }
 
 // J1, J9: the declaration that starts at the token, and the place of the `}` that closes its template; one of the library's (`library`) is found by
-// neither its place nor its word in the file (TakeRetry).
+// neither its place nor its word in the file (TakeWord).
 int | Fail FindKeyword(Cursor c, int start, bool library) {
     word = c.Tokens[start + 1]
     mut open = start + 2
@@ -1056,9 +1056,12 @@ Expansion | Fail FillKeyword(Cursor c, Keyword k, bool valued) {
     mut fills = Map<string, int>()
     mut given = List<Block>()
     mut left = List<int>()
-    if c.Words.Fixed.ContainsKey(StdRetry()) && word.Text == "retry" {
+    if word.Text == "retry" && c.Words.Fixed.ContainsKey(StdKey(word.Text)) {
         fills[Std()] = 1
         renames["RetryCount"] = RetryCheck()
+    } else if word.Text == "every" && c.Words.Fixed.ContainsKey(StdKey(word.Text)) {
+        EveryOptions(c, word.Line)
+        renames["EveryInterval"] = EveryCheck()
     }
 
     MatchUse(c, k, word.Line, valued, mut items, mut renames, mut fills, mut given, mut left)

@@ -297,8 +297,8 @@ bool KeyedAfter(Bytes source, int from) {
     return false
 }
 
-// J14: whether `retry`, which ends before `at`, may start a use there: no type and no `.` stands before it, and an expression or a `\{` may after
-// it on its line, which StartsRetry reads.
+// J14, J15: whether `retry` or `every`, which ends before `at`, may start a use there: no type and no `.` stands before it, and an expression or a `\{` may after
+// it on its line, which StartsStd reads.
 bool MayRetry(Bytes source, int at, List<Token> tokens) {
     if tokens.Count > 0 && IsWord(tokens[tokens.Count - 1], "keyword") {
         return true // J9: a declaration of it, the library's or a refused one
@@ -735,7 +735,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
             // J1, J2: `keyword` first on its line, and `as`, a fixed word of a pattern and of its uses
             keys = word == "keyword" && (tokens.Count == 0 || tokens[tokens.Count - 1].Kind == Tk.Newline)
-            tries = word == "retry" && MayRetry(source, at, tokens)
+            tries = (word == "retry" || word == "every") && MayRetry(source, at, tokens)
             keyed = keyed || keys || tries
             if keys {
                 heading = true

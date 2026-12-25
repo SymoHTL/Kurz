@@ -174,7 +174,7 @@ bool StartsStatement(Cursor c, Token t) {
         return false
     }
 
-    return c.Fills.ContainsKey(t.Text) || c.Words.At.ContainsKey(t.Text) || Has(["if", "while", "for", "return", "break", "continue", "throw", "match", "mut", "weak", "raw", "asm", "naked", "use", "extern", "check", "test", "keyword", "enum", "flags", "data", "class", "interface", "closed", "union", "pub", "internal", "static", "thread", "void", "attempt", "parallel", "every", "retry", "within"], t.Text)
+    return c.Fills.ContainsKey(t.Text) || c.Words.At.ContainsKey(t.Text) || Has(["if", "while", "for", "return", "break", "continue", "throw", "match", "mut", "weak", "raw", "asm", "naked", "use", "extern", "check", "test", "keyword", "enum", "flags", "data", "class", "interface", "closed", "union", "pub", "internal", "static", "thread", "void", "attempt", "parallel", "every", "retry", "within", "send"], t.Text)
 }
 
 // Whether an expression is a statement too, a call or a `loop`.

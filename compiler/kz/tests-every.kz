@@ -1,0 +1,61 @@
+// ---- `every` (J15) ------------------------------------------------------------------------------------------------------------------------
+
+// The library's part a crash reads, its `every` and the actor it spawns, as `std/` declares them, but for the time an `EveryJob` waits.
+string EveryLibrary() => "{CrashLibrary()}\nkeyword every <duration interval> [per node] <detached block body> \{\n    EveryInterval(interval)\n    job = spawn EveryJob(interval, () => \{\n        body\n    })\n    send job.Tick()\n}\n\nvoid EveryInterval(duration interval) \{\n}\n\nactor EveryJob(duration Interval, () => void Body) \{\n    mut duration due = Interval\n\n    pub void Tick() \{\n        send Tick()\n        Body()\n        due = due + Interval\n    }\n}\n"
+
+// The first line of the verdict on a program with that library: the file, the line and the id, or `ok`.
+string Every(string text) => StdVerdict(text, EveryLibrary(), "").Split(":")[0]
+
+test "a use of every is a statement of the top-level code, with or without `per node` (J15)" {
+    check(Every("every 5s \{\n    print(1)\n}\n") == "ok")
+    check(Every("every 5s per node \{ print(1) }\n") == "ok")
+    check(Every("n = 5\nevery 1min \{\n    print(n)\n}\nprint(n)\n") == "ok")
+    check(Every("for i in 1..3 \{\n    every 5s \{\n        print(i)\n    }\n}\n") == "ok")
+    check(Every("wait = 5s\nif wait > 1s \{\n    every wait + 1s \{ print(1) }\n}\n") == "ok")
+    // the names of the template are none of the program's
+    check(Every("job = 5\nevery 5s \{ print(1) }\nprint(job)\n") == "ok")
+    check(Every("int EveryInterval(int n) => n\nevery 5s \{ print(1) }\nprint(EveryInterval(2))\n") == "ok")
+}
+
+test "the job of a use of every is the root's, and its interval is held as the program runs (J15)" {
+    used = "every 5s \{ print(1) }\n"
+    check(StdVerdict(used, EveryLibrary(), "every-interval") == "ok")
+    check(StdVerdict(used, EveryLibrary(), "call ptr @\"rt.common.JobSideHeap.\"()") == "ok")
+    check(StdVerdict(used, EveryLibrary(), "call void @\"rt.common.PerBuilt.\"(ptr ") == "ok")
+    // an actor of the program's own is not
+    own = "actor A(int Start) \{\n    pub void Say() \{\n        print(Start)\n    }\n}\na = spawn A(1)\nsend a.Say()\n"
+    check(StdVerdict(own, EveryLibrary(), "rt.common.ActorBuilt.") == "ok")
+    check(StdVerdict(own, EveryLibrary(), "call ptr @\"rt.common.JobSideHeap.\"()") != "ok")
+    check(StdVerdict(own, EveryLibrary(), "every-interval") != "ok")
+}
+
+test "a use of every that its pattern does not match, or whose block does not fit (J3, J6, J15)" {
+    check(Every("every 5s\n") == "a.kz 1 keyword-no-match")
+    check(Every("every 5s per cluster \{ print(1) }\n") == "a.kz 1 keyword-no-match")
+    check(Every("print(1)\nevery \"five\" \{ print(1) }\n") == "a.kz 2 type-mismatch")
+    check(Every("for i in 1..3 \{\n    every 5s \{\n        print(i)\n        break\n    }\n}\n") == "a.kz 4 keyword-jump")
+    check(Every("mut n = 5\nevery 5s \{\n    n = 6\n}\nprint(n)\n") == "a.kz 3 capture-assign")
+    check(Every("class Box(mut int Items)\nb = Box(1)\nevery 5s \{\n    print(b.Items)\n}\n") == "a.kz 3 send-needs-word")
+}
+
+test "where this compiler does not read a use of every (J15)" {
+    for word in ["after 1s", "overlap", "catchup", "on x"] {
+        check(Every("every 5s {word} \{ print(1) }\n") == "a.kz 1 not supported")
+    }
+
+    // outside the top-level code
+    check(Every("void F() \{\n    every 5s \{ print(1) }\n}\nF()\n") == "a.kz 2 not supported")
+    check(Every("f = () => \{\n    every 5s \{ print(1) }\n}\nf()\n") == "a.kz 2 not supported")
+    // in the block of an `attempt` of the top-level code, and not in one of a function
+    check(Every("attempt \{\n    every 5s \{ print(1) }\n} else \{\n    Crashed => print(2)\n}\n") == "ok")
+    check(Every("void F() \{\n    attempt \{\n        every 5s \{ print(1) }\n    } else \{\n        Crashed => print(2)\n    }\n}\nF()\n") == "a.kz 3 not supported")
+    check(Every("attempt \{\n    print(1)\n} else \{\n    Crashed => \{\n        every 5s \{ print(1) }\n    }\n}\n") == "ok")
+    // in a template of the file, and as a name
+    check(Every("keyword twice <block body> \{\n    every 5s \{ print(1) }\n    body\n}\ntwice \{ print(2) }\n") == "a.kz 2 not supported")
+    check(Every("every = 5\nprint(every)\n") == "a.kz 1 not supported")
+}
+
+test "the last statement of a template may be a send (J4, U6)" {
+    said = "actor A(int Start) \{\n    pub void Say() \{\n        print(Start)\n    }\n}\nkeyword say <int n> \{\n    a = spawn A(n)\n    send a.Say()\n}\nsay 5\n"
+    check(Verdict(said) == "ok true")
+}

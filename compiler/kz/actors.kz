@@ -514,6 +514,11 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
         return Fail(c.Line, "type-mismatch", "`{id}` is declared `per node`: its one actor stands per process and starts at its first message, `{id}.M(...)`, and `spawn` makes none (U51, U14)")
     }
 
+    job = IsRootJob(e, id)
+    if job && !StartsJobs(e, e.CountAt["in function"] ?? 0) {
+        return Unsupported(c.Line, "`every` outside the top-level code, which alone starts a job of `every` (J15)")
+    }
+
     e.Whole = false
     f = e.Functions[PrimaryOf(e, id)]
     values = Handovers(e, f, c.Args, false, c.Line)
@@ -536,7 +541,7 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
     count = CountedAmong(e, types)
     state = BlockIr(id)
     size = StructSize(e, state)
-    spawner = Got(e, "call ptr {Fn(e, "std.HeapCurrent.")}()")
+    spawner = Got(e, "call ptr {Fn(e, job ? "rt.common.JobSideHeap." : "std.HeapCurrent.")}()")
     heap = Got(e, "call ptr {Fn(e, "rt.common.ActorHeapNew.")}(i64 {size})")
     mut given = List<Value>()
     mut kept = List<string>()
@@ -581,11 +586,11 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
 
     made = Got(e, "call ptr {Fn(e, "rt.common.ActorNew.")}(ptr {heap}, i64 {size}, i64 {StackSize(e, id)}, ptr {block}, ptr {ActorName(e, id)})")
     building = Got(e, "call ptr {Fn(e, "rt.common.Building.")}(ptr {made})")
-    Got(e, "call ptr {Fn(e, "std.HeapUse.")}(ptr {heap})")
+    around = Got(e, "call ptr {Fn(e, "std.HeapUse.")}(ptr {heap})")
     StateMade(e, f, made, given)
     Got(e, "call ptr {Fn(e, "rt.common.Building.")}(ptr {building})")
-    Line(e, "  call void {Fn(e, "rt.common.ActorBuilt.")}(ptr {made})")
-    Got(e, "call ptr {Fn(e, "std.HeapUse.")}(ptr {spawner})")
+    Line(e, "  call void {Fn(e, job ? "rt.common.PerBuilt." : "rt.common.ActorBuilt.")}(ptr {made})")
+    Got(e, "call ptr {Fn(e, "std.HeapUse.")}(ptr {around})")
     return ReferenceTo(e, RecordType(id), made)
 }
 

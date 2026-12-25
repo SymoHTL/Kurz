@@ -103,7 +103,7 @@ bool | Fail TakesStd(List<Token> program, Program whole) {
         }
     }
 
-    if DecidesCrash(program) || NamesAttempt(program) {
+    if DecidesCrash(program) || NamesAttempt(program) || NamesWord(program, "every") {
         return true
     }
 
@@ -214,7 +214,7 @@ StdPart StdPartAt(List<Token> tokens, int from, int to) {
         t = tokens[i]
         if IsWord(t, "static") {
             state = true
-        } else if IsWord(t, "data") || IsWord(t, "class") || IsWord(t, "enum") || IsWord(t, "union") || IsWord(t, "interface") {
+        } else if IsWord(t, "data") || IsWord(t, "class") || IsWord(t, "enum") || IsWord(t, "union") || IsWord(t, "interface") || IsWord(t, "actor") {
             return StdPart(i + 1 < to ? tokens[i + 1].Text : "", from, to, false)
         } else if i > from && (IsSign(t, "(") || IsSign(t, "=")) {
             return StdPart(tokens[i - 1].Text, from, to, state)
@@ -284,6 +284,10 @@ List<Token> | Fail StdReached(List<Token> library, List<Token> program, int line
     if DecidesCrash(program) || NamesAttempt(program) {
         wanted["Crashed"] = 1
         wanted["RuntimeErrorOf"] = 1
+    }
+
+    if NamesWord(program, "every") {
+        wanted["EveryJob"] = 1 // J15
     }
 
     mut taken = Map<int, int>()

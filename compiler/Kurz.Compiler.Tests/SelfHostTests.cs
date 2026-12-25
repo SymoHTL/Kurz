@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1627;
+    private static readonly int Floor = 1640;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -4420,7 +4420,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
     /// <summary>
     /// W1 (issue 763): stage 1 checks <c>std/std.kz</c> as the standard library, <c>--library</c>, with the files of each target as its
-    /// folder <c>sys</c>, up to the heading of its <c>retry</c>, whose template and that of <c>every</c> after it stage 1 does not read; the
+    /// folder <c>sys</c>, up to the heading of its <c>retry</c>, whose template and that of <c>every</c> after it stage 1 reads in a program alone; the
     /// control is the same text checked as a program, which declares a generic function of the library beside its own. It is read with the runtime text of
     /// this machine and with that text as a machine of 64-bit Arm has it, whose assembler has no Intel syntax, by which stage 1 tells Arm.
     /// </summary>

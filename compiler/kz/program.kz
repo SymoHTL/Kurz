@@ -238,7 +238,7 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
                 continue
             }
 
-            taken = StdReached(Lex(StdText(source), first), seen, first)
+            taken = StdReached(Lex(LibraryText(source, seen), first), seen, first)
             mut own = Map<string, int>()
             library = ParseProgram(FileReader(taken, first, keywords[i]), mut own, parts)
             FolderTypes(library, mut uses)
@@ -255,7 +255,7 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
         if sources[i].Folder != "" {
             // F10: a file of a folder the program uses, read whole and seen as its functions alone (FolderFunctions)
             mut others = Map<string, int>()
-            TakeRetry(keywords[i], tokens, sources, first)
+            TakeWords(keywords[i], tokens, sources, first)
             read = ParseProgram(FileReader(tokens, first, keywords[i]), mut others, parts)
             if read.Generics.Count > 0 {
                 return Unsupported(read.Generics[0].Of.Line, "a generic function or `data` type in a folder a program uses")
@@ -268,7 +268,7 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
             continue
         }
 
-        TakeRetry(keywords[i], tokens, sources, first)
+        TakeWords(keywords[i], tokens, sources, first)
         program = ParseProgram(FileReader(tokens, first, keywords[i]), mut named, parts)
         seen.AddRange(tokens)
         if Has(allow, Library()) {

@@ -1923,12 +1923,12 @@ Stmt | Fail ParseStatement(Cursor c) {
         return FillKeyword(c, c.Words.All[c.Words.At[t.Text] ?? 0], false)
     }
 
-    if StartsRetry(c) {
-        return FillKeyword(c, RetryWord(c), false)
+    if StartsStd(c) {
+        return FillKeyword(c, StdWord(c), false)
     }
 
-    if IsWord(t, "retry") {
-        return NoRetry(t.Line)
+    if IsStdWord(t) {
+        return NoStdUse(t)
     }
 
     return OtherStatement(c)
@@ -2735,7 +2735,7 @@ bool StartsValue(Cursor c) {
         return true
     }
 
-    if !IsName(t) || IsType(t.Text) || IsSign(after, "=") || IsSign(after, "(") || after.Kind == Tk.Word || DeclaresFieldType(c) {
+    if !IsName(t) || IsType(t.Text) || IsSign(after, "=") || IsSign(after, "(") || after.Kind == Tk.Word || IsWord(t, "every") || DeclaresFieldType(c) {
         return false
     }
 
@@ -3392,12 +3392,12 @@ Expr | Fail ParseAtom(Cursor c) {
         return ParseValuedUse(c, c.Words.All[c.Words.At[Peek(c).Text] ?? 0])
     }
 
-    if StartsRetry(c) && c.Pos > 0 && UseStarts(c.Tokens, c.Pos, false) {
-        return ParseValuedUse(c, RetryWord(c))
+    if IsWord(Peek(c), "retry") && StartsStd(c) && c.Pos > 0 && UseStarts(c.Tokens, c.Pos, false) {
+        return ParseValuedUse(c, StdWord(c))
     }
 
-    if IsWord(Peek(c), "retry") {
-        return NoRetry(Peek(c).Line)
+    if IsStdWord(Peek(c)) {
+        return NoStdUse(Peek(c))
     }
 
     if (IsWord(Peek(c), "List") || IsWord(Peek(c), "Map")) && IsSign(PeekAt(c, 1), "<") {

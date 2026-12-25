@@ -1,15 +1,37 @@
 // ---- the keywords of `std/` (J14) ---------------------------------------------------------------------------------------------------------
 
-// J14: the words of the library's keywords that this compiler reads, `retry` alone, by the place it has among those of a file (Fixed).
-string StdRetry() => "std retry"
+// J14, J15: the words of the library's keywords, each by the place it has among those of a file (Fixed).
+List<string> LibraryWords() => ["retry", "every"]
+
+string StdKey(string word) => "std {word}"
 
 // J14: the count check that the template of `retry` calls, a function of the library no file names, under a name no token of a file has.
 string RetryCheck() => "std/RetryCount"
 
-// The library's first declaration of a keyword, `retry`, where StdText ends, up to the `}` that starts a line.
-Bytes FirstKeyword(Bytes text) {
+// The first place of the bytes `part` in the text from `from` on, -1 where they stand nowhere.
+int PlaceOf(Bytes text, Bytes part, int from) {
+    for i in from..<text.Count {
+        if text[i] != part[0] || i + part.Count > text.Count {
+            continue
+        }
+
+        mut same = true
+        for k in 1..<part.Count {
+            same = same && text[i + k] == part[k]
+        }
+
+        if same {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// The library's declaration that starts at the place, up to the `}` that starts a line.
+Bytes DeclarationAt(Bytes text, int from) {
     mut kept = Bytes()
-    for i in StdText(text).Count..<text.Count {
+    for i in from..<text.Count {
         kept.Add(text[i])
         if text[i] == 125 && text[i - 1] == 10 {
             break
@@ -20,9 +42,9 @@ Bytes FirstKeyword(Bytes text) {
     return kept
 }
 
-bool NamesRetry(List<Token> program) {
+bool NamesWord(List<Token> program, string word) {
     for t in program {
-        if IsWord(t, "retry") {
+        if IsWord(t, word) {
             return true
         }
     }
@@ -30,17 +52,30 @@ bool NamesRetry(List<Token> program) {
     return false
 }
 
-// J14: takes `retry` of the library's source, where the program has it, among the keywords of a file that names it: its template is read as
-// that of a keyword the file declares, but is no declaration of the file's, and an error in it none of the program's.
-void | Fail TakeRetry(Keywords words, List<Token> program, List<Source> sources, int line) {
+// J14, J15: takes the keywords of the library's source, where the program has it, among those of a file that names them: the template of each is
+// read as that of a keyword the file declares, but is no declaration of the file's, and an error in it none of the program's.
+void | Fail TakeWords(Keywords words, List<Token> program, List<Source> sources, int line) {
     last = sources[sources.Count - 1]
-    if last.Folder != Std() || !NamesRetry(program) {
+    if last.Folder != Std() {
         return
     }
 
-    c = FileReader(Lex(FirstKeyword(last.Text), line), line, words)
+    for word in LibraryWords() {
+        if NamesWord(program, word) {
+            TakeWord(words, last.Text, word, line)
+        }
+    }
+}
+
+void | Fail TakeWord(Keywords words, Bytes library, string word, int line) {
+    place = PlaceOf(library, "\nkeyword {word} ".Bytes, 0)
+    if place < 0 {
+        return
+    }
+
+    c = FileReader(Lex(DeclarationAt(library, place + 1), line), line, words)
     for i in 0..<c.Tokens.Count {
-        if !StartsKeyword(c.Tokens, i) || c.Tokens[i + 1].Text != "retry" {
+        if !StartsKeyword(c.Tokens, i) || c.Tokens[i + 1].Text != word {
             continue
         }
 
@@ -48,31 +83,31 @@ void | Fail TakeRetry(Keywords words, List<Token> program, List<Source> sources,
         FindKeyword(c, i, true)
         k = words.All[at]
         if k.Wrong.Line == 0 {
-            RetryRead(words, k) else {
+            WordRead(words, k) else {
                 Fail f => k.Wrong = f
             }
         }
 
         if k.Wrong.Line != 0 {
-            return Unsupported(line, "the `retry` of this `std/`: {k.Wrong.Text}")
+            return Unsupported(line, "the `{word}` of this `std/`: {k.Wrong.Text}")
         }
 
-        words.Fixed[StdRetry()] = at
+        words.Fixed[StdKey(word)] = at
         return
     }
 }
 
-void | Fail RetryRead(Keywords words, Keyword k) {
+void | Fail WordRead(Keywords words, Keyword k) {
     FindGroups(k)
     LearnTemplate(words, k, Grouped(k, List<int>()))
     k.State = 2
     k.Free = List<string>() // J14: what the template names is the library's, whatever the file around a use calls its own
 }
 
-// J9, J14: whether a use of `retry` starts at the cursor, before a `{` or an expression on its line; a use in a template of the file, in a hole
-// of a string and in a file without the library's source is not read, and the word stands as a name nowhere.
-bool StartsRetry(Cursor c) {
-    if !IsWord(Peek(c), "retry") || c.Deep > 0 || !c.Words.Fixed.ContainsKey(StdRetry()) {
+// J9, J14, J15: whether a use of a keyword of the library starts at the cursor, before a `{` or an expression on its line; a use in a template of the
+// file, in a hole of a string and in a file without the library's source is not read, and the word stands as a name nowhere.
+bool StartsStd(Cursor c) {
+    if !IsStdWord(Peek(c)) || c.Deep > 0 || !c.Words.Fixed.ContainsKey(StdKey(Peek(c).Text)) {
         return false
     }
 
@@ -80,9 +115,11 @@ bool StartsRetry(Cursor c) {
     return IsSign(after, "\{") || (!Ends(after) && MayStart(after))
 }
 
-Fail NoRetry(int line) => Unsupported(line, "`retry` in a template of the file, in a hole of a string, in a file without the library's source, or where no use of it starts (J14)")
+bool IsStdWord(Token t) => t.Kind == Tk.Word && Has(LibraryWords(), t.Text)
 
-Keyword RetryWord(Cursor c) => c.Words.All[c.Words.Fixed[StdRetry()] ?? 0]
+Fail NoStdUse(Token t) => Unsupported(t.Line, "`{t.Text}` in a template of the file, in a hole of a string, in a file without the library's source, or where no use of it starts (J14, J15)")
+
+Keyword StdWord(Cursor c) => c.Words.All[c.Words.Fixed[StdKey(Peek(c).Text)] ?? 0]
 
 // Whether the template at the cursor is one of the library's, whose slots stand for the blocks of a use as SlotBlock gives them.
 bool InStdTemplate(Cursor c) => c.Fills.ContainsKey(Std())
