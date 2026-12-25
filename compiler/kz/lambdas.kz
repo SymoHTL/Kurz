@@ -307,16 +307,54 @@ Expr | Fail ParseLambda(Cursor c) {
 
     Take(c)
     SkipNewlines(c)
+    from = c.Pos
+    mut named = List<string>()
     if IsSign(Peek(c), "\{") {
         Take(c)
         body = ParseBlockBody(c)
-        return Lambda(line, parameters, true, body.Items)
+        BodyNames(c.Tokens, from, c.Pos, mut named)
+        return Lambda(line, parameters, true, body.Items, Names: string.Join("\n", named))
     }
 
     value = ParseExpr(c)
     mut items = List<Stmt>()
     items.Add(Return(line, true, value))
-    return Lambda(line, parameters, false, items)
+    BodyNames(c.Tokens, from, c.Pos, mut named)
+    return Lambda(line, parameters, false, items, Names: string.Join("\n", named))
+}
+
+// Z12: the names a lambda's body holds (NamesWritten), and `this` where it stands there, in a hole of a string too.
+void | Fail BodyNames(List<Token> tokens, int from, int to, mut List<string> named) {
+    NamesWritten(tokens, from, to, mut named)
+    line = ThisNamed(tokens, from, to)
+    if line > 0 {
+        named.Add("{line} this")
+    }
+}
+
+// The line of the first `this` among the tokens, 0 with none.
+int | Fail ThisNamed(List<Token> tokens, int from, int to) {
+    for i in from..<to {
+        t = tokens[i]
+        if IsWord(t, "this") {
+            return t.Line
+        }
+
+        if t.Kind == Tk.Template {
+            quoted = LexString(t.Text.Bytes, 0, t.Line)
+            for p in quoted.Parts {
+                if p.Hole {
+                    inner = Lex(p.Text, p.Line)
+                    line = ThisNamed(inner, 0, inner.Count)
+                    if line > 0 {
+                        return line
+                    }
+                }
+            }
+        }
+    }
+
+    return 0
 }
 
 // ---- lambdas (F7, F11, F15) ----------------------------------------------------------------------------------------------------

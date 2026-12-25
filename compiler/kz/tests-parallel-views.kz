@@ -1,0 +1,78 @@
+// ---- the parallel view of a list, `xs.Parallel()` (Z9 to Z14) ----------------------------------------------------------------------------
+
+// The verdict on a program that reads the list `xs` of two numbers through the expression.
+string ReadBy(string read) => AtOnce("xs = [1, 2]\nprint(xs.Parallel(){read})\n")
+
+test "the members of a parallel view and the reads of it (Z9)" {
+    check(ReadBy(".ToList()") == "ok")
+    check(ReadBy(".Select(x => \"n\{x}\").Where(s => s != \"n1\").OrderBy(s => s).ToList()") == "ok")
+    for read in [".Sum()", ".Sum(x => x * 2)", ".Min() ?? 0", ".Max(x => x) ?? 0", ".Any(x => x > 1)", ".All(x => x > 1)", ".Aggregate((a, b) => a + b) ?? 0", ".Aggregate(\"\", (a, b) => \"\{a}\{b}\")"] {
+        check(ReadBy(read) == "ok")
+    }
+
+    check(AtOnce("xs = [1, 2]\nfor x in xs.Parallel().Select(x => x + 1) \{\n    print(x)\n}\nxs.Parallel().ForEach(x => print(x))\n") == "ok")
+    // a method `Parallel` of the program's own is that type's
+    check(AtOnce("class Tray(int Id) \{\n    pub List<int> Parallel() => [Id]\n}\nprint(Tray(4).Parallel())\n") == "ok")
+}
+
+test "a call that fits no member of a parallel view (Z9)" {
+    check(ReadBy(".Contains(1)") == "a.kz 2 unknown-name")
+    check(AtOnce("xs = [1, 2]\nprint(xs.Parallel(1).Sum())\n") == "a.kz 2 argument-mismatch")
+    for read in [".Any()", ".ToList(1)", ".Where().ToList()", ".Select((a, b) => a).ToList()", ".Aggregate()"] {
+        check(ReadBy(read) == "a.kz 2 argument-mismatch")
+    }
+
+    for read in [".Where(x => x + 1).Sum()", ".Aggregate((a, b) => \"x\")", ".Aggregate(\"\", (a, b) => b)", ".Select(x => \"a\").Sum()"] {
+        check(ReadBy(read) == "a.kz 2 type-mismatch")
+    }
+
+    check(AtOnce("List<int?> xs = [1, null]\nprint(xs.Parallel().Max())\n") == "a.kz 2 type-mismatch")
+}
+
+test "a parallel view adds a `float` as `+` does (Z9)" {
+    floats = "List<float> xs = [1.0f]\nprint(xs"
+    check(StdVerdict("{floats}.Parallel().Sum())\n", CrashLibrary(), " = fadd float ") == "ok")
+    // a list's own `Sum` adds them as a `double`
+    check(StdVerdict("{floats}.Sum())\n", CrashLibrary(), " = fadd float ") != "ok")
+    check(StdVerdict("{floats}.Sum())\n", CrashLibrary(), " = fadd double ") == "ok")
+}
+
+test "a body takes a mutable instance only after `copy` (Z12)" {
+    cart = "class Cart(mut int Items)\n\nint Read(Cart c) => c.Items\n\n"
+    items = "{cart}carts = [Cart(1)]\n"
+    one = "{cart}one = Cart(2)\n"
+    check(AtOnce("{items}print(carts.Parallel().Sum(c => Read(copy c)))\n") == "ok")
+    check(AtOnce("{items}print(carts.Parallel().Sum(c => c.Items))\n") == "a.kz 6 capture-needs-word")
+    check(AtOnce("{one}print([1].Parallel().Sum(x => Read(copy one) + x))\n") == "ok")
+    check(AtOnce("{one}print([1].Parallel().Sum(x => Read(copy one) + Read(one) + x))\n") == "a.kz 6 capture-needs-word")
+    // each member's body is held to it, and a view with no body gives the instances as they are
+    check(AtOnce("{items}print(carts.Parallel().Where(c => c.Items > 0).ToList().Count)\n") == "a.kz 6 capture-needs-word")
+    check(AtOnce("{items}print(carts.Parallel().OrderBy(c => c.Items).ToList().Count)\n") == "a.kz 6 capture-needs-word")
+    check(AtOnce("{items}print(carts.Parallel().Any(c => c.Items > 0))\n") == "a.kz 6 capture-needs-word")
+    check(AtOnce("{items}print(carts.Parallel().Max(c => c.Items) ?? 0)\n") == "a.kz 6 capture-needs-word")
+    check(AtOnce("{items}print(carts.Parallel().Aggregate(0, (a, c) => a + c.Items))\n") == "a.kz 6 capture-needs-word")
+    check(AtOnce("{items}print(carts.Parallel().ToList()[0].Items)\n") == "ok")
+    check(AtOnce("ns = [1]\nmut n = 0\nns.Parallel().ForEach(x => \{\n    n = n + x\n})\nprint(n)\n") == "a.kz 4 capture-assign")
+}
+
+test "an argument of a read changes no list the view holds (M7, Z11)" {
+    zero = "int Zero(mut List<int> ys) \{\n    ys.Clear()\n    return 0\n}\n\nmut xs = [1, 2]\n"
+    check(AtOnce("{zero}print(xs.Parallel().Where(x => x > 0).Aggregate(Zero(mut xs), (a, b) => a + b))\n") == "a.kz 7 changed-while-held")
+    check(AtOnce("{zero}zs = [3]\nprint(zs.Parallel().Where(x => x > xs.Count).Aggregate(Zero(mut xs), (a, b) => a + b))\n") == "a.kz 8 changed-while-held")
+    check(AtOnce("{zero}zs = [3]\nprint(zs.Parallel().Aggregate(Zero(mut xs), (a, b) => a + b))\n") == "ok")
+}
+
+test "where this compiler does not read a parallel view (Z9, Z10, Z12, Z13)" {
+    check(AtOnce("xs = [1, 2]\nv = xs.Parallel()\nprint(v.Sum())\n") == "a.kz 2 not supported")
+    check(ReadBy(".Select(x => x + 1)") == "a.kz 2 not supported")
+    check(ReadBy(".Sum(selector: x => x)") == "a.kz 2 not supported")
+    check(AtOnce("xs = [1, 2]\nf = (int x) => x > 1\nprint(xs.Parallel().Where(f).Sum())\n") == "a.kz 3 not supported")
+    check(AtOnce("List<byte> xs = [1, 2]\nprint(xs.Parallel().Sum())\n") == "a.kz 2 not supported")
+    check(AtOnce("int? Half(int x) => x % 2 == 0 ? x : null\n\nxs = [1, 2]\nprint(xs.Parallel().Select(x => Half(x)).ToList())\n") == "a.kz 4 not supported")
+    shelf = "class Shelf(mut int Limit) \{\n    pub int Over(List<int> xs) => xs.Parallel().Where(x => x > "
+    check(AtOnce("{shelf}Limit).Sum()\n}\nprint(Shelf(1).Over([1, 2]))\n") == "a.kz 2 not supported")
+    check(AtOnce("{shelf}this.Limit).Sum()\n}\nprint(Shelf(1).Over([1, 2]))\n") == "a.kz 2 not supported")
+    check(AtOnce("class Shelf(mut int Limit) \{\n    pub List<string> Over(List<int> xs) => xs.Parallel().Select(x => \"\{x} \{this.Limit}\").ToList()\n}\nprint(Shelf(1).Over([1, 2]))\n") == "a.kz 2 not supported")
+    // a body in generic code, whose item may be a type parameter's
+    check(AtOnce("List<T> Same<T>(List<T> ys) => ys.Parallel().Select(y => y).ToList()\n\nprint(Same([1, 2]))\n") == "a.kz 1 not supported")
+}

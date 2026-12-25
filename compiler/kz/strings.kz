@@ -333,6 +333,10 @@ bool IsFormat(string format) {
 Value | Fail EmitMemberCall(Emit e, Call m) {
     whole = e.Whole
     e.Whole = false
+    if OpensView(e, m) || OpensView(e, m.Args[0]) {
+        return EmitView(e, m)
+    }
+
     mut named = ""
     match m.Args[0] {
         Name n => {

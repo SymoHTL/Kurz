@@ -1352,6 +1352,10 @@ void | Fail EmitForIn(Emit e, For f) {
         }
     }
 
+    if OpensView(e, f.From) {
+        return EmitForOver(e, f, ItemsRead(e, ChainParts(e, f.From))) // Z9
+    }
+
     EmitForOver(e, f, Evaluate(e, f.From, NoType()))
 }
 

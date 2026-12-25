@@ -163,7 +163,7 @@ data Interp(int Line, List<Part> Parts)
 // F7: a lambda: its parameters, each of the type NoType where it writes none, and its body, the statements of its block, or, with no
 // braces, the `return` of its expression alone, which this compiler makes. The statements stand in it with no `Block` around them, the
 // shape of those tried that the C# compiler checks this file in the least time with. U28: one that `Decides` is the block of `on crash`.
-data Lambda(int Line, List<Param> Params, bool Braced, List<Stmt> Body, bool Decides = false)
+data Lambda(int Line, List<Param> Params, bool Braced, List<Stmt> Body, bool Decides = false, string Names = "")
 // J11: a use of a keyword as an expression: the statements before the last of what it stands for, the last, whose value it has, and a name of
 // its own, by which it is found in its statement (IsFirst).
 data KeywordValue(int Line, Expansion Use, Expr Last, string Id)

@@ -1,0 +1,261 @@
+// ---- the parallel view of a list, `xs.Parallel()` (Z9 to Z14) -----------------------------------------------------------------------------
+
+// Z9: a member of a view's chain that gives a view: `where`, `select` or `order`, the items it reads, its function and what that gives.
+data Stage(string Kind, Type Item, Value Given, Type Gives)
+
+// M9, Z9: the list a query reads: a list, or where `View` holds the one a view is made of with the members after it, whose bodies run once the
+// query's own arguments ran (ItemsRead).
+data Queried(Value List, List<Stage> Stages, bool View)
+
+// Z9: whether the expression is written as a view: `x.Parallel()`, or `Select`, `Where` or `OrderBy` of one.
+bool IsView(Expr x) {
+    mut view = false
+    match x {
+        Call c => {
+            if c.Args.Count > 0 {
+                if c.Callee == ".Parallel" {
+                    view = true
+                } else if c.Callee == ".Select" || c.Callee == ".Where" || c.Callee == ".OrderBy" {
+                    view = IsView(c.Args[0])
+                }
+            }
+        }
+        else => view = false
+    }
+
+    return view
+}
+
+// Z9: what the view is made of, the expression before its `.Parallel()`.
+Expr ViewSource(Expr x) {
+    mut source = x
+    match x {
+        Call c => {
+            source = c.Args[0]
+            if c.Callee != ".Parallel" {
+                source = ViewSource(c.Args[0])
+            }
+        }
+        else => source = x
+    }
+
+    return source
+}
+
+// Z9: whether the expression is a view of a list, and not a call of a method `Parallel` that a type of the program declares.
+bool OpensView(Emit e, Expr x) {
+    if !IsView(x) {
+        return false
+    }
+
+    type = ArgumentType(e, ViewSource(x))
+    return type == NoType() || IsList(type)
+}
+
+// D11, Z10: what a view's chain gives before it is read, in the order written: the list, read as any expression is, and the function of each
+// member after it. An argument of the read that changes the list, or one a body takes, is `changed-while-held` (HeldIn).
+Queried | Fail ChainParts(Emit e, Expr x) {
+    mut made = Queried(Value(NoType(), "", false), List<Stage>(), true)
+    match x {
+        Call c => {
+            if c.Callee == ".Parallel" {
+                source = Evaluate(e, c.Args[0], NoType())
+                if !IsList(source.Type) {
+                    return Unsupported(c.Line, "a call of `Parallel` on a value that is no list (Z9)")
+                }
+
+                if c.Args.Count != 1 {
+                    return Fail(c.Line, "argument-mismatch", "`Parallel` takes no arguments (Z9, D11)")
+                }
+
+                return made with { List = source }
+            }
+
+            inner = ChainParts(e, c.Args[0])
+            mut stages = inner.Stages
+            stages.Add(ChainStage(e, c, StagedItem(e, inner)))
+            return inner with { Stages = stages }
+        }
+        else => return made
+    }
+}
+
+// Z9: the type of the items a view gives.
+Type StagedItem(Emit e, Queried q) {
+    if q.Stages.Count == 0 {
+        return ItemType(e, q.List.Type)
+    }
+
+    last = q.Stages[q.Stages.Count - 1]
+    return last.Kind == "select" ? last.Gives : last.Item
+}
+
+// Z9, Z11 to Z13: the function of a `Select`, a `Where` or an `OrderBy` of a view of the items.
+Stage | Fail ChainStage(Emit e, Call c, Type item) {
+    if c.Callee == ".Where" {
+        if c.Args.Count != 2 {
+            return Fail(c.Line, "argument-mismatch", "`Where` takes one argument, a function of one item, {Article(item)} (Z9, D11)")
+        }
+
+        Type want = FunctionNamed([TypeName(item)], "bool")
+        f = Given(e, c.Args[1], want)
+        if f.Type != want {
+            return Fail(LineOf(c.Args[1]), "type-mismatch", "{Article(f.Type)} where {Article(want)} is required (T1)")
+        }
+
+        BodyTakes(e, c.Args[1], [item])
+        return Stage("where", item, f, BoolType())
+    }
+
+    mut name = "selector"
+    if c.Callee == ".OrderBy" {
+        name = "keySelector"
+    }
+
+    f = ItemFunction(e, c, item, name, "Z9")
+    gives = ResultPart(e, f.Type)
+    BodyGives(e, c, gives)
+    if c.Callee == ".OrderBy" {
+        Sortable(e, gives, c.Line, "`OrderBy` orders the keys its selector gives")
+    }
+
+    BodyTakes(e, c.Args[1], [item])
+    return Stage(c.Callee == ".OrderBy" ? "order" : "select", item, f, gives)
+}
+
+// Z13: a body whose result is a union, whose cases the read would take out, is not read.
+void | Fail BodyGives(Emit e, Call c, Type gives) {
+    if IsUnion(gives) || IsNullable(e, gives) {
+        return Unsupported(c.Line, "a body of `{After(c.Callee, 1)}` whose result is {Article(gives)}, whose cases this compiler does not take out at the read of a parallel view (Z13)")
+    }
+}
+
+// Z12: a body is a lambda written at the call, whose items are of the types `items`; it takes each of them, and what it reads from around it, as
+// a message's arguments cross (U12), a mutable instance only after `copy` at every read, and names no member of the type around it.
+void | Fail BodyTakes(Emit e, Expr body, List<Type> items) {
+    match body {
+        Lambda l => {
+            names = l.Names.Split("\n")
+            mut limit = Fail(0, "", "")
+            mut seen = Map<string, int>()
+            for n in names {
+                id = NameWritten(n)
+                if id == "" || seen.ContainsKey(id) {
+                    continue
+                }
+
+                seen[id] = 1
+                line = NodeOf(n.Split(" ")[0])
+                mut type = NoType()
+                for i in 0..<l.Params.Count {
+                    if l.Params[i].Id == id {
+                        type = items[i]
+                    }
+                }
+
+                at = Find(e, id)
+                if type == NoType() && (id == "this" || (at < 0 && IsMember(e, id)) || (at >= 0 && IsState(e.Vars[at]))) {
+                    return Unsupported(line, "a body of a parallel view that names `{id}`, `this` itself, a member of the type around it or state outside a function (Z12)")
+                }
+
+                if type == NoType() && at >= 0 {
+                    type = e.Vars[at].Type
+                }
+
+                if type == NoType() {
+                    continue
+                }
+
+                if e.Drafting != "" || e.Bound.Count > 0 {
+                    // T33: the type may be a type parameter's, of whose values the C# checker lets no body take one
+                    return Unsupported(line, "`{id}`, taken by a body of a parallel view in generic code (Z12, U12)")
+                }
+
+                wrong = Unheld(e, id, type, names, line)
+                if wrong.Id != "" {
+                    return wrong
+                }
+
+                if limit.Line == 0 {
+                    limit = wrong
+                }
+            }
+
+            if limit.Line != 0 {
+                return limit
+            }
+        }
+        else => return Unsupported(LineOf(body), "a body of a parallel view that is no lambda written at the call, whose captured values this compiler does not read (Z12)")
+    }
+}
+
+// Z12: what keeps a value of the type from a body that names it, an error of line 0 where it crosses.
+Fail Unheld(Emit e, string id, Type type, List<string> names, int first) {
+    mut bare = 0
+    for n in names {
+        if NameWritten(n) == id && !n.EndsWith(" !{id}") && bare == 0 {
+            bare = NodeOf(n.Split(" ")[0])
+        }
+    }
+
+    mut walked = Map<string, int>()
+    mut found = List<string>()
+    Crossing(e, type, mut walked, mut found)
+    for kind in ["pointer", "word", "never", "limit"] {
+        for part in found {
+            if !part.StartsWith(kind) || (kind == "word" && bare == 0) {
+                continue
+            }
+
+            if kind == "word" {
+                return Fail(bare, "capture-needs-word", "a body of a parallel view takes `{id}`, which reaches an instance of{After(part, 4)}, only with `copy` before it, for a deep copy each time the body runs (Z12, U12)")
+            }
+
+            return Unsupported(first, "`{id}`, with a pointer, a view or{After(part, kind.Bytes.Count)} in it, taken by a body of a parallel view (Z12, U12)")
+        }
+    }
+
+    return Fail(0, "", "")
+}
+
+// Z10, Z11: the list a query walks: of a view, its bodies run over the items on the caller's thread, one member's after another, each over the
+// list the member before it gave, as the C# emitter's `RunView` runs them; each list made is let go of with the statement.
+Value ItemsRead(Emit e, Queried q) {
+    mut list = q.List
+    for s in q.Stages {
+        Unchangeable(e)
+        if s.Kind == "order" {
+            list = Loose(e, Value(list.Type, Got(e, "call ptr {SortNamed(e, "sorted.order#{TypeName(s.Item)}#{TypeName(s.Gives)}")}(ptr {list.Ir}, %kz.fn {s.Given.Ir})"), false))
+        } else if s.Kind == "where" {
+            list = Loose(e, Value(list.Type, Got(e, "call ptr {Query(e, "where", s.Item, s.Item)}(ptr {list.Ir}, %kz.fn {s.Given.Ir})"), false))
+        } else {
+            list = Loose(e, Value(ItemList(s.Gives), Got(e, "call ptr {Query(e, "select", s.Item, s.Gives)}(ptr {list.Ir}, %kz.fn {s.Given.Ir})"), false))
+        }
+    }
+
+    return list
+}
+
+// Z9: a member of a view that reads it, or, as `Where` and `Parallel` do, gives one, which stands where no member reads it (Z10).
+Value | Fail EmitView(Emit e, Call m) {
+    if IsView(m) {
+        ChainParts(e, m)
+        return Unsupported(m.Line, "a parallel view that stands where no member reads it: before one of its members or as the collection of a `for` loop (Z10)")
+    }
+
+    q = ChainParts(e, m.Args[0])
+    id = After(m.Callee, 1)
+    if id == "ToList" {
+        if m.Args.Count != 1 {
+            return Fail(m.Line, "argument-mismatch", "`ToList` takes no arguments (Z9, D11)")
+        }
+
+        return Owned(e, ItemsRead(e, q))
+    }
+
+    if !IsQuery(id) {
+        return Fail(m.Line, "unknown-name", "a parallel view of {Article(q.List.Type)} has no member `{id}` (Z9, V10)")
+    }
+
+    return EmitRead(e, m, q, StagedItem(e, q))
+}
