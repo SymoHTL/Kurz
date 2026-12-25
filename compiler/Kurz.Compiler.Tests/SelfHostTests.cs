@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1585;
+    private static readonly int Floor = 1605;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1483,6 +1483,142 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         }
 
         keeper = spawn Pool(Grown("w"))
+        mut total = 0
+        mut round = 0
+        while round < {{rounds}} {
+            total = total + Round(keeper, round % 10)
+            round = round + 1
+        }
+
+        print(total)
+        """;
+
+    /// <summary>
+    /// U46 to U50, U12, R1: a program stage 1 builds whose code runs in the blocks of <c>attempt</c> reads and writes no block after it is freed
+    /// and none twice, under the fenced allocator, and lets go of what the blocks took, gave back and threw, behind the count: strings and lists
+    /// taken from the code around, from an actor's field and from a loop, a block in another one's, values that come back, a <c>data</c> value, a
+    /// <c>string</c> and the runtime's error as what a block fell with, and arms that recover, go on with a loop and end with a value. Thirty
+    /// rounds under the fence and three hundred behind the count, and this compiler's program of it prints the same line. Each line on standard
+    /// error is one that the crash of a block writes (U24).
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_what_its_attempts_took_gave_and_threw_once()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("attempts-fenced", ListTests.Fenced, 30, 2259), ("attempts-counted", ListTests.Bytes(), 300, 22590) })
+        {
+            Held(BuiltByStage1(Attempts(rounds), name, runtime, Std), kept);
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("attempts.kz", Attempts(300)), [], ListTests.Bytes(), testBuild: true);
+        Held(Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-attempts"))), 22590);
+
+        static void Held(List<string> ran, int kept)
+        {
+            var fell = new Regex(@"^err: \S+ Error attempt\{chain=[0-9a-f]+\}: Kurz\.Actor: attempt#\d+ crashed: ", RegexOptions.CultureInvariant);
+            Assert.Equal(["exit 0", $"out: {kept}"], ran.Where(l => !fell.IsMatch(l)));
+            Assert.True(ran.Count > 2, "no block of an `attempt` crashed");
+        }
+    }
+
+    private static string Attempts(int rounds) => $$"""
+        data Lost(string Text, List<string> Parts)
+
+        string Grown(string seed) => "{seed}{seed}{seed}{seed}"
+
+        List<string> Rows(int id) => [Grown("r{id}"), "s", Grown("t{id}")]
+
+        string Way(int id) {
+            if id % 4 == 1 {
+                throw Lost(Grown("l{id}"), Rows(id))
+            }
+
+            if id % 4 == 2 {
+                throw Grown("w{id}")
+            }
+
+            return "{Grown("y{id}")}{12 / (id % 4)}"
+        }
+
+        void Read(string way) {
+            if way == "" {
+                print("none")
+            }
+        }
+
+        int Told(int id, string seen, List<string> held) {
+            mut sum = 0
+            got = attempt {
+                rows = Rows(id)
+                way = Way(id)
+                return "{way}{seen}{held.Count + rows.Count}"
+            } else {
+                Crashed c => {
+                    match c.Reason {
+                        Lost l => sum = sum + l.Text.Bytes.Count + l.Parts.Count
+                        string s => sum = sum + s.Bytes.Count
+                        RuntimeError e => sum = sum + 1
+                    }
+
+                    sum = sum + held.Count
+                    Grown(seen)
+                }
+            }
+            return sum + got.Bytes.Count + seen.Bytes.Count
+        }
+
+        actor Keeper(string first) {
+            mut List<string> names = [first]
+
+            pub int Add(int id) {
+                names.Add(Grown("n{id}"))
+                all = attempt {
+                    mut more = names
+                    more.Add(Way(id))
+                    return more
+                } else {
+                    Crashed => [first]
+                }
+                if names.Count > 5 {
+                    names = [Grown("m{id}")]
+                }
+
+                return all.Count + names.Count
+            }
+        }
+
+        int Round(Keeper store, int id) {
+            text = Grown("g{id}")
+            rows = Rows(id)
+            mut sum = Told(id, text, rows) + store.Add(id)
+            list = attempt { Rows(id + 1) } else {
+                Crashed => rows
+            }
+            sum = sum + list.Count
+            deep = attempt {
+                inner = attempt { Way(id + 1) } else {
+                    Crashed => text
+                }
+                return "{inner}{Way(id)}"
+            } else {
+                Crashed c => c.Place.File
+            }
+            sum = sum + (deep == "" ? 1 : 2)
+            for part in rows {
+                some = attempt { "{part}{Way(id)}" } else {
+                    Crashed => continue
+                }
+                sum = sum + some.Bytes.Count
+            }
+
+            attempt { Read(Way(id)) } else {
+                Crashed => {
+                    sum = sum + 1
+                }
+            }
+            return sum + text.Bytes.Count + rows.Count
+        }
+
+        keeper = spawn Keeper(Grown("k"))
         mut total = 0
         mut round = 0
         while round < {{rounds}} {

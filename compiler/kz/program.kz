@@ -364,7 +364,7 @@ Program JoinedProgram(Program a, Program b) {
     bare.AddRange(b.C.Naked)
     mut generics = a.Generics
     generics.AddRange(b.Generics)
-    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare), generics, a.Moves || b.Moves)
+    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare), generics, a.Moves || b.Moves, a.Attempts || b.Attempts)
 }
 
 // F5, F10: the top-level code of a program stands in one file, where it starts, and the first statement of a second file that holds
@@ -585,6 +585,10 @@ Emit Started(List<FilePart> files, bool release, List<string> allow, Runtime rt,
         e.CountAt["moves"] = 1 // U12: what a `move` ends is kept (HasMoves)
     }
 
+    if program.Attempts {
+        e.CountAt["actors"] = 1 // U46: a block runs in an actor of its own (Runs, Threw)
+    }
+
     for name in rt.Names {
         if !uses.ContainsKey("type {name}") {
             e.Sees[name] = 1
@@ -615,7 +619,7 @@ Emit Started(List<FilePart> files, bool release, List<string> allow, Runtime rt,
     return e
 }
 
-// The module of the program. U30: one with a block of `on crash` is read again with the `Reason`s the reading before found (Reasons), up to
+// The module of the program. U30: one with a block of `on crash` or an `attempt` is read again with the `Reason`s the reading before found (Reasons), up to
 // three times past the first that reads its blocks, until they are the ones it was read with, as the C# checker reads it. An error the first
 // reading finds is one outside every block. One in a block can come from a `Reason` that has not settled, so that the reading is made again
 // without that block for the `Reason`s alone, and the error is the program's where they are the ones it was read with.
@@ -625,7 +629,7 @@ Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, R
         Fail f => return Alone(first, f)
     }
 
-    if BlocksMet(first) == 0 {
+    if BlocksMet(first) == 0 && !first.CountAt.ContainsKey("attempt count") {
         return Module(made, first.Libraries, first.AsmLine)
     }
 
@@ -644,13 +648,18 @@ Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, R
                     open = false
                 }
                 Fail f => {
-                    at = e.CountAt["erring"] ?? 0
+                    // U46: one outside every block can come from what an `attempt` before it passes on, whose `Reason` has not settled
+                    at = e.CountAt["erring"] ?? e.CountAt["attempt last"] ?? 0
                     if at == 0 && skipped.Count == 0 {
                         return Alone(e, f)
                     }
 
+                    if skipped.Count == 1 && f.Line == wrong.Line && f.Id == wrong.Id {
+                        return wrong
+                    }
+
                     if at == 0 || skipped.Contains(at) {
-                        return Unsupported(f.Line, "an error in a program with one in a block of `on crash` too (U30)")
+                        return Unsupported(f.Line, "an error in a program with one in a block of `on crash` or an `attempt` too (U30, U46)")
                     }
 
                     if skipped.Count == 0 {
@@ -666,7 +675,7 @@ Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, R
         found = Reasons(e)
         if string.Join("\n", found) == string.Join("\n", read) {
             if skipped.Count > 1 {
-                return Unsupported(wrong.Line, "errors in several blocks of `on crash` (U30)")
+                return Unsupported(wrong.Line, "errors in several blocks of `on crash` or uses of `attempt` (U30, U46)")
             }
 
             if skipped.Count == 1 {
@@ -679,7 +688,7 @@ Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, R
         read = found
     }
 
-    return Unsupported(1, "a block of `on crash` whose child's `Reason` grows by what the blocks of the program read (U30)")
+    return Unsupported(1, "a block of `on crash` or an `attempt` whose `Reason` grows by what the blocks of the program read (U30, U46)")
 }
 
 // The file's declarations, its top-level code and its functions, as IR text.
@@ -765,7 +774,7 @@ Bytes | Fail Generated(Emit e, Program program) {
         Arguments(e)
     }
 
-    mut acts = false
+    mut acts = program.Attempts
     for r in e.Records {
         acts = acts || r.Kin.Actor
     }

@@ -1,0 +1,84 @@
+// ---- `attempt { ... }` (U46 to U50) ----------------------------------------------------------------------------------------------------
+
+// The first line of the verdict on a program with the standard library's part a block reads: the file, the line and the id, or `ok`.
+string Attempting(string text) => StdVerdict(text, CrashLibrary(), "").Split(":")[0]
+
+test "the value of an attempt is its block's or a Crashed, whose case the code around it takes (U46)" {
+    check(Attempting("v = attempt \{ 1 } else \{ Crashed c => 2 }\nprint(v + 1)\n") == "ok")
+    check(Attempting("v = attempt \{\n    n = 4\n    return n / 2\n} else \{ Crashed => 2 }\nprint(v + 1)\n") == "ok")
+    check(Attempting("v = attempt \{ 1 }\nprint(v)\n") == "a.kz 1 unlisted-case")
+    check(Attempting("v = attempt \{ 1 } else \{ Crashed c => \"a\" }\nprint(v)\n") == "a.kz 1 type-mismatch")
+    check(Attempting("v = attempt \{ 1 } else \{ string s => 2 }\nprint(v)\n") == "a.kz 1 type-mismatch")
+    check(Attempting("v = attempt \{ 1 } else \{\n    Crashed c => 2\n    else => 3\n}\nprint(v)\n") == "a.kz 3 unreachable-arm")
+    check(Attempting("v = attempt \{ nothing } else \{ Crashed c => 2 }\nprint(v)\n") == "a.kz 1 unknown-name")
+}
+
+test "attempt is a word only before a block, and a name elsewhere (U46)" {
+    check(Attempting("attempt = 3\nif attempt > 2 \{\n    print(attempt)\n}\nw = attempt + 1\nprint(w)\n") == "ok")
+    check(Attempting("int attempt(int n) => n\nprint(1)\n") != "a.kz 1 not supported")
+}
+
+test "an attempt stands where a value does, and in another one's block (U46)" {
+    one = "attempt \{ 1 } else \{ Crashed => 0 }"
+    check(Attempting("print({one})\n") == "ok")
+    check(Attempting("print(({one}) * 3)\n") == "ok")
+    check(Attempting("int F() \{\n    return {one}\n}\nprint(F())\n") == "ok")
+    check(Attempting("int F() => {one}\nprint(F())\n") == "ok")
+    check(Attempting("v = attempt \{\n    w = {one}\n    return w + 1\n} else \{ Crashed => 5 }\nprint(v)\n") == "ok")
+}
+
+test "an attempt whose block has no value is a statement, and an arm of its else may leave (U46, O5)" {
+    work = "void Work(int n) \{\n    if n > 0 \{\n        throw \"w\"\n    }\n}\n"
+    check(Attempting("{work}attempt \{ Work(1) } else \{ Crashed c => print(\"fell\") }\n") == "ok")
+    check(Attempting("{work}int Run() \{\n    attempt \{ Work(1) } else \{ Crashed c => return 5 }\n    return 1\n}\nprint(Run())\n") == "ok")
+    check(Attempting("for i in 0..5 \{\n    v = attempt \{ i / (3 - i) } else \{ Crashed c => break }\n    print(v)\n}\n") == "ok")
+}
+
+test "the arm of an attempt reads what the block's code throws, then the runtime's error (U46, U30)" {
+    thrown = "data Lost(int Code)\nvoid Go(int n) \{\n    if n == 1 \{\n        throw Lost(5)\n    }\n    if n == 2 \{\n        throw \"five\"\n    }\n}\nattempt \{ Go(1) } else \{\n    Crashed c => \{\n        match c.Reason \{\n            Lost l => print(l.Code)\n            string s => print(s)\n            RuntimeError e => print(e.Detail)\n        }\n    }\n}\n"
+    check(Attempting(thrown) == "ok")
+    check(Attempting(thrown.Replace("            Lost l => print(l.Code)\n", "")) == "a.kz 12 match-not-exhaustive")
+    check(Attempting(thrown.Replace("            string s => print(s)\n", "")) == "a.kz 12 match-not-exhaustive")
+    check(Attempting(thrown.Replace("            RuntimeError e => print(e.Detail)\n", "")) == "a.kz 12 match-not-exhaustive")
+    // a block that throws nothing of its own: the runtime's error alone
+    check(Attempting("v = attempt \{ 1 } else \{\n    Crashed c => \{\n        print(c.Reason.Detail)\n        3\n    }\n}\nprint(v)\n") == "ok")
+}
+
+test "the block takes the variables around it by value and assigns none of them (U47)" {
+    check(Attempting("mut n = 1\nv = attempt \{ n + 1 } else \{ Crashed => 0 }\nn = 2\nprint(v + n)\n") == "ok")
+    check(Attempting("mut n = 0\nv = attempt \{\n    n = n + 1\n    return n\n} else \{ Crashed => 0 }\nprint(v)\n") == "a.kz 3 capture-assign")
+    check(Attempting("class C(int start) \{\n    mut int count = start\n    pub int Try() \{\n        v = attempt \{\n            count = count + 1\n            return count\n        } else \{ Crashed => 0 }\n        return v\n    }\n}\nc = C(3)\nprint(c.Try())\n") == "a.kz 5 capture-assign")
+    check(Attempting("class C(int start) \{\n    mut int count = start\n    pub int Try() \{\n        v = attempt \{ count + 1 } else \{ Crashed => 0 }\n        count = 9\n        return v\n    }\n}\nc = C(3)\nprint(c.Try())\n") == "ok")
+}
+
+test "an instance with a mut field needs copy before it, and a pointer does not cross (U47, U12)" {
+    cart = "class Cart(mut int Items)\nint Of(Cart c) => c.Items\ncart = Cart(3)\n"
+    check(Attempting("{cart}n = attempt \{ cart.Items } else \{ Crashed => 0 }\nprint(n)\n") == "a.kz 4 capture-needs-word")
+    check(Attempting("{cart}n = attempt \{ Of(copy cart) } else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("class Fixed(int Items)\nf = Fixed(3)\nn = attempt \{ f.Items } else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("f = (int x) => x + 1\nv = attempt \{ f(2) } else \{ Crashed => 0 }\nprint(v)\n") == "a.kz 2 not supported")
+    check(Attempting("raw \{\n    p = Memory.Allocate<int>(1)\n    v = attempt \{ p[0] } else \{ Crashed => 0 }\n    print(v)\n}\n") != "ok")
+}
+
+test "what an attempt does not read is not supported (U46, U47)" {
+    check(Attempting("m = Map<string, int>()\nw = attempt \{ m[\"a\"] } else \{ Crashed => 0 }\nprint(w ?? 1)\n") == "a.kz 2 not supported")
+    check(Attempting("T F<T>(T a) \{\n    v = attempt \{ a } else \{ Crashed => a }\n    return v\n}\nprint(F(1))\n") == "a.kz 2 not supported")
+    check(Attempting("class C(int A) \{\n    pub int Go() \{\n        v = attempt \{ this.A } else \{ Crashed => 0 }\n        return v\n    }\n}\nprint(C(1).Go())\n") == "a.kz 3 not supported")
+    check(Attempting("int Take(move List<int> all) => all.Count\nint F() \{\n    xs = [1]\n    return attempt \{ Take(move xs) } else \{ Crashed => 0 }\n}\nprint(F())\n") == "a.kz 4 not supported")
+    // a parameter is held by the function's caller, and a variable of the block's own ends with it
+    check(Attempting("int Take(move List<int> all) => all.Count\nint F(List<int> xs) \{\n    return attempt \{ Take(move xs) } else \{ Crashed => 0 }\n}\nprint(F([1]))\n") == "a.kz 3 move-reachable")
+    check(Attempting("int Take(move List<int> all) => all.Count\nn = attempt \{\n    xs = [1]\n    return Take(move xs)\n} else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+}
+
+test "the block of an arm of else may end with the value it recovers with (O5)" {
+    call = "data Bad(int N)\nint | Bad F(int n) \{\n    if n > 1 \{\n        return Bad(n)\n    }\n    return n\n}\n"
+    check(Verdict("{call}v = F(2) else \{\n    Bad b => \{\n        print(b.N)\n        b.N + 1\n    }\n}\nprint(v)\n") == "ok true")
+    check(Verdict("{call}v = F(2) else \{\n    Bad b => \{\n        b.N + 1\n        print(b.N)\n    }\n}\nprint(v)\n") == "10 not supported")
+    rows = "data Bad(int N)\nList<int> | Bad G(int n) \{\n    return Bad(n)\n}\n"
+    check(Verdict("{rows}v = G(2) else \{\n    Bad b => [b.N, 1]\n}\nprint(v.Count)\n") == "ok true")
+    check(Verdict("{rows}v = G(2) else \{\n    Bad b => \{\n        print(b.N)\n        []\n    }\n}\nprint(v.Count)\n") == "ok true")
+    held = "class Book(string Name) \{\n    pub void Add(int n) \{\n        print(n)\n    }\n}\n{call}class Desk(Book Pages) \{\n    pub int Read(int n) \{\n        v = F(n) else \{\n            Bad b => \{\n                Pages.Add(b.N)\n                b.N\n            }\n        }\n        return v\n    }\n}\nprint(Desk(Book(\"a\")).Read(2))\n"
+    check(Verdict(held) == "ok true")
+    check(Verdict("enum Way \{\n    In, Out\n}\ndata Bad(int N)\nWay | Bad F(int n) \{\n    return Bad(n)\n}\nw = F(2) else \{\n    Bad b => \{\n        print(b.N)\n        Way.Out\n    }\n}\nprint(w)\n") == "ok true")
+    check(Verdict("{call}v = F(2) else \{\n    Bad b => \{\n        print(b.N)\n        \"a\"\n    }\n}\nprint(v)\n") == "11 type-mismatch")
+}

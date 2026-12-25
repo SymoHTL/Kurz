@@ -582,6 +582,22 @@ void OtherBody(Emit e, string key) {
         return
     }
 
+    if key.StartsWith("attempt.crash.") {
+        e.CountAt["in function"] = -2
+        crashed = KeyType(e, After(key, 14))
+        Line(e, "  ret {Ir(crashed)} {CrashedMade(e, crashed)}")
+        e.CountAt["in function"] = -1
+        Close(e, "define internal {Ir(crashed)} @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if key.StartsWith("attempt.") {
+        e.CountAt["in function"] = -2
+        AttemptBody(e, key)
+        e.CountAt["in function"] = -1
+        return
+    }
+
     if key.StartsWith("thrown.copy.") {
         ThrownCopy(e, KeyType(e, After(key, 12)))
         Close(e, "define internal ptr @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")

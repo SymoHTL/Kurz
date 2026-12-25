@@ -1395,6 +1395,12 @@ int InReach(Emit e, string id) {
         return -1
     }
 
+    held = Find(e, id)
+    if at >= 0 && held >= 0 && e.Vars[held].Kind == 6 {
+        // U47: the block of an `attempt` holds the field's value under its name (FieldsTaken)
+        return -1
+    }
+
     if at >= 0 && Hidden(e, e.Class, TheRecord(e, e.Class).Fields[at]) && FindFunction(e, "{e.Class}.{id}") >= 0 {
         // D16, F9: the type may name a method as a private field of a base's body, which it does not see
         return -1

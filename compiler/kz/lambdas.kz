@@ -424,9 +424,13 @@ Value | Fail GivenLambda(Emit e, Lambda l, List<Type> given) {
     return MadeLambda(e, l, NoType(), given, NoType())
 }
 
-// F7, F15: the code and the value of a lambda whose parameters have the types `types` (EmitLambda), and whose result is `returns`, NoType
-// where its body gives it.
-Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type returns) {
+// The code of a lambda or of the block of an `attempt`, and the function around it put back: the name of its function, its result, the places
+// among the variables in sight there of those it takes, in the order it holds them, that state, and the number of its environment's type.
+class Coded(string Key, Type Result, List<int> Taken, Waits Around, int Number)
+
+// F7, F15: the function a lambda or the block of an `attempt` runs, whose environment `%env` holds what it takes from the field `first` on;
+// `node` is the number its calls and throws are counted under (Runs).
+Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type returns, int first, int node) {
     for i in 0..<types.Count {
         if IsVector(types[i]) || types[i] == NullType() {
             return Unsupported(l.Params[i].Line, "a parameter of a lambda of this type")
@@ -452,17 +456,10 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
 
     e.Returns = returns
     around = e.CountAt["in function"] ?? 0
-    if !l.Decides {
-        e.CountAt["in function"] = -1 // U13: called by whichever code holds the lambda, where a block of `on crash` is the code around it (U32)
-    }
-
+    e.CountAt["in function"] = node
     LambdaBody(e, l, expected)
     e.CountAt["in function"] = around
     result = e.Returns
-    mut names = List<string>()
-    for type in types {
-        names.Add(TypeName(type))
-    }
 
     mut reached = Map<string, int>()
     for id in Captured("{e.Allocas}{e.Body}") {
@@ -484,7 +481,7 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
                 return Unsupported(l.Line, "a lambda that reads a variable of a vector type (R18)")
             }
 
-            places = "{places}  {inner.Slot} = getelementptr {env}, ptr %env, i32 0, i32 {taken.Count + 2}\n"
+            places = "{places}  {inner.Slot} = getelementptr {env}, ptr %env, i32 0, i32 {taken.Count + first}\n"
             taken.Add(i)
         }
     }
@@ -494,7 +491,25 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
     Close(e, "define internal {Ir(result)} @\"{key}\"({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{debug} \{")
     Back(e, outer)
     At(e, l.Line)
-    type = FunctionNamed(names, TypeName(result))
+    return Coded(key, result, taken, outer, number)
+}
+
+// F7, F15: the code and the value of a lambda whose parameters have the types `types` (EmitLambda), and whose result is `returns`, NoType
+// where its body gives it.
+Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type returns) {
+    // U13: called by whichever code holds the lambda, where a block of `on crash` is the code around it (U32)
+    coded = LambdaCode(e, l, expected, types, returns, 2, l.Decides ? (e.CountAt["in function"] ?? 0) : -1)
+    outer = coded.Around
+    taken = coded.Taken
+    number = coded.Number
+    key = coded.Key
+    env = "%\"stage1.env.{number}\""
+    mut names = List<string>()
+    for type in types {
+        names.Add(TypeName(type))
+    }
+
+    type = FunctionNamed(names, TypeName(coded.Result))
     if taken.Count == 0 {
         return Value(type, "\{ ptr @\"{key}\", ptr null }", false)
     }

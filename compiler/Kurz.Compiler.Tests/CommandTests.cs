@@ -597,6 +597,7 @@ public sealed class CommandTests : IDisposable
             "rt.common.TextOfDouble.", "rt.common.TextOfFloat.", "rt.common.FormatDouble.", "rt.common.FormatFloat.", "rt.common.TextOfDuration.",
             "rt.sys.Now.", "rt.common.TextOfTimestamp.", "rt.common.Throw.", "rt.common.CopyWeak.", "rt.common.PerFind.", "rt.common.PerStarted.",
             "rt.common.PerBuilt.", "rt.common.Thrown.", "rt.common.Decide.", "rt.common.TextAt.", "rt.common.ChainText.",
+            "rt.common.AttemptNew.", "rt.common.Attempted.", "rt.common.ChildrenEnded.", "rt.common.PendingLeft.",
         })
         {
             bool Defines(string l) => l.StartsWith("define ", StringComparison.Ordinal) && l.Contains($"@\"{name}", StringComparison.Ordinal)

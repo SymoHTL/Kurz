@@ -103,7 +103,7 @@ bool | Fail TakesStd(List<Token> program, Program whole) {
         }
     }
 
-    if DecidesCrash(program) {
+    if DecidesCrash(program) || NamesAttempt(program) {
         return true
     }
 
@@ -281,7 +281,7 @@ List<Token> | Fail StdReached(List<Token> library, List<Token> program, int line
         }
     }
 
-    if DecidesCrash(program) {
+    if DecidesCrash(program) || NamesAttempt(program) {
         wanted["Crashed"] = 1
         wanted["RuntimeErrorOf"] = 1
     }

@@ -237,7 +237,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     ReadNames(c)
     whole = TakeEntries(c, items)
     moves = NamesMove(c)
-    return Program(functions, records, enums, unions, Block(whole), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics, moves)
+    return Program(functions, records, enums, unions, Block(whole), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics, moves, NamesAttempt(c.Tokens))
 }
 
 // K21: whether `closed` stands `ahead` tokens on before a class or an interface; another `closed` is a name (L12).
@@ -2132,6 +2132,11 @@ Stmt | Fail OtherStatement(Cursor c) {
     }
 
     after = PeekAt(c, 1)
+    if word == "attempt" && IsSign(after, "\{") {
+        // U46: `attempt \{ ... }` with its `else` or none, a call as a statement
+        return CalledStatement(ParseExpr(c), t.Line)
+    }
+
     if TakesTypes(word) && IsSign(after, "<") {
         // R19: `AtomicPtr<byte>.FromPtr(p).Store(q)`, a statement that starts with a type and its arguments, read as an expression is
         return CalledStatement(ParseExpr(c), t.Line)
@@ -2386,7 +2391,7 @@ Stmt | Fail CalledStatement(Expr x, int line) {
     }
 
     typed = call.Callee.Contains("<") && !Has(["List", "Map", "SizeOf", "Ptr", "Allocate"], Stem(call.Callee))
-    if !call.Callee.StartsWith(".") && !typed && call.Callee != "within " {
+    if !call.Callee.StartsWith(".") && !typed && call.Callee != "within " && !IsAttempt(call.Callee) {
         return Unsupported(line, "a statement that goes on after a call and ends in no call")
     }
 
@@ -2678,7 +2683,7 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
     mut braced = false
     if IsSign(Peek(c), "\{") {
         Take(c)
-        body = ParseBlockBody(c)
+        body = mode == 2 ? ParseArmBlock(c) : ParseBlockBody(c)
         braced = true
     } else if (mode == 1 && !IsWord(Peek(c), "throw")) || (mode == 2 && StartsValue(c)) {
         result = ParseExpr(c)
@@ -2705,14 +2710,14 @@ Rescue | Fail ParseRescue(Cursor c, Call call) {
     return Rescue(word.Line, call, arms)
 }
 
-// O5: whether an arm of `else` opens with a value rather than a statement: a literal, a `-`, a `!`, a parenthesis, or a name that no
+// O5: whether an arm of `else` opens with a value rather than a statement: a literal, a list's among them, a `-`, a `!`, a parenthesis, or a name that no
 // `=`, `(` or name follows, and that a `.` follows where it starts with a capital, a value of an enum, or where no `=` follows its path
 // of names, dots and indexes, a member or an item read rather than one assigned, and no `(` a path of names and dots, a method called.
 // A call opens a statement, whose value `Recover` takes as the arm's.
 bool StartsValue(Cursor c) {
     t = Peek(c)
     after = PeekAt(c, 1)
-    if t.Kind == Tk.Number || t.Kind == Tk.Unit || t.Kind == Tk.Text || t.Kind == Tk.Char || t.Kind == Tk.Template || IsSign(t, "-") || IsSign(t, "!") || IsSign(t, "(") || IsWord(t, "true") || IsWord(t, "false") {
+    if t.Kind == Tk.Number || t.Kind == Tk.Unit || t.Kind == Tk.Text || t.Kind == Tk.Char || t.Kind == Tk.Template || IsSign(t, "-") || IsSign(t, "!") || IsSign(t, "(") || IsSign(t, "[") || IsWord(t, "true") || IsWord(t, "false") {
         return true
     }
 
@@ -2724,6 +2729,11 @@ bool StartsValue(Cursor c) {
         return true
     }
 
+    return EndsAsValue(c)
+}
+
+// Whether the path of names, dots and indexes at the cursor is read there, a value: no `=` follows it, and no `(` a path without an index.
+bool EndsAsValue(Cursor c) {
     mut i = 1
     mut indexed = false
     while (IsSign(PeekAt(c, i), ".") && IsName(PeekAt(c, i + 1))) || IsSign(PeekAt(c, i), "[") {
@@ -2785,6 +2795,44 @@ Block | Fail ParseBlockBody(Cursor c) {
             open = false
         } else if t.Kind == Tk.End {
             return Unsupported(t.Line, "a block that does not end")
+        } else {
+            s = ParseStatement(c)
+            items.Add(s)
+            u = Peek(c)
+            if IsSign(u, ";") {
+                return Fail(u.Line, "semicolon", "a `;` ends the statement (L5)")
+            }
+
+            if !Ends(u) && !IsSign(u, "}") {
+                return AfterStatement(u)
+            }
+        }
+    }
+
+    return Block(items)
+}
+
+// O5: the block of an arm of `else` after its `{`, whose last statement may be a value alone, the one the arm recovers with (Gives).
+Block | Fail ParseArmBlock(Cursor c) {
+    mut items = List<Stmt>()
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        t = Peek(c)
+        if IsSign(t, "}") {
+            Take(c)
+            open = false
+        } else if t.Kind == Tk.End {
+            return Unsupported(t.Line, "a block that does not end")
+        } else if StartsValue(c) && (!IsCapital(t) || EndsAsValue(c)) {
+            // a name with a capital may be a field, whose method a statement calls, as well as an enum
+            value = ParseExpr(c)
+            SkipNewlines(c)
+            if !IsSign(Peek(c), "}") {
+                return Unsupported(t.Line, "a value alone before the end of an arm's block")
+            }
+
+            items.Add(Gives(t.Line, value, false))
         } else {
             s = ParseStatement(c)
             items.Add(s)
@@ -3432,6 +3480,16 @@ Expr | Fail ParseAtom(Cursor c) {
     if IsWord(t, "this") {
         // K7, D16: the value a method runs on, read as the name of the variable that holds it (Load)
         return Name(t.Line, "this")
+    }
+
+    if IsWord(t, "attempt") && IsSign(Peek(c), "\{") && c.Headers == 0 {
+        // U46
+        tried = ParseAttempt(c, t.Line)
+        if IsWord(Peek(c), "else") {
+            return ParseRescue(c, tried)
+        }
+
+        return tried
     }
 
     if IsWord(t, "loop") && IsSign(Peek(c), "\{") && c.Headers == 0 {

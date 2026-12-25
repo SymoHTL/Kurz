@@ -799,20 +799,26 @@ Value Messaged(Emit e, Function f, string reference, List<Value> values, bool se
 
     place = MessageField(e, answer, reply, 11)
     if Counted(e, f.Type) {
-        own = Got(e, "call ptr {Fn(e, "rt.common.ResultOwn.")}(ptr {reply})")
-        apart = Label(e)
-        here = Label(e)
-        Line(e, "  br i1 {Got(e, "icmp ne ptr {own}, null")}, label %{apart}, label %{here}")
-        Open(e, apart)
-        into = Session(e, Got(e, "load ptr, ptr {MessageField(e, answer, reply, 10)}"), 1)
-        came = Value(f.Type, Got(e, "load {Ir(f.Type)}, ptr {place}"), false)
-        Line(e, "  store {Ir(f.Type)} {Crossed(e, came, into)}, ptr {place}")
-        Line(e, "  call void {Fn(e, "std.HeapFree.")}(ptr {own})")
-        Line(e, "  br label %{here}")
-        Open(e, here)
+        ReplyBrought(e, f.Type, place, reply, MessageField(e, answer, reply, 10))
     }
 
     return Value(f.Type, Got(e, "load {Ir(f.Type)}, ptr {place}"), false)
+}
+
+// U12, U35: a result that holds a block, at the place in the reply: one that came in a heap of its own is copied into the heap of the code that
+// waits, which `heap` holds, and that heap freed.
+void ReplyBrought(Emit e, Type type, string place, string reply, string heap) {
+    own = Got(e, "call ptr {Fn(e, "rt.common.ResultOwn.")}(ptr {reply})")
+    apart = Label(e)
+    here = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ne ptr {own}, null")}, label %{apart}, label %{here}")
+    Open(e, apart)
+    into = Session(e, Got(e, "load ptr, ptr {heap}"), 1)
+    came = Value(type, Got(e, "load {Ir(type)}, ptr {place}"), false)
+    Line(e, "  store {Ir(type)} {Crossed(e, came, into)}, ptr {place}")
+    Line(e, "  call void {Fn(e, "std.HeapFree.")}(ptr {own})")
+    Line(e, "  br label %{here}")
+    Open(e, here)
 }
 
 // U6: `send` before a call: one through a reference, or one of the actor's own methods, by its name alone or on `this`, a message to itself.
@@ -991,16 +997,7 @@ void MessageBody(Emit e, string key) {
     mut into = "%a0"
     if parts[1] == "copy" {
         into = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr %a1, i64 {StructSize(e, ir)})")
-        Line(e, "  store ptr null, ptr {MessageField(e, ir, into, 0)}")
-        for i in 1..6 {
-            mut word = "i64"
-            if i < 3 {
-                word = "ptr"
-            }
-
-            held = Got(e, "load {word}, ptr {MessageField(e, ir, "%a0", i)}")
-            Line(e, "  store {word} {held}, ptr {MessageField(e, ir, into, i)}")
-        }
+        MessageWords(e, ir, into)
     }
 
     count = CountedAmong(e, types)
@@ -1022,6 +1019,20 @@ void MessageBody(Emit e, string key) {
 
     Line(e, "  ret void")
     Close(e, "define internal void {name}(ptr %a0, ptr %a1) \{")
+}
+
+// The seven words of the message `%a0` in the new one `into`, which stands in no queue.
+void MessageWords(Emit e, string ir, string into) {
+    Line(e, "  store ptr null, ptr {MessageField(e, ir, into, 0)}")
+    for i in 1..6 {
+        mut word = "i64"
+        if i < 3 {
+            word = "ptr"
+        }
+
+        held = Got(e, "load {word}, ptr {MessageField(e, ir, "%a0", i)}")
+        Line(e, "  store {word} {held}, ptr {MessageField(e, ir, into, i)}")
+    }
 }
 
 // The arguments a message holds.
@@ -1257,7 +1268,7 @@ void | Fail Loops(Emit e) {
     mut to = List<int>()
     mut line = List<int>()
     for key, at in e.CountAt {
-        if key.StartsWith("calls ") || key.StartsWith("waits ") {
+        if key.StartsWith("calls ") || key.StartsWith("waits ") || key.StartsWith("attempts ") {
             parts = key.Split(" ")
             from.Add(NodeOf(parts[1]))
             to.Add(NodeOf(parts[2]))

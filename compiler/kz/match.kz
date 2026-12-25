@@ -365,6 +365,10 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
     e.Whole = whole && !AssignsPath(e.Stated) && WholeCall(e, r.Target)
     v = EmitCall(e, r.Target)
     e.Whole = false
+    if AttemptOf(r) {
+        return AttemptArms(e, r, v, statement, whole, exit, again)
+    }
+
     if !IsUnnamed(e, v.Type) {
         if r.Arms.Count == 0 {
             return Fail(r.Line, "unreachable-arm", "an `else` with no arms after a call with no case beside its success (O5, C4)")
@@ -666,6 +670,12 @@ void | Fail Recover(Emit e, MatchArm arm, Type success, string slot, string exit
             return Unsupported(arm.Line, "a value as an arm of `else` after a call with a `void` success")
         }
 
+        for s in arm.Body.Items {
+            if GivesValue(s) {
+                return Unsupported(arm.Line, "a value at the end of an arm of `else` after a call with a `void` success")
+            }
+        }
+
         Statements(e, arm.Body, exit, again, true)
         return
     }
@@ -693,6 +703,7 @@ void | Fail Recover(Emit e, MatchArm arm, Type success, string slot, string exit
     last = items[items.Count - 1]
     match last {
         Run x => Rescued(e, x.Target, success, slot, x.Line)
+        Gives g => Rescued(e, g.Value, success, slot, g.Line)
         Print p => return Fail(p.Line, "syntax", "a call with a `void` success used as a value (O10)")
         MatchStmt m => return Unsupported(m.Line, "a `match` as what an arm of `else` does")
         Handle h => return Unsupported(h.Line, "a postfix `else` as what an arm of `else` does")
@@ -708,6 +719,12 @@ void | Fail Recover(Emit e, MatchArm arm, Type success, string slot, string exit
             }
         }
     }
+}
+
+// Whether the statement is a value alone (ParseArmBlock).
+bool GivesValue(Stmt s) => match s {
+    Gives => true
+    else => false
 }
 
 // O5: the value an arm of `else` recovers with, of the success's type (T1); a call with a `void` success is `syntax` (O10).

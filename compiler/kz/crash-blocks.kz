@@ -134,11 +134,14 @@ string | Fail BlockRead(Emit e, string id, Call policy) {
     return ir
 }
 
+// What reads the crash of a child, by the child's id, as an error names it: an `attempt` (AttemptId) or a block of `on crash`.
+string CrashSite(string id) => IsAttempt(id) ? "an `attempt`" : "a block of `on crash`"
+
 // U30: the type of the crash of the actor, `Crashed<R>` of `std/`, whose `Reason` is what the reading before found its code to throw. A type
 // the crossing copy does not copy is `not supported`, as the C# checker says.
 Type | Fail CrashedOf(Emit e, string id, int line) {
     if !e.GenericAt.ContainsKey("Crashed") || FindFunction(e, "RuntimeErrorOf") < 0 {
-        return Unsupported(line, "the block of `on crash` in a program read without the types of `std/` (U30)")
+        return Unsupported(line, "{CrashSite(id)} in a program read without the types of `std/` (U30)")
     }
 
     mut types = List<Type>()
@@ -149,7 +152,7 @@ Type | Fail CrashedOf(Emit e, string id, int line) {
         Crossing(e, type, mut walked, mut found)
         for part in found {
             if !part.StartsWith("word") {
-                return Unsupported(line, "a block of `on crash` whose child can throw {Article(type)}, which the crossing copy does not bring into the supervisor's heap (U30, U12)")
+                return Unsupported(line, "{CrashSite(id)} whose child can throw {Article(type)}, which the crossing copy does not bring into the heap of the code that reads it (U30, U12)")
             }
         }
 
@@ -410,7 +413,7 @@ List<string> | Fail ReasonOf(Emit e, string id, int line) {
     possible = ThrownBy(e, id, false)
     for name, at in possible {
         if !sure.ContainsKey(name) {
-            return Unsupported(line, "a block of `on crash` whose child may throw `{name}` through a function value, a method of a class or generic code (U30)")
+            return Unsupported(line, "{CrashSite(id)} whose child may throw `{name}` through a function value, a method of a class or generic code (U30)")
         }
     }
 
@@ -446,6 +449,11 @@ Map<string, int> ThrownBy(Emit e, string id, bool sure) {
     mut entered = Map<int, int>()
     mut actors = Map<string, int>()
     actors[id] = 1
+    node = e.CountAt["node {id}"] ?? 0
+    if node != 0 {
+        entered[node] = 1 // U46: the block of an `attempt`, whose child has no type of its own
+    }
+
     if !sure {
         entered[-1] = 1
     }
@@ -494,7 +502,7 @@ Map<string, int> ThrownBy(Emit e, string id, bool sure) {
     return thrown
 }
 
-// U30: the `Reason`s a reading found, of each actor a block decides on: its name, the place of the type and the type.
+// U30: the `Reason`s a reading found, of each actor a block decides on and of each `attempt`: its name, the place of the type and the type.
 List<string> | Fail Reasons(Emit e) {
     mut found = List<string>()
     for r in e.Records {
@@ -509,6 +517,7 @@ List<string> | Fail Reasons(Emit e) {
         }
     }
 
+    AttemptReasons(e, mut found)
     return found
 }
 
