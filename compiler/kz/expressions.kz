@@ -198,6 +198,10 @@ Value | Fail Load(Emit e, Name n) {
     v = e.Vars[at]
     v.Read = true
     StateRaw(e, v, n.Line)
+    if HasMoves(e) {
+        Unended(e, v, n.Line)
+    }
+
     if IsNullable(e, v.Type) && e.Known.ContainsKey(v.Slot) {
         // N3, N7: a variable the flow before it shows not null, read as its type without `null`, its case's value read from its place,
         // as the C# checker's `Narrowed` types it; N1: of a union laid out as an address (Niche), the place itself, and of a nullable

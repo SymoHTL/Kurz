@@ -188,7 +188,7 @@ bool Fulfils(Function f, Function m) {
     }
 
     for k in 1..<f.Params.Count {
-        if f.Params[k].Mut != m.Params[k].Mut {
+        if f.Params[k].Mut != m.Params[k].Mut || f.Params[k].Moves != m.Params[k].Moves {
             return false
         }
     }

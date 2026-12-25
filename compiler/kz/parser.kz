@@ -236,7 +236,8 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
 
     ReadNames(c)
     whole = TakeEntries(c, items)
-    return Program(functions, records, enums, unions, Block(whole), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics)
+    moves = NamesMove(c)
+    return Program(functions, records, enums, unions, Block(whole), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics, moves)
 }
 
 // K21: whether `closed` stands `ahead` tokens on before a class or an interface; another `closed` is a name (L12).
@@ -1510,13 +1511,17 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
 // K14: a constructor of a class's body: the class's name and its parameters, `: this(...)` with the arguments of the constructor it
 // calls first or `: base(...)`, and its block, which opens on its line (C1); read as a `void` function of the file that takes the
 // instance as a method does, under a name no member can have, its line's, whose first statement is that call. A `mut` parameter is not
-// read.
+// read, nor is one written `move` (U12).
 Function | Fail ParseConstructor(Cursor c, string type, bool isPub) {
     name = Take(c)
     mut parameters = [Param(name.Line, Named(type), "this", false)]
     for p in ParseParameters(c) {
         if p.Mut {
             return Unsupported(p.Line, "a `mut` parameter of a constructor")
+        }
+
+        if p.Moves {
+            return Unsupported(p.Line, "`move` before a parameter of a constructor (U12, K14)")
         }
 
         parameters.Add(p)
@@ -1799,6 +1804,16 @@ List<Param> | Fail ParseParameters(Cursor c) {
             isMut = true
         }
 
+        after = PeekAt(c, 1)
+        moves = IsWord(Peek(c), "move") && (after.Kind == Tk.Word || IsSign(after, "("))
+        if moves {
+            // U12: a parameter written `move`
+            Take(c)
+            if isMut || IsWord(after, "mut") {
+                return Fail(after.Line, "syntax", "a parameter takes one of `mut` and `move`, not both (U12)")
+            }
+        }
+
         kind = Peek(c)
         if !IsTypeWord(kind) && !IsSign(kind, "(") && !IsWord(kind, "weak") && !IsWord(kind, "extern") && !(IsWord(kind, "void") && IsSign(PeekAt(c, 1), "*")) {
             return Unexpected(Take(c))
@@ -1820,7 +1835,7 @@ List<Param> | Fail ParseParameters(Cursor c) {
             value = ParseDefault(c)
         }
 
-        parameters.Add(Param(id.Line, type, id.Text, isMut, defaulted, value))
+        parameters.Add(Param(id.Line, type, id.Text, isMut, defaulted, value, moves))
         SkipNewlines(c)
         separator = Take(c)
         if IsSign(separator, ")") {
@@ -2788,11 +2803,11 @@ List<Expr> | Fail ParseArguments(Cursor c) {
     return arguments
 }
 
-// U12: whether `copy` at the cursor is the word before an argument: what starts an expression follows it, and no sign that also goes on from
+// U12: whether `copy` or `move` at the cursor is the word before an argument: what starts an expression follows it, and no sign that also goes on from
 // a name, `[`, `-`, `*` or `&`, nor `with`; else it is a name.
-bool OpensCopy(Cursor c) {
+bool OpensWord(Cursor c, string word) {
     after = PeekAt(c, 1 + NewlinesAt(c, 1))
-    return IsWord(Peek(c), "copy") && (after.Kind == Tk.Number || after.Kind == Tk.Unit || after.Kind == Tk.Text || after.Kind == Tk.Char || after.Kind == Tk.Template || (after.Kind == Tk.Word && after.Text != "with") || IsSign(after, "(") || IsSign(after, "!") || IsSign(after, "~"))
+    return IsWord(Peek(c), word) && (after.Kind == Tk.Number || after.Kind == Tk.Unit || after.Kind == Tk.Text || after.Kind == Tk.Char || after.Kind == Tk.Template || (after.Kind == Tk.Word && after.Text != "with") || IsSign(after, "(") || IsSign(after, "!") || IsSign(after, "~"))
 }
 
 List<Expr> | Fail ArgumentsRead(Cursor c) {
@@ -2825,7 +2840,13 @@ List<Expr> | Fail ArgumentsRead(Cursor c) {
             word = Take(c)
             operand = ParseExpr(c)
             argument = Unary(word.Line, "mut", operand)
-        } else if OpensCopy(c) {
+        } else if OpensWord(c, "move") {
+            // U12: `move` before an argument, read as the call `move ` of it
+            word = Take(c)
+            SkipNewlines(c)
+            operand = ParseExpr(c)
+            argument = Call(word.Line, "move ", [operand])
+        } else if OpensWord(c, "copy") {
             // U12: `copy` before an argument, read as the call `copy ` of it, or `copy more` where one stands before it in the call
             word = Take(c)
             SkipNewlines(c)

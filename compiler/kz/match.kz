@@ -265,6 +265,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
             place = Declared(e, arm.Bind, given.Type, false, 3, arm.Line)
             Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {place}")
             Retained(e, given)
+            BindArm(e, arm, RegionOf(e, subject))
         }
 
         // C9, O6: an arm of a `match` used as a value that throws gives none, and ends as a statement does
@@ -274,6 +275,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
             }
 
             Enter(e)
+            ArmMoves(e, arm.Result)
             mut value = Value(NoType(), "", false)
             if want != NoType() {
                 value = Owned(e, Given(e, arm.Result, want))
@@ -375,7 +377,7 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
         return Unwrap(e, v, r.Line)
     }
 
-    return ArmsTaken(e, r.Arms, r.Line, v, statement, whole, exit, again)
+    return ArmsTaken(e, r.Arms, r.Line, v, RegionOf(e, r.Target), statement, whole, exit, again)
 }
 
 // M7: whether a call with a postfix `else` is the whole value a statement declares or assigns a variable with, returns or prints, so that
@@ -444,8 +446,8 @@ bool HoldsRescue(Expr x, int line) {
 }
 
 // O5, S16: the arms of an `else` on `line`, which take the cases of the outcome `v` after its first: a call's (EmitRescue) or a loop's
-// over the lines of a file (EmitForLines).
-Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, bool statement, bool whole, string exit, string again) {
+// over the lines of a file (EmitForLines); `made` is the region of the call's result (U12, BindArm).
+Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, List<string> made, bool statement, bool whole, string exit, string again) {
     cases = CasesOf(e, v.Type)
     success = cases[0]
     mut rest = List<Type>()
@@ -562,6 +564,7 @@ Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, bool stat
             FreshInside(e, arm.Bind, arm.Line)
             place = Declared(e, arm.Bind, given.Type, false, 3, arm.Line)
             Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {place}")
+            BindArm(e, arm, made)
         } else if arm.Kind == 0 && bound != VoidType() {
             Hold(e, taken, arm.Line)
         } else if arm.Kind == 2 {
@@ -580,6 +583,8 @@ Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, bool stat
         if held != "" {
             e.Bare = BareCase(1, taken, List<Type>())
         }
+
+        e.Bare = e.Bare with { Named = arm.Bind }
 
         Recover(e, arm, success, slot, exit, again)
         e.Bare = outer
@@ -708,6 +713,7 @@ void | Fail Recover(Emit e, MatchArm arm, Type success, string slot, string exit
 // O5: the value an arm of `else` recovers with, of the success's type (T1); a call with a `void` success is `syntax` (O10).
 void | Fail Rescued(Emit e, Expr x, Type success, string slot, int line) {
     Enter(e)
+    ArmMoves(e, x)
     value = Owned(e, Given(e, x, success))
     if value.Type == VoidType() {
         return Fail(line, "syntax", "a call with a `void` success used as a value (O10)")

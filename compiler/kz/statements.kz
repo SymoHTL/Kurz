@@ -516,7 +516,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
     if !EmitAppend(e, a.Value, a.Id, v) && !CommandInPlace(e, a.Value, a.Id, v) {
         value = Owned(e, Given(e, a.Value, v.Type))
         given = Coerce(e, value, v.Type, a.Line)
-        StoreOver(e, given, v.Slot)
+        StoreMoved(e, given, v.Slot)
         stored = value.Type
     }
 
@@ -878,6 +878,11 @@ void | Fail EmitThrow(Emit e, Throw t) {
             return Fail(t.Line, "throw-needs-value", "a bare `throw` throws the case its arm took, and `else` here takes the `void` case, which holds none (O7)")
         }
 
+        if HasMoves(e) {
+            // O7, U12: it throws the case its arm took, a use of the arm's name
+            UseEnded(e, b.Named, t.Line)
+        }
+
         v = BareValue(e, b)
     }
 
@@ -998,6 +1003,10 @@ Value | Fail Kept(Emit e, Expr x, Type want) {
 
             if c.Callee.StartsWith("copy ") {
                 return CopiedApart(e, c, want)
+            }
+
+            if c.Callee == "moved " {
+                return MovedApart(e, c, want)
             }
 
             whole = EmitCall(e, c)

@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1515;
+    private static readonly int Floor = 1532;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1350,6 +1350,143 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         mut round = 0
         while round < {{rounds}} {
             total = total + Round(round % 10)
+            round = round + 1
+        }
+
+        print(total)
+        """;
+
+    /// <summary>
+    /// U12, section 6, R1: a program stage 1 builds lets go once of every value a <c>move</c> gave away, under the fenced allocator and behind
+    /// the count: an instance, a string and a list given to a parameter written <c>move</c>, moved on one path of a function and used on the
+    /// others, moved on by the parameter's function, given to an actor's message, moved out of an arm's name and of a variable that may be
+    /// <c>null</c>, and moved in a loop's round with and without a new value after it. Thirty rounds under the fence and three hundred behind
+    /// the count, and this compiler's program of it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_value_it_moved_once()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("moves-fenced", ListTests.Fenced, 30, 2471), ("moves-counted", ListTests.Bytes(), 300, 24746) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Moves(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("moves.kz", Moves(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 24746"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-moves"))));
+    }
+
+    private static string Moves(int rounds) => $$"""
+        class Node(string Name, mut int Count, mut List<string> Parts)
+
+        string Grown(string seed) => "{seed}{seed}{seed}{seed}"
+
+        Node Made(int id) => Node(Grown("n{id}"), id, ["p{id}", Grown("q{id}")])
+
+        int Eat(move Node it) {
+            it.Parts.Add(Grown("eaten"))
+            return it.Count + it.Parts.Count
+        }
+
+        int Pass(move Node on) => Eat(move on)
+
+        int Size(move string s) => s.Bytes.Count
+
+        int Items(move List<string> xs) => xs.Count
+
+        int | Node Found(int id) {
+            if id % 3 == 0 {
+                return id
+            }
+
+            return Made(id)
+        }
+
+        actor Pool(string name) {
+            mut List<Node> held = List<Node>()
+
+            pub int Add(Node got) {
+                held.Add(got)
+                if held.Count > 4 {
+                    held = List<Node>()
+                }
+
+                return held.Count + name.Bytes.Count
+            }
+
+            pub int Swap(move List<Node> all) {
+                held = all
+                return held.Count
+            }
+        }
+
+        int Way(int id) {
+            node = Made(id)
+            text = Grown("t{id}")
+            if id % 2 == 0 {
+                return Pass(move node) + Size(move text)
+            }
+
+            if id % 5 == 0 {
+                return Eat(move node) + text.Bytes.Count
+            }
+
+            return node.Count + Size(move text)
+        }
+
+        int Round(Pool pool, int id) {
+            mut sum = Way(id)
+            mut one = Made(id)
+            sum = sum + pool.Add(move one)
+            one = Made(id + 1)
+            sum = sum + pool.Add(copy one)
+            sum = sum + Eat(copy one) + one.Parts.Count
+            if id % 2 == 1 {
+                sum = sum + Eat(move one)
+                one = Made(id + 2)
+            }
+
+            many = [Made(id), one]
+            sum = sum + pool.Swap(move many)
+            parts = [Grown("a{id}"), "b"]
+            same = parts
+            sum = sum + Items(move parts) + same.Count
+            match Found(id) {
+                Node n => sum = sum + Eat(move n)
+                int n => sum = sum + n
+            }
+
+            got = Found(id + 1) else {
+                Node n => Pass(move n)
+            }
+
+            mut Node? late = null
+            if id > 2 {
+                late = Made(id)
+            }
+
+            if late != null {
+                sum = sum + Eat(move late)
+            }
+
+            for k in 0..<3 {
+                mut each = Made(k)
+                if k == 1 {
+                    sum = sum + Pass(move each)
+                    continue
+                }
+
+                sum = sum + Eat(move each)
+                each = Made(k)
+            }
+
+            return sum + got
+        }
+
+        keeper = spawn Pool(Grown("w"))
+        mut total = 0
+        mut round = 0
+        while round < {{rounds}} {
+            total = total + Round(keeper, round % 10)
             round = round + 1
         }
 

@@ -1112,7 +1112,11 @@ void Leaving(Emit e, int region, int depth) {
         if v.Live && v.Depth > depth && v.Kind != 1 && v.Kind != 2 && Counted(e, v.Type) {
             t = Temp(e)
             Line(e, "  {t} = load {Ir(v.Type)}, ptr {v.Slot}")
-            Released(e, Value(v.Type, t, false))
+            if MayBeMoved(e, v.Slot) {
+                ReleasedMoved(e, Value(v.Type, t, false))
+            } else {
+                Released(e, Value(v.Type, t, false))
+            }
         }
 
         k = k - 1

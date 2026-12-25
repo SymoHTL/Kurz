@@ -552,6 +552,7 @@ Waits Aside(Emit e) {
     mut from = List<int>()
     mut places = Map<string, int>()
     mut slots = Map<string, string>()
+    mut ended = List<string>()
     for i in 0..<e.Vars.Count {
         v = e.Vars[i]
         if !v.Live || v.Id == "" || Find(e, v.Id) != i {
@@ -565,12 +566,22 @@ Waits Aside(Emit e) {
         } else {
             e.Slots = e.Slots + 1
             slots[v.Slot] = "%v{e.Slots}"
+            if HasMoves(e) {
+                for site in Marks(e, ">m {v.Slot} ") {
+                    ended.Add(">m %v{e.Slots} {site}")
+                }
+            }
+
             // V5: read before where the variable is, or is one that needs no read (HeldUnread)
             inner.Add(Var(v.Id, v.Type, false, 6, v.Line, 0, "%v{e.Slots}", v.Read || (v.Kind != 0 && !IsTaken(v)), true))
         }
     }
 
     mut known = Map<string, int>()
+    for k in ended {
+        known[k] = 1 // U12: what a `move` ended where the lambda is made
+    }
+
     for k, kind in e.Known {
         root = k.Split(".")[0]
         slot = slots[root] ?? ""
@@ -780,6 +791,7 @@ void | Fail ExpressionBody(Emit e, int line, Expr x, Type expected) {
 
     Enter(e)
     At(e, line)
+    ArmMoves(e, x)
     value = Given(e, x, e.Returns)
     if e.Returns == NoType() {
         e.Returns = Inferred(e, value.Type, line)

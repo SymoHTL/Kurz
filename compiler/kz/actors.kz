@@ -375,11 +375,16 @@ void | Fail CrossingArguments(Emit e, Function f, List<Expr> args, string callee
         }
 
         mut subject = "the argument {i + 1} of `{callee}`"
-        if NameOf(Uncopied(bare)) != "" {
-            subject = "the argument `{NameOf(Uncopied(bare))}` of `{callee}`"
+        if NameOf(Unsent(Uncopied(bare))) != "" {
+            subject = "the argument `{NameOf(Unsent(Uncopied(bare)))}` of `{callee}`"
         }
 
-        wrong = Uncrossed(e, f.Params[k].Type, subject, false, IsCopy(bare), LineOf(args[i]))
+        worded = IsCopy(bare) || IsMove(bare)
+        mut wrong = Uncrossed(e, f.Params[k].Type, subject, false, worded, LineOf(args[i]))
+        if wrong.Line == 0 && f.Params[k].Moves && !worded {
+            wrong = Fail(LineOf(args[i]), "move-at-call", "{subject} is given to a parameter written `move`, and is written `move` too, or `copy` for a copy (U12)")
+        }
+
         if wrong.Line != 0 && wrong.Id != "" && limit.Line == 0 {
             return wrong
         }
@@ -405,7 +410,7 @@ void | Fail CrossingArguments(Emit e, Function f, List<Expr> args, string callee
 // message where another one reaches an instance too, which the C# emitter copies in one session with it, is not read.
 List<Value> | Fail Handovers(Emit e, Function f, List<Expr> args, bool later, int line) {
     handed = Unworded(e, args, later)
-    placed = Arranged(e, f, handed, 1, line)
+    placed = Arranged(e, f, MovesSent(handed), 1, line)
     mut worded = false
     for a in handed {
         worded = worded || IsCopy(Nameless(a))

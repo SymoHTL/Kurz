@@ -310,6 +310,10 @@ void | Fail Pop(Emit e) {
         if v.Live && v.Depth == e.Depth {
             v.Live = false
             e.VarAt.Remove(v.Id)
+            if HasMoves(e) {
+                Forgotten(e, v.Slot)
+            }
+
             declared = declared || v.Id != ""
         }
     }

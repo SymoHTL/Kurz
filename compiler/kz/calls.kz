@@ -87,6 +87,10 @@ Value | Fail CallOf(Emit e, Call c) {
         return ClauseCall(e, c)
     }
 
+    if IsMoving(c.Callee) {
+        return Unsupported(c.Line, "`move` before an argument this compiler does not read by the parameter it is given to (U12)")
+    }
+
     if c.Callee.StartsWith("copy ") {
         return Unsupported(c.Line, "`copy` before an argument this compiler does not read by the type its place takes (U12)")
     }
@@ -422,7 +426,7 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
     return Fail(c.Line, "argument-mismatch", "the call fits none of the functions named `{c.Callee}` (F13)")
 }
 
-// An argument without the name it is passed by (D11) and the `mut` or the `copy` written before it (M7, U12).
+// An argument without the name it is passed by (D11) and the `mut`, the `copy` or the `move` written before it (M7, U12).
 Expr Unmarked(Expr a) {
     bare = Nameless(a)
     mut operand = bare
@@ -432,7 +436,7 @@ Expr Unmarked(Expr a) {
                 operand = u.Operand
             }
         }
-        Call => operand = Uncopied(bare)
+        Call => operand = Unsent(Uncopied(bare))
         else => operand = bare
     }
 
@@ -724,7 +728,7 @@ Type CallGives(Emit e, Call c) {
         return DurationType()
     }
 
-    if IsWith(c.Callee) || c.Callee.StartsWith("copy ") {
+    if IsWith(c.Callee) || c.Callee.StartsWith("copy ") || IsMoving(c.Callee) {
         return ArgumentType(e, c.Args[0]) // D5, U12
     }
 
@@ -844,6 +848,12 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         }
     }
 
+    for p in f.Params {
+        if p.Moves && RunsByMessage(e, f) {
+            return Unsupported(c.Line, "a call in place of an actor's method with a parameter written `move` (U11, U12)")
+        }
+    }
+
     placed = Arranged(e, f, args, skip, c.Line)
     for k in skip..<f.Params.Count {
         parts.Add(placed[k])
@@ -887,10 +897,24 @@ List<string> | Fail Arranged(Emit e, Function f, List<Expr> args, int skip, int 
             e.Class = ""
         }
 
-        value = Given(e, operand, p.Type)
+        operand = MoveRead(e, operand, p, LineOf(given[k]))
+        mut value = Given(e, operand, p.Type)
         e.Class = owner
         if !Assignable(e, value.Type, p.Type) && !(marked && p.Mut) {
             return Unsupported(line, "an argument of another type than its parameter's")
+        }
+
+        if p.Moves && !RunsByMessage(e, f) {
+            if k >= args.Count {
+                return Unsupported(line, "the default of a parameter written `move` (F12, U12)")
+            }
+
+            if !IsMove(operand) && !IsCopy(operand) {
+                return Fail(LineOf(given[k]), "move-at-call", "the parameter `{p.Id}` is written `move`, and its argument is written `move` too, or `copy` for a copy (U12)")
+            }
+
+            // the callee owns its count (ParameterKind)
+            value = Owned(e, value)
         }
 
         if p.Mut && !marked {

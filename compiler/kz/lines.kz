@@ -107,7 +107,7 @@ void | Fail EmitForLines(Emit e, For f, string handle) {
     if f.Arms.Count == 0 {
         Unwrap(e, failed, f.Line)
     } else {
-        ArmsTaken(e, f.Arms, f.Line, failed, true, true, exit, again)
+        ArmsTaken(e, f.Arms, f.Line, failed, List<string>(), true, true, exit, again)
     }
 
     Line(e, "  br label %{done}")
