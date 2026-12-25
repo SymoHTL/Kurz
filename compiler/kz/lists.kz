@@ -1201,6 +1201,10 @@ Value | Fail ListRead(Emit e, Call m, Value list) {
         return Fail(m.Line, "type-mismatch", "`Contains` compares its items with `==`, which a file and a socket do not take (X10, S5)")
     }
 
+    if ItemType(e, list.Type) == CommandType() {
+        return Fail(m.Line, "type-mismatch", "`Contains` compares its items with `==`, which a `Command` does not take (X14, X9)")
+    }
+
     if ComparesMap(e, list.Type) {
         return Unsupported(m.Line, "`Contains` on a list whose items hold a map, a file or a socket")
     }

@@ -715,8 +715,8 @@ public static partial class Command
     /// and <c>rt.common.FreePath.</c>, its path as C reads it, the emitter's <c>file.read.all</c>, the read, <c>rt.sys.ErrorKind.</c> and
     /// <c>rt.sys.ErrorCode.</c>, the kind and the number of its failure (S1), and <c>rt.common.WaitCut.</c>, a call a deadline cut; and the
     /// SHA-256 of bytes and their hexadecimal digits (H1, H2), <c>std.Sha256Hash.</c> and <c>std.HexEncode.</c>; a command run (S17, S18),
-    /// <c>rt.common.CommandNew.</c>, <c>rt.common.CommandArgs.</c>, <c>rt.common.CommandInput.</c> and <c>rt.sys.CommandOutput.</c>, which
-    /// gives a union of the runtime's types; a file written whole (S6), <c>rt.sys.OpenFile.</c>, <c>rt.sys.WriteFile.</c>, on Windows <c>rt.sys.WriteHandle.</c>, and
+    /// <c>rt.common.CommandNew.</c>, the functions that append its members, <c>rt.common.CommandAdd.</c> and <c>rt.common.CommandArgs.</c>
+    /// among them, and <c>rt.sys.CommandOutput.</c> and <c>rt.sys.CommandStatus.</c>, which each give a union of the runtime's types; a file written whole (S6), <c>rt.sys.OpenFile.</c>, <c>rt.sys.WriteFile.</c>, on Windows <c>rt.sys.WriteHandle.</c>, and
     /// <c>rt.sys.CloseFile.</c>;
     /// and the strings of a list joined (X6), <c>std.Join.</c>; a string split (X5), <c>std.Split.</c>;
     /// and a part of a string replaced (X5), <c>std.Replace.</c>; and a string appended to in place (X16), <c>std.ListHasRoomFor.</c>,
@@ -778,7 +778,8 @@ public static partial class Command
         + "mut grows = s\ngrows = \"{grows}{n}\"\nprint(grows)\n"
         + "d = n / 2.0\nf = float(d)\nprint(d)\nprint(f)\nprint(\"{d:F1}{f:F1}\")\n"
         + "match File.WriteAll(s, b) {\n    IoError x => print(x.Code)\n    else => print(0)\n}\n"
-        + "match Command.New(s).Args(ys).Input(b).Output() {\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x.Code)\n    ExitError x => print(x.Program)\n}\n"
+        + "match Command.New(s).Args(ys).Input(b).Input(s).Stdout(Stdio.Null).Timeout(1s).Output() {\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x.Code)\n    ExitError x => print(x.Program)\n}\n"
+        + "Command.New(s).Arg(s).Status() else {\n    IoError x => print(x.Code)\n    ExitError x => print(x.Program)\n}\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n"
         + "if args.Count < n {\n    throw s\n}\n";
 

@@ -1,0 +1,302 @@
+// ---- running a program (S17, S18, S20) -----------------------------------------------------------------------------------------
+
+// S17: a command is the block of a list of strings, as the C# emitter has it: the program, then three strings for each member in the order
+// of the calls, its tag and its two values, which the runtime appends. Every copy of the value holds the block, which the first member
+// called on it copies where another value holds it too, as a list's `Add` does (M3).
+Type CommandType() => Prim("Command")
+
+// A4: whether a value of the type has no text since it is or holds a handle (S5) or a command (S17), at any depth.
+bool Textless(Emit e, Type type) => HoldsHandle(e, type) || Holds(e, type, CommandType())
+
+// S17, S19, S20: the members of a command that give a new one.
+bool IsCommandStep(string callee) => [".Arg", ".Args", ".Dir", ".Env", ".EnvRemove", ".EnvClear", ".Stdin", ".Stdout", ".Stderr", ".Input", ".Timeout"].Contains(callee)
+
+// S17: `Command.New(program)`, the one function of `Command`: the block of the runtime's `CommandNew`, which the caller makes loose.
+Value | Fail CommandMade(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    if id != "New" {
+        return Fail(m.Line, "unknown-name", "`Command` has no function `{id}` (S17, V10)")
+    }
+
+    mut parameters = List<Param>()
+    parameters.Add(Param(m.Line, StringType(), "program", false))
+    given = CommandGiven(e, m, parameters)
+    return Value(CommandType(), Got(e, "call ptr {Fn(e, "rt.common.CommandNew.")}(%kz.str {given[0].Ir})"), false)
+}
+
+// F13, D11: the values of a member's arguments, each of its parameter's type, evaluated in the order written and borrowed for the call.
+List<Value> | Fail CommandGiven(Emit e, Call m, List<Param> parameters) {
+    found = Matched(m.Line, RestOf(m), parameters, 0)
+    mut given = List<Value>()
+    for p in parameters {
+        given.Add(Value(p.Type, "", false))
+    }
+
+    for k in 0..<found.Args.Count {
+        p = parameters[found.Places[k]]
+        Unmutated(found.Args[k], p.Id)
+        value = Coerce(e, Given(e, found.Args[k], p.Type), p.Type, LineOf(found.Args[k]))
+        given[found.Places[k]] = value
+    }
+
+    return given
+}
+
+// M7: no parameter of a command's member is `mut`.
+void | Fail Unmutated(Expr x, string id) {
+    match x {
+        Unary u => {
+            if u.Op == "mut" {
+                return Fail(u.Line, "mut-at-call", "the parameter `{id}` is not `mut`: no `mut` before the argument (M7)")
+            }
+        }
+        else => {}
+    }
+}
+
+// S17, S19, S20: the values of the arguments of a member that gives a new command, as the C# checker's `CheckCommandMethod` types them;
+// `Input` takes bytes or a string, two forms (InputGiven).
+List<Value> | Fail StepGiven(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    mut parameters = List<Param>()
+    if id == "Input" {
+        return InputGiven(e, m)
+    }
+
+    if id == "Arg" {
+        parameters.Add(Param(m.Line, StringType(), "x", false))
+    } else if id == "Args" {
+        parameters.Add(Param(m.Line, TextsType(), "list", false))
+    } else if id == "Dir" {
+        parameters.Add(Param(m.Line, StringType(), "path", false))
+    } else if id == "Env" {
+        parameters.Add(Param(m.Line, StringType(), "name", false))
+        parameters.Add(Param(m.Line, StringType(), "value", false))
+    } else if id == "EnvRemove" {
+        parameters.Add(Param(m.Line, StringType(), "name", false))
+    } else if id == "Timeout" {
+        parameters.Add(Param(m.Line, DurationType(), "d", false))
+    } else if id != "EnvClear" {
+        parameters.Add(Param(m.Line, EnumType("Stdio"), "s", false))
+    }
+
+    return CommandGiven(e, m, parameters)
+}
+
+// S19, F13: the argument of `Input`, by its place or by the name of either form's parameter, `bytes` or `text`; one that fits neither form is
+// `argument-mismatch`, and `null`, which has no type of its own, `type-mismatch` (N6).
+List<Value> | Fail InputGiven(Emit e, Call m) {
+    mut given = List<Value>()
+    if m.Args.Count == 2 {
+        name = ArgumentName(m.Args[1])
+        mut wanted = BytesType()
+        if name == "text" {
+            wanted = StringType()
+        }
+
+        Unmutated(Nameless(m.Args[1]), "bytes")
+        value = Given(e, Nameless(m.Args[1]), wanted)
+        if value.Type == NullType() || (value.Type == BytesType() && (name == "" || name == "bytes")) {
+            given.Add(Coerce(e, value, BytesType(), m.Line))
+        } else if value.Type == StringType() && (name == "" || name == "text") {
+            given.Add(value)
+        }
+    }
+
+    if given.Count == 0 {
+        return Fail(m.Line, "argument-mismatch", "the call fits none of the forms of `Input`, of a `Bytes` and of a `string` (S19, F13)")
+    }
+
+    return given
+}
+
+// S17: the member `callee` with its arguments appended to the command at the slot, by the runtime's functions, in place where no other
+// value holds its block, else into a copy that the slot then holds.
+void CommandAppended(Emit e, string callee, string slot, List<Value> given) {
+    id = After(callee, 1)
+    if id == "Args" {
+        Line(e, "  call void {Fn(e, "rt.common.CommandArgs.")}(ptr {slot}, ptr {given[0].Ir})")
+        return
+    }
+
+    if id == "Input" {
+        if given[0].Type == StringType() {
+            Line(e, "  call void {Fn(e, "rt.common.CommandInputText.")}(ptr {slot}, %kz.str {given[0].Ir})")
+        } else {
+            Line(e, "  call void {Fn(e, "rt.common.CommandInput.")}(ptr {slot}, ptr {given[0].Ir})")
+        }
+
+        return
+    }
+
+    if id == "Timeout" {
+        // T29: a `duration` is its nanoseconds
+        Line(e, "  call void {Fn(e, "rt.common.CommandTimeout.")}(ptr {slot}, i64 {given[0].Ir})")
+        return
+    }
+
+    stream = ["Stdin", "Stdout", "Stderr"].IndexOf(id) ?? -1
+    if stream >= 0 {
+        Line(e, "  call void {Fn(e, "rt.common.CommandStream.")}(ptr {slot}, i32 {stream}, i32 {given[0].Ir})")
+        return
+    }
+
+    tag = match id {
+        "Arg" => "a"
+        "Dir" => "d"
+        "Env" => "e"
+        "EnvRemove" => "r"
+        else => "c"
+    }
+
+    empty = Constant(e, "")
+    mut first = empty
+    mut second = empty
+    if given.Count > 0 {
+        first = given[0].Ir
+    }
+
+    if given.Count > 1 {
+        second = given[1].Ir
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.CommandAdd.")}(ptr {slot}, %kz.str {Constant(e, tag)}, %kz.str {first}, %kz.str {second})")
+}
+
+// S17 to S20: a member called on a command, as the C# emitter's `EmitCommandCall` writes it: one that gives a new command takes over
+// the count of the value before it in a chain, so that the chain builds into one block, or counts a command that a variable, a field or an
+// item holds once more, before its arguments, which can change that place. The caller makes the new command loose.
+Value | Fail CommandCall(Emit e, Call m, Value target) {
+    id = After(m.Callee, 1)
+    if id == "Output" || id == "Status" {
+        return CommandEnded(e, m, target.Ir)
+    }
+
+    if id == "Spawn" {
+        return Unsupported(m.Line, "`Spawn()` of a `Command`, a child beside the program (S19)")
+    }
+
+    if !IsCommandStep(m.Callee) {
+        return Fail(m.Line, "unknown-name", "a `Command` has no member `{id}` (S17 to S21, V10)")
+    }
+
+    CountedOnce(e, target)
+    given = StepGiven(e, m)
+    slot = NewSlot(e, "ptr")
+    Line(e, "  store ptr {Owned(e, target).Ir}, ptr {slot}")
+    CommandAppended(e, m.Callee, slot, given)
+    return Value(CommandType(), Got(e, "load ptr, ptr {slot}"), false)
+}
+
+// A value the statement holds from here on, whatever changes the place it was read from.
+void CountedOnce(Emit e, Value v) {
+    if Counted(e, v.Type) && !IsLiteral(v.Ir) && !IsHeld(e, v.Ir) {
+        Retained(e, v)
+        Loose(e, v)
+    }
+}
+
+// S18, S21: `Output()` and `Status()`, the system's `CommandOutput` and `CommandStatus`, which start the child, wait for its end and give
+// the union of the success, `IoError` and `ExitError` with the tags of the numbers the runtime's line `; types:` names (TagOf), then the
+// runtime's `WaitCut`, which ends a wait a deadline cut (issue 750). The kind of the case `IoError` is widened in place (KindWidened).
+Value | Fail CommandEnded(Emit e, Call m, string run) {
+    CommandGiven(e, m, List<Param>())
+    mut success = RecordType("ProcessOutput")
+    mut callee = "rt.sys.CommandOutput."
+    if m.Callee == ".Status" {
+        success = VoidType()
+        callee = "rt.sys.CommandStatus."
+    }
+
+    mut cases = List<Type>()
+    cases.Add(success)
+    cases.Add(RecordType("IoError"))
+    cases.Add(RecordType("ExitError"))
+    whole = UnionType(e, cases)
+    failed = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {failed}")
+    result = NewSlot(e, Ir(whole))
+    // the union in the literal structure the C# emitter's call and the runtime's definition name (UnionIr)
+    given = UnionIr(e, ShapeOf(e, whole))
+    Line(e, "  store {given} {Got(e, "call {given} {Fn(e, callee)}(ptr {run}, ptr {failed})")}, ptr {result}")
+    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {Got(e, "load i64, ptr {failed}")}, {Site(e, m.Line)})")
+    KindWidened(e, whole, result)
+    return Value(whole, Got(e, "load {Ir(whole)}, ptr {result}"), false)
+}
+
+// S17: `cmd = cmd.Arg(x)`, an assignment to a variable of a chain of members on that variable, written as the members appended to the
+// variable itself, as the C# emitter's `EmitCommandInPlace` writes it, so that a command no other value holds changes in place. The
+// arguments of every member are read first, in the order written, and those of a member before the last are held by the statement, since the
+// arguments after them can change the place they were read from. False, with nothing written, where the value is no such chain.
+bool | Fail CommandInPlace(Emit e, Expr assigned, string id, Var v) {
+    mut steps = List<Call>()
+    mut Expr at = assigned
+    mut walks = v.Type == CommandType()
+    while walks {
+        mut Expr inner = at
+        walks = false
+        match at {
+            Call c => {
+                if IsCommandStep(c.Callee) {
+                    steps.Insert(0, c)
+                    inner = c.Args[0]
+                    walks = true
+                }
+            }
+            else => walks = false
+        }
+
+        at = inner
+    }
+
+    if steps.Count == 0 || NameOf(at) != id {
+        return false
+    }
+
+    mut rows = List<List<Value>>()
+    for i in 0..<steps.Count {
+        row = StepGiven(e, steps[i])
+        if i < steps.Count - 1 {
+            for value in row {
+                CountedOnce(e, value)
+            }
+        }
+
+        rows.Add(row)
+    }
+
+    for i in 0..<steps.Count {
+        CommandAppended(e, steps[i].Callee, v.Slot, rows[i])
+    }
+
+    return true
+}
+
+// S18: the text of an `ExitError`, what ended the child and the program, as the runtime's `ExitErrorText` writes it: a function of the
+// module, whose argument is the value.
+void ExitText(Emit e) {
+    type = RecordType("ExitError")
+    ended = RecordType("ExitStatus")
+    program = FieldOf(e, type, "%a0", 0)
+    status = FieldOf(e, RecordType("ProcessOutput"), FieldOf(e, type, "%a0", 1), 0)
+    code = FieldOf(e, ended, status, 0)
+    signal = Value(FieldsOf(e, ended)[1].Type, FieldOf(e, ended, status, 1), false)
+    cases = CasesOf(e, signal.Type)
+    labels = ByCase(e, signal, cases)
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        mut words = "exit status "
+        mut number = code
+        if cases[i] != NullType() {
+            words = "signal "
+            number = Payload(e, signal, cases[i]).Ir
+        }
+
+        mut pieces = List<Piece>()
+        pieces.Add(Piece(Constant(e, words), false, false))
+        pieces.Add(Piece(Got(e, "sext i32 {number} to i64"), true, false))
+        pieces.Add(Piece(Constant(e, ": "), false, false))
+        pieces.Add(Piece(program, false, false))
+        Line(e, "  ret %kz.str {Joined(e, pieces)}")
+    }
+}

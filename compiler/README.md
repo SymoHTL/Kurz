@@ -417,8 +417,10 @@ types the number the runtime's unions hold (section 2, issue 763; the line, its 
 *(assumed)*). Each function stage 1 writes carries the probe of the stack that the runtime's `define` of
 `rt.common.Print.` carries, `"probe-stack"="inline-asm"` on Linux and none on Windows, as the emitter gives every
 function of a module the same one: on Windows LLVM reads the attribute's value as the name of the function that probes a
-frame larger than a page. The harness also runs a command, `Command.New(s).Args(ys).Input(b).Output()`, so that the module holds
-`rt.common.CommandNew.`, `rt.common.CommandArgs.`, `rt.common.CommandInput.` and `rt.sys.CommandOutput.`, and writes a file,
+frame larger than a page. The harness also runs a command, with every member of a `Command` that has a function of its own and with
+`Output()` and `Status()`, so that the module holds `rt.common.CommandNew.`, `rt.common.CommandAdd.`, `rt.common.CommandArgs.`,
+`rt.common.CommandInput.`, `rt.common.CommandInputText.`, `rt.common.CommandStream.`, `rt.common.CommandTimeout.`, `rt.sys.CommandOutput.` and
+`rt.sys.CommandStatus.`, and writes a file,
 `File.WriteAll(s, b)`, so that it holds `rt.sys.OpenFile.`, `rt.sys.WriteFile.`, `rt.sys.WriteHandle.` on Windows, where
 kernel32's `WriteFile` takes that name (R16), and `rt.sys.CloseFile.`, and uses a file, a listener and a stream as values, so that it holds the
 functions of a handle's count, `retain.File` and `release.File`, of its calls in flight, `enter.handle`, `leave.handle`, `close.handle` and
@@ -1041,10 +1043,12 @@ whose text is the words of its kind (X7); `Environment.Args()`, a new list of th
 of bytes (H1, H2), and `Hex.Decode` of a string, the bytes or the case `HexError`, whose text is the words of its kind and the position (H7); `Hint.BlackBox(value)`,
 the value itself, its type the argument's own, `[]` and a lambda `cannot-infer` and `null` `type-mismatch`, written as the C# compiler writes it, any other name of `Hint` `unknown-name` (F18); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
 that is not UTF-8 (T15); `string.Join` of a string or a `char` and a list of strings (X6); and a string's `Split` of a string or a `char` and `Replace` of
-two strings, of a `char` and a string or of two `char`s (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
-in one chain, `Command.New(program)`, with `Args` of a list of strings and `Input` of bytes after it, in any number and order,
-which `Output()` ends, the union of `ProcessOutput`, `IoError` and `ExitError` the runtime gives (S17, S18), with
-`argument-mismatch` for an argument of `Output`; `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `Stdio`, `ProcessOutput` and `ExitError`
+two strings, of a `char` and a string or of two `char`s (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a `Command`,
+`Command.New(program)`, a value a variable, a field, a parameter and an item hold (S17): its members `Arg`, `Args`, `Dir`, `Env`, `EnvRemove`,
+`EnvClear`, `Stdin`, `Stdout`, `Stderr`, `Input` of bytes or of a string and `Timeout`, each a command with one more part, appended to the
+block in place where no other value holds it, else to a copy (S19, S20, M3); `Output()` and `Status()`, the unions of the success, `IoError` and
+`ExitError` the runtime gives (S18, S21); and the text of an `ExitError`. A command has no text (`no-text`), takes no `==` and no `<`, and is not
+copied while an argument changes its variable (M7); `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `Stdio`, `ProcessOutput` and `ExitError`
 are declared as the C# checker declares the types every file sees, after the file's own. It reads the line `; types:` of the
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
@@ -1114,8 +1118,8 @@ a union with generic parameters, one that holds itself through lists alone, with
 reads since issue 823, a file whose unions have more than one error among
 them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
-among its cases, a string's `Chars` as a list and a conversion to a `char`, which the C# compiler does not read either, `string.Join` of other than a string or a `char` and a list of strings, a `Command` other than one chain that
-`Output()` ends, `Input` of a string, the text of an `ExitError` (S18), a case of a union whose number is past 255, a list's
+among its cases, a string's `Chars` as a list and a conversion to a `char`, which the C# compiler does not read either, `string.Join` of other than a string or a `char` and a list of strings, `Spawn()` of a
+`Command` and its `ChildProcess` (S19), a case of a union whose number is past 255, a list's
 `IndexOf` of a run of items, a member that changes a list or a map after `?.` or in a chain, of an item, of an entry, of a field a method of a
 `data` type names alone or on a path through one of them, through a call's value or through a `weak` reference, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map
 on the chain's path or the variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)`

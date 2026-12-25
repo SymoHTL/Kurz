@@ -233,6 +233,11 @@ Value | Fail CallOf(Emit e, Call c) {
         return Called(e, c, CopyFor(e, c), c.Args, "")
     }
 
+    if c.Callee == "Command" && at < 0 {
+        // S17: a command is made by `Command.New`
+        return Fail(c.Line, "unknown-name", "no `Command` is visible here (V10)")
+    }
+
     if at < 0 {
         return Unsupported(c.Line, "a call of a name that is no function of the file")
     }

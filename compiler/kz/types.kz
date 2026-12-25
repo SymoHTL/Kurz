@@ -205,8 +205,8 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         return ListOf(TypeName(item))
     }
 
-    if IsHandleWord(name) {
-        // S5: a file or a socket
+    if IsHandleWord(name) || name == "Command" {
+        // S5, S17: a file, a socket or a command
         return Prim(name)
     }
 
@@ -592,7 +592,7 @@ int KeyKind(Emit e, Type type) {
         return 0
     }
 
-    if IsMap(type) || IsHandle(type) {
+    if IsMap(type) || IsHandle(type) || type == CommandType() {
         return 1
     }
 
@@ -838,6 +838,7 @@ string PrimIr(string name) => match name {
     "File" => "ptr"
     "TcpListener" => "ptr"
     "TcpStream" => "ptr"
+    "Command" => "ptr"
     else => "void"
 }
 
@@ -1148,6 +1149,7 @@ Size Sized(Emit e, Type type) {
             "File" => Size(8, 8)
             "TcpListener" => Size(8, 8)
             "TcpStream" => Size(8, 8)
+            "Command" => Size(8, 8)
             else => Size(0, 1)
         }
         EnumOf => size = Size(4, 4)

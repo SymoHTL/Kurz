@@ -500,7 +500,7 @@ void | Fail Showable(Emit e, Type type, int line) {
         return Fail(line, "no-text", "`{Written(type)}` has no text (A4, F7)")
     }
 
-    if HoldsHandle(e, type) {
+    if Textless(e, type) {
         return Fail(line, "no-text", "{Article(type)} has no text (A4, S5)")
     }
 
@@ -513,12 +513,6 @@ void | Fail Showable(Emit e, Type type, int line) {
     e.Seen = Map<string, int>()
     if HoldsTexted(e, type) {
         return Unsupported(line, "the text of a value that holds an instance of a class or a `data` value whose type declares `Text()`")
-    }
-
-    if Holds(e, type, RecordType("ExitError")) {
-        // S18: the text of an `ExitError` is what ended the child and the program, the runtime's `ExitErrorText`, which the runtime's IR
-        // stage 1 reads does not hold
-        return Unsupported(line, "the text of an `ExitError`")
     }
 }
 

@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1301;
+    private static readonly int Floor = 1323;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1266,6 +1266,93 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         }
 
         print(kept)
+        """;
+
+    /// <summary>
+    /// S17, M3, R1: a program stage 1 builds lets go once of every command it made and of every string they hold, under the fenced allocator and
+    /// behind the count, as <see cref="A_program_stage_1_builds_lets_go_of_every_list_it_made_once"/> holds it for lists: one made by a chain, one
+    /// two members are called on while its variable keeps it, one a chain assigns to its own variable, whose argument puts another string in a
+    /// variable an earlier member read, one a copy holds beside, one read from a field that an argument of its member assigns, one in a field of a
+    /// <c>data</c> value, in a value that may be <c>null</c> and in the items of a list. None of them is run; thirty rounds under the fence and
+    /// three hundred behind the count, and this compiler's program of it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_command_it_made_once()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 915), ("counted", ListTests.Bytes(), 300, 9150) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Commands(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("commands.kz", Commands(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 9150"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-commands"))));
+    }
+
+    private static string Commands(int rounds) => $$"""
+        class Job(mut Command Run, int Id)
+
+        data Plan(Command Run, string Name)
+
+        string Grown(string seed) => "{seed}{seed}{seed}{seed}"
+
+        Command With(Command c, string x) => c.Arg(x).Env("NAME", Grown(x))
+
+        string Taken(mut string s) {
+            text = s
+            s = Grown(text)
+            return text
+        }
+
+        string Swapped(Job j, string x) {
+            j.Run = Command.New(Grown(x))
+            return x
+        }
+
+        int Round(int n) {
+            mut kept = 0
+            base = Command.New(Grown("cc{n}")).Arg("-c")
+            one = base.Arg(Grown("one{n}"))
+            two = base.Args([Grown("two{n}"), "x"]).Dir("d{n}")
+            mut chain = With(base, "three{n}")
+            mut s = "four{n}"
+            chain = chain.Arg(s).Arg(Taken(mut s)).Arg(s).EnvRemove("M{n}").EnvClear()
+            copied = chain
+            chain = chain.Input(Grown("five{n}")).Timeout(2s)
+            job = Job(two, n)
+            after = job.Run.Arg(Swapped(job, "six{n}"))
+            job.Run = job.Run.Arg("seven{n}")
+            plan = Plan(copied, "p{n}")
+            other = plan with { Run = plan.Run.Arg(Grown("eight{n}")) }
+            mut Command? maybe = null
+            if n % 2 == 0 {
+                maybe = one.Input("nine{n}".Bytes)
+            }
+
+            if maybe != null {
+                maybe = maybe.Stdout(Stdio.Null)
+                kept = kept + 1
+            }
+
+            mut cs = [base, one, after, chain]
+            cs.Add(other.Run.Stderr(Stdio.Piped))
+            cs[0] = cs[1].Arg("ten{n}")
+            for c in cs {
+                last = c.Arg("e{n}")
+                ds = [last, last]
+                kept = kept + ds.Count
+            }
+
+            return kept + s.Bytes.Count
+        }
+
+        mut total = 0
+        mut round = 0
+        while round < {{rounds}} {
+            total = total + Round(round % 10)
+            round = round + 1
+        }
+
+        print(total)
         """;
 
     /// <summary>

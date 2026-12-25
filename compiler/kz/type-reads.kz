@@ -95,7 +95,7 @@ string KindName(Emit e, Type type) {
         }
     }
 
-    if IsClass(e, type) || IsHandle(type) {
+    if IsClass(e, type) || IsHandle(type) || type == CommandType() {
         return "Class"
     }
 

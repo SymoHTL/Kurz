@@ -409,6 +409,10 @@ Value | Fail MemberOfValue(Emit e, Member m, Value target) {
         return HandleMember(e, m, target)
     }
 
+    if target.Type == CommandType() {
+        return Fail(m.Line, "unknown-name", "a `Command` has no member `{m.Id}` (V10)")
+    }
+
     if IsList(target.Type) {
         if m.Id == "Pointer" {
             return ListPointer(e, target, m.Line)
