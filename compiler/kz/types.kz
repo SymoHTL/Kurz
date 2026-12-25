@@ -1299,6 +1299,25 @@ string MakeUnion(Emit e, Type whole, Type c, string payload) {
     return made
 }
 
+// N1: the type a value of `type` has where it is not `null`: NonNull of a nullable type, and any other as it is.
+Type Present(Emit e, Type type) {
+    if IsNullable(e, type) {
+        return NonNull(e, type)
+    }
+
+    return type
+}
+
+// N3: the place of the value a nullable place holds, known not `null`: the same place where the `null` is an address of its own (Niche), else
+// the room of its case; the place as it is for a type without `null`.
+string InnerPlace(Emit e, Type type, string place) {
+    if !IsNullable(e, type) || Niche(e, type) != "" {
+        return place
+    }
+
+    return Got(e, "getelementptr {Ir(type)}, ptr {place}, i32 0, i32 1")
+}
+
 // The value of a union's case, read from its room (`Payload`); N1: of a union laid out as an address (Niche), the address itself, and
 // of a nullable union's cases beside `null` where they are more than one, the union of them, case by case (Recase).
 Value Payload(Emit e, Value v, Type c) {

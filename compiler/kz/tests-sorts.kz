@@ -48,5 +48,5 @@ test "`SortBy` runs code of the program, and `Sort` keeps what is known (M7, N9)
 
 test "a sort of a list reached through a value a call gives, or held by a nullable variable, is not read (X8)" {
     check(Verdict("class Box(List<int> Items)\nBox([1]).Items.Sort()\n") == "2 not supported")
-    check(Verdict("mut List<int>? xs = [2, 1]\nif xs != null \{\n    xs.Sort()\n}\n") == "3 not supported")
+    check(Verdict("mut List<int>? xs = [2, 1]\nif xs != null \{\n    xs.Sort()\n}\n") == "ok true")
 }

@@ -87,9 +87,29 @@ test "a list or a map at the end of a path of data fields is changed in its plac
     check(Verdict("{given}p.L.Add(2)\nprint(p.L)\n") == "5 mut-required" && Verdict("{given}p.L[0] = 2\nprint(p.L)\n") == "5 assign-immutable")
     // M7: the list is in use while the call beside it changes it
     check(Verdict("data P(List<int> L)\nint Two(List<int> a, int b) => a.Count + b\nmut p = P([1])\nprint(Two(p.L, p.L.RemoveAt(0)))\n") == "4 changed-while-held")
-    // a path through an instance or a value that may be `null` is not read
+    // a path through an instance is not read
     check(Verdict("data P(List<int> L)\nclass Box(mut P Held)\nb = Box(P([1]))\nb.Held.L.Add(1)\nprint(b.Held)\n") == "4 not supported")
-    check(Verdict("data P(List<int> L)\ndata Q(P? In)\nmut q = Q(P([1]))\nif q.In != null \{\n    q.In.L.Add(3)\n}\nprint(q)\n") == "5 not supported")
+}
+
+test "a list or a map is changed through a value a test showed not null, and nullable-unchecked without one or after a call that ended it (N2, N3, N9)" {
+    // through a value on the way by a member alone, as in the C# compiler, and at the end by a write of an item too
+    inner = "data P(List<int> L)\ndata Q(P? In)\nmut q = Q(P([1]))\nif q.In != null \{\n    q.In.L"
+    check(Verdict("{inner}.Add(3)\n}\nprint(q)\n") == "ok true" && Verdict("{inner}[0] = 3\n}\nprint(q)\n") == "5 not supported")
+    held = "mut List<int>? xs = [1]\nif xs != null \{\n    xs"
+    check(Verdict("{held}.Add(3)\n    xs[0] = 2\n}\nprint(xs)\n") == "ok true")
+    field = "class Bag(mut List<int>? L, mut Map<string, int>? M)\nb = Bag([1], null)\nif b.L != null \{\n    b.L"
+    check(Verdict("{field}.Add(3)\n    b.L[0] = 2\n}\nprint(b.L)\n") == "ok true")
+    // without a test
+    check(Verdict("mut List<int>? xs = null\nxs.Add(3)\n") == "2 nullable-unchecked" && Verdict("mut List<int>? xs = null\nxs[0] = 3\n") == "2 nullable-unchecked")
+    check(Verdict("data P(List<int> L)\ndata Q(P? In)\nmut q = Q(P([1]))\nq.In.L.Add(3)\nprint(q)\n") == "4 nullable-unchecked")
+    bag = "class Bag(mut List<int>? L, mut Map<string, int>? M)\nb = Bag([1], null)\n"
+    check(Verdict("{bag}b.L.Add(3)\n") == "3 nullable-unchecked" && Verdict("{bag}b.M[\"a\"] = 3\n") == "3 nullable-unchecked")
+    // N9: a call in the argument or the value can set the field, or the variable it takes as `mut`, to `null`
+    check(Verdict("int Drop(Bag it) \{\n    it.L = null\n    return 1\n}\n{field}.Add(Drop(b))\n}\n") == "8 nullable-unchecked")
+    check(Verdict("int Drop(mut List<int>? it) \{\n    it = null\n    return 1\n}\n{held}[0] = Drop(mut xs)\n}\n") == "7 nullable-unchecked")
+    // from a variable or a field without `mut`
+    check(Verdict("List<int>? Get() => [1]\nxs = Get()\nif xs != null \{\n    xs.Add(1)\n}\n") == "4 mut-required")
+    check(Verdict("class Bag(List<int>? L)\nb = Bag([1])\nif b.L != null \{\n    b.L.Add(1)\n}\n") == "4 mut-required")
 }
 
 test "an item or a part outside the list raises index-out-of-range, a part whose end lies before its start reversed-range" {

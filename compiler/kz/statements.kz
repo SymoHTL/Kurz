@@ -704,15 +704,17 @@ Writable WritablePath(Emit e, string slot, List<Type> owners, List<int> indexes,
     mut whole = owners[0]
     mut steps = List<string>()
     for k in 0..<owners.Count {
-        owner = owners[k]
-        if IsBlock(e, owner) {
-            if steps.Count > 0 {
-                at = Temp(e)
-                Line(e, "  {at} = getelementptr {Ir(whole)}, ptr {place}, i32 0, {string.Join(", ", steps)}")
-                place = at
-                steps = List<string>()
-            }
+        owner = Present(e, owners[k])
+        if steps.Count > 0 && (IsBlock(e, owner) || IsNullable(e, owners[k])) {
+            at = Temp(e)
+            Line(e, "  {at} = getelementptr {Ir(whole)}, ptr {place}, i32 0, {string.Join(", ", steps)}")
+            place = at
+            steps = List<string>()
+        }
 
+        // N3: of a value that may be `null` and is known not to be, the room of its case
+        place = InnerPlace(e, owners[k], place)
+        if IsBlock(e, owner) {
             mut own = ""
             if shared {
                 own = Got(e, "call ptr {OtherHelper(e, "own", owner)}(ptr {place})")
