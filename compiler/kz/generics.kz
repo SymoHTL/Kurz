@@ -319,6 +319,10 @@ void | Fail Generics(Emit e) {
                 continue
             }
 
+            if InPrelude(name) {
+                return Fail(g.Of.Line, "redeclared", "the type parameter `{name}` is a type of `std/` every file sees (W1, V9)")
+            }
+
             if e.Sees.ContainsKey(name) {
                 return Unsupported(g.Of.Line, "a type parameter named as a type (V9)")
             }

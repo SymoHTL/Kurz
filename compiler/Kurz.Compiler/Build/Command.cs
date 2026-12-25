@@ -728,6 +728,8 @@ public static partial class Command
     /// <c>std.RunEnd.</c>; and a string's change of case in ASCII (X3), <c>std.AsciiCase.</c>, and the size of a file (S6),
     /// <c>rt.sys.FileSize.</c>; and a file and a socket as values (S2 to S5, S9, S24, S27), the functions of a handle's count, of its calls in
     /// flight, of its close and of its reader's lock, the calls of the system on it and the list of the handles of a heap (issue 799); and the
+    /// options of a socket and its bounded write that <c>std/</c> alone calls (W10, W11), <c>rt.sys.SetNoDelay.</c> and
+    /// <c>rt.sys.WriteWithin.</c>, which this program does not call (<see cref="Emitter.LibraryCalls"/>); and the
     /// lines of a file and standard input (S16, S22), <c>lines.pull</c>, <c>stdin.pull</c>, <c>read.rest</c> and the heap of standard input; and
     /// a variable of the environment, a sleep and the bytes of hexadecimal digits (S14, S28, H7), <c>rt.sys.Variable.</c>,
     /// <c>rt.common.Slept.</c> and <c>std.HexDecode.</c>; and
@@ -873,7 +875,7 @@ public static partial class Command
             return 1;
         }
 
-        var program = Builder.Compile(SourceText.FromString("runtime-ir", RuntimeHarness), [], Builder.CheckRuntime(target), testBuild: !release).Program
+        var program = Harness(Builder.CheckRuntime(target), testBuild: !release).Program
             ?? throw new InvalidOperationException("the compiler refused the program of runtime-ir");
         var ir = program.Ir;
         var newline = ir.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n"; // the IR ends its lines in CRLF on Windows
@@ -917,6 +919,13 @@ public static partial class Command
     }
 
     /// <summary>
+    /// <see cref="RuntimeHarness"/> compiled as <c>kurz runtime-ir</c> compiles it, its module with the functions <c>std/</c> alone calls
+    /// (<see cref="Emitter.LibraryCalls"/>).
+    /// </summary>
+    internal static Compilation Harness(CheckedRuntime runtime, bool testBuild) =>
+        Builder.Compile(SourceText.FromString("runtime-ir", RuntimeHarness), [], runtime, testBuild, libraryCalls: true);
+
+    /// <summary>
     /// The module of <see cref="RuntimeHarness"/> with the definition of <c>kz.main</c> taken out, which the compiler written in Kurz writes
     /// (<see cref="RuntimeIr"/>), its lines ended as the module ends them.
     /// </summary>
@@ -955,7 +964,8 @@ public static partial class Command
     /// The module of <c>kurz runtime-ir --object</c> (section 2, the owner, 2026-12-13, "Compile once, link"): <paramref name="ir"/>, the module
     /// a build emits for <see cref="RuntimeHarness"/>, with the definition of <c>kz.main</c>, from <paramref name="start"/> to
     /// <paramref name="stop"/>, made a declaration, which the module linked to the object defines, and each function that definition calls,
-    /// and each function a helper of the emitter's that it reaches through such helpers calls (<see cref="IsHelper"/>), defined without
+    /// and each function a helper of the emitter's that it reaches through such helpers calls (<see cref="IsHelper"/>), and those of
+    /// <see cref="Emitter.LibraryCalls"/>, defined without
     /// <c>internal</c>, so that the other module links to it by its name, which carries the line of its declaration. Every
     /// other function and global keeps its linkage, so that the optimiser of a release build drops and inlines them inside the object as a
     /// build does, but for <c>@kz.cpu</c>, the word of the CPU's features (R18), which the test of an intrinsic's class in a program of the
@@ -968,6 +978,7 @@ public static partial class Command
         // a function that kz.main reaches through a helper of the emitter's, the release of a list, its text or the room of an item
         // added, is one a program of the compiler written in Kurz calls itself: each helper reached is walked for what it calls
         var definitions = InternalDefinition().Matches(ir).ToDictionary(m => m.Groups["name"].Value, m => m.Index, StringComparer.Ordinal);
+        called.UnionWith(definitions.Keys.Where(d => Emitter.LibraryCalls.Any(n => d.StartsWith($"\"rt.sys.{n}.", StringComparison.Ordinal))));
         var helpers = new Queue<string>(called.Where(IsHelper));
         while (helpers.TryDequeue(out var helper))
         {

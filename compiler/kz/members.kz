@@ -165,6 +165,10 @@ Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
         return Fail(c.Line, "type-mismatch", "`{name}` is a property of `{owner}`, whose value is no function, and cannot be called (K7, F11)")
     }
 
+    if InternalTo(e, f, c.Line) {
+        return Fail(c.Line, "not-visible", "`{name}` of `{owner}` is `internal` to `std/` (F9)")
+    }
+
     if !f.Pub && e.Class != OwnerOf(f) {
         if !IsClass(e, type) {
             return Fail(c.Line, "not-visible", "the method `{name}` of `{owner}` has no `pub` and is called outside its type (F9, D16)")
@@ -218,7 +222,7 @@ int PropertyIn(Emit e, Type owner, string id) {
 // `ReadProperty` read it; one without `pub` is read inside its class alone (F9).
 Value | Fail ReadProperty(Emit e, int at, Value self, string id, int line) {
     f = e.Functions[at]
-    if !f.Pub && e.Class != OwnerOf(f) {
+    if (!f.Pub && e.Class != OwnerOf(f)) || InternalTo(e, f, line) {
         return Fail(line, "not-visible", NotVisible(TypeName(self.Type), id))
     }
 

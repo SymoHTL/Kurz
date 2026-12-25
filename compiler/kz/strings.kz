@@ -494,6 +494,10 @@ Value | Fail ClassCall(Emit e, Call m, string owner) {
     }
 
     f = e.Functions[at]
+    if InternalTo(e, f, m.Line) {
+        return Fail(m.Line, "not-visible", "`{id}` of `{owner}` is `internal` to `std/` (F9)")
+    }
+
     if !f.Pub && e.Class != owner {
         return Fail(m.Line, "not-visible", "the method `{id}` of `{owner}` has no `pub` and is called outside its class (F9)")
     }

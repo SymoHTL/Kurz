@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1233;
+    private static readonly int Floor = 1291;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -3195,7 +3195,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         Directory.CreateDirectory(directory);
         try
         {
-            var harness = Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: true).Program!;
+            var harness = Command.Harness(runtime, testBuild: true).Program!;
             var newline = harness.Ir.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
             var head = string.Concat(File.ReadAllLines(stage1.TestIr).Take(4).Select(l => l + newline)) + $"; types: {string.Join(' ', harness.Types)}{newline}";
             var runtimeIr = Path.Combine(directory, "runtime.ll");
@@ -3323,7 +3323,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// Section 2 (issue 763): <c>stage1 ir</c> writes the IR of the module stage 1 makes of a program, nothing joined or linked to it,
     /// which is what <c>stage1 build</c> hands clang where the runtime's text names an object; it refuses a command line without a file,
-    /// without <c>--runtime</c>, without <c>-o</c> or with a <c>--folder</c> that has no name with its usage, and a text <c>kurz runtime-ir</c> did not write with the lines of
+    /// without <c>--runtime</c>, without <c>-o</c> or with a <c>--folder</c> that has no name or a <c>--std</c> that names no file with its usage, and a text <c>kurz runtime-ir</c> did not write with the lines of
     /// the failure, as <c>stage1 build</c> does (the command and its spelling <i>(assumed)</i>).
     /// </summary>
     [Fact]
@@ -3340,12 +3340,12 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             Assert.Contains(ir, l => l.StartsWith("define void @kz.main() ", StringComparison.Ordinal));
             Assert.Contains(ir, l => l.StartsWith("declare void @\"rt.common.Print.", StringComparison.Ordinal));
             Assert.DoesNotContain(ir, l => l.StartsWith("; build: ", StringComparison.Ordinal) || l.StartsWith("define i32 @main(", StringComparison.Ordinal));
-            string[][] lacking = [["ir", "--runtime", stage1.TestIr, "-o", output], ["ir", "program.kz", "-o", output], ["ir", "program.kz", "--runtime", stage1.TestIr], ["ir", "--folder", "=program.kz", "program.kz", "--runtime", stage1.TestIr, "-o", output]];
+            string[][] lacking = [["ir", "--runtime", stage1.TestIr, "-o", output], ["ir", "program.kz", "-o", output], ["ir", "program.kz", "--runtime", stage1.TestIr], ["ir", "--folder", "=program.kz", "program.kz", "--runtime", stage1.TestIr, "-o", output], ["ir", "program.kz", "--runtime", stage1.TestIr, "-o", output, "--std"]];
             foreach (var words in lacking)
             {
                 var (code, written, error) = Processes.Capture(stage1.Executable, words, directory, CheckLimit);
                 Assert.Equal((1, ""), (code, written));
-                Assert.Contains(Toolchain.Lines(error), l => l.EndsWith("stage1 ir [--release] [--allow <grant>]... [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>", StringComparison.Ordinal));
+                Assert.Contains(Toolchain.Lines(error), l => l.EndsWith("stage1 ir [--release] [--allow <grant>]... [--std <std.kz>] [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>", StringComparison.Ordinal));
             }
 
             File.WriteAllText(Path.Combine(directory, "other.ll"), "define void @f() {\n}\n");
@@ -3593,7 +3593,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             var differences = new string?[programs.Length];
             Parallel.For(0, programs.Length, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, i =>
             {
-                var allow = i == 0 ? [] : Allow(programs[i][0]);
+                string[] allow = i == 0 ? [] : [.. Std, .. Allow(programs[i][0])];
                 differences[i] = IrDifference(i == 0 ? Stage1.SourcePath : programs[i][0], Ir(stage1.Executable, programs[i], allow, $"stage1-{i}.ll"), Ir(stage2, programs[i], allow, $"stage2-{i}.ll"));
             });
             var failures = differences.OfType<string>().ToList();
@@ -3761,7 +3761,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         var verdicts = new Dictionary<string, Checked>(StringComparer.Ordinal);
         foreach (var chunk in cases.GroupBy(c => string.Join(' ', Allow(c)), StringComparer.Ordinal).SelectMany(g => g.Chunk(Chunk)))
         {
-            string[] words = ["check", "--runtime", stage1.TestIr, .. Allow(chunk[0]), .. chunk];
+            string[] words = ["check", "--runtime", stage1.TestIr, .. Std, .. Allow(chunk[0]), .. chunk];
             var (code, written, error) = OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64
                 ? Processes.Capture("/bin/sh", ["-c", "ulimit -s 1024 && exec \"$@\"", "sh", stage1.Executable, .. words], CorpusDirectory, CheckLimit)
                 : Processes.Capture(stage1.Executable, words, CorpusDirectory, CheckLimit);
@@ -3798,6 +3798,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
         return verdicts;
     }
+
+    /// <summary>W1: the option that hands stage 1 the source of <c>std/</c>, whose types of the prelude a case may name.</summary>
+    private static readonly string[] Std = ["--std", Path.Combine(CorpusTests.Root, "std", "std.kz")];
 
     /// <summary>R7: the grants a case's header names, each as an option <c>--allow</c> of stage 1's command, which reads no header.</summary>
     private static string[] Allow(string relativePath) =>
@@ -3871,7 +3874,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         try
         {
             var executable = Path.Combine(directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
-            string[] arguments = ["build", .. release ? ["--release"] : Array.Empty<string>(), relativePath, "--runtime", release ? stage1.ReleaseIr : stage1.TestIr, .. Allow(relativePath), "-o", executable];
+            string[] arguments = ["build", .. release ? ["--release"] : Array.Empty<string>(), relativePath, "--runtime", release ? stage1.ReleaseIr : stage1.TestIr, .. Std, .. Allow(relativePath), "-o", executable];
             var (built, _, refused) = Processes.Capture(stage1.Executable, arguments, CorpusDirectory, BuildLimit);
             if (built != 0)
             {

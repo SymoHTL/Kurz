@@ -1,0 +1,301 @@
+// ---- the types of the standard library a program sees -------------------------------------------------------------------------
+
+// W1: a declaration of the standard library's source: its name, "" for one that has none a program or another declaration calls it by, the
+// place of its first token and of the token after its last, and whether it is state outside a function (R13).
+data StdPart(string Id, int From, int To, bool State)
+
+// W1: the types of `std/` every program sees that this compiler reads, a part of the C# checker's `Prelude`: `Regex` and `Match`, whose
+// patterns the C# compiler checks as it compiles, `RuntimeError` and `Crashed` are not read.
+bool InPrelude(string id) => match id {
+    "HttpKind" => true
+    "HttpError" => true
+    "HttpHeaders" => true
+    "HttpRate" => true
+    "HttpLimits" => true
+    "HttpRequest" => true
+    "HttpBody" => true
+    "HttpResponse" => true
+    "HttpWriter" => true
+    "HttpServer" => true
+    "Uri" => true
+    "UriError" => true
+    "UriKind" => true
+    "Url" => true
+    "HttpDate" => true
+    "HttpQuery" => true
+    "HttpClientOptions" => true
+    "HttpResponseMessage" => true
+    "HttpClient" => true
+    else => false
+}
+
+// The mark of the standard library's source among the sources of a program, which no folder's name can be (F10).
+string Std() => "std/"
+
+// Whether the line stands in the standard library's source, the last of the program's sources where it has one.
+bool InStd(List<FilePart> parts, int line) {
+    last = parts[parts.Count - 1]
+    return last.Std && line >= last.First
+}
+
+// Whether the program is one file, the library's source beside it or not.
+bool OneFile(List<FilePart> parts) => parts.Count == 1 || (parts.Count == 2 && parts[1].Std)
+
+// The library's text up to its first `keyword`, since the words std/ declares, `retry` among them, are none of its types.
+Bytes StdText(Bytes text) {
+    word = "\nkeyword ".Bytes
+    for i in 0..<text.Count {
+        if text[i] != 10 || i + word.Count > text.Count {
+            continue
+        }
+
+        mut same = true
+        for k in 0..<word.Count {
+            same = same && text[i + k] == word[k]
+        }
+
+        if same {
+            mut kept = Bytes()
+            for j in 0..i {
+                kept.Add(text[j])
+            }
+
+            return kept
+        }
+    }
+
+    return text
+}
+
+// Whether the program takes types of the library: it names one of the prelude, and declares no type of such a name itself, which is
+// `redeclared` (V9, W1) as it is without the library's source, and so is a function.
+bool | Fail TakesStd(List<Token> program, Program whole) {
+    for r in whole.Records {
+        if InPrelude(r.Id) {
+            return false
+        }
+    }
+
+    for f in whole.Functions {
+        if InPrelude(f.Id) {
+            return false
+        }
+    }
+
+    for x in whole.Enums {
+        if InPrelude(x.Id) {
+            return false
+        }
+    }
+
+    for u in whole.Unions {
+        if InPrelude(u.Id) {
+            return false
+        }
+    }
+
+    for g in whole.Generics {
+        if InPrelude(g.Of.Id) {
+            return false
+        }
+    }
+
+    mut named = Map<string, int>()
+    StdNames(program, 0, program.Count, mut named)
+    for name, one in named {
+        if InPrelude(name) && one > 0 {
+            return true
+        }
+    }
+
+    return false
+}
+
+// F9: the name of the field whose declaration the word `internal` at the place starts, the word before its `=` or its line's end; "" for a method
+// or a property, whose call tells whose member it is (InternalTo).
+string InternalName(List<Token> tokens, int at) {
+    for i in at + 1..<tokens.Count {
+        if IsSign(tokens[i], "(") || IsSign(tokens[i], "=>") {
+            return ""
+        }
+
+        if Ends(tokens[i]) || IsSign(tokens[i], "=") {
+            return tokens[i - 1].Text
+        }
+    }
+
+    return ""
+}
+
+// F9: whether a method or a property of the library that is `internal` is named from a line of the program, where it is out of sight.
+bool InternalTo(Emit e, Function f, int line) => InStd(e.Files, f.Line) && !InStd(e.Files, line) && TheRecord(e, OwnerOf(f)).Kin.Inner.Contains(f.Line)
+
+// F9: a field of the library that is `internal`, whose name the program writes after a `.`: the C# checker tells whose member it is, and this
+// compiler does not read the program.
+void | Fail Internals(List<Token> library, List<Token> program) {
+    mut hidden = Map<string, int>()
+    for i in 0..<library.Count {
+        if IsWord(library[i], "internal") {
+            hidden[InternalName(library, i)] = 1
+        }
+    }
+
+    for i in 1..<program.Count {
+        t = program[i]
+        if IsSign(program[i - 1], ".") && hidden.ContainsKey(t.Text) {
+            return Unsupported(t.Line, "the name `{t.Text}` after a `.`, which is `internal` in a type of `std/`")
+        }
+    }
+}
+
+// The top-level declarations of a file's tokens, in their order, each from its first token to the line end before the one after it.
+List<StdPart> StdParts(List<Token> tokens) {
+    mut starts = List<int>()
+    mut deep = 0
+    for i in 0..<tokens.Count {
+        t = tokens[i]
+        if deep == 0 && !Ends(t) && (i == 0 || Ends(tokens[i - 1])) {
+            starts.Add(i)
+        }
+
+        if IsSign(t, "\{") || IsSign(t, "(") || IsSign(t, "[") {
+            deep = deep + 1
+        } else if IsSign(t, "}") || IsSign(t, ")") || IsSign(t, "]") {
+            deep = deep - 1
+        }
+    }
+
+    mut pieces = List<StdPart>()
+    for k in 0..<starts.Count {
+        mut to = tokens.Count
+        if k + 1 < starts.Count {
+            to = starts[k + 1]
+        }
+
+        pieces.Add(StdPartAt(tokens, starts[k], to))
+    }
+
+    return pieces
+}
+
+// The declaration of the tokens: a type's name stands after its word, a variable's before its `=`, a function's before its `(`.
+StdPart StdPartAt(List<Token> tokens, int from, int to) {
+    mut state = false
+    for i in from..<to {
+        t = tokens[i]
+        if IsWord(t, "static") {
+            state = true
+        } else if IsWord(t, "data") || IsWord(t, "class") || IsWord(t, "enum") || IsWord(t, "union") || IsWord(t, "interface") {
+            return StdPart(i + 1 < to ? tokens[i + 1].Text : "", from, to, false)
+        } else if i > from && (IsSign(t, "(") || IsSign(t, "=")) {
+            return StdPart(tokens[i - 1].Text, from, to, state)
+        } else if IsSign(t, "\{") {
+            return StdPart("", from, to, state)
+        }
+    }
+
+    return StdPart("", from, to, state)
+}
+
+// The names the tokens hold, those in the holes of a string among them (L6); one after a `.` names a member and is none.
+void | Fail StdNames(List<Token> tokens, int from, int to, mut Map<string, int> names) {
+    for i in from..<to {
+        t = tokens[i]
+        if t.Kind == Tk.Word && (i == 0 || !IsSign(tokens[i - 1], ".")) {
+            names[t.Text] = 1
+        } else if t.Kind == Tk.Template {
+            for w in HoleWords(t) {
+                names[w] = 1
+            }
+        }
+    }
+}
+
+// K7: the names of the fields the body of a type declares, each after its type and before its `=` or its line's end, which hide there
+// what stands outside the type.
+Map<string, int> StdFields(List<Token> tokens, StdPart p) {
+    mut fields = Map<string, int>()
+    mut deep = 0
+    for i in p.From..<p.To - 1 {
+        t = tokens[i]
+        if IsSign(t, "\{") || IsSign(t, "(") || IsSign(t, "[") {
+            deep = deep + 1
+        } else if IsSign(t, "}") || IsSign(t, ")") || IsSign(t, "]") {
+            deep = deep - 1
+        } else if deep == 1 && i > p.From && t.Kind == Tk.Word && (IsSign(tokens[i + 1], "=") || Ends(tokens[i + 1])) {
+            before = tokens[i - 1]
+            if before.Kind == Tk.Word || IsSign(before, ">") || IsSign(before, "?") || IsSign(before, "*") {
+                fields[t.Text] = 1
+            }
+        }
+    }
+
+    return fields
+}
+
+// W1: the tokens of the declarations of `std/` the program reaches: the types of the prelude it names, and every declaration one of
+// those names, the whole of each, in the library's order. The rest of the library is no part of the program. State of the library stands in
+// the runtime's module, so that a declaration that names some is not read, nor is one that calls a function of the system's folder. A
+// name of the program that is one of the library's own, which the C# checker does not see there, is not read either.
+List<Token> | Fail StdReached(List<Token> library, List<Token> program, int line) {
+    pieces = StdParts(library)
+    mut named = Map<string, int>()
+    StdNames(program, 0, program.Count, mut named)
+    mut wanted = Map<string, int>()
+    for name, one in named {
+        if InPrelude(name) {
+            wanted[name] = one
+        }
+    }
+
+    mut taken = Map<int, int>()
+    mut more = wanted.Count > 0
+    while more {
+        more = false
+        for k in 0..<pieces.Count {
+            p = pieces[k]
+            if p.Id == "" || taken.ContainsKey(k) || !wanted.ContainsKey(p.Id) {
+                continue
+            }
+
+            if p.State {
+                return Unsupported(line, "a type of `std/` that reaches state of the library, `{p.Id}`")
+            }
+
+            taken[k] = 1
+            more = true
+            mut inside = Map<string, int>()
+            StdNames(library, p.From, p.To, mut inside)
+            fields = StdFields(library, p)
+            for name, one in inside {
+                if !fields.ContainsKey(name) {
+                    wanted[name] = one
+                }
+            }
+        }
+    }
+
+    mut kept = List<Token>()
+    for k in 0..<pieces.Count {
+        if !taken.ContainsKey(k) {
+            continue
+        }
+
+        p = pieces[k]
+        if !InPrelude(p.Id) && named.ContainsKey(p.Id) {
+            return Unsupported(line, "the name `{p.Id}`, which is one of `std/`'s own too, in a program that uses its types")
+        }
+
+        for i in p.From..<p.To {
+            if IsWord(library[i], "sys") {
+                return Unsupported(line, "a type of `std/` that calls a function of the system, in `{p.Id}`")
+            }
+
+            kept.Add(library[i])
+        }
+    }
+
+    Internals(kept, program)
+    kept.Add(library[library.Count - 1])
+    return kept
+}

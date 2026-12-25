@@ -196,7 +196,7 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
     parts = Parts(sources)
     mut folders = List<string>()
     for s in sources {
-        if s.Folder != "" {
+        if s.Folder != "" && s.Folder != Std() {
             folders.Add(s.Folder)
         }
     }
@@ -206,9 +206,14 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
     mut once = List<int>()
     mut pointed = Map<string, int>()
     mut starts = List<int>()
+    mut seen = List<Token>()
     mut whole = Program(List<Function>(), List<Record>(), List<Enumeration>(), List<Alias>(), Block(List<Stmt>()), List<Function>(), false, List<int>(), List<Static>(), List<State>(), CBlocks(List<int>(), List<CFunction>(), List<int>(), List<int>()), List<Generic>())
     // every file is text before any is parsed, as the C# compiler reads them
     for i in 0..<sources.Count {
+        if sources[i].Folder == Std() {
+            continue // W1: read where the program takes a type of it
+        }
+
         source = sources[i].Text
         first = parts[i].First
         mut utf8 = false
@@ -225,6 +230,24 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
     for i in 0..<sources.Count {
         source = sources[i].Text
         first = parts[i].First
+        if sources[i].Folder == Std() {
+            // W1: the last source, of which the program takes what it reaches; its lines are read as no lines of the program (V5, F3, F16)
+            if !TakesStd(seen, whole) {
+                continue
+            }
+
+            taken = StdReached(Lex(StdText(source), first), seen, first)
+            mut own = Map<string, int>()
+            library = ParseProgram(FileReader(taken, first, keywords[i]), mut own, parts)
+            FolderTypes(library, mut uses)
+            for name, one in Pointed(taken) {
+                pointed[name] = one
+            }
+
+            whole = JoinedProgram(whole, library)
+            continue
+        }
+
         lexed = Lex(source, first)
         tokens = WithoutUses(lexed, folders, i, mut uses)
         if sources[i].Folder != "" {
@@ -243,6 +266,7 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
         }
 
         program = ParseProgram(FileReader(tokens, first, keywords[i]), mut named, parts)
+        seen.AddRange(tokens)
         if Has(allow, Library()) {
             FolderTypes(program, mut uses)
         }
@@ -284,6 +308,11 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
         Fail f => {
             if lacking > 0 {
                 return Unsupported(lackingLine, "a `keyword` without the grant `keywords` in a program that holds an error too")
+            }
+
+            if InStd(parts, f.Line) && f.Id != "" {
+                // W1: the library is read without an error, so that one found in it is this compiler's own
+                return Unsupported(f.Line, "a type of `std/`, in which `{f.Id}` is found")
             }
 
             return BesideStart(starts, f)

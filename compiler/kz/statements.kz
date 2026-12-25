@@ -463,7 +463,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
 
     if at < 0 {
         // V8: `x = e` declares where no variable of the name is in sight
-        if e.InFunction && e.TopNames.ContainsKey(a.Id) {
+        if e.InFunction && e.TopNames.ContainsKey(a.Id) && !InStd(e.Files, a.Line) {
             return Fail(a.Line, "redeclared", "`{a.Id}` is a top-level variable, whose name a top-level function cannot declare (F16)")
         }
 

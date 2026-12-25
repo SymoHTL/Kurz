@@ -631,11 +631,11 @@ void | Fail Scoped(Emit e, Block b, string exit, string again) {
     Pop(e)
 }
 
-// R7: a `raw` block, a block whose code may read and write raw memory, `raw-not-allowed` at its line without the grant `raw`; the C#
-// checker reads the block all the same, so that an error in it is a second one, which stage 1 does not give.
+// R7: a `raw` block, a block whose code may read and write raw memory, `raw-not-allowed` at its line without the grant `raw`, which
+// `std/` holds for itself (W1); the C# checker reads the block all the same, so that an error in it is a second one, which stage 1 does not give.
 void | Fail EmitRaw(Emit e, RawBlock r, string exit, string again) {
     e.Raw = e.Raw + 1
-    if !Has(e.Allow, "raw") {
+    if !Has(e.Allow, "raw") && !InStd(e.Files, r.Line) {
         Scoped(e, r.Body, exit, again) else {
             Fail => return Unsupported(r.Line, "a `raw` block without the grant `raw` that holds an error too")
         }

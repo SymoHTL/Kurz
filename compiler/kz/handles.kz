@@ -360,7 +360,7 @@ List<Param> | Fail HandleParams(Emit e, Call m, Type type) {
         return parameters
     }
 
-    if stream && Has(e.Allow, Library()) && (id == "SetNoDelay" || id == "WriteWithin") {
+    if stream && (Has(e.Allow, Library()) || InStd(e.Files, m.Line)) && (id == "SetNoDelay" || id == "WriteWithin") {
         // W10, W11: a stream's `TCP_NODELAY` and a write held to a time, which the standard library's own source alone reaches
         if id == "SetNoDelay" {
             parameters.Add(Param(m.Line, BoolType(), "on", false))

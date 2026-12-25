@@ -402,7 +402,8 @@ of a file (S6), `rt.sys.FileSize.`; the block of a list (M9, M11), `std.ListAllo
 `std.ListGrow.`, `std.ListPush.`, `std.ListShorten.` and `std.ListClear.`, its items added, taken and cleared, and
 `rt.common.AllocationFailed.`, an allocation refused; the text of a list (A4), `rt.common.Allocate.`, `rt.common.ListText.` and
 `std.Free.`; and the bytes of a string and the string of bytes (T15), `std.StringList.`, `std.ListString.`,
-`rt.common.Utf8Invalid.` and `rt.common.Utf8Lossy.`, as `CommandTests` holds them, without the
+`rt.common.Utf8Invalid.` and `rt.common.Utf8Lossy.`; and two that module calls nowhere and lines of `std/` read through `--std`
+do, `rt.sys.SetNoDelay.` and `rt.sys.WriteWithin.` (`Emitter.LibraryCalls`), as `CommandTests` holds them, without the
 definition of `kz.main`, the function the module's `main` calls, which stage 1 writes. Its first four lines name the build,
 `; build: test` or `; build: release`, the path of the clang of the pinned major the command found, `; clang: <path>`, the
 options the command's own build gives that clang beside its input and its output, `; options: -O0 -g -lgcc_s -lm` for a test
@@ -541,9 +542,9 @@ blocks:
 
 Any other command line gets the usage on standard error and the exit code 1:
 
-    usage: stage1 build [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <output>
-           stage1 ir [--release] [--allow <grant>]... [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>
-           stage1 check [--library] [--allow <grant>]... [--folder <name>=<file.kz>]... --runtime <runtime.ll> <file.kz>...
+    usage: stage1 build [--release] [--allow <grant>]... [--std <std.kz>] <file.kz>... --runtime <runtime.ll> -o <output>
+           stage1 ir [--release] [--allow <grant>]... [--std <std.kz>] [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>
+           stage1 check [--library | --std <std.kz>] [--allow <grant>]... [--folder <name>=<file.kz>]... --runtime <runtime.ll> <file.kz>...
            the files of build and ir are one program, and each file of check is one of its own
 
 `--allow`, once for each of `raw`, `native` and `keywords`, names a grant of the package the files stand in, which the caller reads,
@@ -562,6 +563,17 @@ which a program has not (`unknown-name`). An intrinsic of a class the target can
 function, which another function of the file may make, while a program with one is `not supported` (R18). Stage 1 reads `std/std.kz` so up to its `retry`, whose template, and that of `every`, it does not
 read, and `SelfHostTests` checks that much of the file with the files of each system and processor as the folder `sys`, for 64-bit Arm with a runtime text whose assembler has no Intel syntax *(assumed: the option and its
 spelling)*.
+
+`--std`, a word of `build`, `ir` and `check`, names the standard library's source, `std/std.kz`, whose types the prelude lists the program sees
+with no declaration (W1): `HttpKind`, `HttpError`, `HttpHeaders`, `HttpRate`, `HttpLimits`, `HttpRequest`, `HttpBody`, `HttpResponse`,
+`HttpWriter`, `HttpServer`, `HttpDate`, `HttpQuery`, `HttpClientOptions`, `HttpResponseMessage`, `HttpClient`, `Uri`, `UriError`, `UriKind` and
+`Url`. Stage 1 reads of that file the declarations the program names, and those they name, and compiles them with the program, where the
+C# compiler compiles them into the runtime's module; no other part of the file is checked or emitted. A member there without `pub` or
+marked `internal` is `not-visible` to the program (F9), and a type, a type parameter or a variable of the program with one of those names is
+`redeclared` (V9). A frame of a trace names `std/std.kz` and its line, as in the C# compiler. `not supported` are the other types of the prelude,
+`Regex`, `Match`, `RegexError`, `RegexKind`, `RuntimeError`, `RuntimeKind` and `Crashed`; a word of the program that is the name of a function or a type
+of the library that a type it names reaches; a name after a `.` that is an `internal` field's there; an error the check finds on a line of the library; and,
+without the option, each name of the list *(assumed: the option and its spelling, and that a caller names the file, as `--library` does)*.
 
 The files `build` and `ir` are given are one program (F10), read in the order given, which the caller makes the order of their paths, the one `kurz build`
 reads a folder's files in (F10), for both compilers to place an error in the same file, each to its own end: what one declares the
