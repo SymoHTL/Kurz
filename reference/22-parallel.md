@@ -18,7 +18,9 @@ one among them, runs as the block of an `attempt` runs (U46), on the scheduler's
 is deep-copied at its start, an instance it takes with `move` handed over as Z5 says, and the caller's heap takes over that heap at the block's end, so that
 the values the statements declare stand after it with no copy (§6, "Reads and memory", the owner,
 2026-11-29, issue 525, comment 7253577417, Q13 asked again, "Copy in, take over out (Recommended)");
-the caller waits on the statements in the order they are written. An actor a statement spawns is the
+the caller waits on the statements in the order they are written. A check in one statement says nothing
+in another (N2), and what each shows holds after the block, which ends only where every statement ran to
+its end (N3) *(assumed: N3 read with this rule, issue 962)*. An actor a statement spawns is the
 statement's child and ends with it, in a block of one statement too, so that a call of it after the
 block is `actor-gone` (§6, "Reads and memory", the owner, 2026-11-29, issue 525, comment
 7254363008, "Ends with it (Recommended)"). This build says `not supported` to a `return`, `break` or
@@ -126,6 +128,33 @@ parallel {
     w = spawn Worker()
 }
 print(w.Get())
+```
+
+Case: [parallel/known-beside.kz](../corpus/parallel/known-beside.kz)
+```kurz
+class Name(string Text)
+
+Name? Found(int n) {
+    if n > 5 {
+        return null
+    }
+
+    return Name("a")
+}
+
+// the statements run at once, so the check of the first one says nothing in the second
+void Go(int n) {
+    got = Found(n)
+    parallel {
+        if got == null {
+            throw "none"
+        }
+
+        print(got.Text)
+    }
+}
+
+Go(9)
 ```
 
 Case: [parallel/fall-unhooks.kz](../corpus/parallel/fall-unhooks.kz)

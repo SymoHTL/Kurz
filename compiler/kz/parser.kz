@@ -237,7 +237,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     ReadNames(c)
     whole = TakeEntries(c, items)
     moves = NamesMove(c)
-    return Program(functions, records, enums, unions, Block(whole), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics, moves, NamesAttempt(c.Tokens))
+    return Program(functions, records, enums, unions, Block(whole), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics, moves, NamesAttempt(c.Tokens), c.Words.Splits)
 }
 
 // K21: whether `closed` stands `ahead` tokens on before a class or an interface; another `closed` is a name (L12).
@@ -2016,6 +2016,10 @@ Stmt | Fail OtherStatement(Cursor c) {
 
     if word == "within" && OpensDeadline(c) {
         return ParseDeadline(c)
+    }
+
+    if OpensParallel(c) {
+        return ParseTogether(c)
     }
 
     if word == "raw" {

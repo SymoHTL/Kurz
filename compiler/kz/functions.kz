@@ -340,6 +340,7 @@ int StatementFlow(Stmt s) {
         Continue => flow = 1
         RawBlock r => flow = Flow(r.Body)
         Deadline d => flow = Flow(d.Body)
+        Together t => flow = TogetherFlow(t)
         Expansion x => flow = Flow(x.Body)
         If x => flow = Branches(x.Condition, Flow(x.Then), Flow(x.Else))
         While w => {
@@ -734,6 +735,7 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
         Throw t => EmitThrow(e, t)
         RawBlock r => EmitRaw(e, r, exit, again)
         Deadline d => EmitDeadline(e, d, exit, again)
+        Together t => EmitTogether(e, t)
         Expansion x => {
             ReadsNoVariable(e, x)
             types = e.Bound
@@ -964,8 +966,10 @@ void | Fail EmitWhile(Emit e, While w, string exit, string again) {
     e.Gone = Unreached(gone, way)
     Line(e, "  br i1 {condition.Ir}, label %{body}, label %{done}")
     Open(e, body)
-    Into(e, w.Label, w.Kind, done, head)
-    Scoped(e, w.Body, done, head)
+    turn = TurnLabel(e, head)
+    Into(e, w.Label, w.Kind, done, turn)
+    Scoped(e, w.Body, done, turn)
+    Turned(e, turn, head, w.Line)
     Line(e, "  br label %{head}")
     Open(e, done)
     e.Gone = gone

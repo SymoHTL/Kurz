@@ -230,6 +230,33 @@ f = Pick(true)
 print(f(4))
 ```
 
+Case: [parallel/known-beside.kz](../corpus/parallel/known-beside.kz)
+```kurz
+class Name(string Text)
+
+Name? Found(int n) {
+    if n > 5 {
+        return null
+    }
+
+    return Name("a")
+}
+
+// the statements run at once, so the check of the first one says nothing in the second
+void Go(int n) {
+    got = Found(n)
+    parallel {
+        if got == null {
+            throw "none"
+        }
+
+        print(got.Text)
+    }
+}
+
+Go(9)
+```
+
 ### N3 (decided, §4) What a check is
 
 What counts as a check follows the flow of the code, as the nullable analysis of C# does: what

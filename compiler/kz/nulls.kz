@@ -1159,7 +1159,7 @@ Route | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> p
     }
 
     if IsTaken(v) {
-        return TakenChange(line, name, "pass it as `mut`")
+        return TakenChange(e, line, name, "pass it as `mut`")
     }
 
     if !v.Mut {
@@ -1323,11 +1323,11 @@ List<string> Wanted() {
 
     keys.Add("rt.common.RandomFailed.")
     keys.Add("rt.common.Throw.")
-    for name in ["LogFilter", "ThreadsRead", "ActorHeapNew", "AllocateIn", "ActorNew", "Building", "ActorBuilt", "Rebuilt", "ActorHeap", "Enqueue", "ReplyWaiter", "Wait", "ReplyTaken", "Replied", "ResultHeap", "ResultOwn", "ActorText", "CopyOpen", "CopyUse", "CopyLeft", "CopyNext", "CopyAfterNext", "CopyWhole", "CopyEvery", "CopyBytes", "CopyFind", "CopyKeep", "CopyPush", "CopyWeak", "BlockEnter", "BlockExit", "InvalidBound", "PerFind", "PerStarted", "PerBuilt", "JobSideHeap", "Thrown", "Decide", "TextAt", "ChainText", "AttemptNew", "Attempted", "ChildrenEnded", "PendingLeft"] {
+    for name in ["LogFilter", "ThreadsRead", "ActorHeapNew", "AllocateIn", "ActorNew", "Building", "ActorBuilt", "Rebuilt", "ActorHeap", "Enqueue", "ReplyWaiter", "Wait", "ReplyTaken", "Replied", "ResultHeap", "ResultOwn", "ActorText", "CopyOpen", "CopyUse", "CopyLeft", "CopyNext", "CopyAfterNext", "CopyWhole", "CopyEvery", "CopyBytes", "CopyFind", "CopyKeep", "CopyPush", "CopyWeak", "BlockEnter", "BlockExit", "InvalidBound", "PerFind", "PerStarted", "PerBuilt", "JobSideHeap", "Thrown", "Decide", "TextAt", "ChainText", "AttemptNew", "Attempted", "ChildrenEnded", "PendingLeft", "ParallelNow", "ParallelDeadline", "ParallelHeapNew", "ParallelNew", "ParallelQueued", "ParallelWaited", "ParallelCrashed", "ParallelTurn", "StatementFlag", "TimedOut"] {
         keys.Add("rt.common.{name}.")
     }
 
-    for name in ["HeapCurrent", "HeapUse", "HeapFree"] {
+    for name in ["HeapCurrent", "HeapUse", "HeapFree", "HeapTake"] {
         keys.Add("std.{name}.")
     }
 

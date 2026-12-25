@@ -16,7 +16,7 @@ class Keyword(string Word, int Line, mut List<PatternPart> Pattern, List<Token> 
 // The keywords of one file: `At` finds one by its word, `Starts` by the place of its declaration's first token, and `Names` holds every
 // word of the file and every name an expansion took, so that the next one is fresh (J7); `Fixed` holds the fixed words of the patterns, and
 // `Entries` what the uses read so far add to lists (J12).
-class Keywords(mut List<Keyword> All, mut Map<string, int> At, mut Map<string, int> Starts, mut Map<string, string> Names, mut Map<string, int> Fixed, mut int Count, mut List<ListEntry> Entries)
+class Keywords(mut List<Keyword> All, mut Map<string, int> At, mut Map<string, int> Starts, mut Map<string, string> Names, mut Map<string, int> Fixed, mut int Count, mut List<ListEntry> Entries, mut bool Splits = false)
 
 Keywords NoKeywords() => Keywords(List<Keyword>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), Map<string, int>(), 0, List<ListEntry>())
 

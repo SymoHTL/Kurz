@@ -681,7 +681,7 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
     }
 
     if IsTaken(v) {
-        return TakenChange(line, name, "change it")
+        return TakenChange(e, line, name, "change it")
     }
 
     if !v.Mut {
@@ -778,7 +778,7 @@ Route | Fail ListRoute(Emit e, Expr target, string id, int line) {
     }
 
     if IsTaken(v) {
-        return TakenChange(line, name, "change it")
+        return TakenChange(e, line, name, "change it")
     }
 
     if !v.Mut && id == "assign-immutable" {
@@ -1428,6 +1428,7 @@ void | Fail EmitForOver(Emit e, For f, Value list) {
     LoopEnded(e, round, round, round, 0, Flow(f.Body), f.Line)
     Line(e, "  br label %{again}")
     Open(e, again)
+    Turn(e, f.Line)
     now = Temp(e)
     stepped = Temp(e)
     Line(e, "  {now} = load i32, ptr {counter}")

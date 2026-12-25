@@ -324,8 +324,15 @@ Expr | Fail ParseLambda(Cursor c) {
 // F15: whether a variable is one the lambda being emitted takes from the code around it.
 bool IsTaken(Var v) => v.Kind == 6
 
-// F11: a change, by the words `change`, of a variable a lambda takes, whose own value the lambda holds.
-Fail TakenChange(int line, string id, string change) => Fail(line, "capture-assign", "a lambda reads `{id}` and cannot {change} (F11)")
+// F11, Z4: a change, by the words `change`, of a variable a lambda takes, whose own value the lambda holds, or of one from outside a statement of
+// a `parallel` block.
+Fail TakenChange(Emit e, int line, string id, string change) {
+    if InStatement(e) {
+        return Fail(line, "capture-assign", "a statement of a `parallel` block cannot {change.Replace(" it", " `{id}`")}, which is declared before the block or by another of its statements, since the statements run at once: give the statement a variable of its own, or change `{id}` after the block (Z4, F11)")
+    }
+
+    return Fail(line, "capture-assign", "a lambda reads `{id}` and cannot {change} (F11)")
+}
 
 // F7, F11: the types a lambda's parameters have: those of the function type `expected`, NoType where nothing around it gives one, which the
 // written ones are held to, else the written ones, which it needs then (`cannot-infer`).
@@ -439,6 +446,8 @@ Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type 
     }
 
     outer = Aside(e)
+    statement = e.CountAt["statement"] ?? 0
+    e.CountAt["statement"] = 0 // Z1, Z15: a jump and a loop here are the lambda's own
     e.GuardedCount = e.GuardedCount + 1
     number = e.GuardedCount
     name = "{e.Traced}.lambda"
@@ -494,6 +503,7 @@ Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type 
     allocas = e.Allocas
     e.Allocas = "{places}{allocas}"
     Close(e, "define internal {Ir(result)} @\"{key}\"({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{debug} \{")
+    e.CountAt["statement"] = statement
     Back(e, outer)
     At(e, l.Line)
     return Coded(key, result, taken, outer, number)

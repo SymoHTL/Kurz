@@ -1128,6 +1128,11 @@ void ActorStart(Emit e) {
     }
 
     Line(e, "  store i32 {Got(e, "call i32 {Fn(e, "rt.common.LogFilter.")}({level})")}, ptr @kz.log.lowest")
+    ThreadsStart(e)
+}
+
+// U35: `KURZ_THREADS` alone, which a program with a `parallel` block of two statements or more and no actor reads too.
+void ThreadsStart(Emit e) {
     Line(e, "  call void {Fn(e, "rt.common.ThreadsRead.")}({Setting(e, "KURZ_THREADS")})")
 }
 

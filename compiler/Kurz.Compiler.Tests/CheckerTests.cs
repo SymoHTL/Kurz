@@ -10936,6 +10936,19 @@ public sealed class CheckerTests
     }
 
     [Fact]
+    public void Every_statement_of_a_parallel_block_starts_from_what_is_known_before_it_and_what_each_shows_holds_after_it()
+    {
+        // N2, N3 with Z1 (issue 962): a check in one statement says nothing in the one written after it, which runs beside it; one before
+        // the block holds in each, and after the block, which ends where every statement ended, what one of them showed holds
+        const string got = "int? Found(int n) => n > 5 ? null : n\n\nvoid Go(int n) {\n    got = Found(n)\n";
+        const string check = "        if got == null {\n            throw \"none\"\n        }\n";
+        Assert.Equal([(ErrorIds.NullableUnchecked, 9)], Errors(got + "    parallel {\n" + check + "        b = got + 1\n    }\n    print(b)\n}\n\nGo(1)\n"));
+        Assert.Empty(Errors(got + "    parallel {\n" + check + "        b = 1\n    }\n    print(got + b)\n}\n\nGo(1)\n"));
+        Assert.Empty(Errors(got + "    if got == null {\n        return\n    }\n    parallel {\n        a = got + 1\n        b = got + 2\n    }\n    print(a + b)\n}\n\nGo(1)\n"));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 9)], Errors(got + "    parallel {\n        a = got ?? 1\n        b = 1\n    }\n    print(got + a + b)\n}\n\nGo(1)\n"));
+    }
+
+    [Fact]
     public void A_statement_of_a_parallel_block_assigns_no_variable_declared_before_it_or_by_another_statement()
     {
         // Z4 (assumed): an assignment, a change through a path and passing as `mut` of a variable from before the block or of another

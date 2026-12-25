@@ -86,6 +86,8 @@ public sealed partial class Checker
         blockDepth++;
         var flow = Flow.Completes;
         var unreached = frame.Unreached;
+        var start = frame.Known;
+        var shown = start; // N3: what holds after the block
         parallel = read;
         var recorded = new List<ParallelStatement>();
         var reads = new List<Dictionary<VariableSymbol, NameExpression>>(); // each statement's first read of each variable it takes
@@ -104,10 +106,13 @@ public sealed partial class Checker
 
             var before = new HashSet<VariableSymbol>(frame.Scope.Variables.Values, ReferenceEqualityComparer.Instance);
             frame.Unreached = unreached; // F3, N3: every statement starts with the block, so one that ends leaves the others reached
+            frame.Known = start; // and a check in one says nothing in another (issue 962)
             if (CheckStatement(statement) == Flow.Ends)
             {
                 flow = Flow.Ends; // the block's flow ends as a whole, at its end
             }
+
+            shown = shown.Except(start.Except(frame.Known)).Union(frame.Known.Except(start)); // the block ends where every statement did
 
             foreach (var standIn in standIns)
             {
@@ -132,6 +137,7 @@ public sealed partial class Checker
         model.RecordParallel(block, recorded);
         parallel = read.Outer;
         frame.Unreached = unreached;
+        frame.Known = shown;
         blockDepth--;
         PopNested();
         return flow;

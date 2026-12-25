@@ -598,6 +598,13 @@ void OtherBody(Emit e, string key) {
         return
     }
 
+    if key.StartsWith("parallel.") {
+        e.CountAt["in function"] = -2
+        StatementBody(e, key)
+        e.CountAt["in function"] = -1
+        return
+    }
+
     if key.StartsWith("thrown.copy.") {
         ThrownCopy(e, KeyType(e, After(key, 12)))
         Close(e, "define internal ptr @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")

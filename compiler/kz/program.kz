@@ -366,7 +366,7 @@ Program JoinedProgram(Program a, Program b) {
     bare.AddRange(b.C.Naked)
     mut generics = a.Generics
     generics.AddRange(b.Generics)
-    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare), generics, a.Moves || b.Moves, a.Attempts || b.Attempts)
+    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare), generics, a.Moves || b.Moves, a.Attempts || b.Attempts, a.Splits || b.Splits)
 }
 
 // F5, F10: the top-level code of a program stands in one file, where it starts, and the first statement of a second file that holds
@@ -783,6 +783,8 @@ Bytes | Fail Generated(Emit e, Program program) {
 
     if acts {
         ActorStart(e)
+    } else if program.Splits {
+        ThreadsStart(e)
     }
 
     EmitBlock(e, program.Main, "", "")
