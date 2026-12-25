@@ -360,6 +360,11 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
     exit = e.Exit
     again = e.Again
     whole = statement || IsWhole(e.Stated, r)
+    if IsCached(r) {
+        e.Whole = false
+        return EmitCached(e, r, whole)
+    }
+
     // M7: its arms run after the call, so that a `mut` argument they name changes nothing the statement holds, as in a call that is its
     // statement whole; an assignment of a path is not read so, whose place may be found before
     e.Whole = whole && !AssignsPath(e.Stated) && WholeCall(e, r.Target)

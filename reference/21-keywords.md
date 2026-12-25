@@ -2816,7 +2816,9 @@ key with none, a key whose fill runs among them; `Clear` returns nothing and dro
 *(assumed, §9: C5 (b), C8 (a))*. A body that crashes or throws stores nothing: the crash or the throw reaches the use as the
 body's own would, and one of the waiters runs the body in turn (§9, issue 713, Q5; assumed: C9). A body that passes a case
 on (O3) stores nothing, as one that throws, the case leaving the use that ran the fill, and one of the waiters running the
-body in turn, as after a throw *(assumed, §9: C9)*.
+body in turn, as after a throw *(assumed, §9: C9)*. A check in the body says nothing after the use, since a hit runs no
+body: after it holds what held before the body and still holds at its end (N3) *(assumed: N3 read with this rule, issue
+964)*.
 
 A `cached` use whose name names nothing is `unknown-name`, and one whose name names no cache `cached-not-a-cache`
 *(assumed, §9: C7)*; a key of another type is `type-mismatch` *(assumed, §9: C15)*; the body's last statement gives the
@@ -2988,6 +2990,30 @@ Case: [keywords/cached-key-type.kz](../corpus/keywords/cached-key-type.kz)
 // the key is of the cache's key type
 cache users<int, string> for 5min
 print(cached users["7"] { "a" })
+```
+
+Case: [keywords/cached-known-after.kz](../corpus/keywords/cached-known-after.kz)
+```kurz
+class Name(string Text)
+
+cache lengths<int, int> for 5min
+
+Name? Found(int n) => n > 5 ? null : Name("a")
+
+// a hit runs no body, so what a check in the body shows says nothing after the use
+int Length(int n) {
+    got = Found(n)
+    length = cached lengths[1] {
+        if got == null {
+            throw "none"
+        }
+        got.Text.Bytes.Count
+    }
+    return length + got.Text.Bytes.Count
+}
+
+print(Length(1))
+print(Length(9))
 ```
 
 Case: [keywords/cached-jump.kz](../corpus/keywords/cached-jump.kz)

@@ -793,6 +793,10 @@ void | Fail EmitDeclare(Emit e, Declare d) {
 }
 
 void | Fail EmitReturn(Emit e, Return r) {
+    if LeavesCached(e, false, "") {
+        return CachedJump("return", r.Line)
+    }
+
     if InStatement(e) {
         return LeavesStatement(r.Line)
     }

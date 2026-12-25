@@ -337,6 +337,11 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return EmitView(e, m)
     }
 
+    cache = CacheAt(e, NameOf(m.Args[0]))
+    if cache >= 0 && Find(e, NameOf(m.Args[0])) < 0 {
+        return CacheCall(e, m, cache)
+    }
+
     mut named = ""
     match m.Args[0] {
         Name n => {

@@ -156,6 +156,9 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
             bare.Add(f.Line)
             functions.Add(f)
             spans.Add(c.Pos)
+        } else if OpensCache(c) {
+            state = ParseCache(c)
+            states.Add(state)
         } else if StartsState(c) {
             state = ParseState(c)
             states.Add(state)
@@ -2014,6 +2017,11 @@ Stmt | Fail OtherStatement(Cursor c) {
         return ParseDecision(c)
     }
 
+    if OpensCache(c) {
+        ParseCache(c)
+        return Fail(t.Line, "syntax", "a `cache` declaration stands at the top level of a file alone (J16)")
+    }
+
     if word == "within" && OpensDeadline(c) {
         return ParseDeadline(c)
     }
@@ -2144,6 +2152,11 @@ Stmt | Fail OtherStatement(Cursor c) {
     }
 
     after = PeekAt(c, 1)
+    if OpensCached(c) {
+        // J16: a use as a statement, for its fill
+        return CalledStatement(ParseExpr(c), t.Line)
+    }
+
     if word == "attempt" && IsSign(after, "\{") {
         // U46: `attempt \{ ... }` with its `else` or none, a call as a statement
         return CalledStatement(ParseExpr(c), t.Line)
@@ -3353,6 +3366,8 @@ void | Fail Bounded(Token t) {
 // brackets a line's end ends nothing (L4). `..` before an item, C# 12's spread, is `syntax` (E4).
 Expr | Fail ParseList(Cursor c) {
     bracket = Take(c)
+    headers = c.Headers
+    c.Headers = 0 // U28, J16: inside brackets a word before a block is its form again
     mut items = List<Expr>()
     mut open = true
     while open {
@@ -3376,6 +3391,7 @@ Expr | Fail ParseList(Cursor c) {
         }
     }
 
+    c.Headers = headers
     return Call(bracket.Line, "[", items)
 }
 
@@ -3506,6 +3522,10 @@ Expr | Fail ParseAtom(Cursor c) {
     if IsWord(t, "this") {
         // K7, D16: the value a method runs on, read as the name of the variable that holds it (Load)
         return Name(t.Line, "this")
+    }
+
+    if IsWord(t, "cached") && c.Headers == 0 && IsName(Peek(c)) && IsSign(PeekAt(c, 1), "[") {
+        return ParseCached(c, t.Line)
     }
 
     if IsWord(t, "attempt") && IsSign(Peek(c), "\{") && c.Headers == 0 {

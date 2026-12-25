@@ -205,8 +205,6 @@ bool IsRefused(string word) => match word {
     "vouch" => true
     "retry" => true
     "every" => true
-    "cache" => true
-    "cached" => true
     "keyword" => true
     else => false
 }
@@ -220,8 +218,6 @@ bool IsFormWord(string word) => match word {
     "advance" => true
     "as" => true
     "vouch" => true
-    "cache" => true
-    "cached" => true
     "keyword" => true
     else => false
 }

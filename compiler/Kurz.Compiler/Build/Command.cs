@@ -750,6 +750,8 @@ public static partial class Command
     /// statement's heap and child made, its message queued and waited for, its crash raised, and the test of its flag at a turn of a loop (Z15),
     /// <c>rt.common.ParallelNow.</c> to <c>rt.common.TimedOut.</c>, and <c>std.HeapTake.</c>; and a block of <c>within</c> (U38, U40), its deadline set and
     /// put back and a bound of zero or less refused, <c>rt.common.BlockEnter.</c>, <c>rt.common.BlockExit.</c> and <c>rt.common.InvalidBound.</c>; and
+    /// a cache (J16), its opening, a use of it, a fill whose body passes on a case, its entries dropped and a time or a bound of zero or
+    /// less refused, <c>rt.common.CacheMade.</c> and its siblings; and
     /// the end of a <c>throw</c> (O6), <c>rt.common.Throw.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(ulong(n))\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
@@ -809,6 +811,10 @@ public static partial class Command
         + "tried = attempt { n } else {\n    Crashed => 0\n}\nprint(tried)\n"
         + "every 1h {\n    print(n)\n}\n"
         + "parallel {\n    sum = n + n\n    for turn in 0..<n {\n        print(turn)\n    }\n}\nprint(sum)\n"
+        + "duration RuntimeIrLife() => 1h\n\nint RuntimeIrBound() => 9\n\ncache runtimeIrCache<string, long> for RuntimeIrLife() max RuntimeIrBound()\n"
+        + "long | IoError RuntimeIrRead(() => long | IoError read) => read()\n"
+        + "print(cached runtimeIrCache[s] { n })\nprint(runtimeIrCache.Remove(s))\nruntimeIrCache.Clear()\n"
+        + "print(RuntimeIrRead(() => cached runtimeIrCache[s] { File.Size(s) }) else { IoError x => x.Code })\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n"
         + "if args.Count < n {\n    throw s\n}\n";
 

@@ -1657,11 +1657,25 @@ void | Fail FileStates(Emit e) {
             return Fail(s.Line, "redeclared", "the name `{s.Id}` is declared already (V9)")
         }
 
+        if IsCacheState(s) {
+            // J16: a cache, whose types its opening reads (CacheOpened)
+            if DeclaresType(e, s.Id) {
+                return Fail(s.Line, "redeclared", "the name `{s.Id}` is declared already (V9, J16)")
+            }
+
+            e.StateVars.Add(Var(s.Id, NoType(), false, 8, s.Line, 0, "@\"stage1.cache.{s.Id}\"", true, true))
+            continue
+        }
+
         e.StateVars.Add(Var(s.Id, NoType(), true, 5, s.Line, 0, "@\"s.{s.Id}\"", true, true))
     }
 
     for i in 0..<e.States.Count {
         s = e.States[i]
+        if IsCacheState(s) {
+            continue
+        }
+
         mut what = "`static mut`"
         mut own = ""
         if s.Thread {
@@ -1759,7 +1773,7 @@ bool NamesState(Emit e, Expr x) {
     match x {
         Name n => {
             for v in e.StateVars {
-                found = found || v.Id == n.Id
+                found = found || (IsState(v) && v.Id == n.Id)
             }
         }
         Member m => found = e.StaticAt.ContainsKey("{Root(m.Target)}.{m.Id}")
@@ -1789,12 +1803,12 @@ bool CallsFunction(Emit e, Expr x) {
 }
 
 // R13: the variables in sight where a function or the top-level code starts, the state outside every function, but for state a member
-// of the class around the code hides (K7, K18).
+// of the class around the code hides (K7, K18); a cache is no variable (CacheAt).
 void StatesInSight(Emit e) {
     e.Vars = List<Var>()
     e.VarAt = Map<string, int>()
     for v in e.StateVars {
-        if !IsMember(e, v.Id) {
+        if IsState(v) && !IsMember(e, v.Id) {
             e.VarAt[v.Id] = e.Vars.Count
             e.Vars.Add(v)
         }

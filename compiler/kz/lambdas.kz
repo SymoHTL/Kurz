@@ -486,6 +486,8 @@ Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type 
     outer = Aside(e)
     statement = e.CountAt["statement"] ?? 0
     e.CountAt["statement"] = 0 // Z1, Z15: a jump and a loop here are the lambda's own
+    cached = e.CountAt["cached loops"] ?? 0
+    e.CountAt["cached loops"] = 0 // J16
     e.GuardedCount = e.GuardedCount + 1
     number = e.GuardedCount
     name = "{e.Traced}.lambda"
@@ -542,6 +544,7 @@ Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type 
     e.Allocas = "{places}{allocas}"
     Close(e, "define internal {Ir(result)} @\"{key}\"({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{debug} \{")
     e.CountAt["statement"] = statement
+    e.CountAt["cached loops"] = cached
     Back(e, outer)
     At(e, l.Line)
     return Coded(key, result, taken, outer, number)

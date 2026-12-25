@@ -227,6 +227,11 @@ void Crossing(Emit e, Type type, mut Map<string, int> walked, mut List<string> f
         return
     }
 
+    if type == CommandType() || type == ChildType() || IsHandle(type) {
+        found.Add("limit a value of the type `{Written(type)}`")
+        return
+    }
+
     mut plain = false
     match type {
         Prim => plain = true
@@ -249,7 +254,7 @@ void Crossing(Emit e, Type type, mut Map<string, int> walked, mut List<string> f
         return
     }
 
-    if Fat(e, type) || (r.Class && InStd(e.Files, r.Line)) || IsKin(e, type) || type == CommandType() || type == ChildType() || IsHandle(type) {
+    if Fat(e, type) || (r.Class && InStd(e.Files, r.Line)) || IsKin(e, type) {
         found.Add("limit a value of the type `{Written(type)}`")
         return
     }

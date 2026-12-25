@@ -1227,7 +1227,7 @@ Route | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> p
 // renamed, asked for, made and listed, and a file's lines at once (S7, S8, S15, S29); a variable of the environment and a sleep (S14, S28), and
 // the bytes of hexadecimal digits (H7); the end of a `throw` (O6);
 // an actor's heap, record and constructor, a message, its queueing, its reply and its result, the text of a reference, the copies that cross
-// between actors and the settings read at the start of a program with an actor (U2 to U24).
+// between actors and the settings read at the start of a program with an actor (U2 to U24); the table of the caches (J16).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -1323,7 +1323,7 @@ List<string> Wanted() {
 
     keys.Add("rt.common.RandomFailed.")
     keys.Add("rt.common.Throw.")
-    for name in ["LogFilter", "ThreadsRead", "ActorHeapNew", "AllocateIn", "ActorNew", "Building", "ActorBuilt", "Rebuilt", "ActorHeap", "Enqueue", "ReplyWaiter", "Wait", "ReplyTaken", "Replied", "ResultHeap", "ResultOwn", "ActorText", "CopyOpen", "CopyUse", "CopyLeft", "CopyNext", "CopyAfterNext", "CopyWhole", "CopyEvery", "CopyBytes", "CopyFind", "CopyKeep", "CopyPush", "CopyWeak", "BlockEnter", "BlockExit", "InvalidBound", "PerFind", "PerStarted", "PerBuilt", "JobSideHeap", "Thrown", "Decide", "TextAt", "ChainText", "AttemptNew", "Attempted", "ChildrenEnded", "PendingLeft", "ParallelNow", "ParallelDeadline", "ParallelHeapNew", "ParallelNew", "ParallelQueued", "ParallelWaited", "ParallelCrashed", "ParallelTurn", "StatementFlag", "TimedOut"] {
+    for name in ["LogFilter", "ThreadsRead", "ActorHeapNew", "AllocateIn", "ActorNew", "Building", "ActorBuilt", "Rebuilt", "ActorHeap", "Enqueue", "ReplyWaiter", "Wait", "ReplyTaken", "Replied", "ResultHeap", "ResultOwn", "ActorText", "CopyOpen", "CopyUse", "CopyLeft", "CopyNext", "CopyAfterNext", "CopyWhole", "CopyEvery", "CopyBytes", "CopyFind", "CopyKeep", "CopyPush", "CopyWeak", "BlockEnter", "BlockExit", "InvalidBound", "PerFind", "PerStarted", "PerBuilt", "JobSideHeap", "Thrown", "Decide", "TextAt", "ChainText", "AttemptNew", "Attempted", "ChildrenEnded", "PendingLeft", "ParallelNow", "ParallelDeadline", "ParallelHeapNew", "ParallelNew", "ParallelQueued", "ParallelWaited", "ParallelCrashed", "ParallelTurn", "StatementFlag", "TimedOut", "CacheRefused", "CacheHashed", "CacheMade", "CacheJoined", "CacheLanded", "CacheAbandoned", "CacheDropped", "CacheEmptied"] {
         keys.Add("rt.common.{name}.")
     }
 

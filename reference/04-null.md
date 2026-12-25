@@ -257,6 +257,30 @@ void Go(int n) {
 Go(9)
 ```
 
+Case: [keywords/cached-known-after.kz](../corpus/keywords/cached-known-after.kz)
+```kurz
+class Name(string Text)
+
+cache lengths<int, int> for 5min
+
+Name? Found(int n) => n > 5 ? null : Name("a")
+
+// a hit runs no body, so what a check in the body shows says nothing after the use
+int Length(int n) {
+    got = Found(n)
+    length = cached lengths[1] {
+        if got == null {
+            throw "none"
+        }
+        got.Text.Bytes.Count
+    }
+    return length + got.Text.Bytes.Count
+}
+
+print(Length(1))
+print(Length(9))
+```
+
 ### N3 (decided, §4) What a check is
 
 What counts as a check follows the flow of the code, as the nullable analysis of C# does: what

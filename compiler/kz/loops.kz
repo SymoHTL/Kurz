@@ -82,6 +82,10 @@ void | Fail LabelAllowed(Emit e, Stmt s) {
 // label, `unknown-label` where none does; with no loop around it, and with no label in the condition of a `while`, which each round reads
 // (O5), `break-outside-loop`, as Rust refuses the second (E0590). `way` is the label of the IR the code around the jump was given for it.
 int | Fail Jumped(Emit e, string word, string label, string way, int line) {
+    if LeavesCached(e, true, label) {
+        return CachedJump(word, line)
+    }
+
     if e.Loops.Count == 0 {
         if InStatement(e) {
             return LeavesStatement(line)

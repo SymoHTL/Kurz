@@ -787,6 +787,8 @@ Bytes | Fail Generated(Emit e, Program program) {
         ThreadsStart(e)
     }
 
+    CachesOpened(e, program.Main)
+
     EmitBlock(e, program.Main, "", "")
     Pop(e)
     Line(e, "  ret void")

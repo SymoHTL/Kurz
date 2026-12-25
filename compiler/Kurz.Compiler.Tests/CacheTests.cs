@@ -754,6 +754,19 @@ public sealed class CacheTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     [Fact]
+    public void A_check_in_the_body_of_cached_says_nothing_after_the_use_and_one_before_it_holds_in_the_body_and_after_it()
+    {
+        // N3 with J16 (issue 964): a hit runs no body, so after the use holds what held before the body and still holds after it
+        const string found = "cache c<int, int> for 5min\n\nint? Found(int n) => n > 5 ? null : n\n\nint Go(int n) {\n    mut got = Found(n)\n";
+        const string end = "    return v + got\n}\n\nprint(Go(1))\n";
+        const string check = "if got == null {\n        return 0\n    }\n    ";
+        Assert.Equal([(ErrorIds.NullableUnchecked, 14)], Errors(found + "    v = cached c[1] {\n        if got == null {\n            throw \"none\"\n        }\n\n        got\n    }\n" + end));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 11)], Errors(found + "    v = cached c[1] {\n        got = 4\n        got\n    }\n" + end));
+        Assert.Empty(Errors(found + "    " + check + "v = cached c[1] { got + 1 }\n" + end));
+        Assert.Equal([(ErrorIds.NullableUnchecked, 14)], Errors(found + "    " + check + "v = cached c[1] {\n        got = null\n        4\n    }\n" + end));
+    }
+
+    [Fact]
     public void A_declaration_refuses_a_value_type_no_copy_takes_a_key_no_map_takes_a_name_taken_and_a_place_off_the_top_level()
     {
         // C6 (assumed): the value by `cache-value-type`, naming the type and the reason, the key as a map's key; C10 (assumed): a name a

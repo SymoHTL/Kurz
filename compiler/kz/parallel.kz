@@ -156,11 +156,13 @@ Apart | Fail StatementCode(Emit e, Stmt item, List<string> names, List<string> b
     inFunction = e.InFunction
     gone = e.Gone
     flag = e.CountAt["statement"] ?? 0
+    cached = e.CountAt["cached loops"] ?? 0
     outer = Aside(e)
     e.InFunction = inFunction
     e.Gone = gone
     e.Depth = depth - 1 // Z2: the block is no scope, so that a name of the top-level code's outermost level is one here too (F16)
     e.CountAt["statement"] = 1
+    e.CountAt["cached loops"] = 0
     e.GuardedCount = e.GuardedCount + 1
     number = e.GuardedCount
     name = "{e.Traced}.parallel"
@@ -272,6 +274,7 @@ Apart | Fail StatementCode(Emit e, Stmt item, List<string> names, List<string> b
     }
 
     e.CountAt["statement"] = flag
+    e.CountAt["cached loops"] = cached
     Back(e, outer)
     return Apart(key, number, turns, taken, outer, made, shown)
 }

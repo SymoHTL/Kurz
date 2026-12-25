@@ -1,0 +1,528 @@
+// ---- `cache` and `cached` (J16) ------------------------------------------------------------------------------------------------
+
+// ---- the parser's part --------------------------------------------------------------------------------------------------------
+
+// J16: whether a statement declares a cache, `cache users<`; the word is a name everywhere else.
+bool OpensCache(Cursor c) => IsWord(Peek(c), "cache") && IsName(PeekAt(c, 1)) && IsSign(PeekAt(c, 2), "<")
+
+// J16: whether a use of a cache starts at the cursor, `cached users[`.
+bool OpensCached(Cursor c) => IsWord(Peek(c), "cached") && IsName(PeekAt(c, 1)) && IsSign(PeekAt(c, 2), "[")
+
+// J16: `cache users<int, User> for 5min idle 1min max 5000`, read as state outside a function: its type is the map from the keys to the
+// values, whose key is refused as a map's is (M9), and its value the call of `cache ` with the time to live, the idle time and the bound,
+// `false` for one it does not write (IsCacheState).
+State | Fail ParseCache(Cursor c) {
+    word = Take(c)
+    name = Take(c)
+    if IsUpper(name.Text.Bytes[0]) {
+        return Unsupported(name.Line, "a cache whose name starts with a capital")
+    }
+
+    Take(c)
+    SkipNewlines(c)
+    key = ParseType(c)
+    SkipNewlines(c)
+    comma = Take(c)
+    if !IsSign(comma, ",") {
+        return Unexpected(comma)
+    }
+
+    SkipNewlines(c)
+    value = ParseType(c)
+    SkipNewlines(c)
+    close = Take(c)
+    if !IsSign(close, ">") {
+        return Unexpected(close)
+    }
+
+    if !IsWord(Peek(c), "for") {
+        return Fail(c.Last, "syntax", "the cache `{name.Text}` writes its time to live after `for`, `cache {name.Text}<...> for 5min` (J16)")
+    }
+
+    Take(c)
+    life = ParseExpr(c)
+    mut Expr idle = Truth(word.Line, false)
+    if IsWord(Peek(c), "idle") {
+        Take(c)
+        idle = ParseExpr(c)
+    }
+
+    mut Expr most = Truth(word.Line, false)
+    if IsWord(Peek(c), "max") {
+        Take(c)
+        most = ParseExpr(c)
+    }
+
+    return State(word.Line, name.Text, Named("Map<{TypeName(key)}, {TypeName(value)}>"), false, false, true, Call(word.Line, "cache ", [life, idle, most]))
+}
+
+// J16: `cached users[id] { ... }` past its first word: a postfix `else` (Rescue) of a call whose name holds the cache's, with one arm, the
+// body, so that every walk of an expression reads the body as code that may run, as it reads such an arm; `Line` of the arm is the line the
+// body ends on.
+Rescue | Fail ParseCached(Cursor c, int line) {
+    name = Take(c)
+    Take(c)
+    alone = c.NoLambda
+    headers = c.Headers
+    c.NoLambda = false
+    c.Headers = 0
+    SkipNewlines(c)
+    key = ParseExpr(c)
+    SkipNewlines(c)
+    close = Take(c)
+    if !IsSign(close, "]") {
+        return Unexpected(close)
+    }
+
+    if !IsSign(Peek(c), "\{") {
+        return Fail(Peek(c).Line, "syntax", "the body of `cached {name.Text}[...]` is a block whose last statement gives the value (J16)")
+    }
+
+    Take(c)
+    body = ParseCachedBody(c)
+    end = c.Tokens[c.Pos - 1].Line
+    c.NoLambda = alone
+    c.Headers = headers
+    return Rescue(line, Call(line, "cached {name.Text}", [key]), [MatchArm(end, 2, NoType(), Truth(line, false), "", body, Truth(line, false), true)])
+}
+
+// The body of a use after its `{`: an expression alone, or statements whose last gives the value, as the block of an arm of `else`.
+Block | Fail ParseCachedBody(Cursor c) {
+    SkipNewlines(c)
+    first = Peek(c)
+    start = c.Pos
+    last = c.Last
+    if OpensExpression(first) {
+        mut whole = true
+        mut Expr value = Truth(first.Line, false)
+        value = ParseExpr(c) else {
+            Fail => {
+                whole = false
+                Truth(first.Line, false)
+            }
+        }
+        SkipNewlines(c)
+        if whole && IsSign(Peek(c), "}") {
+            Take(c)
+            mut items = List<Stmt>()
+            items.Add(Gives(first.Line, value, false))
+            return Block(items)
+        }
+
+        c.Pos = start
+        c.Last = last
+    }
+
+    return ParseArmBlock(c)
+}
+
+// ---- the emitter's part -------------------------------------------------------------------------------------------------------
+
+bool IsCacheState(State s) => match s.Value {
+    Call k => k.Callee == "cache "
+    else => false
+}
+
+bool IsCached(Rescue r) => r.Target.Callee.StartsWith("cached ")
+
+// J16: the place among the program's state of the cache a name names, -1 for none; a member of the type around the code hides it (K7). A cache
+// is no variable, so no search of the variables finds it (StatesInSight).
+int CacheAt(Emit e, string id) {
+    if IsMember(e, id) {
+        return -1
+    }
+
+    for i in 0..<e.StateVars.Count {
+        if e.StateVars[i].Kind == 8 && e.StateVars[i].Id == id {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// J16, F16: the error of a variable or a parameter named as a cache.
+Fail CacheTaken(Emit e, string id, int line) => Fail(line, "redeclared", "`{id}` is the cache declared at line {OwnLine(e.Files, e.States[CacheAt(e, id)].Line)}, and no variable takes its name (J16, F16)")
+
+// J16: whether a type of the program has the name.
+bool DeclaresType(Emit e, string id) => e.RecordAt.ContainsKey(id) || e.EnumAt.ContainsKey(id) || e.GenericAt.ContainsKey(id)
+
+// J16: the opening of each cache at the program's start, in the order of the file, once its types are read: its number in the runtime's table,
+// which `CacheMade` gives, stored into its global. A value read there reads what a function's body reads, so `args` is out of sight.
+void | Fail CachesOpened(Emit e, Block main) {
+    around = e.VarAt
+    for s in e.States {
+        if IsCacheState(s) && DeclaresAtTop(main.Items, s.Id) {
+            return Fail(s.Line, "redeclared", "`{s.Id}` is declared already: the cache declares a name that a top-level variable declares (J16, V9)")
+        }
+    }
+
+    e.VarAt.Remove("args")
+    for i in 0..<e.States.Count {
+        if IsCacheState(e.States[i]) {
+            CacheOpened(e, e.States[i], i)
+        }
+    }
+
+    e.VarAt = around
+}
+
+// J16, F16, Z2: whether the outermost level of the top-level code declares or assigns a variable of the name, a statement of a `parallel`
+// block of it among them.
+bool DeclaresAtTop(List<Stmt> items, string id) {
+    for s in items {
+        mut found = false
+        match s {
+            Assign a => found = a.Id == id
+            Declare d => found = d.Id == id
+            Together t => found = DeclaresAtTop(t.Items, id)
+            else => found = false
+        }
+
+        if found {
+            return true
+        }
+    }
+
+    return false
+}
+
+void | Fail CacheOpened(Emit e, State s, int at) {
+    if MapParts(TypeName(s.Type))[1] == "void" {
+        return Fail(s.Line, "cache-value-type", "the values of the cache `{s.Id}` are `void`, which is no type of a value (J16)")
+    }
+
+    type = Resolve(e, s.Type, s.Line, false)
+    CacheValues(e, ValueOfMap(e, type), s)
+    e.StateVars[at] = Var(s.Id, type, false, 8, s.Line, 0, e.StateVars[at].Slot, true, true)
+    slot = e.StateVars[at].Slot
+    Global(e, "{slot} = internal global i64 0\n")
+    key = KeyOfMap(e, type)
+    value = ValueOfMap(e, type)
+    same = OtherHelper(e, "cache.same", key)
+    copied = OtherHelper(e, "cache.copy", key)
+    CacheTyped(e, "{CacheTable(s.Id, "types")} = private unnamed_addr constant \{ i64, i64, ptr, ptr, ptr } \{ i64 {SizeIr(key)}, i64 {SizeIr(value)}, ptr {same}, ptr {copied}, ptr {OtherHelper(e, "cache.copy", value)} }\n")
+    CacheTyped(e, "{CacheTable(s.Id, "keys")} = private unnamed_addr constant \{ i64, i64, ptr, ptr, ptr } \{ i64 {SizeIr(key)}, i64 0, ptr {same}, ptr {copied}, ptr null }\n")
+    At(e, s.Line)
+    Enter(e)
+    args = CallIn(s.Value).Args
+    life = CacheAmount(e, args[0], 0, s)
+    mut idle = "0"
+    if IsWritten(args[1]) {
+        idle = CacheAmount(e, args[1], 1, s)
+    }
+
+    mut most = "10000"
+    if IsWritten(args[2]) {
+        most = CacheAmount(e, args[2], 2, s)
+    }
+
+    At(e, s.Line)
+    Line(e, "  store i64 {Got(e, "call i64 {Fn(e, "rt.common.CacheMade.")}(i64 {life}, i64 {idle}, i32 {most})")}, ptr {slot}")
+    Leave(e)
+}
+
+// J16: the table of a cache's types the runtime's functions take, `types`, and the one of a `Remove`, which reads no value, `keys`: the sizes
+// of a key and of a value, whether two keys are equal, and the copies of a key and of a value into a heap.
+string CacheTable(string id, string kind) => "@\"stage1.cache.{kind}.{id}\""
+
+// A table stands among the module's functions, which follow every type's definition, since clang refuses the size of a type defined after it.
+void CacheTyped(Emit e, string table) {
+    mut code = e.Code
+    e.Code = ""
+    code = "{code}{table}"
+    e.Code = code
+}
+
+string SizeIr(Type type) => "ptrtoint (ptr getelementptr ({Ir(type)}, ptr null, i32 1) to i64)"
+
+// J16, U12: a type whose values the table cannot copy between heaps is `cache-value-type`: one that reaches a function, an interface's value, a
+// pointer, a handle or a class of the library; a type whose copy this compiler alone does not make is not read.
+void | Fail CacheValues(Emit e, Type type, State s) {
+    mut walked = Map<string, int>()
+    mut found = List<string>()
+    Crossing(e, type, mut walked, mut found)
+    mut unread = ""
+    for part in found {
+        mut refused = part.StartsWith("pointer") || part.StartsWith("never")
+        if part.StartsWith("limit") {
+            pieces = part.Split("`")
+            refused = pieces.Count > 1 && OfLibrary(e, pieces[1])
+            if !refused {
+                unread = After(part, 6)
+            }
+        }
+
+        if refused {
+            return Fail(s.Line, "cache-value-type", "the values of the cache `{s.Id}` are `{Written(type)}`, which reaches a value that crosses into no other heap: the table holds a copy of each value and a hit copies it into the reader's heap (J16, U12)")
+        }
+    }
+
+    if unread != "" {
+        return Unsupported(s.Line, "a cache whose values reach {unread} (J16, U12)")
+    }
+}
+
+// Whether the name is a handle's or a class's of the library, which cross into no heap in the C# compiler too.
+bool OfLibrary(Emit e, string name) => IsHandleWord(name) || Has(["Command", "ChildProcess"], name) || (e.RecordAt.ContainsKey(name) && InStd(e.Files, TheRecord(e, name).Line))
+
+// J16, K1: a time (`kind` 0 and 1) or the bound (2) of a cache: a constant of zero or less is refused, and a computed one tested where it is
+// read, before the ones after it, and refused by the runtime's `CacheRefused` at the line of the declaration.
+string | Fail CacheAmount(Emit e, Expr x, int kind, State s) {
+    of = kind == 0 ? "the time to live of the cache `{s.Id}`" : (kind == 1 ? "the idle time of the cache `{s.Id}`" : "the bound of the cache `{s.Id}`")
+    want = kind == 2 ? IntType() : DurationType()
+    if IsNullName(x) {
+        return Fail(LineOf(x), "type-mismatch", "`null` as {of} (N6, J16)")
+    }
+
+    mut v = Evaluate(e, x, want)
+    if v.Type == VoidType() {
+        return Fail(LineOf(x), "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    if v.Type != want && IsInteger(v.Type) && kind == 2 && Widens(v.Type, want) {
+        v = Coerce(e, v, want, LineOf(x))
+    }
+
+    if kind < 2 && IsNullable(e, v.Type) {
+        return Fail(LineOf(x), "nullable-unchecked", "{Article(v.Type)} as {of} without a check (N2)")
+    }
+
+    if v.Type != want {
+        return Fail(LineOf(x), "type-mismatch", "{of} is {Article(want)}, not {Article(v.Type)} (J16)")
+    }
+
+    if v.Fixed {
+        if v.Ir == "0" || v.Ir.StartsWith("-") {
+            return Fail(StartOf(x), kind == 2 ? "cache-bound" : "cache-duration", "{of} is zero or less, and is positive (J16)")
+        }
+
+        return v.Ir
+    }
+
+    refused = Label(e)
+    positive = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt {Ir(want)} {v.Ir}, 0")}, label %{positive}, label %{refused}")
+    Open(e, refused)
+    mut wide = v.Ir
+    if kind == 2 {
+        wide = Got(e, "sext i32 {v.Ir} to i64")
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.CacheRefused.")}(i32 {kind}, i64 {wide}, %kz.str {Constant(e, s.Id)}, {Site(e, s.Line)})")
+    Line(e, "  unreachable")
+    Open(e, positive)
+    return v.Ir
+}
+
+// J16: the mark of a fill whose body runs, a value of the region of the body that holds no block, the slot of its entry: a case the body passes
+// on leaves the region, which fails the fill (Released).
+Type FillType() => Named("fill")
+
+// J16: `cached users[id] { ... }`. The runtime's `CacheJoined` gives 1 where it copied the entry's value into the result's slot, a hit or the
+// value of a fill the use waited for, and 0 where the use runs the body, whose value `CacheLanded` copies into the entry.
+Value | Fail EmitCached(Emit e, Rescue r, bool whole) {
+    id = After(r.Target.Callee, 7)
+    at = CacheAt(e, id)
+    if at < 0 {
+        return NoCache(e, id, r.Line)
+    }
+
+    type = e.StateVars[at].Type
+    value = ValueOfMap(e, type)
+    key = CacheKey(e, r.Target.Args[0], KeyOfMap(e, type), id)
+    result = NewSlot(e, Ir(value))
+    fill = NewSlot(e, "ptr")
+    Line(e, "  store ptr null, ptr {fill}")
+    number = Got(e, "load i64, ptr {e.StateVars[at].Slot}")
+    given = Got(e, "call i32 {Fn(e, "rt.common.CacheJoined.")}(i64 {number}, ptr {CacheTable(id, "types")}, {key}, ptr {result}, ptr {fill}, {Site(e, r.Line)})")
+    CallRan(e)
+    run = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ne i32 {given}, 0")}, label %{done}, label %{run}")
+    Open(e, run)
+    // N3: after the use holds what held before the body and still holds after it, since a hit runs no body
+    start = e.Known
+    Enter(e)
+    e.Held.Add(Value(FillType(), fill, false))
+    held = e.Held.Count
+    CachedBody(e, r, value, result, whole)
+    Line(e, "  call void {Fn(e, "rt.common.CacheLanded.")}(ptr {Got(e, "load ptr, ptr {fill}")}, ptr {CacheTable(id, "types")}, ptr {result})")
+    e.Held.RemoveAt(held - 1)
+    Leave(e)
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    e.Known = Meet([start, e.Known], [0, 0], start).Known
+    return Value(value, Got(e, "load {Ir(value)}, ptr {result}"), false)
+}
+
+// J16: a use of a name that names no cache.
+Fail NoCache(Emit e, string id, int line) {
+    if Find(e, id) >= 0 || IsMember(e, id) || FindFunction(e, id) >= 0 || DeclaresType(e, id) || e.Sees.ContainsKey(id) || (e.InFunction && e.TopNames.ContainsKey(id)) {
+        return Fail(line, "cached-not-a-cache", "`{id}` names no cache: `cached` reads a cache that a `cache` declaration at a file's top level declares (J16)")
+    }
+
+    return Fail(line, "unknown-name", "`{id}` is not declared (J16, V10)")
+}
+
+// J16: the key of a use or of a `Remove`, held to the type of the cache's keys: its hash under the block of the caches and its slot, as the
+// runtime's functions take the two.
+string | Fail CacheKey(Emit e, Expr x, Type type, string id) {
+    v = Given(e, x, type)
+    if v.Type == VoidType() {
+        return Fail(LineOf(x), "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    key = Coerce(e, v, type, LineOf(x))
+    slot = NewSlot(e, Ir(type))
+    Line(e, "  store {Ir(type)} {key.Ir}, ptr {slot}")
+    block = Got(e, "call ptr {Fn(e, "rt.common.CacheHashed.")}()")
+    return "i64 {KeyHash(e, block, key.Ir, type)}, ptr {slot}"
+}
+
+// J16: the body of a use, its statements in a scope of their own and its last statement the value, stored into `result`. Its jumps are held
+// inside it (LeavesCached), and inside a larger expression it changes nothing the expression can hold (ArmAssigns).
+void | Fail CachedBody(Emit e, Rescue r, Type type, string result, bool whole) {
+    arm = r.Arms[0]
+    items = arm.Body.Items
+    if items.Count == 0 {
+        return NoCacheValue(arm.Line)
+    }
+
+    kept = e.Kept
+    bare = e.Bare
+    loops = e.CountAt["cached loops"] ?? 0
+    exit = e.Exit
+    again = e.Again
+    stated = e.Stated
+    Push(e)
+    if !whole {
+        e.Kept = e.Depth
+    }
+
+    e.Bare = NoBare()
+    e.CountAt["cached loops"] = e.Loops.Count + 1
+    for i in 0..<items.Count - 1 {
+        EmitStatement(e, items[i], "", "")
+        if StatementFlow(items[i]) != 0 {
+            return Unsupported(StatementLine(items[i + 1]), "a statement after one that ends, in the body of `cached`")
+        }
+    }
+
+    last = items[items.Count - 1]
+    At(e, StatementLine(last))
+    match last {
+        Gives g => CachedValue(e, g.Value, type, result)
+        Run x => CachedValue(e, x.Target, type, result)
+        Handle h => CachedValue(e, h.Value, type, result)
+        Print p => return Fail(p.Line, "syntax", "the body of `cached` ends in a call with a `void` success, and the cache takes a value (J16, O10)")
+        MatchStmt m => return Unsupported(m.Line, "a `match` as the last statement of the body of `cached`")
+        Expansion x => return Unsupported(x.Line, "a use of a keyword as the last statement of the body of `cached`")
+        While w => return Unsupported(w.Line, "a loop as the last statement of the body of `cached`")
+        else => {
+            EmitStatement(e, last, "", "")
+            return NoCacheValue(StatementLine(last))
+        }
+    }
+
+    e.CountAt["cached loops"] = loops
+    e.Bare = bare
+    e.Kept = kept
+    e.Exit = exit
+    e.Again = again
+    e.Stated = stated
+    Pop(e)
+}
+
+Fail NoCacheValue(int line) => Fail(line, "syntax", "the body of `cached` ends in the value it gives the cache, an expression (J16)")
+
+void | Fail CachedValue(Emit e, Expr x, Type type, string result) {
+    if IsPrinting(x) {
+        return Fail(LineOf(x), "syntax", "the body of `cached` ends in a call with a `void` success, and the cache takes a value (J16, O10)")
+    }
+
+    if IsUnion(type) && CallsCases(e, x) {
+        return Unsupported(LineOf(x), "a call with cases as the value of a cache whose values are a union")
+    }
+
+    e.Stated = x
+    Rescued(e, x, type, result, LineOf(x))
+}
+
+// J16, C12: whether a jump at this place leaves the body of a `cached` use: a `return`, which `loop` does not name, or a `break` or a `continue`
+// with no loop inside the body to leave, the innermost one or the one that carries the label. "cached loops" is one more than the count of the
+// loops around the body, 0 outside every body and in the code of a lambda (LambdaCode).
+bool LeavesCached(Emit e, bool loop, string label) {
+    around = (e.CountAt["cached loops"] ?? 0) - 1
+    if around < 0 {
+        return false
+    }
+
+    if !loop {
+        return true
+    }
+
+    mut i = around
+    while i < e.Loops.Count {
+        if label == "" || e.Loops[i].Label == label {
+            return false
+        }
+
+        i = i + 1
+    }
+
+    return true
+}
+
+Fail CachedJump(string word, int line) => Fail(line, "cached-jump", "`{word}` cannot leave the body of `cached`, which gives the cache its value or fails (J16)")
+
+// J16: `users.Remove(key)`, whether it dropped an entry that held a value, and `users.Clear()`.
+Value | Fail CacheCall(Emit e, Call c, int at) {
+    id = e.StateVars[at].Id
+    member = Stem(After(c.Callee, 1))
+    if member != "Remove" && member != "Clear" {
+        return Fail(c.Line, "unknown-name", "`{id}` is a cache, whose members are `Remove(key)` and `Clear()`, and `{member}` is none (J16)")
+    }
+
+    mut plain = !c.Callee.Contains("<") && c.Args.Count == (member == "Remove" ? 2 : 1)
+    for i in 1..<c.Args.Count {
+        a = c.Args[i]
+        plain = plain && ArgumentName(a) == "" && AfterMut(a) == null && !IsCopy(a) && !IsMove(a)
+    }
+
+    if !plain {
+        return Fail(c.Line, "argument-mismatch", "`{id}.{member}` takes {(member == "Remove" ? "the key alone" : "no argument")}, written with no name and no word (J16)")
+    }
+
+    slot = e.StateVars[at].Slot
+    if member == "Clear" {
+        Line(e, "  call void {Fn(e, "rt.common.CacheEmptied.")}(i64 {Got(e, "load i64, ptr {slot}")})")
+        return Value(VoidType(), "", false)
+    }
+
+    key = CacheKey(e, c.Args[1], KeyOfMap(e, e.StateVars[at].Type), id)
+    return Value(BoolType(), Got(e, "call i1 {Fn(e, "rt.common.CacheDropped.")}(i64 {Got(e, "load i64, ptr {slot}")}, ptr {CacheTable(id, "keys")}, {key})"), false)
+}
+
+// J16: the functions of the module a cache's table names (OtherBody): `cache.same`, whether the keys in two slots are equal, and `cache.copy`,
+// the value in the slot `%a1` copied into the slot `%a0`, in the heap `%a2`, as one that crosses into an actor is (U12).
+void CacheBody(Emit e, string key) {
+    if key.StartsWith("cache.same.") {
+        type = KeyType(e, After(key, 11))
+        left = Got(e, "load {Ir(type)}, ptr %a0")
+        right = Got(e, "load {Ir(type)}, ptr %a1")
+        Line(e, "  ret i32 {Got(e, "zext i1 {Equal(e, type, left, right)} to i32")}")
+        Close(e, "define internal i32 @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    type = KeyType(e, After(key, 11))
+    if Counted(e, type) {
+        CrossedInto(e, type, "%a0", "%a1", Session(e, "%a2", 1))
+    } else {
+        Line(e, "  store {Ir(type)} {Got(e, "load {Ir(type)}, ptr %a1")}, ptr %a0")
+    }
+
+    Line(e, "  ret void")
+    Close(e, "define internal void @\"stage1.{key}\"(ptr %a0, ptr %a1, ptr %a2) \{")
+}
