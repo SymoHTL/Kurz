@@ -9,10 +9,11 @@ test "a generic function is a function of the module for each list of type argum
     check(Verdict(program) == "ok true")
     check(Writes(program, "define internal i32 @\"f.Pick<int>.1\"(i32 %p0, i32 %p1)"))
     check(Writes(program, "define internal %kz.str @\"f.Pick<string>.1\"(%kz.str %p0, %kz.str %p1)"))
-    check(!Writes(program, "Pick<long>"))
+    check(!Writes(program, "Pick<T>"))
     // the check of the body on its text leaves nothing in the module
     check(!Writes("List<T> Two<T>(T x) \{\n    mut held = [x]\n    held.Add(x)\n    return held\n}\nprint(Two(\"a\").Count)\n", ".T\""))
     check(!Writes("List<T> Two<T>(T x) \{\n    mut held = [x]\n    held.Add(x)\n    return held\n}\nprint(1)\n", "List<T>"))
+    check(Verdict("{Pick()}print(1)\n") == "ok true" && !Writes("{Pick()}print(1)\n", "Pick<T>"))
 }
 
 test "a copy names the copies its own calls need, and one that calls itself is one (T19, T34)" {

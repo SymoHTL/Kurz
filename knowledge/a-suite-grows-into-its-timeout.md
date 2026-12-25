@@ -55,6 +55,16 @@ too:
   the budget holds it within each job's limit, so a rise for the Windows job takes the limits of the
   other two with it. The cost: a run that hangs in the required `gates` job ends at 80 minutes in
   place of 65, and one in `compiler-arm` at 65 in place of 50.
+- On 2026-12-25 the gate's part of the Windows job took 2173 to 3395 s in runs that passed, against the
+  budget of 3600: 2173 s on `main` at `92aef957` (run 51704510639), 3193 s on `main` at `51b1c7c5` (run
+  51712494328), 2857 and 3289 s on the same head `b9fedd0f` (runs 51719831314 and 51719885269), and
+  3395 s on the head `135c42c3` (run 51704649041). The `gates` job spent about 1000 s outside the
+  compiler gate, 958 s of them in the replay of the red proofs (run 51719885127), more than the 900 of
+  its share in `JOBS`.
+- The limit went to 4500 seconds, the share of the `gates` job to 1200, and the jobs' limits to 80
+  minutes for `compiler-windows` and `compiler-arm` and 100 for `gates` (4500 + 120 + 120 = 4740 s of
+  4800, and 4500 + 120 + 1200 = 5820 s of 6000). The cost: a run that hangs ends at 100 minutes in
+  `gates` in place of 80, and at 80 in the other two in place of 65.
 
 Each change that adds tests moves every job that runs the gate closer to its limit, and each that
 adds red proofs moves the `gates` job, the one that replays them; so the failure comes back more

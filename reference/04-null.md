@@ -1738,6 +1738,22 @@ if shelf.B != null {
 }
 ```
 
+Case: [null/narrowed-variable-item-after-mut.kz](../corpus/null/narrowed-variable-item-after-mut.kz)
+```kurz
+// an item written into a variable known not null, whose value passes the variable as `mut`, is written after that call, which can
+// set it to `null`: the error the write gets with the call on the line before it (issue 951)
+int Drop(mut List<int>? it) {
+    it = null
+    return 3
+}
+
+mut List<int>? xs = [1, 2]
+if xs != null {
+    xs[0] = Drop(mut xs)
+}
+print(xs)
+```
+
 Case: [null/narrowed-field-item-after-call.kz](../corpus/null/narrowed-field-item-after-call.kz)
 ```kurz
 // an item written into a narrowed path through a `mut` field of an instance, whose value runs a call, is written after that

@@ -242,7 +242,7 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
             mut others = Map<string, int>()
             read = ParseProgram(Cursor(tokens, 0, first, CNames(tokens), false), mut others, parts)
             if read.Generics.Count > 0 {
-                return Unsupported(read.Generics[0].Of.Line, "a generic function in a folder a program uses")
+                return Unsupported(read.Generics[0].Of.Line, "a generic function or `data` type in a folder a program uses")
             }
 
             mut functions = whole.Functions
@@ -703,8 +703,8 @@ Bytes | Fail Generated(Emit e, Program program) {
         }
     }
 
-    // N1: a union laid out as an address (Niche) is a name of `ptr`, or of the pair of a class another one derives
-    // from (Fat), whose line stands before every structure, as a block's does (D10)
+    // N1: a union laid out as an address (Niche) is a name of `ptr`, or of the pair of an interface or of a class
+    // another one derives from (Fat), whose line stands before every structure, as a block's does (D10)
     mut addresses = ""
     if e.Derived.Count > 0 {
         // K6: the address of an instance's block and of its class's table (Paired), an array, since LLVM takes a second name for a type

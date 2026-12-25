@@ -900,12 +900,14 @@ public sealed partial class Checker
     /// write (the owner, 2026-11-24, #628, comment 7131654741, "Refuse it (Recommended)", and comment 7131713661). A longer path through
     /// such a field is refused before (K2, M4, M5). <paramref name="throughNullable"/> reads the declared type of a path that runs through
     /// a nullable step before it (<see cref="NarrowedPathType"/>), for a step on the way to a <c>mut</c> method's receiver (issue 630).
-    /// Returns whether it reported.
+    /// <paramref name="place"/>, for a write of an item or an entry, reads a path no call can change too, a variable's among them: a call
+    /// in the write that takes the variable as <c>mut</c> ends what was known of it (N7, issue 951), where the same call in the arguments
+    /// of a <c>mut</c> method is <c>changed-while-held</c> (M7). Returns whether it reported.
     /// </summary>
-    private bool NarrowingEnded(Expression receiver, Func<KurzType, string> written, int line, bool throughNullable = false)
+    private bool NarrowingEnded(Expression receiver, Func<KurzType, string> written, int line, bool throughNullable = false, bool place = false)
     {
         var e = Unwrap(receiver);
-        if (PathOf(e) is { } path && Changeable(path) && !frame.Known.Contains(path) && model.HasType(e) && Types.NonNull(model.TypeOf(e).Type) is null
+        if (PathOf(e) is { } path && (place || Changeable(path)) && !frame.Known.Contains(path) && model.HasType(e) && Types.NonNull(model.TypeOf(e).Type) is null
             && (throughNullable ? NarrowedPathType(e) : PathType(e)) is { } declared && Types.NonNull(declared) is not null)
         {
             Add(Diagnostic.Error(ErrorIds.NullableUnchecked, line, $"{written(declared)} without a check (N2)") with { OwnHelp = EndedHelp(e) });

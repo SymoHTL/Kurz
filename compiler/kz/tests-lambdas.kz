@@ -88,6 +88,11 @@ test "a variable's function is called, and no other value (F11, N2)" {
     check(Verdict("int? a = 3\nif a != null \{\n    f = () => a + 1\n    print(f())\n}\n") == "ok true")
 }
 
+test "a field that holds a list of functions is no function, and its call is type-mismatch (F11)" {
+    check(Verdict("data Box(List<() => int> Fs) \{\n    pub int Get() => Fs()\n}\nb = Box([() => 1])\nprint(b.Get())\n") == "2 type-mismatch")
+    check(Verdict("data Box(() => int F) \{\n    pub int Get() => F()\n}\nb = Box(() => 1)\nprint(b.Get())\n") == "2 not supported")
+}
+
 test "what stage 1 does not read of a lambda is said so (M7, U12, F11)" {
     check(Verdict("f = (mut int a) => a\nprint(1)\n") == "1 not supported")
     check(Verdict("f = (int a) => a\nprint(f(\"s\"))\n") == "2 not supported")

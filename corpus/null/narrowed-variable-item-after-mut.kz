@@ -1,0 +1,15 @@
+// expect: error nullable-unchecked at 13
+// rules: N9
+
+// an item written into a variable known not null, whose value passes the variable as `mut`, is written after that call, which can
+// set it to `null`: the error the write gets with the call on the line before it (issue 951)
+int Drop(mut List<int>? it) {
+    it = null
+    return 3
+}
+
+mut List<int>? xs = [1, 2]
+if xs != null {
+    xs[0] = Drop(mut xs)
+}
+print(xs)

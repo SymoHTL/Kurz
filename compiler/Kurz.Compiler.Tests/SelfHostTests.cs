@@ -1497,6 +1497,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 bytes = xs.Select(x => byte(x % 251))
                 doubles = xs.Select(x => double(x % 1000) / 3.0)
                 strings = xs.Select(x => "s{x % 1500}")
+                maybes = xs.Select(x => Maybe(x))
+                wide = strings.Select(x => Wide(x))
                 longs = xs.Select(x => long(x) * 100000)
                 bytes.SortUnstable()
                 doubles.SortUnstable()

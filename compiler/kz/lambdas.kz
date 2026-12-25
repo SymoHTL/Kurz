@@ -869,6 +869,9 @@ bool CallsVariable(Emit e, Call c) => Find(e, c.Callee) >= 0
 // F11: the words of a call of the function a field of a `data` value holds, which stage 1 does not read.
 string FieldCall() => "a call of the function a field holds (F11)"
 
+// F11, N2: whether a value of the type is a function, or one that may be `null`, and none that holds a function inside.
+bool CanBeCalled(Emit e, Type type) => IsFunction(type) || (IsNullable(e, type) && IsFunction(NonNull(e, type)))
+
 // F7, F11: the result of a call of the function a variable holds, NoType where the variable holds none.
 Type ResultOf(Emit e, Call c) {
     type = ReadType(e, e.Vars[Find(e, c.Callee)].Type)

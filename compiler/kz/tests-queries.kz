@@ -32,7 +32,7 @@ test "a query given another count of arguments, or of parameters, is refused at 
     check(Verdict("{Numbers()}print(xs.Any())\n") == "ok true")
 }
 
-test "`Sum` adds numbers alone, a `float` as a `double`, and names the line of its `overflow` (X12, T2, T5)" {
+test "`Sum` adds numbers alone, and a `float` as a `double` (X12, T2)" {
     check(Verdict("{Numbers()}print(xs.Sum() + xs.Sum(x => x * 2))\n") == "ok true")
     check(Writes("fs = [1.5f]\nprint(fs.Sum())\n", "fptrunc double"))
     check(Verdict("print([\"a\"].Sum())\n") == "1 type-mismatch")
