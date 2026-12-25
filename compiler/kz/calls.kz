@@ -87,6 +87,10 @@ Value | Fail CallOf(Emit e, Call c) {
         return ClauseCall(e, c)
     }
 
+    if c.Callee.StartsWith("copy ") {
+        return Unsupported(c.Line, "`copy` before an argument this compiler does not read by the type its place takes (U12)")
+    }
+
     if c.Callee.StartsWith(".") {
         if e.Drafting != "" && c.Args.Count > 0 {
             target = WeighedType(e, c.Args[0])
@@ -418,7 +422,7 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
     return Fail(c.Line, "argument-mismatch", "the call fits none of the functions named `{c.Callee}` (F13)")
 }
 
-// An argument without the name it is passed by (D11) and the `mut` written before it (M7).
+// An argument without the name it is passed by (D11) and the `mut` or the `copy` written before it (M7, U12).
 Expr Unmarked(Expr a) {
     bare = Nameless(a)
     mut operand = bare
@@ -428,6 +432,7 @@ Expr Unmarked(Expr a) {
                 operand = u.Operand
             }
         }
+        Call => operand = Uncopied(bare)
         else => operand = bare
     }
 
@@ -719,8 +724,8 @@ Type CallGives(Emit e, Call c) {
         return DurationType()
     }
 
-    if IsWith(c.Callee) {
-        return ArgumentType(e, c.Args[0]) // D5
+    if IsWith(c.Callee) || c.Callee.StartsWith("copy ") {
+        return ArgumentType(e, c.Args[0]) // D5, U12
     }
 
     if IsIntegerWord(c.Callee) || IsRealWord(c.Callee) {

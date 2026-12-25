@@ -93,10 +93,50 @@ test "what crosses into an actor is copied, and what does not is named (U9, U12)
     check(Writes(crosses, "@\"rt.common.CopyOpen.\"(ptr ") && Writes(crosses, "@\"rt.common.CopyLeft.\"(ptr "))
     box = "class Box(mut int Value)\nactor A(int s) \{\n    pub int Put(Box b) => b.Value + s\n}\n"
     check(Verdict("{box}print((spawn A(1)).Put(Box(2)))\n") == "5 send-needs-word")
-    check(Verdict("class Box(int Value)\nactor A(int s) \{\n    pub int Put(Box b) => b.Value + s\n}\nprint((spawn A(1)).Put(Box(2)))\n") == "5 not supported")
+    check(Verdict("class Box(int Value)\nactor A(int s) \{\n    pub int Put(Box b) => b.Value + s\n}\nprint((spawn A(1)).Put(Box(2)))\n") == "ok true")
     check(Verdict("actor A(int s) \{\n    pub int Put(int* p) => s\n}\nmut n = 1\nprint((spawn A(1)).Put(Ptr<int>(&n)))\n") == "5 pointer-crosses")
     check(Verdict("actor A(int s) \{\n    pub void Fill(mut List<int> xs) \{\n        xs.Add(s)\n    }\n}\nmut ys = [1]\na = spawn A(1)\na.Fill(mut ys)\nprint(ys)\n") == "8 mut-in-message")
     check(Verdict("actor A(int s) \{\n    pub int Put((int) => int f) => f(s)\n}\nprint((spawn A(1)).Put(x => x))\n") == "4 not supported")
+}
+
+test "an instance crosses as a copy, with `copy` before it where a field is `mut` (U12)" {
+    box = "class Box(mut int Value)\nactor A(int s) \{\n    pub int Put(Box it) => it.Value + s\n    pub int All(List<Box> bs, Box? one) => bs.Count + s\n}\nb = Box(2)\na = spawn A(1)\n"
+    check(Verdict("{box}print(a.Put(copy b))\nprint(a.All(copy ([b]), copy b))\n") == "ok true")
+    check(Verdict("{box}print(a.All([b], copy b))\n") == "8 send-needs-word")
+    check(Verdict("{box}print(a.All(copy ([b]), b))\n") == "8 send-needs-word")
+    check(Verdict("{box}print(a.All(one: copy b, bs: [b]))\n") == "8 send-needs-word")
+    // the instance's copy has a count of its own, and one that two places hold is found again
+    check(WritesWithin("{box}print(a.Put(copy b))\n", "define internal ptr @\"stage1.cross.block.Box\"(ptr %a0)", "@\"rt.common.CopyFind.\"(ptr %a0)"))
+    // a call after the word could change what it copies, so that the copy is made in its place
+    check(Verdict("{box}int Next(Box x) \{\n    x.Value = x.Value + 1\n    return x.Value\n}\nactor B(int s) \{\n    pub int Two(Box x, int n) => x.Value + n\n}\nprint((spawn B(1)).Two(copy b, Next(b)) + a.Put(copy b))\n") == "ok true")
+    // the error of the pointer stands before the word, and no word takes it away
+    check(Verdict("class Q(int* P, mut int N)\nactor A(int s) \{\n    pub int Put(Q q) => q.N + s\n}\nmut n = 1\nq = Q(Ptr<int>(&n), 1)\nprint((spawn A(1)).Put(copy q))\n") == "7 pointer-crosses")
+    // a result needs no word or does not cross
+    check(Verdict("class Box(int Value)\nactor A(int s) \{\n    pub Box Make() => Box(s)\n}\nprint((spawn A(1)).Make().Value)\n") == "ok true")
+    check(Verdict("class Box(mut int Value)\nactor A(int s) \{\n    pub Box Make() => Box(s)\n}\nprint((spawn A(1)).Make().Value)\n") == "5 send-needs-word")
+    // a class others derive from, an interface and a map whose keys are instances are not copied
+    check(Verdict("class Base(mut int N)\nclass Next(int M) : Base(M)\nactor A(int s) \{\n    pub int Put(Base b) => b.N + s\n}\nprint((spawn A(1)).Put(copy Next(1)))\n") == "6 not supported")
+    check(Verdict("class Box(int Value)\nactor A(int s) \{\n    pub int Put(Map<Box, int> m) => m.Count + s\n}\nmut m = Map<Box, int>()\nm[Box(1)] = 1\nprint((spawn A(1)).Put(copy m))\n") == "7 not supported")
+}
+
+test "a `weak` reference crosses to the copy of its target (U12, R3)" {
+    program = "class Node(int N, mut weak Node? Up)\nactor A(int s) \{\n    pub int Put(Node it) => it.N + s\n}\ntop = Node(1, null)\ntop.Up = top\nprint((spawn A(1)).Put(copy top))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "call void @\"rt.common.CopyWeak.\"(ptr %a0, ptr "))
+}
+
+test "`copy` before an argument of a call that is no message (U12)" {
+    box = "class Box(mut int Value)\nint Fill(Box it, int n) \{\n    it.Value = n\n    return it.Value\n}\nb = Box(2)\n"
+    check(Verdict("{box}print(Fill(copy b, 3))\nprint(Fill(n: copy 4, it: copy (b)))\nprint(b.Value)\n") == "8 not supported")
+    check(Verdict("{box}print(Fill(copy b, 3))\nprint(Fill(it: copy (b), n: 4))\nprint(b.Value)\n") == "ok true")
+    check(Verdict("{box}int Two(Box x, Box y) => Fill(x, 1) + y.Value\nprint(Two(copy b, copy b))\n") == "8 not supported")
+    // a value that reaches no instance is itself
+    plain = "int One(int n, string s) => n\nprint(One(copy 1, copy \"x\"))\n"
+    check(Verdict(plain) == "ok true")
+    check(!Writes(plain, "@\"rt.common.CopyUse.\"(ptr "))
+    // a name stays one where the word could not stand
+    check(Verdict("int One(int n) => n\ncopy = 4\nxs = [1, 2]\nprint(One(copy))\nprint(One(copy - 1))\nprint(One(copy + xs[0]))\n") == "ok true")
+    check(Verdict("int One(int n) => n\ncopy = [1, 2]\nprint(One(copy[1]))\n") == "ok true")
 }
 
 test "a crash starts the actor again from its first arguments (U3, U22)" {

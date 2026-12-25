@@ -2788,6 +2788,13 @@ List<Expr> | Fail ParseArguments(Cursor c) {
     return arguments
 }
 
+// U12: whether `copy` at the cursor is the word before an argument: what starts an expression follows it, and no sign that also goes on from
+// a name, `[`, `-`, `*` or `&`, nor `with`; else it is a name.
+bool OpensCopy(Cursor c) {
+    after = PeekAt(c, 1 + NewlinesAt(c, 1))
+    return IsWord(Peek(c), "copy") && (after.Kind == Tk.Number || after.Kind == Tk.Unit || after.Kind == Tk.Text || after.Kind == Tk.Char || after.Kind == Tk.Template || (after.Kind == Tk.Word && after.Text != "with") || IsSign(after, "(") || IsSign(after, "!") || IsSign(after, "~"))
+}
+
 List<Expr> | Fail ArgumentsRead(Cursor c) {
     Take(c)
     mut arguments = List<Expr>()
@@ -2798,6 +2805,7 @@ List<Expr> | Fail ArgumentsRead(Cursor c) {
     }
 
     mut open = true
+    mut copies = 0
     while open {
         SkipNewlines(c)
         start = Peek(c)
@@ -2817,6 +2825,13 @@ List<Expr> | Fail ArgumentsRead(Cursor c) {
             word = Take(c)
             operand = ParseExpr(c)
             argument = Unary(word.Line, "mut", operand)
+        } else if OpensCopy(c) {
+            // U12: `copy` before an argument, read as the call `copy ` of it, or `copy more` where one stands before it in the call
+            word = Take(c)
+            SkipNewlines(c)
+            operand = ParseExpr(c)
+            argument = Call(word.Line, copies == 0 ? "copy " : "copy more", [operand])
+            copies = copies + 1
         } else {
             argument = ParseExpr(c)
         }

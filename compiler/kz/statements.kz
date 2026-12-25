@@ -996,6 +996,10 @@ Value | Fail Kept(Emit e, Expr x, Type want) {
                 return Evaluate(e, x, want)
             }
 
+            if c.Callee.StartsWith("copy ") {
+                return CopiedApart(e, c, want)
+            }
+
             whole = EmitCall(e, c)
             if IsUnnamed(e, whole.Type) && KeepsCases(e, want, whole.Type) {
                 v = Loose(e, whole)

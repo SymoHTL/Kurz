@@ -1299,7 +1299,7 @@ List<string> Wanted() {
 
     keys.Add("rt.common.RandomFailed.")
     keys.Add("rt.common.Throw.")
-    for name in ["LogFilter", "ThreadsRead", "ActorHeapNew", "AllocateIn", "ActorNew", "Building", "ActorBuilt", "Rebuilt", "ActorHeap", "Enqueue", "ReplyWaiter", "Wait", "ReplyTaken", "Replied", "ResultHeap", "ResultOwn", "ActorText", "CopyOpen", "CopyUse", "CopyLeft", "CopyNext", "CopyAfterNext", "CopyWhole", "CopyEvery", "CopyBytes", "CopyFind", "CopyKeep", "CopyPush", "BlockEnter", "BlockExit", "InvalidBound"] {
+    for name in ["LogFilter", "ThreadsRead", "ActorHeapNew", "AllocateIn", "ActorNew", "Building", "ActorBuilt", "Rebuilt", "ActorHeap", "Enqueue", "ReplyWaiter", "Wait", "ReplyTaken", "Replied", "ResultHeap", "ResultOwn", "ActorText", "CopyOpen", "CopyUse", "CopyLeft", "CopyNext", "CopyAfterNext", "CopyWhole", "CopyEvery", "CopyBytes", "CopyFind", "CopyKeep", "CopyPush", "CopyWeak", "BlockEnter", "BlockExit", "InvalidBound"] {
         keys.Add("rt.common.{name}.")
     }
 

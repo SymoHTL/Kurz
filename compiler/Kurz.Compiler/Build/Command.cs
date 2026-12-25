@@ -791,8 +791,9 @@ public static partial class Command
         + "match Command.New(s).Spawn() {\n    ChildProcess p => {\n        p.Kill() else { IoError x => print(x.Code) }\n"
         + "        p.Wait() else {\n            IoError x => print(x.Code)\n            ExitError x => print(x.Program)\n        }\n"
         + "        match p.WaitWithOutput() {\n            ProcessOutput o => print(o.Status.Code)\n            IoError x => print(x.Code)\n            ExitError x => print(x.Program)\n        }\n    }\n    IoError x => print(x.Code)\n}\n"
-        + "actor RuntimeIrActor(string S) {\n    pub void Give(List<string> texts, Map<string, int> counts) {\n        print(S)\n    }\n\n    pub List<string> Take() => [S]\n}\n"
-        + "cell = spawn RuntimeIrActor(s)\ncell.Give(ys, m)\nsend cell.Give(ys, m)\nprint(cell.Take())\nprint(cell)\n"
+        + "class RuntimeIrNode(int N, mut weak RuntimeIrNode? Up)\n"
+        + "actor RuntimeIrActor(string S) {\n    pub void Give(List<string> texts, Map<string, int> counts) {\n        print(S)\n    }\n\n    pub List<string> Take() => [S]\n\n    pub int Keep(RuntimeIrNode node) => node.N\n}\n"
+        + "cell = spawn RuntimeIrActor(s)\ncell.Give(ys, m)\nsend cell.Give(ys, m)\nprint(cell.Take())\nprint(cell.Keep(copy RuntimeIrNode(n, null)))\nprint(cell)\n"
         + "within i.Elapsed {\n    print(n)\n}\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n"
         + "if args.Count < n {\n    throw s\n}\n";
@@ -1024,9 +1025,9 @@ public static partial class Command
         called.UnionWith(definitions.Keys.Where(d => Emitter.LibraryCalls.Any(n => d.StartsWith($"\"rt.sys.{n}.", StringComparison.Ordinal))));
         // a helper it hands to a function of the runtime, as the wait for a child's output takes the one that tries a reader's lock (S19)
         called.UnionWith(Handed().Matches(ir[start..stop]).Select(m => m.Groups["name"].Value).Where(n => IsHelper(n) && definitions.ContainsKey(n)));
-        // and the functions of a message and of a restart, which the runtime calls through a table (U4, U22), so that no call names them: they
-        // are walked and keep their linkage
-        var helpers = new Queue<string>(called.Where(IsHelper).Concat(definitions.Keys.Where(d => d.StartsWith("\"message.", StringComparison.Ordinal) || d.StartsWith("\"actor.restart.", StringComparison.Ordinal))));
+        // and the functions of a message and of a restart, which the runtime calls through a table (U4, U22), and those that fill a copy that
+        // crosses, which its work list holds (U12), so that no call names them: they are walked and keep their linkage
+        var helpers = new Queue<string>(called.Where(IsHelper).Concat(definitions.Keys.Where(d => d.StartsWith("\"message.", StringComparison.Ordinal) || d.StartsWith("\"actor.restart.", StringComparison.Ordinal) || d.StartsWith("\"fill.", StringComparison.Ordinal))));
         while (helpers.TryDequeue(out var helper))
         {
             if (definitions.TryGetValue(helper, out var at))

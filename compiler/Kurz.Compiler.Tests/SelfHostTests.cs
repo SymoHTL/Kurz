@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1506;
+    private static readonly int Floor = 1515;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -182,11 +182,12 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             {
                 var own = Run(c, headers[c], Release(c));
                 failures.Add(Mismatch(c, "the header", Cuts(own), RunVerdict(c, headers[c])));
-                // O6: the lines under a thrown value's error line, which no header names, held whole to this compiler's program of the
-                // same build, for every case that throws, whether the other build of it runs within the budget or not
-                if (ThrownAt(own) >= 0)
+                // O6, U40, U63: the lines under the error line of a thrown value, a bound of zero or less or a loop of waits, which no
+                // header names, held whole to this compiler's program of the same build, for every such case, whether the other build of it
+                // runs within the budget or not
+                if (TextAt(own) >= 0)
                 {
-                    failures.Add(Mismatch($"{c}, the text it throws", "this compiler", own, ThisCompilersRun(c, headers[c], Release(c))));
+                    failures.Add(Mismatch($"{c}, the text under its error line", "this compiler", own, ThisCompilersRun(c, headers[c], Release(c))));
                 }
             },
             c => failures.Add(Mismatch($"{c}, a {(Release(c) ? "test" : "release")} build", "this compiler", Run(c, headers[c], !Release(c)),
@@ -4440,8 +4441,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// What the header says a case's run gives: its exit code, its lines of output and, for an exception, its error line, for
     /// <c>not-char-boundary</c> that line ending in a colon with the line of the cut's position after it, whose number the header does not name
-    /// (X10, as <see cref="RunTests"/> holds it), and for <c>thrown</c> that line ending in a colon with the thrown value's text after it, which
-    /// the header does not name (O6, as <see cref="RunTests"/> holds it).
+    /// (X10, as <see cref="RunTests"/> holds it), and for <c>thrown</c>, for <c>invalid-input</c> and for a <c>deadlock</c> that names its loop
+    /// that line ending in a colon with the thrown value's, the bound's or the loop's text after it, which the header does not name (O6, U40,
+    /// U63, as <see cref="RunTests"/> holds it).
     /// </summary>
     private static List<string> RunVerdict(string relativePath, CaseHeader header) =>
     [
@@ -4449,27 +4451,30 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         .. header.OutputLines.Select(l => "out: " + l),
         .. header.Expectation != Expectation.Throws ? Array.Empty<string>()
             : header.ErrorId == ErrorIds.NotCharBoundary ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}:", Cut]
-            : header.ErrorId == ErrorIds.Thrown ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}:", ThrownText]
+            : header.ErrorId is ErrorIds.Thrown or ErrorIds.InvalidInput || RunTests.NamesALoop(header) ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}:", UnderText]
             : [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}"],
     ];
 
     /// <summary>The line of a cut's position (X10) as <see cref="RunVerdict"/> and <see cref="Cuts"/> write it, its number left out.</summary>
     private const string Cut = "err: byte <n> is inside a code point";
 
-    /// <summary>The lines of a thrown value's text (O6) as <see cref="RunVerdict"/> and <see cref="Cuts"/> write them, one line for all.</summary>
-    private const string ThrownText = "err: <the thrown value's text>";
-
-    /// <summary>The index of a run's error line of a thrown value (O6), the line its text follows, or -1 where the run threw none.</summary>
-    private static int ThrownAt(List<string> run) => run.FindIndex(l => Regex.IsMatch(l, $"^err: error: {ErrorIds.Thrown} at .*:$"));
+    /// <summary>The lines under such an error line (O6, U40, U63) as <see cref="RunVerdict"/> and <see cref="Cuts"/> write them, one line for all.</summary>
+    private const string UnderText = "err: <the text under the error line>";
 
     /// <summary>
-    /// A run's lines with the number of a cut's position left out, and the lines under a thrown value's error line, at least one, taken as
-    /// one, as the header's verdict has them (<see cref="RunVerdict"/>).
+    /// The index of a run's error line of a thrown value (O6), a bound of zero or less (U40) or a loop of waits (U63), the line its text
+    /// follows, or -1 where the run has none.
+    /// </summary>
+    private static int TextAt(List<string> run) => run.FindIndex(l => Regex.IsMatch(l, $"^err: error: ({ErrorIds.Thrown}|{ErrorIds.InvalidInput}|deadlock) at .*:$"));
+
+    /// <summary>
+    /// A run's lines with the number of a cut's position left out, and the lines under the error line <see cref="TextAt"/> finds, at least
+    /// one, taken as one, as the header's verdict has them (<see cref="RunVerdict"/>).
     /// </summary>
     private static List<string> Cuts(List<string> run)
     {
-        var thrown = ThrownAt(run);
-        List<string> lines = thrown >= 0 && thrown + 1 < run.Count ? [.. run.Take(thrown + 1), ThrownText] : run;
+        var text = TextAt(run);
+        List<string> lines = text >= 0 && text + 1 < run.Count ? [.. run.Take(text + 1), UnderText] : run;
         return lines.Select(l => Regex.IsMatch(l, "^err: byte [0-9]+ is inside a code point$") ? Cut : l).ToList();
     }
 
@@ -4527,12 +4532,14 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
     /// <summary>
     /// E3, U35: the run of a case's program with the trace of the calls off, on one thread where the case's <c>threads: 1</c> line asks for it, and
-    /// with the log line of a crash left out where its <c>rules:</c> line names a rule of a crash, both as <see cref="RunTests"/> runs a case.
+    /// with the log line of a crash left out where its <c>rules:</c> line names a rule of a crash, and, in a case that names its loop of waits
+    /// (U63), the ID of each chain, which a thread draws at random (U17), as one word, all three as <see cref="RunTests"/> runs a case.
     /// </summary>
     private static List<string> RunOf(string relativePath, CaseHeader header, string executable)
     {
         var (code, written, error) = header.OneThread ? Toolchain.Run(executable, "0", "1") : Toolchain.Run(executable);
-        return Ran((code, written, RunTests.LeftOut(error, header.Rules, RunTests.CutCallees.Contains(relativePath))));
+        var run = Ran((code, written, RunTests.LeftOut(error, header.Rules, RunTests.CutCallees.Contains(relativePath))));
+        return RunTests.NamesALoop(header) ? run.Select(RunTests.Chains).ToList() : run;
     }
 
     /// <summary>The SHA-256 of a file's bytes in lowercase hexadecimal digits, as the line <c>; object:</c> names an object's.</summary>

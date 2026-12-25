@@ -1,6 +1,6 @@
 // ---- the copies that cross between actors (U12) ----------------------------------------------------------------------------
 
-// U12: what a value that crosses between two actors is: a copy of its own in the heap of the one that takes it, wholly block it reaches
+// U12: what a value that crosses between two actors is: a copy of its own in the heap of the one that takes it, every block it reaches
 // copied there, one two places hold once, in a session of the runtime (`CopyUse`), as the C# emitter's `Crossed` makes it; a value
 // that holds no block is itself. The session is eleven words of the function's stack: the count of the copies made in it at 6, 1 at 7
 // where there are two or more, which then share the blocks both reach, and the heap the copies are made in at 8.
@@ -22,17 +22,47 @@ string Session(Emit e, string heap, int copies) {
 
 string SessionWord(Emit e, string session, int at) => Got(e, "getelementptr [11 x i64], ptr {session}, i32 0, i32 {at}")
 
-// U12: the value as it crosses, copied in the session; one that holds no block as it stands.
+// U12: the value as it crosses, copied in the session, which this copy ends; one that holds no block as it stands.
 string Crossed(Emit e, Value v, string session) {
     if !Counted(e, v.Type) {
         return v.Ir
     }
 
+    return Got(e, "load {Ir(v.Type)}, ptr {CrossedPlace(e, v, session)}")
+}
+
+// U12: the values as they cross in one session, each read after its last copy, which points the `weak` references they hold themselves, as
+// the C# emitter's `ReadLate` reads them.
+List<Value> CrossedAll(Emit e, List<Value> values, string session) {
+    mut places = List<string>()
+    for v in values {
+        if Counted(e, v.Type) {
+            places.Add(CrossedPlace(e, v, session))
+        } else {
+            places.Add("")
+        }
+    }
+
+    mut crossed = List<Value>()
+    for i in 0..<values.Count {
+        v = values[i]
+        if places[i] == "" {
+            crossed.Add(Value(v.Type, v.Ir, false))
+        } else {
+            crossed.Add(Value(v.Type, Got(e, "load {Ir(v.Type)}, ptr {places[i]}"), false))
+        }
+    }
+
+    return crossed
+}
+
+// U12: the place of a copy of the value, which holds a block, made in the session.
+string CrossedPlace(Emit e, Value v, string session) {
     from = NewSlot(e, Ir(v.Type))
     into = NewSlot(e, Ir(v.Type))
     Line(e, "  store {Ir(v.Type)} {v.Ir}, ptr {from}")
     CrossedInto(e, v.Type, into, from, session)
-    return Got(e, "load {Ir(v.Type)}, ptr {into}")
+    return into
 }
 
 // U12: the value at `from` crossed into the place `into`, the runtime's list of the blocks to fill worked off after it (`cross.run`).
@@ -86,7 +116,7 @@ void CrossBody(Emit e, string key) {
 
 // U12: a copy in the session `%a3`: the value at `%a1` put at `%a0` by the function `%a2` of its type, then each block it made filled
 // from the one it is a copy of, a loop over the runtime's list, so that a chain of any length is copied with no stack as deep as it is
-// long, then what waits for wholly block's copy, as the C# emitter's `copy.run` does.
+// long, then what waits for every block's copy, as the C# emitter's `copy.run` does.
 void CrossRun(Emit e) {
     Line(e, "  call void {Fn(e, "rt.common.CopyUse.")}(ptr %a3)")
     Line(e, "  call void %a2(ptr %a0, ptr %a1)")
@@ -143,20 +173,75 @@ void CrossPart(Emit e, Type type, string into, string from) {
     Line(e, "  store {Ir(type)} {Got(e, "load {Ir(type)}, ptr {from}")}, ptr {into}")
 }
 
-// U12: the value at `%a1` put at `%a0`: a copy where the session copies whole blocks (`CopyWhole`), else held once more.
+// U12: whether a value of the type reaches an instance of a class, or a `weak` reference to one, through a block a copy makes anew.
+bool Instanced(Emit e, Type type) {
+    mut walked = Map<string, int>()
+    found = ReachesInstance(e, type, mut walked)
+    return found
+}
+
+bool ReachesInstance(Emit e, Type type, mut Map<string, int> walked) {
+    if IsClass(e, type) || IsWeak(type) {
+        return true
+    }
+
+    name = TypeName(type)
+    if walked.ContainsKey(name) {
+        return false
+    }
+
+    walked[name] = 1
+    mut parts = List<Type>()
+    if IsUnion(type) {
+        parts = CasesOf(e, type)
+    } else if IsList(type) {
+        parts.Add(ItemType(e, type))
+    } else if IsMap(type) {
+        parts.Add(KeyOfMap(e, type))
+        parts.Add(ValueOfMap(e, type))
+    } else if IsData(type) {
+        for f in FieldsOf(e, type) {
+            parts.Add(f.Type)
+        }
+    }
+
+    for part in parts {
+        found = !IsEmpty(part) && ReachesInstance(e, part, mut walked)
+        if found {
+            return true
+        }
+    }
+
+    return false
+}
+
+// U12: the value at `%a1` put at `%a0`: one that reaches an instance copied, any other a copy where the session copies whole blocks
+// (`CopyWhole`), else held once more. A `weak` reference is kept for the session's end, which points it at the copy of its target, where the
+// copies hold one, else at `null` (`CopyWeak`).
 void CrossInto(Emit e, Type type) {
     ir = Ir(type)
-    whole = Label(e)
-    shared = Label(e)
     done = Label(e)
-    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "rt.common.CopyWhole.")}()")}, label %{whole}, label %{shared}")
-    Open(e, shared)
-    held = Got(e, "load {ir}, ptr %a1")
-    Retained(e, Value(type, held, false))
-    Line(e, "  store {ir} {held}, ptr %a0")
-    Line(e, "  br label %{done}")
-    Open(e, whole)
-    if IsData(type) && !IsBlock(e, type) {
+    if !Instanced(e, type) {
+        whole = Label(e)
+        shared = Label(e)
+        Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "rt.common.CopyWhole.")}()")}, label %{whole}, label %{shared}")
+        Open(e, shared)
+        held = Got(e, "load {ir}, ptr %a1")
+        Retained(e, Value(type, held, false))
+        Line(e, "  store {ir} {held}, ptr %a0")
+        Line(e, "  br label %{done}")
+        Open(e, whole)
+    }
+
+    if IsWeak(type) {
+        target = Got(e, "load ptr, ptr %a1")
+        some = Label(e)
+        Line(e, "  store ptr {target}, ptr %a0")
+        Line(e, "  br i1 {Got(e, "icmp eq ptr {target}, null")}, label %{done}, label %{some}")
+        Open(e, some)
+        Line(e, "  call void {Fn(e, "rt.common.CopyWeak.")}(ptr %a0, ptr {target}, i1 false, ptr {OtherHelper(e, "cross.let", type)})")
+        Line(e, "  br label %{done}")
+    } else if IsData(type) && !IsBlock(e, type) {
         fields = FieldsOf(e, type)
         for i in 0..<fields.Count {
             into = Got(e, "getelementptr {ir}, ptr %a0, i32 0, i32 {i}")
@@ -186,7 +271,8 @@ void CrossInto(Emit e, Type type) {
     Open(e, done)
 }
 
-// U12: a union's copy: the value whole, then the value of a case that holds a block crossed and put in its place.
+// U12: a union's copy: the value whole, then the value of a case that holds a block crossed into its place, where a `weak` reference it holds
+// is pointed at the session's end.
 void CrossCases(Emit e, Value v, string done) {
     ir = Ir(v.Type)
     Line(e, "  store {ir} {v.Ir}, ptr %a0")
@@ -195,20 +281,21 @@ void CrossCases(Emit e, Value v, string done) {
     for i in 0..<cases.Count {
         Open(e, labels[i])
         if !IsEmpty(cases[i]) && Counted(e, cases[i]) {
-            held = Payload(e, v, cases[i])
-            from = NewSlot(e, Ir(held.Type))
-            into = NewSlot(e, Ir(held.Type))
-            Line(e, "  store {Ir(held.Type)} {held.Ir}, ptr {from}")
-            CrossPart(e, held.Type, into, from)
-            copy = Value(held.Type, Got(e, "load {Ir(held.Type)}, ptr {into}"), false)
-            Line(e, "  store {ir} {Convert(e, copy, v.Type).Ir}, ptr %a0")
+            mut into = "%a0"
+            mut from = "%a1"
+            if Niche(e, v.Type) == "" {
+                into = Got(e, "getelementptr {ir}, ptr %a0, i32 0, i32 1")
+                from = Got(e, "getelementptr {ir}, ptr %a1, i32 0, i32 1")
+            }
+
+            CrossPart(e, cases[i], into, from)
         }
 
         Line(e, "  br label %{done}")
     }
 }
 
-// U12: the copy of the block `%a0` of a list, a map or a `data` value, made with one count and put on the runtime's list of the blocks to
+// U12: the copy of the block `%a0` of a list, a map, a `data` value or an instance, made with one count and put on the runtime's list of the blocks to
 // fill; one that more than one place holds is copied once in a session (`CopyKeep`, `CopyFind`), and a list the build laid out as constant
 // data, whose count is negative, crosses as it is.
 void CrossBlock(Emit e, Type type) {
@@ -222,7 +309,13 @@ void CrossBlock(Emit e, Type type) {
         Open(e, counted)
     }
 
-    more = Got(e, "icmp sgt i64 {count}, 1")
+    mut more = Got(e, "icmp sgt i64 {count}, 1")
+    if IsClass(e, type) && CountsWeak(e, TypeName(type)) {
+        // R3: a `weak` reference to the instance finds its copy too
+        weakly = Got(e, "load i64, ptr {Got(e, "getelementptr {BlockIr(TypeName(type))}, ptr %a0, i32 0, i32 1")}")
+        more = Got(e, "or i1 {more}, {Got(e, "icmp sgt i64 {weakly}, 1")}")
+    }
+
     wholly = Got(e, "call i1 {Fn(e, "rt.common.CopyEvery.")}()")
     memo = Got(e, "or i1 {more}, {wholly}")
     look = Label(e)
@@ -249,7 +342,8 @@ void CrossBlock(Emit e, Type type) {
 }
 
 // The block of a copy, its count 1, not filled: a list's with the count of its items as its count and its room, a map's as the standard
-// library copies one, with the entries of the block it is a copy of, and a `data` value's with its type's number.
+// library copies one, with the entries of the block it is a copy of, a `data` value's with its type's number, and an instance's with the
+// first counts of one.
 string CrossRoom(Emit e, Type type) {
     if IsMap(type) {
         asked = Asked(e)

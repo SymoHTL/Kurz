@@ -161,8 +161,8 @@ Value ReferenceText(Emit e, Value v) {
 
 // ---- what crosses into an actor (U12) ----------------------------------------------------------------------------------------
 
-// U12: what keeps a value of the type from crossing with no word: a line for each such part it reaches, `pointer` or `word` with its text,
-// and `limit` for one the C# checker reads that this compiler does not say more of.
+// U12: what keeps a value of the type from crossing with no word: a line for each such part it reaches, `pointer`, `never` for a function's or
+// an interface's, which no word makes cross, `word` with its text for a `mut` field of a class, and `limit` for one this compiler does not copy.
 void Crossing(Emit e, Type type, mut Map<string, int> walked, mut List<string> found) {
     name = TypeName(type)
     if walked.ContainsKey(name) {
@@ -190,7 +190,22 @@ void Crossing(Emit e, Type type, mut Map<string, int> walked, mut List<string> f
         return
     }
 
+    if IsWeak(type) {
+        // R3: a `weak` reference crosses where its target does
+        Crossing(e, RecordType(name.Substring(5, name.Bytes.Count - 6)), mut walked, mut found)
+        return
+    }
+
+    if IsFunction(type) {
+        found.Add("never a value of the type `{Written(type)}`")
+        return
+    }
+
     if IsMap(type) {
+        if Instanced(e, KeyOfMap(e, type)) {
+            found.Add("limit a map whose keys reach an instance of a class")
+        }
+
         Crossing(e, KeyOfMap(e, type), mut walked, mut found)
         Crossing(e, ValueOfMap(e, type), mut walked, mut found)
         return
@@ -213,7 +228,12 @@ void Crossing(Emit e, Type type, mut Map<string, int> walked, mut List<string> f
     }
 
     r = TheRecord(e, name)
-    if r.Kin.Face || Fat(e, type) || IsKin(e, type) || type == CommandType() || type == ChildType() || IsHandle(type) {
+    if r.Kin.Face {
+        found.Add("never a value of the type `{Written(type)}`")
+        return
+    }
+
+    if Fat(e, type) || (r.Class && InStd(e.Files, r.Line)) || IsKin(e, type) || type == CommandType() || type == ChildType() || IsHandle(type) {
         found.Add("limit a value of the type `{Written(type)}`")
         return
     }
@@ -221,63 +241,145 @@ void Crossing(Emit e, Type type, mut Map<string, int> walked, mut List<string> f
     for f in r.Fields {
         if r.Class && f.Mut {
             found.Add("word `{name}`, whose field `{f.Id}` is `mut`")
-            return
         }
-    }
 
-    for f in r.Fields {
         Crossing(e, f.Type, mut walked, mut found)
-    }
-
-    if r.Class {
-        found.Add("limit an instance of the class `{name}`")
     }
 }
 
-// U12: the error of a value of the type that crosses as the `subject`: one of the C# checker's where every part it reaches gives that one,
-// `not supported` where they differ or are not told apart, and an error of line 0 where it crosses.
-Fail Uncrossed(Emit e, Type type, string subject, bool result, int line) {
+// U12: the error of a value of the type that crosses as the `subject`, in the C# checker's order: a pointer's, with the word `copy` too, then
+// `send-needs-word` for a part that needs the word, where `copied` does not say it stands there; `not supported` for a part no word makes
+// cross and for one this compiler does not copy; and an error of line 0 where the value crosses.
+Fail Uncrossed(Emit e, Type type, string subject, bool result, bool copied, int line) {
     mut walked = Map<string, int>()
     mut found = List<string>()
     Crossing(e, type, mut walked, mut found)
-    if found.Count == 0 {
-        return Fail(0, "", "")
-    }
-
-    first = found[0]
-    for other in found {
-        if other.StartsWith("limit") || other.Split(" ")[0] != first.Split(" ")[0] || (IsUnion(type) && !result) {
-            mut held = " a pointer or a view"
-            if first != "pointer" {
-                held = After(first, first.Split(" ")[0].Bytes.Count)
+    for kind in ["pointer", "never", "word", "limit"] {
+        for part in found {
+            if !part.StartsWith(kind) || (kind == "word" && copied) {
+                continue
             }
 
-            return Unsupported(line, "{subject} with{held} in it, which crosses between two actors (U12)")
+            if kind == "pointer" {
+                return Fail(line, "pointer-crosses", "{subject} reaches a pointer or a view, which crosses into no actor, with a word or with none: it stands on memory the language does not follow (U12, R19)")
+            }
+
+            if kind != "word" {
+                return Unsupported(line, "{subject} with{After(part, kind.Bytes.Count)} in it, which crosses between two actors (U12)")
+            }
+
+            if result {
+                return Fail(line, "send-needs-word", "{subject} reaches an instance of{After(part, 4)}, and no word can stand at a result to make it cross back to the caller: give a value or a `data` value (U12)")
+            }
+
+            return Fail(line, "send-needs-word", "{subject} reaches an instance of{After(part, 4)}, and crosses into an actor only with `copy` before it, for a deep copy, or `move` (U12)")
         }
     }
 
-    if first == "pointer" {
-        return Fail(line, "pointer-crosses", "{subject} reaches a pointer or a view, which crosses into no actor, with a word or with none: it stands on memory the language does not follow (U12, R19)")
+    return Fail(0, "", "")
+}
+
+// ---- `copy` before an argument (U12) -----------------------------------------------------------------------------------------
+
+// U12: whether an argument is written with `copy` before it (ArgumentsRead).
+bool IsCopy(Expr x) => match x {
+    Call k => k.Callee.StartsWith("copy ")
+    else => false
+}
+
+// U12: an argument without the `copy` before it.
+Expr Uncopied(Expr x) {
+    mut bare = x
+    if IsCopy(x) {
+        bare = CallIn(x).Args[0]
     }
 
-    if result {
-        return Fail(line, "send-needs-word", "{subject} reaches an instance of{After(first, 4)}, and no word can stand at a result to make it cross back to the caller: give a value or a `data` value (U12)")
+    return bare
+}
+
+// U12: the arguments of a message without their `copy`, since the crossing copies each once every argument ran. Where a call after such an
+// argument could change what it copies, one `later` names among them, the words stay, and each argument is copied in its place among them
+// first, as the C# emitter copies them from left to right.
+List<Expr> Unworded(List<Expr> args, bool later) {
+    mut runs = later
+    mut i = args.Count - 1
+    while i >= 0 {
+        bare = Nameless(args[i])
+        if runs && IsCopy(bare) {
+            return args
+        }
+
+        runs = runs || Calls(Uncopied(bare))
+        i = i - 1
     }
 
-    return Fail(line, "send-needs-word", "{subject} reaches an instance of{After(first, 4)}, and crosses into an actor only with `copy` before it, for a deep copy, or `move` (U12)")
+    mut plain = List<Expr>()
+    for a in args {
+        operand = Uncopied(Nameless(a))
+        if ArgumentName(a) == "" {
+            plain.Add(operand)
+        } else {
+            plain.Add(Unary(LineOf(a), ":{ArgumentName(a)}", operand))
+        }
+    }
+
+    return plain
+}
+
+// U12: the value of an argument after `copy` at a call that is no message, as the C# emitter's `Copied` makes it: a copy of its own, a loose
+// value of the region, made in a session with no heap, which copies the blocks on the way to an instance and shares every other by its count;
+// a value that reaches no instance is itself.
+Value | Fail CopiedApart(Emit e, Call c, Type want) {
+    v = Given(e, c.Args[0], want)
+    mut walked = Map<string, int>()
+    mut found = List<string>()
+    Crossing(e, v.Type, mut walked, mut found)
+    for part in found {
+        if part == "pointer" {
+            return Unsupported(c.Line, "`copy` of a pointer or a view (U12)")
+        }
+
+        if !part.StartsWith("word") {
+            return Unsupported(c.Line, "`copy` of{After(part, 5)} (U12)")
+        }
+    }
+
+    if !Instanced(e, v.Type) {
+        return v
+    }
+
+    if c.Callee == "copy more" {
+        return Unsupported(c.Line, "a second `copy` of an instance in one call, whose copies share what both reach (U12)")
+    }
+
+    return Loose(e, Value(v.Type, Crossed(e, v, Session(e, "null", 1)), false))
 }
 
 // U9, U12: the arguments of a message, or of a `spawn`: the first the C# checker refuses, then a `mut` parameter, `mut-in-message`, then one
 // this compiler does not read.
 void | Fail CrossingArguments(Emit e, Function f, List<Expr> args, string callee, string mutText, int line) {
     mut limit = Fail(0, "", "")
-    for k in 1..<f.Params.Count {
-        mut subject = "the argument {k} of `{callee}`"
-        if k <= args.Count && NameOf(args[k - 1]) != "" {
-            subject = "the argument `{NameOf(args[k - 1])}` of `{callee}`"
+    for i in 0..<args.Count {
+        bare = Nameless(args[i])
+        mut k = i + 1
+        if ArgumentName(args[i]) != "" {
+            for j in 1..<f.Params.Count {
+                if f.Params[j].Id == ArgumentName(args[i]) {
+                    k = j
+                }
+            }
         }
 
-        wrong = Uncrossed(e, f.Params[k].Type, subject, false, line)
+        if f.Params[k].Mut {
+            continue
+        }
+
+        mut subject = "the argument {i + 1} of `{callee}`"
+        if NameOf(Uncopied(bare)) != "" {
+            subject = "the argument `{NameOf(Uncopied(bare))}` of `{callee}`"
+        }
+
+        wrong = Uncrossed(e, f.Params[k].Type, subject, false, IsCopy(bare), LineOf(args[i]))
         if wrong.Line != 0 && wrong.Id != "" && limit.Line == 0 {
             return wrong
         }
@@ -298,9 +400,10 @@ void | Fail CrossingArguments(Emit e, Function f, List<Expr> args, string callee
     }
 }
 
-// The arguments of a call as the values they are: the type of each parameter after the state, and the IR of what it is given (Arranged).
-List<Value> | Fail Handovers(Emit e, Function f, List<Expr> args, int line) {
-    placed = Arranged(e, f, args, 1, line)
+// The arguments of a message as the values they are: the type of each parameter after the state, and the IR of what it is given (Arranged);
+// `later` where a call runs between them and their copies.
+List<Value> | Fail Handovers(Emit e, Function f, List<Expr> args, bool later, int line) {
+    placed = Arranged(e, f, Unworded(args, later), 1, line)
     mut values = List<Value>()
     for k in 1..<f.Params.Count {
         mut ir = Ir(f.Params[k].Type)
@@ -357,7 +460,7 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
 
     e.Whole = false
     f = e.Functions[PrimaryOf(e, id)]
-    values = Handovers(e, f, c.Args, c.Line)
+    values = Handovers(e, f, c.Args, false, c.Line)
     CrossingArguments(e, f, c.Args, id, "", c.Line)
     policy = PolicyOf(e, id, written)
     CheckPolicy(e, policy)
@@ -373,14 +476,11 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
     mut kept = List<string>()
     if count > 0 {
         into = Session(e, heap, count)
-        for v in values {
-            given.Add(Value(v.Type, Crossed(e, v, into), false))
-        }
-
+        given = CrossedAll(e, values, into)
         if restarts {
             aside = Session(e, spawner, count)
-            for v in given {
-                kept.Add(Crossed(e, v, aside))
+            for v in CrossedAll(e, given, aside) {
+                kept.Add(v.Ir)
             }
         }
     } else {
@@ -464,11 +564,12 @@ void RestartBody(Emit e, string id) {
         session = Session(e, Got(e, "call ptr {Fn(e, "std.HeapCurrent.")}()"), count)
     }
 
-    mut given = List<Value>()
+    mut held = List<Value>()
     for k in 0..<types.Count {
-        held = Value(types[k], Got(e, "load {Ir(types[k])}, ptr {Got(e, "getelementptr {side}, ptr {block}, i32 0, i32 8, i32 {k}")}"), false)
-        given.Add(Value(types[k], Crossed(e, held, session), false))
+        held.Add(Value(types[k], Got(e, "load {Ir(types[k])}, ptr {Got(e, "getelementptr {side}, ptr {block}, i32 0, i32 8, i32 {k}")}"), false))
     }
+
+    given = CrossedAll(e, held, session)
 
     StateMade(e, f, "%a0", given)
     Line(e, "  call void {Fn(e, "rt.common.Rebuilt.")}(ptr %a0)")
@@ -535,14 +636,14 @@ Value | Fail MessageCall(Emit e, Call m, Value target, List<Expr> handed, bool s
     }
 
     f = MessageMethod(e, m, TypeName(target.Type), After(m.Callee, 1), args)
-    values = Handovers(e, f, args, m.Line)
+    values = Handovers(e, f, args, clause.Count > 0 && Calls(clause[0]) && !UnitOnly(clause[0]), m.Line)
     CrossingArguments(e, f, args, f.Id, "a message through a reference holds no place of its caller's (U9)", m.Line)
     if sent && f.Type != VoidType() {
         return ResultDropped(e, f, written, m.Line)
     }
 
     if !sent && f.Type != VoidType() {
-        wrong = Uncrossed(e, f.Type, "`{f.Id}` gives {Article(f.Type)}, which", true, m.Line)
+        wrong = Uncrossed(e, f.Type, "`{f.Id}` gives {Article(f.Type)}, which", true, false, m.Line)
         if wrong.Line != 0 {
             return wrong
         }
@@ -606,8 +707,8 @@ Value Messaged(Emit e, Function f, string reference, List<Value> values, bool se
     }
 
     mut given = List<string>()
-    for v in values {
-        given.Add(Crossed(e, v, session))
+    for v in CrossedAll(e, values, session) {
+        given.Add(v.Ir)
     }
 
     message = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr {heap}, i64 {StructSize(e, ir)})")
@@ -690,7 +791,7 @@ Value | Fail SendCall(Emit e, Call c) {
             return Unsupported(c.Line, "`send` before a call of a `static` method")
         }
 
-        values = Handovers(e, f, args, call.Line)
+        values = Handovers(e, f, args, false, call.Line)
         CrossingArguments(e, f, args, f.Id, "a message, as this `send` makes, holds no place of the code that sent it (U9, U11)", call.Line)
         if f.Type != VoidType() {
             mut written = own
@@ -847,10 +948,9 @@ void MessageBody(Emit e, string key) {
         session = Session(e, "%a1", count)
     }
 
-    carried = Carried(e, f, "%a0")
-    for i in 0..<carried.Count {
-        crossed = Crossed(e, carried[i], session)
-        Line(e, "  store {Ir(types[i])} {crossed}, ptr {MessageField(e, ir, into, 7 + i)}")
+    crossed = CrossedAll(e, Carried(e, f, "%a0"), session)
+    for i in 0..<crossed.Count {
+        Line(e, "  store {Ir(types[i])} {crossed[i].Ir}, ptr {MessageField(e, ir, into, 7 + i)}")
     }
 
     if parts[1] == "copy" {
