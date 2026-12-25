@@ -66,11 +66,17 @@ Expr | Fail ParseSpawn(Cursor c, int line) {
     }
 
     given = ParseArguments(c)
-    if IsWord(Peek(c), "on") {
-        return Unsupported(line, "a policy after a `spawn` (U26)")
+    spawned = Call(line, "spawn {name.Text}", given)
+    if IsWord(Peek(c), "on") && IsWord(PeekAt(c, 1), "crash") {
+        policy = ParsePolicy(c, spawned)
+        if !Ends(Peek(c)) && !IsSign(Peek(c), ",") && !IsSign(Peek(c), ")") && !IsSign(Peek(c), "]") && !IsSign(Peek(c), "}") {
+            return Fail(Peek(c).Line, "syntax", "the expression ends after the policy of a `spawn` (U25)")
+        }
+
+        return policy
     }
 
-    return Call(line, "spawn {name.Text}", given)
+    return spawned
 }
 
 // U1: whether the name is that of an actor of the file.
@@ -335,7 +341,7 @@ string RestartIr(List<Type> types) {
 // U2, U3: `spawn C(args)`: the arguments read, then a heap made for the actor, a copy of each argument there and another kept for a restart
 // (U22), the actor's record and its state made (`ActorNew`), and the constructor run in the actor's heap on the stack of the code around;
 // the value is the reference. The runtime's functions and their order are those of the C# emitter's `EmitActorSpawn`.
-Value | Fail SpawnCall(Emit e, Call c) {
+Value | Fail SpawnCall(Emit e, Call c, Call written) {
     id = After(c.Callee, 6)
     if !e.RecordAt.ContainsKey(id) && !e.EnumAt.ContainsKey(id) && !e.UnionAt.ContainsKey(id) && FindFunction(e, id) < 0 && Find(e, id) < 0 {
         if e.GenericAt.ContainsKey(id) || e.Opaque.ContainsKey(id) || e.Sees.ContainsKey(id) || e.CAt.ContainsKey(id) {
@@ -353,8 +359,11 @@ Value | Fail SpawnCall(Emit e, Call c) {
     f = e.Functions[PrimaryOf(e, id)]
     values = Handovers(e, f, c.Args, c.Line)
     CrossingArguments(e, f, c.Args, id, "", c.Line)
+    policy = PolicyOf(e, id, written)
+    CheckPolicy(e, policy)
     At(e, c.Line)
     types = StateArguments(f)
+    restarts = policy.Callee == "on restart"
     count = CountedAmong(e, types)
     state = BlockIr(id)
     size = StructSize(e, state)
@@ -368,9 +377,11 @@ Value | Fail SpawnCall(Emit e, Call c) {
             given.Add(Value(v.Type, Crossed(e, v, into), false))
         }
 
-        aside = Session(e, spawner, count)
-        for v in given {
-            kept.Add(Crossed(e, v, aside))
+        if restarts {
+            aside = Session(e, spawner, count)
+            for v in given {
+                kept.Add(Crossed(e, v, aside))
+            }
         }
     } else {
         for v in values {
@@ -379,12 +390,23 @@ Value | Fail SpawnCall(Emit e, Call c) {
         }
     }
 
-    side = RestartIr(types)
-    block = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr {spawner}, i64 {StructSize(e, side)})")
-    Line(e, "  store {side} zeroinitializer, ptr {block}")
-    Line(e, "  store ptr {OtherHelper(e, "actor.restart", RecordType(id))}, ptr {block}")
-    for k in 0..<types.Count {
-        Line(e, "  store {Ir(types[k])} {kept[k]}, ptr {Got(e, "getelementptr {side}, ptr {block}, i32 0, i32 8, i32 {k}")}")
+    // U25: `stop` keeps no block, `escalate` one with no function to run and no argument
+    mut block = "null"
+    if policy.Callee != "on stop" {
+        side = RestartIr(restarts ? types : List<Type>())
+        block = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr {spawner}, i64 {StructSize(e, side)})")
+        Line(e, "  store {side} zeroinitializer, ptr {block}")
+        if restarts {
+            Line(e, "  store ptr {OtherHelper(e, "actor.restart", RecordType(id))}, ptr {block}")
+            settings = PolicyBlock(e, policy, spawner, c.Line)
+            if settings != "" {
+                Line(e, "  store ptr {settings}, ptr {Got(e, "getelementptr {side}, ptr {block}, i32 0, i32 6")}")
+            }
+
+            for k in 0..<types.Count {
+                Line(e, "  store {Ir(types[k])} {kept[k]}, ptr {Got(e, "getelementptr {side}, ptr {block}, i32 0, i32 8, i32 {k}")}")
+            }
+        }
     }
 
     made = Got(e, "call ptr {Fn(e, "rt.common.ActorNew.")}(ptr {heap}, i64 {size}, i64 2097152, ptr {block}, ptr {ActorName(e, id)})")
@@ -964,6 +986,10 @@ void | Fail ActorMembers(Emit e) {
 
         if r.Clause.Count > 0 {
             return Fail(r.Line, "syntax", "`equal by` on an actor, whose `==` is that of the actor its reference names, is text no rule gives a meaning (U2, E4)")
+        }
+
+        for policy in r.Kin.Policy {
+            CheckPolicy(e, CallIn(policy))
         }
 
         mut first = Fail(0, "", "")

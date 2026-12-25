@@ -124,14 +124,17 @@ int ScopeAt(Emit e, int line) {
 
 // The place a raise or a write by code passes to the runtime: the constant of the name of the file that holds the line, and the line as
 // that file counts it (F10).
-string Site(Emit e, int line) {
+string Site(Emit e, int line) => "%kz.str {FileAt(e, line)}, i32 {OwnLine(e.Files, line)}"
+
+// The constant that holds the path of the file the line stands in.
+string FileAt(Emit e, int line) {
     at = PartAt(e.Files, line)
     mut file = e.FileText
     if at > 0 {
         file = Constant(e, e.Files[at].Path)
     }
 
-    return "%kz.str {file}, i32 {OwnLine(e.Files, line)}"
+    return file
 }
 
 string Temp(Emit e) {

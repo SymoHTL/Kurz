@@ -1200,7 +1200,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
 
     mut open = IsSign(Peek(c), "(")
     listed = open
-    if !open && !IsSign(Peek(c), "\{") && !Ends(Peek(c)) && !IsWord(Peek(c), "equal") && !IsSign(Peek(c), ":") {
+    if !open && !IsSign(Peek(c), "\{") && !Ends(Peek(c)) && !IsWord(Peek(c), "equal") && !IsSign(Peek(c), ":") && word.Text != "actor" {
         return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the name of a class")
     }
 
@@ -1285,6 +1285,11 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
         }
     }
 
+    mut policy = List<Expr>()
+    if word.Text == "actor" {
+        policy = ParseActorPolicy(c)
+    }
+
     clause = ParseClause(c)
     mut virtuals = List<string>()
     mut overrides = List<string>()
@@ -1293,7 +1298,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
         ClassBody(c, name.Text, mut fields, mut methods, mut statics, mut virtuals, mut overrides, mut inner)
     }
 
-    return Record(word.Line, name.Text, fields, true, clause, Heir(above.Text, above.Line, listed, given, passed, List<Field>(), virtuals, overrides, faces, false, false, inner))
+    return Record(word.Line, name.Text, fields, true, clause, Heir(above.Text, above.Line, listed, given, passed, List<Field>(), virtuals, overrides, faces, false, false, inner, policy))
 }
 
 // K8, K15: `equal by` after a class's head, the names of the fields its equality and its hash read, one or more with a comma between,
@@ -2348,7 +2353,7 @@ Stmt | Fail CalledStatement(Expr x, int line) {
         return ChainStatement(call, line)
     }
 
-    if call.Callee.StartsWith("spawn ") {
+    if call.Callee.StartsWith("spawn ") || call.Callee.StartsWith("on ") {
         return Fail(line, "syntax", "a statement is a declaration, an assignment, a call or a statement form; the reference a `spawn` gives is none (F5, E4)")
     }
 
