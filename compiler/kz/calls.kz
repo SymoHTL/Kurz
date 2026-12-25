@@ -76,6 +76,14 @@ Value | Fail CallOf(Emit e, Call c) {
         return Chain(e, c)
     }
 
+    if c.Callee == ": base" || c.Callee == ": from" {
+        return BaseCall(e, c)
+    }
+
+    if c.Callee == ": own" {
+        return OwnFields(e)
+    }
+
     if c.Callee.StartsWith("[") {
         return EmitListForm(e, c)
     }
@@ -109,6 +117,11 @@ Value | Fail CallOf(Emit e, Call c) {
         // K7: a method of the instance by its name alone, on `this`, which stands before a function, a type and a name every file sees
         // of the name
         Whole(e, c.Line)
+        f = e.Functions[named]
+        if !f.Pub && OwnerOf(f) != e.Class && (FindFunction(e, c.Callee) >= 0 || e.CAt.ContainsKey(c.Callee)) {
+            return Unsupported(c.Line, "a call by its name alone of a private method of a base and a function of the file (F9, F13)")
+        }
+
         return MethodCall(e, c, This(e), c.Callee, c.Args)
     }
 
@@ -526,11 +539,18 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         if first == "new" {
             // K14: a constructor's instance, whose block is made after the arguments
             skip = 1
-        } else if IsClass(e, f.Params[0].Type) || f.Params[0].Mut {
+        } else if IsClass(e, f.Params[0].Type) {
+            // K6: in a chain the pair of the address and the class's table (Viewed)
+            parts.Add("{ThisIr(e, f.Params[0].Type)} {first}")
+        } else if f.Params[0].Mut {
             parts.Add("ptr {first}")
         } else {
             parts.Add("{Ir(f.Params[0].Type)} {first}")
         }
+    }
+
+    if args.Count != f.Params.Count - skip && IsPrimary(f) {
+        return Fail(c.Line, "argument-mismatch", "the call passes {args.Count} arguments to {f.Params.Count - skip} fields (D11, K10)")
     }
 
     if args.Count != f.Params.Count - skip {
@@ -581,8 +601,8 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
             values.Add("zeroinitializer")
         }
 
-        made = Value(f.Params[0].Type, MakeBlock(e, f.Params[0].Type, values), false)
-        parts.Insert(0, "ptr {made.Ir}")
+        made = Value(f.Params[0].Type, Instance(e, f.Params[0].Type, MakeBlock(e, f.Params[0].Type, values)), false)
+        parts.Insert(0, "{ThisIr(e, made.Type)} {Viewed(e, made)}")
     }
 
     arguments = string.Join(", ", parts)
@@ -592,13 +612,18 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         return made
     }
 
+    mut symbol = Symbol(e, f)
+    if first != "" && f.Id.Contains(".") {
+        symbol = Dispatched(e, f, first)
+    }
+
     if f.Type == VoidType() {
-        Line(e, "  call void {Symbol(e, f)}({arguments})")
+        Line(e, "  call void {symbol}({arguments})")
         return Value(VoidType(), "", false)
     }
 
     t = Temp(e)
-    Line(e, "  {t} = call {Ir(f.Type)} {Symbol(e, f)}({arguments})")
+    Line(e, "  {t} = call {Ir(f.Type)} {symbol}({arguments})")
     return Value(f.Type, t, false)
 }
 
@@ -681,7 +706,7 @@ Value | Fail Filled(Emit e, Call c, Record r, string into) {
             values.Add("zeroinitializer")
         }
 
-        made = MakeBlock(e, type, values)
+        made = Instance(e, type, MakeBlock(e, type, values))
     }
 
     made = BodyFields(e, r, made, c.Line)

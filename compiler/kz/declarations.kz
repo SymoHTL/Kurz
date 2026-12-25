@@ -36,6 +36,7 @@ void | Fail Declarations(Emit e) {
         }
     }
 
+    Lineages(e)
     CNamed(e)
     for i in 0..<e.Functions.Count {
         f = e.Functions[i]
@@ -123,13 +124,7 @@ void | Fail Declarations(Emit e) {
             fields.Add(Field(f.Line, type, f.Id, f.Mut, f.Body, f.Pub))
         }
 
-        for id in r.Clause {
-            if FieldIndex(r, id) < 0 {
-                return Fail(r.Line, "equal-by-unknown", "`{id}` is no field of `{r.Id}`: `equal by` names fields of the class (K15)")
-            }
-        }
-
-        records.Add(Record(r.Line, r.Id, fields, r.Class, r.Clause))
+        records.Add(r with { Fields = fields })
     }
 
     // a type the fields named first (Missed) follows the file's own
@@ -138,6 +133,15 @@ void | Fail Declarations(Emit e) {
     }
 
     e.Records = records
+    InheritFields(e)
+    for r in e.Records {
+        for id in r.Clause {
+            if FieldIndex(r, id) < 0 {
+                return Fail(r.Line, "equal-by-unknown", "`{id}` is no field of `{r.Id}`: `equal by` names fields of the class (K15)")
+            }
+        }
+    }
+
     for a in e.Aliases {
         e.Seen = Map<string, int>()
         for c in ShapeOf(e, UnionOf(a.Id)).Cases {
@@ -173,6 +177,11 @@ void | Fail Declarations(Emit e) {
 
     for r in e.Records {
         if r.Class && Cycles(e, r.Id) {
+            if e.Derived.Count > 0 {
+                // the C# checker names a ring once, at one of its classes, and a ring through a base has more of them
+                return Unsupported(r.Line, "a reference cycle in a program with a class that derives from another (R2, K6)")
+            }
+
             return Fail(r.Line, "reference-cycle", "`{r.Id}` can reach itself through its fields, a `mut` one among them (R2)")
         }
     }
@@ -215,7 +224,7 @@ void | Fail Declarations(Emit e) {
         f = functions[i]
         if IsConstructor(f) {
             r = TheRecord(e, f.Id.Split(".")[0])
-            mut taken = HasPrimary(r) && SameParameters(Primary(r), f)
+            mut taken = HasPrimary(r) && SameParameters(Primary(e, r), f)
             for j in 0..<i {
                 taken = taken || (functions[j].Id.StartsWith("{r.Id}.new ") && SameParameters(functions[j], f))
             }
@@ -241,6 +250,7 @@ void | Fail Declarations(Emit e) {
         }
     }
 
+    InheritMethods(e)
     for i in 0..<e.Enums.Count {
         if e.Enums[i].Flags {
             e.Enums[i] = Bits(e, e.Enums[i])
@@ -1118,6 +1128,15 @@ bool Reaches(Emit e, Type type, string id, bool changed) {
                         found = true
                     }
                 }
+
+                // K6: the value can be an instance of a class derived from the type
+                if e.Derived.ContainsKey(d.Name) {
+                    for x in e.Records {
+                        if !found && x.Kin.Base == d.Name && Reaches(e, RecordType(x.Id), id, changed) {
+                            found = true
+                        }
+                    }
+                }
             }
         }
         UnionOf u => {
@@ -1208,6 +1227,15 @@ bool Compared(Emit e, Type type, bool clause) {
                 for i in FieldsThatCount(e, r) {
                     if !found && Compared(e, r.Fields[i].Type, clause) {
                         found = true
+                    }
+                }
+
+                // K13: the fields that count of each class derived from it, whose instance the value can be
+                if e.Derived.ContainsKey(d.Name) {
+                    for x in e.Records {
+                        if !found && x.Kin.Base == d.Name && Compared(e, RecordType(x.Id), clause) {
+                            found = true
+                        }
                     }
                 }
             }
@@ -1677,7 +1705,7 @@ Fail StaticCycle(Emit e, int from) {
 // K1, K2: a field of an instance, of a counted type with a count of its own that the statement's region lets go of, since another
 // reference may assign the field while its value is in use, as the C# emitter's `InstanceField` reads it.
 Value InstanceField(Emit e, Type type, string instance, int at) {
-    field = Value(FieldsOf(e, type)[at].Type, FieldOf(e, type, instance, at), false)
+    field = Value(FieldsOf(e, type)[at].Type, FieldOf(e, type, Placement(e, type, instance), at), false)
     if IsWeak(field.Type) {
         return Strong(e, field)
     }

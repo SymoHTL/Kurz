@@ -131,9 +131,11 @@ Shown ShowOf(Emit e, Value v) {
     }
 
     if IsClass(e, v.Type) {
-        // A4: the text its class's `pub string Text()` gives (Showable), a string the call made
+        // A4: the text its class's `pub string Text()` gives (Showable), a string the call made; A9: a virtual one the instance's own
+        self = Viewed(e, v)
+        called = Dispatched(e, e.Functions[FindFunction(e, "{TypeName(v.Type)}.Text")], self)
         text = Temp(e)
-        Line(e, "  {text} = call %kz.str {Symbol(e, e.Functions[FindFunction(e, "{TypeName(v.Type)}.Text")])}(ptr {v.Ir})")
+        Line(e, "  {text} = call %kz.str {called}({ThisIr(e, v.Type)} {self})")
         return Shown(text, true)
     }
 
@@ -831,6 +833,11 @@ Value BareValue(Emit e, BareCase b) {
 string | Fail ThrownText(Emit e, Value v, int line) {
     if IsClass(e, v.Type) {
         at = FindFunction(e, "{TypeName(v.Type)}.Text")
+        if Related(e, TypeName(v.Type)) && (at < 0 || !e.Functions[at].Pub) && (Fat(e, v.Type) || at >= 0) {
+            // O7: the text of the class the instance was made of, which only that class may give, or a private one of a base
+            return Unsupported(line, "the text of a thrown instance of a class in a chain with no `pub` `Text()` (O7, K6)")
+        }
+
         if at >= 0 && e.Functions[at].Property {
             return Unsupported(line, "the text of a thrown instance whose class has a property named `Text`")
         }

@@ -103,7 +103,7 @@ Type Missed(Emit e, Type word) {
         mut fields = List<Field>()
         fields.Add(Field(0, word, "Value", false, false, false))
         e.RecordAt[id] = e.Records.Count
-        e.Records.Add(Record(0, id, fields, false, List<string>()))
+        e.Records.Add(Record(0, id, fields, false, List<string>(), NoKin()))
     }
 
     return RecordType(id)

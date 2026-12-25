@@ -30,9 +30,9 @@ test "two instances of a class with a mut field are equal where they are one, of
 test "equal by names the fields the equality of a class's instances reads, a mut one among them, in the clause's order, each once (K5, K8)" {
     a = Field(1, IntType(), "A", true, false, true)
     b = Field(1, StringType(), "B", false, false, true)
-    check(PlacesThatCount(Record(1, "K", [a, b], true, ["B", "A", "B"]), false) == [1, 0])
-    check(PlacesThatCount(Record(1, "K", [a, b], true, List<string>()), true) == List<int>())
-    check(PlacesThatCount(Record(1, "K", [a, b], false, List<string>()), false) == [0, 1])
+    check(PlacesThatCount(Record(1, "K", [a, b], true, ["B", "A", "B"], NoKin()), false) == [1, 0])
+    check(PlacesThatCount(Record(1, "K", [a, b], true, List<string>(), NoKin()), true) == List<int>())
+    check(PlacesThatCount(Record(1, "K", [a, b], false, List<string>(), NoKin()), false) == [0, 1])
     program = "class U(int Id, mut string Name) equal by Id\na = U(1, \"a\")\nprint(a == U(1, \"b\"))\n"
     check(Verdict(program) == "ok true")
     check(Writes(program, " = call i1 @\"stage1.equal.U\"(%\"stage1.d.U\" "))
@@ -673,7 +673,7 @@ test "a constructor written : this(...) runs another on the instance first, its 
     // a field no constructor assigns
     check(Verdict("class A(int K) \{\n    pub int N\n    pub A(string s) : this(1) \{\n        print(s)\n    }\n}\nprint(1)\n") == "2 field-unassigned")
     // no other `:` is read
-    check(Said("class A : B \{\n    int n = 1\n}\nprint(1)\n") == "the sign `:`")
+    check(Said("class A : B \{\n    int n = 1\n}\nprint(1)\n") == "no type `B` is visible here (V10)")
 }
 
 test "a property of a class is a call of its method at every read, through an instance and by its name alone inside the class (K7, N9)" {

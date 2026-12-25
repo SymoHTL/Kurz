@@ -82,7 +82,7 @@ string EqualOf(Emit e, Type type, string left, string right, bool ieee) {
         else => record = ""
     }
 
-    if record == "" || (IsClass(e, type) && ByIdentity(e, TheRecord(e, record))) {
+    if record == "" || (IsClass(e, type) && !Fat(e, type) && ByIdentity(e, TheRecord(e, record))) {
         // K4, K5: two instances of a class without `equal by` that has a `mut` field or holds a `weak` reference are equal where they
         // are one, compared by their addresses (ByIdentity)
         same = Temp(e)

@@ -36,7 +36,8 @@ data Shape(string Key, string Name, int Line, List<Type> Cases)
 // initial values are being read, each reading the one after it (K20, StaticValue). `Building` is whether the block read is that of a
 // constructor that calls no other (K14, Construction), `Leaves` what held at each `return` of it, and `Chains` holds for each
 // constructor whose `: this(...)` was read the one of the body it calls, both by their names among the functions (Chain). `WeakAt` holds
-// the names of the classes a `weak` reference of the file can point at (Pointed). `Fielded` is
+// the names of the classes a `weak` reference of the file can point at (Pointed) and of those in a chain with one (Lineages), `Derived`
+// those of the classes another one derives from (K6), and `Making` is whether the constructor of such a class is read (Whole). `Fielded` is
 // whether every type of the file has its fields. `Allow` holds the grants of the file's package (R7), and `Raw` how many `raw` blocks stand around the code read.
 class Emit(
     List<FilePart> Files,
@@ -128,7 +129,7 @@ class Emit(
     mut bool Building,
     mut List<Jump> Leaves,
     mut Map<string, string> Chains,
-    Map<string, int> WeakAt,
+    mut Map<string, int> WeakAt,
     List<string> Allow,
     mut int Raw,
     List<State> States,
@@ -144,7 +145,9 @@ class Emit(
     mut int GuardedCount,
     mut string Traced,
     mut Expr Stated,
-    Map<string, int> Uses)
+    Map<string, int> Uses,
+    mut Map<string, int> Derived,
+    mut bool Making)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -506,7 +509,7 @@ int FirstNode(Runtime rt) {
 }
 
 Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed, Map<string, int> uses) {
-    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false), uses)
+    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false), uses, Map<string, int>(), false)
     for name in rt.Names {
         if !uses.ContainsKey("type {name}") {
             e.Sees[name] = 1
@@ -561,7 +564,10 @@ Bytes | Fail Generated(Emit e, Program program) {
     // D10: the value of a block's type is the address of its block, its `type ptr` line written before the first structure, since
     // clang refuses a structure that names such a type before that line, one of a type declared before it among them
     for r in e.Records {
-        if IsBlock(e, RecordType(r.Id)) {
+        if Fat(e, RecordType(r.Id)) {
+            // K6: a class another one derives from, whose value is a pair
+            Global(e, "{Ir(RecordType(r.Id))} = type %stage1.obj\n")
+        } else if IsBlock(e, RecordType(r.Id)) {
             Global(e, "{Ir(RecordType(r.Id))} = type ptr\n")
         }
     }
@@ -657,6 +663,12 @@ Bytes | Fail Generated(Emit e, Program program) {
 
     // N1: a union laid out as an address (Niche) is a name of `ptr`, whose line stands before every structure, as a block's does (D10)
     mut addresses = ""
+    if e.Derived.Count > 0 {
+        // K6: the address of an instance's block and of its class's table (Paired), an array, since LLVM takes a second name for a type
+        // that is no structure alone
+        addresses = "%stage1.obj = type [2 x ptr]\n"
+    }
+
     for s in e.Unions {
         line = "{Ir(UnionOf(s.Key))} = type {UnionIr(e, s)}\n"
         if Niche(e, UnionOf(s.Key)) != "" {

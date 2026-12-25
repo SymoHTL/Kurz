@@ -121,7 +121,9 @@ void CountHelpers(Emit e) {
 
 void CountBody(Emit e, string kind, Type type) {
     v = Value(type, "%a0", false)
-    if IsBlock(e, type) {
+    if Fat(e, type) {
+        PairCount(e, kind, type)
+    } else if IsBlock(e, type) {
         BlockCount(e, kind, type)
     } else if IsWeak(type) {
         name = TypeName(type)
@@ -501,7 +503,7 @@ void OtherBody(Emit e, string key) {
         return
     }
 
-    for kind in ["release.ends", "release.listed", "upgrade", "append.room", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "table", "last", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -518,9 +520,32 @@ void KindBody(Emit e, string kind, Type type) {
 
     v = Value(type, "%a0", false)
     name = "@\"stage1.{kind}.{TypeName(type)}\""
+    if kind == "table" {
+        TableBody(e, type)
+        return
+    }
+
+    if kind == "last" {
+        Enlist(e, type)
+        Close(e, "define internal void {name}(ptr %a0) \{")
+        return
+    }
+
+    if kind == "same" {
+        Line(e, "  ret i1 {FieldsEqual(e, type, "%a0", "%a1")}")
+        Close(e, "define internal i1 {name}(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if kind == "equal" && Fat(e, type) {
+        PairEqual(e, type)
+        Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
     if kind == "equal" {
-        // D3: every field equal, as the C# emitter's `EqualBody` compares them; a block holds one type alone here, whose number it need not
-        // compare, since no type of the subset derives from another
+        // D3: every field equal, as the C# emitter's `EqualBody` compares them; the two are of one type, whose number is not compared: of a
+        // class another one derives from PairEqual compares the tables first
         all = FieldsEqual(e, type, "%a0", "%a1")
         Line(e, "  ret i1 {all}")
         Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")

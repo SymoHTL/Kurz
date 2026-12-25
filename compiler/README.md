@@ -712,7 +712,17 @@ first field in the file (K18, K20), and `static-state` for a `static mut` one an
 methods, functions with no `this`; both read by the class's name, and by their names alone inside the class, `static-mismatch`
 through an instance and for a member of the instance in a `static` member (K7, K19); `this`, the instance or the value inside a method; a field in
 reach by its name alone and a class's method before a name every file sees, a type and a function of that name (W1, issue 827);
-and a list and a map a path of fields gives an instance of, changed through it. It reads the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
+and a list and a map a path of fields gives an instance of, changed through it. It reads a class that derives from another class of
+the file (K6): `class Id(...) : Base` with fields of its own after the base's, which its constructor takes first, and
+`: Base(...)` with the arguments of the base's constructor, read from the class's own parameters (K10, K11), its instances with the base's
+fields first; `virtual` and `override` before a method, a call of which runs the method of the class the instance was made of, and every
+other method, property and field of the base, by its name alone inside the class too (K7); an instance where one of a base stands,
+as an item, a field, a case, a nullable value and a result among them; a constructor of the body with `: base(...)`, and the base's
+constructor without arguments run first where none is written (K14); `==` of two instances held as their base, equal where one class
+made both and that class finds them equal (K13), with the base's `equal by` and the class's own after it (K15); and the text of the
+instance's own class (A9). Its errors are `hides-member`, `override-without-virtual`, `override-return-type`, `base-field-clash` (K11,
+K16, K17), `no-primary-constructor` (K16), `argument-mismatch` where the base has no constructor without arguments (K14), and for a
+private method or constructor of a base `not-visible` (F9). It reads the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
 parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
 as an argument is, called on a value and by its name alone inside another method of the type, where a field named alone is the
 value's, `not-visible` for one without `pub` called outside its type (F9), `redeclared` for a method or a field of the body named as a
@@ -919,7 +929,11 @@ name of a `flags` type that starts with no capital, a number of a `flags` name t
 past the range of a `long`, followed by an operator, which the C# checker folds, or a call without arguments of a name that is
 no function of the file taking none and giving a value, or that is overloaded, `with` on a value laid out as a block, with its `{` on a line after it,
 with a field named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
-the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), a class
+the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), of a class with a base or with classes derived
+from it an interface after `:`, `prot`, `internal` and `closed`, a field in the body and a `static` member, a method with the name of one of a base and other
+parameters, an override whose `mut` parameters are not those of the method it overrides, a field named as a method of a base, a field of the base listed again with another `mut` or passed on to a base with a constructor in its body, an arm of a class above or below a case of the subject, a `weak`
+reference to a class with derived classes and one as a map's key, a reference cycle, `this` and a method of the instance in
+a constructor of a class with derived classes, a call by its name alone of a private method of a base that is a function of the file too, and a thrown instance with no `pub` `Text()` whose class in the program is not known, a class
 with empty parentheses, `equal by` on a `data` type, a map's key of a class whose fields that count hold a class whose `equal by`
 names a `mut` field or a type that is no key's, `==`, `Contains` and `IndexOf` on values that hold a `weak` reference, `equal by`
 that names a field that holds one, a map with one as its key or its value, `weak` before a union with a class among its cases and
@@ -1035,11 +1049,18 @@ A `data` type that holds a value of its own type through its fields and the case
 count, as the C# emitter's `Layout` decides it (D10): its value is the address of its block, `%"stage1.d.Name"` a name of `ptr`,
 and the block, `%"stage1.b.Name"`, holds the count of its holders, the number of its type and its fields, made by the runtime's
 `Allocate` with one count, the maker's; stage 1 numbers those types first, as the C# emitter does, and reads the number nowhere,
-since no type it reads derives from another. One that holds itself through a list alone is a plain value, whose list holds its
+since no `data` type it reads derives from another. One that holds itself through a list alone is a plain value, whose list holds its
 values in a block of its own. A `T?` of a list, of such a block or of an instance of a class is the address alone, a name of
 `ptr` whose line stands before every structure, its `null` an address no value of `T` has, 1 for a list and 0 for the others,
 whose case it reads by a comparison with that address, as the C# emitter's `Layout.Niche` lays it out (N1, section 4, the owner,
-2026-10-30, "Rust's niche"). The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
+2026-10-30, "Rust's niche"). An instance of a class another class derives from is a pair, `%stage1.obj`, an array of the address of its block
+and of the table of the class it was made of, as Rust's `Rc<dyn Trait>` and the C# emitter's pair, and its `null` the pair of two
+zeros; one of a class none derives from stays the address alone. The table, `@"stage1.table.Id"`, holds the function that ends an
+instance, the one that compares two, `null` where the class compares by identity, and the `virtual` methods, the base's first; it has
+not the six leading words of the C# emitter's *(assumed: the table's form, which no other module reads)*. The construction of a class with a base
+is a function of its own, `f.Id` with the line of the class, where the C# emitter writes it at each use, so that a crash inside an argument of the
+base names one place more, the class, under the same first line *(assumed)*. A method of a class with
+a base or with derived classes takes the pair as `this`. The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
 `stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
 Its programs count their strings, lists and maps as R1 decides and as the C# emitter emits them, so that both compilers give one program (design

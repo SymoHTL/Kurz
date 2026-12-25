@@ -394,6 +394,11 @@ string Symbol(Emit e, Function f) {
 // the field, and of a class's its class, as the C# compiler names its one function of them all; K14: of a constructor of the body
 // its class and `.new`.
 string TraceName(Emit e, Function f) {
+    if IsPrimary(f) {
+        // K10: the construction of a class with a base (Maker), named by the class, apart from a constructor of its body on its line
+        return OwnerOf(f)
+    }
+
     if IsConstructor(f) {
         return "{f.Id.Split(".")[0]}.new"
     }

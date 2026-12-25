@@ -811,7 +811,7 @@ string | Fail FieldListPlace(Emit e, string owner, Expr target, int line) {
         return Fail(line, "nullable-unchecked", "`{r.Fields[at].Id}` is read from {Article(self.Type)} without a check (N2)")
     }
 
-    return FieldAt(e, RecordType(owner), self.Ir, at)
+    return FieldAt(e, RecordType(owner), Placement(e, RecordType(owner), self.Ir), at)
 }
 
 // The name a place starts at, the empty string for another expression.

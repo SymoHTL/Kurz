@@ -93,6 +93,10 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
             Line(e, "  br label %{body}")
         } else if arm.Kind == 0 {
             type = Resolve(e, arm.Type, arm.Line, false)
+            if Kindred(e, type, cases) {
+                return Unsupported(arm.Line, "an arm of a class that a case of the subject derives from, or that derives from one (C4, K6)")
+            }
+
             if !HasType(cases, type) && type != NullType() {
                 return Fail(arm.Line, "type-mismatch", "{Article(type)} is no case of the subject (C4)")
             }
@@ -399,6 +403,10 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
             Line(e, "  br label %{body}")
         } else {
             type = Resolve(e, arm.Type, arm.Line, false)
+            if Kindred(e, type, rest) {
+                return Unsupported(arm.Line, "an arm of a class that a case of the call derives from, or that derives from one (O5, K6)")
+            }
+
             if !HasType(rest, type) {
                 return Fail(arm.Line, "type-mismatch", "{Article(type)} is no case the call can return beside its success (O5, T1)")
             }
