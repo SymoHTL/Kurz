@@ -1,0 +1,588 @@
+// ---- the queries of a list (M9, X12) --------------------------------------------------------------------------------------------
+
+// X12, M9: whether a member of a list reads it through a function of its items or gives one value of them all.
+bool IsQuery(string id) => id == "Where" || id == "Select" || id == "ForEach" || id == "Any" || id == "All" || id == "Sum" || id == "Min" || id == "Max" || id == "Aggregate"
+
+// M9, X12: a query of the list, a new list or a value at once, as the C# emitter's `Emitter.Queries` makes each: a function an argument
+// gives is called once for each item, in order, over the list as it was read, which a function of the module for the query and its types
+// holds once more while it walks it and calls that function (QueryBody). `Any()` and `Sum` are written where they stand, `Sum` so that its `overflow` names the
+// call's line. A query that is given a function runs code of the program (N9).
+Value | Fail EmitQuery(Emit e, Call m, Value list) {
+    id = After(m.Callee, 1)
+    item = ItemType(e, list.Type)
+    count = m.Args.Count - 1
+    if count == 0 && id == "Any" {
+        return Value(BoolType(), Got(e, "icmp sgt i32 {ListCount(e, list.Ir)}, 0"), false)
+    }
+
+    if count > 0 {
+        Borrowed(e, m, list)
+    }
+
+    if id == "Sum" {
+        return EmitSum(e, m, list, item)
+    }
+
+    if id == "Min" || id == "Max" {
+        return EmitExtreme(e, m, list, item)
+    }
+
+    if id == "Aggregate" {
+        return EmitAggregate(e, m, list, item)
+    }
+
+    if id == "Select" {
+        f = ItemFunction(e, m, item, "selector", "X12")
+        made = ResultPart(e, f.Type)
+        Unchangeable(e)
+        return Value(ItemList(made), Got(e, "call ptr {Query(e, "select", item, made)}(ptr {list.Ir}, %kz.fn {f.Ir})"), false)
+    }
+
+    // F13: `Any` has two forms, so a function that fits neither is `argument-mismatch`, and of the others `type-mismatch`
+    if count != 1 || (id == "Any" && Arity(m.Args[1]) != 1 && Arity(m.Args[1]) >= 0) {
+        return Fail(m.Line, "argument-mismatch", "`{id}` takes one argument, a function of one item, {Article(item)} (M9, X12, D11)")
+    }
+
+    mut gives = BoolType()
+    if id == "ForEach" {
+        gives = VoidType()
+    }
+
+    Type want = FunctionNamed([TypeName(item)], TypeName(gives))
+    f = Given(e, m.Args[1], want)
+    if f.Type != want {
+        mut error = "type-mismatch"
+        if id == "Any" {
+            error = "argument-mismatch"
+        }
+
+        return Fail(LineOf(m.Args[1]), error, "{Article(f.Type)} where {Article(want)} is required (T1)")
+    }
+
+    Unchangeable(e)
+    if id == "Where" {
+        return Value(list.Type, Got(e, "call ptr {Query(e, "where", item, item)}(ptr {list.Ir}, %kz.fn {f.Ir})"), false)
+    }
+
+    if id == "ForEach" {
+        Line(e, "  call void {Query(e, "foreach", item, item)}(ptr {list.Ir}, %kz.fn {f.Ir})")
+        return Value(VoidType(), "", false)
+    }
+
+    mut kind = "any"
+    if id == "All" {
+        kind = "all"
+    }
+
+    return Value(BoolType(), Got(e, "call i1 {Query(e, kind, item, item)}(ptr {list.Ir}, %kz.fn {f.Ir})"), false)
+}
+
+// M7: a list a `mut` variable holds, read before an argument that is no lambda, which can run a call: held once more to the end of the
+// statement.
+void Borrowed(Emit e, Call m, Value list) {
+    at = Find(e, Root(m.Args[0]))
+    if at < 0 || !e.Vars[at].Mut || Arity(m.Args[m.Args.Count - 1]) >= 0 {
+        return
+    }
+
+    Retained(e, list)
+    Loose(e, list)
+}
+
+// F7: how many parameters a lambda has, -1 for another expression.
+int Arity(Expr x) {
+    mut count = -1
+    match x {
+        Lambda l => count = l.Params.Count
+        else => count = -1
+    }
+
+    return count
+}
+
+// X8, X12: the one argument of a member that takes a function of an item and reads what it gives, by the rule `rule` names: a lambda takes
+// the item's type for a parameter it does not type (F11) and its result from its body, and any other argument is a function value of one
+// item, as the C# checker's `ItemFunction` reads it.
+Value | Fail ItemFunction(Emit e, Call m, Type item, string name, string rule) {
+    id = After(m.Callee, 1)
+    if m.Args.Count != 2 || (Arity(m.Args[1]) >= 0 && Arity(m.Args[1]) != 1) {
+        return Fail(m.Line, "argument-mismatch", "`{id}` takes one argument, `{name}`, a function of one item, {Article(item)} ({rule}, D11, F11)")
+    }
+
+    mut f = Value(NoType(), "", false)
+    match m.Args[1] {
+        Lambda l => f = Loose(e, GivenLambda(e, l, [item]))
+        else => f = Evaluate(e, m.Args[1], NoType())
+    }
+
+    if IsFunction(f.Type) {
+        parts = PartTypes(e, f.Type)
+        if parts.Count == 2 && parts[0] == item && parts[1] != VoidType() {
+            return f
+        }
+    }
+
+    return Fail(LineOf(m.Args[1]), "type-mismatch", "`{id}` takes a function of {Article(item)} that gives a value, where {Article(f.Type)} stands ({rule}, F11)")
+}
+
+// F7: the type of what a function of the type gives.
+Type ResultPart(Emit e, Type type) {
+    parts = PartTypes(e, type)
+    return parts[parts.Count - 1]
+}
+
+// X12, T2: `Sum()` and `Sum(selector)`, the items or what the selector gives added in order from 0 of their type, which the sum keeps:
+// `overflow` in a test build where it leaves the type and wrapping in any other (T4, T5), a `float` sum added as a `double`, as the C#
+// emitter's `EmitListSum` adds them.
+Value | Fail EmitSum(Emit e, Call m, Value list, Type item) {
+    mut type = item
+    mut f = Value(NoType(), "", false)
+    mut what = "`Sum` adds the items of {Article(list.Type)}"
+    if m.Args.Count > 1 {
+        f = ItemFunction(e, m, item, "selector", "X12")
+        type = ResultPart(e, f.Type)
+        what = "`Sum` adds the values its selector gives"
+    }
+
+    if !IsInteger(type) && !IsReal(type) {
+        return Fail(m.Line, "type-mismatch", "{what}, and {Article(type)} is no number: `Sum` takes a selector that gives one (X12, T2)")
+    }
+
+    mut adds = type
+    mut zero = "0"
+    if IsReal(type) {
+        adds = DoubleType()
+        zero = "0.0"
+    }
+
+    sum = NewSlot(e, Ir(adds))
+    Line(e, "  store {Ir(adds)} {zero}, ptr {sum}")
+    if f.Ir != "" {
+        Unchangeable(e)
+        Retained(e, list)
+    }
+
+    each = Items(e, list.Ir, item)
+    mut value = Value(type, each.Item, false)
+    if f.Ir != "" {
+        At(e, m.Line)
+        value = Value(type, FunctionCall(e, f.Ir, type, ["{Ir(item)} {each.Item}"]), false)
+    }
+
+    if type == FloatType() {
+        value = Value(adds, Got(e, "fpext float {value.Ir} to double"), false)
+    }
+
+    before = Value(adds, Got(e, "load {Ir(adds)}, ptr {sum}"), false)
+    mut added = ""
+    if IsReal(adds) {
+        added = Got(e, "fadd double {before.Ir}, {value.Ir}")
+    } else {
+        total = Arithmetic(e, "add", before, value, adds, m.Line)
+        added = total.Ir
+    }
+
+    Line(e, "  store {Ir(adds)} {added}, ptr {sum}")
+    NextItem(e, each)
+    if f.Ir != "" {
+        Released(e, list)
+    }
+
+    total = Got(e, "load {Ir(adds)}, ptr {sum}")
+    if type == FloatType() {
+        return Value(type, Got(e, "fptrunc double {total} to float"), false)
+    }
+
+    return Value(type, total, false)
+}
+
+// F7: a call of the function value `f`, with its arguments as the IR writes them; its result, the empty string where it gives none.
+string FunctionCall(Emit e, string f, Type result, List<string> given) {
+    code = Got(e, "extractvalue %kz.fn {f}, 0")
+    taken = Got(e, "extractvalue %kz.fn {f}, 1")
+    if result == VoidType() {
+        Line(e, "  call void {code}(ptr {taken}, {string.Join(", ", given)})")
+        return ""
+    }
+
+    return Got(e, "call {Ir(result)} {code}(ptr {taken}, {string.Join(", ", given)})")
+}
+
+// X8, X12: whether `Sort`, `SortBy` and the queries order values of the type, a nullable one by its values: a number, a time, a string and
+// an enum that numbers its values, as the C# checker's `Orders` reads them; `what` starts the words of the error.
+void | Fail Sortable(Emit e, Type type, int line, string what) {
+    mut value = type
+    if IsNullable(e, type) {
+        value = NonNull(e, type)
+    }
+
+    if IsInteger(value) || IsReal(value) || IsTime(TypeName(value)) || value == StringType() {
+        return
+    }
+
+    if IsEnum(value) && !IsFlags(e, value) {
+        x = TheEnum(e, TypeName(value))
+        if x.Values.Count == 0 || !x.Values[0].Numbered {
+            return Fail(line, "enum-number", "{what} by their numbers, and `{TypeName(value)}` numbers none of its values (X8, D20)")
+        }
+
+        return
+    }
+
+    return Fail(line, "type-mismatch", "{what} by `<`, which does not order {Article(value)} (X8, T18)")
+}
+
+// X12, N1: `Min()` and `Max()`, the least and the greatest item, or of what a selector gives, `null` for an empty list, so that a
+// nullable value is none they order; of equal ones the first.
+Value | Fail EmitExtreme(Emit e, Call m, Value list, Type item) {
+    id = After(m.Callee, 1)
+    mut type = item
+    mut f = Value(NoType(), "", false)
+    mut what = "`{id}` orders the items of {Article(list.Type)}"
+    if m.Args.Count > 1 {
+        f = ItemFunction(e, m, item, "selector", "X12")
+        type = ResultPart(e, f.Type)
+        what = "`{id}` orders the values its selector gives"
+    }
+
+    if IsNullable(e, type) {
+        return Fail(m.Line, "type-mismatch", "{what}, {Article(type)}: the result is null for an empty list, so a value that may be null is none it orders, and a selector that gives a value that is not nullable is one (X12, N1)")
+    }
+
+    Sortable(e, type, m.Line, what)
+    result = Nullable(e, type)
+    mut kind = "min"
+    if id == "Max" {
+        kind = "max"
+    }
+
+    if f.Ir == "" {
+        return Value(result, Got(e, "call {Ir(result)} {Query(e, kind, item, type)}(ptr {list.Ir})"), false)
+    }
+
+    Unchangeable(e)
+    return Value(result, Got(e, "call {Ir(result)} {Query(e, "{kind}.by", item, type)}(ptr {list.Ir}, %kz.fn {f.Ir})"), false)
+}
+
+// X12: `Aggregate(func)`, the items folded from the first, `null` for an empty list, and `Aggregate(seed, func)`, folded from the seed,
+// whose type the value so far and the result take, as the C# checker's `CheckAggregate` reads the two forms.
+Value | Fail EmitAggregate(Emit e, Call m, Value list, Type item) {
+    if m.Args.Count != 3 {
+        if m.Args.Count != 2 {
+            return Fail(m.Line, "argument-mismatch", "`Aggregate` takes `func`, or `seed` and then `func` (X12, D11)")
+        }
+
+        Type want = FunctionNamed([TypeName(item), TypeName(item)], TypeName(item))
+        f = Given(e, m.Args[1], want)
+        if f.Type != want {
+            return Fail(LineOf(m.Args[1]), "type-mismatch", "{Article(f.Type)} where {Article(want)} is required (T1)")
+        }
+
+        if IsNullable(e, item) {
+            return Fail(m.Line, "type-mismatch", "`Aggregate` with no seed folds the items of {Article(list.Type)}: the result is null for an empty list, so an item that may be null is none it folds, as for `Min` and `Max`, and `Aggregate(seed, func)` folds one (X12, N1)")
+        }
+
+        Unchangeable(e)
+        result = Nullable(e, item)
+        return Value(result, Got(e, "call {Ir(result)} {Query(e, "aggregate", item, item)}(ptr {list.Ir}, %kz.fn {f.Ir})"), false)
+    }
+
+    seed = Evaluate(e, m.Args[1], NoType())
+    if seed.Type == NoType() || seed.Type == NullType() || seed.Type == VoidType() || IsVector(seed.Type) {
+        return Unsupported(m.Line, "a seed of `Aggregate` of this type")
+    }
+
+    Type want = FunctionNamed([TypeName(seed.Type), TypeName(item)], TypeName(seed.Type))
+    f = Given(e, m.Args[2], want)
+    if f.Type != want {
+        return Fail(LineOf(m.Args[2]), "type-mismatch", "`Aggregate` takes a function of {Article(seed.Type)}, the seed's type, and {Article(item)} that gives {Article(seed.Type)}, where {Article(f.Type)} stands (X12, F11)")
+    }
+
+    Unchangeable(e)
+    ir = Ir(seed.Type)
+    return Value(seed.Type, Got(e, "call {ir} {Query(e, "fold", item, seed.Type)}(ptr {list.Ir}, {ir} {seed.Ir}, %kz.fn {f.Ir})"), false)
+}
+
+// The name of the function of the module that makes a query, by its kind, the type of the list's items and that of the values it makes,
+// written once for them (QueryBody).
+string Query(Emit e, string kind, Type item, Type value) {
+    key = "query.{kind}#{TypeName(item)}#{TypeName(value)}"
+    if !e.CountAt.ContainsKey(key) {
+        e.CountAt[key] = e.Others.Count
+        e.Others.Add(key)
+    }
+
+    return "@\"stage1.{key}\""
+}
+
+// The body of a function of Query: `%a0` is the list, held once more while the function of the program after it runs, since that can change
+// the list through an instance whose field holds it (K2), and the change copies the block or replaces it (M3) while the walk goes on over
+// this one.
+void QueryBody(Emit e, string key) {
+    parts = key.Split("#")
+    kind = parts[0]
+    item = KeyType(e, parts[1])
+    value = KeyType(e, parts[2])
+    name = "@\"stage1.{key}\""
+    if kind == "query.select" || kind == "query.where" {
+        ListQuery(e, kind == "query.select", item, value)
+        Close(e, "define internal ptr {name}(ptr %a0, %kz.fn %a1) \{")
+        return
+    }
+
+    if kind == "query.foreach" {
+        Retained(e, Value(ItemList(item), "%a0", false))
+        each = Items(e, "%a0", item)
+        FunctionCall(e, "%a1", VoidType(), ["{Ir(item)} {each.Item}"])
+        NextItem(e, each)
+        Released(e, Value(ItemList(item), "%a0", false))
+        Line(e, "  ret void")
+        Close(e, "define internal void {name}(ptr %a0, %kz.fn %a1) \{")
+        return
+    }
+
+    if kind == "query.any" || kind == "query.all" {
+        TestQuery(e, kind == "query.all", item)
+        Close(e, "define internal i1 {name}(ptr %a0, %kz.fn %a1) \{")
+        return
+    }
+
+    if kind == "query.fold" {
+        FoldedFromSeed(e, item, value)
+        Close(e, "define internal {Ir(value)} {name}(ptr %a0, {Ir(value)} %a1, %kz.fn %a2) \{")
+        return
+    }
+
+    result = Nullable(e, value)
+    if kind == "query.aggregate" {
+        FoldedFromFirst(e, item, result)
+        Close(e, "define internal {Ir(result)} {name}(ptr %a0, %kz.fn %a1) \{")
+        return
+    }
+
+    keyed = kind.EndsWith(".by")
+    Extreme(e, kind.StartsWith("query.max"), keyed, item, value, result)
+    if keyed {
+        Close(e, "define internal {Ir(result)} {name}(ptr %a0, %kz.fn %a1) \{")
+    } else {
+        Close(e, "define internal {Ir(result)} {name}(ptr %a0) \{")
+    }
+}
+
+// X12, M9: the new list of `Select`, of what the function gives for each item, which the list takes with its count, or of `Where`, of the
+// items it gives `true` for, each held once more.
+void ListQuery(Emit e, bool select, Type item, Type value) {
+    source = Value(ItemList(item), "%a0", false)
+    made = NewSlot(e, "ptr")
+    Line(e, "  store ptr null, ptr {made}")
+    Retained(e, source)
+    each = Items(e, "%a0", item)
+    given = ["{Ir(item)} {each.Item}"]
+    if select {
+        Pushed(e, made, value, FunctionCall(e, "%a1", value, given))
+    } else {
+        keep = Label(e)
+        onward = Label(e)
+        Line(e, "  br i1 {FunctionCall(e, "%a1", BoolType(), given)}, label %{keep}, label %{onward}")
+        Open(e, keep)
+        Retained(e, Value(item, each.Item, false))
+        Pushed(e, made, item, each.Item)
+        Line(e, "  br label %{onward}")
+        Open(e, onward)
+    }
+
+    NextItem(e, each)
+    Released(e, source)
+    Line(e, "  ret ptr {Got(e, "load ptr, ptr {made}")}")
+}
+
+// X12: `Any(test)` and `All(test)`, whose walk ends at the first item that decides.
+void TestQuery(Emit e, bool all, Type item) {
+    source = Value(ItemList(item), "%a0", false)
+    Retained(e, source)
+    each = Items(e, "%a0", item)
+    passed = FunctionCall(e, "%a1", BoolType(), ["{Ir(item)} {each.Item}"])
+    decided = Label(e)
+    onward = Label(e)
+    if all {
+        Line(e, "  br i1 {passed}, label %{onward}, label %{decided}")
+    } else {
+        Line(e, "  br i1 {passed}, label %{decided}, label %{onward}")
+    }
+
+    Open(e, decided)
+    Released(e, source)
+    Line(e, "  ret i1 {!all}")
+    Open(e, onward)
+    NextItem(e, each)
+    Released(e, source)
+    Line(e, "  ret i1 {all}")
+}
+
+// X12: the fold from a seed: the value so far holds a count of its own, let go of once the call with it gave the value after it.
+void FoldedFromSeed(Emit e, Type item, Type value) {
+    source = Value(ItemList(item), "%a0", false)
+    held = NewSlot(e, Ir(value))
+    Retained(e, Value(value, "%a1", false))
+    Line(e, "  store {Ir(value)} %a1, ptr {held}")
+    Retained(e, source)
+    each = Items(e, "%a0", item)
+    Fold(e, "%a2", held, item, each.Item, value)
+    NextItem(e, each)
+    Released(e, source)
+    Line(e, "  ret {Ir(value)} {Got(e, "load {Ir(value)}, ptr {held}")}")
+}
+
+// One step of a fold: the function's value for the one so far, in the slot `held`, and the item, stored over it.
+void Fold(Emit e, string f, string held, Type item, string x, Type value) {
+    before = Got(e, "load {Ir(value)}, ptr {held}")
+    after = FunctionCall(e, f, value, ["{Ir(value)} {before}", "{Ir(item)} {x}"])
+    Released(e, Value(value, before, false))
+    Line(e, "  store {Ir(value)} {after}, ptr {held}")
+}
+
+// X12: the fold from the first item, over the others; `null` for an empty list, and the item for a list of one, with no call.
+void FoldedFromFirst(Emit e, Type item, Type result) {
+    source = Value(ItemList(item), "%a0", false)
+    held = NewSlot(e, Ir(item))
+    found = NewSlot(e, "i1")
+    Line(e, "  store i1 false, ptr {found}")
+    Retained(e, source)
+    each = Items(e, "%a0", item)
+    first = Label(e)
+    fold = Label(e)
+    onward = Label(e)
+    Line(e, "  br i1 {Got(e, "load i1, ptr {found}")}, label %{fold}, label %{first}")
+    Open(e, first)
+    Retained(e, Value(item, each.Item, false))
+    Line(e, "  store {Ir(item)} {each.Item}, ptr {held}")
+    Line(e, "  store i1 true, ptr {found}")
+    Line(e, "  br label %{onward}")
+    Open(e, fold)
+    Fold(e, "%a1", held, item, each.Item, item)
+    Line(e, "  br label %{onward}")
+    Open(e, onward)
+    NextItem(e, each)
+    Released(e, source)
+    FoundOrNull(e, found, held, item, result)
+}
+
+// N1: the end of a function that gives the value in the slot `held` where `found` holds, else `null`.
+void FoundOrNull(Emit e, string found, string held, Type value, Type result) {
+    some = Label(e)
+    none = Label(e)
+    Line(e, "  br i1 {Got(e, "load i1, ptr {found}")}, label %{some}, label %{none}")
+    Open(e, some)
+    Line(e, "  ret {Ir(result)} {MakeUnion(e, result, value, Got(e, "load {Ir(value)}, ptr {held}"))}")
+    Open(e, none)
+    Line(e, "  ret {Ir(result)} {MakeUnion(e, result, NullType(), "")}")
+}
+
+// X12, X8: the least or the greatest of the items, or of the values the function gives for them, each of which holds a count of its own
+// that the walk lets go of where it is not kept; the result holds the item it gives once more, which the list holds too.
+void Extreme(Emit e, bool greatest, bool keyed, Type item, Type value, Type result) {
+    source = Value(ItemList(item), "%a0", false)
+    best = NewSlot(e, Ir(value))
+    found = NewSlot(e, "i1")
+    Line(e, "  store i1 false, ptr {found}")
+    if keyed {
+        Retained(e, source)
+    }
+
+    each = Items(e, "%a0", item)
+    mut candidate = each.Item
+    if keyed {
+        candidate = FunctionCall(e, "%a1", value, ["{Ir(item)} {each.Item}"])
+    }
+
+    compare = Label(e)
+    better = Label(e)
+    take = Label(e)
+    skip = Label(e)
+    onward = Label(e)
+    Line(e, "  br i1 {Got(e, "load i1, ptr {found}")}, label %{compare}, label %{take}")
+    Open(e, compare)
+    current = Got(e, "load {Ir(value)}, ptr {best}")
+    mut wins = ""
+    if greatest {
+        wins = SortsBefore(e, value, current, candidate)
+    } else {
+        wins = SortsBefore(e, value, candidate, current)
+    }
+
+    Line(e, "  br i1 {wins}, label %{better}, label %{skip}")
+    Open(e, better)
+    if keyed {
+        Released(e, Value(value, current, false))
+    }
+
+    Line(e, "  br label %{take}")
+    Open(e, take)
+    Line(e, "  store {Ir(value)} {candidate}, ptr {best}")
+    Line(e, "  store i1 true, ptr {found}")
+    Line(e, "  br label %{onward}")
+    Open(e, skip)
+    if keyed {
+        Released(e, Value(value, candidate, false))
+    }
+
+    Line(e, "  br label %{onward}")
+    Open(e, onward)
+    NextItem(e, each)
+    if keyed {
+        Released(e, source)
+    } else if Counted(e, value) {
+        some = Label(e)
+        done = Label(e)
+        Line(e, "  br i1 {Got(e, "load i1, ptr {found}")}, label %{some}, label %{done}")
+        Open(e, some)
+        Retained(e, Value(value, Got(e, "load {Ir(value)}, ptr {best}"), false))
+        Line(e, "  br label %{done}")
+        Open(e, done)
+    }
+
+    FoundOrNull(e, found, best, value, result)
+}
+
+// X8: whether the value `a` sorts before `b`, two of one type that Sortable passes: as `<` orders them (T18, T32, D18), but a `double` or a
+// `float` as C#'s `CompareTo`, NaN before every other value and equal to NaN, and `null` before every value of a nullable type, as the C#
+// emitter's `SortLess` has it.
+string SortsBefore(Emit e, Type type, string a, string b) {
+    if IsNullable(e, type) {
+        return Got(e, "call i1 {OtherHelper(e, "less", type)}({Ir(type)} {a}, {Ir(type)} {b})")
+    }
+
+    if IsReal(type) {
+        t = Ir(type)
+        under = Got(e, "fcmp olt {t} {a}, {b}")
+        nan = Got(e, "and i1 {Got(e, "fcmp uno {t} {a}, {a}")}, {Got(e, "fcmp ord {t} {b}, {b}")}")
+        return Got(e, "or i1 {under}, {nan}")
+    }
+
+    if type == StringType() {
+        order = Got(e, "call i32 {Fn(e, "rt.common.Order.")}(%kz.str {a}, %kz.str {b})")
+        return Got(e, "icmp slt i32 {order}, 0")
+    }
+
+    less = Compare(e, "<", Value(type, a, false), Value(type, b, false), type)
+    return less.Ir
+}
+
+// X8, N1: the function of SortsBefore for a nullable type.
+void NullableLess(Emit e, Type type) {
+    a = Value(type, "%a0", false)
+    b = Value(type, "%a1", false)
+    none = TagOf(e, NullType())
+    noA = Got(e, "icmp eq i8 {Tag(e, a)}, {none}")
+    noB = Got(e, "icmp eq i8 {Tag(e, b)}, {none}")
+    nulls = Label(e)
+    values = Label(e)
+    Line(e, "  br i1 {Got(e, "or i1 {noA}, {noB}")}, label %{nulls}, label %{values}")
+    Open(e, nulls)
+    Line(e, "  ret i1 {Got(e, "and i1 {noA}, {Got(e, "xor i1 {noB}, true")}")}")
+    Open(e, values)
+    inner = NonNull(e, type)
+    x = Payload(e, a, inner)
+    y = Payload(e, b, inner)
+    Line(e, "  ret i1 {SortsBefore(e, inner, x.Ir, y.Ir)}")
+}

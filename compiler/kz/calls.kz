@@ -3,7 +3,13 @@
 // the calls among its values end what was known as they run (D5). A call that runs no code of the program and assigns no field, which
 // its own reading marks (`e.Quiet`, Quieted), ends what was known of the paths through a `weak` reference alone (QuietRan).
 Value | Fail EmitCall(Emit e, Call c) {
+    taken = e.Takes.Count
     v = CallOf(e, c)
+    if e.Takes.Count > taken && !CanKeep(e, v.Type) {
+        // M7: a call whose result can hold no function ends what its arguments' lambdas hold
+        Dropped(e, taken)
+    }
+
     quiet = e.Quiet
     e.Quiet = false
     if c.Callee != "duration" && !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?[") && !IsWith(c.Callee) {
@@ -57,7 +63,7 @@ Value | Fail CallOf(Emit e, Call c) {
     }
 
     if c.Callee.StartsWith(".") {
-        return EmitMemberCall(e, c)
+        return MemberCall(e, c)
     }
 
     if c.Callee == "duration" {
@@ -90,6 +96,10 @@ Value | Fail CallOf(Emit e, Call c) {
 
     if HoldsCFunction(e, c) {
         return CallThrough(e, c)
+    }
+
+    if CallsVariable(e, c) {
+        return CallValue(e, c)
     }
 
     // D16, V10: in the initializer of a field of the body a method of the type is no name; of a `data` type a function of the file of its
@@ -126,8 +136,11 @@ Value | Fail CallOf(Emit e, Call c) {
     }
 
     if InReach(e, c.Callee) >= 0 {
-        // K7, F11: a field in reach by its name alone stands before a type, a function and a name every file sees of the name, and none
-        // that stage 1 reads holds a function
+        // K7, F11: a field in reach by its name alone stands before a type, a function and a name every file sees of the name
+        if HoldsFunction(e, TheRecord(e, e.Class).Fields[InReach(e, c.Callee)].Type) {
+            return Unsupported(c.Line, FieldCall())
+        }
+
         return Fail(c.Line, "type-mismatch", "`{c.Callee}` is a field and no function, and cannot be called (F11)")
     }
 
@@ -157,6 +170,10 @@ Value | Fail CallOf(Emit e, Call c) {
 
     if c.Callee.StartsWith("NotExchanged<") {
         ResolveMissed(e, c.Callee, c.Line)
+    }
+
+    if e.Opaque.ContainsKey(c.Callee) {
+        return Unsupported(c.Line, "a call of a type parameter")
     }
 
     // K7: a method of a `data` type by its name alone stands before a type of the name
@@ -190,6 +207,17 @@ Value | Fail CallOf(Emit e, Call c) {
 
         // K7, D16: a method of the value by its name alone, on `this`, a `data` value whole with a count of its own in a `mut` method
         return MethodCall(e, c, Placed(e, This(e)), c.Callee, c.Args)
+    }
+
+    if at < 0 && IsGeneric(e, c.Callee) {
+        g = e.Generics[e.GenericAt[Stem(c.Callee)] ?? 0]
+        if g.Data {
+            // T19, T27: a value of a generic `data` type, whose fields give the type arguments the call does not write
+            made = Signature(e, g, Bindings(e, c, g))
+            return EmitRecord(e, Call(c.Line, TypeName(made.Type), c.Args))
+        }
+
+        return Called(e, c, CopyFor(e, c), c.Args, "")
     }
 
     if at < 0 {
@@ -462,6 +490,20 @@ Type ArgumentType(Emit e, Expr x) {
 // type's constructor's, a C function's (R16), and a function's of the file, or a method's of the type around the call, that is the one
 // of its name and gives no unnamed union.
 Type CallType(Emit e, Call c) {
+    result = CallGives(e, c)
+    if c.Callee != "[]" && !c.Callee.StartsWith(".") && IsUnnamed(e, result) {
+        return NoType()
+    }
+
+    return result
+}
+
+// The type of a call as CallType gives it, a nullable type or an unnamed union included, which a type argument is read from (T27).
+Type CallGives(Emit e, Call c) {
+    if CallsVariable(e, c) {
+        return ResultOf(e, c)
+    }
+
     if c.Callee == "duration" {
         return DurationType()
     }
@@ -469,6 +511,16 @@ Type CallType(Emit e, Call c) {
     if IsIntegerWord(c.Callee) || IsRealWord(c.Callee) {
         // T10: a conversion's
         return Prim(c.Callee)
+    }
+
+    if c.Callee.StartsWith("List<") || c.Callee.StartsWith("Map<") {
+        mut made = NoType()
+        match Resolve(e, Named(c.Callee), c.Line, false) {
+            Type known => made = known
+            Fail => made = NoType()
+        }
+
+        return made
     }
 
     if c.Callee.StartsWith("SizeOf<") {
@@ -510,12 +562,33 @@ Type CallType(Emit e, Call c) {
     }
 
     at = FindFunction(e, id)
+    if at < 0 && IsGeneric(e, id) {
+        // T19, T27: the result of the copy the call names, which the call itself makes
+        g = e.Generics[e.GenericAt[Stem(id)] ?? 0]
+        mut given = VoidType()
+        match Bindings(e, c, g) {
+            Map<string, string> bound => {
+                match Signature(e, g, bound) {
+                    Function f => given = f.Type
+                    Fail => given = VoidType()
+                }
+            }
+            Fail => given = VoidType()
+        }
+
+        if given == VoidType() {
+            return NoType()
+        }
+
+        return given
+    }
+
     if at < 0 || e.Overloaded.ContainsKey(id) || e.Functions[at].Property || c.Callee.Contains(".") {
         return NoType()
     }
 
     result = e.Functions[at].Type
-    if result == VoidType() || IsUnnamed(e, result) {
+    if result == VoidType() {
         return NoType()
     }
 

@@ -332,7 +332,7 @@ void | Fail NameAllowed(Emit e, string id, int line) {
         return Fail(line, "redeclared", "`{id}` is visible already, a member of `{e.Class}` (K7, V9)")
     }
 
-    if FindFunction(e, id) >= 0 || e.CAt.ContainsKey(id) {
+    if FindFunction(e, id) >= 0 || e.CAt.ContainsKey(id) || e.GenericAt.ContainsKey(id) {
         return Unsupported(line, "a variable named as a function")
     }
 

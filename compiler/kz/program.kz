@@ -100,6 +100,7 @@ class Emit(
     mut List<string> Others,
     mut bool Fielded,
     mut Map<string, int> Seen,
+    mut List<string> Takes,
     mut int Unit,
     mut bool InTest,
     mut string Class,
@@ -147,7 +148,16 @@ class Emit(
     mut Expr Stated,
     Map<string, int> Uses,
     mut Map<string, int> Derived,
-    mut bool Making)
+    mut bool Making,
+    List<Generic> Generics,
+    mut Map<string, int> GenericAt,
+    mut Map<string, int> Opaque,
+    mut Map<string, string> Bound,
+    mut List<Copy> Copies,
+    mut Map<string, int> CopyAt,
+    mut string Drafting,
+    mut List<Passes> Passed,
+    mut List<string> Forming)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -202,7 +212,7 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
     mut once = List<int>()
     mut pointed = Map<string, int>()
     mut starts = List<int>()
-    mut whole = Program(List<Function>(), List<Record>(), List<Enumeration>(), List<Alias>(), Block(List<Stmt>()), List<Function>(), false, List<int>(), List<Static>(), List<State>(), CBlocks(List<int>(), List<CFunction>(), List<int>(), List<int>()))
+    mut whole = Program(List<Function>(), List<Record>(), List<Enumeration>(), List<Alias>(), Block(List<Stmt>()), List<Function>(), false, List<int>(), List<Static>(), List<State>(), CBlocks(List<int>(), List<CFunction>(), List<int>(), List<int>()), List<Generic>())
     // every file is text before any is parsed, as the C# compiler reads them
     for i in 0..<sources.Count {
         source = sources[i].Text
@@ -230,7 +240,11 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
         if sources[i].Folder != "" {
             // F10: a file of a folder the program uses, read whole and seen as its functions alone (FolderFunctions)
             mut others = Map<string, int>()
-            read = ParseProgram(Cursor(tokens, 0, first, CNames(tokens)), mut others, parts)
+            read = ParseProgram(Cursor(tokens, 0, first, CNames(tokens), false), mut others, parts)
+            if read.Generics.Count > 0 {
+                return Unsupported(read.Generics[0].Of.Line, "a generic function in a folder a program uses")
+            }
+
             mut functions = whole.Functions
             functions.AddRange(FolderFunctions(read, sources[i].Folder))
             FolderTypes(read, mut uses)
@@ -238,7 +252,7 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
             continue
         }
 
-        program = ParseProgram(Cursor(tokens, 0, first, cNames), mut named, parts)
+        program = ParseProgram(Cursor(tokens, 0, first, cNames, false), mut named, parts)
         for line in Lonely(tokens, program.Spans) {
             // V5, R13: a field of a type's body and state outside a function are no variables, named once or not
             if !FieldLine(program, line) {
@@ -294,7 +308,9 @@ Program JoinedProgram(Program a, Program b) {
     own.AddRange(b.C.Own)
     mut bare = a.C.Naked
     bare.AddRange(b.C.Naked)
-    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare))
+    mut generics = a.Generics
+    generics.AddRange(b.Generics)
+    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare), generics)
 }
 
 // F5, F10: the top-level code of a program stands in one file, where it starts, and the first statement of a second file that holds
@@ -509,7 +525,7 @@ int FirstNode(Runtime rt) {
 }
 
 Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed, Map<string, int> uses) {
-    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false), uses, Map<string, int>(), false)
+    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), 0, 0, 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), List<string>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, List<Jump>(), List<Jump>(), "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false), uses, Map<string, int>(), false, program.Generics, Map<string, int>(), Map<string, int>(), Map<string, string>(), List<Copy>(), Map<string, int>(), "", List<Passes>(), List<string>())
     for name in rt.Names {
         if !uses.ContainsKey("type {name}") {
             e.Sees[name] = 1
@@ -528,6 +544,12 @@ Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, R
     for g in program.Functions {
         if !IsFolders(g) && Valued(g.Type) && !HasNumber(program.C.Naked, g.Line) && Flow(g.Body) != 1 && !OfFace(program.Records, g) {
             e.Reached.Add(g.Line)
+        }
+    }
+
+    for g in program.Generics {
+        if !g.Data && Valued(g.Of.Type) && Flow(g.Of.Body) != 1 {
+            e.Reached.Add(g.Of.Line)
         }
     }
 
@@ -564,6 +586,10 @@ Bytes | Fail Generated(Emit e, Program program) {
     // D10: the value of a block's type is the address of its block, its `type ptr` line written before the first structure, since
     // clang refuses a structure that names such a type before that line, one of a type declared before it among them
     for r in e.Records {
+        if e.Opaque.ContainsKey(r.Id) {
+            continue // T19: a type parameter, which no value of the module has (Drafts)
+        }
+
         if Fat(e, RecordType(r.Id)) {
             // K6: a class another one derives from, whose value is a pair
             Global(e, "{Ir(RecordType(r.Id))} = type %stage1.obj\n")
@@ -573,6 +599,10 @@ Bytes | Fail Generated(Emit e, Program program) {
     }
 
     for r in e.Records {
+        if e.Opaque.ContainsKey(r.Id) {
+            continue
+        }
+
         mut fields = List<string>()
         for f in r.Fields {
             fields.Add(Ir(f.Type))
@@ -635,6 +665,7 @@ Bytes | Fail Generated(Emit e, Program program) {
         }
     }
 
+    Drafts(e)
     KeepAsmUsed(e)
 
     // Y7: every test is checked as a function is, and a build emits none, so its text leaves the module
@@ -652,10 +683,17 @@ Bytes | Fail Generated(Emit e, Program program) {
         e.Code = code
     }
 
-    // the types the program's code named first (Missed), each a structure of one word
+    CopiesOf(e)
+
+    // the types the program's code named first (Missed, Instance), each a structure of its fields
     for i in shown..<e.Records.Count {
         r = e.Records[i]
-        Global(e, "{Ir(RecordType(r.Id))} = type \{ {Ir(r.Fields[0].Type)} }\n")
+        mut fields = List<string>()
+        for f in r.Fields {
+            fields.Add(Ir(f.Type))
+        }
+
+        Global(e, "{Ir(RecordType(r.Id))} = type \{ {string.Join(", ", fields)} }\n")
     }
 
     CountHelpers(e)
@@ -675,6 +713,10 @@ Bytes | Fail Generated(Emit e, Program program) {
     }
 
     for s in e.Unions {
+        if IsMaybeFunction(s.Key) {
+            continue // a function's own pair (Ir)
+        }
+
         line = "{Ir(UnionOf(s.Key))} = type {UnionIr(e, s)}\n"
         if Niche(e, UnionOf(s.Key)) != "" {
             addresses = "{addresses}{line}"
@@ -692,6 +734,10 @@ Bytes | Fail Generated(Emit e, Program program) {
         texts.Add("%kz.str")
         for i in 0..<e.Used.Count {
             texts.Add(e.Declarations[i])
+        }
+
+        if out.Contains("%kz.fn") || e.Code.Contains("%kz.fn") {
+            texts.Add("%kz.fn")
         }
 
         out = "{out}{TypesNamed(e.Rt, texts)}"

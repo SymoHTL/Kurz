@@ -718,7 +718,7 @@ public sealed class SortTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// <paramref name="least"/>, which are given the least values first: two gas items compared give one of them the next value, the one
     /// that is not the candidate for the pivot, and a gas item compared with one of a value becomes the candidate.
     /// </summary>
-    private static (Func<int, int, bool> Less, int[] Values) McIlroy(int count, int[] least)
+    internal static (Func<int, int, bool> Less, int[] Values) McIlroy(int count, int[] least)
     {
         var values = Enumerable.Repeat(count, count).ToArray();
         var solid = 0;
@@ -770,7 +770,7 @@ public sealed class SortTests(Toolchain toolchain) : IClassFixture<Toolchain>
     }
 
     /// <summary>The emitter's <c>IpnSort</c> of a list of more than 20 items, comparison for comparison: <paramref name="heaps"/> counts the sides its quicksort gives to the heapsort. Gives the length of the run the list begins with.</summary>
-    private static int Unstable(int[] a, Func<int, int, bool> less, ref int heaps)
+    internal static int Unstable(int[] a, Func<int, int, bool> less, ref int heaps)
     {
         var (run, falls) = Run(a, 0, a.Length, less);
         if (run == a.Length)
@@ -878,7 +878,7 @@ public sealed class SortTests(Toolchain toolchain) : IClassFixture<Toolchain>
     /// each 64 items that leave 64 or more, all of them kept unsorted, and the stable quicksort of the whole list (<see cref="StableQuick"/>);
     /// <paramref name="drifts"/> counts the sides that quicksort gives to driftsort's eager form. Gives the lengths of the runs found.
     /// </summary>
-    private static List<int> Stable(int[] a, Func<int, int, bool> less, ref int drifts)
+    internal static List<int> Stable(int[] a, Func<int, int, bool> less, ref int drifts)
     {
         Assert.InRange(a.Length, (2 * SmallSortMost) + 1, 1024);
         var runs = new List<int>();

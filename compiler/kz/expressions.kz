@@ -24,6 +24,7 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
         return Value(f.Type, "{f.Value}", true)
     }
 
+    taken = e.Takes.Count
     mut v = Value(NoType(), "", false)
     match x {
         Num n => v = Value(IntType(), "{n.Value}", true)
@@ -57,6 +58,12 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
         MatchExpr m => v = Loose(e, EmitMatch(e, m.Line, m.Subject, m.Arms, true, want, "", ""))
         Rescue r => v = Loose(e, EmitRescue(e, r, false))
         Interp s => v = EmitInterp(e, s)
+        Lambda l => v = Loose(e, EmitLambda(e, l, want))
+    }
+
+    // M7: a value that can hold no function keeps no lambda, as a borrow of Rust's closure ends with a call whose result does not hold it
+    if e.Takes.Count > taken && !CanKeep(e, v.Type) {
+        Dropped(e, taken)
     }
 
     return Strong(e, v)
@@ -136,6 +143,10 @@ Value | Fail Load(Emit e, Name n) {
             return Value(RecordType(n.Id), "zeroinitializer", true)
         }
 
+        if e.Opaque.ContainsKey(n.Id) || e.GenericAt.ContainsKey(n.Id) {
+            return Unsupported(n.Line, "the name of a generic function or of a type parameter as a value")
+        }
+
         if e.RecordAt.ContainsKey(n.Id) || e.EnumAt.ContainsKey(n.Id) {
             return Fail(n.Line, "syntax", "`{n.Id}` is a type, and no value stands here (D2, D12, E4)")
         }
@@ -157,8 +168,12 @@ Value | Fail Load(Emit e, Name n) {
             return foreign
         }
 
-        if FindFunction(e, n.Id) >= 0 || IsUpper(n.Id.Bytes[0]) {
-            return Unsupported(n.Line, "the name of a function, or a name that starts with a capital, as a value")
+        if FindFunction(e, n.Id) >= 0 {
+            return Fail(n.Line, "syntax", "`{n.Id}` is a function, and no value stands here (F11)")
+        }
+
+        if IsUpper(n.Id.Bytes[0]) {
+            return Unsupported(n.Line, "a name that starts with a capital as a value")
         }
 
         return Fail(n.Line, "unknown-name", "no variable `{n.Id}` is in sight (V10)")

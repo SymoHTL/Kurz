@@ -587,6 +587,10 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
         return Unsupported(line, "a change of an item of a value that is no list or map")
     }
 
+    if IsTaken(v) {
+        return TakenChange(line, name, "change it")
+    }
+
     if !v.Mut {
         if id == "assign-immutable" {
             // D4 first, as the C# checker cites the two rules
@@ -829,6 +833,10 @@ string Root(Expr x) {
 // list through the variable (ListPlace); the others read it (ListRead).
 Value | Fail EmitListCall(Emit e, Call m) {
     id = After(m.Callee, 1)
+    if IsSort(id) {
+        return EmitListSort(e, m)
+    }
+
     if !IsChange(id) {
         list = Evaluate(e, m.Args[0], NoType())
         return ListRead(e, m, list)
@@ -972,6 +980,14 @@ bool IsChange(string id) => id == "Add" || id == "AddRange" || id == "Insert" ||
 // it is (ListIndexOf); every other member is not read, nor a change of a list no variable holds.
 Value | Fail ListRead(Emit e, Call m, Value list) {
     id = After(m.Callee, 1)
+    if IsQuery(id) {
+        return EmitQuery(e, m, list)
+    }
+
+    if id == "OrderBy" {
+        return EmitOrderBy(e, m, list)
+    }
+
     if (id == "IndexOf" || id == "Contains") && HoldsWeak(e, list.Type) {
         return WeakEqual(m.Line, id)
     }

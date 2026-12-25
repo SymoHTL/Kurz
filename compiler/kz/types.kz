@@ -69,6 +69,10 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         return CFunctionOf(taken)
     }
 
+    if name.StartsWith("f(") && name.EndsWith(")") {
+        return ResolveFunction(e, name, line)
+    }
+
     if name.EndsWith("*") {
         // R10: a pointer to the type before the `*`
         pointee = Resolve(e, WordType(name.Substring(0, name.Bytes.Count - 1)), line, false)
@@ -150,6 +154,19 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
 
     if IsVectorWord(name.Split("<")[0]) {
         return ResolveVector(e, name, line)
+    }
+
+    if e.Bound.ContainsKey(name) {
+        // T19: a type parameter, the type it stands for in the copy or on the text (Generics)
+        return KeyType(e, e.Bound[name] ?? "")
+    }
+
+    if IsGeneric(e, name) {
+        return Instance(e, name, line)
+    }
+
+    if e.Opaque.ContainsKey(name) {
+        return Unsupported(line, "a type named as a type parameter of the file and no type of it")
     }
 
     if e.RecordAt.ContainsKey(name) {
@@ -351,7 +368,7 @@ bool HoldsRaw(Emit e, Type type) {
 }
 
 // The refusal of `==` on a value that holds a raw pointer or a C function, which the C# compiler does not read.
-Fail RawEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a raw pointer or a C function (D3, M9, R10, R17)")
+Fail RawEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a function, a raw pointer, a C function or a value of a type parameter (D3, M9, F11, R10, R17, T19)")
 
 // The refusal of `==` on a value that holds a `weak` reference, as the C# checker does not read it.
 Fail WeakEqual(int line, string op) => Unsupported(line, "`{op}` on values that hold a `weak` reference (D3, M9, R3)")
@@ -407,6 +424,10 @@ Type KeyType(Emit e, string key) {
 
     if key.StartsWith("c[") && key.EndsWith("]") {
         return CFunOf(key)
+    }
+
+    if key.StartsWith("f(") && key.EndsWith(")") {
+        return FunOf(key)
     }
 
     if key.EndsWith("*") {
@@ -497,9 +518,9 @@ List<string> MapParts(string name) {
     mut depth = 0
     for i in 0..<bytes.Count {
         b = bytes[i]
-        if b == 60 {
+        if b == 60 || b == 40 {
             depth = depth + 1
-        } else if b == 62 {
+        } else if b == 62 || b == 41 {
             depth = depth - 1
         } else if b == 44 && depth == 0 && parts.Count == 0 {
             parts.Add(inner.Substring(0, i))
@@ -563,7 +584,7 @@ int KeyKind(Emit e, Type type) {
         return 1
     }
 
-    if Fat(e, type) {
+    if Fat(e, type) || e.Opaque.ContainsKey(TypeName(type)) {
         return 2
     }
 
@@ -667,8 +688,8 @@ Type NonNull(Emit e, Type type) {
 // N1: the `null` of a `T?` whose `T` is held through an address, an address no value of `T` has, as the C# emitter's `Layout.Niche`
 // gives it (section 4, the owner, 2026-10-30, "Rust's niche"): a list's the address 1, since a list without items is the address 0, and
 // a block's, an instance's and a C function's (R17) the address 0; such a union is the address alone, or the pair of an instance of a
-// class another one derives from (Fat), whose `null` is the address 0 and no table. The empty string for every other union, which keeps
-// its tag.
+// class another one derives from (Fat), whose `null` is the address 0 and no table, or the pair of a function (F7), whose `null` is no
+// address of code. The empty string for every other union, which keeps its tag.
 string Niche(Emit e, Type type) {
     if !IsNullable(e, type) {
         return ""
@@ -679,7 +700,7 @@ string Niche(Emit e, Type type) {
         return "inttoptr (i64 1 to ptr)"
     }
 
-    if Fat(e, inner) {
+    if Fat(e, inner) || IsFunction(inner) {
         return "zeroinitializer"
     }
 
@@ -808,7 +829,12 @@ string Ir(Type type) {
         Prim p => ir = PrimIr(p.Name)
         DataOf d => ir = "%\"stage1.d.{d.Name}\""
         EnumOf => ir = "i32"
-        UnionOf u => ir = "%\"stage1.u.{u.Key}\""
+        UnionOf u => {
+            ir = "%\"stage1.u.{u.Key}\""
+            if IsMaybeFunction(u.Key) {
+                ir = "%kz.fn" // LLVM takes no second name for a structure
+            }
+        }
         ListOf => ir = "ptr"
         MapOf => ir = "ptr"
         WeakOf => ir = "ptr"
@@ -816,6 +842,7 @@ string Ir(Type type) {
         CFunOf => ir = "ptr"
         AtomOf => ir = "ptr"
         VectorOf => ir = VectorIr(type)
+        FunOf => ir = "%kz.fn"
         Named => ir = "void"
     }
 
@@ -1137,6 +1164,7 @@ Size Sized(Emit e, Type type) {
         CFunOf => size = Size(8, 8)
         AtomOf => size = Size(8, 8)
         VectorOf v => size = Size(v.Bits / 8, v.Bits / 8)
+        FunOf => size = Size(16, 8)
         Named => size = Size(0, 1)
     }
 

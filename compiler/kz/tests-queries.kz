@@ -1,0 +1,66 @@
+// Tests of the members of a list that read it through a function of its items or give one value of them all (queries.kz).
+
+string Numbers() => "xs = [3, 1, 2]\n"
+
+test "a query is a function of the module for its kind and its types (M9, X12)" {
+    twice = "{Numbers()}print(xs.Where(x => x > 1))\nprint(xs.Where(x => x < 3))\nprint([\"a\"].Where(s => s == \"a\"))\n"
+    check(Verdict(twice) == "ok true")
+    check(Writes(twice, "define internal ptr @\"stage1.query.where#int#int\"(ptr %a0, %kz.fn %a1)"))
+    check(Writes(twice, "define internal ptr @\"stage1.query.where#string#string\"(ptr %a0, %kz.fn %a1)"))
+    check(Writes("{Numbers()}print(xs.Select(x => \"\{x}\"))\n", "@\"stage1.query.select#int#string\""))
+}
+
+test "a lambda given to a query takes the type of an item, and its result from its body (F7, F11, X12)" {
+    check(Verdict("{Numbers()}print(xs.Select(x => x * 2))\n") == "ok true")
+    check(Verdict("{Numbers()}print(xs.Select((int x) => x * 2))\n") == "ok true")
+    check(Verdict("{Numbers()}print(xs.Select((string x) => 1))\n") == "2 type-mismatch")
+    check(Verdict("{Numbers()}f = (int x) => x * x\nprint(xs.Select(f).Sum())\n") == "ok true")
+    check(Verdict("{Numbers()}print(xs.Where(x => x))\n") == "2 type-mismatch")
+    check(Verdict("{Numbers()}print(xs.Select(x => print(x)))\n") == "2 type-mismatch")
+}
+
+test "a query given another count of arguments, or of parameters, is refused at its line (D11, F11, F13)" {
+    check(Verdict("{Numbers()}print(xs.Where())\n") == "2 argument-mismatch")
+    check(Verdict("{Numbers()}print(xs.All())\n") == "2 argument-mismatch")
+    check(Verdict("{Numbers()}print(xs.Select((a, b) => a))\n") == "2 argument-mismatch")
+    check(Verdict("{Numbers()}print(xs.Where((a, b) => true))\n") == "2 type-mismatch")
+    check(Verdict("{Numbers()}print(xs.Aggregate())\n") == "2 argument-mismatch")
+    // `Any` has two forms, so what fits neither is no `type-mismatch`
+    check(Verdict("{Numbers()}print(xs.Any((a, b) => true))\n") == "2 argument-mismatch")
+    check(Verdict("{Numbers()}print(xs.Any(3))\n") == "2 argument-mismatch")
+    check(Verdict("{Numbers()}print(xs.Any(x => x))\n") == "2 type-mismatch")
+    check(Verdict("{Numbers()}print(xs.Any())\n") == "ok true")
+}
+
+test "`Sum` adds numbers alone, a `float` as a `double`, and names the line of its `overflow` (X12, T2, T5)" {
+    check(Verdict("{Numbers()}print(xs.Sum() + xs.Sum(x => x * 2))\n") == "ok true")
+    check(Writes("fs = [1.5f]\nprint(fs.Sum())\n", "fptrunc double"))
+    check(Verdict("print([\"a\"].Sum())\n") == "1 type-mismatch")
+    check(Verdict("List<int?> xs = [1, null]\nprint(xs.Sum())\n") == "2 type-mismatch")
+    check(Verdict("{Numbers()}print(xs.Sum(x => \"a\"))\n") == "2 type-mismatch")
+}
+
+test "`Min` and `Max` order what `<` orders, and give `null` for an empty list (X8, X12, N1)" {
+    check(Verdict("{Numbers()}print(xs.Min() ?? 0)\nprint([\"a\"].Max(s => s.Bytes.Count) ?? 0)\n") == "ok true")
+    check(Verdict("{Numbers()}print(xs.Min() + 1)\n") == "2 nullable-unchecked")
+    check(Verdict("print([true].Min())\n") == "1 type-mismatch")
+    check(Verdict("List<int?> xs = [1, null]\nprint(xs.Max())\n") == "2 type-mismatch")
+    check(Verdict("enum E \{ A, B }\nprint([E.A].Max())\n") == "2 enum-number")
+    check(Verdict("enum E \{ A = 1, B = 2 }\nprint([E.A].Max())\n") == "ok true")
+    // NaN is before every other value, as `CompareTo` has it
+    check(Writes("print([1.5].Min())\n", "fcmp uno double"))
+}
+
+test "`Aggregate` folds from the first item, or from a seed whose type the value so far takes (X12, N1)" {
+    check(Verdict("{Numbers()}print(xs.Aggregate((a, x) => a + x) ?? 0)\n") == "ok true")
+    check(Verdict("{Numbers()}print(xs.Aggregate(\"\", (s, x) => \"\{s}\{x}\"))\n") == "ok true")
+    check(Verdict("{Numbers()}print(xs.Aggregate(\"\", (s, x) => x))\n") == "2 type-mismatch")
+    check(Verdict("List<int?> xs = [1, null]\nprint(xs.Aggregate((a, x) => a))\n") == "2 type-mismatch")
+    check(Verdict("List<int?> xs = [1, null]\nprint(xs.Aggregate(0, (a, x) => a + (x ?? 1)))\n") == "ok true")
+}
+
+test "a query that is given a function can run code that changes a field, and one without keeps what is known (N9)" {
+    held = "class Box(mut int? N) \{\n    pub int Get(List<int> xs) \{\n        if N != null \{\n            HERE\n            return N\n        }\n\n        return 0\n    }\n}\nprint(Box(1).Get([1]))\n"
+    check(Verdict(held.Replace("HERE", "print(xs.Sum())")) == "ok true")
+    check(Verdict(held.Replace("HERE", "print(xs.Sum(x => x))")) == "5 nullable-unchecked")
+}

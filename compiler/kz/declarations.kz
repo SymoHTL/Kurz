@@ -5,6 +5,7 @@
 // parameters are of the same types are `duplicate-function` at the second one's line; a second method of one name, and a type or a
 // function named as a type of the file declared further down the file, are not read.
 void | Fail Declarations(Emit e) {
+    Generics(e)
     for i in 0..<e.Records.Count {
         r = e.Records[i]
         NewType(e, r.Id, r.Line)
@@ -38,6 +39,7 @@ void | Fail Declarations(Emit e) {
 
     Lineages(e)
     CNamed(e)
+    GenericNames(e)
     for i in 0..<e.Functions.Count {
         f = e.Functions[i]
         if e.FunctionAt.ContainsKey(f.Id) {
@@ -133,6 +135,14 @@ void | Fail Declarations(Emit e) {
     }
 
     e.Records = records
+    for r in e.Records {
+        for f in r.Fields {
+            if r.Class && HoldsFunction(e, f.Type) {
+                return Unsupported(f.Line, "a field of a class whose value is or holds a function (R9, F15)")
+            }
+        }
+    }
+
     InheritFields(e)
     for r in e.Records {
         for id in r.Clause {
@@ -196,7 +206,7 @@ void | Fail Declarations(Emit e) {
         mut parameters = List<Param>()
         for p in f.Params {
             type = Resolve(e, p.Type, p.Line, false)
-            if p.Mut && p.Id != "this" && !IsList(type) && !IsMap(type) && !IsInteger(type) && !IsReal(type) && type != BoolType() && type != StringType() && !IsPointer(type) {
+            if p.Mut && p.Id != "this" && !TakesMut(type) {
                 return Unsupported(p.Line, "a `mut` parameter of another type than a number, a `bool`, a string, a raw pointer, a list or a map")
             }
 
@@ -263,6 +273,9 @@ void | Fail Declarations(Emit e) {
     FileStates(e)
     CDefaulted(e)
 }
+
+// M7: whether a `mut` parameter of the type is read.
+bool TakesMut(Type type) => IsList(type) || IsMap(type) || IsInteger(type) || IsReal(type) || type == BoolType() || type == StringType() || IsPointer(type)
 
 int SecondLine(int a, int b) {
     if a > b {
@@ -644,7 +657,7 @@ Type CFunctionType(Emit e, string id) {
 void | Fail BuiltIns(Emit e) {
     tokens = Lex(BuiltInText().Bytes, 1)
     mut named = Map<string, int>()
-    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens)), mut named, e.Files)
+    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens), false), mut named, e.Files)
     for x in program.Enums {
         if !e.EnumAt.ContainsKey(x.Id) && !e.RecordAt.ContainsKey(x.Id) {
             e.EnumAt[x.Id] = e.Enums.Count
@@ -719,6 +732,12 @@ void | Fail Unions(Emit e) {
             if name == "Bytes" || name.StartsWith("List<") {
                 if name.Contains("|") {
                     return Unsupported(p.Line, "a list of a union as a case of a named union")
+                }
+
+                type = Resolve(e, p.Type, p.Line, false)
+            } else if name.StartsWith("f(") {
+                if name.Contains("|") || name.Contains("?") {
+                    return Unsupported(p.Line, "the type of a function that takes or gives a union as a case of a named union")
                 }
 
                 type = Resolve(e, p.Type, p.Line, false)
@@ -1362,6 +1381,10 @@ void | Fail StaticFields(Emit e) {
         }
 
         type = Resolve(e, s.Type, s.Line, false)
+        if HoldsFunction(e, type) {
+            return Unsupported(s.Line, "a `static` field whose value is or holds a function (K18, F7)")
+        }
+
         e.Seen = Map<string, int>()
         if HoldsClass(e, type) {
             return Fail(s.Line, "static-state", "the `static` field `{s.Id}` would hold an instance of a class, which lives in one actor's heap (K18)")

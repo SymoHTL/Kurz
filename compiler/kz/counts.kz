@@ -1,10 +1,10 @@
 // ---- the counts (R1) ------------------------------------------------------------------------------------------------------
 
 // R1: whether a value of the type holds a block with a count: a string, a list, a map, a `weak` reference (R3), a block of a `data` type
-// (IsBlock), a `data` value with a field that holds one, a union with a case that holds one. A literal string holds none, which the count of its bytes says at
-// run time (T15).
+// (IsBlock), a `data` value with a field that holds one, a union with a case that holds one; a function (F15), whose block holds the variables
+// it took. A literal string holds none, which the count of its bytes says at run time (T15).
 bool Counted(Emit e, Type type) {
-    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) {
+    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) || IsFunction(type) {
         return true
     }
 
@@ -123,6 +123,8 @@ void CountBody(Emit e, string kind, Type type) {
     v = Value(type, "%a0", false)
     if Fat(e, type) {
         PairCount(e, kind, type)
+    } else if IsFunction(type) {
+        FunctionCount(e, kind)
     } else if IsBlock(e, type) {
         BlockCount(e, kind, type)
     } else if IsWeak(type) {
@@ -286,8 +288,10 @@ void Enlist(Emit e, Type type) {
 string Pending(string id) => "@\"stage1.pending.{id}\""
 
 // R1: the work lists held while a release lets go of several values, as the C# emitter's `Hold` holds them: the flag of a release under
-// way read, then set, so that each block whose last count it lets go of waits on its list; DrainHeld ends the hold.
+// way read, then set, so that each block whose last count it lets go of waits on its list; DrainHeld ends the hold. A hold is noted among
+// the counts' types, since the module of one that ends no block has no list and the flag and its function all the same (Drain).
 string HoldLists(Emit e) {
+    e.CountAt["held.lists"] = 0
     under = Temp(e)
     Line(e, "  {under} = load i1, ptr @\"stage1.releasing\"")
     Line(e, "  store i1 true, ptr @\"stage1.releasing\"")
@@ -307,7 +311,7 @@ void DrainHeld(Emit e, string under) {
 }
 
 // R1: whether letting go of a value of the type may put a block on a work list, as the C# emitter's `Listed` reads it: a block, a list
-// or a map of a chain (Chained), and a list, a map, a plain `data` value or a union that holds one, each plain `data` type read once
+// or a map of a chain (Chained), a function, whose variables may hold one, and a list, a map, a plain `data` value or a union that holds one, each plain `data` type read once
 // (`Seen`).
 bool Listed(Emit e, Type type) {
     e.Seen = Map<string, int>()
@@ -315,7 +319,7 @@ bool Listed(Emit e, Type type) {
 }
 
 bool ListedIn(Emit e, Type type) {
-    if IsBlock(e, type) {
+    if IsBlock(e, type) || IsFunction(type) {
         return true
     }
 
@@ -508,12 +512,27 @@ void OtherBody(Emit e, string key) {
         return
     }
 
+    if key.StartsWith("query.") {
+        QueryBody(e, key)
+        return
+    }
+
+    if key.StartsWith("sort") {
+        SortBody(e, key)
+        return
+    }
+
+    if key.StartsWith("env.") {
+        TakenBody(e, key)
+        return
+    }
+
     if key.StartsWith("via.") {
         ViaBody(e, key)
         return
     }
 
-    for kind in ["release.ends", "release.listed", "table", "last", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -538,6 +557,17 @@ void KindBody(Emit e, string kind, Type type) {
     if kind == "last" {
         Enlist(e, type)
         Close(e, "define internal void {name}(ptr %a0) \{")
+        return
+    }
+
+    if kind == "less" {
+        if IsNullable(e, type) {
+            NullableLess(e, type)
+        } else {
+            Line(e, "  ret i1 {SortsBefore(e, type, "%a0", "%a1")}")
+        }
+
+        Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
         return
     }
 
@@ -601,7 +631,12 @@ void KindBody(Emit e, string kind, Type type) {
     }
 
     if kind == "drop" {
-        if IsList(type) {
+        if type == TakenType() {
+            // F15, issue 829: the variables of a function of which one can hold a function, which their own function lets go of
+            ends = Got(e, "load ptr, ptr {Got(e, "getelementptr i64, ptr %a0, i64 1")}")
+            Line(e, "  call void {ends}(ptr %a0, i32 4)")
+            Line(e, "  ret void")
+        } else if IsList(type) {
             // R1: the end of a list of a chain that its work list gives, its items let go of in R1's walks, then its block freed, as the
             // C# emitter's `DropChained` ends it; the lists are worked off with a release under way (Drain)
             item = ItemType(e, type)
@@ -767,7 +802,7 @@ void Drain(Emit e) {
         }
     }
 
-    if drops.Count == 0 {
+    if drops.Count == 0 && !e.CountAt.ContainsKey("held.lists") {
         return
     }
 

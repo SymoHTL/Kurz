@@ -37,7 +37,7 @@ test "a pointer's type is its pointee's with `*`, which holds no counted referen
     check(Verdict("mut n = 1\nps = [&n]\nprint(ps.Contains(&n))\n") == "3 not supported")
     check(Verdict("mut n = 1\nps = [&n]\nprint(ps == ps)\n") == "3 not supported")
     check(Verdict("data Box(int* At, int N)\nmut n = 1\nb = Box(&n, 2)\nBox? c = b\nprint(b == c)\n") == "5 not supported")
-    check(ErrorText("data Box(int* At, int N)\nbool Same(Box? a, Box? b) => a == b\nprint(Same(null, null))\n") == "`==` on values that hold a raw pointer or a C function (D3, M9, R10, R17)")
+    check(ErrorText("data Box(int* At, int N)\nbool Same(Box? a, Box? b) => a == b\nprint(Same(null, null))\n") == "`==` on values that hold a function, a raw pointer, a C function or a value of a type parameter (D3, M9, F11, R10, R17, T19)")
     check(Verdict("mut m = Map<string, int*>()\nprint(m.Count)\n") == "1 not supported")
     check(ErrorText("union U(int*, string)\nU u = \"a\"\nprint(1)\n") == "a nullable type, a map, a raw pointer or a C function as a case of a named union")
     check(Verdict("mut n = 1\np = &n\nprint(&3)\n") == "3 syntax")

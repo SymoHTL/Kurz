@@ -97,13 +97,21 @@ string Written(Type type) {
     }
 
     cases = Cases(name)
+    if cases.Count < 2 && name.StartsWith("f(") && name.EndsWith(")") {
+        return WrittenFunction(name)
+    }
+
     if cases.Count < 2 {
         return string.Join(" | ", name.Split("|"))
     }
 
     mut each = List<string>()
     for c in cases {
-        each.Add(Written(WordType(c)))
+        if c.StartsWith("f(") {
+            each.Add("({Written(WordType(c))})")
+        } else {
+            each.Add(Written(WordType(c)))
+        }
     }
 
     return string.Join(" | ", each)

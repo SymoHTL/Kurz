@@ -1,6 +1,7 @@
 // K7, D16: the instance or the `data` value a method runs on, its `this`.
 Value This(Emit e) {
     self = e.Vars[Find(e, "this")]
+    self.Read = true
     mut kind = "ptr"
     if !IsClass(e, self.Type) || Fat(e, self.Type) {
         kind = Ir(self.Type)
@@ -121,9 +122,13 @@ Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
         r = TheRecord(e, owner)
         field = FieldIndex(r, name)
         if field >= 0 {
-            // F9, F11: a field called, out of sight first; none that stage 1 reads holds a function
+            // F9, F11: a field called, out of sight first
             if Hidden(e, owner, r.Fields[field]) {
                 return Fail(c.Line, "not-visible", NotVisible(owner, name))
+            }
+
+            if HoldsFunction(e, r.Fields[field].Type) {
+                return Unsupported(c.Line, FieldCall())
             }
 
             return Fail(c.Line, "type-mismatch", "`{name}` is a field of `{owner}` and no function, and cannot be called (F11)")
@@ -337,6 +342,10 @@ Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<
     self = root == "this"
     if !v.Mut {
         Called(e, c, f, args, "undef")
+        if IsTaken(v) {
+            return TakenChange(c.Line, root, "change it")
+        }
+
         if self {
             return Fail(c.Line, "mut-required", "`{name}` changes the value it is called on, and a method without `mut` changes nothing of the value it was called on (M5, D16)")
         }
@@ -464,6 +473,10 @@ void | Fail Showable(Emit e, Type type, int line) {
         return Fail(line, "no-text", "`{TypeName(type)}` has no text (A4, R19)")
     }
 
+    if IsFunction(type) {
+        return Fail(line, "no-text", "`{Written(type)}` has no text (A4, F7)")
+    }
+
     e.Seen = Map<string, int>()
     if HoldsAddress(e, type, true) {
         // R10: the C# checker says `not supported` to a raw pointer too, and `no-text` to an atomic (R19)
@@ -482,7 +495,7 @@ void | Fail Showable(Emit e, Type type, int line) {
     }
 }
 
-// R10, R17: whether a value of the type is or holds a raw pointer or a C function, each type walked once (`Seen`).
+// R10, R17, F7: whether a value of the type is or holds a raw pointer, a C function or a function, each type walked once (`Seen`).
 bool HoldsPointer(Emit e, Type type) => HoldsAddress(e, type, false)
 
 // R10, R17, R19: the walk of HoldsPointer, which counts a view of a word too where `views` says so.
@@ -491,8 +504,13 @@ bool HoldsAddress(Emit e, Type type, bool views) {
     match type {
         PtrOf => return true
         CFunOf => return true
+        FunOf => return true
         AtomOf => return views
         DataOf d => {
+            if e.Opaque.ContainsKey(d.Name) {
+                return true // T19: `==` on a value of a type parameter is not read, nor by the C# checker
+            }
+
             if !e.Seen.ContainsKey(d.Name) {
                 e.Seen[d.Name] = 1
                 for f in TheRecord(e, d.Name).Fields {
@@ -556,6 +574,8 @@ bool Holding(Emit e, Type type, bool texted) {
         MapOf m => found = Holding(e, KeyType(e, m.Key), texted) || Holding(e, KeyType(e, m.Value), texted)
         // R3: a `weak` reference names an instance, whose text the text of the value would show
         WeakOf => found = true
+        // F15: a function may hold one among the variables it took
+        FunOf => found = true
         else => found = false
     }
 
