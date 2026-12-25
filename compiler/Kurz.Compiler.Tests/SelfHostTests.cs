@@ -180,7 +180,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         var (ran, other) = BothBuilds(runs, others, Budget, () => clock.Elapsed,
             c =>
             {
-                var own = Run(c, Release(c));
+                var own = Run(c, headers[c], Release(c));
                 failures.Add(Mismatch(c, "the header", Cuts(own), RunVerdict(c, headers[c])));
                 // O6: the lines under a thrown value's error line, which no header names, held whole to this compiler's program of the
                 // same build, for every case that throws, whether the other build of it runs within the budget or not
@@ -189,7 +189,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                     failures.Add(Mismatch($"{c}, the text it throws", "this compiler", own, ThisCompilersRun(c, headers[c], Release(c))));
                 }
             },
-            c => failures.Add(Mismatch($"{c}, a {(Release(c) ? "test" : "release")} build", "this compiler", Run(c, !Release(c)),
+            c => failures.Add(Mismatch($"{c}, a {(Release(c) ? "test" : "release")} build", "this compiler", Run(c, headers[c], !Release(c)),
                 ThisCompilersRun(c, headers[c], !Release(c)))));
         clock.Stop();
 
@@ -4475,9 +4475,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
     /// <summary>
     /// Stage 1's build of a case, a release where <paramref name="release"/> says so, and the run of the program with the trace of the calls
-    /// off (<see cref="Toolchain.Run(string)"/>): its exit code and the lines of both its streams, or stage 1's failure to build it.
+    /// off (<see cref="RunOf"/>): its exit code and the lines of both its streams, or stage 1's failure to build it.
     /// </summary>
-    private List<string> Run(string relativePath, bool release)
+    private List<string> Run(string relativePath, CaseHeader header, bool release)
     {
         var directory = Path.Combine(stage1.Toolchain.Directory, "stage1-" + Name(relativePath));
         Directory.CreateDirectory(directory);
@@ -4491,7 +4491,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 return [$"stage 1 did not build it: exit {built}", .. Toolchain.Lines(refused)];
             }
 
-            return Ran(Toolchain.Run(executable));
+            return RunOf(relativePath, header, executable);
         }
         finally
         {
@@ -4517,12 +4517,22 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         var executable = stage1.Toolchain.Build(program, "kurz-" + Name(relativePath));
         try
         {
-            return Ran(Toolchain.Run(executable));
+            return RunOf(relativePath, header, executable);
         }
         finally
         {
             Toolchain.Remove([Path.GetDirectoryName(executable)!]);
         }
+    }
+
+    /// <summary>
+    /// E3, U35: the run of a case's program with the trace of the calls off, on one thread where the case's <c>threads: 1</c> line asks for it, and
+    /// with the log line of a crash left out where its <c>rules:</c> line names a rule of a crash, both as <see cref="RunTests"/> runs a case.
+    /// </summary>
+    private static List<string> RunOf(string relativePath, CaseHeader header, string executable)
+    {
+        var (code, written, error) = header.OneThread ? Toolchain.Run(executable, "0", "1") : Toolchain.Run(executable);
+        return Ran((code, written, RunTests.LeftOut(error, header.Rules, RunTests.CutCallees.Contains(relativePath))));
     }
 
     /// <summary>The SHA-256 of a file's bytes in lowercase hexadecimal digits, as the line <c>; object:</c> names an object's.</summary>

@@ -610,6 +610,10 @@ public sealed class CommandTests : IDisposable
         Assert.Equal(words, lines.Count(l => l == "@kz.cpu = global i64 0"));
         Assert.Equal(words, joined.Count(l => l == "@kz.cpu = internal global i64 0"));
 
+        // U24: the lowest level the runtime logs, which the start of a program with an actor stores
+        Assert.Equal(1, lines.Count(l => l == "@kz.log.lowest = global i32 6"));
+        Assert.Equal(1, joined.Count(l => l == "@kz.log.lowest = internal global i32 6"));
+
         // nothing else differs: the second form's text is the first's with the object's line, those definitions, that word and kz.main's
         // declaration, and of each function its first line alone (issue 961): stage 1 reads that text for every program, and no body of it
         var heads = new List<string>();
@@ -628,7 +632,8 @@ public sealed class CommandTests : IDisposable
         Assert.True(heads.Count * 2 < joined.Length, "the first form's text holds no bodies");
         Assert.Equal(1, lines.Count(l => l == "declare void @kz.main()"));
         var linkable = lines.Where((l, i) => i != 4 && l != "declare void @kz.main()").Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal)
-            .Replace("@kz.cpu = global ", "@kz.cpu = internal global ", StringComparison.Ordinal));
+            .Replace("@kz.cpu = global ", "@kz.cpu = internal global ", StringComparison.Ordinal)
+            .Replace("@kz.log.lowest = global ", "@kz.log.lowest = internal global ", StringComparison.Ordinal));
         Assert.Equal(heads.Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal)), linkable);
         Assert.Equal(heads.Count, lines.Length - 2);
         Assert.True(lines.Count(l => l.StartsWith("define internal ", StringComparison.Ordinal)) > 100, "the object made more than the functions a program calls linkable");
