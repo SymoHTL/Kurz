@@ -242,7 +242,7 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
             mut others = Map<string, int>()
             read = ParseProgram(Cursor(tokens, 0, first, CNames(tokens), false), mut others, parts)
             if read.Generics.Count > 0 {
-                return Unsupported(read.Generics[0].Of.Line, "a generic function in a folder a program uses")
+                return Unsupported(read.Generics[0].Of.Line, "a generic function or `data` type in a folder a program uses")
             }
 
             mut functions = whole.Functions

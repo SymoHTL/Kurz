@@ -635,7 +635,8 @@ List<Expr> ItemsOf(Expr x) {
     return items
 }
 
-// T27: whether each of the types is the one, or a `data` type derived from it (D6); a class beside one it derives from is `cannot-infer`.
+// T27: whether each of the types is the one, or a `data` type derived from it (D6); a class beside one it derives from is `cannot-infer`,
+// for which T27 infers the base: the C# compiler departs from the rule there (issue 929), and this one reads as it does.
 bool AllAre(Emit e, List<Type> types, Type one) {
     for t in types {
         if t != one && (IsClass(e, t) || !Inherits(e, t, one)) {
@@ -661,7 +662,7 @@ bool LiteralStands(Emit e, string written, string t, Type own) {
     return !Has(parts, TypeName(own))
 }
 
-// L10, L17, T27: the type two literals of one type parameter have together, the first alone where `a` is none.
+// L10, L17, T27: the type two literals of one type parameter have together, `b` alone where `a` is none.
 Type LiteralBoth(Type a, Type b) {
     if a == NoType() || a == b {
         return b
@@ -683,7 +684,7 @@ Type LiteralBoth(Type a, Type b) {
     return NoType()
 }
 
-// O4, T27: whether a type has the shape of a written one, whose parts Unify reads: a list, a map, or the same generic type.
+// O4, T27: whether a type has the shape of a written one, whose parts Unify reads: a list, a map, a function (F11), or the same generic type.
 bool SameShape(Emit e, string written, Type type) => (written.StartsWith("List<") && IsList(type)) || (written.StartsWith("Map<") && IsMap(type)) || (written.StartsWith("f(") && IsFunction(type)) || (IsGeneric(e, written) && Stem(TypeName(type)) == Stem(written))
 
 // T27: binds the type parameters inside a written type to the parts of an argument's type; a part bound already has to be the same.

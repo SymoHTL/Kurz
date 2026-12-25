@@ -78,7 +78,8 @@ Value | Fail EmitQuery(Emit e, Call m, Value list) {
 }
 
 // M7: a list a `mut` variable holds, read before an argument that is no lambda, which can run a call: held once more to the end of the
-// statement.
+// statement. The seed of `Aggregate` stands before the function and needs no such count: a `mut` argument in it, or in the function beside it,
+// that names the list's variable is refused in a larger expression, before the fold is written.
 void Borrowed(Emit e, Call m, Value list) {
     at = Find(e, Root(m.Args[0]))
     if at < 0 || !e.Vars[at].Mut || Arity(m.Args[m.Args.Count - 1]) >= 0 {
@@ -287,6 +288,7 @@ Value | Fail EmitAggregate(Emit e, Call m, Value list, Type item) {
         return Value(result, Got(e, "call {Ir(result)} {Query(e, "aggregate", item, item)}(ptr {list.Ir}, %kz.fn {f.Ir})"), false)
     }
 
+    // M7: the seed is borrowed past the function, whose `mut` argument that names the seed's variable is refused in a larger expression
     seed = Evaluate(e, m.Args[1], NoType())
     if seed.Type == NoType() || seed.Type == NullType() || seed.Type == VoidType() || IsVector(seed.Type) {
         return Unsupported(m.Line, "a seed of `Aggregate` of this type")
