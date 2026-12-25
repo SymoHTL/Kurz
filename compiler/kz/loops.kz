@@ -47,7 +47,7 @@ void | Fail Gave(Emit e, Loop l, int line) {
 }
 
 // C12: a label that a loop around this one carries is `duplicate-label`, and one that shares its name with a variable in sight or a function
-// `label-shares-name`, both at the loop's line, as the C# checker's `CheckLabel` gives them.
+// `label-shares-name`, both at the loop's line, as the C# checker's `CheckLabel` gives them. NameAllowed refuses a variable declared inside.
 void | Fail LabelAllowed(Emit e, Stmt s) {
     mut label = ""
     mut line = 0

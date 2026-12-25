@@ -46,6 +46,19 @@ test "a jump by a label leaves or goes on with the loop that carries it (C12)" {
     check(Verdict("a: for i in 1..2 \{\n    print(i)\n}\na: for i in 1..2 \{\n    print(i)\n}\n") == "ok true")
     check(Verdict("n = 1\nn: loop \{\n    break\n}\nprint(n)\n") == "2 label-shares-name")
     check(Verdict("int F() => 1\nF: loop \{\n    break\n}\nprint(F())\n") == "2 label-shares-name")
+    // a variable declared inside a loop whose label has its name: by its value, by its type, a loop's and a pattern's
+    check(Verdict("a: for i in 1..2 \{\n    a = i\n    print(a)\n}\n") == "2 label-shares-name")
+    check(Verdict("a: for i in 1..2 \{\n    int a = i\n    print(a)\n}\n") == "2 label-shares-name")
+    check(Verdict("a: for i in 1..2 \{\n    for a in 1..2 \{\n        print(a + i)\n    }\n}\n") == "2 label-shares-name")
+    check(Verdict("int | string v = 1\na: for i in 1..2 \{\n    match v \{\n        int a => print(a + i)\n        string s => print(s)\n    }\n}\n") == "4 label-shares-name")
+    // the loop's own variable, one after the loop and a lambda's parameter share it with no label around them
+    check(Verdict("a: for a in 1..2 \{\n    print(a)\n}\n") == "ok true")
+    check(Verdict("a: for i in 1..2 \{\n    print(i)\n}\na = 1\nprint(a)\n") == "ok true")
+    check(Verdict("a: for i in 1..2 \{\n    f = (int a) => a + i\n    print(f(1))\n}\n") == "ok true")
+    // from an arm of a postfix `else`
+    of = "data Big\nint | Big Of(int n) \{\n    if n > 1 \{\n        return Big\n    }\n    return n\n}\n"
+    check(Verdict("{of}a: for i in 0..3 \{\n    for k in 0..3 \{\n        print(Of(i + k) else \{ Big => break a })\n    }\n}\n") == "ok true")
+    check(Verdict("{of}a: for i in 0..3 \{\n    for k in 0..3 \{\n        n = Of(i + k) else \{ Big => continue a }\n        print(n)\n    }\n}\n") == "ok true")
     check(Verdict("loop \{\n    continue up\n}\n") == "2 unknown-label")
     check(Verdict("a: print(1)\n") == "1 label-not-loop")
     check(Verdict("x = a: loop \{\n    break a 1\n} + 1\nprint(x)\n") == "1 label-not-loop")
