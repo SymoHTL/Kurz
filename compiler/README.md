@@ -558,8 +558,9 @@ type stage 1 does not read, is `not supported` *(assumed: the option, its spelli
 
 `--library`, a word of `check` alone, says that the file is the standard library's own source (W1): the types it declares are the ones a program
 sees with no declaration, so that it sees no other of their names, and a stream has the members `SetNoDelay` and `WriteWithin` there,
-which a program has not (`unknown-name`). Stage 1 reads `std/std.kz` so up to its `retry`, whose template, and that of `every`, it does not
-read, and `SelfHostTests` checks that much of the file with the files of each system and processor as the folder `sys` *(assumed: the option and its
+which a program has not (`unknown-name`). An intrinsic of a class the target cannot have is read there without a test around it in its own
+function, which another function of the file may make, while a program with one is `not supported` (R18). Stage 1 reads `std/std.kz` so up to its `retry`, whose template, and that of `every`, it does not
+read, and `SelfHostTests` checks that much of the file with the files of each system and processor as the folder `sys`, for 64-bit Arm with a runtime text whose assembler has no Intel syntax *(assumed: the option and its
 spelling)*.
 
 The files `build` and `ir` are given are one program (F10), read in the order given, which the caller makes the order of their paths, the one `kurz build`

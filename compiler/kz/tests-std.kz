@@ -31,6 +31,13 @@ test "a stream's SetNoDelay and WriteWithin are the library's own, and unknown t
     check(LibraryVerdict("void F(TcpStream s) \{\n    s.SetNoDelay(1) else \{ IoError e => print(e.Code) }\n}\nprint(1)\n") == "2 not supported")
 }
 
+test "the library checked by itself holds an intrinsic of a class the target cannot have, which a test in another function guards (R18, W1)" {
+    text = "int F(Vector128<int> v) \{\n    mut n = 0\n    raw \{\n        n = Arm.AdvSimd.Add(v, v).GetElement(2)\n    }\n    return n\n}\nprint(F(Vector128.Create(1)))\n"
+    check(LibraryVerdict(text) == "ok true")
+    check(Verdict(text) == "4 not supported")
+    check(LibraryVerdict("int F(Vector128<int> v) => Arm.AdvSimd.Add(v, v).GetElement(2)\nprint(F(Vector128.Create(1)))\n") == "1 intrinsic-unguarded")
+}
+
 test "a trim over ASCII's whitespace tells the standard library so, and takes no argument (X4)" {
     check(Writes("print(\" a \".TrimAscii())\n", " = call i64 @\"std.TrimEnd.\"(ptr ") && Writes("print(\" a \".TrimAscii())\n", ", i1 true)") && !Writes("print(\" a \".Trim())\n", "i1 true)"))
     check(!Writes("print(\" a \".TrimStartAscii())\n", "call i64 @\"std.TrimEnd.\"(") && !Writes("print(\" a \".TrimEndAscii())\n", "call i64 @\"std.TrimStart.\"("))
