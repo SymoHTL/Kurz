@@ -4,7 +4,7 @@
 // (IsBlock), a `data` value with a field that holds one, a union with a case that holds one; a function (F15), whose block holds the variables
 // it took. A literal string holds none, which the count of its bytes says at run time (T15).
 bool Counted(Emit e, Type type) {
-    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) || IsFunction(type) || IsHandle(type) || type == CommandType() {
+    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) || IsFunction(type) || IsResource(type) {
         return true
     }
 
@@ -60,8 +60,8 @@ void Retained(Emit e, Value v) {
         return
     }
 
-    if IsHandle(v.Type) {
-        // S5: the functions the C# emitter writes for every kind of handle
+    if IsHandle(v.Type) || v.Type == ChildType() {
+        // S5, S19: the functions the C# emitter writes for every kind of handle, whose block holds its count where a child's does
         Line(e, "  call void {Fn(e, "retain.File")}(ptr {v.Ir})")
         return
     }
@@ -89,6 +89,11 @@ void Released(Emit e, Value v) {
 
     if IsHandle(v.Type) {
         Line(e, "  call void {Fn(e, "release.File")}(ptr {v.Ir})")
+        return
+    }
+
+    if v.Type == ChildType() {
+        Line(e, "  call void {Fn(e, "release.ChildProcess")}(ptr {v.Ir})")
         return
     }
 

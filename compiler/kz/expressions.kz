@@ -413,6 +413,11 @@ Value | Fail MemberOfValue(Emit e, Member m, Value target) {
         return Fail(m.Line, "unknown-name", "a `Command` has no member `{m.Id}` (V10)")
     }
 
+    if target.Type == ChildType() {
+        held = ChildMember(e, m, target)
+        return Narrowed(e, m, held)
+    }
+
     if IsList(target.Type) {
         if m.Id == "Pointer" {
             return ListPointer(e, target, m.Line)

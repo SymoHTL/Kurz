@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1323;
+    private static readonly int Floor = 1329;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1349,6 +1349,111 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         mut round = 0
         while round < {{rounds}} {
             total = total + Round(round % 10)
+            round = round + 1
+        }
+
+        print(total)
+        """;
+
+    /// <summary>
+    /// S19, R1: a program stage 1 builds lets go once of every child it started, of the handles of its pipes and of the strings they hold, under
+    /// the fenced allocator and behind the count, as <see cref="A_program_stage_1_builds_lets_go_of_every_command_it_made_once"/> holds it for
+    /// commands: a child in a variable, a class's field, a <c>data</c> value and the items of a list, one in a value that may be <c>null</c>, which
+    /// a lambda takes and which is killed, one whose output is gathered, and a start that fails. Each child is <c>sort</c>, which Linux and Windows
+    /// both have; three rounds under the fence and ten behind the count, and this compiler's program of it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_child_it_started_once()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 3, 19), ("counted", ListTests.Bytes(), 10, 60) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Children(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("children.kz", Children(10)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 60"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-children"))));
+    }
+
+    private static string Children(int rounds) => $$"""
+        class Job(ChildProcess Child, int Id)
+
+        data Held(ChildProcess Child, string Name)
+
+        ChildProcess | IoError Started(string word) => Command.New("sort").Stdin(Stdio.Piped).Stdout(Stdio.Piped).Env("NAME", word).Spawn()
+
+        int | IoError Fed(ChildProcess child, string text) {
+            match child.Stdin {
+                File input => {
+                    input.Write(text.Bytes)
+                    input.Close()
+                    return 1
+                }
+                null => return 0
+            }
+        }
+
+        int | IoError | ExitError Round(int n) {
+            mut kept = 0
+            first = Started("one{n}")
+            kept = kept + Fed(first, "b{n}")
+            job = Job(first, n)
+            held = Held(job.Child, "p{n}")
+            out = held.Child.WaitWithOutput()
+            if out.Stdout.Count > 1 {
+                kept = kept + 1
+            }
+
+            mut ChildProcess? maybe = null
+            if n % 2 == 0 {
+                maybe = Started("two{n}")
+            }
+
+            if maybe != null {
+                end = maybe.Stdin
+                id = () => maybe.Id > 0
+                maybe.Kill()
+                maybe.Wait() else {
+                    IoError x => print(x)
+                    ExitError x => kept = kept + 1
+                }
+                if id() && end != null {
+                    kept = kept + 1
+                }
+            }
+
+            match Command.New("no-such-program-{n}").Arg("x").Spawn() {
+                ChildProcess c => print(c.Id)
+                IoError x => {
+                    if x.Kind == IoKind.NotFound {
+                        kept = kept + 1
+                    }
+                }
+            }
+
+            mut cs = [first]
+            third = Started("three{n}")
+            cs.Add(third)
+            cs[0] = third
+            for c in cs {
+                c.Wait()
+                kept = kept + 1
+            }
+
+            return kept
+        }
+
+        int Failed(string why) {
+            print(why)
+            return 0
+        }
+
+        mut total = 0
+        mut round = 0
+        while round < {{rounds}} {
+            total = total + Round(round) else {
+                IoError x => Failed("{x}")
+                ExitError x => Failed("{x}")
+            }
             round = round + 1
         }
 

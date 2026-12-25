@@ -1,0 +1,47 @@
+// ---- a child beside the program (S19) ----------------------------------------------------------------------------------------------
+
+// A program that spawns `cat` with its three streams piped and runs `body` on the child, `child`, in a function that hands on every error.
+string Spawned(string body) => "void | IoError | ExitError Go() \{\n    child = Command.New(\"cat\").Stdin(Stdio.Piped).Stdout(Stdio.Piped).Spawn()\n{body}}\nGo() else \{\n    IoError x => print(x)\n    ExitError x => print(x)\n}\n"
+
+test "Spawn starts a child by the runtime's CommandSpawn, or gives the IoError of its SpawnFailure (S19, S21)" {
+    program = Spawned("    print(child.Id)\n")
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call i64 @\"rt.sys.CommandSpawn.\"(ptr "))
+    check(Writes(program, " = call %\"d.IoError\" @\"rt.sys.SpawnFailure.\"(ptr "))
+    check(Writes(program, "(i64 72)"))
+    check(Verdict(program.Replace("Spawn()", "Spawn(1)")) == "2 argument-mismatch")
+}
+
+test "a child's members: its number, its ends of the pipes, Wait, WaitWithOutput and Kill (S19)" {
+    ends = Spawned("    print(child.Stdin == null)\n    print(child.Stdout == null)\n    print(child.Stderr == null)\n")
+    check(Verdict(ends) == "ok true")
+    waits = Spawned("    child.Kill()\n    child.Wait()\n    o = child.WaitWithOutput()\n    print(o.Status.Code)\n")
+    check(Verdict(waits) == "ok true")
+    check(Writes(waits, "@\"rt.sys.ChildKill.\"(ptr ") && Writes(waits, "@\"rt.sys.ChildWait.\"(ptr ") && Writes(waits, "@\"rt.sys.ChildWaitWithOutput.\"(ptr "))
+    check(Writes(waits, ", ptr @\"try.reader\", ptr "))
+    check(Verdict(Spawned("    child.Wait(1)\n")) == "3 argument-mismatch" && Verdict(Spawned("    child.Kill(9)\n")) == "3 argument-mismatch")
+    check(Verdict(Spawned("    child.Stop()\n")) == "3 unknown-name" && ErrorText(Spawned("    child.Stop()\n")) == "a `ChildProcess` has no member `Stop` to call (S19, V10)")
+    check(Verdict(Spawned("    print(child.Name == null)\n")) == "3 unknown-name")
+    // the end of a pipe may be `null`, and is read after a check
+    check(Verdict(Spawned("    child.Stdin.Close()\n")) == "3 nullable-unchecked")
+    check(Verdict(Spawned("    if child.Stdin != null \{\n        child.Kill()\n        child.Stdin.Close()\n    }\n")) == "ok true")
+    // an assignment of the child ends what the test of its stream showed (N7)
+    changed = Spawned("    if child.Stdin != null \{\n        child = Command.New(\"true\").Spawn()\n        child.Stdin.Close()\n    }\n")
+    check(Verdict(changed.Replace("    child = Command.New(\"cat\")", "    mut child = Command.New(\"cat\")")) == "5 nullable-unchecked")
+    check(Verdict("void Stop(ChildProcess? c) \{\n    c.Stop()\n}\nStop(null)\n") == "2 nullable-unchecked" && Verdict("void Stop(Command? c) \{\n    c.Shell()\n}\nStop(null)\n") == "2 nullable-unchecked")
+}
+
+test "a child is a value its holders share, let go of by the runtime's release (S19, R1)" {
+    held = "class Job(ChildProcess C)\n{Spawned("    j = Job(child)\n    xs = [child, j.C]\n    print(xs.Count)\n")}"
+    check(Verdict(held) == "ok true")
+    check(Writes(held, "  call void @\"release.ChildProcess\"(ptr "))
+    check(Verdict(Spawned("    end = () => child.Id\n    print(end())\n")) == "ok true")
+}
+
+test "a child has no text and takes no ==, and its type has no functions (A4, X14, V10)" {
+    check(Verdict(Spawned("    print(child)\n")) == "3 no-text" && Verdict(Spawned("    print(\"\{child}\")\n")) == "3 no-text")
+    check(Verdict(Spawned("    print(child == child)\n")) == "3 type-mismatch")
+    check(Verdict(Spawned("    xs = [child]\n    print(xs.Contains(child))\n")) == "4 type-mismatch")
+    check(Verdict("print(ChildProcess.New(\"x\") == null)\n") == "1 unknown-name" && Verdict("print(ChildProcess(\"x\") == null)\n") == "1 unknown-name")
+    check(ErrorText("print(ChildProcess(\"x\") == null)\n") == "`ChildProcess` is a type with no functions: a command's `Spawn()` starts a child (S19, V10)")
+}

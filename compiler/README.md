@@ -420,7 +420,8 @@ function of a module the same one: on Windows LLVM reads the attribute's value a
 frame larger than a page. The harness also runs a command, with every member of a `Command` that has a function of its own and with
 `Output()` and `Status()`, so that the module holds `rt.common.CommandNew.`, `rt.common.CommandAdd.`, `rt.common.CommandArgs.`,
 `rt.common.CommandInput.`, `rt.common.CommandInputText.`, `rt.common.CommandStream.`, `rt.common.CommandTimeout.`, `rt.sys.CommandOutput.` and
-`rt.sys.CommandStatus.`, and writes a file,
+`rt.sys.CommandStatus.`, and spawns one, kills the child and waits for it both ways (S19), so that it holds `rt.sys.CommandSpawn.`,
+`rt.sys.SpawnFailure.`, `rt.sys.ChildKill.`, `rt.sys.ChildWait.`, `rt.sys.ChildWaitWithOutput.`, `try.reader` and `release.ChildProcess`, and writes a file,
 `File.WriteAll(s, b)`, so that it holds `rt.sys.OpenFile.`, `rt.sys.WriteFile.`, `rt.sys.WriteHandle.` on Windows, where
 kernel32's `WriteFile` takes that name (R16), and `rt.sys.CloseFile.`, and uses a file, a listener and a stream as values, so that it holds the
 functions of a handle's count, `retain.File` and `release.File`, of its calls in flight, `enter.handle`, `leave.handle`, `close.handle` and
@@ -1047,7 +1048,8 @@ two strings, of a `char` and a string or of two `char`s (X5), each with `argumen
 `Command.New(program)`, a value a variable, a field, a parameter and an item hold (S17): its members `Arg`, `Args`, `Dir`, `Env`, `EnvRemove`,
 `EnvClear`, `Stdin`, `Stdout`, `Stderr`, `Input` of bytes or of a string and `Timeout`, each a command with one more part, appended to the
 block in place where no other value holds it, else to a copy (S19, S20, M3); `Output()` and `Status()`, the unions of the success, `IoError` and
-`ExitError` the runtime gives (S18, S21); and the text of an `ExitError`. A command has no text (`no-text`), takes no `==` and no `<`, and is not
+`ExitError` the runtime gives (S18, S21); the text of an `ExitError`; and `Spawn()`, a `ChildProcess` or the `IoError` of the start, a value its
+holders share, with its `Id`, its `Stdin`, `Stdout` and `Stderr`, each a `File` or `null`, and `Wait()`, `WaitWithOutput()` and `Kill()` (S19). A command has no text (`no-text`), takes no `==` and no `<`, and is not
 copied while an argument changes its variable (M7); `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `Stdio`, `ProcessOutput` and `ExitError`
 are declared as the C# checker declares the types every file sees, after the file's own. It reads the line `; types:` of the
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
@@ -1118,8 +1120,7 @@ a union with generic parameters, one that holds itself through lists alone, with
 reads since issue 823, a file whose unions have more than one error among
 them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
-among its cases, a string's `Chars` as a list and a conversion to a `char`, which the C# compiler does not read either, `string.Join` of other than a string or a `char` and a list of strings, `Spawn()` of a
-`Command` and its `ChildProcess` (S19), a case of a union whose number is past 255, a list's
+among its cases, a string's `Chars` as a list and a conversion to a `char`, which the C# compiler does not read either, `string.Join` of other than a string or a `char` and a list of strings, a case of a union whose number is past 255, a list's
 `IndexOf` of a run of items, a member that changes a list or a map after `?.` or in a chain, of an item, of an entry, of a field a method of a
 `data` type names alone or on a path through one of them, through a call's value or through a `weak` reference, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map
 on the chain's path or the variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)`
@@ -1184,7 +1185,9 @@ whole the system's `OpenFile`, `WriteFile`, `WriteHandle` on Windows, and `Close
 a join, a split and a replace the standard library's `Sha256Hash`, `HexEncode`, `Join`, `Split` and `Replace` (H1, H2, X5, X6).
 Of a command it calls the runtime's `CommandNew`, `CommandArgs` and `CommandInput`, the system's `CommandOutput`, whose union holds
 the tags the line `; types:` names, and the runtime's `WaitCut`; the kind of an `IoError` that union holds, an `i8` where the C#
-emitter lays it out, it widens in place to its own `i32` (S17, S18).
+emitter lays it out, it widens in place to its own `i32` (S17, S18). Of a child it calls the system's `CommandSpawn`, `SpawnFailure`,
+`ChildWait`, `ChildWaitWithOutput` and `ChildKill`, and `try.reader` and `release.ChildProcess`, the functions the C# emitter writes, and
+lays its block out as that emitter does (S19).
 Of a map it calls the functions of the standard library the C# emitter calls, `MapNew`, `MapKeys`, `MapHash`, `MapFastHash`,
 `MapRoom`, `MapControl`, `MapSlots`, `MapLongLookup`, `MapRehashMark`, `MapRehashPlace`, `MapEmpty`, `MapAdded`, `MapTripped`,
 `MapSwitched`, `MapGrow`, `MapGrown`, `MapCount`, `MapRetain`, `MapRelease`, `MapFree`, `MapShared`, `MapCopy`, `MapErase`,

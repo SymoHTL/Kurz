@@ -716,7 +716,9 @@ public static partial class Command
     /// <c>rt.sys.ErrorCode.</c>, the kind and the number of its failure (S1), and <c>rt.common.WaitCut.</c>, a call a deadline cut; and the
     /// SHA-256 of bytes and their hexadecimal digits (H1, H2), <c>std.Sha256Hash.</c> and <c>std.HexEncode.</c>; a command run (S17, S18),
     /// <c>rt.common.CommandNew.</c>, the functions that append its members, <c>rt.common.CommandAdd.</c> and <c>rt.common.CommandArgs.</c>
-    /// among them, and <c>rt.sys.CommandOutput.</c> and <c>rt.sys.CommandStatus.</c>, which each give a union of the runtime's types; a file written whole (S6), <c>rt.sys.OpenFile.</c>, <c>rt.sys.WriteFile.</c>, on Windows <c>rt.sys.WriteHandle.</c>, and
+    /// among them, and <c>rt.sys.CommandOutput.</c> and <c>rt.sys.CommandStatus.</c>, which each give a union of the runtime's types, and a child beside
+    /// the program (S19), <c>rt.sys.CommandSpawn.</c>, <c>rt.sys.SpawnFailure.</c>, <c>rt.sys.ChildWait.</c>, <c>rt.sys.ChildWaitWithOutput.</c>,
+    /// <c>rt.sys.ChildKill.</c>, <c>try.reader</c> and <c>release.ChildProcess</c>; a file written whole (S6), <c>rt.sys.OpenFile.</c>, <c>rt.sys.WriteFile.</c>, on Windows <c>rt.sys.WriteHandle.</c>, and
     /// <c>rt.sys.CloseFile.</c>;
     /// and the strings of a list joined (X6), <c>std.Join.</c>; a string split (X5), <c>std.Split.</c>;
     /// and a part of a string replaced (X5), <c>std.Replace.</c>; and a string appended to in place (X16), <c>std.ListHasRoomFor.</c>,
@@ -780,6 +782,9 @@ public static partial class Command
         + "match File.WriteAll(s, b) {\n    IoError x => print(x.Code)\n    else => print(0)\n}\n"
         + "match Command.New(s).Args(ys).Input(b).Input(s).Stdout(Stdio.Null).Timeout(1s).Output() {\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x.Code)\n    ExitError x => print(x.Program)\n}\n"
         + "Command.New(s).Arg(s).Status() else {\n    IoError x => print(x.Code)\n    ExitError x => print(x.Program)\n}\n"
+        + "match Command.New(s).Spawn() {\n    ChildProcess p => {\n        p.Kill() else { IoError x => print(x.Code) }\n"
+        + "        p.Wait() else {\n            IoError x => print(x.Code)\n            ExitError x => print(x.Program)\n        }\n"
+        + "        match p.WaitWithOutput() {\n            ProcessOutput o => print(o.Status.Code)\n            IoError x => print(x.Code)\n            ExitError x => print(x.Program)\n        }\n    }\n    IoError x => print(x.Code)\n}\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n"
         + "if args.Count < n {\n    throw s\n}\n";
 
@@ -991,6 +996,7 @@ public static partial class Command
     /// The module of <c>kurz runtime-ir --object</c> (section 2, the owner, 2026-12-13, "Compile once, link"): <paramref name="ir"/>, the module
     /// a build emits for <see cref="RuntimeHarness"/>, with the definition of <c>kz.main</c>, from <paramref name="start"/> to
     /// <paramref name="stop"/>, made a declaration, which the module linked to the object defines, and each function that definition calls,
+    /// each helper it hands on by its address,
     /// and each function a helper of the emitter's that it reaches through such helpers calls (<see cref="IsHelper"/>), and those of
     /// <see cref="Emitter.LibraryCalls"/>, defined without
     /// <c>internal</c>, so that the other module links to it by its name, which carries the line of its declaration. Every
@@ -1006,6 +1012,8 @@ public static partial class Command
         // added, is one a program of the compiler written in Kurz calls itself: each helper reached is walked for what it calls
         var definitions = InternalDefinition().Matches(ir).ToDictionary(m => m.Groups["name"].Value, m => m.Index, StringComparer.Ordinal);
         called.UnionWith(definitions.Keys.Where(d => Emitter.LibraryCalls.Any(n => d.StartsWith($"\"rt.sys.{n}.", StringComparison.Ordinal))));
+        // a helper it hands to a function of the runtime, as the wait for a child's output takes the one that tries a reader's lock (S19)
+        called.UnionWith(Handed().Matches(ir[start..stop]).Select(m => m.Groups["name"].Value).Where(n => IsHelper(n) && definitions.ContainsKey(n)));
         var helpers = new Queue<string>(called.Where(IsHelper));
         while (helpers.TryDequeue(out var helper))
         {
@@ -1037,6 +1045,10 @@ public static partial class Command
     /// <summary>The function a <c>call</c> of the IR calls by its name: <c>call void @"rt.common.Print.292"(</c>.</summary>
     [GeneratedRegex(@"\bcall [^@\n]*@(?<name>""[^""\n]+""|[\w.$]+)\(")]
     private static partial Regex Callee();
+
+    /// <summary>A function or a global of the IR an argument names by its address: <c>ptr @"try.reader"</c>.</summary>
+    [GeneratedRegex(@"\bptr @(?<name>""[^""\n]+""|[\w.$]+)")]
+    private static partial Regex Handed();
 
     /// <summary>The definition of a function with internal linkage, at the start of its line, and its name.</summary>
     [GeneratedRegex(@"^define internal (?<rest>[^@\n]*@(?<name>""[^""\n]+""|[\w.$]+)\()", RegexOptions.Multiline)]

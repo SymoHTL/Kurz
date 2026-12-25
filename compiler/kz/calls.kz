@@ -238,6 +238,10 @@ Value | Fail CallOf(Emit e, Call c) {
         return Fail(c.Line, "unknown-name", "no `Command` is visible here (V10)")
     }
 
+    if c.Callee == "ChildProcess" && at < 0 {
+        return Fail(c.Line, "unknown-name", NoFunctions())
+    }
+
     if at < 0 {
         return Unsupported(c.Line, "a call of a name that is no function of the file")
     }

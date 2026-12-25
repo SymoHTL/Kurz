@@ -36,10 +36,9 @@ test "each member of a command appends to it by the runtime's function for it (S
     check(Verdict(Ended("Command.New(\"cc\").Input(1)")) == "1 argument-mismatch" && Verdict(Ended("Command.New(\"cc\").Input()")) == "1 argument-mismatch")
     check(Verdict(Ended("Command.New(\"cc\").Input(null)")) == "1 type-mismatch" && Verdict(Ended("Command.New(\"cc\").Input(text: \"x\")")) == "ok true" && Verdict(Ended("Command.New(\"cc\").Input(bytes: \"x\")")) == "1 argument-mismatch")
     check(Verdict(Ended("Command.New(1)")) == "1 type-mismatch" && Verdict(Ended("Command.New(\"cc\").Timeout(1)")) == "1 type-mismatch")
-    // a name the type does not have, and the child beside the program, which is not read
+    // a name the type does not have
     check(Verdict(Ended("Command.New(\"cc\").Shell(\"x\")")) == "1 unknown-name" && ErrorText(Ended("Command.New(\"cc\").Shell(\"x\")")) == "a `Command` has no member `Shell` (S17 to S21, V10)")
     check(ErrorText("print(Command.Of(\"cc\") == null)\n") == "`Command` has no function `Of` (S17, V10)")
-    check(Verdict("match Command.New(\"cc\").Spawn() \{\n    IoError x => print(x)\n    else => print(2)\n}\n") == "1 not supported")
 }
 
 test "Status gives a void success beside the two errors, by the runtime's CommandStatus (S21)" {

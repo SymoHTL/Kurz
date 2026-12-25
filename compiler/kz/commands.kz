@@ -5,8 +5,8 @@
 // called on it copies where another value holds it too, as a list's `Add` does (M3).
 Type CommandType() => Prim("Command")
 
-// A4: whether a value of the type has no text since it is or holds a handle (S5) or a command (S17), at any depth.
-bool Textless(Emit e, Type type) => HoldsHandle(e, type) || Holds(e, type, CommandType())
+// A4: whether a value of the type has no text since it is or holds a handle (S5), a command (S17) or a child (S19), at any depth.
+bool Textless(Emit e, Type type) => HoldsHandle(e, type) || Holds(e, type, CommandType()) || Holds(e, type, ChildType())
 
 // S17, S19, S20: the members of a command that give a new one.
 bool IsCommandStep(string callee) => [".Arg", ".Args", ".Dir", ".Env", ".EnvRemove", ".EnvClear", ".Stdin", ".Stdout", ".Stderr", ".Input", ".Timeout"].Contains(callee)
@@ -173,7 +173,7 @@ Value | Fail CommandCall(Emit e, Call m, Value target) {
     }
 
     if id == "Spawn" {
-        return Unsupported(m.Line, "`Spawn()` of a `Command`, a child beside the program (S19)")
+        return ChildStarted(e, m, target.Ir)
     }
 
     if !IsCommandStep(m.Callee) {

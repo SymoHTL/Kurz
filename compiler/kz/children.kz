@@ -1,0 +1,280 @@
+// ---- a child beside the program (S19) ----------------------------------------------------------------------------------------------
+
+// S19: a value of `ChildProcess` is the address of a block every copy of the value holds, laid out as the C# emitter's `EmitSpawn` lays it
+// out: its count at 0, the handles of the program's ends of its three streams from 8, null where the command did not pipe one, the
+// program's path at 32, and from 48 the state the runtime reads: the child's number, whether it was waited for, the deadline of its bound
+// at 56, the status at 64, and on Windows the handle of its process at 68. The function that lets go of the block is the one the C#
+// emitter writes, which stage 1 calls in the runtime's IR (Wanted).
+long ChildSize() => 72
+
+Type ChildType() => Prim("ChildProcess")
+
+// Whether a value of the type stands for something of the system the program holds by a block: a file, a socket (S5), a command (S17) or a
+// child (S19), none of which has a text or an `==`.
+bool IsResource(Type type) => IsHandle(type) || type == CommandType() || type == ChildType()
+
+// V10: the words of a call by the type's own name.
+string NoFunctions() => "`ChildProcess` is a type with no functions: a command's `Spawn()` starts a child (S19, V10)"
+
+// S19, S21: `Spawn()` on the command whose block is `run`, by the runtime's `CommandSpawn`, which writes the child's number, the three
+// descriptors, -1 for none, what failed at 16, the process's handle on Windows at 20 and the deadline at 24: the child, each end a `File`
+// of its own whose path is the program, or the `IoError` of the runtime's `SpawnFailure`, its kind widened as KindWidened widens one.
+Value | Fail ChildStarted(Emit e, Call m, string run) {
+    CommandGiven(e, m, List<Param>())
+    mut cases = List<Type>()
+    cases.Add(ChildType())
+    cases.Add(RecordType("IoError"))
+    whole = UnionType(e, cases)
+    result = NewSlot(e, Ir(whole))
+    spawned = NewSlot(e, "[4 x i64]")
+    r = Got(e, "call i64 {Fn(e, "rt.sys.CommandSpawn.")}(ptr {run}, ptr {spawned})")
+    failed = Label(e)
+    started = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {r}, 0")}, label %{failed}, label %{started}")
+
+    Open(e, failed)
+    at = Got(e, "load i32, ptr {HandlePart(e, spawned, 16)}")
+    error = Got(e, "call %\"d.IoError\" {Fn(e, "rt.sys.SpawnFailure.")}(ptr {run}, i64 {r}, i32 {at})")
+    kind = Got(e, "zext i8 {Got(e, "extractvalue %\"d.IoError\" {error}, 0")} to i32")
+    code = Got(e, "extractvalue %\"d.IoError\" {error}, 1")
+    path = Got(e, "extractvalue %\"d.IoError\" {error}, 2")
+    record = Ir(RecordType("IoError"))
+    withKind = Got(e, "insertvalue {record} undef, i32 {kind}, 0")
+    withCode = Got(e, "insertvalue {record} {withKind}, i32 {code}, 1")
+    value = Got(e, "insertvalue {record} {withCode}, %kz.str {path}, 2")
+    Line(e, "  store {Ir(whole)} {MakeUnion(e, whole, RecordType("IoError"), value)}, ptr {result}")
+    Line(e, "  br label %{done}")
+
+    Open(e, started)
+    program = Got(e, "load %kz.str, ptr {ItemsOf(e, run)}")
+    child = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {ChildSize()})")
+    Line(e, "  store i64 1, ptr {child}")
+    for stream in 0..<3 {
+        fd = Got(e, "load i32, ptr {HandlePart(e, spawned, 4 + stream * 4)}")
+        place = HandlePart(e, child, 8 + stream * 8)
+        Line(e, "  store ptr null, ptr {place}")
+        piped = Label(e)
+        after = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp sge i32 {fd}, 0")}, label %{piped}, label %{after}")
+        Open(e, piped)
+        Line(e, "  store ptr {HandleMade(e, Got(e, "sext i32 {fd} to i64"), program)}, ptr {place}")
+        Line(e, "  br label %{after}")
+        Open(e, after)
+    }
+
+    Retained(e, Value(StringType(), program, false))
+    Line(e, "  store %kz.str {program}, ptr {HandlePart(e, child, 32)}")
+    Line(e, "  store i32 {Got(e, "load i32, ptr {spawned}")}, ptr {HandlePart(e, child, 48)}")
+    Line(e, "  store i32 0, ptr {HandlePart(e, child, 52)}")
+    Line(e, "  store i64 {Got(e, "load i64, ptr {HandlePart(e, spawned, 24)}")}, ptr {HandlePart(e, child, 56)}")
+    Line(e, "  store i32 0, ptr {HandlePart(e, child, 64)}")
+    if e.Rt.Windows {
+        Line(e, "  store i32 {Got(e, "load i32, ptr {HandlePart(e, spawned, 20)}")}, ptr {HandlePart(e, child, 68)}")
+    }
+
+    Line(e, "  store {Ir(whole)} {MakeUnion(e, whole, ChildType(), child)}, ptr {result}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(whole, Got(e, "load {Ir(whole)}, ptr {result}"), false)
+}
+
+// S19: whether the name is one of a child's three ends of a pipe.
+bool IsStream(string id) => id == "Stdin" || id == "Stdout" || id == "Stderr"
+
+// S19: a member of a child read and not called: its number, and the program's end of a stream, `null` where the command did not pipe it,
+// which the child holds.
+Value | Fail ChildMember(Emit e, Member m, Value target) {
+    if m.Id == "Id" {
+        return Value(IntType(), Got(e, "load i32, ptr {HandlePart(e, target.Ir, 48)}"), false)
+    }
+
+    if !IsStream(m.Id) {
+        return Fail(m.Line, "unknown-name", "a `ChildProcess` has no member `{m.Id}` (V10)")
+    }
+
+    stream = ["Stdin", "Stdout", "Stderr"].IndexOf(m.Id) ?? 0
+    whole = Nullable(e, FileType())
+    handle = Got(e, "load ptr, ptr {HandlePart(e, target.Ir, 8 + stream * 8)}")
+    given = MakeUnion(e, whole, FileType(), handle)
+    none = MakeUnion(e, whole, NullType(), "")
+    return Value(whole, Got(e, "select i1 {Got(e, "icmp eq ptr {handle}, null")}, {Ir(whole)} {none}, {Ir(whole)} {given}"), false)
+}
+
+// S19: `Wait()`, `WaitWithOutput()` and `Kill()`, the system's `ChildWait`, `ChildWaitWithOutput` and `ChildKill` on the child's state, as
+// the C# emitter's `EmitChildCall` writes them, the child borrowed for the call. A wait closes the program's end of a piped standard input
+// first, whose error it drops, and ends by the runtime's `WaitCut`, which ends one a deadline cut (issue 750).
+Value | Fail ChildCall(Emit e, Call m, Value target) {
+    id = After(m.Callee, 1)
+    if id != "Wait" && id != "WaitWithOutput" && id != "Kill" {
+        return Fail(m.Line, "unknown-name", "a `ChildProcess` has no member `{id}` to call (S19, V10)")
+    }
+
+    CommandGiven(e, m, List<Param>())
+    mut cases = List<Type>()
+    if id == "WaitWithOutput" {
+        cases.Add(RecordType("ProcessOutput"))
+    } else {
+        cases.Add(VoidType())
+    }
+
+    cases.Add(RecordType("IoError"))
+    if id != "Kill" {
+        cases.Add(RecordType("ExitError"))
+    }
+
+    whole = UnionType(e, cases)
+    result = NewSlot(e, Ir(whole))
+    // the answer in the literal structure the C# emitter's call and the runtime's definition name (UnionIr)
+    answer = UnionIr(e, ShapeOf(e, whole))
+    child = target.Ir
+    program = Got(e, "load %kz.str, ptr {HandlePart(e, child, 32)}")
+    state = HandlePart(e, child, 48)
+    if id == "Kill" {
+        Line(e, "  store {answer} {Got(e, "call {answer} {Fn(e, "rt.sys.ChildKill.")}(ptr {state}, %kz.str {program})")}, ptr {result}")
+        KindWidened(e, whole, result)
+        return Value(whole, Got(e, "load {Ir(whole)}, ptr {result}"), false)
+    }
+
+    input = Got(e, "load ptr, ptr {HandlePart(e, child, 8)}")
+    piped = Label(e)
+    closed = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ne ptr {input}, null")}, label %{piped}, label %{closed}")
+    Open(e, piped)
+    Got(e, "call i64 {Fn(e, "close.handle")}(ptr {input}, i1 false)")
+    Line(e, "  br label %{closed}")
+    Open(e, closed)
+    failed = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {failed}")
+    if id == "Wait" {
+        Line(e, "  store {answer} {Got(e, "call {answer} {Fn(e, "rt.sys.ChildWait.")}(ptr {state}, %kz.str {program}, ptr {failed})")}, ptr {result}")
+    } else {
+        OutputWaited(e, child, "ptr {state}, %kz.str {program}", answer, result, failed)
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {Got(e, "load i64, ptr {failed}")}, {Site(e, m.Line)})")
+    KindWidened(e, whole, result)
+    return Value(whole, Got(e, "load {Ir(whole)}, ptr {result}"), false)
+}
+
+// S19: the call of `ChildWaitWithOutput`, its result stored at `result`: each pipe the child holds is a call in flight on its `File` for
+// the length of it (PipeEntered), the runtime tries each reader's lock itself through the C# emitter's `try.reader` and marks at `held`
+// those it took, and once it returns the bytes the readers held ahead are taken, or, where the wait gave an `IoError`, every byte it
+// gathered goes back to its reader (RestKept), before each lock is let go of.
+void OutputWaited(Emit e, string child, string state, string answer, string result, string failed) {
+    outHandle = PipeEntered(e, child, 16)
+    errHandle = PipeEntered(e, child, 24)
+    outKept = NewSlot(e, "ptr")
+    errKept = NewSlot(e, "ptr")
+    held = NewSlot(e, "[2 x i32]")
+    Line(e, "  store ptr null, ptr {outKept}")
+    Line(e, "  store ptr null, ptr {errKept}")
+    Line(e, "  store [2 x i32] zeroinitializer, ptr {held}")
+    outFd = PipeDescriptor(e, outHandle)
+    errFd = PipeDescriptor(e, errHandle)
+    outReader = PipeReader(e, outHandle)
+    errReader = PipeReader(e, errHandle)
+    Line(e, "  store {answer} {Got(e, "call {answer} {Fn(e, "rt.sys.ChildWaitWithOutput.")}({state}, i32 {outFd}, ptr {outReader}, i32 {errFd}, ptr {errReader}, ptr {Fn(e, "try.reader")}, ptr {held}, ptr {outKept}, ptr {errKept}, ptr {failed})")}, ptr {result}")
+    outTook = ReaderTook(e, held, 0, outHandle)
+    errTook = ReaderTook(e, held, 4, errHandle)
+    take = Label(e)
+    give = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i8 {Got(e, "load i8, ptr {result}")}, {TagOf(e, RecordType("IoError"))}")}, label %{give}, label %{take}")
+    Open(e, take)
+    AheadTaken(e, outTook)
+    AheadTaken(e, errTook)
+    Line(e, "  br label %{done}")
+    Open(e, give)
+    AheadGiven(e, outTook, outKept)
+    AheadGiven(e, errTook, errKept)
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    for took in [outTook, errTook] {
+        locked = Label(e)
+        free = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp ne ptr {took}, null")}, label %{locked}, label %{free}")
+        Open(e, locked)
+        Unlocked(e, HandlePart(e, took, 48))
+        Line(e, "  br label %{free}")
+        Open(e, free)
+    }
+
+    for entered in [outHandle, errHandle] {
+        flying = Label(e)
+        left = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp ne ptr {entered}, null")}, label %{flying}, label %{left}")
+        Open(e, flying)
+        Line(e, "  call void {Fn(e, "leave.handle")}(ptr {entered})")
+        Line(e, "  br label %{left}")
+        Open(e, left)
+    }
+}
+
+// S19, S5: the handle of the pipe at `offset` of the child's block, a call taken as in flight on it, null where there is none or a `Close`
+// marked it.
+string PipeEntered(Emit e, string child, int offset) {
+    slot = NewSlot(e, "ptr")
+    Line(e, "  store ptr null, ptr {slot}")
+    handle = Got(e, "load ptr, ptr {HandlePart(e, child, offset)}")
+    present = Label(e)
+    unmarked = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ne ptr {handle}, null")}, label %{present}, label %{done}")
+    Open(e, present)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "enter.handle")}(ptr {handle})")}, label %{unmarked}, label %{done}")
+    Open(e, unmarked)
+    Line(e, "  store ptr {handle}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Got(e, "load ptr, ptr {slot}")
+}
+
+// S19: the descriptor of the handle PipeEntered gave, -1 for null.
+string PipeDescriptor(Emit e, string handle) {
+    slot = NewSlot(e, "i32")
+    Line(e, "  store i32 -1, ptr {slot}")
+    present = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ne ptr {handle}, null")}, label %{present}, label %{done}")
+    Open(e, present)
+    Line(e, "  store i32 {HandleDescriptor(e, handle)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Got(e, "load i32, ptr {slot}")
+}
+
+// S19: the reader's state in the handle PipeEntered gave, null for null, which the runtime hands to `try.reader`.
+string PipeReader(Emit e, string handle) => Got(e, "select i1 {Got(e, "icmp ne ptr {handle}, null")}, ptr {HandlePart(e, handle, 32)}, ptr null")
+
+// S19: the handle where the runtime marked at `offset` of `held` that it took the lock of its reader, else null.
+string ReaderTook(Emit e, string held, int offset, string handle) {
+    mark = Got(e, "load i32, ptr {HandlePart(e, held, offset)}")
+    return Got(e, "select i1 {Got(e, "icmp ne i32 {mark}, 0")}, ptr {handle}, ptr null")
+}
+
+// S19: the bytes the reader of the handle held ahead, which a wait that gave no `IoError` read, taken: its position moved to its count.
+void AheadTaken(Emit e, string took) {
+    move = Label(e)
+    moved = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ne ptr {took}, null")}, label %{move}, label %{moved}")
+    Open(e, move)
+    Line(e, "  store i32 {Got(e, "load i32, ptr {HandlePart(e, took, 44)}")}, ptr {HandlePart(e, took, 40)}")
+    Line(e, "  br label %{moved}")
+    Open(e, moved)
+}
+
+// S19: the bytes a wait that gave an `IoError` gathered of one pipe, the list at `kept`, back in the handle's reader (RestKept), and the
+// list let go of either way.
+void AheadGiven(Emit e, string took, string kept) {
+    list = Got(e, "load ptr, ptr {kept}")
+    give = Label(e)
+    given = Label(e)
+    some = Got(e, "icmp ne ptr {list}, null")
+    Line(e, "  br i1 {Got(e, "and i1 {Got(e, "icmp ne ptr {took}, null")}, {some}")}, label %{give}, label %{given}")
+    Open(e, give)
+    RestKept(e, took, list)
+    Line(e, "  br label %{given}")
+    Open(e, given)
+    Released(e, Value(BytesType(), list, false))
+}

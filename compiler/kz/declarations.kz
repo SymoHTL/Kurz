@@ -1321,7 +1321,7 @@ bool Compared(Emit e, Type type, bool clause) {
     mut found = false
     match type {
         MapOf => found = !clause
-        Prim => found = !clause && (IsHandle(type) || type == CommandType())
+        Prim => found = !clause && IsResource(type)
         DataOf d => {
             if !e.Seen.ContainsKey(d.Name) {
                 e.Seen[d.Name] = 1
