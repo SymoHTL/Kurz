@@ -5,7 +5,7 @@
 // the block and of the table of the class the instance was made of (Paired), as Rust lays out `Rc<dyn Trait>` and the C# emitter's
 // `Layout.Fat` does; a value of a class no other derives from is the address alone, since its type says what the instance is.
 
-Heir NoKin() => Heir("", 0, false, false, List<Expr>(), List<Field>(), List<string>(), List<string>())
+Heir NoKin() => Heir("", 0, false, false, List<Expr>(), List<Field>(), List<string>(), List<string>(), List<Upper>(), false, false)
 
 // K6: whether the class has a base or a class derived from it, so that its methods take the pair as `this`.
 bool Related(Emit e, string id) => e.Derived.ContainsKey(id) || TheRecord(e, id).Kin.Base != ""
@@ -13,10 +13,14 @@ bool Related(Emit e, string id) => e.Derived.ContainsKey(id) || TheRecord(e, id)
 // K6: whether a value of the type is the pair of an instance's address and its class's table: one of a class another derives from.
 bool Fat(Emit e, Type type) => e.Derived.Count > 0 && IsData(type) && e.Derived.ContainsKey(TypeName(type))
 
-// K6: whether the class `from` derives from the class `to`, through one base or more.
+// K6: whether the class `from` derives from the class `to`, through one base or more, or implements the interface `to`.
 bool Inherits(Emit e, Type from, Type to) {
     if from == to || !IsData(from) || !Fat(e, to) {
         return false
+    }
+
+    if IsFace(e, TypeName(to)) {
+        return Implements(e, TypeName(from), TypeName(to))
     }
 
     mut at = TypeName(from)
@@ -25,17 +29,6 @@ bool Inherits(Emit e, Type from, Type to) {
     }
 
     return at != ""
-}
-
-// C4, O5: whether an arm of the class `type` takes, or is taken by, a case of a class above or below it, which the arms do not read.
-bool Kindred(Emit e, Type type, List<Type> cases) {
-    for c in cases {
-        if Inherits(e, type, c) || Inherits(e, c, type) {
-            return true
-        }
-    }
-
-    return false
 }
 
 // The class a method or a constructor of the file was declared in.
@@ -53,27 +46,23 @@ string TopOf(Emit e, string id) {
     return at
 }
 
-// K6, K10: the base each class names, a class of the file: a name that is no type `unknown-name` (V10); another type, a cycle of bases,
-// and in a class with a base or with classes derived from it a field in the body or a `static` member, which the C# checker says `not
+// K6, K10: the base each class names, a class of the file, and its interfaces (Resolved); a cycle of bases, and in a class with a base or with classes derived from it a field in the body or a `static` member, which the C# checker says `not
 // supported` to too, are not read. R3: the block of every class of a chain holds a weak count where a `weak` reference can point at one
 // of them (CountsWeak), since the code of the base reads the fields of each.
 void | Fail Lineages(Emit e) {
     for r in e.Records {
-        above = r.Kin.Base
-        if above != "" {
-            if e.EnumAt.ContainsKey(above) || e.UnionAt.ContainsKey(above) || (!e.RecordAt.ContainsKey(above) && e.Sees.ContainsKey(above)) {
-                return Unsupported(r.Kin.Line, "a type after `:` that is no class of the file (K6)")
-            }
+        if r.Kin.Face {
+            e.Derived[r.Id] = 2
+        }
+    }
 
-            if !e.RecordAt.ContainsKey(above) {
-                return Fail(r.Kin.Line, "unknown-name", "no type `{above}` is visible here (V10)")
+    for i in 0..<e.Records.Count {
+        if e.Records[i].Kin.Base != "" {
+            r = Resolved(e, e.Records[i])
+            e.Records[i] = r
+            if r.Kin.Base != "" {
+                e.Derived[r.Kin.Base] = 1
             }
-
-            if !TheRecord(e, above).Class {
-                return Unsupported(r.Kin.Line, "a type after `:` that is no class of the file (K6)")
-            }
-
-            e.Derived[above] = 1
         }
     }
 
@@ -539,10 +528,7 @@ string Placement(Emit e, Type type, string instance) {
 }
 
 // K6: the pair of the address of an instance's block and the table of the class it was made of.
-string Paired(Emit e, Type type, string place) {
-    half = Got(e, "insertvalue %stage1.obj undef, ptr {place}, 0")
-    return Got(e, "insertvalue %stage1.obj {half}, ptr {OtherHelper(e, "table", type)}, 1")
-}
+string Paired(Emit e, Type type, string place) => Joined(e, place, OtherHelper(e, "table", type))
 
 // K6: the value of an instance just made in the block: the pair where another class derives from its class, else the address.
 string Instance(Emit e, Type type, string place) {
@@ -571,7 +557,9 @@ string ThisIr(Emit e, Type type) {
     return "ptr"
 }
 
-// K7: the names of the `virtual` methods of a class, its base's first, in their order, whose functions its table holds in it.
+// K6, K7: the names of the `virtual` methods of a class, its base's first, in their order, whose functions its table holds in it, and after
+// a class's own `: Name` for each interface it names that its base does not implement, whose table for the class stands there (Faced); of
+// an interface, the names of its methods.
 List<string> Virtuals(Emit e, string id) {
     r = TheRecord(e, id)
     mut names = List<string>()
@@ -580,6 +568,12 @@ List<string> Virtuals(Emit e, string id) {
     }
 
     names.AddRange(r.Kin.Virtual)
+    for u in r.Kin.Faces {
+        if !Implements(e, r.Kin.Base, u.Id) {
+            names.Add(": {u.Id}")
+        }
+    }
+
     return names
 }
 
@@ -613,24 +607,34 @@ string Dispatched(Emit e, Function f, string self) {
 }
 
 // K6: the table of a class: the function that ends an instance (`last`), the one that compares two (`same`), null where the class compares
-// by identity (K4) or holds what `==` does not take, whose comparison is an error of the program, then its virtual methods (Virtuals). The
+// by identity (K4) or holds what `==` does not take, whose comparison is an error of the program, then its virtual methods and its tables
+// for its interfaces (Virtuals). The
 // address of a table stands for its class, so no other constant may share it.
 void TableBody(Emit e, Type type) {
     id = TypeName(type)
-    mut parts = ["ptr {OtherHelper(e, "last", type)}"]
-    if ByIdentity(e, TheRecord(e, id)) || ComparesMap(e, type) {
-        parts.Add("ptr null")
-    } else if Fat(e, type) {
-        parts.Add("ptr {OtherHelper(e, "same", type)}")
-    } else {
-        parts.Add("ptr {OtherHelper(e, "equal", type)}")
-    }
-
+    mut parts = ["ptr {OtherHelper(e, "last", type)}", "ptr {Comparison(e, type)}"]
     for name in Virtuals(e, id) {
-        parts.Add("ptr {Symbol(e, e.Functions[FindFunction(e, "{id}.{name}")])}")
+        if name.StartsWith(": ") {
+            parts.Add("ptr {FaceTable(e, type, After(name, 2))}")
+        } else {
+            parts.Add("ptr {Symbol(e, e.Functions[FindFunction(e, "{id}.{name}")])}")
+        }
     }
 
     Global(e, "@\"stage1.table.{id}\" = internal constant [{parts.Count} x ptr] [{string.Join(", ", parts)}]\n")
+}
+
+// The function a table holds to compare two instances of the class by their addresses, or `null` (TableBody).
+string Comparison(Emit e, Type type) {
+    if ByIdentity(e, TheRecord(e, TypeName(type))) || ComparesMap(e, type) {
+        return "null"
+    }
+
+    if Fat(e, type) {
+        return OtherHelper(e, "same", type)
+    }
+
+    return OtherHelper(e, "equal", type)
 }
 
 // R1, K6: the count of an instance a pair names, raised or lowered as BlockCount does it: the last one ends the instance as its class does,

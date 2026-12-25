@@ -206,8 +206,12 @@ data Record(int Line, string Id, List<Field> Fields, bool Class, List<string> Cl
 
 // K6, K7, K10: the base a class names after `:`, "" for none, and its line; whether the class lists fields in parentheses, and whether
 // arguments are `Given` after the base's name, and these; the fields it lists, which InheritFields sets; and the names of its methods
-// marked `virtual` and `override`.
-data Heir(string Base, int Line, bool Listed, bool Given, List<Expr> Args, List<Field> Own, List<string> Virtual, List<string> Override)
+// marked `virtual` and `override`, of an interface (`Face`) those of its methods; the interfaces it names (Resolved); and whether it is
+// `closed` (K21).
+data Heir(string Base, int Line, bool Listed, bool Given, List<Expr> Args, List<Field> Own, List<string> Virtual, List<string> Override, List<Upper> Faces, bool Face, bool Closed)
+
+// K6: a type a class names after `:`, and whether arguments are `Given` after it.
+data Upper(string Id, int Line, bool Given)
 
 // A value of an `enum` (D12), with the number its declaration writes after `=` where it writes one (D18); a name of a `flags` type
 // (D13), with the number written for it (D19), the line of that number, and what its declarations read of it (Bits): the error its

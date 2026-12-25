@@ -591,7 +591,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
             // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`; K8: the
             // words of `equal by` after the head of a type (IsClauseWord)
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
-            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
+            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !Starts(source, at, word, tokens) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
                 return Unsupported(line, "the word `{word}`")
             }
 
@@ -674,6 +674,21 @@ bool HeadsClass(List<Token> tokens) {
     }
 
     return at > 0 && tokens[at].Kind == Tk.Word && IsWord(tokens[at - 1], "class")
+}
+
+// K6, K21: whether the word starts an interface, `interface` at the start of a declaration and before the name of one, or is the `closed`
+// before a class or one.
+bool Starts(Bytes source, int at, string word, List<Token> tokens) {
+    if word == "closed" {
+        rest = Cut(source, at, source.Count)
+        return rest.StartsWith(" class ") || rest.StartsWith(" interface ")
+    }
+
+    if word != "interface" || at + 1 >= source.Count || source[at] != 32 || !IsUpper(source[at + 1]) {
+        return false
+    }
+
+    return (tokens.Count == 0 || tokens[tokens.Count - 1].Kind == Tk.Newline || IsWord(tokens[tokens.Count - 1], "pub") || IsWord(tokens[tokens.Count - 1], "closed"))
 }
 
 // K7: whether a modifier of a member may stand after the token: a line's end, the `{` of a body or another modifier.

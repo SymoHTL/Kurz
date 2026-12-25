@@ -1,0 +1,87 @@
+// Interfaces, `closed` types and the arms that test an instance's class (K6, K7, K21, C4, O5, O7).
+
+string Shapes() => "interface Shape \{\n    int Area()\n}\nclass Dot(int N) : Shape \{\n    pub int Area() => N\n}\nclass Ring(int R) : Shape \{\n    pub int Area() => R * 3\n}\n"
+
+test "a value of an interface is the pair of an address and its class's table for it (K6)" {
+    program = "{Shapes()}Shape s = Dot(4)\nprint(s.Area())\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "%\"stage1.d.Shape\" = type %stage1.obj\n"))
+    check(Writes(program, "%\"stage1.d.Dot\" = type ptr\n"))
+    // the method itself, which takes the address, stands in the table
+    check(Writes(program, "@\"stage1.face.Shape.Dot\" = internal constant [3 x ptr] [ptr @\"stage1.last.Dot\", ptr @\"stage1.equal.Dot\", ptr @\"f.Dot.Area."))
+    // a method of an interface has no body in the module
+    check(!Writes(program, "define internal i32 @\"f.Shape.Area"))
+}
+
+test "a class in a chain holds its tables for its interfaces in its own (K6, K7)" {
+    program = "interface Named \{\n    string Name()\n}\nclass Animal(string N) : Named \{\n    pub virtual string Name() => N\n}\nclass Dog(int Legs) : Animal \{\n    pub override string Name() => \"dog\"\n}\nvoid Show(Named n) \{\n    print(n.Name())\n}\nAnimal a = Dog(\"b\", 4)\nShow(a)\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "ptr @\"stage1.face.Named.Dog\"]"))
+    check(Writes(program, "ptr @\"stage1.via.Name.Dog\"]"))
+}
+
+test "a class has each method of its interfaces, `pub`, of one signature, its own or inherited (K7)" {
+    face = "interface A \{\n    int F(mut int n)\n}\n"
+    check(Verdict("{face}class B(int X) : A\nprint(1)\n") == "4 missing-member")
+    check(Verdict("{face}class B(int X) : A \{\n    pub long F(mut int n) => 1\n}\nprint(1)\n") == "4 missing-member")
+    check(Verdict("{face}class B(int X) : A \{\n    pub int F(int n) => 1\n}\nprint(1)\n") == "4 missing-member")
+    check(Verdict("{face}class B(int X) : A \{\n    pub static int F(mut int n) => 1\n}\nprint(1)\n") == "4 missing-member")
+    check(Verdict("{face}class B(int X) : A \{\n    int F(mut int n) => 1\n}\nprint(1)\n") == "5 interface-method-private")
+    check(Verdict("{face}class B(int X) \{\n    pub int F(mut int n) => 1\n}\nclass C(int Y) : B, A\nmut k = 1\nA a = C(1, 2)\nprint(a.F(mut k))\n") == "ok true")
+    // a private method of the base is none the class has
+    check(Verdict("{face}class B(int X) \{\n    int F(mut int n) => 1\n}\nclass C(int Y) : B, A\nprint(1)\n") == "7 missing-member")
+}
+
+test "an instance goes where an interface its class names stands, and no other (K6, T1)" {
+    check(Verdict("{Shapes()}List<Shape> all = [Dot(1), Ring(2)]\nprint(all[1].Area())\n") == "ok true")
+    check(Verdict("{Shapes()}Shape? Get() => Dot(1)\nprint(Get()?.Area() ?? 0)\n") == "ok true")
+    check(Verdict("{Shapes()}Dot F(Shape s) => s\nprint(F(Dot(1)).N)\n") == "10 type-mismatch")
+    check(Verdict("{Shapes()}class Free(int N)\nShape s = Free(1)\nprint(s.Area())\n") == "11 type-mismatch")
+    check(Verdict("{Shapes()}Shape s = Dot(1)\nprint(s.N)\n") == "11 unknown-name")
+}
+
+test "an arm of a class or an interface tests the instance (C4, O5)" {
+    check(Verdict("{Shapes()}int F(Shape s) => match s \{\n    Dot d => d.N\n    Ring r => r.R\n    else => 0\n}\nprint(F(Dot(1)))\n") == "ok true")
+    // the classes the file has are not all an interface can have
+    check(Verdict("{Shapes()}int F(Shape s) => match s \{\n    Dot d => d.N\n    Ring r => r.R\n}\nprint(F(Dot(1)))\n") == "10 match-not-exhaustive")
+    check(Verdict("{Shapes()}int F(Shape s) => match s \{\n    Shape t => t.Area()\n    Dot d => d.N\n}\nprint(F(Dot(1)))\n") == "12 unreachable-arm")
+    check(Verdict("{Shapes()}class Free(int N)\nint F(Shape s) => match s \{\n    Free f => 1\n    else => 2\n}\nprint(F(Dot(1)))\n") == "12 type-mismatch")
+    // an arm of an interface takes the cases that implement it, of which none is left after it
+    check(Verdict("{Shapes()}int F(Dot | Ring | string v) => match v \{\n    Shape s => s.Area()\n    string t => 0\n}\nprint(F(Dot(1)))\n") == "ok true")
+    check(Verdict("{Shapes()}int F(Dot | Ring | string v) => match v \{\n    Shape s => s.Area()\n    Ring r => 1\n    string t => 0\n}\nprint(F(Dot(1)))\n") == "12 unreachable-arm")
+    check(Verdict("{Shapes()}int | Shape G() => Dot(3)\nx = G() else \{\n    Dot d => d.N\n    Shape s => s.Area()\n}\nprint(x)\n") == "ok true")
+}
+
+test "a `closed` type is made by a type that names it alone, and arms of each of those cover it (K21, O8)" {
+    shapes = "closed class Shape(string N)\nclass Dot(int X) : Shape\nclosed class Poly(int Y) : Shape\nclass Tri(int Z) : Poly\n"
+    check(Verdict("{shapes}print(Shape(\"a\").N)\n") == "5 closed-made")
+    check(Verdict("{shapes}int F(Shape s) => match s \{\n    Dot d => 1\n    Tri t => 2\n}\nprint(F(Dot(\"a\", 1)))\n") == "ok true")
+    check(Verdict("{shapes}int F(Shape s) => match s \{\n    Dot d => 1\n}\nprint(F(Dot(\"a\", 1)))\n") == "5 match-not-exhaustive")
+    check(Verdict("{shapes}int F(Shape s) => match s \{\n    Dot d => 1\n    Tri t => 2\n    Poly p => 3\n}\nprint(F(Dot(\"a\", 1)))\n") == "8 unreachable-arm")
+    check(Verdict("closed interface R \{\n    int F()\n}\nclass A(int N) : R \{\n    pub int F() => N\n}\nint G(R r) => match r \{\n    A a => a.N\n}\nprint(G(A(1)))\n") == "ok true")
+}
+
+test "a body in an interface is `syntax`, arguments after one too, and what stage 1 does not read of one is said so (K6, K7, K10)" {
+    check(Verdict("interface A \{\n    int F() => 1\n}\nprint(1)\n") == "2 syntax")
+    check(Verdict("interface A \{\n    int F() \{\n        return 1\n    }\n}\nprint(1)\n") == "2 syntax")
+    check(Verdict("interface A \{ }\nclass B(int N) : A(1)\nprint(1)\n") == "2 syntax")
+    check(Verdict("interface A \{\n    pub int F()\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("interface A \{\n    int P\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("interface A \{ }\ninterface B : A \{ }\nprint(1)\n") == "2 not supported")
+    check(Verdict("interface A \{ }\nclass B(int N) : A, A\nprint(1)\n") == "2 not supported")
+    check(Verdict("interface A \{ }\nclass C(int M)\nclass B(int N) : A, C\nprint(1)\n") == "3 not supported")
+    check(Verdict("interface A \{ }\nprint(A())\n") == "2 not supported")
+    check(Verdict("interface A \{ }\nclass B(weak A? Of)\nprint(1)\n") == "2 not supported")
+    check(Verdict("interface A \{ }\nm = Map<A, int>()\nprint(m.Count)\n") == "2 not supported")
+    // no declaration starts with it: a name (L12)
+    check(Verdict("closed = 3\nprint(closed)\n") == "ok true")
+    // `interface` is no name, in a block either
+    check(Verdict("void F() \{\n    interface = 3\n    print(\"\{interface}\")\n}\nF()\n") == "2 not supported")
+    check(Verdict("interface = 3\nprint(1)\n") == "1 not supported")
+}
+
+test "a thrown value of an interface without `Text()` ends with the text of its instance's class (O7)" {
+    program = "{Shapes()}class Said(int K) : Shape \{\n    pub int Area() => K\n    pub string Text() => \"said\"\n}\nvoid F(Shape s) \{\n    throw s\n}\nF(Said(1))\n"
+    check(Verdict(program) == "ok true")
+    check(Writes(program, "call %kz.str @\"f.Said.Text."))
+}

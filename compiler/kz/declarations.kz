@@ -179,7 +179,7 @@ void | Fail Declarations(Emit e) {
         if r.Class && Cycles(e, r.Id) {
             if e.Derived.Count > 0 {
                 // the C# checker names a ring once, at one of its classes, and a ring through a base has more of them
-                return Unsupported(r.Line, "a reference cycle in a program with a class that derives from another (R2, K6)")
+                return Unsupported(r.Line, "a reference cycle in a program with a class that derives from another or an interface (R2, K6)")
             }
 
             return Fail(r.Line, "reference-cycle", "`{r.Id}` can reach itself through its fields, a `mut` one among them (R2)")
@@ -251,6 +251,7 @@ void | Fail Declarations(Emit e) {
     }
 
     InheritMethods(e)
+    Implementations(e)
     for i in 0..<e.Enums.Count {
         if e.Enums[i].Flags {
             e.Enums[i] = Bits(e, e.Enums[i])
@@ -1129,10 +1130,10 @@ bool Reaches(Emit e, Type type, string id, bool changed) {
                     }
                 }
 
-                // K6: the value can be an instance of a class derived from the type
+                // K6: the value can be an instance of a class derived from the type, or that implements it
                 if e.Derived.ContainsKey(d.Name) {
                     for x in e.Records {
-                        if !found && x.Kin.Base == d.Name && Reaches(e, RecordType(x.Id), id, changed) {
+                        if !found && Beneath(x, d.Name) && Reaches(e, RecordType(x.Id), id, changed) {
                             found = true
                         }
                     }
@@ -1233,7 +1234,7 @@ bool Compared(Emit e, Type type, bool clause) {
                 // K13: the fields that count of each class derived from it, whose instance the value can be
                 if e.Derived.ContainsKey(d.Name) {
                     for x in e.Records {
-                        if !found && x.Kin.Base == d.Name && Compared(e, RecordType(x.Id), clause) {
+                        if !found && Beneath(x, d.Name) && Compared(e, RecordType(x.Id), clause) {
                             found = true
                         }
                     }

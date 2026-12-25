@@ -526,7 +526,7 @@ Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, R
     }
 
     for g in program.Functions {
-        if !IsFolders(g) && Valued(g.Type) && !HasNumber(program.C.Naked, g.Line) && Flow(g.Body) != 1 {
+        if !IsFolders(g) && Valued(g.Type) && !HasNumber(program.C.Naked, g.Line) && Flow(g.Body) != 1 && !OfFace(program.Records, g) {
             e.Reached.Add(g.Line)
         }
     }
@@ -622,6 +622,10 @@ Bytes | Fail Generated(Emit e, Program program) {
     for f in e.Functions {
         if IsFolders(f) {
             continue // F10: declared where a call names it (FolderSymbol)
+        }
+
+        if IsFace(e, OwnerOf(f)) {
+            continue // K7: a signature alone, whose methods the tables of its classes name (FaceBody)
         }
 
         if IsNaked(e, f) {

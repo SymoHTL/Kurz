@@ -175,8 +175,21 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
         } else if StartsState(c) {
             state = ParseState(c)
             states.Add(state)
-        } else if IsWord(t, "class") {
-            r = ParseClass(c, mut functions, mut statics)
+        } else if IsWord(t, "class") || StartsClosed(c, 0) {
+            shut = !IsWord(t, "class")
+            if shut {
+                Take(c)
+            }
+
+            if IsWord(Peek(c), "interface") {
+                r = ParseFace(c, mut functions, shut)
+                records.Add(r)
+            } else {
+                r = ParseClass(c, mut functions, mut statics)
+                records.Add(r with { Kin = r.Kin with { Closed = shut } })
+            }
+        } else if IsWord(t, "interface") {
+            r = ParseFace(c, mut functions, false)
             records.Add(r)
         } else if IsWord(t, "data") {
             r = ParseRecord(c, mut functions)
@@ -215,6 +228,9 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare))
 }
 
+// K21: whether `closed` stands `ahead` tokens on before a class or an interface; another `closed` is a name (L12).
+bool StartsClosed(Cursor c, int ahead) => IsWord(PeekAt(c, ahead), "closed") && (IsWord(PeekAt(c, ahead + 1), "class") || IsWord(PeekAt(c, ahead + 1), "interface"))
+
 // F9: whether `pub` stands before a declaration of the file, a type, a function, a `naked` one or one with C's convention, where it
 // changes nothing in a program of one folder; the `pub` of a `static mut` is read with it (ParseState).
 bool StartsPublic(Cursor c) {
@@ -224,7 +240,7 @@ bool StartsPublic(Cursor c) {
 
     next = PeekAt(c, 1)
     n = TypeLength(c, 1)
-    return IsWord(next, "class") || IsWord(next, "data") || IsWord(next, "enum") || IsWord(next, "flags") || IsWord(next, "naked") || (IsWord(next, "union") && IsCapital(PeekAt(c, 2))) || (IsWord(next, "extern") && PeekAt(c, 2).Kind == Tk.Text && !IsSign(PeekAt(c, 3), "\{") && !IsWord(PeekAt(c, 3), "in")) || (n > 0 && PeekAt(c, 1 + n).Kind == Tk.Word && IsSign(PeekAt(c, n + 2), "("))
+    return IsWord(next, "class") || IsWord(next, "interface") || StartsClosed(c, 1) || IsWord(next, "data") || IsWord(next, "enum") || IsWord(next, "flags") || IsWord(next, "naked") || (IsWord(next, "union") && IsCapital(PeekAt(c, 2))) || (IsWord(next, "extern") && PeekAt(c, 2).Kind == Tk.Text && !IsSign(PeekAt(c, 3), "\{") && !IsWord(PeekAt(c, 3), "in")) || (n > 0 && PeekAt(c, 1 + n).Kind == Tk.Word && IsSign(PeekAt(c, n + 2), "("))
 }
 
 // F10: a line `use shop/orders`, the names of a path with `/` between them, any other token there `syntax` and a core word
@@ -1025,8 +1041,9 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
 
 // K1, K2, K7: a class: `class`, its name, its fields in parentheses, each a type and a name that starts with a capital, `mut` before
 // one a program can assign, or its name alone, a class with no primary constructor, and a body in braces (ClassBody). K6, K10: after `:`
-// the class it inherits from, with the arguments of its constructor in parentheses or without. A class with empty parentheses, a second
-// type after `:`, a generic one, or generic parameters, and a field of `void`, are not read.
+// the class it inherits from, with the arguments of its constructor in parentheses or without, and its interfaces, a comma between them,
+// told apart where the declarations are read (Resolved). A class with empty parentheses, a generic one after `:`, generic parameters and a
+// field of `void` are not read.
 Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> statics) {
     word = Take(c)
     name = Take(c)
@@ -1077,6 +1094,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
     mut above = Token(Tk.Word, "", 0)
     mut given = false
     mut passed = List<Expr>()
+    mut faces = List<Upper>()
     if IsSign(Peek(c), ":") {
         Take(c)
         above = Take(c)
@@ -1089,8 +1107,23 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
             passed = ParseArguments(c)
         }
 
+        while IsSign(Peek(c), ",") {
+            Take(c)
+            face = Take(c)
+            if !IsCapital(face) {
+                return Unsupported(face.Line, "{Describe(face)} as an interface of a class")
+            }
+
+            more = IsSign(Peek(c), "(")
+            if more {
+                ParseArguments(c)
+            }
+
+            faces.Add(Upper(face.Text, face.Line, more))
+        }
+
         if !Ends(Peek(c)) && !IsSign(Peek(c), "\{") && !IsWord(Peek(c), "equal") {
-            return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the base of a class, where an interface stands (K6)")
+            return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the base of a class and its interfaces (K6)")
         }
     }
 
@@ -1101,7 +1134,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
         ClassBody(c, name.Text, mut fields, mut methods, mut statics, mut virtuals, mut overrides)
     }
 
-    return Record(word.Line, name.Text, fields, true, clause, Heir(above.Text, above.Line, listed, given, passed, List<Field>(), virtuals, overrides))
+    return Record(word.Line, name.Text, fields, true, clause, Heir(above.Text, above.Line, listed, given, passed, List<Field>(), virtuals, overrides, faces, false, false))
 }
 
 // K8, K15: `equal by` after a class's head, the names of the fields its equality and its hash read, one or more with a comma between,
