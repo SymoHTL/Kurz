@@ -4,7 +4,8 @@
 // C# compiler make one copy of the code for each, with no copy of the syntax: every written type goes through Resolve by its name, which
 // reads a type parameter in the table of the copy (`Bound`).
 // A generic `data` type (`Data`) stands as the function that makes a value of it: its fields are the parameters, and its result is the type.
-data Generic(Function Of, List<string> Types, bool Data)
+// Its limits stand as parameters do, each by the name of its type parameter (Limits).
+data Generic(Function Of, List<string> Types, bool Data, List<Param> Limits)
 
 // A copy of a generic function: the function with the types of its parameters and its result, named `Pick<int>`, and the type each type
 // parameter stands for, by its name.
@@ -14,12 +15,14 @@ data Copy(Function Of, Map<string, string> Bound)
 // `From`, inside a larger one where it `Grows`; each is named by its function, `Pick T`.
 data Passes(string From, string To, bool Grows, int Line)
 
-// T19: the type parameters of a function, `<T, U>`; a limit after one, one that holds a constant (T35) and a name written twice are not read.
-List<string> | Fail ParseTypeParameters(Cursor c) {
+// T19: the type parameters of a function, `<T, U: Shape + Named>`, their limits put into `limits`; another sign after a limit is `syntax`, and
+// one that holds a constant (T35) and a name written twice are not read.
+List<string> | Fail ParseTypeParameters(Cursor c, mut List<Param> limits) {
     Take(c)
     mut names = List<string>()
     mut more = true
     while more {
+        SkipNewlines(c)
         name = Take(c)
         if !IsCapital(name) {
             return Unsupported(name.Line, "{Describe(name)} as a type parameter, one that holds a constant (T35) among them")
@@ -30,11 +33,25 @@ List<string> | Fail ParseTypeParameters(Cursor c) {
         }
 
         names.Add(name.Text)
-        separator = Take(c)
+        SkipNewlines(c)
+        mut separator = Take(c)
+        limited = IsSign(separator, ":")
+        mut joined = limited
+        while joined {
+            SkipNewlines(c)
+            line = Peek(c).Line
+            limits.Add(Param(line, ParseType(c), name.Text, false))
+            SkipNewlines(c)
+            separator = Take(c)
+            joined = IsSign(separator, "+")
+        }
+
         if IsSign(separator, ">") {
             more = false
+        } else if limited && !IsSign(separator, ",") && (separator.Kind == Tk.Sign || separator.Kind == Tk.Word) && !separator.Text.StartsWith(">") {
+            return Fail(separator.Line, "syntax", "{Describe(separator)} after a limit: `+` joins the limits of a type parameter (T19, E4)")
         } else if !IsSign(separator, ",") {
-            return Unsupported(separator.Line, "{Describe(separator)} after a type parameter, where its limit stands (T19)")
+            return Unsupported(separator.Line, "{Describe(separator)} after a type parameter or its limit (T19)")
         }
     }
 
@@ -51,7 +68,8 @@ Generic | Fail ParseGeneric(Cursor c) {
         return Unsupported(name.Line, "the word `{name.Text}` as the name of a function")
     }
 
-    names = ParseTypeParameters(c)
+    mut limits = List<Param>()
+    names = ParseTypeParameters(c, mut limits)
     if !IsSign(Peek(c), "(") {
         return Unexpected(Peek(c))
     }
@@ -72,21 +90,22 @@ Generic | Fail ParseGeneric(Cursor c) {
         }
     }
 
-    return Generic(f, names, false)
+    return Generic(f, names, false, limits)
 }
 
 // T19: a generic `data` type of the file, `data Pair<A, B>(A First, B Second)`; one with a body, with no fields or with a base is not read.
 Generic | Fail ParseGenericData(Cursor c) {
     word = Take(c)
     name = Take(c)
-    names = ParseTypeParameters(c)
+    mut limits = List<Param>()
+    names = ParseTypeParameters(c, mut limits)
     if !IsSign(Peek(c), "(") {
         return Unsupported(word.Line, "a generic `data` type without fields in parentheses")
     }
 
     mut parameters = List<Param>()
     for f in PrimaryFields(c) {
-        parameters.Add(Param(f.Line, f.Type, f.Id, false))
+        parameters.Add(Param(f.Line, f.Type, f.Id, false, f.Defaulted, f.Default))
     }
 
     if !Ends(Peek(c)) {
@@ -94,7 +113,7 @@ Generic | Fail ParseGenericData(Cursor c) {
     }
 
     whole = Named("{name.Text}<{string.Join(", ", names)}>")
-    return Generic(Function(word.Line, whole, name.Text, parameters, Block(List<Stmt>()), true, false), names, true)
+    return Generic(Function(word.Line, whole, name.Text, parameters, Block(List<Stmt>()), true, false), names, true, limits)
 }
 
 // T19, T20: how many tokens type arguments that start here stand on, `<int, string>` before a `(`, as the C# parser tells them from a
@@ -257,6 +276,7 @@ bool IsGeneric(Emit e, string callee) => e.GenericAt.ContainsKey(Stem(callee))
 Function | Fail CopyFor(Emit e, Call c) {
     g = e.Generics[e.GenericAt[Stem(c.Callee)] ?? 0]
     bound = Bindings(e, c, g)
+    WithinLimits(e, g, bound, c.Line)
     f = Signature(e, g, bound)
     if e.Drafting != "" {
         // T34: the body on its text makes no copy, and says which of its type parameters reach those of the function it calls
@@ -302,7 +322,7 @@ Function | Fail Typed(Emit e, Generic g) {
             return Unsupported(p.Line, "a `mut` parameter of a generic function whose type is another than a number, a `bool`, a string, a raw pointer, a list or a map")
         }
 
-        parameters.Add(Param(p.Line, type, p.Id, p.Mut))
+        parameters.Add(p with { Type = type })
     }
 
     result = Resolve(e, f.Type, f.Line, true)
@@ -346,6 +366,7 @@ Type | Fail Instance(Emit e, string name, int line) {
         return RecordType(id)
     }
 
+    WithinLimits(e, g, bound, line)
     if e.Forming.Contains(stem) {
         return Unsupported(line, "a generic `data` type that holds itself")
     }
@@ -381,7 +402,7 @@ List<Field> | Fail InstanceFields(Emit e, Generic g) {
             return HeldVector(p.Line, "in a field")
         }
 
-        fields.Add(Field(p.Line, type, p.Id, false, false, false))
+        fields.Add(Field(p.Line, type, p.Id, false, false, false, p.Defaulted, p.Default))
     }
 
     return fields
@@ -414,19 +435,18 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
             type = Resolve(e, WordType(written[i]), c.Line, false)
             bound[g.Types[i]] = Argument(e, type, c.Line)
         }
-
-        return bound
     }
 
-    if c.Args.Count != f.Params.Count {
-        return Fail(c.Line, "argument-mismatch", "the call passes {c.Args.Count} arguments to {f.Params.Count} parameters (D11)")
+    places = Matched(c.Line, c.Args, f.Params, 0).Places
+    if bound.Count > 0 {
+        return bound
     }
 
     // the types of the arguments that have one of their own, `NoType()` for a literal and a list literal, read below
     mut types = List<Type>()
     for k in 0..<c.Args.Count {
         x = Unmarked(c.Args[k])
-        written = TypeName(f.Params[k].Type)
+        written = TypeName(f.Params[places[k]].Type)
         mut type = NoType()
         if NamesAny(written, g.Types) && IsNull(x) {
             return Unsupported(c.Line, "`null` given to a parameter of a generic function that names a type parameter, in a call that writes no type arguments")
@@ -455,7 +475,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
     }
 
     for k in 0..<types.Count {
-        written = TypeName(f.Params[k].Type)
+        written = TypeName(f.Params[places[k]].Type)
         if types[k] != NoType() && !Has(g.Types, written) && !Unify(e, g.Types, mut bound, written, types[k]) {
             return CannotInfer(c, g)
         }
@@ -464,7 +484,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
     for t in g.Types {
         mut known = List<Type>()
         for k in 0..<types.Count {
-            if types[k] != NoType() && TypeName(f.Params[k].Type) == t {
+            if types[k] != NoType() && TypeName(f.Params[places[k]].Type) == t {
                 known.Add(types[k])
             }
         }
@@ -493,7 +513,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
     mut listed = Map<string, string>()
     for k in 0..<c.Args.Count {
         x = Unmarked(c.Args[k])
-        written = TypeName(f.Params[k].Type)
+        written = TypeName(f.Params[places[k]].Type)
         if IsListLiteral(x) && NamesAny(written, g.Types) {
             whole = Has(g.Types, written)
             if !whole && (!written.StartsWith("List<") || !Has(g.Types, written.Substring(5, written.Bytes.Count - 6))) {
@@ -530,7 +550,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
             mut fixed = NoType()
             for k in 0..<c.Args.Count {
                 x = Unmarked(c.Args[k])
-                written = TypeName(f.Params[k].Type)
+                written = TypeName(f.Params[places[k]].Type)
                 mut among = List<Expr>()
                 if IsListLiteral(x) && written == "List<{t}>" {
                     among = ItemsOf(x)
@@ -804,7 +824,7 @@ bool Unify(Emit e, List<string> names, mut Map<string, string> bound, string wri
 }
 
 // T19: the body of each generic function is checked once, on its text, whether a call reaches it or not, each type parameter a type nothing is
-// known of (Generics).
+// known of (Generics) but its limits (Limited).
 void | Fail Drafts(Emit e) {
     for g in e.Generics {
         mut bound = Map<string, string>()
@@ -814,6 +834,7 @@ void | Fail Drafts(Emit e) {
 
         if g.Data {
             mut fields = Saved(e)
+            Limited(fields, g)
             fields.Bound = bound
             Instance(fields, TypeName(g.Of.Type), g.Of.Line)
             continue
@@ -821,6 +842,7 @@ void | Fail Drafts(Emit e) {
 
         // a copy of the emitter's state takes what the text needs, of which the module keeps nothing
         draft = Saved(e)
+        Limited(draft, g)
         f = Signature(draft, g, bound)
         draft.Drafting = g.Of.Id
         draft.Bound = bound

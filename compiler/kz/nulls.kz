@@ -891,6 +891,7 @@ bool Mentions(Expr x, string id) {
         Unary u => found = Mentions(u.Operand, id)
         Binary b => found = Mentions(b.Left, id) || Mentions(b.Right, id)
         Member m => found = Mentions(m.Target, id)
+        Either c => found = Mentions(c.Condition, id) || Mentions(c.Then, id) || Mentions(c.Else, id)
         Interp s => {
             for p in s.Parts {
                 if !found && p.Hole && HoleMentions(p, s.Line, id) {
@@ -929,6 +930,7 @@ int Times(Expr x, string id) {
         Unary u => times = Times(u.Operand, id)
         Binary b => times = Times(b.Left, id) + Times(b.Right, id)
         Member m => times = Times(m.Target, id)
+        Either c => times = Times(c.Condition, id) + Times(c.Then, id) + Times(c.Else, id)
         else => {
             if Mentions(x, id) {
                 times = 2
@@ -956,6 +958,7 @@ bool Calls(Expr x) {
         Unary u => found = Calls(u.Operand)
         Binary b => found = Calls(b.Left) || Calls(b.Right)
         Member m => found = Calls(m.Target)
+        Either c => found = Calls(c.Condition) || Calls(c.Then) || Calls(c.Else)
         Num => found = false
         Str => found = false
         Truth => found = false
@@ -1047,6 +1050,7 @@ bool ChangesHeld(Expr x, string id) {
         Unary u => found = ChangesHeld(u.Operand, id)
         Binary b => found = ChangesHeld(b.Left, id) || ChangesHeld(b.Right, id)
         Member m => found = ChangesHeld(m.Target, id)
+        Either c => found = ChangesHeld(c.Condition, id) || ChangesHeld(c.Then, id) || ChangesHeld(c.Else, id)
         MatchExpr m => {
             found = ChangesHeld(m.Subject, id)
             for arm in m.Arms {

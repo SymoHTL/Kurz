@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 862;
+    private static readonly int Floor = 954;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1615,6 +1615,129 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         }
 
         print(total)
+        """;
+
+    /// <summary>
+    /// T40, C11, C12, R1: a program stage 1 builds lets go once of every string, list and instance that a side of a conditional gives, whether
+    /// it is a new value or one a variable holds, that a jump by a label leaves behind in the loops it goes through, over a list and over a
+    /// map, and that the breaks of a <c>loop</c> give, to a variable and to nothing, under the fenced allocator and behind the count, and
+    /// this compiler's program of it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_once_of_what_sides_labels_and_breaks_give_and_leave()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 415), ("counted", ListTests.Bytes(), 300, 4150) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Choices(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("choices.kz", Choices(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 4150"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-choices"))));
+    }
+
+    private static string Choices(int rounds) => $$"""
+        class Node(mut string Name)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(string s) => s.Bytes.Count / 262144
+
+        string? Maybe(int n, string s) => n % 2 == 0 ? null : "{s}m"
+
+        int Sides(int n) {
+            a = Grown("a", 18)
+            b = n % 2 == 0 ? a : "{a}{a}"
+            c = n % 3 == 0 ? "{a}c" : b
+            d = n % 2 == 0 ? null : "{b}d"
+            node = n % 2 == 0 ? Node("{a}n") : Node(b)
+            third = n % 3 == 0 ? node : Node("{c}k")
+            words = n % 2 == 0 ? ([a, "{b}w"]) : ([c])
+            size = d != null ? Size(d) : 0
+            return Size(b) + Size(c) + size + Size(third.Name) + words.Count
+        }
+
+        int Jumps(int n) {
+            mut sum = 0
+            words = [Grown("x", 18), Grown("y", 18), Grown("z", 19)]
+            mut sizes = Map<string, int>()
+            sizes["one{n}"] = 1
+            sizes["two{n}"] = 2
+            outer: for w in words {
+                tail = "{w}{n}"
+                for k, v in sizes {
+                    text = "{tail}{k}"
+                    inner = Node(text)
+                    if v == 2 {
+                        sum = sum + Size(inner.Name)
+                        continue outer
+                    }
+
+                    for i in 1..3 {
+                        part = "{text}{i}"
+                        if Size(part) > 1 {
+                            break outer
+                        }
+
+                        if i == 2 {
+                            break
+                        }
+                    }
+                }
+            }
+
+            sizes["three{n}"] = 3
+            return sum + sizes.Count
+        }
+
+        int Gifts(int n) {
+            mut i = 0
+            mut held = Grown("h", 18)
+            found = search: loop {
+                i = i + 1
+                part = "{held}{i}"
+                for k in 0..3 {
+                    node = Node("{part}{k}")
+                    if i + k > 4 {
+                        break search node
+                    }
+                }
+
+                held = part
+            }
+
+            text = loop {
+                i = i + 1
+                more = Maybe(i, held)
+                if more != null {
+                    break more
+                }
+            }
+
+            loop {
+                i = i + 1
+                if i % 5 == 0 {
+                    break "{text}{i}"
+                }
+            }
+
+            return Size(found.Name) + Size(text)
+        }
+
+        mut round = 0
+        mut stays = 0
+        while round < {{rounds}} {
+            stays = stays + Sides(round) + Jumps(round) + Gifts(round)
+            round = round + 1
+        }
+
+        print(stays)
         """;
 
     /// <summary>

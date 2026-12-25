@@ -226,11 +226,10 @@ test "the call of a C function takes defaults and arguments by name, and further
     check(Verdict("extern \"C\" \{\n    int f(int a)\n}\nraw \{\n    print(f(1, 2))\n}\n") == "5 not supported")
     check(Verdict("extern \"C\" \{\n    int f(int a = \"a\")\n}\n") == "2 type-mismatch")
     check(Verdict("int G() => 1\nextern \"C\" \{\n    int f(int a = G())\n}\n") == "3 default-not-constant")
-    check(Verdict("int G(int n) => n\nprint(G(n: 1))\n") == "2 not supported")
-    // in a hole too, and in one of a string inside it, for a C function alone
+    // in a hole too, and in one of a string inside it
     check(Writes("extern \"C\" \{\n    int f(int a, int b)\n}\nraw \{\n    print(\"\{f(b: 2, a: 1)}\")\n}\n", "@f(i32 1, i32 2)"))
     check(Writes("extern \"C\" \{\n    int f(int a, int b)\n}\nraw \{\n    print(\"x\{\"y\{f(b: 2, a: 1)}\"}\")\n}\n", "@f(i32 1, i32 2)"))
-    check(Verdict("int G(int n) => n\nprint(\"\{G(n: 1)}\")\n") == "2 not supported")
+    check(Verdict("int G(int n) => n\nprint(\"\{G(n: 1)}\")\n") == "ok true")
     // after a declaration that takes a C function
     check(Verdict("extern \"C\" \{\n    void q(void* p, extern \"C\" (void*, void*) => int f)\n    int g(int n)\n}\nraw \{\n    print(g(n: 1))\n}\n") == "ok true")
 }

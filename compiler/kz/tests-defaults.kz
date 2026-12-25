@@ -1,0 +1,53 @@
+// Default values of parameters and arguments by the name of their parameter (F12, D11).
+
+test "a call leaves out a parameter with a default, and passes an argument by the name of its parameter (F12, D11)" {
+    f = "int Sub(int a, int b, int c = 100) => a - b + c\n"
+    check(Verdict("{f}print(Sub(1, 2) + Sub(1, 2, 3) + Sub(1, c: 3, b: 2) + Sub(b: 2, a: 1))\n") == "ok true")
+    check(Verdict("data Item(int Id, int Count = 1, string Note = \"none\")\nprint(Item(7))\nprint(Item(Note: \"x\", Id: 2))\n") == "ok true")
+    check(Verdict("class Meter(int Scale = 3) \{\n    pub static int One(int n = 1) => n\n    pub int Read(int n = 2, int m = 4) => Scale * n + m\n}\nprint(Meter.One() + Meter().Read(m: 1) + Meter(Scale: 5).Read())\n") == "ok true")
+    check(Verdict("T First<T>(List<T> xs, int at = 0) => xs[at]\ndata Pair<A, B>(A Left, B Right, int Count = 2)\nprint(First(at: 1, xs: [\"a\", \"b\"]))\nprint(Pair(Right: 1, Left: \"x\").Count)\n") == "ok true")
+}
+
+test "the arguments run in the order written, and each lands on its parameter (D11, E1)" {
+    program = "int Sub(int a, int b, int c = 100) => a - b + c\nint One() => 1\nint Two() => 2\nprint(Sub(b: Two(), a: One()))\n"
+    check(Writes(program, "%t1 = call i32 @\"f.Two.3\"()") && Writes(program, "%t2 = call i32 @\"f.One.2\"()") && Writes(program, "@\"f.Sub.1\"(i32 %t2, i32 %t1, i32 100)"))
+    check(Verdict("void Add(mut List<int> items, int x = 9) \{\n    items.Add(x)\n}\nmut xs = List<int>()\nAdd(x: 4, items: mut xs)\nAdd(mut xs)\nprint(xs)\n") == "ok true")
+    check(Verdict("void Add(mut List<int> items, int x = 9) \{\n    items.Add(x)\n}\nmut xs = List<int>()\nAdd(items: xs)\nprint(xs)\n") == "5 mut-at-call")
+}
+
+test "arguments that do not find their parameters are argument-mismatch, before an argument's own error (D11)" {
+    f = "int F(int a, int b = 2) => a + b\n"
+    for call in ["F()", "F(1, 2, 3)", "F(1, c: 3)", "F(a: 1, 3)", "F(1, a: 3)", "F(a: 1, a: 2)", "F(b: nope)", "F(c: nope)"] {
+        check(Verdict("{f}print({call})\n") == "2 argument-mismatch")
+    }
+
+    check(Verdict("{f}print(F(nope))\n") == "2 unknown-name" && ErrorText("{f}print(F(b: 1))\n") == "the parameter `a` gets no argument and has no default (D11)")
+    check(Verdict("data Item(int Id, int Count = 1)\nprint(Item(Id: 1, 3))\n") == "2 argument-mismatch" && ErrorText("data Item(int Id, int Count = 1)\nprint(Item(1, Size: 3))\n") == "no parameter is named `Size` (D11)")
+}
+
+test "a default takes part in the pick of a function of more than one (F13)" {
+    two = "void Show(int n, int k = 0) \{\n    print(n + k)\n}\nvoid Show(string s) \{\n    print(s)\n}\n"
+    check(Verdict("{two}Show(4)\nShow(\"four\")\nShow(4, 5)\nShow(k: 4, n: 1)\nShow(s: \"x\")\n") == "ok true" && Verdict("{two}Show(q: 4)\n") == "7 argument-mismatch")
+    check(Verdict("void Show(int n, int k = 0) \{\n    print(n + k)\n}\nvoid Show(int n, string s = \"\") \{\n    print(\"\{s}\{n}\")\n}\nShow(4)\n") == "7 ambiguous-call")
+}
+
+test "a default is a constant of its parameter's type (F12, T1, T6)" {
+    check(Verdict("data Rate(int Bytes, int Grace = 5)\ndata Limits(int Max = 8 * 1024, Rate Body = Rate(240))\nenum Plan \{ Free, Pro }\nstring F(Limits l = Limits(), Plan p = Plan.Pro, string? s = null, byte b = 7, long n = -5) => \"\{l.Max} \{p} \{s ?? \"none\"} \{b} \{n}\"\nprint(F())\n") == "ok true")
+    check(Verdict("int G() => 1\nint F(int b = G()) => b\nprint(F())\n") == "2 default-not-constant" && Verdict("data Rate(int Bytes)\nint One() => 1\nint F(Rate r = Rate(One())) => r.Bytes\nprint(F())\n") == "3 default-not-constant")
+    check(Verdict("class Counter(int Count)\nint Read(Counter c = Counter(1)) => c.Count\nprint(Read())\n") == "2 default-not-constant" && Verdict("class C(int Size) \{\n    pub int F(int x = Size) => x\n}\nprint(C(1).F())\n") == "2 default-not-constant")
+    check(Verdict("int F(int a, int b = a) => a + b\nprint(F(1))\n") == "1 unknown-name" && Verdict("class A(int Size) \{\n    pub A(string s, int n = Size) : this(n) \{\n        print(s)\n    }\n}\nprint(A(\"abc\").Size)\n") == "2 not supported")
+    check(Verdict("int F(int a = 2147483647 + 1) => a\nprint(F())\n") == "1 constant-overflow" && Verdict("data Rate(int Bytes)\nint F(int r = Rate(1)) => r\nprint(F())\n") == "2 type-mismatch")
+}
+
+test "a constructor whose every parameter has a default is the one without arguments (K14)" {
+    check(Verdict("class A(int N = 4)\nclass B : A\nclass D(int M = 5) : A\nprint(B().N + D().N + D(M: 1).M)\n") == "ok true")
+    check(Verdict("class A(int N)\nclass B(int M, int N = 9) : A(N)\nprint(B(1).N + B(N: 3, M: 4).N)\n") == "ok true")
+    check(Verdict("class A(int Size) \{\n    pub A(string s, int n = 6) : this(n) \{\n        print(s)\n    }\n}\nprint(A(n: 2, s: \"z\").Size + A(\"y\").Size)\n") == "ok true")
+}
+
+test "the defaults and the names that are not read (F12, D11)" {
+    check(Verdict("void F(mut int x = 1) \{\n    x = 2\n}\nprint(1)\n") == "1 not supported" && Verdict("T Or<T>(T x, T y = 5) => x\nprint(Or(3))\n") == "1 not supported")
+    check(Verdict("interface I \{\n    int F(int x = 1)\n}\nprint(1)\n") == "2 not supported" && Verdict("class C(int Size) \{\n    pub static int F(int x = Size) => x\n}\nprint(C.F())\n") == "2 not supported")
+    check(Verdict("class A(int N = 4)\nclass B(int N = 9) : A\nprint(B().N)\n") == "2 not supported" && Verdict("class A(int N, int K)\nclass B(int M) : A(K: M, N: 1)\nprint(B(1).N)\n") == "2 not supported")
+    check(Verdict("mut xs = List<int>()\nxs.Add(item: 5)\nprint(xs)\n") == "2 not supported" && Verdict("f = (int x) => x + 1\nprint(f(x: 1))\n") == "2 not supported")
+}

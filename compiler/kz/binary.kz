@@ -145,6 +145,12 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         return Fail(b.Line, "type-mismatch", "`{op}` takes no {Written(left.Type)} and {Written(right.Type)} (T18, T13)")
     }
 
+    for side in [left.Type, right.Type] {
+        if e.Opaque.ContainsKey(TypeName(side)) {
+            return Fail(b.Line, "type-mismatch", "`{op}` takes no {Written(left.Type)} and {Written(right.Type)}: a limit gives a type parameter no operator (T18, T19)")
+        }
+    }
+
     // D3: two unions written with `|`, the one assignable to the other's (Assignable, whose first case goes to the other's first)
     // given as a value of it; a named union beside another union is `type-mismatch` (D3, D23)
     if left.Type != right.Type && IsUnnamed(e, left.Type) && IsUnnamed(e, right.Type) && Assignable(e, left.Type, right.Type) {
@@ -180,10 +186,6 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
 
     if left.Type == BoolType() {
         return Compare(e, op, left, right, BoolType())
-    }
-
-    if e.Opaque.ContainsKey(TypeName(left.Type)) {
-        return Fail(b.Line, "type-mismatch", "`{op}` takes no `{TypeName(left.Type)}`, a type parameter nothing is known of (T18, T19)")
     }
 
     if HoldsWeak(e, left.Type) {

@@ -1127,10 +1127,7 @@ void | Fail EmitForIn(Emit e, For f) {
     Line(e, "  {more} = icmp slt i32 {i}, {count}")
     Line(e, "  br i1 {more}, label %{body}, label %{done}")
     Open(e, body)
-    region = e.LoopRegion
-    depth = e.LoopDepth
-    e.LoopRegion = e.Regions.Count
-    e.LoopDepth = e.Depth
+    Into(e, f.Label, 0, done, again)
     round = Rounds(e, f.Line)
     Push(e)
     slot = Declared(e, f.Id, ReadType(e, item), false, 2, f.Line)
@@ -1151,9 +1148,7 @@ void | Fail EmitForIn(Emit e, For f) {
 
     EmitBlock(e, f.Body, done, again)
     Pop(e)
-    LoopEnded(e, round, round.Head, round.Head, 0, Flow(f.Body), f.Line)
-    e.LoopRegion = region
-    e.LoopDepth = depth
+    LoopEnded(e, round, round, round, 0, Flow(f.Body), f.Line)
     Line(e, "  br label %{again}")
     Open(e, again)
     now = Temp(e)

@@ -601,7 +601,7 @@ with their digits (L16), and comments. It reads `data` types written on one line
 those types, of other `data` types and of enums, and a type without fields, whose one value is its bare name (D1, D2, D8): their
 values, made by the type's name and an argument for each field, their fields, read with a dot (D14) and assigned through a `mut`
 variable that holds the value, through fields of fields too (D4), and `==` and `!=` on two values of one type, field by field
-(D3); and enums written on one line, their values numbered all or none by literals of an `int` (D12, D20), read as `Level.Low`,
+(D3); and enums on one line or over several, with a comma after the last value or none (L4), their values numbered all or none by literals of an `int` (D12, D20), read as `Level.Low`,
 compared with `==` and `!=`, and, where numbered, ordered by their numbers and read as an `int` by `Number` (D18). It reads
 `flags` types, their names on one line or more, numbered all or none by literals of an `int`, the names' bits 1, 2, 4 and so on
 where none is numbered (D13, D19): a set is an `i32` of its names' bits, made by `|`, `&`, `^` and `~` on sets of one type,
@@ -629,7 +629,7 @@ the print of a union, the text of its case; `match` as a statement and as a valu
 C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with arms of a type, with a name or none, of a literal,
 of an enum's value, `else` and `else` with a name, each arm a statement or a block, and an expression where the `match` gives a
 value; and a call whose result lists cases beside its success, whose success it takes where no type that holds those cases
-stands, and whose other cases leave the function where its result lists them (O1 to O3), or that a postfix `else` takes, each
+stands, and whose other cases leave the function where its result lists them (O1 to O3), or that a postfix `else` takes, after a call of a function or of a member, each
 arm a case's type, with a name or none, or `else`, with a name or none, recovering with a value of the success's type,
 returning, or a `break` or a `continue` of the loop around the call, or, after a `void` success, a statement or a block after
 which the code goes on (O5, O10). It reads `throw` (O6, O7): of a value of every type it reads (a call with a `void` success
@@ -722,7 +722,9 @@ constructor without arguments run first where none is written (K14); `==` of two
 made both and that class finds them equal (K13), with the base's `equal by` and the class's own after it (K15); and the text of the
 instance's own class (A9). Its errors are `hides-member`, `override-without-virtual`, `override-return-type`, `base-field-clash` (K11,
 K16, K17), `no-primary-constructor` (K16), `argument-mismatch` where the base has no constructor without arguments (K14), and for a
-private method or constructor of a base `not-visible` (F9). It reads an interface with the signatures of its
+private method or constructor of a base `not-visible` (F9). A member marked `internal` is seen in its folder, so everywhere in a program, by a derived
+class too, and `pub` beside it is `syntax`; it implements no method of an interface (`interface-method-private`, K7), and a `Text()` so marked is
+`not-visible` to `print` and to a hole (F9, A9). It reads an interface with the signatures of its
 methods (K7), a class that names one or more after `:`, after its base where it has one, each method of theirs its own or an inherited
 one, `pub` and of the same parameters, the marks `mut` among them, and result; an instance where an interface of its class stands, a call through one, and `==` of
 two (K13); `closed` before a class or an interface (K21); and in a `match` and after a postfix `else` an arm of a class or an interface
@@ -738,7 +740,11 @@ for each list of type arguments, declared where the program names it first, whos
 whose type arguments a call that makes a value takes from the fields. The errors are `cannot-infer`, for a generic type written without
 its type arguments too, and for arguments of a class and of its base, `Pick(Dog(), Animal())`, for which T27 infers the base and which
 the C# compiler refuses against that rule (issue 929), as this one does with it, `syntax` for another count of them, `argument-mismatch`, and `growing-type-argument` (T34) at the call that
-passes a function its own type parameter inside another type. It reads
+passes a function its own type parameter inside another type. It reads the limits of a type parameter (T19), interfaces and a class before them,
+of a function and of a `data` type: a value of the type parameter has the methods of its limits, and stands where a limit, or a type above it, is
+required, each copy calls the method of the type it is made for, and an interface whose one method is `string Text()` is met by every type
+that has a text (A10). The errors are `limit-not-interface`, `type-mismatch` for a type argument that does not meet a limit and for an operator on a value
+of a type parameter, `syntax` for a limit named twice, and `ambiguous-call` for a method without parameters that two limits declare (F13). It reads
 the type of a function (F11), a lambda (F7), its body an expression or a block, its parameters typed by the type around it or written, its
 result the one that type gives or its body's first value, and a call of the function a variable holds. A lambda takes the variables of the
 code around it that it reads, by value, `this` among them (F15), and what was known not to be `null` there is known in it (N3). The errors are
@@ -750,7 +756,13 @@ lambda given to one taking the item's type for a parameter it does not type and,
 `argument-mismatch`, `type-mismatch`, `overflow` of a sum at the call's line, and `enum-number` for `Min` and `Max` of an enum without numbers (D20). `Sum()`,
 `Min()`, `Max()` and `Any()` without a function end no null check (N9). It reads the sorts
 of a list a `mut` variable or a `mut` field holds, `Sort`, `SortUnstable` and `SortBy` (X8), and the sorted copy `OrderBy` gives (X12), with `mut-required`,
-`argument-mismatch`, `type-mismatch` for an item or a key `<` does not order, `enum-number` and `changed-while-held`. It reads
+`argument-mismatch`, `type-mismatch` for an item or a key `<` does not order, `enum-number` and `changed-while-held`. It reads the
+conditional `c ? a : b` (T40): each side on its branch, with what the condition shows there (N3), of the type written around it or of the one a side widens
+to, a side of literals or of `null` after the other side and in its type, and the call with cases as a side; a conditional that is a statement and a `:`
+after a statement on its line are `syntax`. It reads the label of a loop and the `break` and the `continue` that name it (C12), also in an arm of a postfix
+`else`, with `duplicate-label`, `label-shares-name`, `label-not-loop` and `unknown-label`, and a `loop` whose breaks give a value (C11), as the whole value
+of an assignment of a variable, a declaration, a `print`, a `return` or a `break`, and as a statement, which drops it, with `break-value`,
+`type-mismatch` and the `syntax` of a `loop` none of whose breaks gives one. It reads
 the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
 parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
 as an argument is, called on a value and by its name alone inside another method of the type, where a field named alone is the
@@ -909,7 +921,8 @@ nanoseconds, into which a `timestamp` widens and which a `timestamp` and a `long
 the type of a count with a unit past a `duration` and of a sum or a difference with one, into which a `duration` widens and
 whose conversion to a `duration` raises `overflow` where it does not fit, its `TotalSeconds` and its siblings rounded from its
 128 bits and its text the runtime's `TextOfDuration` of its two words (T29), a count with a unit of time from `ns` to `days`, with a fraction
-that falls on a whole nanosecond, `inexact-literal` where it does not (L14), `instant.Now`, `t.Elapsed`, which raises
+that falls on a whole nanosecond, `inexact-literal` where it does not (L14), a count of `kb`, `mb` or `gb`, the integer literal of its bytes in units of
+1024, with a fraction where it falls on a whole byte (L14), `instant.Now`, `t.Elapsed`, which raises
 `overflow` in every build, another member of either `unknown-name` (S25, T31, V10), `timestamp.Now`, the wall clock (S15), `+` and `-` of two durations, a duration, the
 difference of two instants or of two timestamps, a duration, and an instant and a duration, an instant, and a timestamp and a
 duration, a timestamp, and `-` on a duration, each raising `overflow` in every build where it leaves the range
@@ -929,7 +942,12 @@ core word where a variable's name stands, a word stage 1 reads nowhere else, `Pt
 `=` (L12); and
 functions of one name told apart by their parameters, two of the same types `duplicate-function` at the second one's line, a call
 picking the one its arguments fit, each of its own type, the one alone or the one alone that fits exactly, `ambiguous-call` where
-more fit and `argument-mismatch` where none does, unless an argument has an error of its own (F12 to F14, E1). It reads
+more fit and `argument-mismatch` where none does, unless an argument has an error of its own (F12 to F14, E1). A
+parameter of a function, of a method and of a constructor and a field of a primary constructor may have a default value, a
+literal, literals it folds, `null`, a value of an enum, a `data` value of such arguments or one without fields (F12), which a call that leaves the argument out reads anew, outside the class it
+stands in, after its arguments; an argument may name its parameter, the arguments then run in the order written; and a
+constructor whose every parameter has a default is the one without arguments (D11, K14). Its errors are `argument-mismatch`, before an argument's own,
+`default-not-constant` and the default's own (F12, T1). It reads
 `File.ReadAll(path)`, the file's bytes, and `File.WriteAll(path, bytes)`, `void`, with `WriteZero` and the number 0 where fewer
 bytes than the count were written (S4), or the case `IoError` of its kind, the system's number and the path, a path with a NUL byte
 `InvalidInput` with the number 0, and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
@@ -944,8 +962,12 @@ are declared as the C# checker declares the types every file sees, after the fil
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
-construct and every other error, a base and a default of a `data` type among them, of generics a class, a method, a union and an interface with type
-parameters, a type parameter with a limit, a default or a constant (T19, T35), one read as a type or named in a hole (T33), one with the name of
+construct and every other error, a base of a `data` type among them, a default value that is an operation on values of an enum or of `flags`, a list literal or a case of a union or of a nullable type
+other than `null`, one that names a generic function or type, one of a `mut` parameter, one of a parameter whose type names a type parameter, one of a `static` method that names a member of its class, one that names a type in a folder a program uses,
+one on a field that the short form passes to the base (K16), an argument by name in a call of a member of the standard library or of a function value, or after the base of a class, of generics a class, a method, a union and an interface with type
+parameters, a type parameter with a default or a constant (T35), `Crosses`, a generic type and a class after another limit as a limit (T19), a value of a type parameter where its limit is required and a type meets that limit by its text alone (A10), a field or a property of
+a class limit, a method with parameters that two limits declare, a call of a name with more than one function whose argument's type names a type parameter with
+a limit, `weak` before a type parameter, one read as a type or named in a hole (T33), one with the name of
 a type of the file, a generic function or `data` type in a folder a program uses, a generic function or type beside another declaration of its name, a list literal given
 to a parameter that is neither a type parameter nor a list of one, a list literal or another argument whose type this compiler does not find before it
 reads it, where a call takes a type argument from it, a generic `data` type with a body, without fields or
@@ -954,7 +976,10 @@ that is not nullable as a type argument, `null`, or an operator on literals that
 the value of a field, in a `raw` block and in code a test of a class of instructions guards, one that takes a variable of a vector's type or whose
 result its body alone gives and is `null`, a change of a variable elsewhere in an expression with a lambda that reads it, one as an argument of a generic call that writes no type arguments, a field of a class that is or
 holds a function (R9), a `static` field that is or holds one (K18), a function type with a `void` parameter, and one with a union in it, or another type in parentheses, as a case of a named union, `==`, `Contains` and `IndexOf` on values that hold a function (D3), a call of what a call or a field gives, a call with another count of arguments than the function takes or
-with one of another type, `Parallel` of a list (Z9), a sort in place, `Sort`, `SortUnstable` or `SortBy`, of a list that a call gives, that a nullable variable holds or that stands in a chain (X8), a seed of `Aggregate` that is `null` or a vector, of a `data` type's body a
+with one of another type, `Parallel` of a list (Z9), a sort in place, `Sort`, `SortUnstable` or `SortBy`, of a list that a call gives, that a nullable variable holds or that stands in a chain (X8), a side of a
+conditional that a test of a class of instructions guards or that has no type, a jump by a label and the value of a `break` out of a block such a test guards,
+a `loop` inside a larger expression, as an argument of a call and as the value a field or an item is given, one whose breaks stage 1 does not know to be reached, used as a value (F3), a call with cases as the value of a `break`
+where a union stands, a `break` before a name in a hole of a string, a seed of `Aggregate` that is `null` or a vector, of a `data` type's body a
 property, a method named `Equals` or `GetHashCode`, a `mut` method named `Text`, a method as a value, a body after a type without parentheses, a change of the list
 or the map a field holds, named alone in a method, which the C# compiler reads in a `mut` method and refuses in another as `mut-required` or `assign-immutable`,
 a call of a `mut` method on a `mut` variable or on `this` inside a larger expression or as the value an assignment gives a variable,
@@ -969,7 +994,7 @@ past the range of a `long`, followed by an operator, which the C# checker folds,
 no function of the file taking none and giving a value, or that is overloaded, `with` on a value laid out as a block, with its `{` on a line after it,
 with a field named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
 the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), of a class with a base or with classes derived
-from it `prot` and `internal`, a field in the body and a `static` member, a method with the name of one of a base and other
+from it `prot`, a field in the body and a `static` member, a method with the name of one of a base and other
 parameters, an override whose `mut` parameters are not those of the method it overrides, a field named as a method of a base, a field of the base listed again with another `mut` or passed on to a base with a constructor in its body, a `weak`
 reference to a class with derived classes and one as a map's key, a reference cycle of any class in a program that holds a class with a base, `this` and a method of the instance in
 a constructor of a class with derived classes, a call by its name alone of a private method of a base that is a function of the file too, and a thrown instance whose type or class in the program has a `Text` that is not `string Text()` or inherits a private one, of an
@@ -1013,12 +1038,13 @@ way whose end this compiler does not know to be reached, an error in a loop with
 checker reads again from less, `null` where no type stands or where a type holds `null` in another form, a map of keys of another type or of
 values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a word that means something in one form alone, `cache` or `mock`, as
 a name before a `.`, a `(` or a `{` (L12), a map's other members, a `for` of one name over a map,
-whose value is an `Entry<K, V>`, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
+whose value is an `Entry<K, V>`, an `else` after a chain of `?.`, a constructor or a member of a `data` type marked `internal`, which the C# compiler does not
+read either, a second value with no number, on another line, of an enum that numbers some of its values, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
 pointer to a `data` value, a union or a value of an enum, `&` before a field, an item or what a pointer points to, the text of a value that holds a pointer and `==`, `Contains` and
 `IndexOf` on one, a pointer as a map's value or a case of a named union, state outside a function of a `data` type,
 the address of one and a variable named as one, a variable named as a C function, a
 comparison of two C functions and the text of one, the value of a C function that takes `...`, a type and a field whose name starts with `_`, a call of a C function
-whose arguments do not fit its parameters, a default value of a parameter and an argument by name but for a C declaration's, a `raw` block without the
+whose arguments do not fit its parameters, a `raw` block without the
 grant that holds an error too, `NotExchanged` of another type than a word's, a view of a word as a map's value or a case of a named union, a vector in a field, as an item of a list, a map's value, a case of a union,
 a type that may be `null` and what a pointer points to, the text of one and an operator on one, an
 `asm` with more than one error, an `asm` output into a field, `sym` of a thread's own state or of a function with overloads, a `const`
@@ -1026,7 +1052,7 @@ operand that names a member, a character that is no ASCII or a byte of control i
 grant that holds an error too or in the C calling convention, `naked extern "C"`, a list and a `data` value that hold a view of an atomic
 as a text, a time of a
 count that is an operation of real constants,
-a count with a fraction of a unit of time of more than 18 digits, a count of a unit of bytes, a second method of one name, an argument of a call of a name with more than one
+a count with a fraction of a unit of time of more than 18 digits, a second method of one name, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
 of a declaration whole or whose variable, of a string, a list or a map, another argument of the call names, `null` as an argument that leaves more than one function of a name to fit, a change of case, `Substring` given a value that is no number, a list's other
 members, a change
@@ -1034,7 +1060,7 @@ of a list or a map that no variable holds, a field of a `data` value and a field
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,
 a `match` on one and a literal arm over a case of one, a map of keys of one and the format of one in a hole but for a `byte`'s,
 a `match` on a floating-point value, a number literal
-with the suffix `m` or a unit of size, with a fraction or none, a literal arm with a suffix or of a real literal, an operation on a
+with the suffix `m`, a literal arm with a suffix or of a real literal, an operation on a
 literal past a `long`, an enum's number and a literal arm past one, and a constant of 64 bits past 2 to the 61st, the bound
 within which stage 1 folds constants in a `long` *(assumed: the bound)*, but for a literal or a limit of a type alone, the sum and the difference of two constants, the count of
 `duration.FromSeconds(n)` and its siblings and a real constant converted to an integer, whose value stage 1 computes at run time *(assumed)*, a
@@ -1115,7 +1141,9 @@ stands on and its number, and takes the block before its arguments. A block with
 such blocks (issue 829). A query of a list is a function of the module for its kind and its types, `@"stage1.query.where#int#int"`, which holds the list while
 it walks it where it calls a function it is given, as the C# emitter's is; `Sum` and `Any()` are written where they stand. A sort is one too, `@"stage1.sorted.stable#int"`, over the functions
 of Rust's driftsort and ipnsort, which `sorts.kz` holds as texts of the IR written once for each type of an item, after the C# emitter's, with
-whose program's output theirs is compared, and whose texts `$I`, `$M`, `$A` and `$S` stand for the item's type, the type it is moved as, its alignment and its bytes. The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
+whose program's output theirs is compared, and whose texts `$I`, `$M`, `$A` and `$S` stand for the item's type, the type it is moved as, its alignment and its bytes. The value of a
+conditional and of a `loop` stands in a place of the function's frame that each side and each `break` writes, as the C# emitter's does.
+The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
 `stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
 Its programs count their strings, lists and maps as R1 decides and as the C# emitter emits them, so that both compilers give one program (design

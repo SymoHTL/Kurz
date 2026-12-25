@@ -5,7 +5,6 @@ test "a count with a unit of time is a duration, and two durations compare as th
     check(Verdict("print(106752days > 1s)\n") == "ok true")
     check(Verdict("print(9223372036854775807ns > 9223372036854ms)\n") == "ok true")
     check(Verdict("print(9223372036855ms > 1s)\n") == "ok true")
-    check(Verdict("print(5kb)\n") == "1 not supported")
     check(Verdict("print(5sec)\n") == "1 syntax")
     check(Verdict("print(1.5s)\n") == "ok true")
     check(Verdict("print(2s + 1s < 4s)\n") == "ok true")

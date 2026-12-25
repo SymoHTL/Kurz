@@ -258,6 +258,10 @@ Value | Fail UnitValue(Emit e, Call c, Type want) {
         else => value = 0
     }
 
+    if text == "inexact byte" {
+        return Fail(c.Line, "inexact-literal", "the fraction does not fall on a whole byte (L14)")
+    }
+
     if text == "inexact" {
         return Fail(c.Line, "inexact-literal", "the fraction does not fall on a whole nanosecond (L14)")
     }

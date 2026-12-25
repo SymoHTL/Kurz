@@ -347,6 +347,13 @@ void | Fail NameAllowed(Emit e, string id, int line) {
     if e.Sees.ContainsKey(id) {
         return Unsupported(line, "a variable named as a name every file sees")
     }
+
+    // C12: a variable declared inside a loop whose label has its name, as the C# checker's `Redeclares` gives it
+    for l in e.Loops {
+        if l.Label == id {
+            return Fail(line, "label-shares-name", "`{id}` is the label of a loop around this declaration: give the variable a name of its own (C12)")
+        }
+    }
 }
 
 // V9, F16, C6: a declaration of a name that a variable in sight holds, or, in a function, that a variable of the outermost level

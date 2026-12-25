@@ -185,7 +185,7 @@ Value | Fail EmitLogic(Emit e, Binary b) {
     e.Slots = e.Slots + 1
     slot = "%v{e.Slots}"
     Alloca(e, "  {slot} = alloca i1\n")
-    left = Evaluate(e, b.Left, NoType())
+    left = Evaluate(e, b.Left, Around(b.Left, BoolType()))
     if IsNullable(e, left.Type) {
         return Fail(b.Line, "nullable-unchecked", "{Article(left.Type)} under `{b.Op}` without a check (N2)")
     }
@@ -212,7 +212,7 @@ Value | Fail EmitLogic(Emit e, Binary b) {
 
     Open(e, right)
     Enter(e)
-    value = Evaluate(e, b.Right, NoType())
+    value = Evaluate(e, b.Right, Around(b.Right, BoolType()))
     if IsNullable(e, value.Type) {
         return Fail(b.Line, "nullable-unchecked", "{Article(value.Type)} under `{b.Op}` without a check (N2)")
     }

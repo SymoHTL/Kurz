@@ -1,0 +1,375 @@
+// ---- the loops around the code being read, their labels and the value of a `loop` (C7, C11, C12) -----------------------------
+
+// C7, C11, C12: a loop around the code being read, as the C# checker's `LoopExits` keeps it: its label or the empty string, the labels of
+// the IR a `break` and a `continue` go to, the region and the depth of the scopes outside its body (Leaving), how many guarded blocks'
+// functions stood around it, whether it is a `for` or a `while` (0), a `loop` that is a statement (1) or one used as a value (2), the type
+// that stands around it, the type and the place of the value its breaks gave so far, the lines of its breaks with none, and what held at
+// each `break` and `continue` that leaves it or goes on with it, but for one no path reaches (Jump).
+data Loop(string Label, string Exit, string Again, int Region, int Depth, int Outlined, int Kind, Type Want, Type Given, string Slot, List<int> Bare, List<Jump> Breaks, List<Jump> Continues)
+
+// C11: the value of a `loop`: before it is read, the type that stands around it; after it, the type and the place of what its breaks gave.
+data Gift(Type Type, string Slot)
+
+// The body of a loop starts: the loop goes on the list of those around the code.
+void Into(Emit e, string label, int kind, string exit, string again) {
+    mut Type want = NoType()
+    if kind == 2 {
+        want = e.Gift.Type
+    }
+
+    e.Loops.Add(Loop(label, exit, again, e.Regions.Count, e.Depth, e.Outlined, kind, want, want, "", List<int>(), List<Jump>(), List<Jump>()))
+}
+
+// C11: a `loop` whose breaks give a value: one with none beside them is `break-value`, the first in the file; and a `loop` used as a value
+// that no `break` gives one is `syntax` (O10).
+void | Fail Gave(Emit e, Loop l, int line) {
+    if l.Kind == 0 {
+        return
+    }
+
+    gives = l.Slot != "" || (l.Kind == 1 && l.Given != NoType())
+    if gives && l.Bare.Count > 0 {
+        mut first = l.Bare[0]
+        for b in l.Bare {
+            if b < first {
+                first = b
+            }
+        }
+
+        return Fail(first, "break-value", "a `break` with no value in a `loop` whose other breaks give one: each `break` of it gives a value (C11)")
+    }
+
+    if l.Kind == 2 && !gives {
+        return Fail(line, "syntax", "a `loop` none of whose breaks gives a value, used as a value (C11, O10)")
+    }
+
+    e.Gift = Gift(l.Given, l.Slot)
+}
+
+// C12: a label that a loop around this one carries is `duplicate-label`, and one that shares its name with a variable in sight or a function
+// `label-shares-name`, both at the loop's line, as the C# checker's `CheckLabel` gives them. NameAllowed refuses a variable declared inside.
+void | Fail LabelAllowed(Emit e, Stmt s) {
+    mut label = ""
+    mut line = 0
+    match s {
+        While w => {
+            label = w.Label
+            line = w.Line
+        }
+        For f => {
+            label = f.Label
+            line = f.Line
+        }
+        else => label = ""
+    }
+
+    if label == "" {
+        return
+    }
+
+    for l in e.Loops {
+        if l.Label == label {
+            return Fail(line, "duplicate-label", "a loop around this one carries the label `{label}` already (C12)")
+        }
+    }
+
+    if Find(e, label) >= 0 || FindFunction(e, label) >= 0 || e.GenericAt.ContainsKey(label) {
+        return Fail(line, "label-shares-name", "the label `{label}` shares its name with a variable or a function: give the label a name of its own (C12)")
+    }
+}
+
+// C7, C12: the loop a `break` or a `continue` leaves or goes on with, by its place in `Loops`: the innermost, or the one that carries the
+// label, `unknown-label` where none does; with no loop around it, and with no label in the condition of a `while`, which each round reads
+// (O5), `break-outside-loop`, as Rust refuses the second (E0590). `way` is the label of the IR the code around the jump was given for it.
+int | Fail Jumped(Emit e, string word, string label, string way, int line) {
+    if e.Loops.Count == 0 {
+        return Fail(line, "break-outside-loop", "`{word}` stands outside every loop (C7)")
+    }
+
+    if label == "" {
+        if way == "while-condition" {
+            return Fail(line, "break-outside-loop", "`{word}` with no label in a `while`'s condition, which each round reads (C7, C12, O5)")
+        }
+
+        return e.Loops.Count - 1
+    }
+
+    mut at = e.Loops.Count - 1
+    while at >= 0 && e.Loops[at].Label != label {
+        at = at - 1
+    }
+
+    if at < 0 {
+        return Fail(line, "unknown-label", "`{word} {label}` names a label that no loop around it carries (C12)")
+    }
+
+    return at
+}
+
+// The label of the IR a jump goes to: `way`, which the code around it was given, for the innermost loop, whose jumps a guarded block's
+// function takes by labels of its own (EmitGuarded), and `own`, the loop's, for one further out or from the condition of a `while`; out of a
+// guarded block's function the second is not read.
+string | Fail Reaching(Emit e, int at, string way, string own, int line) {
+    if at == e.Loops.Count - 1 && IsLoopLabel(way) {
+        return way
+    }
+
+    if e.Loops[at].Outlined != e.Outlined {
+        return Unsupported(line, "a jump by a label out of a block a test of a class of instructions guards")
+    }
+
+    return own
+}
+
+// C7, C11, C12: `break`, `break outer`, `break v` and `break outer v`: the value first, then what the loop's scopes hold is let go of.
+void | Fail EmitBreak(Emit e, Break b, string exit) {
+    at = Jumped(e, "break", b.Label, exit, b.Line)
+    to = Reaching(e, at, exit, e.Loops[at].Exit, b.Line)
+    BreakValue(e, b, at)
+    left = e.Loops[at]
+    Leaving(e, left.Region, left.Depth)
+    Line(e, "  br label %{to}")
+    // N3: what holds after the loop, from a `break` a path reaches or one this compiler does not decide, its way kept for the loop's Meet,
+    // as EmitIf hands its branches' ways to it
+    if e.Gone != 1 {
+        mut breaks = left.Breaks
+        breaks.Add(Jump(e.Known, e.Gone))
+        e.Loops[at] = left with { Breaks = breaks }
+    }
+
+    Ended(e)
+}
+
+// C7, C12: `continue` and `continue outer`.
+void | Fail EmitContinue(Emit e, Continue k, string again) {
+    at = Jumped(e, "continue", k.Label, again, k.Line)
+    next = e.Loops[at]
+    to = Reaching(e, at, again, next.Again, k.Line)
+    Leaving(e, next.Region, next.Depth)
+    Line(e, "  br label %{to}")
+    // N3: what holds at the loop's head, from a `continue` a path reaches or one this compiler does not decide, its way kept for the
+    // loop's Meet
+    if e.Gone != 1 {
+        mut continues = next.Continues
+        continues.Add(Jump(e.Known, e.Gone))
+        e.Loops[at] = next with { Continues = continues }
+    }
+
+    Ended(e)
+}
+
+// C11: the value of a `break`, as the C# checker's `CheckBreakValue` reads it: of a `for` or a `while` `break-value`; of a `loop` used as a
+// value a value of the type that stands around it, or, with none, of the type its first `break` gives, else `type-mismatch` (C9), stored with
+// a count of its own; of a `loop` that is a statement dropped, a call and a postfix `else` read as statements, whose `void` success gives
+// none (O10).
+void | Fail BreakValue(Emit e, Break b, int at) {
+    before = e.Loops[at]
+    if !b.Valued {
+        if before.Kind > 0 {
+            mut bare = before.Bare
+            bare.Add(b.Line)
+            e.Loops[at] = before with { Bare = bare }
+        }
+
+        return
+    }
+
+    if before.Kind == 0 {
+        return Fail(b.Line, "break-value", "`break` with a value leaves a `loop` alone: a `while` or a `for` gives no value (C11)")
+    }
+
+    if before.Want == NoType() && IsNullName(b.Value) {
+        return Fail(b.Line, "type-mismatch", "`null` where no nullable type stands (N6, C11)")
+    }
+
+    if before.Kind == 1 {
+        mut dropped = Value(NoType(), "", false)
+        match b.Value {
+            Rescue r => dropped = Loose(e, EmitRescue(e, r, true))
+            else => dropped = Evaluate(e, b.Value, NoType())
+        }
+
+        if dropped.Type != VoidType() {
+            given = e.Loops[at]
+            SameGift(given, dropped.Type, b.Line)
+            e.Loops[at] = given with { Given = dropped.Type }
+        }
+
+        return
+    }
+
+    if e.Outlined != before.Outlined {
+        return Unsupported(b.Line, "a value of a `break` out of a block a test of a class of instructions guards")
+    }
+
+    if IsUnion(before.Want) && CallsCases(e, b.Value) {
+        return Unsupported(b.Line, "a call with cases as the value of a `break` where a union stands")
+    }
+
+    mut value = Owned(e, Given(e, b.Value, before.Want))
+    if value.Type == VoidType() {
+        return Fail(b.Line, "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    if before.Want != NoType() {
+        value = Coerce(e, value, before.Want, b.Line)
+    }
+
+    mut left = e.Loops[at]
+    SameGift(left, value.Type, b.Line)
+    if left.Slot == "" {
+        left = left with { Given = value.Type, Slot = NewSlot(e, Ir(value.Type)) }
+        e.Loops[at] = left
+    }
+
+    Line(e, "  store {Ir(value.Type)} {value.Ir}, ptr {left.Slot}")
+}
+
+// C11: the breaks of a `loop` give one type, that of the first in the order they are read.
+void | Fail SameGift(Loop l, Type type, int line) {
+    if l.Given != NoType() && l.Given != type {
+        return Fail(line, "type-mismatch", "the `break` gives {Article(type)} where the breaks before it give {Article(l.Given)}: the breaks of a `loop` give one type (C11)")
+    }
+}
+
+// C11: a `loop` used as a value, read as the `while true` it is (Looped), its value a loose value of the region. It is read where it is the
+// whole value of a statement: inside a larger expression its body could change what the expression read before it (M7).
+Value | Fail EmitEndless(Emit e, Endless l, Type want) {
+    if !IsStated(e.Stated, l.Line) {
+        return Unsupported(l.Line, "a `loop` inside a larger expression")
+    }
+
+    body = Block(l.Body)
+    reached = Breaks(body, l.Label, false)
+    exit = e.Exit
+    again = e.Again
+    stated = e.Stated
+    whole = e.Whole
+    bare = e.Bare
+    e.Whole = false
+    e.Gift = Gift(want, "")
+    Looped(e, While(l.Line, Truth(l.Line, true), body, l.Label, 2), exit, again)
+    e.Exit = exit
+    e.Again = again
+    e.Stated = stated
+    e.Whole = whole
+    e.Bare = bare
+    if reached != 1 {
+        return Unsupported(l.Line, "a `loop` used as a value whose breaks this compiler does not know to be reached (F3)")
+    }
+
+    gift = e.Gift
+    return Loose(e, Value(gift.Type, Got(e, "load {Ir(gift.Type)}, ptr {gift.Slot}"), false))
+}
+
+// Whether the value of a statement (StatedBy), or what it assigns, is the `loop` of the line.
+bool IsStated(Expr stated, int line) {
+    mut found = false
+    match stated {
+        Endless l => found = l.Line == line
+        Binary b => {
+            if b.Op == "=" {
+                found = IsStated(b.Right, line)
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+// ---- the parser's part --------------------------------------------------------------------------------------------------------
+
+// C11: whether `loop {` stands here, a name before every other token (L12), and in the header of an `if`, a `while`, a `for` or a `match`,
+// whose block the `{` opens.
+bool StartsLoop(Cursor c, int ahead) => IsWord(PeekAt(c, ahead), "loop") && IsSign(PeekAt(c, ahead + 1), "\{") && c.Headers == 0
+
+// The expression in the header of a statement, before the `{` of its block.
+Expr | Fail ParseHeader(Cursor c) {
+    c.Headers = c.Headers + 1
+    x = ParseExpr(c)
+    c.Headers = c.Headers - 1
+    return x
+}
+
+// C12: `outer: for ... { }`, a label and the loop after it on its line, `label-not-loop` where none follows.
+Stmt | Fail ParseLabelled(Cursor c) {
+    label = Take(c)
+    Take(c)
+    if !IsWord(Peek(c), "for") && !IsWord(Peek(c), "while") && !StartsLoop(c, 0) {
+        return Fail(label.Line, "label-not-loop", "the label `{label.Text}` stands before what is no loop: a label names the `for`, the `while` or the `loop` after it on its line (C12)")
+    }
+
+    c.Labels.Add(label.Text)
+    s = ParseStatement(c)
+    c.Labels.RemoveAt(c.Labels.Count - 1)
+    mut Stmt made = s
+    match s {
+        While w => made = While(w.Line, w.Condition, w.Body, label.Text, w.Kind)
+        For f => made = For(f.Line, f.Id, f.Second, f.From, f.To, f.Inclusive, f.RangeLine, f.Body, label.Text)
+        else => made = s
+    }
+
+    return made
+}
+
+// C11, C12: the value of `name = value`, before which a label may stand where it is a `loop`; before a `loop` that starts a longer expression
+// it is `label-not-loop`.
+Expr | Fail ParseAssigned(Cursor c) {
+    if !IsName(Peek(c)) || !IsSign(PeekAt(c, 1), ":") || !StartsLoop(c, 2) {
+        return ParseExpr(c)
+    }
+
+    label = Take(c)
+    Take(c)
+    c.Labels.Add(label.Text)
+    x = ParseExpr(c)
+    c.Labels.RemoveAt(c.Labels.Count - 1)
+    match x {
+        Endless l => return Endless(l.Line, label.Text, l.Body)
+        else => return Fail(label.Line, "label-not-loop", "the label `{label.Text}` stands before a `loop` that starts a longer expression (C12)")
+    }
+}
+
+// C7, C11, C12: what follows `break`: a name that a loop around it carries is its label, and the rest of the statement its value.
+Stmt | Fail ParseBreak(Cursor c, int line) {
+    mut label = ""
+    if IsName(Peek(c)) {
+        if Has(c.Labels, "?") {
+            return Unsupported(line, "a `break` before a name in a hole of a string")
+        }
+
+        if Has(c.Labels, Peek(c).Text) {
+            named = Take(c)
+            label = named.Text
+        }
+    }
+
+    after = Peek(c)
+    if Ends(after) || IsSign(after, "}") || IsSign(after, ";") {
+        return Break(line, label, false, Truth(line, false))
+    }
+
+    if label != "" && (IsSign(after, ".") || IsSign(after, "+")) {
+        return Fail(line, "syntax", "after the label of a `break` the rest of the statement is its value, which no `{after.Text}` starts (C12)")
+    }
+
+    value = ParseExpr(c)
+    return Break(line, label, true, value)
+}
+
+// C7, C12: what follows `continue`: a name is its label, after which the statement ends.
+Stmt | Fail ParseContinue(Cursor c, int line) {
+    mut label = ""
+    if IsName(Peek(c)) {
+        named = Take(c)
+        label = named.Text
+    }
+
+    after = Peek(c)
+    if label != "" && !Ends(after) && !IsSign(after, "}") && !IsSign(after, ";") {
+        return Fail(line, "syntax", "a `continue` gives no value, so nothing follows its label (C12)")
+    }
+
+    return Continue(line, label)
+}

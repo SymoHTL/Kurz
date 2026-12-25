@@ -40,6 +40,7 @@ void | Fail Declarations(Emit e) {
     Lineages(e)
     CNamed(e)
     GenericNames(e)
+    Limits(e)
     for i in 0..<e.Functions.Count {
         f = e.Functions[i]
         if e.FunctionAt.ContainsKey(f.Id) {
@@ -123,7 +124,7 @@ void | Fail Declarations(Emit e) {
                 return HeldVector(f.Line, "in a field")
             }
 
-            fields.Add(Field(f.Line, type, f.Id, f.Mut, f.Body, f.Pub))
+            fields.Add(f with { Type = type })
         }
 
         records.Add(r with { Fields = fields })
@@ -210,7 +211,7 @@ void | Fail Declarations(Emit e) {
                 return Unsupported(p.Line, "a `mut` parameter of another type than a number, a `bool`, a string, a raw pointer, a list or a map")
             }
 
-            parameters.Add(Param(p.Line, type, p.Id, p.Mut))
+            parameters.Add(p with { Type = type })
         }
 
         result = Resolve(e, f.Type, f.Line, true)
@@ -271,6 +272,7 @@ void | Fail Declarations(Emit e) {
     CDeclared(e)
     StaticFields(e)
     FileStates(e)
+    DefaultsRead(e)
     CDefaulted(e)
 }
 
@@ -657,7 +659,7 @@ Type CFunctionType(Emit e, string id) {
 void | Fail BuiltIns(Emit e) {
     tokens = Lex(BuiltInText().Bytes, 1)
     mut named = Map<string, int>()
-    program = ParseProgram(Cursor(tokens, 0, 1, CNames(tokens), false), mut named, e.Files)
+    program = ParseProgram(Cursor(tokens, 0, 1, false, List<string>(), 0), mut named, e.Files)
     for x in program.Enums {
         if !e.EnumAt.ContainsKey(x.Id) && !e.RecordAt.ContainsKey(x.Id) {
             e.EnumAt[x.Id] = e.Enums.Count
@@ -937,11 +939,11 @@ void | Fail Values(Enumeration x) {
         if v.Numbered {
             numbered = numbered + 1
             if !Fits(v.Number, IntType()) {
-                return Fail(v.Line, "constant-overflow", "{v.Number} does not fit an `int` (L10, T6)")
+                return Fail(v.At, "constant-overflow", "{v.Number} does not fit an `int` (L10, T6)")
             }
 
             if numbers.ContainsKey(v.Number) {
-                return Fail(x.Line, "enum-number", "two values of `{x.Id}` have one number (D20)")
+                return Fail(v.At, "enum-number", "two values of `{x.Id}` have one number (D20)")
             }
 
             numbers[v.Number] = 1
@@ -949,7 +951,18 @@ void | Fail Values(Enumeration x) {
     }
 
     if numbered > 0 && numbered < x.Values.Count {
-        return Fail(x.Line, "enum-number", "`{x.Id}` numbers some of its values and not the others (D20)")
+        mut line = 0
+        for v in x.Values {
+            if !v.Numbered {
+                if line != 0 && v.Line != line {
+                    return Unsupported(v.Line, "a second value with no number, on another line, of an enum that numbers some of its values (D20)")
+                }
+
+                line = v.Line
+            }
+        }
+
+        return Fail(line, "enum-number", "`{x.Id}` numbers some of its values and not the others (D20)")
     }
 }
 
@@ -1662,6 +1675,7 @@ bool NamesState(Emit e, Expr x) {
         Member m => found = e.StaticAt.ContainsKey("{Root(m.Target)}.{m.Id}")
         Unary u => found = NamesState(e, u.Operand)
         Binary b => found = NamesState(e, b.Left) || NamesState(e, b.Right)
+        Either c => found = NamesState(e, c.Condition) || NamesState(e, c.Then) || NamesState(e, c.Else)
         Call c => {
             for a in c.Args {
                 found = found || NamesState(e, a)

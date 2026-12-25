@@ -133,6 +133,10 @@ data Call(int Line, string Callee, List<Expr> Args)
 data Unary(int Line, string Op, Expr Operand)
 data Binary(int Line, string Op, Expr Left, Expr Right)
 data Member(int Line, Expr Target, string Id)
+// T40: `c ? a : b`, at the line of the `?`.
+data Either(int Line, Expr Condition, Expr Then, Expr Else)
+// C11, C12: `loop { ... }` used as a value, with its label or the empty string.
+data Endless(int Line, string Label, List<Stmt> Body)
 
 // An arm of a `match` or of a postfix `else` (C4, C9, O5): a type, with a name for the value as that type or none (Kind 0); a
 // literal or a value of an enum (Kind 1); or `else`, with a name for what no arm before it matched or none (Kind 2); its body, a
@@ -152,7 +156,7 @@ data Interp(int Line, List<Part> Parts)
 // braces, the `return` of its expression alone, which this compiler makes. The statements stand in it with no `Block` around them, the
 // shape of those tried that the C# compiler checks this file in the least time with.
 data Lambda(int Line, List<Param> Params, bool Braced, List<Stmt> Body)
-union Expr(Num, Str, Truth, Name, Call, Unary, Binary, Member, MatchExpr, Rescue, Interp, Lambda)
+union Expr(Num, Str, Truth, Name, Call, Unary, Binary, Member, MatchExpr, Rescue, Interp, Lambda, Either, Endless)
 
 // A1, A17: `print` writes to standard output (1), `eprint` to standard error (2).
 data Print(int Line, Expr Value, int Fd)
@@ -161,10 +165,12 @@ data Assign(int Line, string Id, Expr Value)
 data SetField(int Line, string Root, List<string> Path, Expr Value)
 data Declare(int Line, bool Mut, Type Type, string Id, Expr Value)
 data If(int Line, Expr Condition, Block Then, Block Else)
-data While(int Line, Expr Condition, Block Body)
-data For(int Line, string Id, string Second, Expr From, Expr To, bool Inclusive, int RangeLine, Block Body)
-data Break(int Line)
-data Continue(int Line)
+// C5, C11, C12: a `while` (`Kind` 0) and a `loop`, read as a `while true`, that is a statement (1) or gives a value (2), with its label or the
+// empty string.
+data While(int Line, Expr Condition, Block Body, string Label, int Kind)
+data For(int Line, string Id, string Second, Expr From, Expr To, bool Inclusive, int RangeLine, Block Body, string Label)
+data Break(int Line, string Label, bool Valued, Expr Value)
+data Continue(int Line, string Label)
 data Return(int Line, bool Valued, Expr Value)
 // O6, O7: `throw` and its value, or bare, the case an arm of `else` took.
 data Throw(int Line, bool Valued, Expr Value)
@@ -184,15 +190,17 @@ data AsmOperand(int Line, string Id, string Word, bool Listed, List<AsmWord> Wor
 data AsmWord(int Line, string Text, bool Quoted)
 union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw, RawBlock, Asm)
 
-data Param(int Line, Type Type, string Id, bool Mut)
+// A parameter, with its default value where it is `Defaulted` (F12).
+data Param(int Line, Type Type, string Id, bool Mut, bool Defaulted = false, Expr Default = Truth(0, false))
 // A function, or a method of a class (K7), named by its class and its name, which takes the instance first as `this`, and called
 // outside its class where it is `pub` (F9).
 data Function(int Line, Type Type, string Id, List<Param> Params, Block Body, bool Pub, bool Property)
 
 // A field of a `data` type's primary constructor (D1), or of a class's, which `mut` lets a program assign (K1); or of a `data` type's
 // body (`Body`, D16), after the primary constructor's, which its initializer gives, read outside its type where it is `Pub` (F9) and
-// assigned where it is `Mut`; or of a class's body (K7), as a `data` type's.
-data Field(int Line, Type Type, string Id, bool Mut, bool Body, bool Pub)
+// assigned where it is `Mut`; or of a class's body (K7), as a `data` type's. One of a primary constructor has a default value where it is
+// `Defaulted` (D11).
+data Field(int Line, Type Type, string Id, bool Mut, bool Body, bool Pub, bool Defaulted = false, Expr Default = Truth(0, false))
 
 // K7, K18: a `static` field of the class `Owner`, its written type, `void` where it writes none, and the value after its `=` where it
 // is `Valued`.
@@ -213,9 +221,9 @@ data Record(int Line, string Id, List<Field> Fields, bool Class, List<string> Cl
 
 // K6, K7, K10: the base a class names after `:`, "" for none, and its line; whether the class lists fields in parentheses, and whether
 // arguments are `Given` after the base's name, and these; the fields it lists, which InheritFields sets; and the names of its methods
-// marked `virtual` and `override`, of an interface (`Face`) those of its methods; the interfaces it names (Resolved); and whether it is
-// `closed` (K21).
-data Heir(string Base, int Line, bool Listed, bool Given, List<Expr> Args, List<Field> Own, List<string> Virtual, List<string> Override, List<Upper> Faces, bool Face, bool Closed)
+// marked `virtual` and `override`, of an interface (`Face`) those of its methods; the interfaces it names (Resolved); whether it is
+// `closed` (K21); and the lines of its members marked `internal` (Public).
+data Heir(string Base, int Line, bool Listed, bool Given, List<Expr> Args, List<Field> Own, List<string> Virtual, List<string> Override, List<Upper> Faces, bool Face, bool Closed, List<int> Inner)
 
 // K6: a type a class names after `:`, and whether arguments are `Given` after it.
 data Upper(string Id, int Line, bool Given)
@@ -262,6 +270,8 @@ int LineOf(Expr x) {
         Rescue a => line = a.Line
         Interp a => line = a.Line
         Lambda a => line = a.Line
+        Either a => line = a.Line
+        Endless a => line = a.Line
     }
 
     return line

@@ -219,7 +219,7 @@ test "the top-level code stands in one file, and a second file with some is seco
     }
 
     // what this compiler does not read is said at its own line
-    check(VerdictOfAll(["int F(int x) => x\nprint(F(x: 1))\n", "print(2)\n"]).StartsWith("a.kz 2 not supported: an argument by the name"))
+    check(VerdictOfAll(["class A(int N)\nclass B(int M) : A(N: M)\n", "print(2)\n"]).StartsWith("a.kz 2 not supported: an argument by the name"))
     check(VerdictOfAll(["x = 1\nprint(missing)\n", "print(2)\n"]).StartsWith("a.kz 2 not supported: "))
     // a file that cannot be read to its end leaves its error alone, since no program is checked
     check(VerdictOfAll(["print(1)\n", "\nprint(2)\n", "int F() => (1;)\n"]).StartsWith("c.kz 1 syntax: "))

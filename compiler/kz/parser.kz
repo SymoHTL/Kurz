@@ -1,34 +1,6 @@
 // ---- the parser -----------------------------------------------------------------------------------------------------------
 
-class Cursor(List<Token> Tokens, mut int Pos, mut int Last, List<string> CNames, mut bool NoLambda)
-
-// R16: the names a file's blocks of C functions declare, a name before `(` after a type inside the braces of an `extern "C"`, found before
-// the file is parsed, so that a call that stands before the block reads its arguments' names.
-List<string> CNames(List<Token> tokens) {
-    mut names = List<string>()
-    mut inside = false
-    mut depth = 0
-    for i in 1..<tokens.Count {
-        t = tokens[i]
-        if IsWord(tokens[i - 1], "extern") && t.Kind == Tk.Text && i + 1 < tokens.Count && (IsSign(tokens[i + 1], "\{") || IsWord(tokens[i + 1], "in")) {
-            // a block starts here; the type of a C function, `extern "C" (` (R17), neither starts one nor ends the one it stands in
-            inside = true
-            depth = 0
-        } else if inside && IsSign(t, "}") {
-            inside = false
-        } else if inside && IsSign(t, "(") {
-            if depth == 0 && IsName(tokens[i - 1]) {
-                names.Add(tokens[i - 1].Text)
-            }
-
-            depth = depth + 1
-        } else if inside && IsSign(t, ")") {
-            depth = depth - 1
-        }
-    }
-
-    return names
-}
+class Cursor(List<Token> Tokens, mut int Pos, mut int Last, mut bool NoLambda, mut List<string> Labels, mut int Headers)
 
 Token Peek(Cursor c) => c.Tokens[c.Pos]
 
@@ -145,9 +117,10 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     mut generics = List<Generic>()
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
-        public = StartsPublic(c)
+        marked = StartsPublic(c)
+        public = marked && IsWord(Peek(c), "pub")
         count = functions.Count
-        if public {
+        if marked {
             Take(c)
         }
 
@@ -223,6 +196,10 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
             start = c.Pos
             s = ParseStatement(c)
             items.Add(s)
+            if IsSign(Peek(c), ":") {
+                return AfterStatement(Peek(c))
+            }
+
             names = NamesArgs(c, start)
             args = args || names
         }
@@ -242,10 +219,10 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
 // K21: whether `closed` stands `ahead` tokens on before a class or an interface; another `closed` is a name (L12).
 bool StartsClosed(Cursor c, int ahead) => IsWord(PeekAt(c, ahead), "closed") && (IsWord(PeekAt(c, ahead + 1), "class") || IsWord(PeekAt(c, ahead + 1), "interface"))
 
-// F9: whether `pub` stands before a declaration of the file, a type, a function, a `naked` one or one with C's convention, where it
+// F9: whether `pub` or `internal` stands before a declaration of the file, a type, a function, a `naked` one or one with C's convention, where it
 // changes nothing in a program of one folder; the `pub` of a `static mut` is read with it (ParseState).
 bool StartsPublic(Cursor c) {
-    if !IsWord(Peek(c), "pub") || StartsState(c) {
+    if !(IsWord(Peek(c), "pub") || IsWord(Peek(c), "internal")) || StartsState(c) {
         return false
     }
 
@@ -874,6 +851,16 @@ void | Fail EndStatement(Cursor c) {
     return Unsupported(t.Line, "{Describe(t)} after a statement on its line")
 }
 
+// L2: what stands after a statement on its line: a `:` ends no conditional there and is `syntax`, `n > 5 ? [1] : [2]` among them, whose
+// `?[` reads an item (T40, N5); another token may start a form that is not read.
+Fail AfterStatement(Token t) {
+    if IsSign(t, ":") {
+        return Fail(t.Line, "syntax", "a statement ends where its line ends, found the sign `:` (L2)")
+    }
+
+    return Unsupported(t.Line, "{Describe(t)} after a statement on its line")
+}
+
 // A `data` type (D1): `data`, its name, and its fields in parentheses, each a type and a name that start with a capital, inside
 // which a line's end ends nothing (L4); `data Name` alone declares a type without fields (D8). A field of `void` is `syntax`
 // (F4). A body in braces (D16, DataBody). A base (D7), generic parameters (T19), a default (D11), empty parentheses and a body after
@@ -929,7 +916,13 @@ List<Field> | Fail PrimaryFields(Cursor c) {
             return Unexpected(id)
         }
 
-        fields.Add(Field(id.Line, type, id.Text, false, false, false))
+        defaulted = StartsDefault(c)
+        mut Expr value = Truth(id.Line, false)
+        if defaulted {
+            value = ParseDefault(c)
+        }
+
+        fields.Add(Field(id.Line, type, id.Text, false, false, false, defaulted, value))
         SkipNewlines(c)
         separator = Take(c)
         if IsSign(separator, ")") {
@@ -1090,7 +1083,13 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
             return Unsupported(id.Line, "{Describe(id)} as the name of a field of a class")
         }
 
-        fields.Add(Field(id.Line, type, id.Text, isMut, false, false))
+        defaulted = StartsDefault(c)
+        mut Expr value = Truth(id.Line, false)
+        if defaulted {
+            value = ParseDefault(c)
+        }
+
+        fields.Add(Field(id.Line, type, id.Text, isMut, false, false, defaulted, value))
         SkipNewlines(c)
         separator = Take(c)
         if IsSign(separator, ")") {
@@ -1114,6 +1113,11 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
         given = IsSign(Peek(c), "(")
         if given {
             passed = ParseArguments(c)
+            for a in passed {
+                if ArgumentName(a) != "" {
+                    return Unsupported(LineOf(a), "an argument by the name of its parameter after the base of a class (D11, K10)")
+                }
+            }
         }
 
         while IsSign(Peek(c), ",") {
@@ -1139,11 +1143,12 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
     clause = ParseClause(c)
     mut virtuals = List<string>()
     mut overrides = List<string>()
+    mut inner = List<int>()
     if IsSign(Peek(c), "\{") {
-        ClassBody(c, name.Text, mut fields, mut methods, mut statics, mut virtuals, mut overrides)
+        ClassBody(c, name.Text, mut fields, mut methods, mut statics, mut virtuals, mut overrides, mut inner)
     }
 
-    return Record(word.Line, name.Text, fields, true, clause, Heir(above.Text, above.Line, listed, given, passed, List<Field>(), virtuals, overrides, faces, false, false))
+    return Record(word.Line, name.Text, fields, true, clause, Heir(above.Text, above.Line, listed, given, passed, List<Field>(), virtuals, overrides, faces, false, false, inner))
 }
 
 // K8, K15: `equal by` after a class's head, the names of the fields its equality and its hash read, one or more with a comma between,
@@ -1187,7 +1192,9 @@ List<string> | Fail ParseClause(Cursor c) {
 // property and one of `void`, a field of an instance with no written type, a field of `void`, a modifier written twice and every other member are not read.
 // The names of the methods marked `virtual` or `override` go to lists of their own; both marks on one method, one on a private `virtual`
 // method, which no derived class sees, and one on a member that is no method of an instance, are not read, as the C# checker reads none.
-void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods, mut List<Static> statics, mut List<string> virtuals, mut List<string> overrides) {
+// `internal` shows a member in its folder (F9), as `pub` does in a program of one folder, but for a method an interface asks for and the
+// `Text()` a value shows, so that the lines of the methods with it go to a list of their own (Public).
+void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods, mut List<Static> statics, mut List<string> virtuals, mut List<string> overrides, mut List<int> inner) {
     Take(c)
     mut missing = Fail(0, "", "")
     mut constructed = false
@@ -1201,10 +1208,11 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
         } else {
             // K7: the modifiers in any order, each once
             mut isPub = false
+            mut isInner = false
             mut isStatic = false
             mut isMut = false
             mut mark = ""
-            while IsWord(Peek(c), "pub") || IsWord(Peek(c), "static") || IsWord(Peek(c), "mut") || IsWord(Peek(c), "virtual") || IsWord(Peek(c), "override") {
+            while IsWord(Peek(c), "pub") || IsWord(Peek(c), "internal") || IsWord(Peek(c), "static") || IsWord(Peek(c), "mut") || IsWord(Peek(c), "virtual") || IsWord(Peek(c), "override") {
                 word = Take(c)
                 if word.Text == "virtual" || word.Text == "override" {
                     if mark != "" {
@@ -1214,11 +1222,16 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
                     mark = word.Text
                 }
 
-                if (isPub && word.Text == "pub") || (isStatic && word.Text == "static") || (isMut && word.Text == "mut") {
+                if (isInner && word.Text == "pub") || (isPub && !isInner && word.Text == "internal") {
+                    return Fail(word.Line, "syntax", "`pub` and `internal` both stand before one member: it takes one of them (F9)")
+                }
+
+                if (isPub && word.Text == "pub") || (isInner && word.Text == "internal") || (isStatic && word.Text == "static") || (isMut && word.Text == "mut") {
                     return Unsupported(word.Line, "a modifier written twice before a member of a class's body")
                 }
 
-                isPub = isPub || word.Text == "pub"
+                isInner = isInner || word.Text == "internal"
+                isPub = isPub || word.Text == "pub" || word.Text == "internal"
                 isStatic = isStatic || word.Text == "static"
                 isMut = isMut || word.Text == "mut"
             }
@@ -1232,12 +1245,16 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
             n = TypeLength(c, 0)
             id = PeekAt(c, n)
             after = PeekAt(c, n + 1)
+            if isInner {
+                inner.Add(id.Line)
+            }
+
             if mark != "" && (isStatic || (mark == "virtual" && !isPub) || !(n > 0 && id.Kind == Tk.Word && IsSign(after, "("))) {
                 return Unsupported(t.Line, "`{mark}` before a member that is no method of an instance, or `virtual` before a private one (K7, F9)")
             }
 
             if IsWord(Peek(c), type) && IsSign(PeekAt(c, 1), "(") {
-                if isStatic || isMut {
+                if isStatic || isMut || isInner {
                     return Unsupported(t.Line, "a constructor with a modifier other than `pub`")
                 }
 
@@ -1391,7 +1408,7 @@ bool HasPrimary(Record r) => (r.Kin.Base == "" && r.Fields.Count > 0 && !r.Field
 Function Primary(Emit e, Record r) {
     mut parameters = [Param(r.Line, RecordType(r.Id), "this", false)]
     for f in Taken(e, r) {
-        parameters.Add(Param(f.Line, f.Type, f.Id, false))
+        parameters.Add(Param(f.Line, f.Type, f.Id, false, f.Defaulted, f.Default))
     }
 
     return Function(r.Line, VoidType(), "{r.Id}.new 0", parameters, Block(List<Stmt>()), true, false)
@@ -1401,8 +1418,8 @@ Function Primary(Emit e, Record r) {
 bool ByConstructor(Emit e, string owner, Field f) => f.Body && FindFunction(e, "{owner}.{f.Id}=") < 0
 
 // An `enum` (D12): `enum`, its name and its values in braces on its line, separated by commas, each a name that starts with a
-// capital, with its number after `=` (D18) where that is an integer literal, with a `-` before it or not. An enum over several
-// lines, a comma after its last value and another number are not read.
+// capital, with its number after `=` (D18) where that is an integer literal, with a `-` before it or not. A line's end inside the braces
+// ends nothing, and a comma may follow the last value (L4). Another number is not read.
 Enumeration | Fail ParseEnum(Cursor c) {
     word = Take(c)
     name = Take(c)
@@ -1416,6 +1433,7 @@ Enumeration | Fail ParseEnum(Cursor c) {
     }
 
     mut values = List<Choice>()
+    SkipNewlines(c)
     if IsSign(Peek(c), "}") {
         Take(c)
         return Enumeration(word.Line, name.Text, values, false)
@@ -1428,13 +1446,17 @@ Enumeration | Fail ParseEnum(Cursor c) {
             return Unexpected(id)
         }
 
+        SkipNewlines(c)
         mut numbered = false
         mut long number = 0
+        mut at = id.Line
         if IsSign(Peek(c), "=") {
             Take(c)
+            SkipNewlines(c)
             mut negative = false
             if IsSign(Peek(c), "-") {
                 Take(c)
+                SkipNewlines(c)
                 negative = true
             }
 
@@ -1444,6 +1466,7 @@ Enumeration | Fail ParseEnum(Cursor c) {
             }
 
             numbered = true
+            at = digits.Line
             literal = NumberOf(digits, negative)
             number = literal.Value
             if literal.Past != "" {
@@ -1473,12 +1496,19 @@ Enumeration | Fail ParseEnum(Cursor c) {
             }
         }
 
-        values.Add(Choice(id.Line, id.Text, numbered, number, id.Line, Fail(0, "", ""), ""))
+        values.Add(Choice(id.Line, id.Text, numbered, number, at, Fail(0, "", ""), ""))
+        SkipNewlines(c)
         t = Take(c)
         if IsSign(t, "}") {
             more = false
         } else if !IsSign(t, ",") {
             return Unexpected(t)
+        } else {
+            SkipNewlines(c)
+            if IsSign(Peek(c), "}") {
+                Take(c)
+                more = false
+            }
         }
     }
 
@@ -1586,6 +1616,18 @@ Enumeration | Fail ParseFlags(Cursor c) {
     return Enumeration(word.Line, name.Text, values, true)
 }
 
+// F12, D11: whether a default value stands after the name of a parameter or a field, a line's end before it ending nothing (L4).
+bool StartsDefault(Cursor c) {
+    SkipNewlines(c)
+    return IsSign(Peek(c), "=")
+}
+
+Expr | Fail ParseDefault(Cursor c) {
+    Take(c)
+    SkipNewlines(c)
+    return ParseExpr(c)
+}
+
 // The parameters of a function or a constructor in their parentheses, each with its type first (F1), a line's end inside which ends
 // nothing (L4).
 List<Param> | Fail ParseParameters(Cursor c) {
@@ -1618,7 +1660,17 @@ List<Param> | Fail ParseParameters(Cursor c) {
             return Unexpected(id)
         }
 
-        parameters.Add(Param(id.Line, type, id.Text, isMut))
+        defaulted = StartsDefault(c)
+        mut Expr value = Truth(id.Line, false)
+        if defaulted {
+            if isMut {
+                return Unsupported(id.Line, "a default value of a `mut` parameter (M7, F12)")
+            }
+
+            value = ParseDefault(c)
+        }
+
+        parameters.Add(Param(id.Line, type, id.Text, isMut, defaulted, value))
         SkipNewlines(c)
         separator = Take(c)
         if IsSign(separator, ")") {
@@ -1722,9 +1774,20 @@ Stmt | Fail ParseStatement(Cursor c) {
         return Unexpected(t)
     }
 
+    if IsName(t) && IsSign(PeekAt(c, 1), ":") {
+        return ParseLabelled(c)
+    }
+
+    if StartsLoop(c, 0) {
+        // C11: a `loop` that is a statement, whose value it drops
+        Take(c)
+        body = ParseBlockAfter(c, t.Line)
+        return While(t.Line, Truth(t.Line, true), body, "", 1)
+    }
+
     word = t.Text
-    if word == "pub" {
-        return Unsupported(t.Line, "the word `pub`")
+    if word == "pub" || word == "internal" {
+        return Unsupported(t.Line, "the word `{word}`")
     }
 
     if StartsCBlock(c) {
@@ -1774,9 +1837,9 @@ Stmt | Fail ParseStatement(Cursor c) {
 
     if word == "while" {
         Take(c)
-        condition = ParseExpr(c)
+        condition = ParseHeader(c)
         body = ParseBlockAfter(c, c.Last)
-        return While(t.Line, condition, body)
+        return While(t.Line, condition, body, "", 0)
     }
 
     if word == "for" {
@@ -1785,12 +1848,12 @@ Stmt | Fail ParseStatement(Cursor c) {
 
     if word == "break" {
         Take(c)
-        return Break(t.Line)
+        return ParseBreak(c, t.Line)
     }
 
     if word == "continue" {
         Take(c)
-        return Continue(t.Line)
+        return ParseContinue(c, t.Line)
     }
 
     if word == "return" {
@@ -1816,7 +1879,7 @@ Stmt | Fail ParseStatement(Cursor c) {
 
     if word == "match" {
         Take(c)
-        subject = ParseExpr(c)
+        subject = ParseHeader(c)
         arms = ParseArms(c, t.Line, 0)
         return MatchStmt(t.Line, subject, arms)
     }
@@ -1881,13 +1944,13 @@ Stmt | Fail ParseStatement(Cursor c) {
         Take(c)
         Take(c)
         SkipNewlines(c)
-        value = ParseExpr(c)
+        value = ParseAssigned(c)
         return Assign(t.Line, word, value)
     }
 
     if IsSign(after, "(") {
         Take(c)
-        arguments = ArgumentsOf(c, word)
+        arguments = ParseArguments(c)
         call = Call(t.Line, word, arguments)
         if IsWord(Peek(c), "else") {
             return Handle(t.Line, ParseRescue(c, call))
@@ -1915,6 +1978,15 @@ Stmt | Fail ParseStatement(Cursor c) {
 
     if IsSign(after, "[") {
         return ParseItemWrite(c)
+    }
+
+    if after.Kind == Tk.Sign && !Ends(after) {
+        // T40: a conditional on its own is no statement, since its value goes nowhere
+        whole = ParseExpr(c)
+        match whole {
+            Either e => return Fail(t.Line, "syntax", "a conditional is no statement: its value goes nowhere (T40)")
+            else => return Unexpected(after)
+        }
     }
 
     return Unexpected(after)
@@ -2010,6 +2082,10 @@ Stmt | Fail ParsePath(Cursor c) {
                 return MemberStatement(c, call, root.Line)
             }
 
+            if IsWord(Peek(c), "else") {
+                return Handle(root.Line, ParseRescue(c, call))
+            }
+
             if !Ends(Peek(c)) && !IsSign(Peek(c), "}") && !IsSign(Peek(c), ";") {
                 return Unsupported(Peek(c).Line, "a statement of a call of a member followed by {Describe(Peek(c))}")
             }
@@ -2079,6 +2155,7 @@ Stmt | Fail CalledStatement(Expr x, int line) {
     mut call = Call(0, "", List<Expr>())
     match x {
         Call k => call = k
+        Rescue r => return Handle(line, r)
         else => return Unsupported(line, "a statement that goes on after a call and ends in no call")
     }
 
@@ -2135,7 +2212,7 @@ Stmt | Fail ParseDeclare(Cursor c) {
 // `if`, its condition and its block (C1), and `else` or `else if` after the closing brace on its line (C2).
 Stmt | Fail ParseIf(Cursor c) {
     word = Take(c)
-    condition = ParseExpr(c)
+    condition = ParseHeader(c)
     then = ParseBlockAfter(c, c.Last)
     mut other = Block(List<Stmt>())
     if IsWord(Peek(c), "else") {
@@ -2180,18 +2257,22 @@ Stmt | Fail ParseFor(Cursor c) {
         return Unexpected(within)
     }
 
+    c.Headers = c.Headers + 1
     from = ParseAdditive(c)
+    c.Headers = c.Headers - 1
     range = Peek(c)
     if !IsSign(range, "..") && !IsSign(range, "..<") {
         body = ParseBlockAfter(c, c.Last)
-        return For(word.Line, name.Text, second, from, Num(0, 0, "", "", ""), false, 0, body)
+        return For(word.Line, name.Text, second, from, Num(0, 0, "", "", ""), false, 0, body, "")
     }
 
     Take(c)
     SkipNewlines(c)
+    c.Headers = c.Headers + 1
     to = ParseAdditive(c)
+    c.Headers = c.Headers - 1
     body = ParseBlockAfter(c, c.Last)
-    return For(word.Line, name.Text, second, from, to, range.Text == "..", range.Line, body)
+    return For(word.Line, name.Text, second, from, to, range.Text == "..", range.Line, body, "")
 }
 
 // C1, C4, C9, O5: the arms of a `match` or of a postfix `else`, between braces that open on the line of `match` or `else`,
@@ -2461,7 +2542,7 @@ Block | Fail ParseBlockBody(Cursor c) {
             }
 
             if !Ends(u) && !IsSign(u, "}") {
-                return Unsupported(u.Line, "{Describe(u)} after a statement on its line")
+                return AfterStatement(u)
             }
         }
     }
@@ -2470,18 +2551,15 @@ Block | Fail ParseBlockBody(Cursor c) {
 }
 
 // The arguments of a call, between its parentheses, inside which a line's end ends nothing (L4).
-List<Expr> | Fail ParseArguments(Cursor c) => ArgumentsOf(c, "")
-
-// The arguments of a call of `callee`, "" for a callee that takes none by the name of its parameter.
-List<Expr> | Fail ArgumentsOf(Cursor c, string callee) {
+List<Expr> | Fail ParseArguments(Cursor c) {
     around = c.NoLambda
     c.NoLambda = false
-    arguments = ArgumentsRead(c, callee)
+    arguments = ArgumentsRead(c)
     c.NoLambda = around
     return arguments
 }
 
-List<Expr> | Fail ArgumentsRead(Cursor c, string callee) {
+List<Expr> | Fail ArgumentsRead(Cursor c) {
     Take(c)
     mut arguments = List<Expr>()
     SkipNewlines(c)
@@ -2493,27 +2571,32 @@ List<Expr> | Fail ArgumentsRead(Cursor c, string callee) {
     mut open = true
     while open {
         SkipNewlines(c)
+        start = Peek(c)
+        mut name = ""
+        if IsName(start) && IsSign(PeekAt(c, 1), ":") {
+            // D11, R16: an argument by the name of its parameter, read as the operator `:` and the name on it, which a call takes off
+            // where it places its arguments (Matched, CallC)
+            name = ":{start.Text}"
+            Take(c)
+            Take(c)
+            SkipNewlines(c)
+        }
+
+        mut Expr argument = Truth(start.Line, false)
         if IsWord(Peek(c), "mut") {
             // M7: `mut` before an argument, read as the operator `mut` on it, which a `mut` parameter alone takes (Called)
             word = Take(c)
             operand = ParseExpr(c)
-            arguments.Add(Unary(word.Line, "mut", operand))
-        } else if IsName(Peek(c)) && IsSign(PeekAt(c, 1), ":") {
-            // R16, D11: an argument by the name of its parameter, read as the operator `:` and the name on it, which the call of a C function
-            // takes (CArguments) and stage 1 does not read elsewhere
-            word = Take(c)
-            Take(c)
-            if !Has(c.CNames, callee) {
-                return Unsupported(word.Line, "an argument by the name of its parameter, but for a C function's")
-            }
-
-            SkipNewlines(c)
-            operand = ParseExpr(c)
-            arguments.Add(Unary(word.Line, ":{word.Text}", operand))
+            argument = Unary(word.Line, "mut", operand)
         } else {
-            value = ParseExpr(c)
-            arguments.Add(value)
+            argument = ParseExpr(c)
         }
+
+        if name != "" {
+            argument = Unary(start.Line, name, argument)
+        }
+
+        arguments.Add(argument)
 
         SkipNewlines(c)
         t = Take(c)
@@ -2527,7 +2610,30 @@ List<Expr> | Fail ArgumentsRead(Cursor c, string callee) {
     return arguments
 }
 
-Expr | Fail ParseExpr(Cursor c) => ParseCoalesce(c)
+// T40: `c ? a : b` binds less tightly than `??` and groups to the right, as in C#; the line goes on after the `?` and after the `:` (L4).
+Expr | Fail ParseExpr(Cursor c) {
+    condition = ParseCoalesce(c)
+    if !IsSign(Peek(c), "?") {
+        return condition
+    }
+
+    question = Take(c)
+    SkipNewlines(c)
+    then = ParseExpr(c)
+    colon = Take(c)
+    if colon.Kind == Tk.End || colon.Kind == Tk.Newline {
+        // L6: in a hole of a string the first `:` outside brackets starts the hole's format, so none stands here
+        return Fail(question.Line, "syntax", "a `?` without the `:` of `c ? a : b` (T40)")
+    }
+
+    if !IsSign(colon, ":") {
+        return Unexpected(colon)
+    }
+
+    SkipNewlines(c)
+    other = ParseExpr(c)
+    return Either(question.Line, condition, then, other)
+}
 
 // The levels of T18 as C# binds them, lowest first: `??` (N4), which groups to the right, `||`, `&&`, `==` and `!=`, the
 // comparisons, `+` and `-`, then `*`, `/` and `%`; a line that ends in an operator goes on (L4).
@@ -2730,7 +2836,22 @@ Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
     mut x = first
     // whether `x` is still the value in the parentheses, the atom alone: a link read after it, `(p)?.Xs`, stands in no parentheses
     mut wrapped = parenthesized
-    while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) || IsWord(Peek(c), "with") {
+    while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) || IsWord(Peek(c), "with") || (IsWord(Peek(c), "else") && CallsMember(x)) {
+        if IsWord(Peek(c), "else") {
+            // O5: the postfix `else` of a call of a member, `file.Read(4kb) else { ... }`
+            if InChain(x) {
+                return Unsupported(Peek(c).Line, "an `else` after a chain of `?.` (O5, N5)")
+            }
+
+            match x {
+                Call k => x = ParseRescue(c, k)
+                else => return Unexpected(Peek(c))
+            }
+
+            wrapped = false
+            continue
+        }
+
         if IsWord(Peek(c), "with") {
             x = ParseWith(c, x)
             wrapped = false
@@ -2786,6 +2907,12 @@ Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
     }
 
     return x
+}
+
+// O5: whether a value is a call of a member, which takes a postfix `else` (Postfix).
+bool CallsMember(Expr x) => match x {
+    Call k => k.Callee.StartsWith(".") || k.Callee.StartsWith("?.")
+    else => false
 }
 
 // D5: `value with { Field = value, ... }`, read as the call of `with` and the names of the fields, each after a space, with the value
@@ -2957,7 +3084,12 @@ Expr | Fail ParseAtom(Cursor c) {
     }
 
     if StartsLambda(c) {
-        return ParseLambda(c)
+        // C7, C12: no loop around a lambda is one of the code in it, so no label of one either
+        labels = c.Labels
+        c.Labels = List<string>()
+        lambda = ParseLambda(c)
+        c.Labels = labels
+        return lambda
     }
 
     t = Take(c)
@@ -2991,7 +3123,7 @@ Expr | Fail ParseAtom(Cursor c) {
     }
 
     if t.Kind == Tk.Template {
-        return ParseTemplate(t, c.CNames)
+        return ParseTemplate(t)
     }
 
     if IsWord(t, "true") || IsWord(t, "false") {
@@ -3008,16 +3140,25 @@ Expr | Fail ParseAtom(Cursor c) {
         return Name(t.Line, "this")
     }
 
+    if IsWord(t, "loop") && IsSign(Peek(c), "\{") && c.Headers == 0 {
+        // C11
+        body = ParseBlockAfter(c, t.Line)
+        return Endless(t.Line, "", body.Items)
+    }
+
     if IsWord(t, "match") {
-        subject = ParseExpr(c)
+        subject = ParseHeader(c)
         arms = ParseArms(c, t.Line, 1)
         return MatchExpr(t.Line, subject, arms)
     }
 
     if IsSign(t, "(") {
+        headers = c.Headers
+        c.Headers = 0
         SkipNewlines(c)
         inner = ParseExpr(c)
         SkipNewlines(c)
+        c.Headers = headers
         close = Take(c)
         if !IsSign(close, ")") {
             return Unexpected(close)
@@ -3033,7 +3174,7 @@ Expr | Fail ParseAtom(Cursor c) {
         }
 
         if IsSign(Peek(c), "(") {
-            arguments = ArgumentsOf(c, t.Text)
+            arguments = ParseArguments(c)
             if IsSign(Peek(c), "(") {
                 return Unsupported(t.Line, "a call of what a call gives")
             }
@@ -3089,28 +3230,25 @@ Expr | Fail ParseTypeCall(Cursor c, Token word) {
 
 // L6, X13: a string literal with holes, its parts in their order: a text, and a hole, with its format. Each hole is parsed here, as
 // the C# parser parses it, so that a hole that does not parse stops the parse at its line before any check; the tree keeps its
-// source, which the emitter reads again (ParseHole). `cNames` are the C functions of its file, whose calls take arguments by name (R16).
-Expr | Fail ParseTemplate(Token t, List<string> cNames) {
+// source, which the emitter reads again (ParseHole).
+Expr | Fail ParseTemplate(Token t) {
     quoted = LexString(t.Text.Bytes, 0, t.Line)
     for p in quoted.Parts {
         if p.Hole {
-            HoleOn(Lex(p.Text, t.Line), t.Line, cNames)
+            HoleOn(Lex(p.Text, t.Line), t.Line)
         }
     }
 
     return Interp(t.Line, quoted.Parts)
 }
 
-// L6: the expression of a hole ParseTemplate has read, read again. A call there that gives an argument by name was one of a C function,
-// so each word of the hole stands for the name of one here.
-Expr | Fail ParseHole(Part p, int line) {
-    tokens = Lex(p.Text, line)
-    return HoleOn(tokens, line, WordsOf(tokens))
-}
+// L6: the expression of a hole ParseTemplate has read, read again.
+Expr | Fail ParseHole(Part p, int line) => HoleOn(Lex(p.Text, line), line)
 
 // L6: the expression of a hole, read from its own tokens, on the line of its literal. A hole of more than one expression is `syntax`.
-Expr | Fail HoleOn(List<Token> tokens, int line, List<string> cNames) {
-    inner = Cursor(tokens, 0, line, cNames, false)
+Expr | Fail HoleOn(List<Token> tokens, int line) {
+    // C12: the labels of the loops around the string are not known here, which `?` stands for (ParseBreak)
+    inner = Cursor(tokens, 0, line, false, ["?"], 0)
     value = ParseExpr(inner)
     if Peek(inner).Kind != Tk.End {
         return Fail(line, "syntax", "an interpolation holds one expression (L6)")
@@ -3150,10 +3288,10 @@ List<string> | Fail WordsOf(List<Token> tokens) {
 // takes (IsKeyword): as a `long` where its count is of at most 18 digits and its nanoseconds fit one, else as their decimal digits,
 // a `-` before them where the literal is negative, which the read of the literal types (UnitValue).
 Expr | Fail UnitLiteral(Token t, bool negative) {
-    if t.Text == "inexact" {
-        // L14: a fraction that falls on no whole nanosecond (UnitFraction), `inexact-literal` where the literal is read
+    if t.Text.StartsWith("inexact") {
+        // L14: a fraction that falls on no whole nanosecond (UnitFraction) or byte (SizeToken), `inexact-literal` where the literal is read
         mut marked = List<Expr>()
-        marked.Add(Num(t.Line, 0, "", "inexact", ""))
+        marked.Add(Num(t.Line, 0, "", t.Text, ""))
         return Call(t.Line, "duration", marked)
     }
 

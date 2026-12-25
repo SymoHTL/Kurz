@@ -1017,6 +1017,7 @@ bool HoldsMember(Emit e, Expr x) {
         Name n => found = StaticHere(e, n.Id) >= 0
         Unary u => found = HoldsMember(e, u.Operand)
         Binary b => found = HoldsMember(e, b.Left) || HoldsMember(e, b.Right)
+        Either c => found = HoldsMember(e, c.Condition) || HoldsMember(e, c.Then) || HoldsMember(e, c.Else)
         Call c => {
             for a in c.Args {
                 found = found || HoldsMember(e, a)
