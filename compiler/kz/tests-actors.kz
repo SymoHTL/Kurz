@@ -162,6 +162,13 @@ test "a call that could wait on itself in a loop is not read (U56)" {
     check(Verdict("actor P(int n) \{\n    pub void Tell(P other) \{\n        send other.Tell(this)\n    }\n\n    pub int One() => n\n}\nint F(P p) => p.One()\nq = spawn P(1)\nprint(F(q))\n") == "ok true")
 }
 
+test "a lambda in an actor's code reads the fields of the state, of which it takes no count (F15, U3)" {
+    holding = "actor A(string s) \{\n    mut int n = 0\n\n    pub void Go() \{\n        () => void f = () => \{\n            print(\"\{s} \{n}\")\n        }\n        n = 2\n        f()\n    }\n}\n(spawn A(\"x\")).Go()\n"
+    check(!Writes(holding, "stage1.retain.A\"") && !Writes(holding, "extractvalue %kz.actor %a0, 0"))
+    // the control: a class's instance is counted
+    check(Writes("class A(string S) \{\n    pub void Go() \{\n        () => void f = () => print(S)\n        f()\n    }\n}\nA(\"x\").Go()\n", "stage1.retain.A\""))
+}
+
 test "the forms of an actor that are not read (U1, U8, U12, U26)" {
     check(Verdict(Acting("print(spawn A(1) on crash (c) \{ stop })\n")) == "11 not supported")
     check(Verdict("actor A(int s) inbox 8 \{\n    pub int Get() => s\n}\nprint(spawn A(1))\n") == "1 not supported")

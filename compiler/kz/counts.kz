@@ -574,6 +574,20 @@ void OtherBody(Emit e, string key) {
         return
     }
 
+    if key.StartsWith("actor.block.") {
+        e.CountAt["in function"] = -2
+        BlockEntry(e, KeyType(e, After(key, 12)))
+        e.CountAt["in function"] = -1
+        Close(e, "define internal void @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if key.StartsWith("thrown.copy.") {
+        ThrownCopy(e, KeyType(e, After(key, 12)))
+        Close(e, "define internal ptr @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
     if key.StartsWith("face.") {
         FaceBody(e, key)
         return

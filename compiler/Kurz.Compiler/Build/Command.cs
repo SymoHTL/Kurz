@@ -741,7 +741,9 @@ public static partial class Command
     /// an actor made, called, sent a message and shown (U2, U4, U6, U10), its heap, its record, its messages and their replies, the copies that
     /// cross to it and the settings read at the start of a program with one, <c>rt.common.ActorNew.</c>, <c>rt.common.Enqueue.</c>,
     /// <c>rt.common.CopyPush.</c>, <c>rt.common.LogFilter.</c> and their siblings; the one actor of a <c>per node</c> type, found or started at a
-    /// message to its name (U51, U52), <c>rt.common.PerFind.</c>, <c>rt.common.PerStarted.</c> and <c>rt.common.PerBuilt.</c>; and a block of <c>within</c> (U38, U40), its deadline set and
+    /// message to its name (U51, U52), <c>rt.common.PerFind.</c>, <c>rt.common.PerStarted.</c> and <c>rt.common.PerBuilt.</c>; a block of
+    /// <c>on crash</c> (U28 to U30), the thrown value kept, the decision and the texts of the crash, <c>rt.common.Thrown.</c>,
+    /// <c>rt.common.Decide.</c>, <c>rt.common.TextAt.</c> and <c>rt.common.ChainText.</c>; and a block of <c>within</c> (U38, U40), its deadline set and
     /// put back and a bound of zero or less refused, <c>rt.common.BlockEnter.</c>, <c>rt.common.BlockExit.</c> and <c>rt.common.InvalidBound.</c>; and
     /// the end of a <c>throw</c> (O6), <c>rt.common.Throw.</c>.
     /// </summary>
@@ -793,11 +795,12 @@ public static partial class Command
         + "        p.Wait() else {\n            IoError x => print(x.Code)\n            ExitError x => print(x.Program)\n        }\n"
         + "        match p.WaitWithOutput() {\n            ProcessOutput o => print(o.Status.Code)\n            IoError x => print(x.Code)\n            ExitError x => print(x.Program)\n        }\n    }\n    IoError x => print(x.Code)\n}\n"
         + "class RuntimeIrNode(int N, mut weak RuntimeIrNode? Up)\n"
-        + "actor RuntimeIrActor(string S) {\n    pub void Give(List<string> texts, Map<string, int> counts) {\n        print(S)\n    }\n\n    pub List<string> Take() => [S]\n\n    pub int Keep(RuntimeIrNode node) => node.N\n}\n"
+        + "actor RuntimeIrActor(string S) {\n    pub void Give(List<string> texts, Map<string, int> counts) {\n        print(S)\n    }\n\n    pub List<string> Take() => [S]\n\n    pub int Keep(RuntimeIrNode node) => node.N\n\n    pub void Fall() {\n        throw S\n    }\n}\n"
         + "cell = spawn RuntimeIrActor(s)\ncell.Give(ys, m)\nsend cell.Give(ys, m)\nprint(cell.Take())\nprint(cell.Keep(copy RuntimeIrNode(n, null)))\nprint(cell)\n"
         + "actor RuntimeIrOne per node {\n    pub int One() => 1\n}\n"
         + "print(RuntimeIrOne.One())\n"
         + "within i.Elapsed {\n    print(n)\n}\n"
+        + "guarded = spawn RuntimeIrActor(s) on crash (e) {\n    print(e.Chain)\n    restart\n}\nprint(guarded.Take())\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n"
         + "if args.Count < n {\n    throw s\n}\n";
 
@@ -1029,8 +1032,11 @@ public static partial class Command
         // a helper it hands to a function of the runtime, as the wait for a child's output takes the one that tries a reader's lock (S19)
         called.UnionWith(Handed().Matches(ir[start..stop]).Select(m => m.Groups["name"].Value).Where(n => IsHelper(n) && definitions.ContainsKey(n)));
         // and the functions of a message and of a restart, which the runtime calls through a table (U4, U22), and those that fill a copy that
-        // crosses, which its work list holds (U12), so that no call names them: they are walked and keep their linkage
-        var helpers = new Queue<string>(called.Where(IsHelper).Concat(definitions.Keys.Where(d => d.StartsWith("\"message.", StringComparison.Ordinal) || d.StartsWith("\"actor.restart.", StringComparison.Ordinal) || d.StartsWith("\"fill.", StringComparison.Ordinal))));
+        // crosses, which its work list holds (U12), the function that runs a block of `on crash` and the one that copies a thrown value (U30),
+        // and a lambda of the program, as the block is one (U29), so that no call names them: they are walked and keep their linkage
+        var helpers = new Queue<string>(called.Where(IsHelper).Concat(definitions.Keys.Where(d => d.StartsWith("\"message.", StringComparison.Ordinal) || d.StartsWith("\"actor.restart.", StringComparison.Ordinal) || d.StartsWith("\"fill.", StringComparison.Ordinal)
+            || d.StartsWith("\"actor.block.", StringComparison.Ordinal) || d.StartsWith("\"thrown.copy.", StringComparison.Ordinal)
+            || (d.StartsWith("\"f.", StringComparison.Ordinal) && d.Contains(".lambda.", StringComparison.Ordinal)))));
         while (helpers.TryDequeue(out var helper))
         {
             if (definitions.TryGetValue(helper, out var at))

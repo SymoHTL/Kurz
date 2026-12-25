@@ -5,7 +5,7 @@
 data StdPart(string Id, int From, int To, bool State)
 
 // W1: the types of `std/` every program sees that this compiler reads, a part of the C# checker's `Prelude`: `Regex` and `Match`, whose
-// patterns the C# compiler checks as it compiles, `RuntimeError` and `Crashed` are not read.
+// patterns the C# compiler checks as it compiles, are not read.
 bool InPrelude(string id) => match id {
     "HttpKind" => true
     "HttpError" => true
@@ -26,6 +26,9 @@ bool InPrelude(string id) => match id {
     "HttpClientOptions" => true
     "HttpResponseMessage" => true
     "HttpClient" => true
+    "RuntimeError" => true
+    "RuntimeKind" => true
+    "Crashed" => true
     else => false
 }
 
@@ -100,6 +103,10 @@ bool | Fail TakesStd(List<Token> program, Program whole) {
         }
     }
 
+    if DecidesCrash(program) {
+        return true
+    }
+
     mut named = Map<string, int>()
     StdNames(program, 0, program.Count, mut named)
     for name, one in named {
@@ -159,6 +166,17 @@ void | Fail NoneInternal(Map<string, int> hidden, List<Token> tokens) {
     }
 }
 
+// U28, U30: whether the program holds a block of `on crash`, whose crash is a `Crashed` of the library.
+bool DecidesCrash(List<Token> program) {
+    for i in 2..<program.Count {
+        if IsSign(program[i], "(") && IsWord(program[i - 1], "crash") && IsWord(program[i - 2], "on") {
+            return true
+        }
+    }
+
+    return false
+}
+
 // The top-level declarations of a file's tokens, in their order, each from its first token to the line end before the one after it.
 List<StdPart> StdParts(List<Token> tokens) {
     mut starts = List<int>()
@@ -215,8 +233,12 @@ void | Fail StdNames(List<Token> tokens, int from, int to, mut Map<string, int> 
         if t.Kind == Tk.Word && (i == 0 || !IsSign(tokens[i - 1], ".")) {
             names[t.Text] = 1
         } else if t.Kind == Tk.Template {
-            for w in HoleWords(t) {
-                names[w] = 1
+            quoted = LexString(t.Text.Bytes, 0, t.Line)
+            for p in quoted.Parts {
+                if p.Hole {
+                    inner = Lex(p.Text, p.Line)
+                    StdNames(inner, 0, inner.Count, mut names)
+                }
             }
         }
     }
@@ -257,6 +279,11 @@ List<Token> | Fail StdReached(List<Token> library, List<Token> program, int line
         if InPrelude(name) {
             wanted[name] = one
         }
+    }
+
+    if DecidesCrash(program) {
+        wanted["Crashed"] = 1
+        wanted["RuntimeErrorOf"] = 1
     }
 
     mut taken = Map<int, int>()

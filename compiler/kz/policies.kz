@@ -1,13 +1,14 @@
-// ---- the policy of an actor's crash (U25 to U27) ----------------------------------------------------------------------------------------
+// ---- the policy of an actor's crash (U25 to U28) ----------------------------------------------------------------------------------------
 
 // U25, U26: the words of a policy, the `on` at the cursor: a call named by `on ` and its word, whose arguments are the `spawn` it stands
-// after, or `false` after an actor's name, then the values of `after`, `max` and `in`, each `false` where it is not written.
+// after, or `false` after an actor's name, then the values of `after`, `max` and `in`, each `false` where it is not written, and the block of
+// one that decides (ParseCrashBlock).
 Call | Fail ParsePolicy(Cursor c, Expr spawned) {
     line = Take(c).Line
     Take(c)
     word = Peek(c)
     if IsSign(word, "(") {
-        return Unsupported(line, "the block of `on crash`, which decides what follows a crash (U28)")
+        return ParseCrashBlock(c, spawned, line)
     }
 
     if !IsWord(word, "restart") && !IsWord(word, "stop") && !IsWord(word, "escalate") {

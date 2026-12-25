@@ -469,7 +469,12 @@ Type | Fail Instance(Emit e, string name, int line) {
     mut names = List<string>()
     for i in 0..<written.Count {
         type = Resolve(e, WordType(written[i]), line, false)
-        taken = Argument(e, type, line)
+        mut taken = TypeName(type)
+        if stem != "Crashed" || !IsUnion(type) {
+            // U30: the `Reason` of a crash alone is a union as it stands
+            taken = Argument(e, type, line)
+        }
+
         bound[g.Types[i]] = taken
         names.Add(taken)
     }

@@ -101,6 +101,18 @@ bool IsReference(Type type) {
     return found
 }
 
+// U3: whether a value of the type is the state of an actor, the `this` of its own code: its block holds no count, and ends with the actor's
+// heap, which holds every lambda that reads it too, so that the lambda takes its address alone (F15).
+bool ActorState(Emit e, Type type) {
+    mut found = false
+    match type {
+        DataOf d => found = IsActor(e, d.Name)
+        else => found = false
+    }
+
+    return found
+}
+
 // U3: the primary constructor of an actor, the only one it can have, a function of the file (IsPrimary): its parameters put into the
 // fields of the state, then the fields of the body their values (StateFields).
 Function ActorMaker(Record r) {
@@ -495,9 +507,19 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
     CrossingArguments(e, f, c.Args, id, "", c.Line)
     policy = PolicyOf(e, id, written)
     CheckPolicy(e, policy)
+    blocked = policy.Callee == "on block"
+    mut decides = ""
+    if blocked {
+        decides = Decider(e, id, policy, written.Callee != "")
+    }
+
+    if blocked || policy.Callee == "on escalate" {
+        PassesOn(e, id)
+    }
+
     At(e, c.Line)
     types = StateArguments(f)
-    restarts = policy.Callee == "on restart"
+    restarts = policy.Callee == "on restart" || blocked // U29: a block can restart its child
     count = CountedAmong(e, types)
     state = BlockIr(id)
     size = StructSize(e, state)
@@ -536,6 +558,10 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
 
             for k in 0..<types.Count {
                 Line(e, "  store {Ir(types[k])} {kept[k]}, ptr {Got(e, "getelementptr {side}, ptr {block}, i32 0, i32 8, i32 {k}")}")
+            }
+
+            if blocked {
+                Deciding(e, id, decides, block, spawner, policy.Line)
             }
         }
     }

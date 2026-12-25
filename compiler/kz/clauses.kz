@@ -37,6 +37,11 @@ List<Expr> | Fail ParseActorClauses(Cursor c) {
         }
     }
 
+    if HasClause(clauses, "on block") && Ends(Peek(c)) {
+        // the block's braces are none of the body's, which ParseActor looks for
+        return Fail(LineOf(clauses[0]), "syntax", "the body of an actor stands after the clauses of its name, in braces (U1)")
+    }
+
     return clauses
 }
 
@@ -83,6 +88,10 @@ void | Fail CheckClauses(Emit e, Record r) {
         if r.Clause.Count > 0 {
             return Unsupported(r.Line, "`equal by` after the clause `per node`")
         }
+
+        if HasClause(clauses, "on block") {
+            return Unsupported(r.Line, "the block of `on crash` after the clause `per node` (U28, U54)")
+        }
     }
 
     for x in clauses {
@@ -91,6 +100,9 @@ void | Fail CheckClauses(Emit e, Record r) {
             Evaluate(e, clause.Args[0], LongType())
         } else if clause.Callee.StartsWith("on ") {
             CheckPolicy(e, clause)
+            if clause.Callee == "on block" {
+                BlockMet(e, r.Id, clause.Line)
+            }
         }
     }
 }

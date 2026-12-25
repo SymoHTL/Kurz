@@ -578,7 +578,8 @@ int FirstNode(Runtime rt) {
     return rt.Free
 }
 
-Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed, Map<string, int> uses) {
+// The emitter at the start of a reading of the program.
+Emit Started(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed, Map<string, int> uses) {
     e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), List<Loop>(), Gift(NoType(), ""), 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), List<string>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false), uses, Map<string, int>(), false, program.Generics, Map<string, int>(), Map<string, int>(), Map<string, string>(), List<Copy>(), Map<string, int>(), "", List<Passes>(), List<string>(), List<string>())
     if program.Moves {
         e.CountAt["moves"] = 1 // U12: what a `move` ends is kept (HasMoves)
@@ -611,11 +612,74 @@ Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, R
         }
     }
 
-    made = Generated(e, program) else {
-        Fail f => return Alone(e, f)
+    return e
+}
+
+// The module of the program. U30: one with a block of `on crash` is read again with the `Reason`s the reading before found (Reasons), up to
+// three times past the first that reads its blocks, until they are the ones it was read with, as the C# checker reads it. An error the first
+// reading finds is one outside every block. One in a block can come from a `Reason` that has not settled, so that the reading is made again
+// without that block for the `Reason`s alone, and the error is the program's where they are the ones it was read with.
+Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed, Map<string, int> uses) {
+    first = Started(files, release, allow, rt, program, lonely, pointed, uses)
+    made = Generated(first, program) else {
+        Fail f => return Alone(first, f)
     }
 
-    return Module(made, e.Libraries, e.AsmLine)
+    if BlocksMet(first) == 0 {
+        return Module(made, first.Libraries, first.AsmLine)
+    }
+
+    mut read = Reasons(first)
+    for reading in 1..4 {
+        mut e = Started(files, release, allow, rt, program, lonely, pointed, uses)
+        mut ir = Bytes()
+        mut wrong = Fail(0, "", "")
+        mut skipped = List<int>()
+        mut open = true
+        while open {
+            Prefilled(e, read, skipped)
+            match Generated(e, program) {
+                Bytes b => {
+                    ir = b
+                    open = false
+                }
+                Fail f => {
+                    at = e.CountAt["erring"] ?? 0
+                    if at == 0 && skipped.Count == 0 {
+                        return Alone(e, f)
+                    }
+
+                    if at == 0 || skipped.Contains(at) {
+                        return Unsupported(f.Line, "an error in a program with one in a block of `on crash` too (U30)")
+                    }
+
+                    if skipped.Count == 0 {
+                        wrong = Alone(e, f)
+                    }
+
+                    skipped.Add(at)
+                    e = Started(files, release, allow, rt, program, lonely, pointed, uses)
+                }
+            }
+        }
+
+        found = Reasons(e)
+        if string.Join("\n", found) == string.Join("\n", read) {
+            if skipped.Count > 1 {
+                return Unsupported(wrong.Line, "errors in several blocks of `on crash` (U30)")
+            }
+
+            if skipped.Count == 1 {
+                return wrong
+            }
+
+            return Module(ir, e.Libraries, e.AsmLine)
+        }
+
+        read = found
+    }
+
+    return Unsupported(1, "a block of `on crash` whose child's `Reason` grows by what the blocks of the program read (U30)")
 }
 
 // The file's declarations, its top-level code and its functions, as IR text.
@@ -741,6 +805,10 @@ Bytes | Fail Generated(Emit e, Program program) {
     }
 
     Drafts(e)
+    if e.CountAt.ContainsKey("reading") {
+        TypeBlocks(e)
+    }
+
     KeepAsmUsed(e)
 
     // Y7: every test is checked as a function is, and a build emits none, so its text leaves the module

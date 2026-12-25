@@ -452,7 +452,10 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
 
     e.Returns = returns
     around = e.CountAt["in function"] ?? 0
-    e.CountAt["in function"] = -1 // U13: called by whichever code holds the lambda
+    if !l.Decides {
+        e.CountAt["in function"] = -1 // U13: called by whichever code holds the lambda, where a block of `on crash` is the code around it (U32)
+    }
+
     LambdaBody(e, l, expected)
     e.CountAt["in function"] = around
     result = e.Returns
@@ -505,7 +508,7 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
     }
 
     for i in taken {
-        if HoldsHandle(e, outer.Inner[i].Type) {
+        if HoldsHandle(e, outer.Inner[i].Type) && !ActorState(e, outer.Inner[i].Type) {
             // R1: its release closes the handles before it ends what its other variables hold, in walks TakenBody does not write
             return Unsupported(l.Line, "a lambda that takes a variable that holds a file or a socket (F15, S5)")
         }
@@ -530,7 +533,10 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
         v = outer.Vars[outer.From[taken[k]]]
         place = Got(e, "getelementptr {env}, ptr {block}, i32 0, i32 {k + 2}")
         held = Got(e, "load {Ir(v.Type)}, ptr {v.Slot}")
-        Retained(e, Value(v.Type, held, false))
+        if !ActorState(e, v.Type) {
+            Retained(e, Value(v.Type, held, false))
+        }
+
         Line(e, "  store {Ir(v.Type)} {held}, ptr {place}")
         if !IsInteger(v.Type) && !IsReal(v.Type) && v.Type != BoolType() && v.Type != CharType() && !IsClass(e, v.Type) && !IsFunction(v.Type) {
             // M7: a value of another type is no copy, and the lambda holds it
@@ -729,6 +735,19 @@ void | Fail LambdaBody(Emit e, Lambda l, Type expected) {
     }
 
     Pop(e)
+    if l.Decides && Flow(body) != 1 {
+        if Flow(body) == 0 {
+            return Fail(l.Line, "missing-return", "a path of the block of `on crash` ends with no decision, `restart`, `stop` or `escalate` (U29, F3)")
+        }
+
+        return Unsupported(l.Line, "a block of `on crash` whose end this compiler does not know to be reached or not, which missing-return may refuse")
+    }
+
+    if l.Decides {
+        Line(e, "  unreachable")
+        return
+    }
+
     if e.Returns == VoidType() {
         Line(e, "  ret void")
         return

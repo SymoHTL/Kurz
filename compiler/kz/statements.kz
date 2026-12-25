@@ -791,6 +791,11 @@ void | Fail EmitDeclare(Emit e, Declare d) {
 }
 
 void | Fail EmitReturn(Emit e, Return r) {
+    if r.Valued && IsDecision(r.Value) {
+        EmitDecision(e, After(CallIn(r.Value).Callee, 7))
+        return
+    }
+
     if e.InFunction && e.Returns == NoType() {
         // F7: the first `return` of a lambda whose result no type around it gives
         return FirstReturn(e, r)
@@ -852,8 +857,8 @@ void | Fail EmitReturn(Emit e, Return r) {
 }
 
 // O6, O7: a `throw`: the text of its value (ThrownText), or of the case its arm of `else` took where it is bare (BareCase), with its file
-// and its line, to the runtime's `Throw`, which writes them and the trace and ends the process, as the C# emitter's `EmitThrow` does where
-// no block of `on crash` reads a `Reason`. A value of a call with a `void` success is `syntax` (O10), and a bare `throw` where its arm took
+// and its line, to the runtime's `Throw`, which writes them and the trace and ends the process, as the C# emitter's `EmitThrow` does, after
+// the value where a block of `on crash` reads a `Reason` with its type (ThrownTold; U30). A value of a call with a `void` success is `syntax` (O10), and a bare `throw` where its arm took
 // no case with a value, or outside every arm, `throw-needs-value`, at the throw's line, as the C# checker reads them. Nothing runs after
 // it, so it lets go of nothing and takes no count: what it reads is kept to the end of the process by its variable, by a loose value of
 // the statement's region, by the arm's name or by the hold of the call's result (Hold).
@@ -887,6 +892,8 @@ void | Fail EmitThrow(Emit e, Throw t) {
     }
 
     text = ThrownText(e, v, t.Line)
+    Threw(e, v.Type, t.Line)
+    ThrownTold(e, v)
     Line(e, "  call void {Fn(e, "rt.common.Throw.")}(%kz.str {text}, {Site(e, t.Line)})")
     Line(e, "  unreachable")
     Ended(e)

@@ -1,6 +1,6 @@
 // ---- the parser -----------------------------------------------------------------------------------------------------------
 
-class Cursor(List<Token> Tokens, mut int Pos, mut int Last, mut bool NoLambda, mut List<string> Labels, mut int Headers, Keywords Words, int Deep, Map<string, int> Fills, List<Block> Given)
+class Cursor(List<Token> Tokens, mut int Pos, mut int Last, mut bool NoLambda, mut List<string> Labels, mut int Headers, Keywords Words, int Deep, Map<string, int> Fills, List<Block> Given, mut bool Deciding = false)
 
 Token Peek(Cursor c) => c.Tokens[c.Pos]
 
@@ -2002,6 +2002,10 @@ Stmt | Fail OtherStatement(Cursor c) {
         return ParseUse(c)
     }
 
+    if c.Deciding && (word == "restart" || word == "stop" || word == "escalate") && !IsSign(PeekAt(c, 1), "=") {
+        return ParseDecision(c)
+    }
+
     if word == "within" && OpensDeadline(c) {
         return ParseDeadline(c)
     }
@@ -2055,6 +2059,10 @@ Stmt | Fail OtherStatement(Cursor c) {
     if word == "continue" {
         Take(c)
         return ParseContinue(c, t.Line)
+    }
+
+    if word == "return" && c.Deciding {
+        return Fail(t.Line, "syntax", "`return` in the block of `on crash`, which ends a path with `restart`, `stop` or `escalate` (U29)")
     }
 
     if word == "return" {
@@ -3361,9 +3369,12 @@ Expr | Fail ParseAtom(Cursor c) {
     if StartsLambda(c) {
         // C7, C12: no loop around a lambda is one of the code in it, so no label of one either
         labels = c.Labels
+        deciding = c.Deciding
         c.Labels = List<string>()
+        c.Deciding = false
         lambda = ParseLambda(c)
         c.Labels = labels
+        c.Deciding = deciding
         return lambda
     }
 

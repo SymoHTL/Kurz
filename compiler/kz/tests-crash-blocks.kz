@@ -1,0 +1,108 @@
+// ---- the block of `on crash` (U28 to U34) -----------------------------------------------------------------------------------------------
+
+// The part of the standard library that declares what a block reads, as `std/std.kz` writes it, with two of its kinds.
+string CrashLibrary() => "pub enum RuntimeKind \{\n    Overflow, DivideByZero\n}\n\npub data RuntimeError(RuntimeKind Kind, string Detail)\n\npub data Place(string File, int Line)\n\npub data Crashed<R>(R Reason, Place Place, string Chain)\n\npub RuntimeError RuntimeErrorOf(string id, string detail) \{\n    if id == \"overflow\" \{\n        return RuntimeError(RuntimeKind.Overflow, detail)\n    }\n\n    return RuntimeError(RuntimeKind.DivideByZero, detail)\n}\n"
+
+// An actor of ten lines whose code throws a `Lost` and a `string`, and the program's lines from the eleventh on.
+string Losing(string body) => "data Lost(int Code)\nactor W \{\n    pub void Lose() \{\n        throw Lost(7)\n    }\n\n    pub void Say(string s) \{\n        throw s\n    }\n}\n{body}"
+
+// The first line of the verdict on that program: the file, the line and the id of its error, or `ok`.
+string Judged(string body) => StdVerdict(Losing(body), CrashLibrary(), "").Split(":")[0]
+
+test "a block of `on crash` ends each path with a decision (U28, U29)" {
+    for word in ["restart", "stop", "escalate"] {
+        check(Judged("w = spawn W() on crash (c) \{\n    print(c.Chain)\n    {word}\n}\nsend w.Lose()\n") == "ok")
+        check(Judged("w = spawn W() on crash (c) \{ {word} }\nsend w.Lose()\n") == "ok")
+        check(Judged("w = spawn W() on crash (c) \{\n    {word} 1\n}\nsend w.Lose()\n") == "a.kz 12 syntax")
+        // the word is a name before `=`
+        check(Judged("w = spawn W() on crash (c) \{\n    {word} = c.Place.Line\n    print({word})\n    stop\n}\nsend w.Lose()\n") == "ok")
+    }
+
+    check(Judged("w = spawn W() on crash (c) \{\n    if c.Place.Line > 3 \{\n        restart\n    } else \{\n        stop\n    }\n}\nsend w.Lose()\n") == "ok")
+    check(Judged("w = spawn W() on crash (c) \{\n    throw \"no\"\n}\nsend w.Lose()\n") == "ok")
+    check(Judged("w = spawn W() on crash (c) \{\n    print(c.Chain)\n}\nsend w.Lose()\n") == "a.kz 11 missing-return")
+    check(Judged("w = spawn W() on crash (c) \{\n    if c.Place.Line > 3 \{\n        restart\n    }\n}\nsend w.Lose()\n") == "a.kz 11 missing-return")
+    check(Judged("w = spawn W() on crash (c) \{\n    return\n}\nsend w.Lose()\n") == "a.kz 12 syntax")
+    check(Judged("w = spawn W() on crash (c) \{\n    restart after 1ms\n}\nsend w.Lose()\n") == "a.kz 12 syntax")
+}
+
+test "a lambda in the block is none that decides, and the words are names outside a block (U29)" {
+    check(Judged("w = spawn W() on crash (c) \{\n    (int) => int f = (int n) => \{\n        return n + 1\n    }\n    print(f(c.Place.Line))\n    stop\n}\nsend w.Lose()\n") == "ok")
+    check(Judged("w = spawn W()\nsend w.Lose()\nrestart = 1\nprint(restart)\n") == "ok")
+}
+
+test "the head of a block is one name in parentheses and its brace on the line (U28)" {
+    check(Judged("w = spawn W() on crash () \{ stop }\nsend w.Lose()\n") == "a.kz 11 syntax")
+    check(Judged("w = spawn W() on crash (c, d) \{ stop }\nsend w.Lose()\n") == "a.kz 11 syntax")
+    check(Judged("w = spawn W() on crash (string c) \{ stop }\nsend w.Lose()\n") == "a.kz 11 syntax")
+    check(Judged("w = spawn W() on crash (c)\n\{\n    stop\n}\nsend w.Lose()\n") == "a.kz 11 syntax")
+    check(Judged("w = spawn W() on crash (c) \{ stop } 5\nsend w.Lose()\n") == "a.kz 11 syntax")
+}
+
+test "the `Reason` of a block is what the child's code throws, then the runtime's error (U30)" {
+    all = "w = spawn W() on crash (c) \{\n    match c.Reason \{\n        Lost l => print(l.Code)\n        string s => print(s)\n        RuntimeError e => print(e.Detail)\n    }\n\n    stop\n}\nsend w.Lose()\n"
+    check(Judged(all) == "ok")
+    // each type is one of its cases, and no other is
+    check(Judged(all.Replace("        string s => print(s)\n", "")) == "a.kz 12 match-not-exhaustive")
+    check(Judged(all.Replace("        Lost l => print(l.Code)\n", "")) == "a.kz 12 match-not-exhaustive")
+    check(Judged(all.Replace("        RuntimeError e => print(e.Detail)\n", "")) == "a.kz 12 match-not-exhaustive")
+    check(Judged(all.Replace("RuntimeError e => print(e.Detail)\n", "RuntimeError e => print(e.Detail)\n        bool b => print(b)\n")) != "ok")
+    // a child that throws nothing: the runtime's error alone
+    check(StdVerdict("actor Q \{\n    pub int One() => 1\n}\nq = spawn Q() on crash (c) \{\n    print(c.Reason.Detail)\n    stop\n}\nprint(q.One())\n", CrashLibrary(), "") == "ok")
+}
+
+test "a member with the name of a type of the library is none of its names, in a hole of a string too (U30, W1)" {
+    check(Judged("w = spawn W() on crash (c) \{\n    print(\"\{c.Place.Line} \{\"\{c.Place.File}\"}\")\n    stop\n}\nsend w.Lose()\n") == "ok")
+    check(Judged("int Place(int n) => n\nw = spawn W() on crash (c) \{\n    print(\"\{Place(c.Place.Line)}\")\n    stop\n}\nsend w.Lose()\n") != "ok")
+}
+
+test "a function the child calls, and a child of its own that passes its crash on, throw for it (U25, U30, U32)" {
+    far = "void Fall(bool b) \{\n    throw b\n}\nactor Q \{\n    pub void Go() \{\n        Fall(true)\n    }\n}\nactor P \{\n    pub void Run() \{\n        q = spawn Q() on crash escalate\n        send q.Go()\n    }\n}\np = spawn P() on crash (c) \{\n    match c.Reason \{\n        bool b => print(b)\n        RuntimeError e => print(e.Detail)\n    }\n\n    stop\n}\nsend p.Run()\n"
+    check(StdVerdict(far, CrashLibrary(), "") == "ok")
+    // a policy that ends the crash there passes nothing on
+    check(StdVerdict(far.Replace("on crash escalate", "on crash stop"), CrashLibrary(), "") != "ok")
+    // what a block throws is the crash of the code that spawns, which the reading after the first finds
+    inner = far.Replace("spawn Q() on crash escalate", "spawn Q() on crash (d) \{\n            print(d.Chain)\n            throw 5\n        }").Replace("bool b => print(b)\n", "bool b => print(b)\n        int n => print(n)\n")
+    check(StdVerdict(inner, CrashLibrary(), "") == "ok")
+    check(StdVerdict(inner.Replace("        int n => print(n)\n", ""), CrashLibrary(), "") != "ok")
+}
+
+test "a type thrown where any code may call it is not read as one of a `Reason` (U30)" {
+    named = StdVerdict("actor Q \{\n    pub void Go() \{\n        () => void f = () => \{\n            throw true\n        }\n        f()\n    }\n}\nq = spawn Q() on crash (c) \{\n    print(c.Chain)\n    stop\n}\nsend q.Go()\n", CrashLibrary(), "")
+    check(named.StartsWith("a.kz 9 not supported") && named.Contains("may throw `bool`"))
+}
+
+test "a throw tells the runtime its value where a block reads its type, and a block tells its decision (U29, U30)" {
+    all = Losing("w = spawn W() on crash (c) \{\n    print(c.Chain)\n    escalate\n}\nsend w.Lose()\nthrow 2.5\n")
+    check(StdVerdict(all, CrashLibrary(), "@\"stage1.thrown.copy.Lost\"") == "ok")
+    check(StdVerdict(all, CrashLibrary(), "@\"stage1.thrown.copy.string\"") == "ok")
+    check(StdVerdict(all, CrashLibrary(), "@\"stage1.thrown.copy.double\"") != "ok")
+    check(StdVerdict(all, CrashLibrary(), "@\"stage1.actor.restart.W\"") == "ok")
+    check(StdVerdict(all, CrashLibrary(), "(i64 3)") == "ok" && StdVerdict(all, CrashLibrary(), "(i64 2)") != "ok")
+    // a program with no block tells nothing
+    check(!Writes(Losing("w = spawn W()\nsend w.Lose()\n"), "stage1.thrown.copy"))
+}
+
+test "a block takes the variables around it, and one after an actor's name none (F15, U27, U31)" {
+    check(Judged("n = 5\nw = spawn W() on crash (c) \{\n    print(n + c.Place.Line)\n    stop\n}\nsend w.Lose()\n") == "ok")
+    check(Judged("mut n = 5\nw = spawn W() on crash (c) \{\n    n = c.Place.Line\n    stop\n}\nsend w.Lose()\nprint(n)\n") == "a.kz 13 capture-assign")
+    check(Judged("n = 5\nw = spawn W() on crash (c) \{\n    stop\n}\nsend w.Lose()\n") == "a.kz 11 unused-variable")
+    named = "actor D on crash (c) \{\n    print(c.Reason.Detail)\n    restart\n} \{\n    pub int One() => 1\n}\nd = spawn D()\nprint(d.One())\n"
+    check(StdVerdict(named, CrashLibrary(), "@\"stage1.actor.decides.D\" = internal constant %kz.fn") == "ok")
+    // the policy at the `spawn` stands in its place, and the block is read all the same
+    check(StdVerdict(named.Replace("spawn D()", "spawn D() on crash stop"), CrashLibrary(), "@\"stage1.actor.restart.D\"") != "ok")
+    check(StdVerdict(named.Replace("    restart\n", "").Replace("spawn D()", "spawn D() on crash stop"), CrashLibrary(), "").StartsWith("a.kz 1 missing-return"))
+    check(StdVerdict(named.Replace("Detail)", "Detail)\n    print(d.One())"), CrashLibrary(), "") != "ok")
+    check(StdVerdict("actor D on crash (c) \{ stop }\nprint(1)\n", CrashLibrary(), "").StartsWith("a.kz 1 syntax"))
+    check(StdVerdict(named.Replace("actor D on", "actor D per node on").Replace("d = spawn D()\nprint(d.One())", "print(D.One())"), CrashLibrary(), "").StartsWith("a.kz 1 not supported"))
+}
+
+test "an error in one block of several is told, those in two are not read, and a block needs the library (U30)" {
+    one = "w = spawn W() on crash (c) \{\n    print(c.Nothing)\n    stop\n}\nsend w.Lose()\n"
+    check(Judged(one) == "a.kz 12 unknown-name" || Judged(one) == "a.kz 12 not-visible" || Judged(one) == "a.kz 12 unknown-member")
+    check(Judged("{one}v = spawn W() on crash (d) \{\n    print(d.Chain)\n    stop\n}\nsend v.Lose()\n") == Judged(one))
+    check(Judged("{one}{one.Replace("w", "v").Replace("spavn", "spawn")}") == "a.kz 12 not supported")
+    // an error outside every block is one of the first reading
+    check(Judged("v = spawn W() on crash (d) \{ stop }\nsend v.Lose()\nw = spawn W() on crash (c) \{ stop }\nsend w.Lose()\nint n = \"s\"\nprint(n)\n") == "a.kz 15 type-mismatch")
+    check(Verdict(Losing("w = spawn W() on crash (c) \{ stop }\nsend w.Lose()\n")) == "11 not supported")
+}

@@ -1,0 +1,540 @@
+// ---- the block of `on crash` (U28 to U34) -----------------------------------------------------------------------------------------------
+
+// U28: `(c) { ... }` after `on crash`, the `(` at the cursor: a call named `on block` whose arguments are those of a policy with no knob, then
+// the block as a lambda of its one parameter, whose type the block's child gives (CrashedOf). A block at a `spawn` in a header is none of
+// the header's, as a lambda's is none.
+Call | Fail ParseCrashBlock(Cursor c, Expr spawned, int line) {
+    open = Take(c)
+    name = Peek(c)
+    if !IsName(name) {
+        return Fail(name.Line, "syntax", "the name of the crash stands in the parentheses after `on crash`, `on crash (c) \{ ... }` (U28)")
+    }
+
+    Take(c)
+    if !IsSign(Peek(c), ")") {
+        return Fail(name.Line, "syntax", "one name with no type stands in the parentheses after `on crash`, `on crash (c) \{ ... }` (U28, U29)")
+    }
+
+    Take(c)
+    brace = Peek(c)
+    if !IsSign(brace, "\{") {
+        return Fail(brace.Line, "syntax", "the block after `on crash (c)` opens on its line, `on crash (c) \{ ... }` (U28)")
+    }
+
+    Take(c)
+    alone = c.NoLambda
+    headers = c.Headers
+    labels = c.Labels
+    around = c.Deciding
+    c.NoLambda = false
+    c.Headers = 0
+    c.Labels = List<string>()
+    c.Deciding = true
+    body = ParseBlockBody(c)
+    c.NoLambda = alone
+    c.Headers = headers
+    c.Labels = labels
+    c.Deciding = around
+    Expr none = Truth(line, false)
+    Expr block = Lambda(open.Line, [Param(name.Line, NoType(), name.Text, false)], true, body.Items, true)
+    return Call(line, "on block", [spawned, none, none, none, block])
+}
+
+// U29: a decision of the block, the word at the cursor, which ends its statement: a `return` of a call named by it, since no statement of its
+// path runs after it.
+Stmt | Fail ParseDecision(Cursor c) {
+    word = Take(c)
+    if !Ends(Peek(c)) && !IsSign(Peek(c), "}") && !IsSign(Peek(c), ";") {
+        if word.Text == "restart" {
+            return Fail(word.Line, "syntax", "`restart` in the block of `on crash` takes no knobs: the default pause and no limit (U29)")
+        }
+
+        return Fail(word.Line, "syntax", "`{word.Text}` in the block of `on crash` ends its statement (U29)")
+    }
+
+    return Return(word.Line, true, Call(word.Line, "decide {word.Text}", List<Expr>()))
+}
+
+// U29: whether the value of a `return` is a decision of the block (ParseDecision).
+bool IsDecision(Expr x) => CallIn(x).Callee.StartsWith("decide ")
+
+// U29: the decision told to the runtime, whose block ends there.
+void EmitDecision(Emit e, string word) {
+    number = match word {
+        "restart" => 1
+        "stop" => 2
+        else => 3
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.Decide.")}(i64 {number})")
+    Leaving(e, 0, 0)
+    Returned(e, "")
+    Ended(e)
+}
+
+// U28: the function value that decides on a crash of the actor, at the line of its policy. The first reading of a program with a block finds
+// what each child can throw (ReasonOf) and reads no block, as one after an error leaves out the block it stands in: every variable in sight
+// counts as read there, and a reading of the block tells the ones nothing reads. `written` says the block stands after the `spawn`, which makes its function there; the one after the type's
+// name is made once (TypeBlocks), and what it throws is the crash of the code that spawns (U32).
+string | Fail Decider(Emit e, string id, Call policy, bool written) {
+    BlockMet(e, id, policy.Line)
+    if !e.CountAt.ContainsKey("reading") || e.CountAt.ContainsKey("skipped {policy.Line}") {
+        for v in e.Vars {
+            if v.Live {
+                v.Read = true
+            }
+        }
+
+        return "zeroinitializer"
+    }
+
+    if written {
+        return BlockRead(e, id, policy)
+    }
+
+    Runs(e, "calls", CrashNode(e, id), policy.Line)
+    return Got(e, "load %kz.fn, ptr @\"stage1.actor.decides.{id}\"")
+}
+
+// A block of a policy met in the reading: the actor whose crash it decides on, and its place.
+void BlockMet(Emit e, string id, int line) {
+    e.CountAt["blocks {id}"] = line
+    e.CountAt["block at {line}"] = 1
+}
+
+// The number the calls and the throws of the block after an actor's name are counted under (Runs), one no function has.
+int CrashNode(Emit e, string id) => -10 - (e.RecordAt[id] ?? 0)
+
+// U28, U31: the block as a function value, one that takes the variables around it by value, as a lambda does (MadeLambda).
+string | Fail BlockValue(Emit e, string id, Call policy) {
+    crashed = CrashedOf(e, id, policy.Line)
+    mut made = Value(NoType(), "", false)
+    match policy.Args[4] {
+        Lambda l => {
+            Placeable(e, l)
+            made = MadeLambda(e, l, FunctionNamed([TypeName(crashed)], "void"), [crashed], VoidType())
+        }
+        else => return Unsupported(policy.Line, "a policy of `on crash` with no block")
+    }
+
+    return made.Ir
+}
+
+// The block's function value (BlockValue), where an error in it is kept with the place of the block (Generate), the innermost one's.
+string | Fail BlockRead(Emit e, string id, Call policy) {
+    ir = BlockValue(e, id, policy) else {
+        Fail f => {
+            if !e.CountAt.ContainsKey("erring") {
+                e.CountAt["erring"] = policy.Line
+            }
+
+            return f
+        }
+    }
+    return ir
+}
+
+// U30: the type of the crash of the actor, `Crashed<R>` of `std/`, whose `Reason` is what the reading before found its code to throw. A type
+// the crossing copy does not copy is `not supported`, as the C# checker says.
+Type | Fail CrashedOf(Emit e, string id, int line) {
+    if !e.GenericAt.ContainsKey("Crashed") || FindFunction(e, "RuntimeErrorOf") < 0 {
+        return Unsupported(line, "the block of `on crash` in a program read without the types of `std/` (U30)")
+    }
+
+    mut types = List<Type>()
+    for name in ReadReason(e, id) {
+        type = KeyType(e, name)
+        mut walked = Map<string, int>()
+        mut found = List<string>()
+        Crossing(e, type, mut walked, mut found)
+        for part in found {
+            if !part.StartsWith("word") {
+                return Unsupported(line, "a block of `on crash` whose child can throw {Article(type)}, which the crossing copy does not bring into the supervisor's heap (U30, U12)")
+            }
+        }
+
+        types.Add(type)
+    }
+
+    return Instance(e, "Crashed<{TypeName(UnionType(e, types))}>", line)
+}
+
+// The names of the types of an actor's `Reason` in this reading, in their order.
+List<string> ReadReason(Emit e, string id) {
+    count = e.CountAt["reasons {id}"] ?? 0
+    mut names = List<string>()
+    for i in 0..<count {
+        names.Add("")
+    }
+
+    for key, at in e.CountAt {
+        if key.StartsWith("reason {id}\n") {
+            names[at] = After(key, id.Bytes.Count + 8)
+        }
+    }
+
+    return names
+}
+
+// U27, U28: the block after the name of each actor, read as the body of a top-level function (F16), and held by a constant of the module, since
+// it takes no variable.
+void | Fail TypeBlocks(Emit e) {
+    for i in 0..<e.Records.Count {
+        r = e.Records[i]
+        if !r.Kin.Actor || !HasClause(r.Kin.Clauses, "on block") {
+            continue
+        }
+
+        e.InFunction = true
+        e.Class = ""
+        e.Initializing = -1
+        e.Returns = VoidType()
+        e.Vars = List<Var>()
+        e.VarAt = Map<string, int>()
+        e.Depth = 0
+        StatesInSight(e)
+        e.Known = Map<string, int>()
+        e.Gone = 0
+        e.Traced = "main"
+        e.CountAt["in function"] = CrashNode(e, r.Id)
+        policy = ClauseOf(r.Kin.Clauses, "on block")
+        mut ir = "zeroinitializer"
+        if !e.CountAt.ContainsKey("skipped {policy.Line}") {
+            ir = BlockRead(e, r.Id, policy)
+        }
+
+        Global(e, "@\"stage1.actor.decides.{r.Id}\" = internal constant %kz.fn {ir}\n")
+    }
+}
+
+// U28: the block of a restart told what decides, as the C# emitter's `Deciding`: a record in the heap of the supervisor with the function
+// the runtime calls (BlockEntry) and the function value, at the eighth word of the block of the restart, where the runtime reads it.
+void | Fail Deciding(Emit e, string id, string decides, string block, string heap, int line) {
+    if decides == "zeroinitializer" {
+        return
+    }
+
+    crashed = CrashedOf(e, id, line)
+    record = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr {heap}, i64 {StructSize(e, "\{ ptr, %kz.fn }")})")
+    Line(e, "  store ptr {OtherHelper(e, "actor.block", crashed)}, ptr {record}")
+    Line(e, "  store %kz.fn {decides}, ptr {Got(e, "getelementptr \{ ptr, %kz.fn }, ptr {record}, i32 0, i32 1")}")
+    Line(e, "  store ptr {record}, ptr {Got(e, "getelementptr i8, ptr {block}, i64 56")}")
+}
+
+// U30, U34: the function the runtime runs for a block, given the block of the restart `%a0` and the message of the crash `%a1`: the crash
+// made, the function value called with it, and the crash let go of, as the C# emitter's `BlockEntry`.
+void BlockEntry(Emit e, Type crashed) {
+    record = Got(e, "load ptr, ptr {Got(e, "getelementptr i8, ptr %a0, i64 56")}")
+    decides = Got(e, "load %kz.fn, ptr {Got(e, "getelementptr \{ ptr, %kz.fn }, ptr {record}, i32 0, i32 1")}")
+    made = CrashedMade(e, crashed)
+    run = Got(e, "extractvalue %kz.fn {decides}, 0")
+    env = Got(e, "extractvalue %kz.fn {decides}, 1")
+    Line(e, "  call void {run}(ptr {env}, {Ir(crashed)} {made})")
+    Released(e, Value(crashed, made, false))
+    Line(e, "  ret void")
+}
+
+// A word of the message of a crash, `%a1`, at the bytes `at`, and a text it holds, whose length stands in the word after it.
+string CrashWord(Emit e, int at, string ir) => Got(e, "load {ir}, ptr {Got(e, "getelementptr i8, ptr %a1, i64 {at}")}")
+
+string CrashText(Emit e, int at) {
+    bytes = CrashWord(e, at, "ptr")
+    count = CrashWord(e, at + 8, "i64")
+    return Got(e, "call %kz.str {Fn(e, "rt.common.TextAt.")}(ptr {bytes}, i64 {count})")
+}
+
+// U30: the value of the type `Crashed` the message of a crash gives, as the C# emitter's `CrashedOf`: its `Reason` the thrown value of the case
+// the message's number names, whose block the message holds and which is freed once read, or for a crash of the runtime's own its
+// error by its id and its text; its place, the file and the line; and the text of the ID of its chain.
+string CrashedMade(Emit e, Type crashed) {
+    fields = FieldsOf(e, crashed)
+    reason = fields[0].Type
+    mut cases = [reason]
+    if IsUnion(reason) {
+        cases = CasesOf(e, reason)
+    }
+
+    number = CrashWord(e, 152, "i64")
+    held = CrashWord(e, 160, "ptr")
+    slot = NewSlot(e, Ir(reason))
+    raised = Label(e)
+    done = Label(e)
+    mut labels = List<string>()
+    mut arms = ""
+    for c in cases {
+        label = Label(e)
+        labels.Add(label)
+        arms = "{arms} i64 {TagOf(e, c) + 1}, label %{label}"
+    }
+
+    Line(e, "  switch i64 {number}, label %{raised} [{arms} ]")
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        mut value = ""
+        if !IsEmpty(cases[i]) {
+            value = Got(e, "load {Ir(cases[i])}, ptr {held}")
+            Line(e, "  call void {Fn(e, "std.Free.")}(ptr {held}, i64 {StructSize(e, Ir(cases[i]))})")
+        }
+
+        ReasonHeld(e, reason, cases[i], value, slot, done)
+    }
+
+    Open(e, raised)
+    id = CrashText(e, 72)
+    detail = CrashText(e, 120)
+    own = RecordType("RuntimeError")
+    error = Got(e, "call {Ir(own)} {Symbol(e, e.Functions[FindFunction(e, "RuntimeErrorOf")])}(%kz.str {id}, %kz.str {detail})")
+    Released(e, Value(StringType(), id, false))
+    Released(e, Value(StringType(), detail, false))
+    ReasonHeld(e, reason, own, error, slot, done)
+    Open(e, done)
+    file = CrashText(e, 88)
+    line = Got(e, "trunc i64 {CrashWord(e, 104, "i64")} to i32")
+    placed = Got(e, "insertvalue {Ir(fields[1].Type)} zeroinitializer, %kz.str {file}, 0")
+    place = Got(e, "insertvalue {Ir(fields[1].Type)} {placed}, i32 {line}, 1")
+    chain = Got(e, "call %kz.str {Fn(e, "rt.common.ChainText.")}(ptr {Got(e, "getelementptr i8, ptr %a1, i64 136")})")
+    first = Got(e, "insertvalue {Ir(crashed)} zeroinitializer, {Ir(reason)} {Got(e, "load {Ir(reason)}, ptr {slot}")}, 0")
+    second = Got(e, "insertvalue {Ir(crashed)} {first}, {Ir(fields[1].Type)} {place}, 1")
+    return Got(e, "insertvalue {Ir(crashed)} {second}, %kz.str {chain}, 2")
+}
+
+// The `Reason` of the case stored, and the way on to the label.
+void ReasonHeld(Emit e, Type reason, Type c, string value, string slot, string done) {
+    mut whole = value
+    if IsUnion(reason) {
+        whole = MakeUnion(e, reason, c, value)
+    }
+
+    Line(e, "  store {Ir(reason)} {whole}, ptr {slot}")
+    Line(e, "  br label %{done}")
+}
+
+// ---- what a crash carries (U30, U32) -----------------------------------------------------------------------------------------------------
+
+// U30: the types a `throw` of a value of the type can throw, the cases of a union each.
+List<Type> ThrownParts(Emit e, Type type) {
+    if IsUnion(type) {
+        return CasesOf(e, type)
+    }
+
+    return [type]
+}
+
+// U30: a `throw` in the function being emitted, at its first line for each type (ReasonOf); one in a copy of generic code, whose
+// functions share their lines, counts as one any code can reach, and one in its draft (Drafts) as none.
+void Threw(Emit e, Type type, int line) {
+    if !e.CountAt.ContainsKey("actors") || e.Drafting != "" {
+        return
+    }
+
+    mut node = e.CountAt["in function"] ?? 0
+    if e.Bound.Count > 0 {
+        node = -1
+    }
+
+    for c in ThrownParts(e, type) {
+        key = "throws {node}\n{TypeName(c)}"
+        if line < (e.CountAt[key] ?? line + 1) {
+            e.CountAt[key] = line
+        }
+    }
+}
+
+// U30: the thrown value told to the runtime before its `Throw`, where a block of the program reads a `Reason` with its type: the type's number,
+// a place that holds the value, and the function that copies it into the supervisor's heap; a union's by the case its tag names.
+void ThrownTold(Emit e, Value v) {
+    if !e.CountAt.ContainsKey("reading") {
+        return
+    }
+
+    if !IsUnion(v.Type) {
+        OneTold(e, v)
+        return
+    }
+
+    cases = CasesOf(e, v.Type)
+    labels = ByCase(e, v, cases)
+    done = Label(e)
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        OneTold(e, Payload(e, v, cases[i]))
+        Line(e, "  br label %{done}")
+    }
+
+    Open(e, done)
+}
+
+void OneTold(Emit e, Value v) {
+    if !e.CountAt.ContainsKey("read {TypeName(v.Type)}") {
+        return
+    }
+
+    mut slot = "null"
+    mut copy = "null"
+    if !IsEmpty(v.Type) {
+        slot = NewSlot(e, Ir(v.Type))
+        Line(e, "  store {Ir(v.Type)} {v.Ir}, ptr {slot}")
+        copy = OtherHelper(e, "thrown.copy", v.Type)
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.Thrown.")}(i64 {TagOf(e, v.Type)}, ptr {slot}, ptr {copy})")
+}
+
+// U30: the function that copies a thrown value from its place `%a0` into the heap `%a1`, in a block of that heap, as a crossing copies it (U12),
+// before the heap of the child is freed.
+void ThrownCopy(Emit e, Type type) {
+    value = Value(type, Got(e, "load {Ir(type)}, ptr %a0"), false)
+    block = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr %a1, i64 {StructSize(e, Ir(type))})")
+    mut kept = value.Ir
+    if Counted(e, type) {
+        kept = Crossed(e, value, Session(e, "%a1", 1))
+    }
+
+    Line(e, "  store {Ir(type)} {kept}, ptr {block}")
+    Line(e, "  ret ptr {block}")
+}
+
+// U25, U28: the crash of a child whose policy passes it on, or can, is one of the code that spawns it.
+void PassesOn(Emit e, string id) {
+    e.CountAt["passes {e.CountAt["in function"] ?? 0}\n{id}"] = 1
+}
+
+// ---- the `Reason` of a child (U30) ---------------------------------------------------------------------------------------------------------
+
+// U30: the types the code of the actor can throw, by the line of the first `throw` of each, then the runtime's error, as the C# compiler's
+// `ThrowSets` gives them: what its functions reach by calls written in them, and by the crash of a child it spawns that passes it on. What a
+// function value, a method of a table or generic code can reach is known here as reachable by any code alone, so that a type thrown
+// there alone is not read.
+List<string> | Fail ReasonOf(Emit e, string id, int line) {
+    sure = ThrownBy(e, id, true)
+    possible = ThrownBy(e, id, false)
+    for name, at in possible {
+        if !sure.ContainsKey(name) {
+            return Unsupported(line, "a block of `on crash` whose child may throw `{name}` through a function value, a method of a class or generic code (U30)")
+        }
+    }
+
+    mut names = List<string>()
+    mut lines = List<int>()
+    for name, at in sure {
+        if name == "RuntimeError" {
+            continue
+        }
+
+        mut place = names.Count
+        while place > 0 && lines[place - 1] > at {
+            place = place - 1
+        }
+
+        names.Insert(place, name)
+        lines.Insert(place, at)
+    }
+
+    names.Add("RuntimeError")
+    return names
+}
+
+// The types the functions the actor's reach throw, each with the line of its first `throw`; `sure` leaves out what is known only as reachable
+// by any code (Runs, Threw).
+Map<string, int> ThrownBy(Emit e, string id, bool sure) {
+    mut shared = Map<int, int>()
+    shared[-1] = 1
+    for g in e.Generics {
+        shared[g.Of.Line] = 1
+    }
+
+    mut entered = Map<int, int>()
+    mut actors = Map<string, int>()
+    actors[id] = 1
+    if !sure {
+        entered[-1] = 1
+    }
+
+    mut grows = true
+    while grows {
+        grows = false
+        for f in e.Functions {
+            if f.Id.Contains(".") && actors.ContainsKey(OwnerOf(f)) && !entered.ContainsKey(f.Line) {
+                entered[f.Line] = 1
+                grows = true
+            }
+        }
+
+        for key, at in e.CountAt {
+            if key.StartsWith("calls ") {
+                parts = key.Split(" ")
+                from = NodeOf(parts[1])
+                to = NodeOf(parts[2])
+                if entered.ContainsKey(from) && !(sure && shared.ContainsKey(from)) && !entered.ContainsKey(to) {
+                    entered[to] = 1
+                    grows = true
+                }
+            } else if key.StartsWith("passes ") {
+                parts = After(key, 7).Split("\n")
+                from = NodeOf(parts[0])
+                if entered.ContainsKey(from) && !(sure && shared.ContainsKey(from)) && !actors.ContainsKey(parts[1]) {
+                    actors[parts[1]] = 1
+                    grows = true
+                }
+            }
+        }
+    }
+
+    mut thrown = Map<string, int>()
+    for key, at in e.CountAt {
+        if key.StartsWith("throws ") {
+            parts = After(key, 7).Split("\n")
+            from = NodeOf(parts[0])
+            if entered.ContainsKey(from) && !(sure && shared.ContainsKey(from)) && at < (thrown[parts[1]] ?? at + 1) {
+                thrown[parts[1]] = at
+            }
+        }
+    }
+
+    return thrown
+}
+
+// U30: the `Reason`s a reading found, of each actor a block decides on: its name, the place of the type and the type.
+List<string> | Fail Reasons(Emit e) {
+    mut found = List<string>()
+    for r in e.Records {
+        line = e.CountAt["blocks {r.Id}"] ?? 0
+        if line == 0 {
+            continue
+        }
+
+        names = ReasonOf(e, r.Id, line)
+        for i in 0..<names.Count {
+            found.Add("{r.Id}\n{i}\n{names[i]}")
+        }
+    }
+
+    return found
+}
+
+// The `Reason`s a reading is made with (ReadReason, OneTold), and the lines of the blocks it leaves out.
+void Prefilled(Emit e, List<string> found, List<int> skipped) {
+    e.CountAt["reading"] = 1
+    for line in skipped {
+        e.CountAt["skipped {line}"] = 1
+    }
+
+    for entry in found {
+        parts = entry.Split("\n")
+        e.CountAt["reasons {parts[0]}"] = NodeOf(parts[1]) + 1
+        e.CountAt["reason {parts[0]}\n{parts[2]}"] = NodeOf(parts[1])
+        e.CountAt["read {parts[2]}"] = 1
+    }
+}
+
+// How many blocks of `on crash` the reading met, a block after an actor's name once.
+int BlocksMet(Emit e) {
+    mut count = 0
+    for key, at in e.CountAt {
+        if key.StartsWith("block at ") {
+            count = count + 1
+        }
+    }
+
+    return count
+}
