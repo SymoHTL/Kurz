@@ -64,10 +64,37 @@ test "what an attempt does not read is not supported (U46, U47)" {
     check(Attempting("m = Map<string, int>()\nw = attempt \{ m[\"a\"] } else \{ Crashed => 0 }\nprint(w ?? 1)\n") == "a.kz 2 not supported")
     check(Attempting("T F<T>(T a) \{\n    v = attempt \{ a } else \{ Crashed => a }\n    return v\n}\nprint(F(1))\n") == "a.kz 2 not supported")
     check(Attempting("class C(int A) \{\n    pub int Go() \{\n        v = attempt \{ this.A } else \{ Crashed => 0 }\n        return v\n    }\n}\nprint(C(1).Go())\n") == "a.kz 3 not supported")
-    check(Attempting("int Take(move List<int> all) => all.Count\nint F() \{\n    xs = [1]\n    return attempt \{ Take(move xs) } else \{ Crashed => 0 }\n}\nprint(F())\n") == "a.kz 4 not supported")
+}
+
+test "a variable the block of an attempt takes with move ends where the block starts (U47)" {
+    cart = "class Cart(mut int Items)\nint Take(move Cart c) => c.Items\nint Of(Cart c) => c.Items\n"
+    check(Attempting("{cart}a = Cart(1)\nn = attempt \{ Take(move a) } else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("{cart}a = Cart(1)\nn = attempt \{ Take(move a) } else \{ Crashed => 0 }\nprint(n + a.Items)\n") == "a.kz 6 used-after-move")
+    check(Attempting("{cart}a = Cart(1)\nn = attempt \{ Take(move a) } else \{\n    Crashed => a.Items\n}\nprint(n)\n") == "a.kz 6 used-after-move")
+    check(Attempting("{cart}mut a = Cart(1)\nn = attempt \{ Take(move a) } else \{ Crashed => 0 }\na = Cart(n)\nprint(a.Items)\n") == "ok")
+    // each variable whose region the instance is in ends with it
+    check(Attempting("{cart}a = Cart(1)\nall = [a]\nn = attempt \{ Take(move a) } else \{ Crashed => 0 }\nprint(n + all.Count)\n") == "a.kz 7 used-after-move")
+    // in the block, a read before the `move` needs a word, and one after it is the error of the `move`
+    check(Attempting("{cart}a = Cart(1)\nn = attempt \{\n    x = a.Items\n    return x + Take(move a)\n} else \{ Crashed => 0 }\nprint(n)\n") == "a.kz 6 capture-needs-word")
+    check(Attempting("{cart}a = Cart(1)\nn = attempt \{\n    x = Take(move a)\n    return x + a.Items\n} else \{ Crashed => 0 }\nprint(n)\n") == "a.kz 7 used-after-move")
+    // `move` before an argument of a parameter not written `move` stands in the block alone, of what the block takes alone
+    check(Attempting("{cart}a = Cart(1)\nn = attempt \{ Of(move a) } else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("{cart}a = Cart(1)\nprint(Of(move a))\n") == "a.kz 5 move-at-call")
+    check(Attempting("{cart}n = attempt \{\n    a = Cart(1)\n    return Of(move a)\n} else \{ Crashed => 0 }\nprint(n)\n") == "a.kz 6 move-at-call")
+    // an `attempt` in the block takes it from the block
+    deep = "{cart}a = Cart(1)\nn = attempt \{\n    m = attempt \{ Take(move a) } else \{ Crashed => 0 }\n    return m"
+    check(Attempting("{deep}\n} else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("{deep} + Of(copy a)\n} else \{ Crashed => 0 }\nprint(n)\n") == "a.kz 7 used-after-move")
+}
+
+test "what the block of an attempt cannot take with move (U47, U12)" {
+    take = "int Take(move List<int> all) => all.Count\n"
     // a parameter is held by the function's caller, and a variable of the block's own ends with it
-    check(Attempting("int Take(move List<int> all) => all.Count\nint F(List<int> xs) \{\n    return attempt \{ Take(move xs) } else \{ Crashed => 0 }\n}\nprint(F([1]))\n") == "a.kz 3 move-reachable")
-    check(Attempting("int Take(move List<int> all) => all.Count\nn = attempt \{\n    xs = [1]\n    return Take(move xs)\n} else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("{take}int F(List<int> xs) \{\n    return attempt \{ Take(move xs) } else \{ Crashed => 0 }\n}\nprint(F([1]))\n") == "a.kz 3 move-reachable")
+    check(Attempting("{take}int F(move List<int> xs) \{\n    return attempt \{ Take(move xs) } else \{ Crashed => 0 }\n}\nys = [1]\nprint(F(move ys))\n") == "ok")
+    check(Attempting("{take}n = attempt \{\n    xs = [1]\n    return Take(move xs)\n} else \{ Crashed => 0 }\nprint(n)\n") == "ok")
+    check(Attempting("{take}for xs in [[1], [2]] \{\n    n = attempt \{ Take(move xs) } else \{ Crashed => 0 }\n    print(n)\n}\n") == "a.kz 3 not supported")
+    check(Attempting("{take}class Box(List<int> All) \{\n    pub int Go() \{\n        n = attempt \{ Take(move All) } else \{ Crashed => 0 }\n        return n\n    }\n}\nprint(Box([1]).Go())\n") == "a.kz 4 not supported")
 }
 
 test "the block of an arm of else may end with the value it recovers with (O5)" {
@@ -76,6 +103,7 @@ test "the block of an arm of else may end with the value it recovers with (O5)" 
     check(Verdict("{call}v = F(2) else \{\n    Bad b => \{\n        b.N + 1\n        print(b.N)\n    }\n}\nprint(v)\n") == "10 not supported")
     rows = "data Bad(int N)\nList<int> | Bad G(int n) \{\n    return Bad(n)\n}\n"
     check(Verdict("{rows}v = G(2) else \{\n    Bad b => [b.N, 1]\n}\nprint(v.Count)\n") == "ok true")
+    check(Verdict("{call}v = F(2) else \{\n    Bad b => int(3L)\n}\nprint(v)\n") == "ok true")
     check(Verdict("{rows}v = G(2) else \{\n    Bad b => \{\n        print(b.N)\n        []\n    }\n}\nprint(v.Count)\n") == "ok true")
     held = "class Book(string Name) \{\n    pub void Add(int n) \{\n        print(n)\n    }\n}\n{call}class Desk(Book Pages) \{\n    pub int Read(int n) \{\n        v = F(n) else \{\n            Bad b => \{\n                Pages.Add(b.N)\n                b.N\n            }\n        }\n        return v\n    }\n}\nprint(Desk(Book(\"a\")).Read(2))\n"
     check(Verdict(held) == "ok true")

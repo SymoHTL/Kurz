@@ -430,7 +430,7 @@ class Coded(string Key, Type Result, List<int> Taken, Waits Around, int Number)
 
 // F7, F15: the function a lambda or the block of an `attempt` runs, whose environment `%env` holds what it takes from the field `first` on;
 // `node` is the number its calls and throws are counted under (Runs).
-Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type returns, int first, int node) {
+Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type returns, int first, int node, List<string> takes) {
     for i in 0..<types.Count {
         if IsVector(types[i]) || types[i] == NullType() {
             return Unsupported(l.Params[i].Line, "a parameter of a lambda of this type")
@@ -444,6 +444,10 @@ Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type 
     key = "f.{name}.{OwnLine(e.Files, l.Line)}.{number}"
     debug = Subprogram(e, name, key, l.Line)
     Push(e)
+    for id in takes {
+        BindRegion(e, e.Vars[Find(e, id)], List<string>(), l.Line) // U47: the block of an `attempt` holds alone what it takes with `move`
+    }
+
     mut parameters = List<string>()
     parameters.Add("ptr %env")
     for i in 0..<types.Count {
@@ -498,7 +502,7 @@ Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type 
 // where its body gives it.
 Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type returns) {
     // U13: called by whichever code holds the lambda, where a block of `on crash` is the code around it (U32)
-    coded = LambdaCode(e, l, expected, types, returns, 2, l.Decides ? (e.CountAt["in function"] ?? 0) : -1)
+    coded = LambdaCode(e, l, expected, types, returns, 2, l.Decides ? (e.CountAt["in function"] ?? 0) : -1, List<string>())
     outer = coded.Around
     taken = coded.Taken
     number = coded.Number

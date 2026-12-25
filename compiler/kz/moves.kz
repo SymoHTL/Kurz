@@ -318,7 +318,7 @@ void | Fail Unended(Emit e, Var v, int line) {
         return Fail(line, "used-after-move", "`{v.Id}` is used after `move {text}` at line {at}{through}; `copy` in place of `move` keeps `{v.Id}`, or `{v.Id}` is assigned again before this use (U12)")
     }
 
-    if IsTaken(v) && JoinsRegion(e, v.Type) {
+    if IsTaken(v) && JoinsRegion(e, v.Type) && !InAttempt(e) {
         return Unsupported(line, "a lambda that holds a value of a region `move` ends, in a program with `move` (U12)")
     }
 }
@@ -458,29 +458,62 @@ Value | Fail MovedApart(Emit e, Call c, Type want) {
         return Unsupported(c.Line, "`move` of the variable of a loop, which takes its list, of a `weak` variable or of state outside a function (U12)")
     }
 
+    MovesEnd(e, named ? at : -1, RegionsEnded(e, x, given.Type, c.Line, text), c.Line, text)
+    if named && Ir(e.Vars[at].Type) == Ir(given.Type) && Emptied(e, e.Vars[at], given, c.Line) {
+        return given
+    }
+
+    return Loose(e, Owned(e, given))
+}
+
+// U12: whether the place of the variable, which holds the value, is empty now, and the count it held the statement's to let go of: that of one
+// that owns its value, whose empty place a test tells.
+bool | Fail Emptied(Emit e, Var v, Value held, int line) {
+    ir = Ir(v.Type)
+    if !(v.Kind == 0 || v.Kind == 7) || !Counted(e, v.Type) || !(IsOneAddress(e, v.Type) || ir == "%kz.str") {
+        return false
+    }
+
+    if v.Depth < e.Kept {
+        return Unsupported(line, ArmAssigns())
+    }
+
+    Line(e, "  store {ir} {(ir == "%kz.str" ? "zeroinitializer" : "null")}, ptr {v.Slot}")
+    e.Held.Add(held)
+    return true
+}
+
+// U12: the tags of every region a `move` of the value, of the type and the text, ends: `move-reachable` where the region outside the
+// function reaches it.
+List<string> | Fail RegionsEnded(Emit e, Expr x, Type type, int line, string text) {
     mut ends = List<string>()
-    if JoinsRegion(e, given.Type) {
+    if JoinsRegion(e, type) {
         for v in e.Vars {
             if v.Live && v.Id != "" && RegionTags(e, v).Contains("-1") {
-                return Unsupported(c.Line, "`move` where the region of `{v.Id}` is not known (U12)")
+                return Unsupported(line, "`move` where the region of `{v.Id}` is not known (U12)")
             }
         }
 
         ends = Reaching(e, RegionOf(e, x))
         if ends.Contains("0") {
-            return Fail(c.Line, "move-reachable", "`move {text}` cannot end what it sends: the function's caller, `this`, a static or the code around a lambda still holds it; `copy` gives a copy (U12)")
+            return Fail(line, "move-reachable", "`move {text}` cannot end what it sends: the function's caller, `this`, a static or the code around a lambda still holds it; `copy` gives a copy (U12)")
         }
 
         if ends.Contains("-1") {
-            return Unsupported(c.Line, "`move` of a value whose region is not known (U12)")
+            return Unsupported(line, "`move` of a value whose region is not known (U12)")
         }
     } else if StartsOutside(e, x) {
-        return Fail(c.Line, "move-reachable", "`move {text}` cannot end what it sends: `{Root(x)}` is held outside the function; `copy` gives a copy (U12)")
+        return Fail(line, "move-reachable", "`move {text}` cannot end what it sends: `{Root(x)}` is held outside the function; `copy` gives a copy (U12)")
     }
 
+    return ends
+}
+
+// U12: a `move` at the line, of the text, ends the variable at `at`, where it names one, and every one a region of `ends` holds.
+void MovesEnd(Emit e, int at, List<string> ends, int line, string text) {
     for i in 0..<e.Vars.Count {
         v = e.Vars[i]
-        mut ended = named && i == at
+        mut ended = i == at
         if v.Live && v.Id != "" && !ended {
             for t in RegionTags(e, v) {
                 ended = ended || ends.Contains(t)
@@ -488,25 +521,9 @@ Value | Fail MovedApart(Emit e, Call c, Type want) {
         }
 
         if ended {
-            e.Known[">m {v.Slot} {c.Line} {text}"] = 1
+            e.Known[">m {v.Slot} {line} {text}"] = 1
         }
     }
-
-    if named && (e.Vars[at].Kind == 0 || e.Vars[at].Kind == 7) && Counted(e, e.Vars[at].Type) {
-        v = e.Vars[at]
-        ir = Ir(v.Type)
-        if ir == Ir(given.Type) && (IsOneAddress(e, v.Type) || ir == "%kz.str") {
-            if v.Depth < e.Kept {
-                return Unsupported(c.Line, ArmAssigns())
-            }
-
-            Line(e, "  store {ir} {(ir == "%kz.str" ? "zeroinitializer" : "null")}, ptr {v.Slot}")
-            e.Held.Add(given)
-            return given
-        }
-    }
-
-    return Loose(e, Owned(e, given))
 }
 
 // U12: whether a value of the type is the address of its block and nothing else, whose emptied place holds null.
@@ -557,14 +574,15 @@ int ParameterKind(Emit e, Function f, Param p) {
     return 1
 }
 
-// U12: an argument of a plain call, `moved ` in place of its `move` where its parameter is written `move`, else `move-at-call`, after the
-// argument's own errors.
+// U12: an argument of a plain call, `moved ` in place of its `move` where its parameter is written `move`, or where it names what the block of
+// an `attempt` takes with `move` (U47), else `move-at-call`, after the argument's own errors.
 Expr | Fail MoveRead(Emit e, Expr operand, Param p, int line) {
     if !IsMove(operand) || CallIn(operand).Callee == "moved " {
         return operand
     }
 
-    if !p.Moves {
+    at = Find(e, NameOf(Unsent(operand)))
+    if !p.Moves && !(at >= 0 && IsTaken(e.Vars[at]) && e.Known.ContainsKey(">v {e.Vars[at].Slot}")) {
         Given(e, Unsent(operand), p.Type)
         return Fail(line, "move-at-call", "the parameter `{p.Id}` is not written `move`; at a call that is no message, `move` stands before an argument of a parameter written `move` alone (U12)")
     }

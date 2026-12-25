@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1605;
+    private static readonly int Floor = 1609;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1504,13 +1504,13 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_what_its_attempts_took_gave_and_threw_once()
     {
-        foreach (var (name, runtime, rounds, kept) in new[] { ("attempts-fenced", ListTests.Fenced, 30, 2259), ("attempts-counted", ListTests.Bytes(), 300, 22590) })
+        foreach (var (name, runtime, rounds, kept) in new[] { ("attempts-fenced", ListTests.Fenced, 30, 2523), ("attempts-counted", ListTests.Bytes(), 300, 25230) })
         {
             Held(BuiltByStage1(Attempts(rounds), name, runtime, Std), kept);
         }
 
         var compilation = Builder.Compile(SourceText.FromString("attempts.kz", Attempts(300)), [], ListTests.Bytes(), testBuild: true);
-        Held(Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-attempts"))), 22590);
+        Held(Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-attempts"))), 25230);
 
         static void Held(List<string> ran, int kept)
         {
@@ -1586,6 +1586,15 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             }
         }
 
+        class Basket(mut List<string> Items)
+
+        int Filled(move Basket b, int id) {
+            b.Items.Add(Way(id))
+            return b.Items.Count
+        }
+
+        int Length(string text) => text.Bytes.Count
+
         int Round(Keeper store, int id) {
             text = Grown("g{id}")
             rows = Rows(id)
@@ -1614,6 +1623,17 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 Crashed => {
                     sum = sum + 1
                 }
+            }
+
+            basket = Basket(Rows(id))
+            word = Grown("x{id}")
+            sum = sum + attempt {
+                more = attempt { Filled(move basket, id) } else {
+                    Crashed => 0
+                }
+                return more + Length(move word)
+            } else {
+                Crashed => 0
             }
             return sum + text.Bytes.Count + rows.Count
         }

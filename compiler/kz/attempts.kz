@@ -164,20 +164,21 @@ Value | Fail AttemptMade(Emit e, Lambda l, List<string> names, string id, int li
     e.CountAt["node {id}"] = node
     Runs(e, "attempts", node, line)
     Push(e)
+    moved = AttemptMoves(e, names)
     FieldsTaken(e, names, line)
-    AttemptMoves(e, names)
-    coded = LambdaCode(e, l, NoType(), List<Type>(), NoType(), 7, node)
+    coded = LambdaCode(e, l, NoType(), List<Type>(), NoType(), 7, node, moved)
     e.CountAt["attempt last"] = line
     taken = AttemptTakes(e, coded, names, line)
     result = coded.Result
     AttemptGives(e, result, line)
+    AttemptEnds(e, names, moved)
     if !Settles(e, line) {
         Pop(e)
         return Value(result, result == VoidType() ? "" : "zeroinitializer", false)
     }
 
     crashed = CrashedOf(e, id, line)
-    made = AttemptRun(e, coded, taken, result, crashed, line)
+    made = AttemptRun(e, coded, taken, moved, result, crashed, line)
     Pop(e)
     return made
 }
@@ -214,15 +215,69 @@ void | Fail FieldsTaken(Emit e, List<string> names, int line) {
     }
 }
 
-// U47: `move` in the block of a variable of the function around it, which the block's code would read as one held outside its own. One the
-// function's caller holds, a parameter, is left to that code, which refuses it as the C# checker does.
-void | Fail AttemptMoves(Emit e, List<string> names) {
+// Whether the code read is the block of an `attempt`, which runs where it stands.
+bool InAttempt(Emit e) => (e.CountAt["in function"] ?? 0) < -1000000
+
+// U47: the variables from around the block that it takes with `move`, a block of an `attempt` inside it among those that name one.
+List<string> | Fail AttemptMoves(Emit e, List<string> names) {
+    mut moved = List<string>()
     for n in names {
         id = NameWritten(n)
-        line = NodeOf(n.Split(" ")[0])
-        if n.EndsWith("?{id}") && Find(e, id) >= 0 && !StartsOutside(e, Name(line, id)) {
-            return Unsupported(line, "`move` in the block of an `attempt` of a variable from around it (U47)")
+        if !n.EndsWith("?{id}") || moved.Contains(id) {
+            continue
         }
+
+        line = NodeOf(n.Split(" ")[0])
+        at = Find(e, id)
+        if at < 0 {
+            if e.Class != "" {
+                r = TheRecord(e, e.Class)
+                for f in r.Fields {
+                    if f.Id == id {
+                        return Unsupported(line, "`move` in the block of an `attempt` of a field of the instance whose method runs it (U47)")
+                    }
+                }
+            }
+
+            continue
+        }
+
+        v = e.Vars[at]
+        if v.Kind == 2 || IsWeak(v.Type) || IsState(v) {
+            return Unsupported(line, "`move` in the block of an `attempt` of the variable of a loop, whose list holds the instance too, of a `weak` variable or of state outside a function (U47, U12)")
+        }
+
+        for m in names {
+            if NameWritten(m) == id {
+                Unended(e, v, NodeOf(m.Split(" ")[0]))
+            }
+        }
+
+        moved.Add(id)
+    }
+
+    return moved
+}
+
+// U47: each variable the block takes with `move` ends where the block starts, with every one its region reaches, as at a `move` before an
+// argument, each held to that before the first of them ends.
+void | Fail AttemptEnds(Emit e, List<string> names, List<string> moved) {
+    mut ends = List<List<string>>()
+    mut lines = List<int>()
+    for id in moved {
+        mut line = 0
+        for n in names {
+            if line == 0 && n.EndsWith(" ?{id}") {
+                line = NodeOf(n.Split(" ")[0])
+            }
+        }
+
+        lines.Add(line)
+        ends.Add(RegionsEnded(e, Name(line, id), e.Vars[Find(e, id)].Type, line, id))
+    }
+
+    for i in 0..<moved.Count {
+        MovesEnd(e, Find(e, moved[i]), ends[i], lines[i], moved[i])
     }
 }
 
@@ -291,7 +346,6 @@ List<Var> | Fail AttemptTakes(Emit e, Coded coded, List<string> names, int line)
 Fail Untaken(Emit e, Var v, List<string> names) {
     mut first = 0
     mut bare = 0
-    mut moved = 0
     for n in names {
         if NameWritten(n) != v.Id {
             continue
@@ -302,15 +356,9 @@ Fail Untaken(Emit e, Var v, List<string> names) {
             first = at
         }
 
-        if n.EndsWith("?{v.Id}") && moved == 0 {
-            moved = at
-        } else if !n.EndsWith("!{v.Id}") && bare == 0 {
+        if !n.EndsWith("?{v.Id}") && !n.EndsWith("!{v.Id}") && bare == 0 {
             bare = at
         }
-    }
-
-    if moved > 0 {
-        return Unsupported(moved, "`move` in the block of an `attempt` of a variable from around it (U47)")
     }
 
     mut walked = Map<string, int>()
@@ -385,8 +433,9 @@ string AttemptReply(Type result) {
 
 // U46, U49: the child made and the block run in it, as the C# emitter's `EmitAttemptValue` writes it: what the block takes is copied into the
 // child's heap, in the message itself, which is queued with the deadline of the chain and no bound of its own; the code waits for the
-// reply and takes the block's value out of it, or makes the crash of its message.
-Value | Fail AttemptRun(Emit e, Coded coded, List<Var> taken, Type result, Type crashed, int line) {
+// reply and takes the block's value out of it, or makes the crash of its message. The place of a variable the block takes with `move` is
+// emptied, and its instance let go of with what the statement holds, but in the block of another `attempt`, whose message holds it (U47).
+Value | Fail AttemptRun(Emit e, Coded coded, List<Var> taken, List<string> moved, Type result, Type crashed, int line) {
     At(e, line)
     mut types = List<Type>()
     mut values = List<Value>()
@@ -421,6 +470,10 @@ Value | Fail AttemptRun(Emit e, Coded coded, List<Var> taken, Type result, Type 
     Line(e, "  store ptr null, ptr {MessageField(e, ir, message, 6)}")
     for k in 0..<types.Count {
         Line(e, "  store {Ir(types[k])} {given[k].Ir}, ptr {MessageField(e, ir, message, 7 + k)}")
+        v = coded.Around.Vars[coded.Around.From[coded.Taken[k]]]
+        if moved.Contains(v.Id) {
+            Emptied(e, v, values[k], line)
+        }
     }
 
     answer = AttemptReply(result)

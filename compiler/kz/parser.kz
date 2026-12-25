@@ -2710,14 +2710,14 @@ Rescue | Fail ParseRescue(Cursor c, Call call) {
     return Rescue(word.Line, call, arms)
 }
 
-// O5: whether an arm of `else` opens with a value rather than a statement: a literal, a list's among them, a `-`, a `!`, a parenthesis, or a name that no
+// O5: whether an arm of `else` opens with a value rather than a statement: a literal, a list's among them, a `-`, a `!`, a parenthesis, a conversion, `ulong(1)`, or a name that no
 // `=`, `(` or name follows, and that a `.` follows where it starts with a capital, a value of an enum, or where no `=` follows its path
 // of names, dots and indexes, a member or an item read rather than one assigned, and no `(` a path of names and dots, a method called.
 // A call opens a statement, whose value `Recover` takes as the arm's.
 bool StartsValue(Cursor c) {
     t = Peek(c)
     after = PeekAt(c, 1)
-    if t.Kind == Tk.Number || t.Kind == Tk.Unit || t.Kind == Tk.Text || t.Kind == Tk.Char || t.Kind == Tk.Template || IsSign(t, "-") || IsSign(t, "!") || IsSign(t, "(") || IsSign(t, "[") || IsWord(t, "true") || IsWord(t, "false") {
+    if t.Kind == Tk.Number || t.Kind == Tk.Unit || t.Kind == Tk.Text || t.Kind == Tk.Char || t.Kind == Tk.Template || IsSign(t, "-") || IsSign(t, "!") || IsSign(t, "(") || IsSign(t, "[") || IsWord(t, "true") || IsWord(t, "false") || (t.Kind == Tk.Word && IsType(t.Text) && IsSign(after, "(")) {
         return true
     }
 
