@@ -812,7 +812,10 @@ passes a function its own type parameter inside another type. It reads the limit
 of a function and of a `data` type: a value of the type parameter has the methods of its limits, and stands where a limit, or a type above it, is
 required, each copy calls the method of the type it is made for, and an interface whose one method is `string Text()` is met by every type
 that has a text (A10). The errors are `limit-not-interface`, `type-mismatch` for a type argument that does not meet a limit and for an operator on a value
-of a type parameter, `syntax` for a limit named twice, and `ambiguous-call` for a method without parameters that two limits declare (F13). It reads
+of a type parameter, `syntax` for a limit named twice, and `ambiguous-call` for a method without parameters that two limits declare (F13). A function that
+reads its type (T33), or passes its type parameter to one that does, may have a limit and call a function that has one: its text is checked against the limits at the
+first copy for each kind of type argument, `type-mismatch` for a limit its own type parameter does not name and `unknown-name` for a member no limit declares. It reads
+`T.Make(f => ...)` (T33), the value of the `data` type a copy binds, whose lambda's body is read once for each field of the constructor. It reads
 the type of a function (F11), a lambda (F7), its body an expression or a block, its parameters typed by the type around it or written, its
 result the one that type gives or its body's first value, and a call of the function a variable holds. A lambda takes the variables of the
 code around it that it reads, by value, `this` among them (F15), and what was known not to be `null` there is known in it (N3). The errors are
@@ -1067,9 +1070,10 @@ parameters, a type as the default of a type parameter, a type parameter that hol
 starts with a small letter or is that of a type of the file, and one of a `data` type (T35), a constant type parameter before a `.`, a floating-point
 value or an order of strings in a `const assert`, a function named `assert`, or of a type named `const` (T37, L18), `Crosses`, a generic type and a class after another limit as a limit (T19), a value of a type parameter where its limit is required and a type meets that limit by its text alone (A10), a field or a property of
 a class limit, a method with parameters that two limits declare, a call of a name with more than one function whose argument's type names a type parameter with
-a limit, `weak` before a type parameter, `T.Make`, a loop over `T.Fields` that a `break` or a `continue` names or whose body does not reach its end, one over the fields of an interface, a type
-parameter named in a hole but in `T.Kind` (T33), a limit of a function that reads its type or calls one that does, and one of a function
-that a function that reads its type names (T19, T33), one with the name of
+a limit, `weak` before a type parameter, a block as the body of the lambda `T.Make` takes and `T.Make` where the copy binds an interface, a loop over `T.Fields` that a `break` or a `continue` names or whose body does not reach its end, one over the fields of an interface, a type
+parameter named in a hole but in `T.Kind` (T33), in a function that reads its type, or passes its type parameter to one that does, and has a limit or calls a function that has one,
+an error of its text that is neither an unmet limit nor a member no limit declares, either of those two after a call of a member of a list or a map of the type parameter or a part of a list of it, a constant
+type parameter, and `T.Fields` and `T.Make` of the type parameter with the limit (T19, T33), a type parameter that no argument but `null` gives (T27, N6), one with the name of
 a type of the file, a generic function or `data` type in a folder a program uses, a generic function or type beside another declaration of its name, a list literal given
 to a parameter that is neither a type parameter nor a list of one, a list literal or another argument whose type this compiler does not find before it
 reads it, where a call takes a type argument from it, a generic `data` type with a body, without fields or

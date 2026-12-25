@@ -392,6 +392,7 @@ Value | Fail EmitListForm(Emit e, Call c) {
         return ListItem(e, c, list)
     }
 
+    Unwritten(e, list.Type)
     return ListPart(e, c, list)
 }
 

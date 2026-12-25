@@ -139,10 +139,6 @@ Generic | Fail ParseGeneric(Cursor c) {
         }
 
         if ReadsType(c.Tokens, i, types) {
-            if c.Tokens[i + 2].Text == "Make" {
-                return Unsupported(t.Line, "a value made of the fields of a type parameter (T33)")
-            }
-
             reads = true
         } else if t.Kind == Tk.Word && Has(names, t.Text) && (IsSign(c.Tokens[i + 1], ".") || IsSign(c.Tokens[i + 1], "(")) {
             return Unsupported(t.Line, "a type parameter read as a type in generic code (T33)")
@@ -573,12 +569,18 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
         x = Unmarked(c.Args[k])
         written = TypeName(f.Params[places[k]].Type)
         mut type = NoType()
-        if NamesAny(written, g.Types) && IsNull(x) {
+        // T27, N1: `null` given to `T?` gives `T` no type, which another argument gives
+        alone = IsNull(x) && (written.EndsWith("?") || Has(Cases(written), "null"))
+        if NamesAny(written, g.Types) && IsNull(x) && !alone {
             return Unsupported(c.Line, "`null` given to a parameter of a generic function that names a type parameter, in a call that writes no type arguments")
         }
 
-        if NamesAny(written, g.Types) && !OfLiterals(x) && !IsListLiteral(x) {
-            type = ArgumentType(e, x)
+        if NamesAny(written, g.Types) && !OfLiterals(x) && !IsListLiteral(x) && !IsLambda(x) && !alone {
+            type = WeighedType(e, x)
+            if IsWeak(type) {
+                type = NoType()
+            }
+
             match x {
                 Call made => {
                     type = CallGives(e, made)
@@ -705,6 +707,12 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
                 }
             }
 
+            for k in 0..<c.Args.Count {
+                if fixed == NoType() && IsNull(Unmarked(c.Args[k])) {
+                    return Unsupported(c.Line, "a type parameter of a generic function that no argument but `null` gives (T27, N6)")
+                }
+            }
+
             if fixed == NoType() {
                 return CannotInfer(c, g)
             }
@@ -722,6 +730,12 @@ Fail TypesDiffer(Call c, Generic g) => IsUse(g) ? TwoTypes(c.Line) : CannotInfer
 Fail CannotInfer(Call c, Generic g) => Fail(c.Line, "cannot-infer", "the arguments of `{g.Of.Id}` do not give each of its type parameters one type; the call writes them, `{g.Of.Id}<...>(...)` (T27)")
 
 bool IsNull(Expr x) => NameOf(x) == "null"
+
+// T27: a lambda gives no type parameter a type, as the C# checker's `Infer` leaves it out: the other arguments do.
+bool IsLambda(Expr x) => match x {
+    Lambda => true
+    else => false
+}
 
 // T27: an expression of literals of any type, as the C# checker's `IsLiteralOnly` reads one, whose type the other arguments fix first.
 bool OfLiterals(Expr x) {
@@ -998,27 +1012,17 @@ void | Fail Draft(Emit e, Generic g) {
     f = Signature(draft, g, bound)
     draft.Drafting = g.Of.Id
     draft.Bound = bound
-    reads = MayRead(e, g.Of.Id)
-    if reads && g.Limits.Count > 0 {
-        // T19 with T33: a copy that reads its type reaches the members of the limits alone, which a check of the copy's own type does not hold
-        return Unsupported(g.Of.Line, "a limit on a type parameter of a function that may read its type (T19, T33)")
+    if MayRead(e, g.Of.Id) && (g.Limits.Count > 0 || NamesALimit(e, g)) {
+        return // T19 with T33: the first copy a call makes checks the body on its text (DraftOfReader)
     }
 
     if g.Reads {
-        // T33: its signature alone is checked on its text
-        for word in g.Words {
-            if e.GenericAt.ContainsKey(word) && e.Generics[e.GenericAt[word] ?? 0].Limits.Count > 0 {
-                // T19: such a call meets the limits by the type the text writes, which no copy holds
-                return Unsupported(g.Of.Line, "`{word}`, whose type parameter has a limit, in a function that reads its type (T19, T33)")
-            }
-        }
-
-        return
+        return // T33: its signature alone is checked on its text
     }
 
     EmitFunction(draft, f) else {
         Fail x => {
-            if x.Id != "" && reads {
+            if x.Id != "" && MayRead(e, g.Of.Id) {
                 return Unsupported(x.Line, "`{x.Id}` in a generic function that may pass its type parameter to one that reads its type (T33)")
             }
 
@@ -1026,6 +1030,94 @@ void | Fail Draft(Emit e, Generic g) {
         }
     }
     e.Passed = draft.Passed
+}
+
+// T19: whether the text of a generic function names another generic function or type that has a limit.
+bool NamesALimit(Emit e, Generic g) {
+    for word in g.Words {
+        if e.GenericAt.ContainsKey(word) && e.Generics[e.GenericAt[word] ?? 0].Limits.Count > 0 {
+            return true
+        }
+    }
+
+    return false
+}
+
+// T19 with T33: the body of a function that may read its type, with a limit of its own or a call of one that has a limit, is checked on its
+// text too, once a copy is made: a copy of its own holds the type it is made for, which meets a limit that the type parameter of the
+// text does not have, and has members that no limit declares. `T.Kind` is the kind of the copy's type there, so that the arms the copy takes
+// are the ones checked (KindArm), once for all copies of the same kinds. An error other than those two and `kind-not-read` is not read,
+// since the copy's type can take it away.
+void | Fail DraftOfReader(Emit e, Generic g, Copy copy) {
+    if !MayRead(e, g.Of.Id) || !(g.Limits.Count > 0 || NamesALimit(e, g)) {
+        return
+    }
+
+    mut bound = Map<string, string>()
+    mut key = "draft {g.Of.Id}"
+    for name in g.Types {
+        kind = KindName(e, KeyType(e, copy.Bound[name] ?? ""))
+        bound[name] = name
+        bound["{name}.Kind"] = kind
+        key = "{key} {kind}"
+    }
+
+    if e.CountAt.ContainsKey(key) {
+        return
+    }
+
+    e.CountAt[key] = 1
+    bound["0 copy"] = copy.Of.Id
+    if g.Constants.Count > 0 {
+        return Unsupported(g.Of.Line, "a constant type parameter of a function that may read its type, with a limit (T19, T35)")
+    }
+
+    draft = Saved(e)
+    draft.Bound = Map<string, string>()
+    Limited(draft, g)
+    f = Signature(draft, g, bound)
+    draft.Drafting = g.Of.Id
+    draft.Bound = bound
+    EmitFunction(draft, f) else {
+        Fail x => {
+            if x.Id == "" || x.Id == "kind-not-read" || (ByLimit(g, x) && !draft.CountAt.ContainsKey("0 unwritten")) {
+                return x
+            }
+
+            return Unsupported(x.Line, "`{x.Id}` on the text of a function that may read its type, with a limit (T19, T33)")
+        }
+    }
+}
+
+// T19: whether an error of a body checked on its text is one its copies have too: a limit that a type argument does not meet, or a member
+// that no limit of a type parameter with one declares.
+bool ByLimit(Generic g, Fail x) {
+    if x.Id == "type-mismatch" {
+        return x.Text.EndsWith(" requires (T19)") || x.Text.Contains(", the limit of `")
+    }
+
+    mut found = false
+    for l in g.Limits {
+        found = found || (x.Id == "unknown-name" && (x.Text.StartsWith("{Article(Named(l.Id))} has no ") || x.Text.StartsWith("`{l.Id}` has no ")))
+        // T33: a loop over the fields and a value made of them stand in a copy alone
+        found = found && !x.Text.StartsWith("`{l.Id}` has no member `Fields`") && !x.Text.StartsWith("`{l.Id}` has no member `Make`")
+    }
+
+    return found
+}
+
+// T19 with T33: marks that the body of a function checked on its text holds a value the C# checker reads by the type of the copy alone, the
+// result of a member's call and a part of a list (`View` there): an unmet limit after it is none there, and is not read (DraftOfReader).
+void Unwritten(Emit e, Type type) {
+    if e.Drafting == "" {
+        return
+    }
+
+    for name in e.Generics[e.GenericAt[e.Drafting] ?? 0].Types {
+        if NamesType(TypeName(type), name) {
+            e.CountAt["0 unwritten"] = 1
+        }
+    }
 }
 
 // T34: whether a type argument holds the type parameter `from` inside a form of a type, a list or a `data` type among them, so that a copy
@@ -1067,6 +1159,7 @@ void | Fail CopiesOf(Emit e) {
     mut at = 0
     while at < e.Copies.Count {
         copy = e.Copies[at]
+        DraftOfReader(e, e.Generics[e.GenericAt[Stem(copy.Of.Id)] ?? 0], copy)
         e.Bound = copy.Bound
         e.Bound["0 copy"] = copy.Of.Id
         EmitFunction(e, copy.Of) else {

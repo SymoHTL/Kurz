@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1338;
+    private static readonly int Floor = 1371;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -2951,6 +2951,115 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
         print(kept)
         print(Many(5000))
+
+        """;
+
+    /// <summary>
+    /// T33, T19, T27, R1: a program stage 1 builds that makes values of <c>data</c> types with <c>T.Make</c> lets go of every string, list and
+    /// instance they hold once, under the fenced allocator and behind the count, as
+    /// <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/> holds it for strings, each value holding strings of 256 KiB:
+    /// a copy whose source goes (<c>Rows</c>), one of a generic type that holds instances, one of them dropped (<c>Boxes</c>), one of fields a
+    /// call makes (<c>Made</c>), a <c>with</c> and the value of a <c>??</c> that give a type parameter its type (<c>Given</c>), and a function
+    /// with a limit that reads its type and passes each item on (<c>Measured</c>). This compiler's program of it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_value_it_made_of_the_fields_of_a_type_once()
+    {
+        List<string> printed = ["exit 0", "out: 4800"];
+        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(printed, BuiltByStage1(Makes, name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("makes.kz", Makes), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-makes"))));
+    }
+
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_value_it_made_of_the_fields_of_a_type_once"/>.</summary>
+    private const string Makes = """
+        data Pair<A, B>(A First, B Second)
+
+        data Row(string Name, List<string> Tags, string? Note)
+
+        data Small(int X, int Y)
+
+        class Box(string Id) {
+            pub string Show() => Id
+        }
+
+        interface Shape {
+            int Area()
+        }
+
+        class Square(string Id) : Shape {
+            pub int Area() => Id.Bytes.Count / 262144
+        }
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        T Copied<T>(T value) => T.Make(f => f.Get(value))
+
+        T Filled<T>(string seed) => T.Make(f => Grown("{seed}{f.Name}", 17))
+
+        T Same<T>(T value) => value
+
+        int Weight<T: Shape>(T item) => item.Area()
+
+        int Measured<T: Shape>(List<T> items) {
+            mut n = 0
+            for x in items {
+                n = n + (match T.Kind {
+                    TypeKind.Class => Weight(x)
+                    else => 0
+                })
+            }
+
+            return n
+        }
+
+        data Names(string A, string B)
+
+        int Rows(string seed) {
+            mut row = Row(Grown(seed, 18), [Grown("t", 18), "x"], null)
+            copy = Copied(row)
+            row = Row("z", [], Grown("n", 18))
+            other = Copied(row)
+            return copy.Name.Bytes.Count / 262144 + copy.Tags.Count + (other.Note ?? "").Bytes.Count / 262144
+        }
+
+        int Boxes(string seed) {
+            pair = Copied(Pair(Box(Grown(seed, 18)), [Box(Grown("b", 18))]))
+            Copied(pair)
+            return pair.First.Show().Bytes.Count / 262144 + pair.Second.Count
+        }
+
+        int Made(string seed) {
+            names = Filled<Names>(seed)
+            small = Copied(Small(1, 2))
+            return names.A.Bytes.Count / 262144 + names.B.Bytes.Count / 262144 + small.Y
+        }
+
+        int Given(string seed, string? none) {
+            m = Same(Pair(Grown(seed, 18), 1) with { Second = 3 })
+            given = Same(none ?? Grown(seed, 18))
+            return m.Second + given.Bytes.Count / 262144
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < 300 {
+            kept = kept + Rows("a") + Boxes("b") + Made("c") + Given("d", null) + Measured([Square(Grown("e", 18)), Square(Grown("f", 18))])
+            round = round + 1
+        }
+
+        print(kept)
 
         """;
 
