@@ -611,12 +611,26 @@ public sealed class CommandTests : IDisposable
         Assert.Equal(words, joined.Count(l => l == "@kz.cpu = internal global i64 0"));
 
         // nothing else differs: the second form's text is the first's with the object's line, those definitions, that word and kz.main's
-        // declaration
+        // declaration, and of each function its first line alone (issue 961): stage 1 reads that text for every program, and no body of it
+        var heads = new List<string>();
+        var inside = false;
+        foreach (var line in joined)
+        {
+            if (!inside)
+            {
+                heads.Add(line);
+            }
+
+            inside = inside ? line != "}" : line.StartsWith("define ", StringComparison.Ordinal);
+        }
+
+        Assert.False(inside, "a function of the first form's text has no closing brace");
+        Assert.True(heads.Count * 2 < joined.Length, "the first form's text holds no bodies");
         Assert.Equal(1, lines.Count(l => l == "declare void @kz.main()"));
         var linkable = lines.Where((l, i) => i != 4 && l != "declare void @kz.main()").Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal)
             .Replace("@kz.cpu = global ", "@kz.cpu = internal global ", StringComparison.Ordinal));
-        Assert.Equal(joined.Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal)), linkable);
-        Assert.Equal(joined.Length, lines.Length - 2);
+        Assert.Equal(heads.Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal)), linkable);
+        Assert.Equal(heads.Count, lines.Length - 2);
         Assert.True(lines.Count(l => l.StartsWith("define internal ", StringComparison.Ordinal)) > 100, "the object made more than the functions a program calls linkable");
     }
 

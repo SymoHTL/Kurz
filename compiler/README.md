@@ -441,7 +441,8 @@ instead of joining its IR to the runtime's text for every program, in a test bui
 `std` it compiled once in both profiles (design record, section 2: the owner, 2026-12-13, issue 763, comment 7682210617,
 "Compile once, link", and 2026-12-14, issue 39, comment 7690979429, "Link in both, as Rust"; the spelling of the flag and of the
 line that names the object, and no global made linkable but `@kz.cpu`, the word of the CPU's features (R18), which the test of an
-intrinsic's class in the other module loads *(assumed)*). Its text is the module the object is compiled from: after the four lines, a fifth, `; object:`, the
+intrinsic's class in the other module loads *(assumed)*). Its text is the module the object is compiled from, of each function its first line alone, up to its `{`, since
+stage 1 reads the text for every program and takes nothing from a body, which the object holds (issue 961): after the four lines, a fifth, `; object:`, the
 SHA-256 of the object's bytes in 64 lowercase hexadecimal digits and the object's full path, which stage 1 compares with the
 object's bytes before each link, as rustc refuses a crate another release of it built (E0514; the digest and its check
 *(assumed)*: Q2 of the reading of pull request 816's round at its default, issue 39, comment 7689935930, which the owner's

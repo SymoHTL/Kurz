@@ -362,16 +362,26 @@ int Build(List<string> files, List<string> folders, List<string> allow, Runtime 
     return code
 }
 
-// Whether the function of the runtime's IR is the one a key of Wanted names: the key itself, or a name that starts with a key that
-// ends in a dot; the write and the read of a descriptor, `rt.sys.WriteFile.` and `rt.sys.ReadFile.`, are `rt.sys.WriteHandle.` and
-// `rt.sys.ReadHandle.` in the runtime of Windows, since kernel32's `WriteFile` and `ReadFile` take those names there, as the C# emitter's
-// `SysFunction` reads them (R16).
-bool Names(string key, string name) {
-    if (key == "rt.sys.WriteFile." && name.StartsWith("rt.sys.WriteHandle.")) || (key == "rt.sys.ReadFile." && name.StartsWith("rt.sys.ReadHandle.")) {
-        return true
+// The keys of Wanted that would name a function of the runtime's IR: its name itself, and each start of the name that ends in a dot,
+// so that a function is looked up by its own few keys and not held against every key; the write and the read of a descriptor,
+// `rt.sys.WriteFile.` and `rt.sys.ReadFile.`, are `rt.sys.WriteHandle.` and `rt.sys.ReadHandle.` in the runtime of Windows, since
+// kernel32's `WriteFile` and `ReadFile` take those names there, as the C# emitter's `SysFunction` reads them (R16).
+List<string> KeysOf(string name) {
+    text = name.Bytes
+    mut keys = [name]
+    for i in 0..<text.Count {
+        if text[i] == 46 {
+            keys.Add(name.Substring(0, i + 1))
+        }
     }
 
-    return name == key || (key.EndsWith(".") && name.StartsWith(key))
+    if name.StartsWith("rt.sys.WriteHandle.") {
+        keys.Add("rt.sys.WriteFile.")
+    } else if name.StartsWith("rt.sys.ReadHandle.") {
+        keys.Add("rt.sys.ReadFile.")
+    }
+
+    return keys
 }
 
 // The note of a runtime's object that is not the one its IR names, "" where it is: the SHA-256 of the object's bytes is the one its

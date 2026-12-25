@@ -94,5 +94,12 @@ test "File.WriteAll's descriptor stands on the list of the handles while its wri
 }
 
 test "the runtime of Windows names the read of a descriptor `ReadHandle` (R16)" {
-    check(Names("rt.sys.ReadFile.", "rt.sys.ReadHandle.7") && Names("rt.sys.ReadFile.", "rt.sys.ReadFile.7") && !Names("rt.sys.Seek.", "rt.sys.ReadHandle.7"))
+    check(KeysOf("rt.sys.ReadHandle.7").Contains("rt.sys.ReadFile.") && KeysOf("rt.sys.ReadFile.7").Contains("rt.sys.ReadFile.") && !KeysOf("rt.sys.ReadHandle.7").Contains("rt.sys.Seek."))
+    check(KeysOf("rt.sys.WriteHandle.7").Contains("rt.sys.WriteFile.") && !KeysOf("rt.sys.WriteHandle.7").Contains("rt.sys.ReadFile."))
+}
+
+test "a function of the runtime is looked up by its name and by each start of it that ends in a dot" {
+    keys = KeysOf("rt.sys.Seek.7")
+    check(keys.Count == 4 && keys[0] == "rt.sys.Seek.7" && keys[1] == "rt." && keys[2] == "rt.sys." && keys[3] == "rt.sys.Seek.")
+    check(KeysOf("file.read.all")[0] == "file.read.all" && !KeysOf("rt.sys.Seeking.7").Contains("rt.sys.Seek."))
 }
