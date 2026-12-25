@@ -10,7 +10,8 @@ Heir NoKin() => Heir("", 0, false, false, List<Expr>(), List<Field>(), List<stri
 // K6: whether the class has a base or a class derived from it, so that its methods take the pair as `this`.
 bool Related(Emit e, string id) => e.Derived.ContainsKey(id) || TheRecord(e, id).Kin.Base != ""
 
-// K6: whether a value of the type is the pair of an instance's address and its class's table: one of a class another derives from.
+// K6: whether a value of the type is the pair of an instance's address and its class's table: one of a class another derives from,
+// or of an interface (Lineages).
 bool Fat(Emit e, Type type) => e.Derived.Count > 0 && IsData(type) && e.Derived.ContainsKey(TypeName(type))
 
 // K6: whether the class `from` derives from the class `to`, through one base or more, or implements the interface `to`.
@@ -255,7 +256,8 @@ int Makers(Emit e, string id) {
     return count
 }
 
-// K14: whether a construction with no arguments has a constructor of the class to pick, C#'s implied `base()`.
+// K14: whether a construction with no arguments has a constructor of the class to pick, C#'s implied `base()`. The primary one is none: it
+// takes an argument, since the parser says `not supported` to a class with empty parentheses.
 bool TakesNothing(Emit e, Record r) {
     if !HasPrimary(r) && Makers(e, r.Id) == 0 {
         return true
@@ -559,7 +561,8 @@ string ThisIr(Emit e, Type type) {
 
 // K6, K7: the names of the `virtual` methods of a class, its base's first, in their order, whose functions its table holds in it, and after
 // a class's own `: Name` for each interface it names that its base does not implement, whose table for the class stands there (Faced); of
-// an interface, the names of its methods.
+// an interface, the names of its methods. Each `virtual` one has `pub`, since the parser says `not supported` to `virtual` before a private
+// method, so that a method of the name in a derived class overrides it.
 List<string> Virtuals(Emit e, string id) {
     r = TheRecord(e, id)
     mut names = List<string>()
@@ -624,7 +627,8 @@ void TableBody(Emit e, Type type) {
     Global(e, "@\"stage1.table.{id}\" = internal constant [{parts.Count} x ptr] [{string.Join(", ", parts)}]\n")
 }
 
-// The function a table holds to compare two instances of the class by their addresses, or `null` (TableBody).
+// The function a table holds to compare two instances of the class by value, given their addresses; `null` where the class compares by
+// identity or holds what `==` does not take (TableBody).
 string Comparison(Emit e, Type type) {
     if ByIdentity(e, TheRecord(e, TypeName(type))) || ComparesMap(e, type) {
         return "null"

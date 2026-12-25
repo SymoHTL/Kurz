@@ -665,7 +665,8 @@ Bytes | Fail Generated(Emit e, Program program) {
         }
     }
 
-    // N1: a union laid out as an address (Niche) is a name of `ptr`, whose line stands before every structure, as a block's does (D10)
+    // N1: a union laid out as an address (Niche) is a name of `ptr`, or of the pair of a class another one derives
+    // from (Fat), whose line stands before every structure, as a block's does (D10)
     mut addresses = ""
     if e.Derived.Count > 0 {
         // K6: the address of an instance's block and of its class's table (Paired), an array, since LLVM takes a second name for a type

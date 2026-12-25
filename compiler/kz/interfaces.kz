@@ -1,7 +1,7 @@
 // ---- interfaces, `closed` types and the arms that test an instance's class (K6, K7, K21, C4, O5, O7) ------------------------
 
-// K6, K7: an interface is a record of the file with no fields whose methods, functions of the file without a body, stand first in the
-// table of a class for it. A value of its type is the pair of the instance's address and that table, one constant per class and
+// K6, K7: an interface is a record of the file with no fields whose methods, functions of the file without a body, stand in the table
+// of a class for it, in their order, after the function that ends an instance and the one that compares two. A value of its type is the pair of the instance's address and that table, one constant per class and
 // interface (FaceBody), as Rust lays out `Rc<dyn Trait>` and the C# emitter's `InterfaceTable` does.
 bool IsFace(Emit e, string id) => (e.Derived[id] ?? 0) == 2
 
@@ -346,19 +346,15 @@ bool Covering(Emit e, Type type, List<Type> covered) {
     return true
 }
 
-// C4: whether an arm of a type that is no case and below none has every case it takes taken by an arm before it.
+// C4: whether an arm of a type that is no case and below none has every case it takes taken by the arms before it, a `closed` one by those
+// of the types that name it too (K21, Covering).
 bool Subsumed(Emit e, Type type, List<Type> over, List<Type> covered) {
     for c in over {
         if IsCaseOf(e, type, c) {
             return false
         }
 
-        mut taken = false
-        for t in covered {
-            taken = taken || IsCaseOf(e, c, t)
-        }
-
-        if !taken {
+        if !Covering(e, c, covered) {
             return false
         }
     }

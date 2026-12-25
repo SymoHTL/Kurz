@@ -940,9 +940,9 @@ with a field named twice, with a value on a line after its field's name and with
 the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), of a class with a base or with classes derived
 from it `prot` and `internal`, a field in the body and a `static` member, a method with the name of one of a base and other
 parameters, an override whose `mut` parameters are not those of the method it overrides, a field named as a method of a base, a field of the base listed again with another `mut` or passed on to a base with a constructor in its body, a `weak`
-reference to a class with derived classes and one as a map's key, a reference cycle, `this` and a method of the instance in
+reference to a class with derived classes and one as a map's key, a reference cycle of any class in a program that holds a class with a base, `this` and a method of the instance in
 a constructor of a class with derived classes, a call by its name alone of a private method of a base that is a function of the file too, and a thrown instance whose type or class in the program has a `Text` that is not `string Text()` or inherits a private one, of an
-interface a base, `impl`, a modifier, a member that is no method, two methods of one name, a method named `Equals` or `GetHashCode`, a `weak` reference to one, one
+interface a base, `impl`, a modifier, a member that is no method, two methods of one name, a method named `Equals` or `GetHashCode`, a call of its name, a `weak` reference to one, one
 as a map's key and a reference cycle in a file that has one, an interface named twice after `:` and a base class after one, `closed` before `data`, a class
 with empty parentheses, `equal by` on a `data` type, a map's key of a class whose fields that count hold a class whose `equal by`
 names a `mut` field or a type that is no key's, `==`, `Contains` and `IndexOf` on values that hold a `weak` reference, `equal by`

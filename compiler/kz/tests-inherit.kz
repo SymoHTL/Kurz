@@ -84,6 +84,9 @@ test "a release of a class no program makes an instance of has the lists it work
 
 test "what stage 1 does not read of a class that derives from another is said so (K6, K7, R3, C4)" {
     check(Verdict("class B(int M) : A\nprint(1)\n") == "1 unknown-name")
+    // a private `virtual` method, which no derived class sees, and empty parentheses
+    check(Verdict("class A \{\n    virtual int F() => 1\n}\nprint(1)\n") == "2 not supported")
+    check(Verdict("class A(int X) \{\n    pub int Get() => X\n}\nclass B() : A(1) \{\n    pub int One() => 1\n}\nprint(1)\n") == "4 not supported")
     check(Verdict("data A(int N)\nclass B(int M) : A\nprint(1)\n") == "2 not supported")
     check(Verdict("class A(int N) : B\nclass B(int M) : A\nprint(1)\n") == "1 not supported")
     check(Verdict("class A(int N)\nclass B(int M) : A, C\nprint(1)\n") == "2 unknown-name")
