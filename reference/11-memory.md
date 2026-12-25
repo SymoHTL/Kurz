@@ -2384,6 +2384,9 @@ string Walk(Vector128<int> lanes, List<string> words) {
 
             seen = "{seen} {joined}{lanes.GetElement(1)}"
         }
+
+        // a `continue` skips it
+        seen = "{seen},"
     }
 
     if words.Contains("stop") {
@@ -2396,12 +2399,18 @@ string Walk(Vector128<int> lanes, List<string> words) {
 void Grow(mut List<int> items) {
     if X86.Ssse3.IsSupported {
         items.Add(items.Count + 1)
-        if items.Count == 2 {
+        if items.Count == 3 {
             return
         }
     } else {
         items.Add(items.Count + 1)
+        if items.Count == 3 {
+            return
+        }
     }
+
+    // the `return` skips it
+    items.Add(0)
 }
 
 v = Vector128.Create(1, 2, 3, 4)

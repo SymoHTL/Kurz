@@ -911,6 +911,8 @@ Value | Fail Kept(Emit e, Expr x, Type want) {
             whole = EmitCall(e, c)
             if IsUnnamed(e, whole.Type) && KeepsCases(e, want, whole.Type) {
                 v = Loose(e, whole)
+            } else if ReadsItem(c) {
+                v = Strong(e, Loose(e, whole))
             } else {
                 v = Strong(e, Loose(e, Unwrap(e, whole, c.Line)))
             }

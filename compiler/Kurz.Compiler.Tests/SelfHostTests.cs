@@ -1755,8 +1755,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// R1, R18: each way out of a guarded block in a program stage 1 builds lets go of what the block and the code around it hold, once,
     /// under the fenced allocator and behind the count of <see cref="ListTests.Bytes"/>: a <c>continue</c>, a <c>break</c>, a
     /// <c>return</c> of a string and of a case, a case a call in the block gives and the function passes on, and the block's end; this
-    /// compiler's program of it prints the same lines. A trace of a crash in such a block names its function, <c>Pick.guarded</c>, in both
-    /// compilers' programs, on x86-64, where the test of the class guards the block.
+    /// compiler's program of it prints the same lines. The trace of a crash in such a block of a program stage 1 builds names its function,
+    /// <c>Pick.guarded</c>, on Linux on x86-64, where the test of the class guards the block.
     /// </summary>
     [Fact]
     public void Each_way_out_of_a_guarded_block_stage_1_builds_lets_go_of_what_is_held_once()
@@ -2019,7 +2019,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// Section 2 (issue 763): <c>stage1 ir</c> writes the IR of the module stage 1 makes of a program, nothing joined or linked to it,
     /// which is what <c>stage1 build</c> hands clang where the runtime's text names an object; it refuses a command line without a file,
-    /// without <c>--runtime</c> or without <c>-o</c> with its usage, and a text <c>kurz runtime-ir</c> did not write with the lines of
+    /// without <c>--runtime</c>, without <c>-o</c> or with a <c>--folder</c> that has no name with its usage, and a text <c>kurz runtime-ir</c> did not write with the lines of
     /// the failure, as <c>stage1 build</c> does (the command and its spelling <i>(assumed)</i>).
     /// </summary>
     [Fact]
@@ -2036,7 +2036,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             Assert.Contains(ir, l => l.StartsWith("define void @kz.main() ", StringComparison.Ordinal));
             Assert.Contains(ir, l => l.StartsWith("declare void @\"rt.common.Print.", StringComparison.Ordinal));
             Assert.DoesNotContain(ir, l => l.StartsWith("; build: ", StringComparison.Ordinal) || l.StartsWith("define i32 @main(", StringComparison.Ordinal));
-            string[][] lacking = [["ir", "--runtime", stage1.TestIr, "-o", output], ["ir", "program.kz", "-o", output], ["ir", "program.kz", "--runtime", stage1.TestIr]];
+            string[][] lacking = [["ir", "--runtime", stage1.TestIr, "-o", output], ["ir", "program.kz", "-o", output], ["ir", "program.kz", "--runtime", stage1.TestIr], ["ir", "--folder", "=program.kz", "program.kz", "--runtime", stage1.TestIr, "-o", output]];
             foreach (var words in lacking)
             {
                 var (code, written, error) = Processes.Capture(stage1.Executable, words, directory, CheckLimit);
@@ -2137,7 +2137,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         {
             var heads = File.ReadAllLines(Path.Combine(CorpusTests.Root, "std", "std.kz")).Select(StdHead).ToList();
             Assert.InRange(heads.Count(h => h.Length > 0), 100, int.MaxValue);
-            File.WriteAllLines(std, heads);
+            // a line feed after each line on every system, since stage 1 reads no carriage return outside a string and a comment
+            File.WriteAllText(std, string.Join("\n", heads) + "\n");
             string[] grants = ["--allow", "raw", "--allow", "native"];
             foreach (var system in (string[])["linux", "windows"])
             {

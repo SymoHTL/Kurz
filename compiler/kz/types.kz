@@ -1011,6 +1011,10 @@ List<Type> CasesFor(Emit e, Type from, List<Type> cases) {
     return found
 }
 
+// O2: whether a `Call` of the tree reads an item, `xs[i]`, or a part, and calls nothing: the value is the whole one, a union's too,
+// as the C# compiler reads it, and none of its cases leaves the function (issue 942).
+bool ReadsItem(Call c) => c.Callee.StartsWith("[") || c.Callee.StartsWith("?[")
+
 // O4: whether a written type keeps the cases of a call's whole result, as the C# compiler's `Types.KeepsCases` reads it: a written
 // unnamed union that names a case of the result after its first.
 bool KeepsCases(Emit e, Type written, Type whole) {

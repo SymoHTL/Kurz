@@ -1,6 +1,6 @@
 ---
 name: a-budget-measured-alone-shrinks-in-the-gates-job
-description: The compare of the stages in `SelfHostTests` got 75 s on Linux, about four times the 18.5 s it took in a run of `SelfHostTests` alone in the image the `gates` job runs in. On 2026-12-17 the `gates` job ran it in 80.8 s on a head where it took 35.8 s alone (run 49999328679), about 2.3 times as long, since the job runs it beside the suite's other tests, and on 2026-12-24 in 77.8 s where it took 14.4 s alone. The compare runs beside no other test since, in the collection `alone`, where another test with a budget of time belongs
+description: The compare of the stages in `SelfHostTests` got 75 s on Linux, about four times the 18.5 s it took in a run of `SelfHostTests` alone in the image the `gates` job runs in. On 2026-12-17 the `gates` job ran it in 80.8 s on a head where it took 35.8 s alone (run 49999328679), about 2.3 times as long, since the job then ran it beside the suite's other tests, and on 2026-12-24 in 77.8 s where it took 14.4 s alone on another machine. Since issue 933 (2026-12-24) the compare runs beside no other test, in the collection `alone`, where another test with a budget of time belongs
 metadata:
   type: feedback
 ---
@@ -22,9 +22,10 @@ the budget's four times was about 1.76 times there, and the growth of the compar
 18.5 s to 35.8 s, about 1.9 times, crossed it.
 
 On 2026-12-24 the budget failed the same way again, on pull request 932: 77.8 s in run 51571971310, while run
-51571971000 on the same commit passed, and 14.4 s alone in the image, as `main` took 14.6 s. The job's factor was
-5.4 there, not 2.3: it follows the load of the runner, so no budget sized by one factor holds. The compare runs
-while no other test does since (issue 933).
+51571971000 on the same commit passed, and 14.4 s alone in the image on a local machine, as `main` took 14.6 s
+there. The factor was 5.4, not 2.3, and it holds two things that were not measured apart: the hosted runner is another
+machine than the local one, and it ran the suite's other tests beside the compare. No budget sized by one such factor
+holds. Since issue 933 (2026-12-24) the compare runs while no other test does, which takes the second away and not the first.
 
 ## Why
 
@@ -40,7 +41,8 @@ here, has the machine to itself.
 ## What to do
 
 - Run a test that holds a budget of time in the collection `alone` (`RunsAlone`), which xunit runs beside no
-  other, so that its time is the one a run of the test alone measures.
+  other, so that its time is the one a run of the test alone on that machine measures; the budget keeps a margin for
+  the hosted runner, which is not the machine it was measured on.
 - A test that starts many independent programs runs them on as many threads as the machine has
   processors, as Rust's compiletest hands its tests to libtest; the compare took 8.3 s so in place of
   31.6 s alone (pull request 869).

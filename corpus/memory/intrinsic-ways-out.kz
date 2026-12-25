@@ -1,8 +1,8 @@
 // expect: output
-// | walk one!2 two!2 end
-// | walk one!2
-// | walk one!2 back!2
-// | [1, 2] kept 2
+// | walk one!2, two!2, end
+// | walk one!2,
+// | walk one!2, back!2
+// | [1, 0, 3] kept 3
 // | 7
 // rules: R18
 
@@ -47,6 +47,9 @@ string Walk(Vector128<int> lanes, List<string> words) {
 
             seen = "{seen} {joined}{lanes.GetElement(1)}"
         }
+
+        // a `continue` skips it
+        seen = "{seen},"
     }
 
     if words.Contains("stop") {
@@ -59,12 +62,18 @@ string Walk(Vector128<int> lanes, List<string> words) {
 void Grow(mut List<int> items) {
     if X86.Ssse3.IsSupported {
         items.Add(items.Count + 1)
-        if items.Count == 2 {
+        if items.Count == 3 {
             return
         }
     } else {
         items.Add(items.Count + 1)
+        if items.Count == 3 {
+            return
+        }
     }
+
+    // the `return` skips it
+    items.Add(0)
 }
 
 v = Vector128.Create(1, 2, 3, 4)

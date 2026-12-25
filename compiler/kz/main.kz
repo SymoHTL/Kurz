@@ -35,7 +35,7 @@ int Main(List<string> words) {
             // R7: a grant of the package the file stands in, which the caller reads (section 8), so that no source grants itself one
             at = at + 1
             allow.Add(words[at])
-        } else if word == "--folder" && words[0] != "build" && at + 1 < words.Count && words[at + 1].Split("=").Count == 2 {
+        } else if word == "--folder" && words[0] != "build" && at + 1 < words.Count && words[at + 1].Split("=").Count == 2 && !words[at + 1].StartsWith("=") {
             // F10: a file of a folder the program uses, `sys=linux.kz`, whose functions are another module's, so that `build` takes none
             at = at + 1
             folders.Add(words[at])
