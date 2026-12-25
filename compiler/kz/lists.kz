@@ -581,6 +581,11 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
         return FieldListPlace(e, owner, target, line)
     }
 
+    if PathEnd(e, target) != NoType() {
+        route = ListRoute(e, target, id, line)
+        return WritablePath(e, route.Slot, route.Owners, route.Indexes, true).Place
+    }
+
     mut name = ""
     match target {
         Name n => name = n.Id
@@ -630,11 +635,107 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
     return v.Slot
 }
 
+// M4, M5: the type of the list or the map a path of fields of `data` values from a variable in sight ends at, `NoType()` for another
+// expression, a path through an instance, a `weak` reference or a value that may be `null` among them.
+Type PathEnd(Emit e, Expr x) {
+    ids = PathWritten(x).Split(".")
+    at = Find(e, ids[0])
+    if ids.Count < 2 || at < 0 || ids[0] == "this" {
+        return NoType()
+    }
+
+    mut type = e.Vars[at].Type
+    for k in 1..<ids.Count {
+        if IsNullable(e, type) || IsWeak(type) || IsClass(e, type) {
+            return NoType()
+        }
+
+        type = FieldType(e, type, ids[k])
+    }
+
+    if !IsList(type) && !IsMap(type) {
+        return NoType()
+    }
+
+    return type
+}
+
+// M4, M5, D16: the way to the list or the map a path ends at (PathEnd), for a change of it: from a `mut` variable alone, the error given
+// through another as ListPlace gives it, and past no field of the body without `mut`. It writes no line, so that a write of an item asks it
+// before its value is read too (PlaceKnown).
+Route | Fail ListRoute(Emit e, Expr target, string id, int line) {
+    path = PathWritten(target)
+    ids = path.Split(".")
+    name = ids[0]
+    v = e.Vars[Find(e, name)]
+    v.Read = true
+    mut type = v.Type
+    mut owners = List<Type>()
+    mut indexes = List<int>()
+    mut once = ""
+    for k in 1..<ids.Count {
+        r = TheRecord(e, TypeName(type))
+        i = FieldIndex(r, ids[k])
+        if Hidden(e, TypeName(type), r.Fields[i]) {
+            return Fail(line, "not-visible", NotVisible(TypeName(type), ids[k]))
+        }
+
+        if once == "" && r.Fields[i].Body && !r.Fields[i].Mut {
+            once = ids[k]
+        }
+
+        owners.Add(type)
+        indexes.Add(i)
+        type = r.Fields[i].Type
+    }
+
+    if IsTaken(v) {
+        return TakenChange(line, name, "change it")
+    }
+
+    if !v.Mut && id == "assign-immutable" {
+        return Fail(line, id, "`{name}` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+    }
+
+    if !v.Mut {
+        return Fail(line, id, "`{name}` was declared without `mut`, and the call changes `{path}` (M5)")
+    }
+
+    if once != "" && id == "assign-immutable" {
+        return Fail(line, id, "`{once}` is a field of the body without `mut`, which its initializer alone gives (D16)")
+    }
+
+    if once != "" {
+        return Fail(line, id, "`{once}` is a field of the body without `mut`, which its initializer alone gives (M5, D16)")
+    }
+
+    if IsState(v) {
+        return Unsupported(line, "a change of a list or a map on a path from a `static mut` variable (R13)")
+    }
+
+    // M7: as of a variable's own list (ListPlace)
+    if v.Depth < e.Kept {
+        return Unsupported(line, ArmAssigns())
+    }
+
+    NothingHeld(e, Altered(name, path, line))
+    return Route(v.Slot, owners, indexes)
+}
+
+// D4, M4: whether a write of an item or an entry goes through a variable without `mut`, its own list or map or one a path from it ends at.
+bool ThroughFixed(Emit e, Expr target) {
+    name = PathWritten(target).Split(".")[0]
+    at = Find(e, name)
+    return name != "" && at >= 0 && !e.Vars[at].Mut && (Root(target) != "" || PathEnd(e, target) != NoType())
+}
+
 // D4, M4: what refuses a write of an item or an entry before its value is read: a place that is none, or a variable without `mut`
 // (ListPlace), and a path of fields that may be `null` (N3), whose place a call in the value can change: the C# checker reads a change by
 // a member there and no write of an item.
 void | Fail PlaceKnown(Emit e, Expr target, int line) {
-    if ListOwner(e, target) == "" && MapOwner(e, target) == "" {
+    if PathEnd(e, target) != NoType() {
+        ListRoute(e, target, "assign-immutable", line)
+    } else if ListOwner(e, target) == "" && MapOwner(e, target) == "" {
         ListPlace(e, target, "assign-immutable", line)
     } else if PlaceType(e, target) == NoType() {
         return Unsupported(line, "an assignment into a path through a nullable variable or field")
@@ -645,13 +746,11 @@ void | Fail PlaceKnown(Emit e, Expr target, int line) {
 // them; a position outside the items raises `index-out-of-range` (T14), a block other values hold is copied first (M3), and the item
 // takes the value over and lets go of the one it held after it holds the new one.
 Value | Fail ItemWrite(Emit e, Call c) {
-    name = Root(c.Args[0])
-    found = Find(e, name)
-    if name != "" && found >= 0 && IsList(e.Vars[found].Type) && !e.Vars[found].Mut {
+    if ThroughFixed(e, c.Args[0]) && IsList(ListTypeOf(e, c.Args[0])) {
         // D4, M4: the C# checker gives `assign-immutable` and reads on, so that a value or a position that is an error too gives a
         // second error, which stage 1 does not give
         mut second = false
-        match WrittenItem(e, c, ItemType(e, e.Vars[found].Type)) {
+        match WrittenItem(e, c, ItemType(e, ListTypeOf(e, c.Args[0]))) {
             Value => second = false
             Fail => second = true
         }
@@ -787,7 +886,7 @@ string ListField(Expr x) {
     return name
 }
 
-// The type of the list a change goes through, a variable's or a field's of an instance (ListOwner).
+// The type of the list or the map a change goes through, a variable's, a field's of an instance (ListOwner) or a path's (PathEnd).
 Type ListTypeOf(Emit e, Expr target) {
     mut owner = ListOwner(e, target)
     if owner == "" {
@@ -797,6 +896,10 @@ Type ListTypeOf(Emit e, Expr target) {
     if owner != "" {
         r = TheRecord(e, owner)
         return r.Fields[FieldIndex(r, ListField(target))].Type
+    }
+
+    if PathEnd(e, target) != NoType() {
+        return PathEnd(e, target)
     }
 
     return e.Vars[Find(e, Root(target))].Type

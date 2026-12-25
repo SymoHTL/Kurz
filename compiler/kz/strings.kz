@@ -461,7 +461,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return MutCall(e, m, whole, m.Args[0], After(m.Callee, 1), rest)
     }
 
-    if (named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type)) || ListOwner(e, m.Args[0]) != "" {
+    if (named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type)) || ListOwner(e, m.Args[0]) != "" || IsList(PathEnd(e, m.Args[0])) {
         return Quieted(e, EmitListCall(e, m))
     }
 

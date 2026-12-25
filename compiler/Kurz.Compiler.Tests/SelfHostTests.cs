@@ -1997,19 +1997,19 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// paths of one block that another variable or a field of an instance holds too, a path whose block an argument beside it gives
     /// another holder, a new string made from the variable before the call changes it, an <c>else</c> whose arm reads the variable, a
     /// <c>match</c> on a value its arm changes, and an item, an entry and a field given a value whose making changes the list, the map or the
-    /// block they stand in; thirty rounds under the fence and three hundred behind the count, and this compiler's program of it prints the
+    /// block they stand in, and a list changed at the end of a path whose block another variable holds; thirty rounds under the fence and three hundred behind the count, and this compiler's program of it prints the
     /// same line.
     /// </summary>
     [Fact]
     public void A_program_stage_1_builds_lets_go_once_of_every_value_beside_a_change_by_a_mut_argument()
     {
-        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 1830), ("counted", ListTests.Bytes(), 300, 18300) })
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 1920), ("counted", ListTests.Bytes(), 300, 19200) })
         {
             Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Changes(rounds), name, runtime));
         }
 
         var compilation = Builder.Compile(SourceText.FromString("changes.kz", Changes(300)), [], ListTests.Bytes(), testBuild: true);
-        Assert.Equal(["exit 0", "out: 18300"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-changes"))));
+        Assert.Equal(["exit 0", "out: 19200"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-changes"))));
     }
 
     private static string Changes(int rounds) => $$"""
@@ -2111,6 +2111,13 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             m["b"] = m.Remove("a") ?? ""
             k.Held = Node(Put(mut xs, m["b"] ?? ""), xs, xs, x.In, k.Held)
             kept = kept + Sizes(k.Held.Names) + m.Count
+            after = x
+            x.In.Names.Add(Grown("v", 18))
+            x.Names.Insert(0, x.In.Names[0])
+            x.Names[0] = Grown("w", 18)
+            x.Names.Sort()
+            x.More.RemoveAt(0)
+            kept = kept + Sizes(x.In.Names) - Sizes(after.In.Names) + Sizes(x.Names) - Sizes(after.Names) + Sizes(after.More) - Sizes(x.More)
             round = round + 1
         }
 

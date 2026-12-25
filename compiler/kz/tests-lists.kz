@@ -73,6 +73,25 @@ test "a change of a list through a variable without mut is mut-required, and a w
     check(Verdict("mut xs = [1]\nxs[0] = 2\nprint(xs)\n") == "ok true")
 }
 
+test "a list or a map at the end of a path of data fields is changed in its place, a block on the way copied where another value holds it (M4, M5, M3)" {
+    small = "data P(List<int> L, Map<string, int> M)\ndata Q(int N, P In)\nmut q = Q(1, P([3, 1], Map<string, int>()))\n"
+    check(Verdict("{small}q.In.L.Add(2)\nq.In.L[0] = 5\nq.In.L.Sort()\nq.In.M[\"a\"] = 1\nq.In.M.Remove(\"a\")\nprint(q)\n") == "ok true")
+    large = "data P(List<int> L, P? Rest)\nmut p = P([1], null)\np.L.Add(2)\nprint(p)\n"
+    check(Verdict(large) == "ok true" && Writes(large, " @\"stage1.own.") && !Writes("data P(List<int> L)\nmut p = P([1])\np.L.Add(2)\nprint(p)\n", " @\"stage1.own."))
+    // from a variable without `mut`, and past a field its initializer alone gives (D16)
+    fixed = "data P(List<int> L, Map<string, int> M)\np = P([1], Map<string, int>())\n"
+    check(Verdict("{fixed}p.L.Add(2)\nprint(p)\n") == "3 mut-required" && Verdict("{fixed}p.L[0] = 2\nprint(p)\n") == "3 assign-immutable")
+    check(Verdict("{fixed}p.M.Clear()\nprint(p)\n") == "3 mut-required" && Verdict("{fixed}p.M[\"a\"] = 2\nprint(p)\n") == "3 assign-immutable")
+    check(Verdict("{fixed}p.L[0] = \"a\"\nprint(p)\n") == "3 not supported")
+    given = "data P(int N) \{\n    pub List<int> L = [1]\n}\nmut p = P(1)\n"
+    check(Verdict("{given}p.L.Add(2)\nprint(p.L)\n") == "5 mut-required" && Verdict("{given}p.L[0] = 2\nprint(p.L)\n") == "5 assign-immutable")
+    // M7: the list is in use while the call beside it changes it
+    check(Verdict("data P(List<int> L)\nint Two(List<int> a, int b) => a.Count + b\nmut p = P([1])\nprint(Two(p.L, p.L.RemoveAt(0)))\n") == "4 changed-while-held")
+    // a path through an instance or a value that may be `null` is not read
+    check(Verdict("data P(List<int> L)\nclass Box(mut P Held)\nb = Box(P([1]))\nb.Held.L.Add(1)\nprint(b.Held)\n") == "4 not supported")
+    check(Verdict("data P(List<int> L)\ndata Q(P? In)\nmut q = Q(P([1]))\nif q.In != null \{\n    q.In.L.Add(3)\n}\nprint(q)\n") == "5 not supported")
+}
+
 test "an item or a part outside the list raises index-out-of-range, a part whose end lies before its start reversed-range" {
     check(Verdict("xs = [1]\nprint(xs[3..1])\n") == "2 reversed-range")
     check(Writes("xs = [1]\nn = 1\nprint(xs[n])\n", "c\"index-out-of-range\""))

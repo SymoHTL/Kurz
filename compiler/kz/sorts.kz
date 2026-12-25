@@ -28,7 +28,10 @@ Value | Fail EmitListSort(Emit e, Call m) {
     f = ItemFunction(e, m, item, "keySelector", "X8")
     key = ResultPart(e, f.Type)
     Sortable(e, key, m.Line, "`SortBy` orders the keys its selector gives")
-    HoldOwner(e, m)
+    if ListOwner(e, m.Args[0]) != "" {
+        HoldOwner(e, m)
+    }
+
     slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
     Unchangeable(e)
     Line(e, "  call void {SortNamed(e, "sorted.by#{TypeName(item)}#{TypeName(key)}")}(ptr {slot}, %kz.fn {f.Ir})")
