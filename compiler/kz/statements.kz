@@ -489,6 +489,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
 
         slot = Declared(e, a.Id, value.Type, false, 0, a.Line)
         Line(e, "  store {Ir(value.Type)} {value.Ir}, ptr {slot}")
+        ShowsLambda(e, a.Value, value.Ir, a.Id, a.Line)
         return
     }
 
@@ -785,6 +786,7 @@ void | Fail EmitDeclare(Emit e, Declare d) {
     }
 
     slot = Declared(e, d.Id, given.Type, d.Mut, 0, d.Line)
+    ShowsLambda(e, d.Value, given.Ir, d.Id, d.Line)
     Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {slot}")
     // N7: a declaration of a nullable type given a value whose type has no `null` is known not null, as the C# checker reads it
     Assigned(e, slot, given.Type, value.Type, 1)

@@ -110,6 +110,7 @@ Value | Fail ItemFunction(Emit e, Call m, Type item, string name, string rule) {
         return Fail(m.Line, "argument-mismatch", "`{id}` takes one argument, `{name}`, a function of one item, {Article(item)} ({rule}, D11, F11)")
     }
 
+    Runs(e, "calls", LambdaNode(), m.Line) // U56
     mut f = Value(NoType(), "", false)
     match m.Args[1] {
         Lambda l => f = Loose(e, GivenLambda(e, l, [item]))

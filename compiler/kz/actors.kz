@@ -264,8 +264,8 @@ void Crossing(Emit e, Type type, mut Map<string, int> walked, mut List<string> f
 }
 
 // U12: the error of a value of the type that crosses as the `subject`, in the C# checker's order: a pointer's, with the word `copy` too, then
-// `send-needs-word` for a part that needs the word, where `copied` does not say it stands there; `not supported` for a part no word makes
-// cross and for one this compiler does not copy; and an error of line 0 where the value crosses.
+// `send-needs-word` for a part no word makes cross, and for one that needs the word, where `copied` does not say it stands there; `not
+// supported` for one this compiler does not copy; and an error of line 0 where the value crosses.
 Fail Uncrossed(Emit e, Type type, string subject, bool result, bool copied, int line) {
     mut walked = Map<string, int>()
     mut found = List<string>()
@@ -280,8 +280,12 @@ Fail Uncrossed(Emit e, Type type, string subject, bool result, bool copied, int 
                 return Fail(line, "pointer-crosses", "{subject} reaches a pointer or a view, which crosses into no actor, with a word or with none: it stands on memory the language does not follow (U12, R19)")
             }
 
-            if kind != "word" {
+            if kind == "limit" {
                 return Unsupported(line, "{subject} with{After(part, kind.Bytes.Count)} in it, which crosses between two actors (U12)")
+            }
+
+            if kind == "never" {
+                return Fail(line, "send-needs-word", "{subject} reaches{After(part, 5)}, and no word makes it cross into an actor or back (U12)")
             }
 
             if result {
@@ -371,9 +375,9 @@ Value | Fail CopiedApart(Emit e, Call c, Type want) {
     return Loose(e, Value(v.Type, Crossed(e, v, Session(e, "null", 1)), false))
 }
 
-// U9, U12: the arguments of a message, or of a `spawn`: the first the C# checker refuses, then a `mut` parameter, `mut-in-message`, then one
-// this compiler does not read.
-void | Fail CrossingArguments(Emit e, Function f, List<Expr> args, string callee, string mutText, int line) {
+// U9, U12: the arguments of a message, or of a `spawn`, whose values are `values`: the first the C# checker refuses, then a `mut` parameter,
+// `mut-in-message`, then one this compiler does not read.
+void | Fail CrossingArguments(Emit e, Function f, List<Expr> args, List<Value> values, string callee, string mutText, int line) {
     mut limit = Fail(0, "", "")
     for i in 0..<args.Count {
         bare = Nameless(args[i])
@@ -396,7 +400,16 @@ void | Fail CrossingArguments(Emit e, Function f, List<Expr> args, string callee
         }
 
         worded = IsCopy(bare) || IsMove(bare)
-        mut wrong = Uncrossed(e, f.Params[k].Type, subject, false, worded, LineOf(args[i]))
+        type = f.Params[k].Type
+        mut wrong = Fail(0, "", "")
+        if IsFunction(type) {
+            wrong = LambdaCrossing(e, type, Unsent(Uncopied(bare)), values[k - 1].Ir, worded, subject, LineOf(args[i]))
+        } else if IsNullable(e, type) && IsFunction(NonNull(e, type)) {
+            wrong = Unsupported(LineOf(args[i]), "{subject}, a function value that may be `null`, which crosses into an actor (U12)")
+        } else {
+            wrong = Uncrossed(e, type, subject, false, worded, LineOf(args[i]))
+        }
+
         if wrong.Line == 0 && f.Params[k].Moves && !worded {
             wrong = Fail(LineOf(args[i]), "move-at-call", "{subject} is given to a parameter written `move`, and is written `move` too, or `copy` for a copy (U12)")
         }
@@ -504,7 +517,7 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
     e.Whole = false
     f = e.Functions[PrimaryOf(e, id)]
     values = Handovers(e, f, c.Args, false, c.Line)
-    CrossingArguments(e, f, c.Args, id, "", c.Line)
+    CrossingArguments(e, f, c.Args, values, id, "", c.Line)
     policy = PolicyOf(e, id, written)
     CheckPolicy(e, policy)
     blocked = policy.Callee == "on block"
@@ -694,7 +707,7 @@ Value | Fail MessageCall(Emit e, Call m, Value target, List<Expr> handed, bool s
 
     f = MessageMethod(e, m, TypeName(target.Type), After(m.Callee, 1), args)
     values = Handovers(e, f, args, clause.Count > 0 && RunsCode(e, clause[0]) && !UnitOnly(clause[0]), m.Line)
-    CrossingArguments(e, f, args, f.Id, "a message through a reference holds no place of its caller's (U9)", m.Line)
+    CrossingArguments(e, f, args, values, f.Id, "a message through a reference holds no place of its caller's (U9)", m.Line)
     if sent && f.Type != VoidType() {
         return ResultDropped(e, f, written, m.Line)
     }
@@ -856,7 +869,7 @@ Value | Fail SendCall(Emit e, Call c) {
         }
 
         values = Handovers(e, f, args, false, call.Line)
-        CrossingArguments(e, f, args, f.Id, "a message, as this `send` makes, holds no place of the code that sent it (U9, U11)", call.Line)
+        CrossingArguments(e, f, args, values, f.Id, "a message, as this `send` makes, holds no place of the code that sent it (U9, U11)", call.Line)
         if f.Type != VoidType() {
             mut written = own
             if call.Callee.StartsWith(".") {
@@ -1254,7 +1267,7 @@ Fail Earlier(Fail first, Fail other) {
 
 // U56: a call written in the function being emitted, of the function on the line: `calls`, run in it, or `waits`, a message it waits for,
 // at the line of the call. Functions are told apart by their lines, so that two on one line count as one; the helpers of the module are the
-// function -1, which every other calls, and so is the body of a lambda.
+// function -1, which every other calls, and the bodies of the lambdas are one (LambdaNode).
 void Runs(Emit e, string how, int to, int line) {
     if e.CountAt.ContainsKey("actors") {
         e.CountAt["{how} {e.CountAt["in function"] ?? 0} {to}"] = line

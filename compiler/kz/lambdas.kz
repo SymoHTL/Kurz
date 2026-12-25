@@ -503,7 +503,7 @@ Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type 
 // where its body gives it.
 Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type returns) {
     // U13: called by whichever code holds the lambda, where a block of `on crash` is the code around it (U32)
-    coded = LambdaCode(e, l, expected, types, returns, 2, l.Decides ? (e.CountAt["in function"] ?? 0) : -1, List<string>())
+    coded = LambdaCode(e, l, expected, types, returns, 2, l.Decides ? (e.CountAt["in function"] ?? 0) : LambdaNode(), List<string>())
     outer = coded.Around
     taken = coded.Taken
     number = coded.Number
@@ -516,7 +516,9 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
 
     type = FunctionNamed(names, TypeName(coded.Result))
     if taken.Count == 0 {
-        return Value(type, "\{ ptr @\"{key}\", ptr null }", false)
+        plain = "\{ ptr @\"{key}\", ptr null }"
+        e.CountAt["lambda {plain}"] = 0
+        return Value(type, plain, false)
     }
 
     mut fields = ""
@@ -533,6 +535,10 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
             return Unsupported(l.Line, "a lambda that takes a variable that holds a file or a socket (F15, S5)")
         }
 
+        if ActorState(e, outer.Inner[i].Type) {
+            e.CountAt["lambda state {number}"] = 1
+        }
+
         fields = "{fields}, {Ir(outer.Inner[i].Type)}"
         drop = "{drop}\n{TypeName(outer.Inner[i].Type)}"
         holds.Add(TypeName(outer.Inner[i].Type))
@@ -542,6 +548,7 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
 
     Global(e, "{env} = type \{ i64, ptr{fields} }\n")
     e.CountAt[drop] = e.Others.Count
+    e.CountAt["lambda parts {number}"] = e.Others.Count
     e.Others.Add(drop)
     end = Got(e, "getelementptr {env}, ptr null, i32 1")
     size = Got(e, "ptrtoint ptr {end} to i64")
@@ -564,7 +571,9 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
         }
     }
 
-    return Value(type, Got(e, "insertvalue %kz.fn \{ ptr @\"{key}\", ptr null }, ptr {block}, 1"), false)
+    made = Got(e, "insertvalue %kz.fn \{ ptr @\"{key}\", ptr null }, ptr {block}, 1")
+    e.CountAt["lambda {made}"] = number
+    return Value(type, made, false)
 }
 
 // The state of the function around a lambda, which waits while the lambda's code is written: `Inner` holds what the lambda has in sight, and
@@ -1042,6 +1051,7 @@ Value | Fail CallValue(Emit e, Call c) {
 // `type-mismatch`.
 Value | Fail Invoked(Emit e, int line, Value f, List<Expr> args) {
     Runs(e, "asks", 0, line) // J14
+    Runs(e, "calls", LambdaNode(), line) // U56
     if IsNullable(e, f.Type) && IsFunction(NonNull(e, f.Type)) {
         return Fail(line, "nullable-unchecked", "{Article(f.Type)} is called without a check (N2)")
     }

@@ -1,0 +1,123 @@
+// ---- a lambda that crosses into an actor (U12) -------------------------------------------------------------------------------
+
+// U56, U30: the number the calls and the throws of a lambda's body are counted under (Runs), which each call of a function value reaches,
+// whichever lambda it runs.
+int LambdaNode() => -3
+
+// U12: notes the lambda an immutable variable is declared with, which the function that declares it shows to a message (LambdaCrossing).
+void ShowsLambda(Emit e, Expr given, string ir, string id, int line) {
+    e.CountAt["lambda of {line} {id}"] = Arity(given) >= 0 ? (e.CountAt["lambda {ir}"] ?? -1) : -1
+}
+
+// U12: the error of a function value of the type `type` that crosses as the `subject`, `ir` its value, of line 0 where it crosses: it does where the
+// function around shows its lambda, the argument itself or the one an immutable local variable was declared with, and each variable that
+// lambda takes crosses with no word, since none makes a function value cross.
+Fail LambdaCrossing(Emit e, Type type, Expr given, string ir, bool worded, string subject, int line) {
+    mut number = -1
+    if Arity(given) >= 0 {
+        number = e.CountAt["lambda {ir}"] ?? -1
+    } else if NameOf(given) != "" && Find(e, NameOf(given)) >= 0 {
+        v = e.Vars[Find(e, NameOf(given))]
+        if IsTaken(v) {
+            return Unsupported(line, "{subject}, a function value that a lambda or a block takes from the code around it, which crosses into an actor (U12)")
+        }
+
+        if v.Kind == 0 && !v.Mut {
+            number = e.CountAt["lambda of {v.Line} {v.Id}"] ?? -1
+        }
+    }
+
+    if number < 0 {
+        return Fail(line, "send-needs-word", "{subject} is a function value, which crosses only as a lambda the sending function shows, the argument itself or bound to an immutable local variable (U12)")
+    }
+
+    if worded {
+        return Unsupported(line, "`copy` or `move` before a function value that crosses into an actor (U12)")
+    }
+
+    if number > 0 && (e.Bound.Count > 0 || e.Drafting != "") {
+        // whose variables can have a type parameter in their types, which the C# checker does not read there
+        return Unsupported(line, "{subject}, a lambda in generic code that takes a variable, which crosses into an actor (U12)")
+    }
+
+    mut found = List<string>()
+    if number > 0 {
+        parts = e.Others[e.CountAt["lambda parts {number}"] ?? 0].Split("\n")
+        for i in 1..<parts.Count {
+            mut walked = Map<string, int>()
+            Crossing(e, KeyType(e, parts[i]), mut walked, mut found)
+        }
+    }
+
+    for part in found {
+        if part == "pointer" {
+            return Fail(line, "pointer-crosses", "{subject} is a lambda that takes a pointer or a view, which crosses into no actor, with a word or with none: it stands on memory the language does not follow (U12, R19)")
+        }
+    }
+
+    for part in found {
+        if part.StartsWith("word") {
+            return Fail(line, "send-needs-word", "{subject} is a lambda that takes an instance of{After(part, 4)}, and no word makes it cross into an actor (U12)")
+        }
+
+        if part.StartsWith("never") {
+            return Fail(line, "send-needs-word", "{subject} is a lambda that takes{After(part, 5)}, and no word makes it cross into an actor (U12)")
+        }
+    }
+
+    if found.Count > 0 || e.CountAt.ContainsKey("lambda state {number}") {
+        return Unsupported(line, "{subject}, a lambda that takes the actor's own state or a value this compiler does not copy, which crosses into an actor (U12)")
+    }
+
+    if number > 0 {
+        e.CountAt["crosses {TypeName(type)}\n{number}"] = 1
+    }
+
+    return Fail(0, "", "")
+}
+
+// U12: the function value at `%a1` put at `%a0`: one with no block as it stands, any other with a copy of what its lambda takes. The block names
+// the function that lets go of it, which tells the lambda among those of the type that cross (LambdaCrossing); no other value of the
+// type reaches here. Written once every lambda of the program is (CountHelpers).
+void CrossFunction(Emit e, Type type) {
+    value = Got(e, "load %kz.fn, ptr %a1")
+    taken = Got(e, "extractvalue %kz.fn {value}, 1")
+    plain = Label(e)
+    some = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {taken}, null")}, label %{plain}, label %{some}")
+    Open(e, plain)
+    Line(e, "  store %kz.fn {value}, ptr %a0")
+    Line(e, "  br label %{done}")
+    Open(e, some)
+    drop = Got(e, "load ptr, ptr {Got(e, "getelementptr \{ i64, ptr }, ptr {taken}, i32 0, i32 1")}")
+    for key, one in e.CountAt {
+        if !key.StartsWith("crosses {TypeName(type)}\n") {
+            continue
+        }
+
+        number = key.Split("\n")[1]
+        env = "%\"stage1.env.{number}\""
+        copied = Label(e)
+        other = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp eq ptr {drop}, @\"stage1.env.{number}\"")}, label %{copied}, label %{other}")
+        Open(e, copied)
+        size = Got(e, "ptrtoint ptr {Got(e, "getelementptr {env}, ptr null, i32 1")} to i64")
+        block = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {size})")
+        Line(e, "  store i64 1, ptr {block}")
+        Line(e, "  store ptr {drop}, ptr {Got(e, "getelementptr {env}, ptr {block}, i32 0, i32 1")}")
+        parts = e.Others[e.CountAt["lambda parts {number}"] ?? 0].Split("\n")
+        for i in 1..<parts.Count {
+            into = Got(e, "getelementptr {env}, ptr {block}, i32 0, i32 {i + 1}")
+            from = Got(e, "getelementptr {env}, ptr {taken}, i32 0, i32 {i + 1}")
+            CrossPart(e, KeyType(e, parts[i]), into, from)
+        }
+
+        Line(e, "  store %kz.fn {Got(e, "insertvalue %kz.fn {value}, ptr {block}, 1")}, ptr %a0")
+        Line(e, "  br label %{done}")
+        Open(e, other)
+    }
+
+    Line(e, "  unreachable")
+    Open(e, done)
+}
