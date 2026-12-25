@@ -829,9 +829,11 @@ string | Fail RenamedHoles(string text, Map<string, string> renames, int line) {
     return "{made}{rest}"
 }
 
+Cursor TemplateCursor(Cursor c, List<Token> tokens, Map<string, int> fills, List<Block> given, int deep) => Cursor(tokens, 0, tokens[0].Line, false, List<string>(), 0, c.Words, deep, fills, given)
+
 // The statements of a template from its tokens, read in the file of the cursor, `deep` templates inside each other (TemplateStatement for `mode`).
 Block | Fail TemplateBlock(Cursor c, List<Token> tokens, Map<string, int> fills, List<Block> given, int deep, int mode) {
-    inner = Cursor(tokens, 0, tokens[0].Line, false, List<string>(), 0, c.Words, deep, fills, given)
+    inner = TemplateCursor(c, tokens, fills, given, deep)
     mut items = List<Stmt>()
     SkipNewlines(inner)
     while Peek(inner).Kind != Tk.End {
@@ -868,6 +870,12 @@ void | Fail TemplateRead(Cursor c, Keyword k) {
 
     mut fills = Map<string, int>()
     mut given = List<Block>()
+    EmptySlots(c, k, mut renames, mut fills, mut given)
+    ReadSets(c, k, renames, fills, given)
+}
+
+// What the slots of a template read alone stand for: fresh names, and blocks that hold nothing.
+void EmptySlots(Cursor c, Keyword k, mut Map<string, string> renames, mut Map<string, int> fills, mut List<Block> given) {
     for e in k.Pattern {
         if e.Kind == 1 || e.Kind == 2 || e.Kind == 5 {
             // F16: a name of no top-level variable
@@ -885,8 +893,6 @@ void | Fail TemplateRead(Cursor c, Keyword k) {
             given.Add(Block(List<Stmt>()))
         }
     }
-
-    ReadSets(c, k, renames, fills, given)
 }
 
 // J2, J4: the declaration at the cursor, read as functions of its expression slots that nothing calls, so that its template is checked
@@ -940,18 +946,8 @@ bool MayStart(Token t) {
 }
 
 // J3 to J7: a use as a statement: matched against the pattern, its expression slots variables in front of the template, in the pattern's
-// order (J5), and the template read again on the use's line with fresh names, its blocks the use's.
-Stmt | Fail ParseKeywordUse(Cursor c, Keyword k) {
-    line = Peek(c).Line
-    filled = FillKeyword(c, k, false)
-    if k.Into != "" {
-        return NoEntryHere(line, k)
-    }
-
-    return filled
-}
-
-// What a use stands for, `valued` where it is an expression, which ends where its pattern does (J11).
+// order (J5), and the template read again on the use's line with fresh names, its blocks the use's. `valued` where it is an expression, which
+// ends where its pattern does (J11), or adds to a list (J12).
 Expansion | Fail FillKeyword(Cursor c, Keyword k, bool valued) {
     word = Take(c)
     if IsSign(Peek(c), "=") {
@@ -967,6 +963,56 @@ Expansion | Fail FillKeyword(Cursor c, Keyword k, bool valued) {
     mut fills = Map<string, int>()
     mut given = List<Block>()
     mut left = List<int>()
+    MatchUse(c, k, word.Line, valued, mut items, mut renames, mut fills, mut given, mut left)
+    if k.State == 1 {
+        return Fail(word.Line, "keyword-depth", "this use of `{k.Word}` stands inside the expansion of its own template (J8)")
+    }
+
+    ReadTemplate(c, k)
+    tokens = UseTokens(c, k, word.Line, fills, left, mut renames)
+    mut mode = 1
+    if valued {
+        mode = 2
+    }
+
+    slots = items.Count
+    body = TemplateBlock(c, tokens, fills, given, c.Deep + 1, mode)
+    items.AddRange(body.Items)
+    if !valued && k.Into != "" {
+        return NoEntryHere(word.Line, k)
+    }
+
+    return Expansion(word.Line, Block(items), k.Free, ReadsName(k, left), SlotTypes(k, renames), slots)
+}
+
+// The template's tokens for the use on `line` that leaves the parts `left` out, once the template is read, with fresh names of its own.
+List<Token> | Fail UseTokens(Cursor c, Keyword k, int line, Map<string, int> fills, List<int> left, mut Map<string, string> renames) {
+    if k.Wrong.Line != 0 {
+        return k.Wrong
+    }
+
+    if c.Deep >= KeywordDepth() {
+        return Fail(line, "keyword-depth", "keywords used inside expansions reach a depth past {KeywordDepth()} (J8)")
+    }
+
+    for name in k.Looped {
+        jump = fills["{name} jumps"] ?? 0
+        if jump > 0 {
+            return Unsupported(jump, "a `break` or a `continue` in a block that a keyword's template runs in a loop of its own")
+        }
+    }
+
+    for name in k.Own {
+        renames[name] = Fresh(c.Words, name)
+    }
+
+    k.Seen.Add(SetName(k.Moving, left))
+    return Standing(Grouped(k, left), renames, line)
+}
+
+// J3: matches the use after its word, on `line`, against the pattern: the variables of its expression slots, the names its name slots and type
+// slots stand for, its blocks and the parts it leaves out. A function of its own, off the path the uses nest through (ParseStatement).
+void | Fail MatchUse(Cursor c, Keyword k, int line, bool valued, mut List<Stmt> items, mut Map<string, string> renames, mut Map<string, int> fills, mut List<Block> given, mut List<int> left) {
     for e in k.Pattern {
         if e.Kind == 5 {
             renames[e.Id] = Fresh(c.Words, e.Id)
@@ -1013,7 +1059,7 @@ Expansion | Fail FillKeyword(Cursor c, Keyword k, bool valued) {
             value = ParseHeader(c)
             bound = Fresh(c.Words, e.Id)
             renames[e.Id] = bound
-            items.Add(Declare(word.Line, false, Reworded(e.Type, renames), bound, value))
+            items.Add(Declare(line, false, Reworded(e.Type, renames), bound, value))
         } else if e.Kind == 2 {
             if !IsName(t) || IsReserved(t.Text) {
                 return NoMatch(c, "a name for `{e.Id}` was expected")
@@ -1052,40 +1098,4 @@ Expansion | Fail FillKeyword(Cursor c, Keyword k, bool valued) {
     if !valued && !Ends(Peek(c)) && !IsSign(Peek(c), "}") && !IsSign(Peek(c), ";") {
         return NoMatch(c, "the line goes on after its pattern")
     }
-
-    if k.State == 1 {
-        return Fail(word.Line, "keyword-depth", "this use of `{k.Word}` stands inside the expansion of its own template (J8)")
-    }
-
-    ReadTemplate(c, k)
-    if k.Wrong.Line != 0 {
-        return k.Wrong
-    }
-
-    if c.Deep >= KeywordDepth() {
-        return Fail(word.Line, "keyword-depth", "keywords used inside expansions reach a depth past {KeywordDepth()} (J8)")
-    }
-
-    for name in k.Looped {
-        jump = fills["{name} jumps"] ?? 0
-        if jump > 0 {
-            return Unsupported(jump, "a `break` or a `continue` in a block that a keyword's template runs in a loop of its own")
-        }
-    }
-
-    for name in k.Own {
-        renames[name] = Fresh(c.Words, name)
-    }
-
-    k.Seen.Add(SetName(k.Moving, left))
-    tokens = Standing(Grouped(k, left), renames, word.Line)
-    mut mode = 1
-    if valued {
-        mode = 2
-    }
-
-    slots = items.Count
-    body = TemplateBlock(c, tokens, fills, given, c.Deep + 1, mode)
-    items.AddRange(body.Items)
-    return Expansion(word.Line, Block(items), k.Free, ReadsName(k, left), SlotTypes(k, renames), slots)
 }

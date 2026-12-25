@@ -1856,11 +1856,23 @@ Stmt CallStatement(Call call) {
     return Run(call.Line, call)
 }
 
-// A statement of a block (F3) or of the top-level code (F5): `if` (ParseIf); `while`, its condition and its block (C5); `for`
+// A statement of a block (F3) or of the top-level code (F5): a use of a keyword, or any other (OtherStatement). The 64 uses that J8 lets stand
+// inside one another nest through here on the main thread's stack, 1 MiB on Windows, so the function that reads the rest, whose frame is
+// large, is not on their path.
+Stmt | Fail ParseStatement(Cursor c) {
+    t = Peek(c)
+    if t.Kind == Tk.Word && !c.Fills.ContainsKey(t.Text) && c.Words.At.ContainsKey(t.Text) {
+        return FillKeyword(c, c.Words.All[c.Words.At[t.Text] ?? 0], false)
+    }
+
+    return OtherStatement(c)
+}
+
+// A statement that is no use of a keyword: `if` (ParseIf); `while`, its condition and its block (C5); `for`
 // (ParseFor); `break` and `continue` (C7); `return` and `throw`, bare or with a value (F3, F4, O7); a declaration (ParseDeclare),
 // with a type of the file too, `Point p = ...`; `print` with one argument (A1); `name = value`; `name.Field = value` (ParsePath);
 // and a call of a function of the file, `name(arguments)` (F1), which may stand before its declaration (F6).
-Stmt | Fail ParseStatement(Cursor c) {
+Stmt | Fail OtherStatement(Cursor c) {
     t = Peek(c)
     if IsSign(t, ";") {
         return Fail(t.Line, "semicolon", "a `;` starts a statement (L5)")
@@ -1886,10 +1898,6 @@ Stmt | Fail ParseStatement(Cursor c) {
         // J4: a block slot of the template being read, where the use's block stands
         Take(c)
         return Expansion(t.Line, c.Given[c.Fills[t.Text] ?? 0], List<string>(), false, List<string>(), 0)
-    }
-
-    if c.Words.At.ContainsKey(t.Text) {
-        return ParseKeywordUse(c, c.Words.All[c.Words.At[t.Text] ?? 0])
     }
 
     if StartsKeyword(c.Tokens, c.Pos) {

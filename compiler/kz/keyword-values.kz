@@ -87,11 +87,16 @@ List<Stmt> Front(List<Stmt> items) {
 // J11: a statement of a template, read at its declaration (`mode` 0), at a use as a statement (1) or at one as an expression (2), or at the
 // declaration of one whose uses add to a list (3), whose calls are values too: the last,
 // where it is an expression, is the value the template gives, and a call in the first two, whose value it drops, the statement it is anywhere.
+// A use in the first two goes on at once, out of the large frame of LastStatement (ParseStatement).
 Stmt | Fail TemplateStatement(Cursor c, int mode) {
-    if !IsLast(c) {
+    if !IsLast(c) || (mode < 2 && Peek(c).Kind == Tk.Word && c.Words.At.ContainsKey(Peek(c).Text)) {
         return ParseStatement(c)
     }
 
+    return LastStatement(c, mode)
+}
+
+Stmt | Fail LastStatement(Cursor c, int mode) {
     first = Peek(c)
     if mode >= 2 && first.Kind == Tk.Word && c.Words.At.ContainsKey(first.Text) {
         return Unsupported(first.Line, "a use as an expression of a keyword whose template ends in a use of another")
