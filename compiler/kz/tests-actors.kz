@@ -1,0 +1,121 @@
+// ---- actors (U1 to U14, U20 to U24) ---------------------------------------------------------------------------------------------------
+
+// A program with an actor `A` on its first ten lines, whose text goes on with `body` on the eleventh.
+string Acting(string body) => "actor A(int start) \{\n    mut int total = start\n    pub void Add(int n) \{\n        total = total + n\n    }\n\n    pub int Get() => total\n\n    int Inner() => 1\n}\n{body}"
+
+test "an actor is made with spawn, called through its reference and sent a message (U1, U2, U4, U6)" {
+    program = Acting("c = spawn A(1)\nc.Add(2)\nsend c.Add(3)\nprint(c.Get())\n")
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call ptr @\"rt.common.ActorNew.\"(ptr "))
+    check(Writes(program, " = call ptr @\"rt.common.ActorHeap.\"(i64 "))
+    check(Writes(program, "  call void @\"rt.common.Wait.\"(ptr "))
+    check(Writes(program, "  call void @\"rt.common.Enqueue.\"(i64 "))
+    check(Writes(program, " = private unnamed_addr constant [4 x ptr] [ptr @\"stage1.message.run."))
+    // U24, U35: the settings of the runtime are read in a program with an actor, and in no other
+    check(Writes(program, ", ptr @kz.log.lowest\n") && Writes(program, "  call void @\"rt.common.ThreadsRead.\"(i32 "))
+    check(!Writes("print(1)\n", "@kz.log.lowest"))
+    // a function of std/ is asked for by its name and a dot, the key the runtime text is read under (Wanted)
+    check(Writes(program, "@\"std.HeapCurrent.\"(") && Writes(program, "@\"std.HeapUse.\"(ptr ") && !Writes(program, "@\"std.HeapCurrent\"(") && !Writes(program, "@\"std.HeapUse\"("))
+    check(Verdict(Acting("spawn A(1).Add(1)\nprint((spawn A(2)).Get())\nprint(spawn A(3).Get())\n")) == "ok true" && Verdict(Acting("spawn A(1)\n")) == "11 syntax")
+    check(Verdict("actor E \{\n    pub int One() => 1\n}\nprint((spawn E()).One())\n") == "ok true")
+}
+
+test "a send after `?.` sends where the reference is not null, its arguments run only there (N5, U6)" {
+    mayBe = "class H(A Held)\nvoid F(A? a, H? h) \{\n    send a?.Add(1)\n    send h?.Held.Add(2)\n}\nF(spawn A(1), null)\n"
+    check(Verdict(Acting(mayBe)) == "ok true")
+    check(WritesWithin(Acting(mayBe), "define internal void @\"f.F.12\"(", "@\"rt.common.Enqueue.\"(i64 ") && !WritesWithin(Acting(mayBe), "define internal void @\"f.F.12\"(", "@\"rt.common.Wait.\"("))
+    check(Verdict(Acting("void F(A? a) \{\n    send a?.Get()\n}\nF(null)\n")) == "12 send-result")
+    // as a call of a member of any value that may be null, which this compiler does not read without a check
+    check(Verdict(Acting("void F(A? a) \{\n    send a.Add(1)\n}\nF(null)\n")) == "12 not supported" && Verdict(Acting("void F(A? a) \{\n    a.Add(1)\n}\nF(null)\n")) == "12 not supported")
+}
+
+test "a call that waits hands its result to the caller, a send waits for nothing (U4, U6)" {
+    sends = Acting("void F(A a) \{\n    send a.Add(1)\n}\nF(spawn A(1))\n")
+    check(WritesWithin(sends, "define internal void @\"f.F.11\"(", "@\"rt.common.Enqueue.\"(i64 ") && !WritesWithin(sends, "define internal void @\"f.F.11\"(", "@\"rt.common.Wait.\"("))
+    waits = Acting("void F(A a) \{\n    a.Add(1)\n}\nF(spawn A(1))\n")
+    check(WritesWithin(waits, "define internal void @\"f.F.11\"(", "@\"rt.common.Wait.\"("))
+    // R1, U12: a result with a block comes in a heap of its own or in the caller's
+    texts = "actor N(string first) \{\n    pub string Name() => first\n}\nn = spawn N(\"x\")\nprint(n.Name())\n"
+    check(Verdict(texts) == "ok true" && Writes(texts, " = call ptr @\"rt.common.ResultOwn.\"(ptr ") && Writes(texts, " = call ptr @\"rt.common.ResultHeap.\"(ptr "))
+    check(!Writes(waits, "@\"rt.common.ResultOwn.\"("))
+}
+
+test "a reference is a value: it has a text and ==, it is a key, an item, a field and an argument (U2)" {
+    check(Verdict(Acting("c = spawn A(1)\nd = spawn A(1)\nprint(c == d)\nprint(c)\nprint(\"\{c}\")\n")) == "ok true")
+    check(Writes(Acting("print(spawn A(1))\n"), " = call %kz.str @\"rt.common.ActorText.\"(%kz.str "))
+    check(Verdict(Acting("c = spawn A(1)\nxs = [c, spawn A(2)]\nfor x in xs \{\n    x.Add(1)\n}\nprint(xs[0].Get())\nprint(xs.Contains(c))\n")) == "ok true")
+    check(Verdict(Acting("c = spawn A(1)\nmut m = Map<A, int>()\nm[c] = 1\nprint(m[c] ?? 0)\n")) == "ok true")
+    check(Verdict(Acting("data D(A To)\nd = D(spawn A(1))\nprint(d.To.Get())\n")) == "ok true")
+    check(Verdict(Acting("actor B(A to) \{\n    pub void Pass(A other) \{\n        to.Add(other.Get())\n    }\n}\nb = spawn B(spawn A(1))\nb.Pass(spawn A(2))\n")) == "ok true")
+    check(Verdict(Acting("actor B(int n) \{\n    pub int One() => n\n}\nprint(spawn A(1) == spawn B(1))\n")) == "14 type-mismatch")
+}
+
+test "inside an actor its methods and its state are its own, and `this` is its reference (U8, U10, U11)" {
+    own = "actor S(int n) \{\n    mut int count = n\n    pub void Twice() \{\n        Up()\n        this.Up()\n        this.count = count + 1\n    }\n\n    void Up() \{\n        count = count + 1\n    }\n\n    pub void Again(int times) \{\n        if times > 0 \{\n            send Again(times - 1)\n            send this.Again(0)\n        }\n    }\n\n    pub S Me() => this\n\n    pub int Read() => this.count\n}\ns = spawn S(1)\ns.Twice()\ns.Again(2)\nprint(s.Me() == s)\nprint(s.Read())\n"
+    check(Verdict(own) == "ok true")
+    check(WritesWithin(own, "define internal void @\"f.S.Twice.3\"(", "  call void @\"f.S.Up.9\"("))
+    check(!WritesWithin(own, "define internal void @\"f.S.Twice.3\"(", "@\"rt.common.Enqueue.\"("))
+}
+
+test "what stands in no message: a private method, a field, a result a send drops (U6, U8, U9)" {
+    check(Verdict(Acting("print((spawn A(1)).Inner())\n")) == "11 not-visible")
+    check(Verdict(Acting("print((spawn A(1)).total)\n")) == "11 not-visible" && Verdict(Acting("print((spawn A(1)).start)\n")) == "11 not-visible")
+    check(Verdict(Acting("mut c = spawn A(1)\nc.total = 2\nprint(c.Get())\n")) == "12 not-visible")
+    check(Verdict(Acting("print((spawn A(1)).Nope())\n")) == "11 unknown-name" && Verdict(Acting("print((spawn A(1)).Nope)\n")) == "11 unknown-name")
+    check(Verdict(Acting("c = spawn A(1)\nsend c.Get()\n")) == "12 send-result")
+    check(ErrorText(Acting("c = spawn A(1)\nsend c.Get()\n")) == "`c.Get` gives a result that a `send` would drop; call it, or have `Get` give nothing (U6)")
+    check(Verdict(Acting("print((spawn A(1)).Get(2))\n")) == "11 argument-mismatch")
+    check(Verdict("send 4\n") == "1 not supported")
+    check(Verdict("void F() \{\n    print(1)\n}\nsend F()\n") == "4 syntax")
+}
+
+test "spawn makes an actor alone, and an actor is made by spawn alone (U2)" {
+    check(Verdict(Acting("print(A(1) == A(1))\n")) == "11 spawn-required")
+    check(Verdict("data D(int X)\nprint(spawn D(1))\n") == "2 type-mismatch" && Verdict("print(spawn Nothing(1))\n") == "1 unknown-name")
+    check(Verdict(Acting("print(spawn A(\"x\"))\n")) == "11 not supported")
+    check(Verdict(Acting("print(spawn A())\n")) == "11 argument-mismatch")
+    check(Verdict(Acting("spawn A 4\n")) == "11 syntax")
+}
+
+test "what an actor's declaration does not hold (U1, U2, U8, K18)" {
+    check(Verdict("actor A(int s) \{\n    pub int Total = s\n    pub int Get() => Total\n}\nprint((spawn A(1)).Get())\n") == "2 actor-field-public")
+    check(Verdict("actor A(int s) \{\n    pub int Total => s\n}\nprint(spawn A(1))\n") == "2 actor-field-public")
+    check(Verdict("actor A(int s) \{\n    static mut int Made = 0\n    pub int Get() => s\n}\nprint(spawn A(1))\n") == "2 static-state")
+    check(Verdict("actor A(int s) equal by s \{\n    pub int Get() => s\n}\nprint(spawn A(1))\n") == "1 syntax")
+    check(Verdict(Acting("actor B(int n) : A \{\n    pub int One() => n\n}\nprint(spawn B(1))\n")) == "11 syntax")
+    check(Verdict(Acting("class B(int N) : A\nprint(B(1).N)\n")) == "11 syntax")
+    check(Verdict("actor A(int s)\nprint(spawn A(1))\n") == "1 syntax")
+}
+
+test "what crosses into an actor is copied, and what does not is named (U9, U12)" {
+    crosses = "data P(int X, string Name)\nunion U(P, int, string)\nactor H(P p) \{\n    mut P held = p\n    pub void Set(P one, U other, List<string> xs, Map<string, P> m) \{\n        held = one\n    }\n\n    pub P Read() => held\n\n    pub int | string Either() => held.X\n\n    pub P? Maybe() => null\n}\nh = spawn H(P(1, \"a\"))\nmut given = Map<string, P>()\ngiven[\"k\"] = P(2, \"b\")\nh.Set(P(3, \"c\"), \"u\", [\"x\"], given)\nprint(h.Read())\nprint(h.Maybe() == null)\n"
+    check(Verdict(crosses) == "ok true")
+    check(Writes(crosses, "@\"rt.common.CopyOpen.\"(ptr ") && Writes(crosses, "@\"rt.common.CopyLeft.\"(ptr "))
+    box = "class Box(mut int Value)\nactor A(int s) \{\n    pub int Put(Box b) => b.Value + s\n}\n"
+    check(Verdict("{box}print((spawn A(1)).Put(Box(2)))\n") == "5 send-needs-word")
+    check(Verdict("class Box(int Value)\nactor A(int s) \{\n    pub int Put(Box b) => b.Value + s\n}\nprint((spawn A(1)).Put(Box(2)))\n") == "5 not supported")
+    check(Verdict("actor A(int s) \{\n    pub int Put(int* p) => s\n}\nmut n = 1\nprint((spawn A(1)).Put(Ptr<int>(&n)))\n") == "5 pointer-crosses")
+    check(Verdict("actor A(int s) \{\n    pub void Fill(mut List<int> xs) \{\n        xs.Add(s)\n    }\n}\nmut ys = [1]\na = spawn A(1)\na.Fill(mut ys)\nprint(ys)\n") == "8 mut-in-message")
+    check(Verdict("actor A(int s) \{\n    pub int Put((int) => int f) => f(s)\n}\nprint((spawn A(1)).Put(x => x))\n") == "4 not supported")
+}
+
+test "a crash starts the actor again from its first arguments (U3, U22)" {
+    program = "actor F(string name) \{\n    pub int Break(int n) => 10 / n\n    pub string Name() => name\n}\nf = spawn F(\"x\")\nprint(f.Name())\nprint(f.Break(0))\n"
+    check(Verdict(program) == "ok true")
+    check(WritesWithin(program, "define internal void @\"stage1.actor.restart.F\"(ptr %a0, ptr %a1)", "  call void @\"f.F.1\"(ptr %a0, %kz.str "))
+    check(WritesWithin(program, "define internal void @\"stage1.actor.restart.F\"(ptr %a0, ptr %a1)", "  call void @\"rt.common.Rebuilt.\"(ptr %a0)"))
+}
+
+test "a call that could wait on itself in a loop is not read (U56)" {
+    check(Verdict("actor P(int n) \{\n    pub int Ask(P other) => other.Ask(other) + n\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "2 not supported")
+    // through a function, and through an actor of another type
+    check(Verdict("actor P(int n) \{\n    pub int Ask(P other) => F(other) + n\n}\nint F(P p) => p.Ask(p)\nq = spawn P(1)\nprint(q.Ask(q))\n") == "4 not supported")
+    // a send waits for nothing, and code no actor runs waits for each
+    check(Verdict("actor P(int n) \{\n    pub void Tell(P other) \{\n        send other.Tell(this)\n    }\n\n    pub int One() => n\n}\nint F(P p) => p.One()\nq = spawn P(1)\nprint(F(q))\n") == "ok true")
+}
+
+test "the forms of an actor that are not read (U1, U8, U12, U26)" {
+    check(Verdict(Acting("print(spawn A(1) on crash stop)\n")) == "11 not supported")
+    check(Verdict("interface I \{\n    int One()\n}\nactor A(int n) : I \{\n    pub int One() => n\n}\nprint(spawn A(1))\n") == "4 not supported")
+    check(Verdict(Acting("f = (spawn A(1)).Get\nprint(1)\n")) == "11 not supported")
+}

@@ -417,6 +417,7 @@ string Declared(Emit e, string id, Type type, bool isMut, int kind, int line) {
 // The symbol of a function of the file, as the C# compiler names it, `f.` with its name and the line of its declaration, which a
 // trace shows by its name.
 string Symbol(Emit e, Function f) {
+    Runs(e, "calls", f.Line, f.Line)
     if IsFolders(f) {
         return FolderSymbol(e, f)
     }

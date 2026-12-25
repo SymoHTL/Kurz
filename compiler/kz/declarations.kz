@@ -144,6 +144,7 @@ void | Fail Declarations(Emit e) {
         }
     }
 
+    ActorMembers(e)
     InheritFields(e)
     InheritData(e)
     for r in e.Records {

@@ -93,6 +93,11 @@ Value | Fail Load(Emit e, Name n) {
         }
 
         Whole(e, n.Line)
+        if IsActor(e, e.Class) {
+            self = This(e)
+            return ReferenceTo(e, self.Type, self.Ir)
+        }
+
         return Placed(e, This(e))
     }
 
@@ -347,7 +352,11 @@ Value | Fail EmitMember(Emit e, Member m) {
         return Fail(m.Line, "unknown-name", "`duration` has no member `{m.Id}` (V10)")
     }
 
-    target = Evaluate(e, m.Target, NoType())
+    target = OwnerRead(e, m.Target)
+    if IsReference(target.Type) {
+        return ReferenceMember(e, m, TypeName(target.Type))
+    }
+
     if IsNullable(e, target.Type) {
         // N2: as the C# checker's `CheckMemberOf` reads a member of a nullable value
         return Fail(m.Line, "nullable-unchecked", "`{m.Id}` is read from {Article(target.Type)} without a check (N2)")

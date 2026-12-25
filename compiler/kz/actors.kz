@@ -1,0 +1,1096 @@
+// ---- actors (U1 to U14, U20 to U24) ---------------------------------------------------------------------------------------
+
+// U1: an actor's declaration, read as a class's (ParseClass) but for its body, which it always has; its methods take its state, an
+// instance's block, first (`DataOf`), where the name of the actor written anywhere else is the type of a reference to one (OfRecord).
+Record | Fail ParseActor(Cursor c, mut List<Function> functions, mut List<Static> statics) {
+    before = functions.Count
+    start = c.Pos
+    r = ParseClass(c, mut functions, mut statics)
+    mut bodied = false
+    for i in start..<c.Pos {
+        bodied = bodied || IsSign(c.Tokens[i], "\{")
+    }
+
+    if !bodied {
+        return Fail(r.Line, "syntax", "the body of `{r.Id}` stands after its name, in braces (U1)")
+    }
+
+    for i in before..<functions.Count {
+        f = functions[i]
+        if f.Params.Count > 0 && f.Params[0].Id == "this" {
+            mut parameters = f.Params
+            parameters[0] = Param(f.Params[0].Line, RecordType(r.Id), "this", false)
+            functions[i] = f with { Params = parameters }
+        }
+    }
+
+    return r with { Kin = r.Kin with { Actor = true } }
+}
+
+// U6: `send` before a call, which sends the message and waits for nothing; before anything else `syntax`.
+Stmt | Fail ParseSend(Cursor c) {
+    word = Take(c)
+    x = ParseExpr(c)
+    mut call = Call(0, "", List<Expr>())
+    mut called = false
+    match x {
+        Call k => {
+            call = k
+            called = true
+        }
+        else => called = false
+    }
+
+    if !called {
+        return NoCallSent(word.Line)
+    }
+
+    if !Ends(Peek(c)) && !IsSign(Peek(c), "}") {
+        return Unsupported(word.Line, "{Describe(Peek(c))} after the call of a `send`")
+    }
+
+    return Run(word.Line, Call(word.Line, "send", [call]))
+}
+
+Fail NoCallSent(int line) => Fail(line, "syntax", "`send` stands before a call of an actor's method, `send c.Add(1)` (U6, U14)")
+
+// U2: `spawn Counter(1)`, the word taken already: a call named by the word and the type.
+Expr | Fail ParseSpawn(Cursor c, int line) {
+    name = Take(c)
+    if IsSign(Peek(c), "<") || IsSign(Peek(c), ".") {
+        return Unsupported(line, "{Describe(Peek(c))} after the name of a `spawn`")
+    }
+
+    if !IsSign(Peek(c), "(") {
+        return Fail(line, "syntax", "after `spawn {name.Text}` stand the arguments of the actor's constructor, `spawn Counter(1)` (U2)")
+    }
+
+    given = ParseArguments(c)
+    if IsWord(Peek(c), "on") {
+        return Unsupported(line, "a policy after a `spawn` (U26)")
+    }
+
+    return Call(line, "spawn {name.Text}", given)
+}
+
+// U1: whether the name is that of an actor of the file.
+bool IsActor(Emit e, string id) => e.RecordAt.ContainsKey(id) && TheRecord(e, id).Kin.Actor
+
+// The type the name of a record is where a program writes it: of an actor a reference to one (U2).
+Type OfRecord(Emit e, string id) {
+    if TheRecord(e, id).Kin.Actor {
+        return ActorOf(id)
+    }
+
+    return RecordType(id)
+}
+
+bool IsReference(Type type) {
+    mut found = false
+    match type {
+        ActorOf => found = true
+        else => found = false
+    }
+
+    return found
+}
+
+// U3: the primary constructor of an actor, the only one it can have, a function of the file (IsPrimary): its parameters put into the
+// fields of the state, then the fields of the body their values (StateFields).
+Function ActorMaker(Record r) {
+    mut parameters = [Param(r.Line, RecordType(r.Id), "this", false)]
+    for f in r.Fields {
+        if !f.Body {
+            parameters.Add(Param(f.Line, f.Type, f.Id, false, f.Defaulted, f.Default))
+        }
+    }
+
+    mut items = List<Stmt>()
+    items.Add(Run(r.Line, Call(r.Line, ": own", List<Expr>())))
+    return Function(r.Line, VoidType(), "{r.Id}.new own", parameters, Block(items), true, false)
+}
+
+// U3, K7: the fields of an actor's state, over the zero the state starts as: each of the constructor's holds its parameter once more, then
+// those of the body.
+Value StateFields(Emit e) {
+    r = TheRecord(e, e.Class)
+    self = This(e)
+    for i in 0..<r.Fields.Count {
+        f = r.Fields[i]
+        if !f.Body {
+            v = e.Vars[Find(e, f.Id)]
+            v.Read = true
+            given = Value(f.Type, Got(e, "load {Ir(f.Type)}, ptr {v.Slot}"), false)
+            Retained(e, given)
+            Line(e, "  store {Ir(f.Type)} {given.Ir}, ptr {FieldAt(e, self.Type, self.Ir, i)}")
+        }
+    }
+
+    BodyFields(e, r, self.Ir, r.Line, false)
+    return Value(VoidType(), "", false)
+}
+
+// U2: the reference to the actor whose state the address is: the place of its record in the runtime's table and its number.
+Value ReferenceTo(Emit e, Type state, string address) {
+    place = Got(e, "load i64, ptr {Got(e, "getelementptr i8, ptr {address}, i64 -56")}")
+    number = Got(e, "load i64, ptr {Got(e, "getelementptr i8, ptr {address}, i64 -40")}")
+    first = Got(e, "insertvalue %kz.actor undef, i64 {place}, 0")
+    return Value(ActorOf(TypeName(state)), Got(e, "insertvalue %kz.actor {first}, i64 {number}, 1"), false)
+}
+
+// U10: whether the expression is `this` in an actor, whose member is one of the state and whose value alone is the reference.
+bool IsOwnState(Emit e, Expr x) => NameOf(x) == "this" && IsActor(e, e.Class) && Find(e, "this") >= 0 && e.Initializing < 0
+
+// The two words of a reference as the runtime's functions take them.
+string ReferenceWords(Emit e, string reference) {
+    place = Got(e, "extractvalue %kz.actor {reference}, 0")
+    return "i64 {place}, i64 {Got(e, "extractvalue %kz.actor {reference}, 1")}"
+}
+
+// U2: `Counter#1`, the text of a reference, made by the runtime from the actor's name and its number.
+Value ReferenceText(Emit e, Value v) {
+    number = Got(e, "extractvalue %kz.actor {v.Ir}, 1")
+    return Value(StringType(), Got(e, "call %kz.str {Fn(e, "rt.common.ActorText.")}(%kz.str {Constant(e, TypeName(v.Type))}, i64 {number})"), false)
+}
+
+// ---- what crosses into an actor (U12) ----------------------------------------------------------------------------------------
+
+// U12: what keeps a value of the type from crossing with no word: a line for each such part it reaches, `pointer` or `word` with its text,
+// and `limit` for one the C# checker reads that this compiler does not say more of.
+void Crossing(Emit e, Type type, mut Map<string, int> walked, mut List<string> found) {
+    name = TypeName(type)
+    if walked.ContainsKey(name) {
+        return
+    }
+
+    walked[name] = 1
+    if IsPointer(type) || IsAtom(type) {
+        found.Add("pointer")
+        return
+    }
+
+    if IsUnion(type) {
+        for c in CasesOf(e, type) {
+            if !IsEmpty(c) {
+                Crossing(e, c, mut walked, mut found)
+            }
+        }
+
+        return
+    }
+
+    if IsList(type) {
+        Crossing(e, ItemType(e, type), mut walked, mut found)
+        return
+    }
+
+    if IsMap(type) {
+        Crossing(e, KeyOfMap(e, type), mut walked, mut found)
+        Crossing(e, ValueOfMap(e, type), mut walked, mut found)
+        return
+    }
+
+    mut plain = false
+    match type {
+        Prim => plain = true
+        EnumOf => plain = true
+        ActorOf => plain = true
+        DataOf => plain = false
+        else => {
+            found.Add("limit a value of the type `{Written(type)}`")
+            return
+        }
+    }
+
+    if plain {
+        return
+    }
+
+    r = TheRecord(e, name)
+    if r.Kin.Face || Fat(e, type) || IsKin(e, type) || type == CommandType() || type == ChildType() || IsHandle(type) {
+        found.Add("limit a value of the type `{Written(type)}`")
+        return
+    }
+
+    for f in r.Fields {
+        if r.Class && f.Mut {
+            found.Add("word `{name}`, whose field `{f.Id}` is `mut`")
+            return
+        }
+    }
+
+    for f in r.Fields {
+        Crossing(e, f.Type, mut walked, mut found)
+    }
+
+    if r.Class {
+        found.Add("limit an instance of the class `{name}`")
+    }
+}
+
+// U12: the error of a value of the type that crosses as the `subject`: one of the C# checker's where every part it reaches gives that one,
+// `not supported` where they differ or are not told apart, and an error of line 0 where it crosses.
+Fail Uncrossed(Emit e, Type type, string subject, bool result, int line) {
+    mut walked = Map<string, int>()
+    mut found = List<string>()
+    Crossing(e, type, mut walked, mut found)
+    if found.Count == 0 {
+        return Fail(0, "", "")
+    }
+
+    first = found[0]
+    for other in found {
+        if other.StartsWith("limit") || other.Split(" ")[0] != first.Split(" ")[0] || (IsUnion(type) && !result) {
+            mut held = " a pointer or a view"
+            if first != "pointer" {
+                held = After(first, first.Split(" ")[0].Bytes.Count)
+            }
+
+            return Unsupported(line, "{subject} with{held} in it, which crosses between two actors (U12)")
+        }
+    }
+
+    if first == "pointer" {
+        return Fail(line, "pointer-crosses", "{subject} reaches a pointer or a view, which crosses into no actor, with a word or with none: it stands on memory the language does not follow (U12, R19)")
+    }
+
+    if result {
+        return Fail(line, "send-needs-word", "{subject} reaches an instance of{After(first, 4)}, and no word can stand at a result to make it cross back to the caller: give a value or a `data` value (U12)")
+    }
+
+    return Fail(line, "send-needs-word", "{subject} reaches an instance of{After(first, 4)}, and crosses into an actor only with `copy` before it, for a deep copy, or `move` (U12)")
+}
+
+// U9, U12: the arguments of a message, or of a `spawn`: the first the C# checker refuses, then a `mut` parameter, `mut-in-message`, then one
+// this compiler does not read.
+void | Fail CrossingArguments(Emit e, Function f, List<Expr> args, string callee, string mutText, int line) {
+    mut limit = Fail(0, "", "")
+    for k in 1..<f.Params.Count {
+        mut subject = "the argument {k} of `{callee}`"
+        if k <= args.Count && NameOf(args[k - 1]) != "" {
+            subject = "the argument `{NameOf(args[k - 1])}` of `{callee}`"
+        }
+
+        wrong = Uncrossed(e, f.Params[k].Type, subject, false, line)
+        if wrong.Line != 0 && wrong.Id != "" && limit.Line == 0 {
+            return wrong
+        }
+
+        if wrong.Line != 0 && limit.Line == 0 {
+            limit = wrong
+        }
+    }
+
+    for k in 1..<f.Params.Count {
+        if f.Params[k].Mut && limit.Line == 0 {
+            return Fail(line, "mut-in-message", "`{f.Params[k].Id}` of `{callee}` is a `mut` parameter, and {mutText}")
+        }
+    }
+
+    if limit.Line != 0 {
+        return limit
+    }
+}
+
+// The arguments of a call as the values they are: the type of each parameter after the state, and the IR of what it is given (Arranged).
+List<Value> | Fail Handovers(Emit e, Function f, List<Expr> args, int line) {
+    placed = Arranged(e, f, args, 1, line)
+    mut values = List<Value>()
+    for k in 1..<f.Params.Count {
+        mut ir = Ir(f.Params[k].Type)
+        if f.Params[k].Mut {
+            ir = "ptr"
+        }
+
+        values.Add(Value(f.Params[k].Type, After(placed[k], ir.Bytes.Count + 1), false))
+    }
+
+    return values
+}
+
+// ---- `spawn` (U2, U3, U22) ---------------------------------------------------------------------------------------------------
+
+string StructSize(Emit e, string ir) => Got(e, "ptrtoint ptr {Got(e, "getelementptr {ir}, ptr null, i32 1")} to i64")
+
+List<Type> StateArguments(Function f) {
+    mut types = List<Type>()
+    for k in 1..<f.Params.Count {
+        types.Add(f.Params[k].Type)
+    }
+
+    return types
+}
+
+// U22: the block a restart reads, in the heap of the code that ran the `spawn`: the function that runs the constructor again, seven words
+// of the runtime's, and a copy of each argument.
+string RestartIr(List<Type> types) {
+    mut kept = List<string>()
+    for type in types {
+        kept.Add(Ir(type))
+    }
+
+    return "\{ ptr, ptr, i64, i64, i64, ptr, ptr, ptr, \{ {string.Join(", ", kept)} } }"
+}
+
+// U2, U3: `spawn C(args)`: the arguments read, then a heap made for the actor, a copy of each argument there and another kept for a restart
+// (U22), the actor's record and its state made (`ActorNew`), and the constructor run in the actor's heap on the stack of the code around;
+// the value is the reference. The runtime's functions and their order are those of the C# emitter's `EmitActorSpawn`.
+Value | Fail SpawnCall(Emit e, Call c) {
+    id = After(c.Callee, 6)
+    if !e.RecordAt.ContainsKey(id) && !e.EnumAt.ContainsKey(id) && !e.UnionAt.ContainsKey(id) && FindFunction(e, id) < 0 && Find(e, id) < 0 {
+        if e.GenericAt.ContainsKey(id) || e.Opaque.ContainsKey(id) || e.Sees.ContainsKey(id) || e.CAt.ContainsKey(id) {
+            return Unsupported(c.Line, "`spawn` before a name that is no actor of the file")
+        }
+
+        return Fail(c.Line, "unknown-name", "`{id}` is not declared (V10)")
+    }
+
+    if !IsActor(e, id) {
+        return Fail(c.Line, "type-mismatch", "`{id}` is no actor, and `spawn` makes an actor (U2, U14)")
+    }
+
+    e.Whole = false
+    f = e.Functions[PrimaryOf(e, id)]
+    values = Handovers(e, f, c.Args, c.Line)
+    CrossingArguments(e, f, c.Args, id, "", c.Line)
+    At(e, c.Line)
+    types = StateArguments(f)
+    count = CountedAmong(e, types)
+    state = BlockIr(id)
+    size = StructSize(e, state)
+    spawner = Got(e, "call ptr {Fn(e, "std.HeapCurrent.")}()")
+    heap = Got(e, "call ptr {Fn(e, "rt.common.ActorHeapNew.")}(i64 {size})")
+    mut given = List<Value>()
+    mut kept = List<string>()
+    if count > 0 {
+        into = Session(e, heap, count)
+        for v in values {
+            given.Add(Value(v.Type, Crossed(e, v, into), false))
+        }
+
+        aside = Session(e, spawner, count)
+        for v in given {
+            kept.Add(Crossed(e, v, aside))
+        }
+    } else {
+        for v in values {
+            given.Add(v)
+            kept.Add(v.Ir)
+        }
+    }
+
+    side = RestartIr(types)
+    block = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr {spawner}, i64 {StructSize(e, side)})")
+    Line(e, "  store {side} zeroinitializer, ptr {block}")
+    Line(e, "  store ptr {OtherHelper(e, "actor.restart", RecordType(id))}, ptr {block}")
+    for k in 0..<types.Count {
+        Line(e, "  store {Ir(types[k])} {kept[k]}, ptr {Got(e, "getelementptr {side}, ptr {block}, i32 0, i32 8, i32 {k}")}")
+    }
+
+    made = Got(e, "call ptr {Fn(e, "rt.common.ActorNew.")}(ptr {heap}, i64 {size}, i64 2097152, ptr {block}, ptr {ActorName(e, id)})")
+    building = Got(e, "call ptr {Fn(e, "rt.common.Building.")}(ptr {made})")
+    Got(e, "call ptr {Fn(e, "std.HeapUse.")}(ptr {heap})")
+    StateMade(e, f, made, given)
+    Got(e, "call ptr {Fn(e, "rt.common.Building.")}(ptr {building})")
+    Line(e, "  call void {Fn(e, "rt.common.ActorBuilt.")}(ptr {made})")
+    Got(e, "call ptr {Fn(e, "std.HeapUse.")}(ptr {spawner})")
+    return ReferenceTo(e, RecordType(id), made)
+}
+
+// U3: the state at the address made from its zero by the constructor, which borrows its arguments, in the actor's heap, where they are let
+// go of after it.
+void StateMade(Emit e, Function f, string state, List<Value> given) {
+    Line(e, "  store {BlockIr(OwnerOf(f))} zeroinitializer, ptr {state}")
+    Line(e, "  store i64 1, ptr {state}")
+    Line(e, "  call void {Symbol(e, f)}({OntoState(e, state, given)})")
+    for v in given {
+        Released(e, v)
+    }
+}
+
+// The arguments of a function of an actor as the IR writes them, its state first.
+string OntoState(Emit e, string state, List<Value> given) {
+    mut parts = ["ptr {state}"]
+    for v in given {
+        parts.Add("{Ir(v.Type)} {v.Ir}")
+    }
+
+    return string.Join(", ", parts)
+}
+
+// U2, U24: the global that holds the name of an actor, which its record points to.
+string ActorName(Emit e, string id) {
+    name = "@\"stage1.actor.name.{id}\""
+    if !e.CountAt.ContainsKey("actor.name.{id}") {
+        e.CountAt["actor.name.{id}"] = 0
+        Global(e, "{name} = private unnamed_addr constant %kz.str {Constant(e, id)}\n")
+    }
+
+    return name
+}
+
+// U3, U22: the function a restart of the actor runs, given its state `%a0` and the restart's message `%a1`, whose second word is the block
+// SpawnCall made: a copy of each kept argument, the constructor run on them, then its end told to the runtime and the message freed.
+void RestartBody(Emit e, string id) {
+    f = e.Functions[PrimaryOf(e, id)]
+    types = StateArguments(f)
+    side = RestartIr(types)
+    block = Got(e, "load ptr, ptr {Got(e, "getelementptr \{ ptr, ptr }, ptr %a1, i32 0, i32 1")}")
+    count = CountedAmong(e, types)
+    mut session = ""
+    if count > 0 {
+        session = Session(e, Got(e, "call ptr {Fn(e, "std.HeapCurrent.")}()"), count)
+    }
+
+    mut given = List<Value>()
+    for k in 0..<types.Count {
+        held = Value(types[k], Got(e, "load {Ir(types[k])}, ptr {Got(e, "getelementptr {side}, ptr {block}, i32 0, i32 8, i32 {k}")}"), false)
+        given.Add(Value(types[k], Crossed(e, held, session), false))
+    }
+
+    StateMade(e, f, "%a0", given)
+    Line(e, "  call void {Fn(e, "rt.common.Rebuilt.")}(ptr %a0)")
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr %a1, i64 56)")
+    Line(e, "  ret void")
+}
+
+// ---- messages (U4 to U14) ----------------------------------------------------------------------------------------------------
+
+// U4: a message: the next of its queue, its table of functions, its reply, null for a `send`, three words of the runtime's, the heap it is
+// built in, and the arguments.
+string MessageIr(Function f) {
+    mut parts = ["ptr", "ptr", "ptr", "i64", "i64", "i64", "i64"]
+    for type in StateArguments(f) {
+        parts.Add(Ir(type))
+    }
+
+    return "\{ {string.Join(", ", parts)} }"
+}
+
+// U4: the reply a call that waits owns: ten words of the runtime's, and for a method with a result the heap that takes it and its place.
+string ReplyIr(Type result) {
+    if result == VoidType() {
+        return "\{ i32, ptr, i64, ptr, ptr, i64, ptr, i64, i64, ptr }"
+    }
+
+    return "\{ i32, ptr, i64, ptr, ptr, i64, ptr, i64, i64, ptr, ptr, {Ir(result)} }"
+}
+
+// The function of the message's kind for a method, by the method's place among the functions.
+string MessageHelper(Emit e, string kind, Function f) {
+    mut at = 0
+    for i in 0..<e.Functions.Count {
+        if e.Functions[i].Id == f.Id && e.Functions[i].Line == f.Line {
+            at = i
+        }
+    }
+
+    key = "message.{kind}.{at}"
+    if !e.CountAt.ContainsKey(key) {
+        e.CountAt[key] = e.Others.Count
+        if kind == "table" {
+            Global(e, "@\"stage1.{key}\" = private unnamed_addr constant [4 x ptr] [ptr {MessageHelper(e, "run", f)}, ptr {MessageHelper(e, "copy", f)}, ptr {MessageHelper(e, "drop", f)}, ptr {MessageHelper(e, "adopt", f)}]\n")
+        } else {
+            e.Others.Add(key)
+        }
+    }
+
+    return "@\"stage1.{key}\""
+}
+
+string MessageField(Emit e, string ir, string message, int at) => Got(e, "getelementptr {ir}, ptr {message}, i32 0, i32 {at}")
+
+// U4, U6: a call of a method through a reference, or a `send` of one: its arguments read, copied into the heap of the message, which the
+// runtime makes with nothing run between that and its queueing, so that no crash leaves it, then queued; a call waits for the reply, and
+// takes a result that holds a block out of the heap it came in where that is one of its own.
+Value | Fail MessageCall(Emit e, Call m, Value target, List<Expr> args, bool sent, string written) {
+    f = MessageMethod(e, m, TypeName(target.Type), After(m.Callee, 1), args)
+    values = Handovers(e, f, args, m.Line)
+    CrossingArguments(e, f, args, f.Id, "a message through a reference holds no place of its caller's (U9)", m.Line)
+    if sent && f.Type != VoidType() {
+        return ResultDropped(e, f, written, m.Line)
+    }
+
+    if !sent && f.Type != VoidType() {
+        wrong = Uncrossed(e, f.Type, "`{f.Id}` gives {Article(f.Type)}, which", true, m.Line)
+        if wrong.Line != 0 {
+            return wrong
+        }
+    }
+
+    if !sent {
+        Runs(e, "waits", f.Line, m.Line)
+    }
+
+    return Messaged(e, f, target.Ir, values, sent, m.Line)
+}
+
+Fail ResultDropped(Emit e, Function f, string written, int line) {
+    mut rules = "U6"
+    if IsUnion(f.Type) {
+        rules = "U6, U7"
+    }
+
+    return Fail(line, "send-result", "`{written}` gives a result that a `send` would drop; call it, or have `{MemberName(f)}` give nothing ({rules})")
+}
+
+// U8, U9: the method of an actor a reference is called by: a `pub` one; a field and a private method are `not-visible`.
+Function | Fail MessageMethod(Emit e, Call m, string owner, string id, List<Expr> args) {
+    at = FindFunction(e, "{owner}.{id}")
+    if FieldIndex(TheRecord(e, owner), id) >= 0 || e.StaticAt.ContainsKey("{owner}.{id}") {
+        return Fail(m.Line, "not-visible", "`{id}` is a field of the actor `{owner}`, which nothing outside it reaches (U8)")
+    }
+
+    if at < 0 {
+        return Fail(m.Line, "unknown-name", "`{owner}` has no method `{id}` (V10)")
+    }
+
+    f = e.Functions[at]
+    if IsStatic(f) || f.Property {
+        return Unsupported(m.Line, "a property or a `static` method of an actor through a reference")
+    }
+
+    if !f.Pub {
+        return Fail(m.Line, "not-visible", "`{id}` of the actor `{owner}` is private to it: a method takes messages with `pub` (U9, F9)")
+    }
+
+    return MethodFor(e, m, f, args, 1)
+}
+
+Value Messaged(Emit e, Function f, string reference, List<Value> values, bool sent, int line) {
+    At(e, line)
+    types = StateArguments(f)
+    count = CountedAmong(e, types)
+    ir = MessageIr(f)
+    words = ReferenceWords(e, reference)
+    heap = Got(e, "call ptr {Fn(e, "rt.common.ActorHeap.")}({words})")
+    mut session = ""
+    if count > 0 {
+        session = Session(e, heap, count)
+    }
+
+    mut given = List<string>()
+    for v in values {
+        given.Add(Crossed(e, v, session))
+    }
+
+    message = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr {heap}, i64 {StructSize(e, ir)})")
+    Line(e, "  store ptr {MessageHelper(e, "table", f)}, ptr {MessageField(e, ir, message, 1)}")
+    Line(e, "  store ptr {heap}, ptr {MessageField(e, ir, message, 6)}")
+    for k in 0..<types.Count {
+        Line(e, "  store {Ir(types[k])} {given[k]}, ptr {MessageField(e, ir, message, 7 + k)}")
+    }
+
+    site = Site(e, line)
+    if sent {
+        Line(e, "  store ptr null, ptr {MessageField(e, ir, message, 2)}")
+        Line(e, "  call void {Fn(e, "rt.common.Enqueue.")}({words}, ptr {message}, i1 false, i64 0, {site})")
+        return Value(VoidType(), "", false)
+    }
+
+    answer = ReplyIr(f.Type)
+    reply = NewSlot(e, answer)
+    Line(e, "  store i32 0, ptr {reply}")
+    if f.Type != VoidType() {
+        Line(e, "  store ptr {Got(e, "call ptr {Fn(e, "std.HeapCurrent.")}()")}, ptr {MessageField(e, answer, reply, 10)}")
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.ReplyWaiter.")}(ptr {reply})")
+    Line(e, "  store ptr {reply}, ptr {MessageField(e, ir, message, 2)}")
+    Line(e, "  call void {Fn(e, "rt.common.Enqueue.")}({words}, ptr {message}, i1 false, i64 0, {site})")
+    Line(e, "  call void {Fn(e, "rt.common.Wait.")}(ptr {reply}, ptr {message}, {site})")
+    if f.Type == VoidType() {
+        return Value(VoidType(), "", false)
+    }
+
+    place = MessageField(e, answer, reply, 11)
+    if Counted(e, f.Type) {
+        own = Got(e, "call ptr {Fn(e, "rt.common.ResultOwn.")}(ptr {reply})")
+        apart = Label(e)
+        here = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp ne ptr {own}, null")}, label %{apart}, label %{here}")
+        Open(e, apart)
+        into = Session(e, Got(e, "load ptr, ptr {MessageField(e, answer, reply, 10)}"), 1)
+        came = Value(f.Type, Got(e, "load {Ir(f.Type)}, ptr {place}"), false)
+        Line(e, "  store {Ir(f.Type)} {Crossed(e, came, into)}, ptr {place}")
+        Line(e, "  call void {Fn(e, "std.HeapFree.")}(ptr {own})")
+        Line(e, "  br label %{here}")
+        Open(e, here)
+    }
+
+    return Value(f.Type, Got(e, "load {Ir(f.Type)}, ptr {place}"), false)
+}
+
+// U6: `send` before a call: one through a reference, or one of the actor's own methods, by its name alone or on `this`, a message to itself.
+Value | Fail SendCall(Emit e, Call c) {
+    mut call = Call(c.Line, "", List<Expr>())
+    match c.Args[0] {
+        Call k => call = k
+        else => return NoCallSent(c.Line)
+    }
+
+    e.Whole = false
+    named = FindFunction(e, "{e.Class}.{call.Callee}")
+    mut own = ""
+    mut args = call.Args
+    if IsActor(e, e.Class) && e.Initializing < 0 && named >= 0 {
+        own = call.Callee
+    } else if call.Callee.StartsWith(".") && call.Args.Count > 0 && IsOwnState(e, call.Args[0]) {
+        own = After(call.Callee, 1)
+        args.RemoveAt(0)
+    }
+
+    if own != "" {
+        self = This(e)
+        f = MethodFor(e, call, MethodOf(e, call, self.Type, own), args, 1)
+        if IsStatic(f) {
+            return Unsupported(c.Line, "`send` before a call of a `static` method")
+        }
+
+        values = Handovers(e, f, args, call.Line)
+        CrossingArguments(e, f, args, f.Id, "a message, as this `send` makes, holds no place of the code that sent it (U9, U11)", call.Line)
+        if f.Type != VoidType() {
+            mut written = own
+            if call.Callee.StartsWith(".") {
+                written = "this.{own}"
+            }
+
+            return ResultDropped(e, f, written, call.Line)
+        }
+
+        return Messaged(e, f, ReferenceTo(e, self.Type, self.Ir).Ir, values, true, call.Line)
+    }
+
+    if InChain(call) && call.Args.Count > 0 && !call.Callee.StartsWith("?[") {
+        return ChainSend(e, call, c.Line)
+    }
+
+    if !call.Callee.StartsWith(".") || call.Args.Count == 0 {
+        return NotSent(e, call, c.Line)
+    }
+
+    if !IsReference(ArgumentType(e, call.Args[0])) {
+        return NotSent(e, call, c.Line)
+    }
+
+    target = Evaluate(e, call.Args[0], NoType())
+    args.RemoveAt(0)
+    mut written = After(call.Callee, 1)
+    if NameOf(call.Args[0]) != "" {
+        written = "{NameOf(call.Args[0])}.{written}"
+    }
+
+    return MessageCall(e, call, target, args, true, written)
+}
+
+// N5, U6: a `send` of a call after `?.` or in a chain, which sends the message where the chain reached a reference and nothing where it
+// stopped, its arguments run only there (ChainCall).
+Value | Fail ChainSend(Emit e, Call call, int line) {
+    conditional = call.Callee.StartsWith("?.")
+    mut id = After(call.Callee, 1)
+    mut whole = Value(NoType(), "", false)
+    mut from = NoType()
+    if conditional {
+        id = After(call.Callee, 2)
+        whole = Tested(e, call.Args[0])
+        Askable(e, whole, call.Line)
+        from = NonNull(e, whole.Type)
+    } else {
+        before = ChainLink(e, call.Args[0])
+        whole = Loose(e, before.Value)
+        from = before.Own
+        if IsNullable(e, from) {
+            return Fail(call.Line, "nullable-unchecked", "`{id}` is read from {Article(from)} without a check (N2)")
+        }
+    }
+
+    if !IsReference(from) {
+        return NotSent(e, call, line)
+    }
+
+    stop = Label(e)
+    go = Label(e)
+    done = Label(e)
+    none = Got(e, "icmp eq i8 {Tag(e, whole)}, {TagOf(e, NullType())}")
+    Line(e, "  br i1 {none}, label %{stop}, label %{go}")
+    Open(e, go)
+    Enter(e)
+    mut args = call.Args
+    args.RemoveAt(0)
+    sent = MessageCall(e, Call(call.Line, ".{id}", call.Args), Payload(e, whole, from), args, true, id)
+    link = ChainMade(e, call, sent, false, stop, done)
+    // N9: the chain counted its call, which is not counted a second time (EmitCall)
+    return Quieted(e, link.Value)
+}
+
+// U6: `send` before a call that is no message, `syntax`, once the call itself is read, whose own error stands first; `not supported` where
+// this compiler does not know what the call is made on.
+Fail NotSent(Emit e, Call call, int line) {
+    unknown = call.Callee.StartsWith(".") && call.Args.Count > 0 && ArgumentType(e, call.Args[0]) == NoType()
+    EmitCall(e, call) else {
+        Fail f => {
+            return f
+        }
+    }
+
+    if unknown {
+        return Unsupported(line, "`send` before a call on a value whose type is not known before it is read")
+    }
+
+    return NoCallSent(line)
+}
+
+// ---- the functions of a message (U4, U6, U20, U21) -------------------------------------------------------------------------------
+
+// The body of a function of MessageHelper, by its kind and the place of its method.
+void MessageBody(Emit e, string key) {
+    parts = key.Split(".")
+    at = int.Parse(parts[2]) else {
+        ParseError => 0
+    }
+
+    f = e.Functions[at]
+    name = "@\"stage1.{key}\""
+    ir = MessageIr(f)
+    if parts[1] == "run" {
+        MessageRun(e, f, ir)
+        Close(e, "define internal void {name}(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    types = StateArguments(f)
+    if parts[1] == "drop" {
+        for v in Carried(e, f, "%a0") {
+            Released(e, v)
+        }
+
+        Line(e, "  call void {Fn(e, "std.Free.")}(ptr %a0, i64 {StructSize(e, ir)})")
+        Line(e, "  ret void")
+        Close(e, "define internal void {name}(ptr %a0) \{")
+        return
+    }
+
+    // the arguments copied into the heap `%a1`, in their own places, or into a message of that heap
+    mut into = "%a0"
+    if parts[1] == "copy" {
+        into = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr %a1, i64 {StructSize(e, ir)})")
+        Line(e, "  store ptr null, ptr {MessageField(e, ir, into, 0)}")
+        for i in 1..6 {
+            mut word = "i64"
+            if i < 3 {
+                word = "ptr"
+            }
+
+            held = Got(e, "load {word}, ptr {MessageField(e, ir, "%a0", i)}")
+            Line(e, "  store {word} {held}, ptr {MessageField(e, ir, into, i)}")
+        }
+    }
+
+    count = CountedAmong(e, types)
+    mut session = ""
+    if count > 0 {
+        session = Session(e, "%a1", count)
+    }
+
+    carried = Carried(e, f, "%a0")
+    for i in 0..<carried.Count {
+        crossed = Crossed(e, carried[i], session)
+        Line(e, "  store {Ir(types[i])} {crossed}, ptr {MessageField(e, ir, into, 7 + i)}")
+    }
+
+    if parts[1] == "copy" {
+        Line(e, "  ret ptr {into}")
+        Close(e, "define internal ptr {name}(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    Line(e, "  ret void")
+    Close(e, "define internal void {name}(ptr %a0, ptr %a1) \{")
+}
+
+// The arguments a message holds.
+List<Value> Carried(Emit e, Function f, string message) {
+    mut values = List<Value>()
+    types = StateArguments(f)
+    for i in 0..<types.Count {
+        values.Add(Value(types[i], Got(e, "load {Ir(types[i])}, ptr {MessageField(e, MessageIr(f), message, 7 + i)}"), false))
+    }
+
+    return values
+}
+
+// U4, U6, U20: a message run on the state `%a0`: the method called with the arguments of the message `%a1`, which are let go of before the
+// reply is taken, so that a crash in that answers the caller; then the result put beside the reply, a copy where it holds a block, and the
+// caller woken; a result whose caller crashed is let go of, and the message freed.
+void MessageRun(Emit e, Function f, string ir) {
+    values = Carried(e, f, "%a1")
+    mut result = Value(f.Type, "", false)
+    call = "{Symbol(e, f)}({OntoState(e, "%a0", values)})"
+    if f.Type == VoidType() {
+        Line(e, "  call void {call}")
+    } else {
+        result = Value(f.Type, Got(e, "call {Ir(f.Type)} {call}"), false)
+    }
+
+    for v in values {
+        Released(e, v)
+    }
+
+    reply = Got(e, "call ptr {Fn(e, "rt.common.ReplyTaken.")}(ptr %a1)")
+    answered = Label(e)
+    dropped = Label(e)
+    joined = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ne ptr {reply}, null")}, label %{answered}, label %{dropped}")
+    Open(e, answered)
+    if f.Type != VoidType() {
+        answer = ReplyIr(f.Type)
+        mut given = result.Ir
+        if Counted(e, f.Type) {
+            heap = Got(e, "call ptr {Fn(e, "rt.common.ResultHeap.")}(ptr {reply}, ptr {MessageField(e, answer, reply, 10)})")
+            given = Crossed(e, result, Session(e, heap, 1))
+        }
+
+        Line(e, "  store {Ir(f.Type)} {given}, ptr {MessageField(e, answer, reply, 11)}")
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.Replied.")}(ptr {reply})")
+    if f.Type != VoidType() {
+        Released(e, result)
+    }
+
+    Line(e, "  br label %{joined}")
+    Open(e, dropped)
+    if f.Type != VoidType() {
+        Released(e, result)
+    }
+
+    Line(e, "  br label %{joined}")
+    Open(e, joined)
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr %a1, i64 {StructSize(e, ir)})")
+    Line(e, "  ret void")
+}
+
+// ---- the start of a program with an actor (U24, U35) --------------------------------------------------------------------------------
+
+// U24, U35: `KURZ_LOG`, the lowest level the runtime logs, and `KURZ_THREADS`, the count of its worker threads, read before the first
+// statement, as the C# emitter's start of a program with a `spawn` reads them.
+void ActorStart(Emit e) {
+    level = Setting(e, "KURZ_LOG")
+    if e.Rt.Object != "" {
+        // the runtime's object defines the word, which its text does where that is joined
+        Use(e, "kz.log.lowest", "@kz.log.lowest = external global i32")
+    }
+
+    Line(e, "  store i32 {Got(e, "call i32 {Fn(e, "rt.common.LogFilter.")}({level})")}, ptr @kz.log.lowest")
+    Line(e, "  call void {Fn(e, "rt.common.ThreadsRead.")}({Setting(e, "KURZ_THREADS")})")
+}
+
+// S14: a variable of the environment as the runtime reads one: the system's answer and the text.
+string Setting(Emit e, string name) {
+    slot = NewSlot(e, "%kz.str")
+    Line(e, "  store %kz.str zeroinitializer, ptr {slot}")
+    text = Constant(e, name)
+    path = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {text})")
+    answer = Got(e, "call i32 {Fn(e, "rt.sys.Variable.")}(ptr {path}, ptr {slot})")
+    Line(e, "  call void {Fn(e, "rt.common.FreePath.")}(ptr {path}, %kz.str {text})")
+    return "i32 {answer}, %kz.str {Got(e, "load %kz.str, ptr {slot}")}"
+}
+
+// ---- what an actor's declaration and its members say (U1, U3, U8) --------------------------------------------------------------------
+
+// U10: a target of a member: in an actor `this` is the instance of its state, whose members stand on it; every other value itself.
+Value | Fail OwnerRead(Emit e, Expr x) {
+    if IsOwnState(e, x) {
+        Whole(e, LineOf(x))
+        return This(e)
+    }
+
+    return Evaluate(e, x, NoType())
+}
+
+// U8, U4: a member of a reference that no call stands after: its state is reached by nothing outside it.
+Value | Fail ReferenceMember(Emit e, Member m, string owner) {
+    if FieldIndex(TheRecord(e, owner), m.Id) >= 0 || e.StaticAt.ContainsKey("{owner}.{m.Id}") {
+        return Fail(m.Line, "not-visible", "`{m.Id}` is a field of the actor `{owner}`, which nothing outside it reaches (U8)")
+    }
+
+    if FindFunction(e, "{owner}.{m.Id}") >= 0 {
+        return Unsupported(m.Line, "a method or a property of an actor named without a call (U4, F11)")
+    }
+
+    return Fail(m.Line, "unknown-name", "`{owner}` has no member `{m.Id}` (V10)")
+}
+
+// U1, E4: an actor derives from nothing, and nothing derives from it; an interface after its name is not read.
+void | Fail ActorBases(Emit e) {
+    for r in e.Records {
+        if r.Kin.Actor {
+            e.CountAt["actors"] = 1
+        }
+
+        above = r.Kin.Base
+        if above == "" {
+            continue
+        }
+
+        if r.Kin.Actor {
+            if !e.RecordAt.ContainsKey(above) || TheRecord(e, above).Kin.Face || r.Kin.Faces.Count > 0 {
+                return Unsupported(r.Kin.Line, "a type after the name of the actor `{r.Id}` (U1)")
+            }
+
+            if IsActor(e, above) {
+                return Fail(r.Kin.Line, "syntax", "the actor `{above}` after the name of the actor `{r.Id}`, which names interfaces alone and has no base, is text no rule gives a meaning (U1, E4)")
+            }
+
+            return Fail(r.Kin.Line, "syntax", "`{above}` after the name of the actor `{r.Id}`, which names interfaces alone and has no base, is text no rule gives a meaning (U1, E4)")
+        }
+
+        if IsActor(e, above) {
+            if !r.Class {
+                return Unsupported(r.Kin.Line, "a `data` type that names an actor after `:`")
+            }
+
+            return Fail(r.Kin.Line, "syntax", "the actor `{above}` after `:`, which no class derives from, is text no rule gives a meaning (U1, E4)")
+        }
+    }
+}
+
+// U1 to U3, U8, K18: what an actor's body does not hold: `equal by`, a constructor, a member of its state that is `pub`, and `static` state.
+void | Fail ActorMembers(Emit e) {
+    for r in e.Records {
+        if !r.Kin.Actor {
+            continue
+        }
+
+        if r.Clause.Count > 0 {
+            return Fail(r.Line, "syntax", "`equal by` on an actor, whose `==` is that of the actor its reference names, is text no rule gives a meaning (U2, E4)")
+        }
+
+        mut first = Fail(0, "", "")
+        for f in e.Functions {
+            if OwnerOf(f) == r.Id && f.Id.Contains(".") {
+                if IsConstructor(f) {
+                    first = Earlier(first, Fail(f.Line, "syntax", "a constructor in the body of an actor, whose constructor is its primary one, is text no rule gives a meaning (U2, E4)"))
+                }
+
+                if f.Property && f.Pub {
+                    first = Earlier(first, Fail(f.Line, "actor-field-public", "`{MemberName(f)}` is a `pub` property of the actor `{r.Id}`, whose state nothing outside it reaches: a `pub` method gives it (U8)"))
+                }
+            }
+        }
+
+        for f in r.Fields {
+            if f.Body && f.Pub {
+                first = Earlier(first, OpenField(f.Line, f.Id, r.Id))
+            }
+        }
+
+        for s in e.Statics {
+            if s.Owner != r.Id {
+                continue
+            }
+
+            if s.Pub {
+                first = Earlier(first, OpenField(s.Line, s.Id, r.Id))
+            }
+
+            if s.Mut {
+                first = Earlier(first, Fail(s.Line, "static-state", "`{s.Id}` is a `static mut` field of the actor `{r.Id}`, which holds no `static` state (U1, K18)"))
+            }
+
+            e.Seen = Map<string, int>()
+            if !s.Mut && HoldsClass(e, Resolve(e, s.Type, s.Line, false)) {
+                first = Earlier(first, Unsupported(s.Line, "a `static` field of an actor that holds an instance of a class (U1, K18)"))
+            }
+        }
+
+        if first.Line != 0 {
+            return first
+        }
+    }
+}
+
+Fail OpenField(int line, string id, string owner) => Fail(line, "actor-field-public", "`{id}` is a `pub` field of the actor `{owner}`, whose state nothing outside it reaches: a `pub` method gives it (U8)")
+
+// The error that stands on the earlier line, the first one where they share it.
+Fail Earlier(Fail first, Fail other) {
+    if first.Line == 0 || other.Line < first.Line {
+        return other
+    }
+
+    return first
+}
+
+// ---- calls that wait on one another (U56) ---------------------------------------------------------------------------------------------
+
+// U56: a call written in the function being emitted, of the function on the line: `calls`, run in it, or `waits`, a message it waits for,
+// at the line of the call. Functions are told apart by their lines, so that two on one line count as one; the helpers of the module are the
+// function -1, which every other calls, and so is the body of a lambda.
+void Runs(Emit e, string how, int to, int line) {
+    if e.CountAt.ContainsKey("actors") {
+        e.CountAt["{how} {e.CountAt["in function"] ?? 0} {to}"] = line
+    }
+}
+
+// U56: a call through a reference waits, and an actor that waits runs no other message, so that calls that wait on one another in a loop
+// would wait without end, which the C# checker finds as `call-loop`; here a call on a type of actor that code one of its own functions
+// reaches can wait for is not read, whichever actor it names.
+void | Fail Loops(Emit e) {
+    mut from = List<int>()
+    mut to = List<int>()
+    mut line = List<int>()
+    for key, at in e.CountAt {
+        if key.StartsWith("calls ") || key.StartsWith("waits ") {
+            parts = key.Split(" ")
+            from.Add(NodeOf(parts[1]))
+            to.Add(NodeOf(parts[2]))
+            line.Add(key.StartsWith("waits ") ? at : 0)
+        }
+    }
+
+    mut worst = 0
+    for r in e.Records {
+        if !r.Kin.Actor {
+            continue
+        }
+
+        mut entered = Map<int, int>()
+        mut own = Map<int, int>()
+        for f in e.Functions {
+            if OwnerOf(f) == r.Id && f.Id.Contains(".") {
+                entered[f.Line] = 1
+                own[f.Line] = 1
+            }
+        }
+
+        entered[-1] = 1
+        mut grows = true
+        while grows {
+            grows = false
+            for i in 0..<from.Count {
+                if entered.ContainsKey(from[i]) && !entered.ContainsKey(to[i]) {
+                    entered[to[i]] = 1
+                    grows = true
+                }
+            }
+        }
+
+        for i in 0..<from.Count {
+            if line[i] > 0 && own.ContainsKey(to[i]) && entered.ContainsKey(from[i]) && (worst == 0 || line[i] < worst) {
+                worst = line[i]
+            }
+        }
+    }
+
+    if worst > 0 {
+        return Unsupported(worst, "a call that waits on an actor of a type whose own code can reach the call (U56)")
+    }
+}
+
+int NodeOf(string text) {
+    n = int.Parse(text) else {
+        ParseError => 0
+    }
+
+    return n
+}

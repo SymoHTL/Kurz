@@ -1,6 +1,7 @@
 void | Fail EmitFunction(Emit e, Function f) {
     debug = Subprogram(e, TraceName(e, f), "f.{TraceName(e, f)}.{f.Line}", f.Line)
     e.InFunction = true
+    e.CountAt["in function"] = f.Line // U13
     e.Class = ""
     e.Initializing = -1
     if f.Id.Contains(".") {

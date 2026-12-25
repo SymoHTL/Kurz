@@ -175,6 +175,9 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
         } else if IsWord(t, "interface") {
             r = ParseFace(c, mut functions, false)
             records.Add(r)
+        } else if IsWord(t, "actor") {
+            r = ParseActor(c, mut functions, mut statics)
+            records.Add(r)
         } else if IsWord(t, "data") && IsCapital(PeekAt(c, 1)) && IsSign(PeekAt(c, 2), "<") {
             spans.Add(c.Pos)
             g = ParseGenericData(c)
@@ -248,7 +251,7 @@ bool StartsPublic(Cursor c) {
 
     next = PeekAt(c, 1)
     n = TypeLength(c, 1)
-    return IsWord(next, "class") || IsWord(next, "interface") || StartsClosed(c, 1) || IsWord(next, "data") || IsWord(next, "enum") || IsWord(next, "flags") || IsWord(next, "naked") || (IsWord(next, "union") && IsCapital(PeekAt(c, 2))) || (IsWord(next, "extern") && PeekAt(c, 2).Kind == Tk.Text && !IsSign(PeekAt(c, 3), "\{") && !IsWord(PeekAt(c, 3), "in")) || (n > 0 && PeekAt(c, 1 + n).Kind == Tk.Word && (IsSign(PeekAt(c, n + 2), "(") || IsSign(PeekAt(c, n + 2), "<")))
+    return IsWord(next, "class") || IsWord(next, "interface") || IsWord(next, "actor") || StartsClosed(c, 1) || IsWord(next, "data") || IsWord(next, "enum") || IsWord(next, "flags") || IsWord(next, "naked") || (IsWord(next, "union") && IsCapital(PeekAt(c, 2))) || (IsWord(next, "extern") && PeekAt(c, 2).Kind == Tk.Text && !IsSign(PeekAt(c, 3), "\{") && !IsWord(PeekAt(c, 3), "in")) || (n > 0 && PeekAt(c, 1 + n).Kind == Tk.Word && (IsSign(PeekAt(c, n + 2), "(") || IsSign(PeekAt(c, n + 2), "<")))
 }
 
 // F10: a line `use shop/orders`, the names of a path with `/` between them, any other token there `syntax` and a core word
@@ -1954,6 +1957,15 @@ Stmt | Fail OtherStatement(Cursor c) {
         return Unsupported(t.Line, "the word `{word}`")
     }
 
+    if word == "send" && PeekAt(c, 1).Kind == Tk.Word {
+        return ParseSend(c)
+    }
+
+    if word == "spawn" && IsCapital(PeekAt(c, 1)) {
+        // U2: a `spawn` before a call of a method
+        return CalledStatement(ParseExpr(c), t.Line)
+    }
+
     if StartsCBlock(c) {
         // R16: a block of C functions stands at the top level of a file alone (ParseProgram)
         ParseCBlock(c)
@@ -2334,6 +2346,10 @@ Stmt | Fail CalledStatement(Expr x, int line) {
 
     if InChain(call) {
         return ChainStatement(call, line)
+    }
+
+    if call.Callee.StartsWith("spawn ") {
+        return Fail(line, "syntax", "a statement is a declaration, an assignment, a call or a statement form; the reference a `spawn` gives is none (F5, E4)")
     }
 
     typed = call.Callee.Contains("<") && !Has(["List", "Map", "SizeOf", "Ptr", "Allocate"], Stem(call.Callee))
@@ -3300,6 +3316,10 @@ Expr | Fail ParseAtom(Cursor c) {
     }
 
     t = Take(c)
+    if IsWord(t, "spawn") && IsCapital(Peek(c)) {
+        return ParseSpawn(c, t.Line)
+    }
+
     if IsWord(t, "Ptr") || IsWord(t, "SizeOf") {
         return ParseTypeCall(c, t)
     }

@@ -1201,7 +1201,9 @@ Route | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> p
 // close and its reader's lock, the calls of the system on it, and the list of the handles of a heap (S3 to S5, S9, S24, S27); the lines of a
 // file and of standard input, its bytes to the end and its heap (S16, S22); a number read from a string (X7); a file or a directory removed,
 // renamed, asked for, made and listed, and a file's lines at once (S7, S8, S15, S29); a variable of the environment and a sleep (S14, S28), and
-// the bytes of hexadecimal digits (H7); the end of a `throw` (O6).
+// the bytes of hexadecimal digits (H7); the end of a `throw` (O6);
+// an actor's heap, record and constructor, a message, its queueing, its reply and its result, the text of a reference, the copies that cross
+// between actors and the settings read at the start of a program with an actor (U2 to U24).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -1297,5 +1299,13 @@ List<string> Wanted() {
 
     keys.Add("rt.common.RandomFailed.")
     keys.Add("rt.common.Throw.")
+    for name in ["LogFilter", "ThreadsRead", "ActorHeapNew", "AllocateIn", "ActorNew", "Building", "ActorBuilt", "Rebuilt", "ActorHeap", "Enqueue", "ReplyWaiter", "Wait", "ReplyTaken", "Replied", "ResultHeap", "ResultOwn", "ActorText", "CopyOpen", "CopyUse", "CopyLeft", "CopyNext", "CopyAfterNext", "CopyWhole", "CopyEvery", "CopyBytes", "CopyFind", "CopyKeep", "CopyPush"] {
+        keys.Add("rt.common.{name}.")
+    }
+
+    for name in ["HeapCurrent", "HeapUse", "HeapFree"] {
+        keys.Add("std.{name}.")
+    }
+
     return keys
 }

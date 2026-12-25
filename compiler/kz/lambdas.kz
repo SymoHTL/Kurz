@@ -451,7 +451,10 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
     }
 
     e.Returns = returns
+    around = e.CountAt["in function"] ?? 0
+    e.CountAt["in function"] = -1 // U13: called by whichever code holds the lambda
     LambdaBody(e, l, expected)
+    e.CountAt["in function"] = around
     result = e.Returns
     mut names = List<string>()
     for type in types {

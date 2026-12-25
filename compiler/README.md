@@ -420,7 +420,7 @@ function of a module the same one: on Windows LLVM reads the attribute's value a
 frame larger than a page. The harness also runs a command, with every member of a `Command` that has a function of its own and with
 `Output()` and `Status()`, so that the module holds `rt.common.CommandNew.`, `rt.common.CommandAdd.`, `rt.common.CommandArgs.`,
 `rt.common.CommandInput.`, `rt.common.CommandInputText.`, `rt.common.CommandStream.`, `rt.common.CommandTimeout.`, `rt.sys.CommandOutput.` and
-`rt.sys.CommandStatus.`, and spawns one, kills the child and waits for it both ways (S19), so that it holds `rt.sys.CommandSpawn.`,
+`rt.sys.CommandStatus.`, and makes an actor, calls it, sends it a message and shows it (U2, U4, U6, U10), so that it holds the runtime's functions of an actor, a message, a reply and a copy that crosses, whose module's `@kz.log.lowest` a program may store to (U24), and spawns a command, kills the child and waits for it both ways (S19), so that it holds `rt.sys.CommandSpawn.`,
 `rt.sys.SpawnFailure.`, `rt.sys.ChildKill.`, `rt.sys.ChildWait.`, `rt.sys.ChildWaitWithOutput.`, `try.reader` and `release.ChildProcess`, and writes a file,
 `File.WriteAll(s, b)`, so that it holds `rt.sys.OpenFile.`, `rt.sys.WriteFile.`, `rt.sys.WriteHandle.` on Windows, where
 kernel32's `WriteFile` takes that name (R16), and `rt.sys.CloseFile.`, and uses a file, a listener and a stream as values, so that it holds the
@@ -1057,11 +1057,16 @@ block in place where no other value holds it, else to a copy (S19, S20, M3); `Ou
 `ExitError` the runtime gives (S18, S21); the text of an `ExitError`; and `Spawn()`, a `ChildProcess` or the `IoError` of the start, a value its
 holders share, with its `Id`, its `Stdin`, `Stdout` and `Stderr`, each a `File` or `null`, and `Wait()`, `WaitWithOutput()` and `Kill()` (S19). A command has no text (`no-text`), takes no `==` and no `<`
 (`type-mismatch`), and an argument that changes the variable whose command the call holds is `changed-while-held` (M7); `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `Stdio`, `ProcessOutput` and `ExitError`
-are declared as the C# checker declares the types every file sees, after the file's own. It reads the line `; types:` of the
+are declared as the C# checker declares the types every file sees, after the file's own. It reads an `actor` with its constructor's parameters,
+its fields and its `pub` and private methods (U1, U3, U8), `spawn` of one (U2), a call through a reference, which waits for its result (U4), `send` before one (U6, U14), each after `?.` and in a chain too (N5), and in the actor's own code
+`this`, its reference, a call of a method named alone or after `this.`, which runs in place, and `send` before either (U10, U11); a reference as a value of every place a value stands, with `==`, a hash and the text `Counter#1` (U2);
+the copies an argument, a result and a `spawn` make of what crosses between two actors (U9, U12), and the restart of an actor that crashed, from a copy of its first arguments (U22). `spawn-required`, `not-visible`, `actor-field-public`, `send-result`,
+`mut-in-message`, `send-needs-word`, `pointer-crosses`, `static-state` and the `syntax` of a form no rule gives a meaning stand where the C# checker gives them. A program with an actor reads `KURZ_LOG` and `KURZ_THREADS` at its start (U24, U35). It reads the line `; types:` of the
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
-construct and every other error, a base of a `data` type that is generic, a class or a type of the standard library, arguments after
+construct and every other error, of an actor a type after its name, a policy after a `spawn`, `copy`, `move` and `vouch` before an argument, `within`, a type parameter, `per node`, `attempt`, `parallel`, `retry` and `every`, a method or a property of one named without a call,
+a call of its `static` method through a reference, an instance of a class, an interface or a function that crosses where the C# checker gives no `send-needs-word`, and a call that waits on an actor of a type whose own code can reach that call, among them each `call-loop` (U56), a base of a `data` type that is generic, a class or a type of the standard library, arguments after
 a base, a field in the body of a `data` type without parentheses, a method with the name of one of a base and other parameters, and
 the text of a value whose type a type derives from that holds a file, a socket, a command, a child process or a value with a `Text()`, or declares a `Text()` without `pub` (D6, D16, A9), among them, a default value that is an operation on values of an enum or of `flags`, a list literal, a literal that is a case of a union or a value
 other than `null` for a nullable type, one that names a generic function or type, one of a `mut` parameter, one of a parameter whose type names a type parameter, one of a `static` method that names a member of its class, one that names a type in a folder a program uses,
@@ -1196,6 +1201,9 @@ the tags the line `; types:` names, and the runtime's `WaitCut`; the kind of an 
 emitter lays it out, it widens in place to its own `i32` (S17, S18). Of a child it calls the system's `CommandSpawn`, `SpawnFailure`,
 `ChildWait`, `ChildWaitWithOutput` and `ChildKill`, and `try.reader` and `release.ChildProcess`, the functions the C# emitter writes, and
 lays its block out as that emitter does (S19).
+Of an actor it calls the runtime's `ActorHeapNew`, `AllocateIn`, `ActorNew`, `Building` and `ActorBuilt` at a `spawn` and `Rebuilt` at a restart, `ActorHeap`, `Enqueue`, `ReplyWaiter`, `Wait` and `ReplyTaken` at a call and a `send`, `Replied`, `ResultHeap` and `ResultOwn` where a
+message gives its result, `ActorText`, the functions `CopyOpen` to `CopyPush` of a copy that crosses, and `LogFilter` and `ThreadsRead` at the program's start, and the standard library's `HeapCurrent`, `HeapUse` and `HeapFree`; it writes a message, its table of four functions, its reply and the block of a restart as `Emitter.Actors.cs`
+lays them out, `stage1.message.` and `stage1.actor.restart.` with the names of the actor and the method.
 Of a map it calls the functions of the standard library the C# emitter calls, `MapNew`, `MapKeys`, `MapHash`, `MapFastHash`,
 `MapRoom`, `MapControl`, `MapSlots`, `MapLongLookup`, `MapRehashMark`, `MapRehashPlace`, `MapEmpty`, `MapAdded`, `MapTripped`,
 `MapSwitched`, `MapGrow`, `MapGrown`, `MapCount`, `MapRetain`, `MapRelease`, `MapFree`, `MapShared`, `MapCopy`, `MapErase`,

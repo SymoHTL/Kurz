@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1371;
+    private static readonly int Floor = 1462;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1349,6 +1349,134 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         mut round = 0
         while round < {{rounds}} {
             total = total + Round(round % 10)
+            round = round + 1
+        }
+
+        print(total)
+        """;
+
+    /// <summary>
+    /// U1 to U14, U12, R1: a program with actors stage 1 builds reads and writes no block after it is freed and none twice, under the fenced
+    /// allocator, and lets go of what its messages, replies and states held, behind the count: strings, lists, a <c>data</c> value and a union
+    /// cross as arguments of a call that waits and of a <c>send</c>, and as results, a value that may be <c>null</c> among them, an actor sends
+    /// itself a message, and one crashes in none of its calls while its state grows. Thirty rounds under the fence and three hundred behind the
+    /// count, and this compiler's program of it prints the same line. The call of <c>Names</c> whose result nothing takes ends the race of the
+    /// message <c>Clear</c> sends its own actor with the next call: it is answered after <c>Clear</c> ran, so that message stands in the inbox first.
+    /// </summary>
+    [Fact]
+    public void A_program_with_actors_stage_1_builds_lets_go_of_every_block_that_crossed_once()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("actors-fenced", ListTests.Fenced, 30, 2349), ("actors-counted", ListTests.Bytes(), 300, 23598) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Actors(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("actors.kz", Actors(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 23598"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-actors"))));
+    }
+
+    private static string Actors(int rounds) => $$"""
+        data Note(string Text, List<string> Parts)
+
+        union Item(Note, string, int)
+
+        string Grown(string seed) => "{seed}{seed}{seed}{seed}"
+
+        int Size(string s) => s.Bytes.Count
+
+        actor Store(string first, Note note) {
+            mut List<string> names = [first]
+            mut Map<string, Note> notes = Map<string, Note>()
+            mut Item last = note
+
+            pub void Put(string name, Note given) {
+                names.Add(name)
+                notes[name] = given
+                last = given
+            }
+
+            pub void Keep(Item item, List<string> more) {
+                last = item
+                names = more
+            }
+
+            pub List<string> Names() => names
+
+            pub Note? Find(string name) => notes[name]
+
+            pub Item Last() => last
+
+            pub string | int Either(bool text) {
+                if text {
+                    return Grown(names[0])
+                }
+
+                return names.Count
+            }
+
+            pub void Clear() {
+                Emptied()
+                send this.Put("cleared", Note("c", []))
+            }
+
+            void Emptied() {
+                notes.Clear()
+                names = [Grown("n")]
+            }
+        }
+
+        actor Fragile(string name) {
+            mut List<string> held = [name]
+
+            pub int Broken(int n) {
+                held.Add(Grown(name))
+                return 10 / n
+            }
+
+            pub string Name() => held[held.Count - 1]
+        }
+
+        int Round(Store s, Fragile f, int n) {
+            mut kept = 0
+            note = Note(Grown("note{n}"), ["a{n}", Grown("b{n}")])
+            s.Put("k{n}", note)
+            send s.Put(Grown("sent{n}"), Note("m{n}", [note.Text]))
+            s.Keep(Grown("item{n}"), ["x{n}", note.Text])
+            found = s.Find("k{n}")
+            if found != null {
+                kept = kept + found.Parts.Count
+            }
+
+            if s.Find("none") == null {
+                kept = kept + 1
+            }
+
+            match s.Last() {
+                Note x => kept = kept + x.Parts.Count
+                string x => kept = kept + Size(x)
+                int x => kept = kept + x
+            }
+
+            match s.Either(n % 2 == 0) {
+                string x => kept = kept + Size(x)
+                int x => kept = kept + x
+            }
+
+            all = s.Names()
+            kept = kept + all.Count + Size("{all}")
+            held = [s, s]
+            kept = kept + held.Count + Size(f.Name()) + f.Broken(1 + n)
+            send s.Clear()
+            s.Names()
+            return kept + s.Names().Count
+        }
+
+        store = spawn Store(Grown("s"), Note("n", ["p{1}"]))
+        fragile = spawn Fragile(Grown("f"))
+        mut total = 0
+        mut round = 0
+        while round < {{rounds}} {
+            total = total + Round(store, fragile, round % 10)
             round = round + 1
         }
 

@@ -695,6 +695,15 @@ Bytes | Fail Generated(Emit e, Program program) {
         Arguments(e)
     }
 
+    mut acts = false
+    for r in e.Records {
+        acts = acts || r.Kin.Actor
+    }
+
+    if acts {
+        ActorStart(e)
+    }
+
     EmitBlock(e, program.Main, "", "")
     Pop(e)
     Line(e, "  ret void")
@@ -758,7 +767,9 @@ Bytes | Fail Generated(Emit e, Program program) {
     }
 
     FunctionRings(e)
+    e.CountAt["in function"] = -1
     CountHelpers(e)
+    Loops(e)
     for type in e.Counts {
         if SplitsRelease(e, type) {
             return Unsupported(1, "a list or a map whose items hold both a file or a socket and an instance or a function, whose release closes the handles first (R1)")
@@ -807,6 +818,10 @@ Bytes | Fail Generated(Emit e, Program program) {
 
         if out.Contains("%kz.fn") || e.Code.Contains("%kz.fn") {
             texts.Add("%kz.fn")
+        }
+
+        if out.Contains("%kz.actor") || e.Code.Contains("%kz.actor") {
+            texts.Add("%kz.actor")
         }
 
         out = "{TypesNamed(e.Rt, texts)}{out}"

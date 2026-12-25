@@ -540,6 +540,26 @@ void OtherBody(Emit e, string key) {
         return
     }
 
+    if key.StartsWith("cross.") {
+        CrossBody(e, key)
+        return
+    }
+
+    if key.StartsWith("message.") {
+        e.CountAt["in function"] = -2 // U13: what runs a message is no call of the code that sends it
+        MessageBody(e, key)
+        e.CountAt["in function"] = -1
+        return
+    }
+
+    if key.StartsWith("actor.restart.") {
+        e.CountAt["in function"] = -2
+        RestartBody(e, After(key, 14))
+        e.CountAt["in function"] = -1
+        Close(e, "define internal void @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
     if key.StartsWith("face.") {
         FaceBody(e, key)
         return

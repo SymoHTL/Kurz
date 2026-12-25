@@ -8,7 +8,8 @@
 // pointer (R10, R14), by the name of the type it points to, `void` for the untyped one; and the type of a C function (R17), by a name of
 // its own, `c[long;int*:void]`, the names of its parameters' types, then its result's (CParts); and a view of a word (R19), by the name of
 // the word's type, `long*` for an `AtomicPtr<long>` (AtomName); and a vector (R18), by the name of its lanes' type and its bits; and
-// the type of a function (F7), by a name of its own, `f(int, string:bool)` (FunctionNamed).
+// the type of a function (F7), by a name of its own, `f(int, string:bool)` (FunctionNamed); and the reference to an actor (U2), by the name
+// of the actor, whose state is the instance `DataOf` names.
 data Prim(string Name)
 data Named(string Name)
 data DataOf(string Name)
@@ -22,7 +23,8 @@ data CFunOf(string Key)
 data AtomOf(string Word)
 data VectorOf(string Lane, int Bits)
 data FunOf(string Key)
-union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf, PtrOf, CFunOf, AtomOf, VectorOf, FunOf)
+data ActorOf(string Name)
+union Type(Prim, Named, DataOf, EnumOf, UnionOf, ListOf, MapOf, WeakOf, PtrOf, CFunOf, AtomOf, VectorOf, FunOf, ActorOf)
 
 Type NoType() => Prim("")
 
@@ -109,6 +111,7 @@ string TypeName(Type type) {
         AtomOf a => name = AtomName(a.Word)
         VectorOf v => name = "Vector{v.Bits}<{v.Lane}>"
         FunOf f => name = f.Key
+        ActorOf a => name = a.Name
     }
 
     return name
@@ -236,8 +239,8 @@ data Record(int Line, string Id, List<Field> Fields, bool Class, List<string> Cl
 // K6, K7, K10: the base a class names after `:`, "" for none, and its line; whether the class lists fields in parentheses, and whether
 // arguments are `Given` after the base's name, and these; the fields it lists, which InheritFields sets; and the names of its methods
 // marked `virtual` and `override`, of an interface (`Face`) those of its methods; the interfaces it names (Resolved); whether it is
-// `closed` (K21); and the lines of its members marked `internal` (Public).
-data Heir(string Base, int Line, bool Listed, bool Given, List<Expr> Args, List<Field> Own, List<string> Virtual, List<string> Override, List<Upper> Faces, bool Face, bool Closed, List<int> Inner)
+// `closed` (K21); the lines of its members marked `internal` (Public); and whether it is an actor (U1).
+data Heir(string Base, int Line, bool Listed, bool Given, List<Expr> Args, List<Field> Own, List<string> Virtual, List<string> Override, List<Upper> Faces, bool Face, bool Closed, List<int> Inner, bool Actor = false)
 
 // K6: a type a class names after `:`, and whether arguments are `Given` after it.
 data Upper(string Id, int Line, bool Given)

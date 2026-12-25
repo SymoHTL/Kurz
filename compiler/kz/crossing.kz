@@ -1,0 +1,333 @@
+// ---- the copies that cross between actors (U12) ----------------------------------------------------------------------------
+
+// U12: what a value that crosses between two actors is: a copy of its own in the heap of the one that takes it, wholly block it reaches
+// copied there, one two places hold once, in a session of the runtime (`CopyUse`), as the C# emitter's `Crossed` makes it; a value
+// that holds no block is itself. The session is eleven words of the function's stack: the count of the copies made in it at 6, 1 at 7
+// where there are two or more, which then share the blocks both reach, and the heap the copies are made in at 8.
+string Session(Emit e, string heap, int copies) {
+    session = NewSlot(e, "[11 x i64]")
+    Line(e, "  store [11 x i64] zeroinitializer, ptr {session}")
+    Line(e, "  store i64 {copies}, ptr {SessionWord(e, session, 6)}")
+    if copies > 1 {
+        Line(e, "  store i64 1, ptr {SessionWord(e, session, 7)}")
+    }
+
+    Line(e, "  store ptr {heap}, ptr {SessionWord(e, session, 8)}")
+    if copies > 1 {
+        Line(e, "  call void {Fn(e, "rt.common.CopyOpen.")}(ptr {session})")
+    }
+
+    return session
+}
+
+string SessionWord(Emit e, string session, int at) => Got(e, "getelementptr [11 x i64], ptr {session}, i32 0, i32 {at}")
+
+// U12: the value as it crosses, copied in the session; one that holds no block as it stands.
+string Crossed(Emit e, Value v, string session) {
+    if !Counted(e, v.Type) {
+        return v.Ir
+    }
+
+    from = NewSlot(e, Ir(v.Type))
+    into = NewSlot(e, Ir(v.Type))
+    Line(e, "  store {Ir(v.Type)} {v.Ir}, ptr {from}")
+    CrossedInto(e, v.Type, into, from, session)
+    return Got(e, "load {Ir(v.Type)}, ptr {into}")
+}
+
+// U12: the value at `from` crossed into the place `into`, the runtime's list of the blocks to fill worked off after it (`cross.run`).
+void CrossedInto(Emit e, Type type, string into, string from, string session) {
+    Line(e, "  call void {OtherHelper(e, "cross.run", StringType())}(ptr {into}, ptr {from}, ptr {OtherHelper(e, "cross.into", type)}, ptr {session})")
+}
+
+int CountedAmong(Emit e, List<Type> types) {
+    mut count = 0
+    for type in types {
+        if Counted(e, type) {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
+// The functions of the module the copies are made of, by the kind the key starts with (OtherBody).
+void CrossBody(Emit e, string key) {
+    for kind in ["cross.run", "cross.text", "cross.into", "cross.block", "cross.fill", "cross.let"] {
+        if key.StartsWith("{kind}.") {
+            type = KeyType(e, After(key, kind.Bytes.Count + 1))
+            name = "@\"stage1.{key}\""
+            if kind == "cross.run" {
+                CrossRun(e)
+                Close(e, "define internal void {name}(ptr %a0, ptr %a1, ptr %a2, ptr %a3) \{")
+            } else if kind == "cross.text" {
+                CrossText(e)
+                Close(e, "define internal %kz.str {name}(%kz.str %a0) \{")
+            } else if kind == "cross.block" {
+                CrossBlock(e, type)
+                Close(e, "define internal ptr {name}(ptr %a0) \{")
+            } else {
+                if kind == "cross.into" {
+                    CrossInto(e, type)
+                } else if kind == "cross.fill" {
+                    CrossFill(e, type)
+                } else {
+                    Released(e, Value(type, "%a0", false))
+                }
+
+                Line(e, "  ret void")
+                Close(e, "define internal void {name}(ptr %a0, ptr %a1) \{")
+            }
+
+            return
+        }
+    }
+}
+
+// U12: a copy in the session `%a3`: the value at `%a1` put at `%a0` by the function `%a2` of its type, then each block it made filled
+// from the one it is a copy of, a loop over the runtime's list, so that a chain of any length is copied with no stack as deep as it is
+// long, then what waits for wholly block's copy, as the C# emitter's `copy.run` does.
+void CrossRun(Emit e) {
+    Line(e, "  call void {Fn(e, "rt.common.CopyUse.")}(ptr %a3)")
+    Line(e, "  call void %a2(ptr %a0, ptr %a1)")
+    onward = Label(e)
+    fill = Label(e)
+    filled = Label(e)
+    place = Label(e)
+    placed = Label(e)
+    Line(e, "  br label %{onward}")
+    Open(e, onward)
+    n = Got(e, "call ptr {Fn(e, "rt.common.CopyNext.")}()")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {n}, null")}, label %{filled}, label %{fill}")
+    Open(e, fill)
+    source = Got(e, "load ptr, ptr {n}")
+    copy = Got(e, "load ptr, ptr {Got(e, "getelementptr i8, ptr {n}, i64 8")}")
+    filler = Got(e, "load ptr, ptr {Got(e, "getelementptr i8, ptr {n}, i64 16")}")
+    Line(e, "  call void {filler}(ptr {copy}, ptr {source})")
+    Line(e, "  br label %{onward}")
+    Open(e, filled)
+    last = Got(e, "call ptr {Fn(e, "rt.common.CopyAfterNext.")}()")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {last}, null")}, label %{placed}, label %{place}")
+    Open(e, place)
+    given = Got(e, "load ptr, ptr {last}")
+    placer = Got(e, "load ptr, ptr {Got(e, "getelementptr i8, ptr {last}, i64 8")}")
+    Line(e, "  call void {placer}(ptr {given})")
+    Line(e, "  br label %{filled}")
+    Open(e, placed)
+    Line(e, "  call void {Fn(e, "rt.common.CopyLeft.")}(ptr %a3)")
+    Line(e, "  ret void")
+}
+
+// U12, T15: a string's copy: a block's bytes, whose count has the mark of one, copied by the runtime, and a constant's as they are.
+void CrossText(Emit e) {
+    whole = Got(e, "extractvalue %kz.str %a0, 1")
+    block = Label(e)
+    fixed = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {whole}, 0")}, label %{block}, label %{fixed}")
+    Open(e, block)
+    bytes = Got(e, "extractvalue %kz.str %a0, 0")
+    count = Got(e, "and i64 {whole}, 9223372036854775807")
+    copy = Got(e, "call ptr {Fn(e, "rt.common.CopyBytes.")}(ptr {bytes}, i64 {count})")
+    Line(e, "  ret %kz.str {Got(e, "insertvalue %kz.str %a0, ptr {copy}, 0")}")
+    Open(e, fixed)
+    Line(e, "  ret %kz.str %a0")
+}
+
+// One value of the type put from the place `from` into the place `into`: by the function of its type where it holds a block.
+void CrossPart(Emit e, Type type, string into, string from) {
+    if Counted(e, type) {
+        Line(e, "  call void {OtherHelper(e, "cross.into", type)}(ptr {into}, ptr {from})")
+        return
+    }
+
+    Line(e, "  store {Ir(type)} {Got(e, "load {Ir(type)}, ptr {from}")}, ptr {into}")
+}
+
+// U12: the value at `%a1` put at `%a0`: a copy where the session copies whole blocks (`CopyWhole`), else held once more.
+void CrossInto(Emit e, Type type) {
+    ir = Ir(type)
+    whole = Label(e)
+    shared = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "rt.common.CopyWhole.")}()")}, label %{whole}, label %{shared}")
+    Open(e, shared)
+    held = Got(e, "load {ir}, ptr %a1")
+    Retained(e, Value(type, held, false))
+    Line(e, "  store {ir} {held}, ptr %a0")
+    Line(e, "  br label %{done}")
+    Open(e, whole)
+    if IsData(type) && !IsBlock(e, type) {
+        fields = FieldsOf(e, type)
+        for i in 0..<fields.Count {
+            into = Got(e, "getelementptr {ir}, ptr %a0, i32 0, i32 {i}")
+            from = Got(e, "getelementptr {ir}, ptr %a1, i32 0, i32 {i}")
+            CrossPart(e, fields[i].Type, into, from)
+        }
+
+        Line(e, "  br label %{done}")
+    } else {
+        v = Value(type, Got(e, "load {ir}, ptr %a1"), false)
+        if IsUnion(type) {
+            CrossCases(e, v, done)
+        } else if type == StringType() {
+            Line(e, "  store %kz.str {Got(e, "call %kz.str {OtherHelper(e, "cross.text", type)}(%kz.str {v.Ir})")}, ptr %a0")
+            Line(e, "  br label %{done}")
+        } else {
+            // a list and a map with no block are the address 0
+            Line(e, "  store ptr {v.Ir}, ptr %a0")
+            some = Label(e)
+            Line(e, "  br i1 {Got(e, "icmp eq ptr {v.Ir}, null")}, label %{done}, label %{some}")
+            Open(e, some)
+            Line(e, "  store ptr {Got(e, "call ptr {OtherHelper(e, "cross.block", type)}(ptr {v.Ir})")}, ptr %a0")
+            Line(e, "  br label %{done}")
+        }
+    }
+
+    Open(e, done)
+}
+
+// U12: a union's copy: the value whole, then the value of a case that holds a block crossed and put in its place.
+void CrossCases(Emit e, Value v, string done) {
+    ir = Ir(v.Type)
+    Line(e, "  store {ir} {v.Ir}, ptr %a0")
+    cases = CasesOf(e, v.Type)
+    labels = ByCase(e, v, cases)
+    for i in 0..<cases.Count {
+        Open(e, labels[i])
+        if !IsEmpty(cases[i]) && Counted(e, cases[i]) {
+            held = Payload(e, v, cases[i])
+            from = NewSlot(e, Ir(held.Type))
+            into = NewSlot(e, Ir(held.Type))
+            Line(e, "  store {Ir(held.Type)} {held.Ir}, ptr {from}")
+            CrossPart(e, held.Type, into, from)
+            copy = Value(held.Type, Got(e, "load {Ir(held.Type)}, ptr {into}"), false)
+            Line(e, "  store {ir} {Convert(e, copy, v.Type).Ir}, ptr %a0")
+        }
+
+        Line(e, "  br label %{done}")
+    }
+}
+
+// U12: the copy of the block `%a0` of a list, a map or a `data` value, made with one count and put on the runtime's list of the blocks to
+// fill; one that more than one place holds is copied once in a session (`CopyKeep`, `CopyFind`), and a list the build laid out as constant
+// data, whose count is negative, crosses as it is.
+void CrossBlock(Emit e, Type type) {
+    count = Got(e, "load i64, ptr %a0")
+    if IsList(type) {
+        fixed = Label(e)
+        counted = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp slt i64 {count}, 0")}, label %{fixed}, label %{counted}")
+        Open(e, fixed)
+        Line(e, "  ret ptr %a0")
+        Open(e, counted)
+    }
+
+    more = Got(e, "icmp sgt i64 {count}, 1")
+    wholly = Got(e, "call i1 {Fn(e, "rt.common.CopyEvery.")}()")
+    memo = Got(e, "or i1 {more}, {wholly}")
+    look = Label(e)
+    fresh = Label(e)
+    found = Label(e)
+    Line(e, "  br i1 {memo}, label %{look}, label %{fresh}")
+    Open(e, look)
+    earlier = Got(e, "call ptr {Fn(e, "rt.common.CopyFind.")}(ptr %a0)")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {earlier}, null")}, label %{fresh}, label %{found}")
+    Open(e, found)
+    Retained(e, Value(type, earlier, false))
+    Line(e, "  ret ptr {earlier}")
+    Open(e, fresh)
+    copy = CrossRoom(e, type)
+    keep = Label(e)
+    push = Label(e)
+    Line(e, "  br i1 {memo}, label %{keep}, label %{push}")
+    Open(e, keep)
+    Line(e, "  call void {Fn(e, "rt.common.CopyKeep.")}(ptr %a0, ptr {copy}, ptr {OtherHelper(e, "cross.let", type)})")
+    Line(e, "  br label %{push}")
+    Open(e, push)
+    Line(e, "  call void {Fn(e, "rt.common.CopyPush.")}(ptr %a0, ptr {copy}, ptr {OtherHelper(e, "cross.fill", type)})")
+    Line(e, "  ret ptr {copy}")
+}
+
+// The block of a copy, its count 1, not filled: a list's with the count of its items as its count and its room, a map's as the standard
+// library copies one, with the entries of the block it is a copy of, and a `data` value's with its type's number.
+string CrossRoom(Emit e, Type type) {
+    if IsMap(type) {
+        asked = Asked(e)
+        failed = Label(e)
+        made = Label(e)
+        // which lowers the count of the block it copies
+        Retained(e, Value(type, "%a0", false))
+        copy = Got(e, "call ptr {Fn(e, "std.MapCopy.")}(ptr %a0, i64 {EntrySize(e, type)}, ptr {asked})")
+        Line(e, "  br i1 {Got(e, "icmp eq ptr {copy}, null")}, label %{failed}, label %{made}")
+        AllocationRefused(e, failed, asked)
+        Open(e, made)
+        return copy
+    }
+
+    if IsList(type) {
+        items = Got(e, "load i32, ptr {Got(e, "getelementptr i8, ptr %a0, i64 8")}")
+        bytes = Got(e, "mul i64 {Got(e, "sext i32 {items} to i64")}, {ItemSize(e, ItemType(e, type))}")
+        copy = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {Got(e, "add i64 {bytes}, 16")})")
+        Line(e, "  store i64 1, ptr {copy}")
+        Line(e, "  store i32 {items}, ptr {Got(e, "getelementptr i8, ptr {copy}, i64 8")}")
+        Line(e, "  store i32 {items}, ptr {Got(e, "getelementptr i8, ptr {copy}, i64 12")}")
+        return copy
+    }
+
+    return MakeBlock(e, type, List<string>())
+}
+
+// U12: the copy `%a0` filled from the block `%a1`: each item, each entry in its slot, whose bytes the copy of the block holds already, or
+// each field.
+void CrossFill(Emit e, Type type) {
+    if IsMap(type) {
+        k = KeyOfMap(e, type)
+        v = ValueOfMap(e, type)
+        if !Counted(e, k) && !Counted(e, v) {
+            return
+        }
+
+        each = OpenSlots(e, "%a0", type, false, Label(e))
+        if Counted(e, k) {
+            place = EntryAt(e, type, each.Slot, 0)
+            CrossPart(e, k, place, place)
+        }
+
+        if Counted(e, v) {
+            place = EntryAt(e, type, each.Slot, 1)
+            CrossPart(e, v, place, place)
+        }
+
+        CloseSlots(e, each)
+        return
+    }
+
+    if !IsList(type) {
+        fields = FieldsOf(e, type)
+        for i in 0..<fields.Count {
+            CrossPart(e, fields[i].Type, FieldAt(e, type, "%a0", i), FieldAt(e, type, "%a1", i))
+        }
+
+        return
+    }
+
+    item = ItemType(e, type)
+    count = Got(e, "sext i32 {Got(e, "load i32, ptr {Got(e, "getelementptr i8, ptr %a1, i64 8")}")} to i64")
+    into = Got(e, "getelementptr i8, ptr %a0, i64 16")
+    from = Got(e, "getelementptr i8, ptr %a1, i64 16")
+    counter = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {counter}")
+    check = Label(e)
+    body = Label(e)
+    done = Label(e)
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    i = Got(e, "load i64, ptr {counter}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {i}, {count}")}, label %{body}, label %{done}")
+    Open(e, body)
+    place = Got(e, "getelementptr {Ir(item)}, ptr {into}, i64 {i}")
+    CrossPart(e, item, place, Got(e, "getelementptr {Ir(item)}, ptr {from}, i64 {i}"))
+    Line(e, "  store i64 {Got(e, "add i64 {i}, 1")}, ptr {counter}")
+    Line(e, "  br label %{check}")
+    Open(e, done)
+}
