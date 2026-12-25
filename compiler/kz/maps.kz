@@ -484,8 +484,8 @@ void | Fail EmitForInMap(Emit e, For f, Value map) {
 
     key = KeyOfMap(e, map.Type)
     value = ValueOfMap(e, map.Type)
-    Fresh(e, f.Id, f.Line)
-    Fresh(e, f.Second, f.Line)
+    FreshInside(e, f.Id, f.Line)
+    FreshInside(e, f.Second, f.Line)
     if f.Second == f.Id {
         return Unsupported(f.Line, "a `for` of two names that are one")
     }

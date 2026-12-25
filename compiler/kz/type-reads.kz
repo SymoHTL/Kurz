@@ -376,7 +376,7 @@ void | Fail EmitFields(Emit e, For f, string name) {
         return NotRead(e, name, "and `{name}.Fields` walks the fields of a `data` type alone")
     }
 
-    Fresh(e, f.Id, f.Line)
+    FreshInside(e, f.Id, f.Line)
     if Flow(f.Body) != 0 {
         return Unsupported(f.Line, "a loop over `{name}.Fields` whose body does not reach its end (T33)")
     }

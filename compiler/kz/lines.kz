@@ -53,7 +53,7 @@ void | Fail EmitForLines(Emit e, For f, string handle) {
         return Fail(LineOf(f.From), "type-mismatch", "two names walk the entries of a map, not the lines of a file (C6)")
     }
 
-    Fresh(e, f.Id, f.Line)
+    FreshInside(e, f.Id, f.Line)
     mut cases = List<Type>()
     cases.Add(VoidType())
     cases.Add(RecordType("IoError"))

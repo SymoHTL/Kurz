@@ -444,7 +444,7 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
     parameters.Add("ptr %env")
     for i in 0..<types.Count {
         p = l.Params[i]
-        Fresh(e, p.Id, p.Line)
+        FreshInside(e, p.Id, p.Line)
         slot = Declared(e, p.Id, types[i], false, 1, p.Line)
         Line(e, "  store {Ir(types[i])} %p{i}, ptr {slot}")
         parameters.Add("{Ir(types[i])} %p{i}")
@@ -562,7 +562,8 @@ Waits Aside(Emit e) {
         } else {
             e.Slots = e.Slots + 1
             slots[v.Slot] = "%v{e.Slots}"
-            inner.Add(Var(v.Id, v.Type, false, 6, v.Line, 0, "%v{e.Slots}", false, true))
+            // V5: read before where the variable is, or is one that needs no read (HeldUnread)
+            inner.Add(Var(v.Id, v.Type, false, 6, v.Line, 0, "%v{e.Slots}", v.Read || (v.Kind != 0 && !IsTaken(v)), true))
         }
     }
 

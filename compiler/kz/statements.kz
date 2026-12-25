@@ -1068,7 +1068,7 @@ void | Fail EmitFor(Emit e, For f) {
 
     first = Widen(e, from, type)
     last = Widen(e, to, type)
-    Fresh(e, f.Id, f.Line)
+    FreshInside(e, f.Id, f.Line)
     t = Ir(type)
     reversed = Temp(e)
     raise = Label(e)

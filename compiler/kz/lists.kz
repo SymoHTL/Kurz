@@ -1322,7 +1322,7 @@ void | Fail EmitForOver(Emit e, For f, Value list) {
     }
 
     item = ItemType(e, list.Type)
-    Fresh(e, f.Id, f.Line)
+    FreshInside(e, f.Id, f.Line)
     count = ListCount(e, list.Ir)
     items = ItemsOf(e, list.Ir)
     e.Slots = e.Slots + 1

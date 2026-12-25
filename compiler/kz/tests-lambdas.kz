@@ -42,7 +42,7 @@ test "a lambda's parameters take their types from the type around it, or write t
     check(Verdict("{Apply()}print(Apply((a, b) => 1, 2))\n") == "2 type-mismatch")
     check(Verdict("{Apply()}print(Apply((string a) => 1, 2))\n") == "2 type-mismatch")
     check(Verdict("f = (int x, int x) => x\nprint(f(1, 2))\n") == "1 redeclared")
-    check(Verdict("x = 1\nf = (int x) => x\nprint(f(x))\n") == "2 redeclared")
+    check(Verdict("x = 1\nprint(x)\nf = (int x) => x\nprint(f(x))\n") == "3 redeclared")
 }
 
 test "the result of a lambda is the one the type around it gives, or its body's (F3, F7, F11, O10)" {

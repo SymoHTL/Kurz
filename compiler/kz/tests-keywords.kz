@@ -19,7 +19,7 @@ test "the names a template declares are its own, a name slot is the use's, and a
     e = "keyword each <List<string> items> <name item> <block body> \{\n    for item in items \{\n        body\n    }\n}\n"
     check(Verdict("{e}each [\"a\"] w \{\n    each [w, \"z\"] v \{\n        print(\"\{w}\{v}\")\n    }\n}\n") == "ok true")
     check(Verdict("{e}each [\"a\"] w \{\n    print(item)\n}\n") == "7 unknown-name")
-    check(Verdict("{e}w = 1\neach [\"a\"] w \{\n    print(w)\n}\n") == "7 redeclared")
+    check(Verdict("{e}w = 1\nprint(w)\neach [\"a\"] w \{\n    print(w)\n}\n") == "8 redeclared")
     // the slots' names are none of the file's variables
     check(Verdict("n = 1\nprint(n)\nkeyword k <int n> \{\n    print(n)\n}\nk 2\n") == "ok true")
     check(Verdict("x = 1\nprint(x)\nkeyword k <int n> \{\n    print(n + x)\n}\n") == "4 unknown-name")
