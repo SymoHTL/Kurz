@@ -35,6 +35,7 @@ test "each member of a command appends to it by the runtime's function for it (S
     check(Verdict(Ended("Command.New(\"cc\").Arg(1)")) == "1 type-mismatch" && Verdict(Ended("Command.New(\"cc\").Arg()")) == "1 argument-mismatch")
     check(Verdict(Ended("Command.New(\"cc\").Input(1)")) == "1 argument-mismatch" && Verdict(Ended("Command.New(\"cc\").Input()")) == "1 argument-mismatch")
     check(Verdict(Ended("Command.New(\"cc\").Input(null)")) == "1 type-mismatch" && Verdict(Ended("Command.New(\"cc\").Input(text: \"x\")")) == "ok true" && Verdict(Ended("Command.New(\"cc\").Input(bytes: \"x\")")) == "1 argument-mismatch")
+    check(Verdict("Command Made(mut string s) => Command.New(\"cc\").Arg(mut s)\nprint(1)\n") == "1 mut-at-call")
     check(Verdict(Ended("Command.New(1)")) == "1 type-mismatch" && Verdict(Ended("Command.New(\"cc\").Timeout(1)")) == "1 type-mismatch")
     // a name the type does not have
     check(Verdict(Ended("Command.New(\"cc\").Shell(\"x\")")) == "1 unknown-name" && ErrorText(Ended("Command.New(\"cc\").Shell(\"x\")")) == "a `Command` has no member `Shell` (S17 to S21, V10)")

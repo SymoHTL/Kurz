@@ -563,6 +563,11 @@ Type WordType(string name) {
 // `mutable-key`, a type `==` does not take, or one that holds such a type, `type-mismatch`, and another type KeyKind does not read is not
 // read.
 void | Fail Keyed(Emit e, Type key, int line) {
+    if key == VoidType() {
+        // T17: the C# checker says `void-type-argument`
+        return Unsupported(line, "`void` as a map's key")
+    }
+
     if IsClass(e, key) {
         r = TheRecord(e, TypeName(key))
         for id in r.Clause {

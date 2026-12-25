@@ -40,7 +40,7 @@ test "a child is a value its holders share, let go of by the runtime's release (
 
 test "a child has no text and takes no ==, and its type has no functions (A4, X14, V10)" {
     check(Verdict(Spawned("    print(child)\n")) == "3 no-text" && Verdict(Spawned("    print(\"\{child}\")\n")) == "3 no-text")
-    check(Verdict(Spawned("    print(child == child)\n")) == "3 type-mismatch")
+    check(Verdict(Spawned("    print(child == child)\n")) == "3 type-mismatch" && Verdict(Spawned("    print(child < child)\n")) == "3 type-mismatch")
     check(Verdict(Spawned("    xs = [child]\n    print(xs.Contains(child))\n")) == "4 type-mismatch")
     check(Verdict("print(ChildProcess.New(\"x\") == null)\n") == "1 unknown-name" && Verdict("print(ChildProcess(\"x\") == null)\n") == "1 unknown-name")
     check(ErrorText("print(ChildProcess(\"x\") == null)\n") == "`ChildProcess` is a type with no functions: a command's `Spawn()` starts a child (S19, V10)")
