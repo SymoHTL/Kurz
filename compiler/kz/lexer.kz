@@ -10,9 +10,10 @@ Fail Unsupported(int line, string text) => Fail(line, "", text)
 // A sign is `Glued` where it is a `>` written directly before another `>`, the first half of the shift `>>` where an operator
 // stands (T22, ParseShift), which closes a list of a type elsewhere, as a `Sign` does (IsSign). `Asm` is a template of an `asm`, whose
 // braces name its operands (R11, AtTemplate). `Char` is a `char` literal, its text the decimal digits of its code point (T21, LexChar).
+// A number is a `Size` where it was written with a unit of size, `8mb` (SizeToken), which the clause `stack` of an actor asks for (U1).
 enum Tk { Word, Number, Unit, Text, Char, Template, Asm, Sign, Glued, Newline, End }
 
-data Token(Tk Kind, string Text, int Line)
+data Token(Tk Kind, string Text, int Line, bool Size = false)
 
 bool IsDigit(byte b) => b >= 48 && b <= 57
 
@@ -481,21 +482,21 @@ Token SizeToken(string digits, string unit, int line) {
 
     scaled = WideText(Wide(false, BigTimes(BigDigits(string.FromUtf8Lossy(plain)), SizeFactor(unit))))
     if scaled == "0" {
-        return Token(Tk.Number, scaled, line)
+        return Token(Tk.Number, scaled, line, true)
     }
 
     whole = scaled.Bytes.Count - after
     if whole <= 0 {
-        return Token(Tk.Unit, "inexact byte", line)
+        return Token(Tk.Unit, "inexact byte", line, true)
     }
 
     for i in whole..<scaled.Bytes.Count {
         if scaled.Bytes[i] != 48 {
-            return Token(Tk.Unit, "inexact byte", line)
+            return Token(Tk.Unit, "inexact byte", line, true)
         }
     }
 
-    return Token(Tk.Number, scaled.Substring(0, whole), line)
+    return Token(Tk.Number, scaled.Substring(0, whole), line, true)
 }
 
 // L14: a count of a unit of time with a fraction, its nanoseconds, as the C# checker's `CheckUnit` scales it: the token of the count

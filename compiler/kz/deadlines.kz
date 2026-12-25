@@ -127,7 +127,7 @@ Value | Fail ClauseCall(Emit e, Call c) {
     }
 
     if call.Callee.StartsWith(".") && call.Args.Count > 0 && !NamesFolder(e, NameOf(call.Args[0]), call.Line) {
-        target = ArgumentType(e, call.Args[0])
+        target = NamesPerNode(e, call.Args[0]) ? ActorOf(NameOf(call.Args[0])) : ArgumentType(e, call.Args[0])
         if target == NoType() {
             return Unsupported(c.Line, "a clause `within` after a call on a value whose type is not known before it is read")
         }

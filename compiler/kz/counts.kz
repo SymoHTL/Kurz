@@ -558,6 +558,14 @@ void OtherBody(Emit e, string key) {
         return
     }
 
+    if key.StartsWith("per.start.") {
+        e.CountAt["in function"] = -2 // U56: PerReference counts the start at each message that can make it
+        PerStartBody(e, After(key, 10))
+        e.CountAt["in function"] = -1
+        Close(e, "define internal %kz.actor @\"stage1.{key}\"() \{")
+        return
+    }
+
     if key.StartsWith("actor.restart.") {
         e.CountAt["in function"] = -2
         RestartBody(e, After(key, 14))

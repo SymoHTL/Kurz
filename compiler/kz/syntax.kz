@@ -243,9 +243,9 @@ data Record(int Line, string Id, List<Field> Fields, bool Class, List<string> Cl
 // K6, K7, K10: the base a class names after `:`, "" for none, and its line; whether the class lists fields in parentheses, and whether
 // arguments are `Given` after the base's name, and these; the fields it lists, which InheritFields sets; and the names of its methods
 // marked `virtual` and `override`, of an interface (`Face`) those of its methods; the interfaces it names (Resolved); whether it is
-// `closed` (K21); the lines of its members marked `internal` (Public); the policy after an actor's name (ParsePolicy), if any (U27); and
+// `closed` (K21); the lines of its members marked `internal` (Public); the clauses after an actor's name (ParseActorClauses, U1); and
 // whether it is an actor (U1).
-data Heir(string Base, int Line, bool Listed, bool Given, List<Expr> Args, List<Field> Own, List<string> Virtual, List<string> Override, List<Upper> Faces, bool Face, bool Closed, List<int> Inner, List<Expr> Policy, bool Actor = false)
+data Heir(string Base, int Line, bool Listed, bool Given, List<Expr> Args, List<Field> Own, List<string> Virtual, List<string> Override, List<Upper> Faces, bool Face, bool Closed, List<int> Inner, List<Expr> Clauses, bool Actor = false)
 
 // K6: a type a class names after `:`, and whether arguments are `Given` after it.
 data Upper(string Id, int Line, bool Given)

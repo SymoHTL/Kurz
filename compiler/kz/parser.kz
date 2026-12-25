@@ -1286,9 +1286,9 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
         }
     }
 
-    mut policy = List<Expr>()
+    mut clauses = List<Expr>()
     if word.Text == "actor" {
-        policy = ParseActorPolicy(c)
+        clauses = ParseActorClauses(c)
     }
 
     clause = ParseClause(c)
@@ -1299,7 +1299,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
         ClassBody(c, name.Text, mut fields, mut methods, mut statics, mut virtuals, mut overrides, mut inner)
     }
 
-    return Record(word.Line, name.Text, fields, true, clause, Heir(above.Text, above.Line, listed, given, passed, List<Field>(), virtuals, overrides, faces, false, false, inner, policy))
+    return Record(word.Line, name.Text, fields, true, clause, Heir(above.Text, above.Line, listed, given, passed, List<Field>(), virtuals, overrides, faces, false, false, inner, clauses))
 }
 
 // K8, K15: `equal by` after a class's head, the names of the fields its equality and its hash read, one or more with a comma between,

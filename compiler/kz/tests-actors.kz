@@ -150,7 +150,7 @@ test "`copy` before an argument of a call that is no message (U12)" {
 test "a crash starts the actor again from its first arguments (U3, U22)" {
     program = "actor F(string name) \{\n    pub int Break(int n) => 10 / n\n    pub string Name() => name\n}\nf = spawn F(\"x\")\nprint(f.Name())\nprint(f.Break(0))\n"
     check(Verdict(program) == "ok true")
-    check(WritesWithin(program, "define internal void @\"stage1.actor.restart.F\"(ptr %a0, ptr %a1)", "  call void @\"f.F.1\"(ptr %a0, %kz.str "))
+    check(WritesWithin(program, "define internal void @\"stage1.actor.restart.F\"(ptr %a0, ptr %a1)", "  call void @\"stage1.new.F\"(ptr %a0, %kz.str "))
     check(WritesWithin(program, "define internal void @\"stage1.actor.restart.F\"(ptr %a0, ptr %a1)", "  call void @\"rt.common.Rebuilt.\"(ptr %a0)"))
 }
 
@@ -164,7 +164,7 @@ test "a call that could wait on itself in a loop is not read (U56)" {
 
 test "the forms of an actor that are not read (U1, U8, U12, U26)" {
     check(Verdict(Acting("print(spawn A(1) on crash (c) \{ stop })\n")) == "11 not supported")
-    check(Verdict("actor A(int s) stack 8mb \{\n    pub int Get() => s\n}\nprint(spawn A(1))\n") == "1 not supported")
+    check(Verdict("actor A(int s) inbox 8 \{\n    pub int Get() => s\n}\nprint(spawn A(1))\n") == "1 not supported")
     check(Verdict("interface I \{\n    int One()\n}\nactor A(int n) : I \{\n    pub int One() => n\n}\nprint(spawn A(1))\n") == "4 not supported")
     check(Verdict(Acting("f = (spawn A(1)).Get\nprint(1)\n")) == "11 not supported")
 }

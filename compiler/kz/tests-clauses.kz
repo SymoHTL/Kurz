@@ -1,0 +1,78 @@
+// ---- tests of the clauses after an actor's name (U1, U27, U51 to U56) ----------------------------------------------------------------------
+
+// A program whose actor `Tally` has the clauses, on lines 1 to 9, and the text after it from line 10.
+string Tallied(string clauses, string body) => "actor Tally{clauses} \{\n    mut int count = 0\n\n    pub void Add(int n) \{\n        count = count + n\n    }\n\n    pub int Get() => count\n}\n{body}"
+
+test "the clause stack sets the size of the actor's stack, 2 MiB with none (U1, L14)" {
+    after = "t = spawn Tally()\nprint(t.Get())\n"
+    check(Writes(Tallied(" stack 8mb", after), ", i64 8388608, ptr ") && !Writes(Tallied(" stack 8mb", after), ", i64 2097152, ptr "))
+    check(Writes(Tallied("", after), ", i64 2097152, ptr "))
+    check(Writes(Tallied(" stack 1.5kb", after), ", i64 1536, ptr ") && Writes(Tallied(" stack 0kb", after), ", i64 0, ptr "))
+    check(Writes(Tallied(" stack 1gb on crash stop", after), ", i64 1073741824, ptr null, ptr ") && Writes(Tallied(" on crash stop stack 1gb", after), ", i64 1073741824, ptr null, ptr "))
+    check(Writes(Tallied(" stack 64kb per node", "print(Tally.Get())\n"), ", i64 65536, ptr "))
+}
+
+test "stack takes one literal of bytes (U1, L14)" {
+    for words in [" stack", " stack 8", " stack 8s", " stack -8mb", " stack x", " stack 8388608", " stack 1mb stack 2mb"] {
+        check(Verdict(Tallied(words, "print(1)\n")) == "1 syntax")
+    }
+
+    check(Verdict(Tallied(" stack 0.1kb", "print(1)\n")) == "1 inexact-literal")
+    check(Verdict(Tallied(" stack 0.1kb on crash restart after 0ms", "print(1)\n")) == "1 inexact-literal")
+    check(Verdict(Tallied(" on crash restart after 0ms stack 0.1kb", "print(1)\n")) == "1 type-mismatch")
+    check(Verdict("n = 8kb\nprint(n)\nstack = 3\nper = stack\nprint(per)\n") == "ok true")
+}
+
+test "a message to the name of a per node actor finds it or starts it before its arguments (U51, U52)" {
+    calls = Tallied(" per node", "print(Tally.Get())\nTally.Add(2)\nsend Tally.Add(3)\nprint(Tally.Get() within 5s)\n")
+    check(Verdict(calls) == "ok true")
+    check(WritesWithin(calls, "define internal void @kz.main()", "call %kz.actor @\"stage1.per.start.Tally\"()"))
+    check(Writes(calls, "@\"stage1.per.cell.Tally\" = internal global \{ i32, i64, i64 } zeroinitializer, align 8"))
+    check(!Writes(Tallied("", "t = spawn Tally()\nprint(t.Get())\n"), "stage1.per."))
+    check(Verdict(Tallied(" per node", "int Two() => Tally.Get() * 2\nprint(Two())\nprint(\"\{Tally.Get()}\")\n")) == "ok true")
+}
+
+test "the policy after the name of a per node actor stands in globals of its type (U25 to U27, U54)" {
+    after = "print(Tally.Get())\n"
+    restarts = Tallied(" per node", after)
+    check(Writes(restarts, "\{ ptr @\"stage1.actor.restart.Tally\", ptr null, i64 0, i64 0, i64 0, ptr null, ptr null, ptr null, "))
+    valued = Tallied(" per node on crash restart after 1ms max 2 in 5s", after)
+    check(Writes(valued, "\{ i64 1000000, i64 2, i64 5000000000, ptr null, i64 0, i64 0, i64 0, %kz.str zeroinitializer, i64 0, i64 1 }, align 8"))
+    check(Writes(valued, "ptr null, ptr @\"stage1.per.settings.Tally\", ptr null, "))
+    check(Writes(Tallied(" on crash escalate per node", after), "\{ ptr null, ptr null, i64 0, i64 0, i64 0, ptr null, ptr null, ptr null, "))
+    stops = Tallied(" per node on crash stop", after)
+    check(!Writes(stops, "stage1.per.side.") && Writes(stops, "i64 2097152, ptr null, ptr "))
+}
+
+test "a per node actor takes no parameter and no spawn, and its name is no value (U51, U8)" {
+    check(Verdict("actor Tally(int Start) per node \{\n    pub int Get() => Start\n}\nprint(1)\n") == "1 syntax")
+    check(Verdict("actor Tally(\n    int Start) per node stack 0.1kb \{\n    pub int Get() => Start\n}\nprint(1)\n") == "2 syntax")
+    check(Verdict(Tallied(" per node", "t = spawn Tally()\nprint(t.Get())\n")) == "10 type-mismatch")
+    for after in ["t = Tally\nprint(t.Get())\n", "print(Tally)\n"] {
+        check(Verdict(Tallied(" per node", after)) == "10 syntax")
+    }
+
+    check(Verdict(Tallied(" per node", "print(Tally().Get())\n")) == "10 not supported")
+    check(Verdict(Tallied(" per node", "print(Tally.count)\n")) == "10 not-visible")
+    check(Verdict(Tallied(" per node", "print(Tally.Count())\n")) == "10 unknown-name")
+    check(Verdict(Tallied(" per node", "send Tally.Get()\n")) == "10 send-result")
+    check(Verdict(Tallied(" per node", "Tally.Add()\n")) == "10 argument-mismatch")
+}
+
+test "a variable of the name of a per node actor's type stands before it (U51, V2)" {
+    text = "actor Other \{\n    pub int Get() => 2\n}\nint Ask(Other it) => it.Get()\nprint(Ask(spawn Other()))\n"
+    check(Verdict(Tallied(" per node", text)) == "ok true")
+    check(!Writes(Tallied(" per node", text), "stage1.per.start."))
+}
+
+test "a clause but stack, per node and a policy is not read (U1, U51)" {
+    for words in [" per cluster", " per", " per node per node", " yield", " inbox 5", " stack 1mb x"] {
+        check(Verdict(Tallied(words, "print(1)\n")) == "1 not supported")
+    }
+}
+
+test "a call that waits on the start of a per node actor that waits on it is not read (U52, U56)" {
+    check(Verdict("actor Cache per node \{\n    int size = Measured()\n\n    pub int Size() => size\n}\nint Measured() \{\n    return Cache.Size() + 1\n}\nprint(Cache.Size())\n") == "7 not supported")
+    check(Verdict("actor Cache per node \{\n    int size = Measured()\n\n    pub int Size() => size\n}\nint Measured() => 1\nprint(Cache.Size())\n") == "ok true")
+    check(Verdict(Tallied(" per node", "actor User \{\n    pub int Use() => Tally.Get()\n}\nu = spawn User()\nprint(u.Use())\n")) == "ok true")
+}

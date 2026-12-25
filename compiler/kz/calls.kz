@@ -992,6 +992,10 @@ Value CalledWith(Emit e, Call c, Function f, string first, List<string> before) 
 Value | Fail EmitRecord(Emit e, Call c) {
     r = TheRecord(e, c.Callee)
     if r.Kin.Actor {
+        if PerNode(e, r.Id) {
+            return Unsupported(c.Line, "the name of a `per node` actor called as a function (U51, U2)")
+        }
+
         return Fail(c.Line, "spawn-required", "`{r.Id}` is an actor; make it with `spawn {r.Id}(...)` (U2)")
     }
 

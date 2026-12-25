@@ -116,6 +116,10 @@ Function ActorMaker(Record r) {
     return Function(r.Line, VoidType(), "{r.Id}.new own", parameters, Block(items), true, false)
 }
 
+// Whether a function is the constructor stage 1 makes for an actor (ActorMaker). The C# emitter has no such function, its `spawn` stores the
+// arguments itself, so no frame of a trace names it.
+bool MakesActor(Emit e, Function f) => IsPrimary(f) && RunsByMessage(e, f)
+
 // U3, K7: the fields of an actor's state, over the zero the state starts as: each of the constructor's holds its parameter once more, then
 // those of the body.
 Value StateFields(Emit e) {
@@ -481,6 +485,10 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
         return Fail(c.Line, "type-mismatch", "`{id}` is no actor, and `spawn` makes an actor (U2, U14)")
     }
 
+    if PerNode(e, id) {
+        return Fail(c.Line, "type-mismatch", "`{id}` is declared `per node`: its one actor stands per process and starts at its first message, `{id}.M(...)`, and `spawn` makes none (U51, U14)")
+    }
+
     e.Whole = false
     f = e.Functions[PrimaryOf(e, id)]
     values = Handovers(e, f, c.Args, false, c.Line)
@@ -532,7 +540,7 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
         }
     }
 
-    made = Got(e, "call ptr {Fn(e, "rt.common.ActorNew.")}(ptr {heap}, i64 {size}, i64 2097152, ptr {block}, ptr {ActorName(e, id)})")
+    made = Got(e, "call ptr {Fn(e, "rt.common.ActorNew.")}(ptr {heap}, i64 {size}, i64 {StackSize(e, id)}, ptr {block}, ptr {ActorName(e, id)})")
     building = Got(e, "call ptr {Fn(e, "rt.common.Building.")}(ptr {made})")
     Got(e, "call ptr {Fn(e, "std.HeapUse.")}(ptr {heap})")
     StateMade(e, f, made, given)
@@ -844,11 +852,15 @@ Value | Fail SendCall(Emit e, Call c) {
         return NotSent(e, call, c.Line)
     }
 
-    if !IsReference(ArgumentType(e, call.Args[0])) {
+    mut target = Value(NoType(), "", false)
+    if NamesPerNode(e, call.Args[0]) {
+        target = PerReference(e, NameOf(call.Args[0]), call.Line)
+    } else if IsReference(ArgumentType(e, call.Args[0])) {
+        target = Evaluate(e, call.Args[0], NoType())
+    } else {
         return NotSent(e, call, c.Line)
     }
 
-    target = Evaluate(e, call.Args[0], NoType())
     args.RemoveAt(0)
     mut written = After(call.Callee, 1)
     if NameOf(call.Args[0]) != "" {
@@ -1140,12 +1152,9 @@ void | Fail ActorMembers(Emit e) {
             continue
         }
 
+        CheckClauses(e, r)
         if r.Clause.Count > 0 {
             return Fail(r.Line, "syntax", "`equal by` on an actor, whose `==` is that of the actor its reference names, is text no rule gives a meaning (U2, E4)")
-        }
-
-        for policy in r.Kin.Policy {
-            CheckPolicy(e, CallIn(policy))
         }
 
         mut first = Fail(0, "", "")
@@ -1243,6 +1252,10 @@ void | Fail Loops(Emit e) {
                 entered[f.Line] = 1
                 own[f.Line] = 1
             }
+        }
+
+        if PerNode(e, r.Id) {
+            entered[e.Functions[PrimaryOf(e, r.Id)].Line] = 1 // U52: a message to its name waits for its start
         }
 
         entered[-1] = 1

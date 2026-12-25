@@ -268,6 +268,9 @@ test "a raise, a print and a line of the line tables name the file they stand in
     // the function of the third file, whose first line is the program's sixth
     check(AllWrite(texts, tables, "!DIFile(filename: \"c.kz\", directory: \".\")"))
     check(AllWrite(texts, tables, "linkageName: \"f.Third.6\""))
+    // U3: a field's value in an actor's body has a frame, and the constructor stage 1 makes for the actor none
+    acting = ["actor A \{\n    int one = 1\n\n    pub int Get() => one\n}\n", "print((spawn A()).Get())\n"]
+    check(AllWrite(acting, tables, "linkageName: \"f.A.2\"") && !AllWrite(acting, tables, "linkageName: \"f.A.1\""))
     check(!AllWrite(texts, tables, "line: 6, ") && !AllWrite(texts, tables, "scopeLine: 6, "))
     alone = ["\nprint(2)\n"]
     check(AllWrite(alone, tables, "!DILocation(line: 2, column: 0, scope: !") && !AllWrite(alone, tables, "!DILexicalBlockFile("))

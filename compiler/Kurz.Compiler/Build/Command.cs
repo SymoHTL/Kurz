@@ -740,7 +740,8 @@ public static partial class Command
     /// <c>rt.sys.DeleteFile.</c>, <c>rt.sys.ListDirectory.</c> and <c>std.FileReadAllLines.</c> among them; and
     /// an actor made, called, sent a message and shown (U2, U4, U6, U10), its heap, its record, its messages and their replies, the copies that
     /// cross to it and the settings read at the start of a program with one, <c>rt.common.ActorNew.</c>, <c>rt.common.Enqueue.</c>,
-    /// <c>rt.common.CopyPush.</c>, <c>rt.common.LogFilter.</c> and their siblings; and a block of <c>within</c> (U38, U40), its deadline set and
+    /// <c>rt.common.CopyPush.</c>, <c>rt.common.LogFilter.</c> and their siblings; the one actor of a <c>per node</c> type, found or started at a
+    /// message to its name (U51, U52), <c>rt.common.PerFind.</c>, <c>rt.common.PerStarted.</c> and <c>rt.common.PerBuilt.</c>; and a block of <c>within</c> (U38, U40), its deadline set and
     /// put back and a bound of zero or less refused, <c>rt.common.BlockEnter.</c>, <c>rt.common.BlockExit.</c> and <c>rt.common.InvalidBound.</c>; and
     /// the end of a <c>throw</c> (O6), <c>rt.common.Throw.</c>.
     /// </summary>
@@ -794,6 +795,8 @@ public static partial class Command
         + "class RuntimeIrNode(int N, mut weak RuntimeIrNode? Up)\n"
         + "actor RuntimeIrActor(string S) {\n    pub void Give(List<string> texts, Map<string, int> counts) {\n        print(S)\n    }\n\n    pub List<string> Take() => [S]\n\n    pub int Keep(RuntimeIrNode node) => node.N\n}\n"
         + "cell = spawn RuntimeIrActor(s)\ncell.Give(ys, m)\nsend cell.Give(ys, m)\nprint(cell.Take())\nprint(cell.Keep(copy RuntimeIrNode(n, null)))\nprint(cell)\n"
+        + "actor RuntimeIrOne per node {\n    pub int One() => 1\n}\n"
+        + "print(RuntimeIrOne.One())\n"
         + "within i.Elapsed {\n    print(n)\n}\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n"
         + "if args.Count < n {\n    throw s\n}\n";

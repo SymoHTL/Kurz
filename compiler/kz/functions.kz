@@ -1,5 +1,12 @@
 void | Fail EmitFunction(Emit e, Function f) {
-    debug = Subprogram(e, TraceName(e, f), "f.{TraceName(e, f)}.{f.Line}", f.Line)
+    mut debug = ""
+    if MakesActor(e, f) {
+        e.Traced = TraceName(e, f)
+        e.Scope = -1
+    } else {
+        debug = Subprogram(e, TraceName(e, f), "f.{TraceName(e, f)}.{f.Line}", f.Line)
+    }
+
     e.InFunction = true
     e.CountAt["in function"] = f.Line // U13
     e.Class = ""
