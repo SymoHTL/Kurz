@@ -4443,6 +4443,7 @@ public sealed class CheckerTests
         const string Drops = "int Drop(mut List<int>? it) {\n    it = null\n    return 0\n}\n\nmut List<int>? xs = [1]\nif xs != null {\n";
         Assert.Equal("`Drop(mut xs)` can set `xs` to `null`: run it into a variable before this line", Assert.Single(Check(Drops + "    xs[0] = Drop(mut xs)\n}").Diagnostics.Items).Help);
         Assert.Equal((ErrorIds.NullableUnchecked, 8), Assert.Single(Check(Drops + "    xs[Drop(mut xs)] = 1\n}").Diagnostics.Items) is var position ? (position.Id, position.Line) : default);
+        Assert.Equal([(ErrorIds.NullableUnchecked, 8)], Errors("int Drop(mut Map<int, int>? it) {\n    it = null\n    return 0\n}\n\nmut Map<int, int>? m = Map<int, int>()\nif m != null {\n    m[Drop(mut m)] = 1\n}"));
         Assert.Empty(Check(Drops + "    n = Drop(mut xs)\n    if xs != null {\n        xs[0] = n\n    }\n}").Diagnostics.Items);
         Assert.Equal(ErrorIds.NullableUnchecked, Assert.Single(Check("data Q(Map<string, int>? M)\n\nint Drop(mut Q it) {\n    it.M = null\n    return 0\n}\n\nmut q = Q(Map<string, int>())\nif q.M != null {\n    q.M[\"a\"] = Drop(mut q)\n}").Diagnostics.Items).Id);
         Assert.Equal(ErrorIds.ChangedWhileHeld, Assert.Single(Check(Drops + "    xs.Add(Drop(mut xs))\n}").Diagnostics.Items).Id);

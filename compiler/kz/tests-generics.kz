@@ -13,7 +13,7 @@ test "a generic function is a function of the module for each list of type argum
     // the check of the body on its text leaves nothing in the module
     check(!Writes("List<T> Two<T>(T x) \{\n    mut held = [x]\n    held.Add(x)\n    return held\n}\nprint(Two(\"a\").Count)\n", ".T\""))
     check(!Writes("List<T> Two<T>(T x) \{\n    mut held = [x]\n    held.Add(x)\n    return held\n}\nprint(1)\n", "List<T>"))
-    check(!Writes("{Pick()}print(1)\n", "Pick<T>"))
+    check(Verdict("{Pick()}print(1)\n") == "ok true" && !Writes("{Pick()}print(1)\n", "Pick<T>"))
 }
 
 test "a copy names the copies its own calls need, and one that calls itself is one (T19, T34)" {
