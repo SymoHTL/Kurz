@@ -5,7 +5,7 @@ bool IsQuery(string id) => id == "Where" || id == "Select" || id == "ForEach" ||
 
 // M9, X12: a query of the list, a new list or a value at once, as the C# emitter's `Emitter.Queries` makes each: a function an argument
 // gives is called once for each item, in order, over the list as it was read, which a function of the module for the query and its types
-// holds once more while it walks it (QueryBody). `Any()` and `Sum` are written where they stand, `Sum` so that its `overflow` names the
+// holds once more while it walks it and calls that function (QueryBody). `Any()` and `Sum` are written where they stand, `Sum` so that its `overflow` names the
 // call's line. A query that is given a function runs code of the program (N9).
 Value | Fail EmitQuery(Emit e, Call m, Value list) {
     id = After(m.Callee, 1)

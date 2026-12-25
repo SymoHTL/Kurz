@@ -954,7 +954,7 @@ that is not nullable as a type argument, `null`, or an operator on literals that
 the value of a field, in a `raw` block and in code a test of a class of instructions guards, one that takes a variable of a vector's type or whose
 result its body alone gives and is `null`, a change of a variable elsewhere in an expression with a lambda that reads it, one as an argument of a generic call that writes no type arguments, a field of a class that is or
 holds a function (R9), a `static` field that is or holds one (K18), a function type with a `void` parameter, and one with a union in it, or another type in parentheses, as a case of a named union, `==`, `Contains` and `IndexOf` on values that hold a function (D3), a call of what a call or a field gives, a call with another count of arguments than the function takes or
-with one of another type, a sort in place, `Sort`, `SortUnstable` or `SortBy`, of a list that a call gives, that a nullable variable holds or that stands in a chain (X8), a seed of `Aggregate` that is `null` or a vector, of a `data` type's body a
+with one of another type, `Parallel` of a list (Z9), a sort in place, `Sort`, `SortUnstable` or `SortBy`, of a list that a call gives, that a nullable variable holds or that stands in a chain (X8), a seed of `Aggregate` that is `null` or a vector, of a `data` type's body a
 property, a method named `Equals` or `GetHashCode`, a `mut` method named `Text`, a method as a value, a body after a type without parentheses, a change of the list
 or the map a field holds, named alone in a method, which the C# compiler reads in a `mut` method and refuses in another as `mut-required` or `assign-immutable`,
 a call of a `mut` method on a `mut` variable or on `this` inside a larger expression or as the value an assignment gives a variable,
@@ -1113,9 +1113,9 @@ A function as a value is the address of its code and that of a block, as the C# 
 of the function that ends the block, `@"stage1.env.1"`, and the values it takes. A lambda's code is `@"f.main.lambda.2.1"`, with the line it
 stands on and its number, and takes the block before its arguments. A block with a value that can hold a function ends on the runtime's work list of
 such blocks (issue 829). A query of a list is a function of the module for its kind and its types, `@"stage1.query.where#int#int"`, which holds the list while
-it walks it, as the C# emitter's is; `Sum` and `Any()` are written where they stand. A sort is one too, `@"stage1.sorted.stable#int"`, over the functions
-of Rust's driftsort and ipnsort, which `sorts.kz` holds as texts of the IR written once for each type of an item: the C# emitter's algorithm, comparison for
-comparison, whose texts `$I`, `$M`, `$A` and `$S` stand for the item's type, the type it is moved as, its alignment and its bytes. The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
+it walks it where it calls a function it is given, as the C# emitter's is; `Sum` and `Any()` are written where they stand. A sort is one too, `@"stage1.sorted.stable#int"`, over the functions
+of Rust's driftsort and ipnsort, which `sorts.kz` holds as texts of the IR written once for each type of an item, after the C# emitter's, with
+whose program's output theirs is compared, and whose texts `$I`, `$M`, `$A` and `$S` stand for the item's type, the type it is moved as, its alignment and its bytes. The equality and the text of a `data` type that holds itself, through a list too, are functions of the module, `stage1.equal.` and
 `stage1.text.` with the name of the type, which call themselves for the values it holds, as the C# emitter's are.
 
 Its programs count their strings, lists and maps as R1 decides and as the C# emitter emits them, so that both compilers give one program (design

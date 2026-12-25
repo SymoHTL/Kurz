@@ -1484,13 +1484,16 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 mut maybes = xs.Select(x => Maybe(x))
                 mut wide = strings.Select(x => Wide(x))
                 mut longs = xs.Select(x => long(x) * 100000)
+                mut ints = xs.Select(x => x)
+                ints.Sort()
                 bytes.Sort()
                 doubles.Sort()
                 strings.Sort()
                 maybes.Sort()
                 wide.Sort()
                 longs.Sort()
-                a = "{Hash(bytes.Select(x => "{x}"))} {Hash(doubles.Select(x => "{x}"))} {Hash(strings)} {Hash(maybes.Select(x => "{x ?? -1}"))} {Hash(wide.Select(x => x ?? "none"))} {Hash(longs.Select(x => "{x}"))}"
+                a = "{Hash(bytes.Select(x => "{x}"))} {Hash(doubles.Select(x => "{x}"))} {Hash(strings)} {Hash(maybes.Select(x => "{x ?? -1}"))} {Hash(wide.Select(x => x ?? "none"))} {Hash(longs.Select(x => "{x}"))} {Hash(ints.Select(x => "{x}"))}"
+                ints = xs.Select(x => x)
                 bytes = xs.Select(x => byte(x % 251))
                 doubles = xs.Select(x => double(x % 1000) / 3.0)
                 strings = xs.Select(x => "s{x % 1500}")
@@ -1501,7 +1504,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                 maybes.SortBy(x => x ?? 7)
                 wide.SortUnstable()
                 longs.SortUnstable()
-                b = "{Hash(bytes.Select(x => "{x}"))} {Hash(doubles.Select(x => "{x}"))} {Hash(strings)} {Hash(maybes.Select(x => "{x ?? -1}"))} {Hash(wide.Select(x => x ?? "none"))} {Hash(longs.Select(x => "{x}"))}"
+                ints.SortUnstable()
+                b = "{Hash(bytes.Select(x => "{x}"))} {Hash(doubles.Select(x => "{x}"))} {Hash(strings)} {Hash(maybes.Select(x => "{x ?? -1}"))} {Hash(wide.Select(x => x ?? "none"))} {Hash(longs.Select(x => "{x}"))} {Hash(ints.Select(x => "{x}"))}"
                 c = "{Hash(xs.OrderBy(x => x % 10).Select(x => "{x}"))} {Hash(xs.OrderBy(x => "{x % 100}").Select(x => "{x}"))} {Hash(strings.OrderBy(x => x.Bytes.Count).Select(x => x))} {Hash(xs.OrderBy(x => double(x % 9)).Select(x => "{x}"))}"
                 print("{n} {kind} {a}")
                 print("{b}")
