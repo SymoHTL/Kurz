@@ -37,7 +37,7 @@ void | Fail FindKeywords(Cursor c) {
     mut i = 0
     while i < c.Tokens.Count {
         t = c.Tokens[i]
-        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "\{") {
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") || IsSign(t, "\{") {
             depth = depth + 1
         } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
             depth = Max(0, depth - 1)
@@ -380,8 +380,9 @@ List<string> | Fail HoleNames(Token t) {
         }
 
         tokens = Lex(p.Text, p.Line)
+        withs = InWith(tokens)
         for i in 0..<tokens.Count {
-            if tokens[i].Kind == Tk.Word && !ByPlace(tokens, i, false) {
+            if tokens[i].Kind == Tk.Word && !ByPlace(tokens, i, withs[i]) {
                 words.Add(tokens[i].Text)
             } else if tokens[i].Kind == Tk.Template {
                 words.AddRange(HoleNames(tokens[i]))
@@ -393,12 +394,12 @@ List<string> | Fail HoleNames(Token t) {
 }
 
 // J7: whether the name at the place is declared there: by `=` after it where a statement or a type stands before it, by a `for`, by an arm of
-// a `match` or an `else`, or as the parameter of a lambda.
+// a `match` or an `else`, or as the parameter of a lambda; a `*` that starts a statement reads through a pointer and ends no type.
 bool Binds(List<Token> tokens, int at) {
     before = tokens[Max(at - 1, 0)]
     after = Beside(tokens, at, 1)
     opens = at == 0 || Ends(before) || IsSign(before, "\{")
-    typed = at > 0 && (IsWord(before, "mut") || IsTypeWord(before) || IsSign(before, ">") || IsSign(before, "?") || IsSign(before, "*"))
+    typed = at > 0 && (IsWord(before, "mut") || IsTypeWord(before) || IsSign(before, ">") || IsSign(before, "?") || (IsSign(before, "*") && at > 1 && !Ends(tokens[at - 2]) && !IsSign(tokens[at - 2], "\{")))
     if IsSign(after, "=") {
         return opens || typed
     }
@@ -424,9 +425,65 @@ bool Binds(List<Token> tokens, int at) {
     return i + 1 < tokens.Count && IsSign(tokens[i], ")") && IsSign(tokens[i + 1], "=>") && (IsSign(after, ",") || IsSign(after, ")")) && (typed || IsSign(before, "(") || IsSign(before, ","))
 }
 
+// Where the body of the loop whose word stands at the place opens, -1 where the line of its head ends before it: the first `{` past the
+// brackets of the head and the braces inside it, those of a `with`, a `match`, a lambda, an `else` and an `attempt`.
+int LoopBody(List<Token> tokens, int at) {
+    mut depth = 0
+    mut matched = false // a `match` of the head whose arms have not opened
+    for i in at + 1..<tokens.Count {
+        t = tokens[i]
+        if depth == 0 && Ends(t) {
+            return -1
+        }
+
+        if depth == 0 && IsWord(t, "match") {
+            matched = true
+        } else if IsSign(t, "\{") {
+            before = tokens[i - 1]
+            if depth == 0 && !matched && !IsWord(before, "with") && !IsSign(before, "=>") && !IsWord(before, "else") && !IsWord(before, "attempt") {
+                return i
+            }
+
+            if depth == 0 {
+                matched = false
+            }
+
+            depth = depth + 1
+        } else if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") {
+            depth = depth + 1
+        } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
+            depth = depth - 1
+            if depth < 0 {
+                return -1
+            }
+        }
+    }
+
+    return -1
+}
+
+// Whether each token stands right inside the braces of a `with`, whose fields their place names (ByPlace).
+List<bool> InWith(List<Token> tokens) {
+    mut open = List<bool>()
+    mut places = List<bool>()
+    for i in 0..<tokens.Count {
+        if IsSign(tokens[i], "}") && open.Count > 0 {
+            open.RemoveAt(open.Count - 1)
+        }
+
+        places.Add(open.Count > 0 && open[open.Count - 1])
+        if IsSign(tokens[i], "\{") {
+            open.Add(i > 0 && IsWord(tokens[i - 1], "with"))
+        }
+    }
+
+    return places
+}
+
 // J2, J6, J7: what the template does with its slots and which names it declares, read from its tokens, the code of every group among them.
 void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
     mut named = Map<string, int>()
+    withs = InWith(body)
     for i in 0..<body.Count {
         t = body[i]
         if t.Kind == Tk.Template && t.Text.StartsWith("\"\"\"") {
@@ -434,7 +491,7 @@ void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
             return Unsupported(t.Line, "a string over several lines with a hole in the template of a keyword")
         }
 
-        if t.Kind == Tk.Word && !ByPlace(body, i, false) {
+        if t.Kind == Tk.Word && !ByPlace(body, i, withs[i]) {
             named[t.Text] = 1
         } else if t.Kind == Tk.Template {
             inner = HoleNames(t)
@@ -455,32 +512,41 @@ void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
     mut declared = Map<string, int>()
     mut early = Map<string, int>() // the name slots read before a declaration of them
     mut around = List<int>() // for each open brace: a loop's (1), another way of statements (0), the body of a lambda, an arm or an `attempt` (2)
-    mut head = 0
+    mut bodies = Map<int, int>()
+    mut scoped = List<string>() // the name slots declared in a brace that is open, each with the count of the braces open there
+    mut scopes = List<int>()
     for i in 0..<body.Count {
         t = body[i]
         before = Beside(body, i, -1)
-        if t.Kind == Tk.Newline {
-            head = 0
-        } else if IsSign(t, "\{") {
-            mut kind = head
+        if IsSign(t, "\{") {
+            mut kind = bodies[i] ?? 0
             if IsSign(before, "=>") || IsWord(before, "attempt") {
                 kind = 2
             }
 
             around.Add(kind)
-            head = 0
         } else if IsSign(t, "}") && around.Count > 0 {
             around.RemoveAt(around.Count - 1)
+            while scopes.Count > 0 && scopes[scopes.Count - 1] > around.Count {
+                scoped.RemoveAt(scoped.Count - 1)
+                scopes.RemoveAt(scopes.Count - 1)
+            }
         } else if IsWord(t, "for") || IsWord(t, "while") || IsWord(t, "loop") {
-            head = 1
+            bodies[LoopBody(body, i)] = 1
         }
 
         if t.Kind == Tk.Template {
             HoleCalls(k, declared, t)
             NoTypeInHole(k, t)
+            held = HoleNames(t)
+            for w in held {
+                if SlotNamed(k, w).Kind == 2 && !declared.ContainsKey(w) {
+                    early[w] = t.Line
+                }
+            }
         }
 
-        if t.Kind != Tk.Word || !IsName(t) || ByPlace(body, i, false) {
+        if t.Kind != Tk.Word || !IsName(t) || ByPlace(body, i, withs[i]) {
             continue
         }
 
@@ -529,12 +595,22 @@ void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
             // J7, J17: declared with `mut`, or in an optional part, in a template with a block slot, it is a variable for the use's block
             typed = i > 0 && !Ends(body[i - 1]) && !IsSign(body[i - 1], "\{")
             outside = around.Count > 0 || (HasBlockSlot(k) && (slot.Part > 0 || IsWord(body[Max(i - 1, 0)], "mut")))
-            if slot.Kind == 2 && IsSign(Beside(body, i, 1), "=") && !(typed && outside) && !(declared.ContainsKey(t.Text) && !typed) {
+            if slot.Kind == 2 && IsSign(Beside(body, i, 1), "=") && !(typed && outside) && !(scoped.Contains(t.Text) && !typed) {
                 // J17, Q52: a name declared for the code around the use, or one that could be an assignment there
                 return Unsupported(t.Line, "a template that declares a name slot at its outermost level, or without a type or `mut`")
             }
 
             declared[t.Text] = 1
+            if slot.Kind == 2 {
+                mut deep = around.Count
+                if !IsSign(Beside(body, i, 1), "=") {
+                    deep = deep + 1 // a loop's variable, an arm's or a lambda's, whose braces open after it
+                }
+
+                scoped.Add(t.Text)
+                scopes.Add(deep)
+            }
+
             if slot.Kind == 0 && !k.Own.Contains(t.Text) {
                 k.Own.Add(t.Text)
             }
@@ -572,7 +648,7 @@ void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
             for w in held {
                 LeaveFree(k, w, false)
             }
-        } else if t.Kind == Tk.Word && IsName(t) && !ByPlace(body, i, false) && !IsLabel(labels, body, i) {
+        } else if t.Kind == Tk.Word && IsName(t) && !ByPlace(body, i, withs[i]) && !IsLabel(labels, body, i) {
             called = i + 1 < body.Count && IsSign(body[i + 1], "(")
             LeaveFree(k, t.Text, !words.At.ContainsKey(t.Text) && !words.Fixed.ContainsKey(t.Text) && (called || !IsCapital(t)))
         }
@@ -633,7 +709,7 @@ bool AssignsAfter(List<Token> tokens, int at) {
             return false
         }
 
-        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "\{") {
+        if IsSign(t, "(") || IsSign(t, "[") || IsSign(t, "?[") || IsSign(t, "\{") {
             depth = depth + 1
         } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
             depth = depth - 1
@@ -683,7 +759,7 @@ void | Fail HoleCalls(Keyword k, Map<string, int> declared, Token t) {
                 w = tokens[i]
                 if w.Kind == Tk.Template {
                     HoleCalls(k, declared, w)
-                } else if w.Kind == Tk.Word && SlotNamed(k, w.Text).Kind == 2 && !declared.ContainsKey(w.Text) && CallsMember(tokens, i) {
+                } else if w.Kind == Tk.Word && !ByPlace(tokens, i, false) && SlotNamed(k, w.Text).Kind == 2 && !declared.ContainsKey(w.Text) && CallsMember(tokens, i) {
                     return Unsupported(t.Line, CalledSlot())
                 }
             }
@@ -816,7 +892,8 @@ string | Fail RenamedHoles(string text, Map<string, string> renames, int line) {
             }
 
             word = text.Substring(at, stop - at)
-            if renames.ContainsKey(word) && source[at - 1] != 46 {
+            // a name after one `.` is a member's, and one after the two of a range is not
+            if renames.ContainsKey(word) && (source[at - 1] != 46 || source[at - 2] == 46) {
                 before = text.Substring(copied, at - copied)
                 renamed = renames[word] ?? ""
                 made = "{made}{before}{renamed}"

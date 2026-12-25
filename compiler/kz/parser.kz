@@ -2545,7 +2545,7 @@ List<MatchArm> | Fail ParseArms(Cursor c, int line, int mode) {
     return arms
 }
 
-// An arm (C4, C9): a type of the subset, with a name for the value or none; a literal, an integer with a `-` or not, a string,
+// An arm (C4, C9): a type of the subset, with a name for the value or none; a literal, an integer with a `-` or not, a string, a `char`,
 // `true` or `false`; a value of an enum, `Plan.Free` (D12); or `else`, with a name or none; then `=>`, which the body may follow on
 // the line after it, and a block, or for a `match` used as a value an expression or a `throw` (C9, O6), for a postfix `else` an expression where a
 // value opens it (O5), else a statement. A union as an arm's type and a deeper path are not read.
