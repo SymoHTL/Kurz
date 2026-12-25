@@ -411,6 +411,7 @@ void | Fail Placeable(Emit e, Lambda l) {
 // checker's `CheckExpression` reads one with the types its call gives.
 Value | Fail GivenLambda(Emit e, Lambda l, List<Type> given) {
     Placeable(e, l)
+    Runs(e, "asks", 0, l.Line) // J14
     for i in 0..<given.Count {
         p = l.Params[i]
         if p.Type != NoType() {
@@ -1040,6 +1041,7 @@ Value | Fail CallValue(Emit e, Call c) {
 // F7, F11: a call of the function `f` with the arguments `args`; a value that may be `null` is `nullable-unchecked`, another that is no function
 // `type-mismatch`.
 Value | Fail Invoked(Emit e, int line, Value f, List<Expr> args) {
+    Runs(e, "asks", 0, line) // J14
     if IsNullable(e, f.Type) && IsFunction(NonNull(e, f.Type)) {
         return Fail(line, "nullable-unchecked", "{Article(f.Type)} is called without a check (N2)")
     }

@@ -1923,6 +1923,14 @@ Stmt | Fail ParseStatement(Cursor c) {
         return FillKeyword(c, c.Words.All[c.Words.At[t.Text] ?? 0], false)
     }
 
+    if StartsRetry(c) {
+        return FillKeyword(c, RetryWord(c), false)
+    }
+
+    if IsWord(t, "retry") {
+        return NoRetry(t.Line)
+    }
+
     return OtherStatement(c)
 }
 
@@ -2678,6 +2686,12 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
     }
 
     SkipNewlines(c)
+    if mode == 2 && InStdTemplate(c) && c.Fills.ContainsKey(Peek(c).Text) {
+        // J14: the block of a use as an arm of the library's template
+        slot = Take(c)
+        return MatchArm(t.Line, kind, type, value, bind, c.Given[c.Fills[slot.Text] ?? 0], Num(0, 0, "", "", ""), true)
+    }
+
     mut body = Block(List<Stmt>())
     mut Expr result = Num(0, 0, "", "", "")
     mut braced = false
@@ -3376,6 +3390,14 @@ Expr | Fail ParseAtom(Cursor c) {
 
     if Peek(c).Kind == Tk.Word && c.Words.At.ContainsKey(Peek(c).Text) {
         return ParseValuedUse(c, c.Words.All[c.Words.At[Peek(c).Text] ?? 0])
+    }
+
+    if StartsRetry(c) && c.Pos > 0 && UseStarts(c.Tokens, c.Pos, false) {
+        return ParseValuedUse(c, RetryWord(c))
+    }
+
+    if IsWord(Peek(c), "retry") {
+        return NoRetry(Peek(c).Line)
     }
 
     if (IsWord(Peek(c), "List") || IsWord(Peek(c), "Map")) && IsSign(PeekAt(c, 1), "<") {

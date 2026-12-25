@@ -91,6 +91,10 @@ Value | Fail CallOf(Emit e, Call c) {
         return AttemptCall(e, c)
     }
 
+    if c.Callee == RetryCheck() {
+        return RetryCounted(e, c)
+    }
+
     if IsMoving(c.Callee) {
         return Unsupported(c.Line, "`move` before an argument this compiler does not read by the parameter it is given to (U12)")
     }

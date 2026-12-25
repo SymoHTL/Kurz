@@ -428,7 +428,7 @@ void | Fail StaysInside(Cursor c, int from) {
             around.RemoveAt(around.Count - 1)
         } else if IsWord(t, "for") || IsWord(t, "while") || IsWord(t, "loop") {
             bodies[LoopBody(c.Tokens, i)] = 1
-        } else if t.Kind == Tk.Word && c.Words.At.ContainsKey(t.Text) {
+        } else if t.Kind == Tk.Word && (c.Words.At.ContainsKey(t.Text) || t.Text == "retry") {
             return Unsupported(t.Line, "a use of a keyword in a detached block")
         } else if IsWord(t, "return") || IsWord(t, "break") || IsWord(t, "continue") {
             if !IsWord(t, "return") && around.Contains(1) {

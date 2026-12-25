@@ -42,7 +42,7 @@ void | Fail FindKeywords(Cursor c) {
         } else if IsSign(t, ")") || IsSign(t, "]") || IsSign(t, "}") {
             depth = Max(0, depth - 1)
         } else if depth == 0 && StartsKeyword(c.Tokens, i) {
-            i = FindKeyword(c, i)
+            i = FindKeyword(c, i, false)
         }
 
         i = i + 1
@@ -66,8 +66,9 @@ void | Fail FindKeywords(Cursor c) {
     KeywordPlaces(c)
 }
 
-// J1, J9: the declaration that starts at the token, and the place of the `}` that closes its template.
-int | Fail FindKeyword(Cursor c, int start) {
+// J1, J9: the declaration that starts at the token, and the place of the `}` that closes its template; one of the library's (`library`) is found by
+// neither its place nor its word in the file (TakeRetry).
+int | Fail FindKeyword(Cursor c, int start, bool library) {
     word = c.Tokens[start + 1]
     mut open = start + 2
     while !Ends(c.Tokens[open]) && !IsSign(c.Tokens[open], "\{") {
@@ -108,6 +109,14 @@ int | Fail FindKeyword(Cursor c, int start) {
     }
 
     k = Keyword(word.Text, word.Line, List<PatternPart>(), body, close + 1, 0, Fail(0, "", ""), List<string>(), List<string>(), List<string>(), List<string>(), List<KeywordGroup>(), List<int>(), List<Function>(), List<Generic>(), List<string>(), List<string>(), "", 0)
+    if library {
+        TakePattern(k, pattern) else {
+            Fail f => k.Wrong = f
+        }
+        c.Words.All.Add(k)
+        return close
+    }
+
     c.Words.Starts["{start}"] = c.Words.All.Count
     if IsReserved(word.Text) || IsKeyword(word.Text) || IsStatementWord(word.Text) || c.Words.At.ContainsKey(word.Text) {
         k.Wrong = Fail(word.Line, "keyword-redefined", "`{word.Text}` is a word of the language or a keyword already (J9)")
@@ -405,7 +414,7 @@ bool Binds(List<Token> tokens, int at) {
     }
 
     if IsSign(after, "=>") {
-        return true
+        return !(opens && IsCapital(tokens[at])) // C4: the type of an arm, which binds no name
     }
 
     if at > 0 && IsWord(before, "for") {
@@ -569,7 +578,9 @@ void | Fail LearnTemplate(Keywords words, Keyword k, List<Token> body) {
         }
 
         if slot.Kind == 3 {
-            alone = (i == 0 || Ends(body[i - 1]) || IsSign(body[i - 1], "\{")) && (i + 1 == body.Count || Ends(body[i + 1]) || IsSign(body[i + 1], "}"))
+            // J6: a detached block stands as an arm too
+            opens = i == 0 || Ends(body[i - 1]) || IsSign(body[i - 1], "\{") || (slot.Detached && IsSign(body[i - 1], "=>"))
+            alone = opens && (i + 1 == body.Count || Ends(body[i + 1]) || IsSign(body[i + 1], "}"))
             if !alone {
                 return Fail(slot.Line, "syntax", "the block `{t.Text}` stands alone as a statement of the template, where it runs (J2)")
             }
@@ -1045,6 +1056,11 @@ Expansion | Fail FillKeyword(Cursor c, Keyword k, bool valued) {
     mut fills = Map<string, int>()
     mut given = List<Block>()
     mut left = List<int>()
+    if c.Words.Fixed.ContainsKey(StdRetry()) && word.Text == "retry" {
+        fills[Std()] = 1
+        renames["RetryCount"] = RetryCheck()
+    }
+
     MatchUse(c, k, word.Line, valued, mut items, mut renames, mut fills, mut given, mut left)
     if k.State == 1 {
         return Fail(word.Line, "keyword-depth", "this use of `{k.Word}` stands inside the expansion of its own template (J8)")
@@ -1157,7 +1173,7 @@ void | Fail MatchUse(Cursor c, Keyword k, int line, bool valued, mut List<Stmt> 
             }
 
             from = c.Pos
-            block = ParseBlockAfter(c, c.Last)
+            block = fills.ContainsKey(Std()) ? SlotBlock(c, StandsAsArm(k, e.Id)) : ParseBlockAfter(c, c.Last)
             if e.Detached {
                 StaysInside(c, from)
             }

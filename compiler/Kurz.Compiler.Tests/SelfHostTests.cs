@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1609;
+    private static readonly int Floor = 1623;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1494,7 +1494,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         """;
 
     /// <summary>
-    /// U46 to U50, U12, R1: a program stage 1 builds whose code runs in the blocks of <c>attempt</c> reads and writes no block after it is freed
+    /// U46 to U50, J14, U12, R1: a program stage 1 builds whose code runs in the blocks of <c>attempt</c> and of <c>retry</c> reads and writes no block after it is freed
     /// and none twice, under the fenced allocator, and lets go of what the blocks took, gave back and threw, behind the count: strings and lists
     /// taken from the code around, from an actor's field and from a loop, a block in another one's, values that come back, a <c>data</c> value, a
     /// <c>string</c> and the runtime's error as what a block fell with, and arms that recover, go on with a loop and end with a value. Thirty
@@ -1504,13 +1504,13 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     [Fact]
     public void A_program_stage_1_builds_lets_go_of_what_its_attempts_took_gave_and_threw_once()
     {
-        foreach (var (name, runtime, rounds, kept) in new[] { ("attempts-fenced", ListTests.Fenced, 30, 2523), ("attempts-counted", ListTests.Bytes(), 300, 25230) })
+        foreach (var (name, runtime, rounds, kept) in new[] { ("attempts-fenced", ListTests.Fenced, 30, 3606), ("attempts-counted", ListTests.Bytes(), 300, 36060) })
         {
             Held(BuiltByStage1(Attempts(rounds), name, runtime, Std), kept);
         }
 
         var compilation = Builder.Compile(SourceText.FromString("attempts.kz", Attempts(300)), [], ListTests.Bytes(), testBuild: true);
-        Held(Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-attempts"))), 25230);
+        Held(Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-attempts"))), 36060);
 
         static void Held(List<string> ran, int kept)
         {
@@ -1635,7 +1635,26 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             } else {
                 Crashed => 0
             }
-            return sum + text.Bytes.Count + rows.Count
+
+            pack = Basket(Rows(id))
+            line = Grown("p{id}")
+            filled = retry 3 as run {
+                Filled(copy pack, id + run) + Length(move line)
+            } else {
+                pack.Items.Count
+            }
+            tried = retry 2 as run {
+                "{Way(id + run)}{text}{rows.Count}"
+            } else {
+                last = Grown(line)
+                "{last}{rows.Count}"
+            }
+            retry 2 {
+                Read(Way(id))
+            } else {
+                Read(tried)
+            }
+            return sum + filled + tried.Bytes.Count + text.Bytes.Count + rows.Count
         }
 
         keeper = spawn Keeper(Grown("k"))
