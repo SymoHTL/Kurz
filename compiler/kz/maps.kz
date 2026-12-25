@@ -17,7 +17,7 @@ string NewSlot(Emit e, string ir) {
 
 // M9: a map is the address of its block, null for a map that never took one, and the block's functions are the standard library's;
 // a slot of the block holds an entry as `{ i64, K, V }`, the hash of its key, the key and the value, where the map keeps the hash,
-// a string's or that of a class that compares by its fields (KeepsHash), and as `{ K, V }` for a key of one word, as the C#
+// that of a key of more than one word (KeepsHash), and as `{ K, V }` for a key of one word, as the C#
 // emitter's `EntryType` lays it out; the type is defined once in the module.
 string EntryIr(Emit e, Type type) {
     name = "%\"stage1.e.{TypeName(type)}\""
@@ -36,10 +36,17 @@ string EntryIr(Emit e, Type type) {
     return name
 }
 
-// M9: whether a map keeps each entry's hash in its slot, as the C# emitter's `KeepsHash` reads it for the keys of this compiler: a
-// string's, and an instance's of a class that compares by its fields (K4, K5), whose hash reads more than one word; a key of one word,
-// an instance hashed by its address among them, keeps none, and a growth hashes it again.
-bool KeepsHash(Emit e, Type key) => key == StringType() || (IsClass(e, key) && !ByIdentity(e, TheRecord(e, TypeName(key))))
+// M9: whether a map keeps each entry's hash in its slot, as the C# emitter's `KeepsHash` reads it: a key whose hash reads more than one
+// word, a string's, a time's of 128 bits, a list's, a union's, a `data` value's and an instance's of an interface or of a class that
+// compares by its fields (K4, K5), keeps it; a key of one word, an instance hashed by its address among them, keeps none, and a growth
+// hashes it again.
+bool KeepsHash(Emit e, Type key) {
+    if key == StringType() || IsWideTime(key) || IsList(key) || IsUnion(key) {
+        return true
+    }
+
+    return IsData(key) && !(IsClass(e, key) && ByIdentity(e, TheRecord(e, TypeName(key))))
+}
 
 // M9: the address of the key (`at` 0) or of the value (`at` 1) of the entry in a slot, after the hash where the map keeps it.
 string EntryAt(Emit e, Type type, string slot, int at) {
@@ -62,9 +69,11 @@ string EntrySize(Emit e, Type type) {
 }
 
 // M9: the hash of a key under the map's block, by the standard library's `MapHash`, the fast hash or SipHash-1-3 under the block's
-// keys, as the C# emitter's `KeyHash` takes it: of a string's bytes, its count without the mark of a block (T15), of an instance that
-// compares by its fields those fields' hashes (`hash`, HashBody), and of any other key its one word (KeyWord), stored in a slot of 8
-// bytes.
+// keys, as the C# emitter's `KeyHash` takes it: of a string's bytes, its count without the mark of a block (T15), of a time of 128 bits
+// its 16 bytes, of a `double` or a `float` the bits of the `double`, NaN's always one NaN's and those of `-0.0` `0.0`'s, so that two keys
+// equal as C#'s `Equals` finds them have one hash (section 4, the owner, 2026-10-30, "As C#"), of a `data` value, a list, a union and an
+// instance that compares by its fields the hash of their parts (`hash`, HashBody), and of any other key its one word (KeyWord), stored in
+// a slot of 8 bytes.
 string KeyHash(Emit e, string block, string key, Type type) {
     if type == StringType() {
         bytes = Got(e, "extractvalue %kz.str {key}, 0")
@@ -73,43 +82,149 @@ string KeyHash(Emit e, string block, string key, Type type) {
         return Got(e, "call i64 {Fn(e, "std.MapHash.")}(ptr {block}, ptr {bytes}, i64 {count})")
     }
 
+    if IsWideTime(type) {
+        return WordHash(e, block, "i128", key, 16)
+    }
+
+    if IsReal(type) {
+        return WordHash(e, block, "i64", KeyBits(e, key, type), 8)
+    }
+
     if KeepsHash(e, type) {
         return Got(e, "call i64 {OtherHelper(e, "hash", type)}(ptr {block}, {Ir(type)} {key})")
     }
 
-    slot = NewSlot(e, "i64")
-    Line(e, "  store i64 {KeyWord(e, key, type)}, ptr {slot}")
-    return Got(e, "call i64 {Fn(e, "std.MapHash.")}(ptr {block}, ptr {slot}, i64 8)")
+    return WordHash(e, block, "i64", KeyWord(e, key, type), 8)
 }
 
-// M9, K5: the hash of the instance `%a1` under the map's block `%a0`, the words of the hashes of its fields that count, in their order
-// (FieldsThatCount), written into one hash by the standard library's `HashStart`, `HashWord` and `HashEnd`, as the C# emitter's
-// `HashBody` writes them, so that two instances equal by those fields have one hash.
-void HashBody(Emit e, Type type) {
-    fields = FieldsOf(e, type)
-    state = NewSlot(e, "[5 x i64]")
-    Line(e, "  call void {Fn(e, "std.HashStart.")}(ptr %a0, ptr {state})")
-    for i in FieldsThatCount(e, TheRecord(e, TypeName(type))) {
-        word = KeyHash(e, "%a0", FieldOf(e, type, "%a1", i), fields[i].Type)
-        Line(e, "  call void {Fn(e, "std.HashWord.")}(ptr {state}, i64 {word})")
+// M9: the hash of the bytes of one number, stored in a slot of the function.
+string WordHash(Emit e, string block, string ir, string value, int bytes) {
+    slot = NewSlot(e, ir)
+    Line(e, "  store {ir} {value}, ptr {slot}")
+    return Got(e, "call i64 {Fn(e, "std.MapHash.")}(ptr {block}, ptr {slot}, i64 {bytes})")
+}
+
+// M9: the bits a `double` or a `float` key hashes by, those of the `double`: one NaN's for every NaN, and 0 for `0.0` and `-0.0`.
+string KeyBits(Emit e, string key, Type type) {
+    mut wide = key
+    if type == FloatType() {
+        wide = Got(e, "fpext float {key} to double")
     }
 
+    bits = Got(e, "bitcast double {wide} to i64")
+    zero = Got(e, "select i1 {Got(e, "fcmp oeq double {wide}, 0.0")}, i64 0, i64 {bits}")
+    return Got(e, "select i1 {Got(e, "fcmp uno double {wide}, {wide}")}, i64 9221120237041090560, i64 {zero}")
+}
+
+// M9, D3, K5: the hash of the value `%a1` under the map's block `%a0`, words written into one hash by the standard library's
+// `HashStart`, `HashWord` and `HashEnd`, as the C# emitter's `HashBody` writes them, so that two values EqualOf finds equal as keys have
+// one hash: of a `data` value and of an instance the hash of each field that counts, in their order (FieldsThatCount), before them of a
+// `data` value whose type another derives from the number of its type (D15); of a list its items' hashes; and of a union its tag and
+// the hash of its case's value. K13: of a pair of an instance and its table, by the function the table holds (Hashing).
+void HashBody(Emit e, Type type) {
+    if Fat(e, type) {
+        table = Got(e, "extractvalue {Ir(type)} %a1, 1")
+        hashes = Got(e, "load ptr, ptr {Got(e, "getelementptr ptr, ptr {table}, i64 2")}")
+        Line(e, "  ret i64 {Got(e, "call i64 {hashes}(ptr %a0, ptr {Placement(e, type, "%a1")})")}")
+        return
+    }
+
+    state = HashStarted(e)
+    if IsUnion(type) {
+        v = Value(type, "%a1", false)
+        HashAdded(e, state, Got(e, "zext i8 {Tag(e, v)} to i64"))
+        cases = CasesOf(e, type)
+        labels = ByCase(e, v, cases)
+        for i in 0..<cases.Count {
+            Open(e, labels[i])
+            if !IsEmpty(cases[i]) {
+                held = Payload(e, v, cases[i])
+                HashAdded(e, state, KeyHash(e, "%a0", held.Ir, cases[i]))
+            }
+
+            HashEnded(e, state)
+        }
+
+        return
+    }
+
+    if IsList(type) {
+        item = ItemType(e, type)
+        each = Items(e, "%a1", item)
+        HashAdded(e, state, KeyHash(e, "%a0", each.Item, item))
+        NextItem(e, each)
+        HashEnded(e, state)
+        return
+    }
+
+    if IsKin(e, type) {
+        HashAdded(e, state, Got(e, "zext i32 {NumberIn(e, "%a1")} to i64"))
+        kinds = Kinds(e, type)
+        labels = ByKind(e, "%a1", kinds)
+        for i in 0..<kinds.Count {
+            Open(e, labels[i])
+            HashFields(e, state, kinds[i])
+        }
+
+        return
+    }
+
+    HashFields(e, state, type)
+}
+
+// K13: the hash of an instance whose address is `%a1`, which the tables of its class hold: by its address where the class compares by
+// identity (K4), else by its fields that count (K5), as the C# emitter's `ClassHash` gives it.
+void InstanceHash(Emit e, Type type) {
+    if ByIdentity(e, TheRecord(e, TypeName(type))) {
+        address = Got(e, "ptrtoint ptr %a1 to i64")
+        Line(e, "  ret i64 {WordHash(e, "%a0", "i64", address, 8)}")
+        return
+    }
+
+    HashFields(e, HashStarted(e), type)
+}
+
+string HashStarted(Emit e) {
+    state = NewSlot(e, "[5 x i64]")
+    Line(e, "  call void {Fn(e, "std.HashStart.")}(ptr %a0, ptr {state})")
+    return state
+}
+
+void HashAdded(Emit e, string state, string word) {
+    Line(e, "  call void {Fn(e, "std.HashWord.")}(ptr {state}, i64 {word})")
+}
+
+void HashEnded(Emit e, string state) {
     Line(e, "  ret i64 {Got(e, "call i64 {Fn(e, "std.HashEnd.")}(ptr {state})")}")
 }
 
-// M9: a key of one word as an `i64`, as the C# emitter's `Word` widens it: an `int` by its sign, a `byte`, a `bool`, a `char` and a value of an
-// enum by zeros; K4: an instance that compares by identity by its address, which its count keeps while it is a key.
+// D3, K5: the hash of each field that counts of `%a1` written into the hash, and its end.
+void HashFields(Emit e, string state, Type type) {
+    fields = FieldsOf(e, type)
+    for i in FieldsThatCount(e, TheRecord(e, TypeName(type))) {
+        HashAdded(e, state, KeyHash(e, "%a0", FieldOf(e, type, "%a1", i), fields[i].Type))
+    }
+
+    HashEnded(e, state)
+}
+
+// M9: a key of one word as an `i64`, as the C# emitter's `Word` widens it: a signed integer by its sign, an unsigned one, a `bool`, a `char`
+// and a value of an enum by zeros; K4: an instance that compares by identity by its address, which its count keeps while it is a key.
 string KeyWord(Emit e, string value, Type type) {
-    if type == LongType() || IsTime(TypeName(type)) {
+    if Ir(type) == "i64" {
         return value
+    }
+
+    if Fat(e, type) {
+        return Got(e, "ptrtoint ptr {Placement(e, type, value)} to i64")
     }
 
     if IsClass(e, type) {
         return Got(e, "ptrtoint {Ir(type)} {value} to i64")
     }
 
-    if type == IntType() {
-        return Got(e, "sext i32 {value} to i64")
+    if IsSigned(type) {
+        return Got(e, "sext {Ir(type)} {value} to i64")
     }
 
     return Got(e, "zext {Ir(type)} {value} to i64")

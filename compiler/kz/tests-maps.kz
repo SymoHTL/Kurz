@@ -35,11 +35,10 @@ test "a write into a map takes the key and the value over, copies a block other 
     check(!Writes("mut m = Map<int, int>()\nm[1] = 2\nprint(m.Count)\n", "std.MapGrow."))
 }
 
-test "a map's key of a map is type-mismatch, a key of another type than an integer, a bool, an enum, a string or a class not supported, as a map or a nullable type as a case of a named union" {
+test "a map's key of a map is type-mismatch, and a map or a nullable type as a case of a named union and values of an unnamed union are not supported" {
     check(Verdict("m = Map<Map<string, int>, bool>()\nprint(m.Count)\n") == "1 type-mismatch")
     check(Verdict("union U(int, Map<string, int>)\nU u = 1\nprint(u)\n") == "1 not supported")
     check(Verdict("union U(int, string?)\nU u = 1\nprint(u)\n") == "1 not supported")
-    check(Verdict("m = Map<List<int>, bool>()\nprint(m.Count)\n") == "1 not supported")
     check(Verdict("m = Map<string, int | string>()\nprint(m.Count)\n") == "1 not supported")
     check(Verdict("m = Map<string, int>(1)\nprint(m.Count)\n") == "1 argument-mismatch")
 }
@@ -56,7 +55,6 @@ test "an instance is a map's key by its address, or by the hash of its fields th
     check(Writes(fields, " = call i64 @\"std.HashEnd.\"(ptr %v"))
     check(Writes(fields, " = getelementptr %\"stage1.b.T\", ptr %a1, i32 0, i32 2\n"))
     check(!Writes(fields, " = getelementptr %\"stage1.b.T\", ptr %a1, i32 0, i32 1\n"))
-    check(Verdict("class T(int N, double D)\nm = Map<T, int>()\nprint(m.Count)\n") == "2 not supported")
     // compared by identity, whose fields no hash reads
     check(Verdict("class T(int N, mut double D)\nm = Map<T, int>()\nprint(m.Count)\n") == "ok true")
     check(Verdict("class T(Map<int, int> M)\nm = Map<T, int>()\nprint(m.Count)\n") == "2 type-mismatch")
@@ -71,7 +69,7 @@ test "a map keyed by a class whose equal by names a mut field is mutable-key at 
     check(Verdict("class T(mut string N, int Id) equal by Id\nm = Map<T, int>()\nprint(m.Count)\n") == "ok true")
     // a field's type is read before the class after it has its fields
     check(Verdict("class A(int N, List<Map<T, int>> M)\n{tag}print(1)\n") == "1 mutable-key")
-    check(Verdict("class A(Map<T, int>? M)\nclass T(double D)\nprint(1)\n") == "1 not supported")
+    check(Verdict("class A(Map<T, int>? M)\nclass T(Map<int, int> D)\nprint(1)\n") == "1 type-mismatch")
     check(Verdict("class A(Map<T, int> M)\nclass T(int D)\nprint(A(Map<T, int>()).M.Count)\n") == "ok true")
 }
 

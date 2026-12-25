@@ -570,7 +570,7 @@ void OtherBody(Emit e, string key) {
         return
     }
 
-    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "parse.text", "variable.text", "hex.text", "exit.text", "copy", "own", "drop", "bodies", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "hashes", "text", "io.text", "parse.text", "variable.text", "hex.text", "exit.text", "copy", "own", "drop", "bodies", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -650,6 +650,12 @@ void KindBody(Emit e, string kind, Type type) {
     if kind == "hash" {
         HashBody(e, type)
         Close(e, "define internal i64 {name}(ptr %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
+    if kind == "hashes" {
+        InstanceHash(e, type)
+        Close(e, "define internal i64 {name}(ptr %a0, ptr %a1) \{")
         return
     }
 

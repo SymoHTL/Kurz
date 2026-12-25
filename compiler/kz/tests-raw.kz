@@ -147,10 +147,10 @@ test "a longtimestamp is the 128 bits of a time, which a timestamp widens into a
     check(Verdict("i = instant.Now\nt = timestamp.Now\nprint(i == t)\n") == "3 not supported")
 }
 
-test "a time of 64 bits is a key of a map by its nanoseconds, and a wide one is not supported (M9)" {
+test "a time is a key of a map by its nanoseconds (M9)" {
     check(Verdict("mut m = Map<instant, int>()\nm[instant.Now] = 1\nprint(m.Count)\n") == "ok true")
     check(Verdict("mut m = Map<duration, int>()\nm[1s] = 1\nprint(m.Count)\n") == "ok true")
-    check(Verdict("mut m = Map<longduration, int>()\nprint(m.Count)\n") == "1 not supported")
+    check(Verdict("mut m = Map<longtimestamp, int>()\nprint(m.Count)\n") == "ok true")
 }
 
 test "a `static mut` and a `thread static mut` at the top level are globals of the module, read and written in raw code alone (R13)" {

@@ -913,10 +913,13 @@ method of a name in a class with no base, no interface and no class derived from
 `pub` or all private, of which a call picks one as of functions of one name (F12, F13). It reads a type parameter of a function that
 holds a constant of an integer type of 32 bits or more, a `bool`, a `char` or an enum, with its default, a call that gives it a literal, a
 value of the enum or a constant of its own copy, and the constant's value folded where an operator takes it (T35); and `const assert`, whose condition and
-text it knows from literals, enum values, the constants, `T.Kind` and `f.Name` of a copy and operators on them (T37). It reads `Map<K, V>` (M9) of keys of an
-integer type, a `bool`, a value of an enum, a `string` or an instance of a class, which the map finds by its address where its class
-compares by identity and else by its fields that count, each of a key's type (K4, K5), `mutable-key` for a class whose `equal
-by` names a `mut` field, at the line that names the map's type (K12), and of values of every type it reads but an unnamed union and
+text it knows from literals, enum values, the constants, `T.Kind` and `f.Name` of a copy and operators on them (T37). It reads `Map<K, V>` (M9) of keys of every
+type `==` takes: a number, a `bool`, a `char`, a `string`, a time, a value of an enum, a list, a union and a value that may be `null`,
+a `data` value, with the number of its type where another derives from it (D3, D15), and an instance, which the map finds by its address
+where its class compares by identity and else by its fields that count (K4, K5), one of an interface and of a class with derived ones by
+the class it was made of (K13); two `double` keys are one where C#'s `Equals` finds them equal, so NaN is found and `0.0` and `-0.0` are
+one key (section 4). It gives `type-mismatch` for a key that is or holds what `==` does not take (T18), `mutable-key` for a class whose
+`equal by` names a `mut` field, at the line that names the map's type (K12), and reads maps of values of every type it reads but an unnamed union and
 a `weak` reference: its construction, the read of a key, a value of the nullable type `V?`, its write through a `mut` variable and a
 `mut` field of an instance, `ContainsKey`, `Count`, `Remove`, which gives the entry's value or `null`, and `Clear`, a `for` of two names over
 it in the order of its entries (C6, M10) and its text, as a variable's value, a field of a `data` value and of a class, a
@@ -1094,12 +1097,12 @@ no function of the file taking none and giving a value, or that is overloaded, `
 with a field named twice and with a value on a line after its field's name, of a class with a base or with classes derived
 from it `prot`, a field in the body and a `static` member, a method with the name of one of a base and other
 parameters, an override whose `mut` parameters are not those of the method it overrides, a field named as a method of a base, a field of the base listed again with another `mut` or passed on to a base with a constructor in its body, a `weak`
-reference to a class with derived classes and one as a map's key, a reference cycle of any class in a program that holds a class with a base, `this` and a method of the instance in
+reference to a class with derived classes, a reference cycle of any class in a program that holds a class with a base, `this` and a method of the instance in
 a constructor of a class with derived classes, a call by its name alone of a private method of a base that is a function of the file too, and a thrown instance whose type or class in the program has a `Text` that is not `string Text()` or inherits a private one, of an
-interface a base, `impl`, a modifier, a member that is no method, two methods of one name, a method named `Equals` or `GetHashCode`, a call of its name, a `weak` reference to one, one
-as a map's key and a reference cycle in a file that has one, an interface named twice after `:` and a base class after one, `closed` before `data`, a class
-with empty parentheses, `equal by` on a `data` type, a map's key of a class whose fields that count hold a class whose `equal by`
-names a `mut` field or a type that is no key's, `==`, `Contains` and `IndexOf` on values that hold a `weak` reference, `equal by`
+interface a base, `impl`, a modifier, a member that is no method, two methods of one name, a method named `Equals` or `GetHashCode`, a call of its name, a `weak` reference to one
+and a reference cycle in a file that has one, an interface named twice after `:` and a base class after one, `closed` before `data`, a class
+with empty parentheses, `equal by` on a `data` type, a map's key that holds a class whose `equal by`
+names a `mut` field, a raw pointer or a view of a word, `==`, `Contains` and `IndexOf` on values that hold a `weak` reference, `equal by`
 that names a field that holds one, a map with one as its key or its value, `weak` before a union with a class among its cases and
 one as a case of a union, and a change of a list or a map on a path through a field that is `weak`, none of which the C# compiler
 reads either, a list literal with a `null` beside a `weak` variable, `[x, null]`, where no type of the list is written, which the C#
@@ -1132,11 +1135,11 @@ in the C# compiler's words, which the C# compiler does not read either, a value 
 compiler reads from the chain's nullable value,
 what the flow shows where it rests on a condition of literals other than `true` and `false`, which the C# checker folds, or on a
 way whose end this compiler does not know to be reached, an error in a loop with something known before it, whose head the C#
-checker reads again from less, `null` where no type stands or where a type holds `null` in another form, a map of keys of another type or of
+checker reads again from less, `null` where no type stands or where a type holds `null` in another form, a map of
 values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a word that means something in one form alone, `cache` or `mock`, as
 a name before a `.`, a `(` or a `{` (L12), a map's other members, a `for` of one name over a map,
 whose value is an `Entry<K, V>`, an `else` after a chain of `?.`, a constructor or a member of a `data` type marked `internal`, which the C# compiler does not
-read either, a second value with no number, on another line, of an enum that numbers some of its values, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
+read either, a second value with no number, on another line, of an enum that numbers some of its values, a comparison of a time value and a value of another type, a
 pointer to a `data` value, a union or a value of an enum, `&` before a field, an item or what a pointer points to, the text of a value that holds a pointer and `==`, `Contains` and
 `IndexOf` on one, a pointer as a map's value or a case of a named union, state outside a function of a `data` type,
 the address of one and a variable named as one, a variable named as a C function, a
@@ -1159,7 +1162,7 @@ constant takes code to write, a nullable value and a union's among them, or of a
 members, a change
 of a list or a map that no variable holds and no path of fields of `data` values from a variable ends at, one a field named alone in a method of a `data` type holds and one on a path through a field of an instance among them, one on a path from a `static mut` variable, a write of an item or an entry on a path through a value that may be `null`, which the C# compiler does not read either, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,
-a `match` on one and a literal arm over a case of one, a map of keys of one and the format of one in a hole but for a `byte`'s,
+a `match` on one and a literal arm over a case of one and the format of one in a hole but for a `byte`'s,
 a `match` on a floating-point value, a number literal
 with the suffix `m`, a literal arm with a suffix or of a real literal, an enum's number and a literal arm past a `long`, a
 conversion to an integer of an operation of real constants, which the C# checker folds, a call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
@@ -1191,8 +1194,8 @@ lays its block out as that emitter does (S19).
 Of a map it calls the functions of the standard library the C# emitter calls, `MapNew`, `MapKeys`, `MapHash`, `MapFastHash`,
 `MapRoom`, `MapControl`, `MapSlots`, `MapLongLookup`, `MapRehashMark`, `MapRehashPlace`, `MapEmpty`, `MapAdded`, `MapTripped`,
 `MapSwitched`, `MapGrow`, `MapGrown`, `MapCount`, `MapRetain`, `MapRelease`, `MapFree`, `MapShared`, `MapCopy`, `MapErase`,
-`MapClear` and `MapWalk`, of a key of a class that compares by its fields `HashStart`, `HashWord` and `HashEnd`, SipHash-1-3 over the
-words of the fields that count, in a function of the module, `stage1.hash.` with the name of the class (K5), the runtime's `RandomFailed` and `ListText`, and `llvm.cttz.i64`, and writes the functions the C#
+`MapClear` and `MapWalk`, of a key that is a `data` value, a list, a union or an instance that compares by its fields `HashStart`, `HashWord` and `HashEnd`,
+SipHash-1-3 over the hashes of its parts, in a function of the module, `stage1.hash.` with the name of the type (K5), the runtime's `RandomFailed` and `ListText`, and `llvm.cttz.i64`, and writes the functions the C#
 emitter writes for each type of map as functions of the module, `stage1.map.find.` and the like with the name of the type: the
 probe of a key by groups of eight slots, its far form past 65 groups, the rehash, the read, the write, the move onto SipHash-1-3,
 the growth of a block of keys that are no string, `Remove`, `ContainsKey`, `Clear` and the text, as `Emitter.Maps.cs` writes
@@ -1227,7 +1230,8 @@ whose case it reads by a comparison with that address, as the C# emitter's `Layo
 2026-10-30, "Rust's niche"). An instance of a class another class derives from is a pair, `%stage1.obj`, an array of the address of its block
 and of the table of the class it was made of, as Rust's `Rc<dyn Trait>` and the C# emitter's pair, and its `null` the pair of two
 zeros; one of a class none derives from stays the address alone. The table, `@"stage1.table.Id"`, holds the function that ends an
-instance, the one that compares two, `null` where the class compares by identity, and the `virtual` methods, the base's first; it has
+instance, the one that compares two, `null` where the class compares by identity, the one that hashes one as a map's key, `null` in a
+program with no such key, and the `virtual` methods, the base's first; it has
 not the six leading words of the C# emitter's *(assumed: the table's form, which no other module reads)*. The construction of a class with a base
 is a function of its own, `f.Id` with the line of the class, where the C# emitter writes it at each use, so that a crash inside an argument of the
 base names one place more, the class, under the same first line *(assumed)*. A method of a class with

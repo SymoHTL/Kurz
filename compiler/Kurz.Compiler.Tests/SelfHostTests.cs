@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1329;
+    private static readonly int Floor = 1338;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -2794,6 +2794,163 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         }
 
         print(kept)
+
+        """;
+
+    /// <summary>
+    /// M9, D3, D15, K4, K5, K13, R1: a program stage 1 builds that keys its maps by <c>data</c> values, lists, unions, values of a derived
+    /// <c>data</c> type and of one that holds itself, and instances behind an interface and behind their base lets go of every key and
+    /// every value once, under the fenced allocator and behind the count, as <see cref="A_program_stage_1_builds_lets_go_of_every_string_it_made_once"/>
+    /// holds it for strings, each key holding strings of 256 KiB. The program writes over the entry of an equal key, whose second value is let
+    /// go of, copies a map and changes the copy by <c>Remove</c> and by <c>Clear</c>, walks one, and grows one past its first blocks; this
+    /// compiler's program of it prints the same lines, so that the keys either finds equal are the same ones.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_key_of_more_than_one_word_once()
+    {
+        List<string> printed = ["exit 0", "out: 10500", "out: 5005"];
+        foreach (var (name, runtime) in new[] { ("fenced", ListTests.Fenced), ("counted", ListTests.Bytes()) })
+        {
+            Assert.Equal(printed, BuiltByStage1(Keys, name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("keys.kz", Keys), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(printed, Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-keys"))));
+    }
+
+    /// <summary>The program of <see cref="A_program_stage_1_builds_lets_go_of_every_key_of_more_than_one_word_once"/>.</summary>
+    private const string Keys = """
+        data Place(string Name, List<int> At)
+
+        data Mark(int N)
+
+        data Named(string Name) : Mark
+
+        data Chain(string Link, Chain? Rest)
+
+        union Key(int, string, List<string>)
+
+        interface Shape {
+            string Name()
+        }
+
+        class Dot(string Id) : Shape {
+            pub string Name() => Id
+        }
+
+        class Pen(mut string Id) : Shape {
+            pub string Name() => Id
+        }
+
+        class Animal(string Name)
+
+        class Dog(string Name, string Tail) : Animal(Name)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Placed(string seed) {
+            mut m = Map<Place, string>()
+            m[Place(Grown(seed, 18), [1, 2])] = "1"
+            m[Place(Grown(seed, 18), [1, 2])] = Grown("w", 18)
+            m[Place(Grown(seed, 18), [2])] = "2"
+            held = m
+            gone = m.Remove(Place(Grown(seed, 18), [1, 2])) ?? ""
+            return m.Count + held.Count + gone.Bytes.Count / 262144
+        }
+
+        int Listed(string seed) {
+            mut m = Map<List<string?>, int>()
+            m[[Grown(seed, 18), null]] = 1
+            m[[Grown(seed, 18), null]] = 2
+            m[[null, Grown(seed, 18)]] = 3
+            return m.Count + (m[[Grown(seed, 18), null]] ?? 0)
+        }
+
+        int Chosen(string seed) {
+            mut m = Map<Key, int>()
+            Key a = Grown(seed, 18)
+            Key b = [Grown(seed, 18)]
+            Key c = 1
+            m[a] = 1
+            m[b] = 2
+            m[c] = 3
+            m[a] = 4
+            return m.Count + (m[a] ?? 0) + (m[b] ?? 0)
+        }
+
+        int Marked(string seed) {
+            mut m = Map<Mark, string>()
+            m[Named(1, Grown(seed, 18))] = "a"
+            m[Named(1, Grown(seed, 18))] = Grown("x", 18)
+            m[Mark(1)] = "b"
+            mut n = 0
+            for k, v in m {
+                n = n + v.Bytes.Count / 262144 + k.N
+            }
+
+            return n + m.Count
+        }
+
+        int Chained(string seed) {
+            mut m = Map<Chain, int>()
+            m[Chain(Grown(seed, 18), Chain(Grown("r", 18), null))] = 1
+            m[Chain(Grown(seed, 18), Chain(Grown("r", 18), null))] = 2
+            m[Chain(Grown(seed, 18), null)] = 3
+            return m.Count + (m[Chain(Grown(seed, 18), null)] ?? 0)
+        }
+
+        int Shaped(string seed) {
+            mut m = Map<Shape, string>()
+            Shape a = Dot(Grown(seed, 18))
+            Shape b = Dot(Grown(seed, 18))
+            Shape c = Pen(Grown(seed, 18))
+            Shape d = Pen(Grown(seed, 18))
+            m[a] = "a"
+            m[b] = Grown("y", 18)
+            m[c] = "c"
+            m[d] = "d"
+            m.Remove(c)
+            return m.Count + (m[a] ?? "").Bytes.Count / 262144
+        }
+
+        int Kept(string seed) {
+            mut m = Map<Animal, int>()
+            Animal a = Animal(Grown(seed, 18))
+            Animal b = Dog(Grown(seed, 18), Grown("t", 18))
+            Animal c = Dog(Grown(seed, 18), Grown("t", 18))
+            m[a] = 1
+            m[b] = 2
+            m[c] = 3
+            mut other = m
+            other.Clear()
+            return m.Count + (m[b] ?? 0) + other.Count
+        }
+
+        int Many(int n) {
+            mut m = Map<Mark, string>()
+            for i in 0..<n {
+                m[Named(i, "n{i}")] = "v{i}"
+            }
+
+            return m.Count + (m[Named(n - 1, "n{n - 1}")] ?? "").Bytes.Count
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < 300 {
+            kept = kept + Placed("a") + Listed("b") + Chosen("c") + Marked("d") + Chained("e") + Shaped("f") + Kept("g")
+            round = round + 1
+        }
+
+        print(kept)
+        print(Many(5000))
 
         """;
 
