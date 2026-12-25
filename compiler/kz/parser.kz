@@ -963,8 +963,9 @@ Fail AfterStatement(Token t) {
 
 // A `data` type (D1): `data`, its name, and its fields in parentheses, each a type and a name that start with a capital, inside
 // which a line's end ends nothing (L4); `data Name` alone declares a type without fields (D8). A field of `void` is `syntax`
-// (F4). A body in braces (D16, DataBody). A base (D7), generic parameters (T19), a default (D11), empty parentheses and a body after
-// a type without parentheses are not read.
+// (F4). A body in braces (D16, DataBody). After `:` the one type it derives from (D6, DataBases), in whose place no other text is read,
+// arguments after its name among them. Generic parameters (T19), empty parentheses, a body after a type with neither parentheses nor a
+// base, and a field in the body of a type without parentheses are not read.
 Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
     word = Take(c)
     name = Take(c)
@@ -972,17 +973,37 @@ Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
         return Unsupported(name.Line, "{Describe(name)} as the name of a `data` type")
     }
 
-    if !IsSign(Peek(c), "(") {
-        if IsSign(Peek(c), "\{") {
+    listed = IsSign(Peek(c), "(")
+    mut fields = List<Field>()
+    if listed {
+        fields = PrimaryFields(c)
+    }
+
+    based = IsSign(Peek(c), ":")
+    mut above = Token(Tk.Word, "", 0)
+    if based {
+        Take(c)
+        above = Take(c)
+        if !IsCapital(above) {
+            return Unsupported(above.Line, "{Describe(above)} as the base of a `data` type")
+        }
+
+        if !Ends(Peek(c)) && !IsSign(Peek(c), "\{") && !IsWord(Peek(c), "equal") {
+            return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the base of a `data` type (D6)")
+        }
+    }
+
+    mut virtuals = List<string>()
+    mut overrides = List<string>()
+    if IsSign(Peek(c), "\{") {
+        if !listed && !based {
             return Unsupported(Peek(c).Line, "the body of a `data` type without parentheses")
         }
 
-        return Record(word.Line, name.Text, List<Field>(), false, List<string>(), NoKin())
-    }
-
-    mut fields = PrimaryFields(c)
-    if IsSign(Peek(c), "\{") {
-        DataBody(c, name.Text, mut fields, mut methods)
+        DataBody(c, name.Text, based, mut fields, mut methods, mut virtuals, mut overrides)
+        if !listed && fields.Count > 0 {
+            return Unsupported(fields[0].Line, "a field in the body of a `data` type without parentheses (D8, D16)")
+        }
     }
 
     if IsWord(Peek(c), "equal") {
@@ -990,7 +1011,7 @@ Record | Fail ParseRecord(Cursor c, mut List<Function> methods) {
         return Unsupported(word.Line, "`equal by` on a `data` type (K8)")
     }
 
-    return Record(word.Line, name.Text, fields, false, List<string>(), NoKin())
+    return Record(word.Line, name.Text, fields, false, List<string>(), NoKin() with { Base = above.Text, Line = above.Line, Listed = listed, Virtual = virtuals, Override = overrides })
 }
 
 // D2: the fields in the parentheses of a `data` type, at least one.
@@ -1043,10 +1064,10 @@ List<Field> | Fail PrimaryFields(Cursor c) {
 // the value being made, `this`, without `mut`, and whose body returns the value after `=`, as the C# checker's `DeclareDataField`
 // reads it. A method named like a field is `redeclared` (V9), at the method's line where the field of the body stands after it, as
 // the C# checker reads the fields first. A `mut` method takes the value as a `mut` parameter, by its place, and changes it there (M5,
-// M6, MutCall). `virtual` before a `pub` method lets a type that derives give its own (K7), and none here does, so that a call reads the
-// one method; `override` finds nothing to override. A `mut` method named `Text`, a method named `Equals` or `GetHashCode`, which section 14 leaves open (K5), and a member
+// M6, MutCall). `virtual` before a `pub` method lets a type that derives give its own, marked `override` (K7): the names of both go to
+// lists of their own (Overridable); in a type without a base (`based`) `override` finds nothing to override. A `mut` method named `Text`, a method named `Equals` or `GetHashCode`, which section 14 leaves open (K5), and a member
 // that is no method or field are not read.
-void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods) {
+void | Fail DataBody(Cursor c, string type, bool based, mut List<Field> fields, mut List<Function> methods, mut List<string> virtuals, mut List<string> overrides) {
     Take(c)
     mut body = true
     while body {
@@ -1082,8 +1103,16 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
             n = TypeLength(c, 0)
             if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsSign(PeekAt(c, n + 1), "(") {
                 f = ParseFunction(c)
+                if isPub && IsWord(marked, "virtual") {
+                    virtuals.Add(f.Id)
+                }
+
                 if isPub && IsWord(marked, "override") {
-                    // D16, K7: no `data` type with a body derives from another here, so that there is nothing to override
+                    overrides.Add(f.Id)
+                }
+
+                if isPub && IsWord(marked, "override") && !based {
+                    // D16, K7: the type derives from no other, so that there is nothing to override
                     return Fail(f.Line, "override-without-virtual", "`{f.Id}` overrides nothing: `{type}` has no base type (D16, K7)")
                 }
 

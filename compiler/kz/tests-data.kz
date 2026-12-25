@@ -57,7 +57,7 @@ test "with of a value that is no data value is type-mismatch, of a nullable one 
     check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X = 2, }\nprint(q)\n") == "3 syntax")
     check(Verdict("data P(int X)\np = P(1)\nq = p with \{\n    X = 2,\n}\nprint(q)\n") == "5 syntax")
     check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X = 1, X = 2 }\nprint(q)\n") == "3 not supported")
-    check(Verdict("data L(int V, L? Tail)\na = L(1, null)\nb = a with \{ V = 2 }\nprint(b.V)\n") == "3 not supported")
+    check(Verdict("data L(int V, L? Tail)\na = L(1, null)\nb = a with \{ V = 2 }\nprint(b.V)\n") == "ok true")
     check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X =\n    2 }\nprint(q)\n") == "4 not supported")
 }
 
@@ -92,8 +92,7 @@ test "values of two types compared, or a field given another type, are type-mism
     check(Verdict("data A(int X)\nint n = A(1)\nprint(n)\n") == "2 type-mismatch")
 }
 
-test "a base, a body without parentheses, a generic type with a base and a union that holds itself through lists alone are not supported" {
-    check(Verdict("data A(int X)\ndata B(int Y) : A\nprint(1)\n") == "2 not supported")
+test "a body without parentheses, a generic type with a base and a union that holds itself through lists alone are not supported" {
     check(Verdict("data A(int X) \{\n}\nprint(A(1).X)\n") == "ok true")
     check(Verdict("data A \{\n}\nprint(1)\n") == "1 not supported")
     check(Verdict("data A<T>(T X) : B\nprint(1)\n") == "1 not supported")

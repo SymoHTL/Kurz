@@ -32,7 +32,7 @@ bool Counted(Emit e, Type type) {
 
 // Whether the IR of a value is a constant the module holds, a literal string's or a `data` value's of no fields, or a list's without
 // items, `null` (M11), or the `null` of a nullable list (Niche), which holds no block.
-bool IsLiteral(string ir) => ir.StartsWith("\{ ptr ") || ir == "zeroinitializer" || ir == "null" || ir == "inttoptr (i64 1 to ptr)"
+bool IsLiteral(string ir) => ir.StartsWith("\{ ptr ") || ir == "zeroinitializer" || ir == "null" || ir.StartsWith("@\"stage1.unit.") || ir == "inttoptr (i64 1 to ptr)"
 
 // The name in the IR of a function of the runtime's IR that stage 1 calls (Wanted), as the runtime names it, and declared in the
 // module where the runtime's object is linked (Callee).
@@ -97,7 +97,8 @@ void Released(Emit e, Value v) {
 
 // The function of the module that raises (`retain`) or lowers (`release`) the counts a value of a `data` type or of a union holds,
 // written once for each type after the program's functions (CountHelpers).
-string CountHelper(Emit e, string kind, Type type) {
+string CountHelper(Emit e, string kind, Type held) {
+    type = Family(e, held)
     key = TypeName(type)
     if !e.CountAt.ContainsKey(key) {
         e.CountAt[key] = e.Counts.Count
@@ -250,6 +251,16 @@ void BlockCount(Emit e, string kind, Type type) {
     count = Temp(e)
     left = Temp(e)
     Line(e, "  {count} = load i64, ptr %a0")
+    if HoldsUnit(e, type) {
+        // D8: the constant of a type without fields is held for ever (Unit)
+        constant = Label(e)
+        counted = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp slt i64 {count}, 0")}, label %{constant}, label %{counted}")
+        Open(e, constant)
+        Line(e, "  ret void")
+        Open(e, counted)
+    }
+
     if kind == "retain" {
         Line(e, "  {left} = add i64 {count}, 1")
         Line(e, "  store i64 {left}, ptr %a0")
@@ -538,12 +549,17 @@ void OtherBody(Emit e, string key) {
         return
     }
 
+    if key.StartsWith("pick.") {
+        PickBody(e, key)
+        return
+    }
+
     if key.StartsWith("via.") {
         ViaBody(e, key)
         return
     }
 
-    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "parse.text", "variable.text", "hex.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "parse.text", "variable.text", "hex.text", "copy", "drop", "bodies", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -579,6 +595,11 @@ void KindBody(Emit e, string kind, Type type) {
         }
 
         Close(e, "define internal i1 {name}({Ir(type)} %a0, {Ir(type)} %a1) \{")
+        return
+    }
+
+    if IsKin(e, type) && (kind == "equal" || kind == "text" || kind == "copy" || kind == "drop" || kind == "bodies") {
+        KinBody(e, kind, type)
         return
     }
 

@@ -111,7 +111,7 @@ bool FunctionIn(Emit e, Type type, bool through) {
                     parts.Add(f.Type)
                 }
 
-                if e.Derived.ContainsKey(d.Name) {
+                if Extended(e, d.Name) {
                     for x in e.Records {
                         if Beneath(x, d.Name) {
                             parts.Add(RecordType(x.Id))

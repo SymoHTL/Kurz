@@ -169,7 +169,7 @@ void | Fail Construction(Emit e, Function f) {
     }
 
     self = This(e)
-    BodyFields(e, r, self.Ir, f.Line)
+    BodyFields(e, r, self.Ir, f.Line, false)
 }
 
 // K14: after the block of a constructor that calls no other: a field without a value of its own that a path to an end of it, or to a

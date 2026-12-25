@@ -1,0 +1,540 @@
+// ---- `data` types that derive from another (D6, D7, D15, D16, D21, C4) ----------------------------------------------------------
+
+// D6, D10: a value of a `data` type that derives from another, or from which another derives, is a block (4 in `Blocks`), its count, the
+// number of the type it holds and that type's fields, the base's first, so that the code of the base reads a derived value's block as one
+// of its own. A value given where its base stands is the same block (Convert), and what differs by the type held branches on the number
+// (ByKind), as the C# emitter's `ByNumber` does.
+bool IsKin(Emit e, Type type) {
+    mut found = false
+    match type {
+        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 4
+        else => found = false
+    }
+
+    return found
+}
+
+// K6, D6: whether a value of the type named may hold one of a type that derives from it: a class, an interface or a `data` type of a relation.
+bool Extended(Emit e, string id) => e.Derived.ContainsKey(id) || (e.Blocks[id] ?? 0) == 4
+
+// D6: whether the `data` type `id` is the type `above` or derives from it, through one base or more.
+bool StandsBelow(Emit e, string id, string above) {
+    mut at = id
+    while at != "" && at != above {
+        at = TheRecord(e, at).Kin.Base
+    }
+
+    return at != ""
+}
+
+// D6: the types a block of the type may hold, the type and those derived from it, in the order of their declarations.
+List<Type> Kinds(Emit e, Type type) {
+    mut kinds = List<Type>()
+    for r in e.Records {
+        if !r.Class && StandsBelow(e, r.Id, TypeName(type)) {
+            kinds.Add(RecordType(r.Id))
+        }
+    }
+
+    return kinds
+}
+
+// D6: the `data` types that name the type as their base, whose fields a value of the type may hold too; none of a type of no relation.
+List<Type> Heirs(Emit e, string id) {
+    mut heirs = List<Type>()
+    if (e.Blocks[id] ?? 0) != 4 {
+        return heirs
+    }
+
+    for r in e.Records {
+        if !r.Class && r.Kin.Base == id {
+            heirs.Add(RecordType(r.Id))
+        }
+    }
+
+    return heirs
+}
+
+// R1, D6: the type whose helpers count and end the block of a value: the top of its relation, or the type itself.
+Type Family(Emit e, Type type) {
+    if !IsKin(e, type) {
+        return type
+    }
+
+    return RecordType(TopOf(e, TypeName(type)))
+}
+
+// D8, D21: whether a block of the type may be the constant of a type without fields, whose count no holder changes (Unit).
+bool HoldsUnit(Emit e, Type type) {
+    if !IsKin(e, type) {
+        return false
+    }
+
+    for k in Kinds(e, type) {
+        if FieldsOf(e, k).Count == 0 {
+            return true
+        }
+    }
+
+    return false
+}
+
+// D8: the one value of a type of a relation without fields, a constant block whose count carries the highest bit, held for ever, which a
+// change of a count tests for (BlockCount), and which nothing writes, since a write copies a block first (WritablePath).
+string Unit(string id) => "@\"stage1.unit.{id}\""
+
+void UnitBody(Emit e, string id) {
+    Global(e, "{Unit(id)} = internal constant {BlockIr(id)} \{ i64 -9223372036854775808, i32 {TagOf(e, RecordType(id))} }\n")
+}
+
+// D6: the number of the type a block holds, after its count.
+string NumberIn(Emit e, string block) => Got(e, "load i32, ptr {Got(e, "getelementptr i64, ptr {block}, i64 1")}")
+
+// D6: a branch on the number in the block to the code of each type it may hold: a label for each, in their order.
+List<string> ByKind(Emit e, string block, List<Type> kinds) {
+    number = NumberIn(e, block)
+    other = Label(e)
+    mut labels = List<string>()
+    mut arms = ""
+    for k in kinds {
+        label = Label(e)
+        labels.Add(label)
+        arms = "{arms} i32 {TagOf(e, k)}, label %{label}"
+    }
+
+    Line(e, "  switch i32 {number}, label %{other} [{arms} ]")
+    Open(e, other)
+    Line(e, "  unreachable")
+    return labels
+}
+
+// D6: the body of a helper over the block `%a0` of a type of a relation, by the type the block holds: its end (`drop`), a copy of it
+// (`copy`), its text (`text`), its fields of the body computed again (`bodies`), and whether `%a1` is equal to it (`equal`), which a block
+// of another type never is (D15), as the C# emitter's helpers over `ByNumber` are written.
+void KinBody(Emit e, string kind, Type type) {
+    if kind == "equal" {
+        alike = Label(e)
+        differ = Label(e)
+        same = Got(e, "icmp eq i32 {NumberIn(e, "%a0")}, {NumberIn(e, "%a1")}")
+        Line(e, "  br i1 {same}, label %{alike}, label %{differ}")
+        Open(e, differ)
+        Line(e, "  ret i1 false")
+        Open(e, alike)
+    }
+
+    kinds = Kinds(e, type)
+    labels = ByKind(e, "%a0", kinds)
+    for i in 0..<kinds.Count {
+        Open(e, labels[i])
+        if kind == "equal" {
+            Line(e, "  ret i1 {FieldsEqual(e, kinds[i], "%a0", "%a1")}")
+        } else if kind == "text" {
+            Line(e, "  ret %kz.str {KindText(e, kinds[i])}")
+        } else if kind == "copy" {
+            CopyBody(e, kinds[i])
+        } else if kind == "drop" {
+            DropBody(e, kinds[i])
+        } else {
+            BodyFields(e, TheRecord(e, TypeName(kinds[i])), "%a0", 0, true)
+            Line(e, "  ret void")
+        }
+    }
+
+    head = match kind {
+        "equal" => "i1"
+        "text" => "%kz.str"
+        "copy" => "ptr"
+        else => "void"
+    }
+
+    mut taken = "ptr %a0"
+    if kind == "equal" {
+        taken = "ptr %a0, ptr %a1"
+    }
+
+    Close(e, "define internal {head} @\"stage1.{kind}.{TypeName(type)}\"({taken}) \{")
+}
+
+// A3, A5, D16: the text of the block `%a0` of the type it holds: what its `Text()` gives, its own or a base's, else its name and fields.
+string KindText(Emit e, Type held) {
+    if DataText(e, held) {
+        return Got(e, "call %kz.str {Symbol(e, e.Functions[FindFunction(e, "{TypeName(held)}.Text")])}({Ir(held)} %a0)")
+    }
+
+    return RecordText(e, TheRecord(e, TypeName(held)), "%a0").Ir
+}
+
+// A4, A9, D16: whether the text of a value of a type of a relation can be shown, whichever type it holds (Showable). A type whose own `Text()`
+// is not `pub string Text()`, and a field whose text holds one a `Text()` gives, are not read.
+void | Fail KinShowable(Emit e, Type type, int line) {
+    mut runs = false
+    for k in Kinds(e, type) {
+        if DataText(e, k) {
+            f = e.Functions[FindFunction(e, "{TypeName(k)}.Text")]
+            if f.Params.Count != 1 || f.Type != StringType() {
+                return Unsupported(line, "a `Text` method of other parameters or another result than `string Text()`")
+            }
+
+            if !f.Pub && k == type {
+                return Fail(line, "not-visible", "the `Text()` of `{TypeName(k)}` has no `pub` (A9)")
+            }
+
+            if !f.Pub {
+                return Unsupported(line, "the text of a value of a type from which one derives whose `Text()` has no `pub` (A9, D16)")
+            }
+
+            runs = true
+            continue
+        }
+
+        for f in FieldsOf(e, k) {
+            if HoldsHandle(e, f.Type) && k != type {
+                return Unsupported(line, "the text of a value of a type from which one derives that holds a file or a socket")
+            }
+
+            if HoldsHandle(e, f.Type) {
+                return Fail(line, "no-text", "{Article(type)} has no text (A4, S5)")
+            }
+
+            e.Seen = Map<string, int>()
+            if HoldsAddress(e, f.Type, true) {
+                return Unsupported(line, "the text of a value that holds a raw pointer, a function or an atomic")
+            }
+
+            e.Seen = Map<string, int>()
+            if HoldsTexted(e, f.Type) || Holds(e, f.Type, RecordType("ExitError")) {
+                return Unsupported(line, "the text of a value that holds an instance of a class, an `ExitError` or a `data` value whose type declares `Text()`")
+            }
+        }
+    }
+
+    if runs {
+        CallRan(e)
+    }
+}
+
+// D16, K7: a method of a `data` type as a value of the type `type` runs it, whose `this` is of that type, so that the call branches only
+// over the types such a value may hold (Picked).
+Function Aimed(Emit e, Function f, Type type) {
+    if !IsKin(e, type) {
+        return f
+    }
+
+    mut parameters = f.Params
+    parameters[0] = parameters[0] with { Type = type }
+    return f with { Params = parameters }
+}
+
+// D16, K7: the function a call of a method on a value of a type of a relation runs: the method itself, or, where a type below the
+// receiver's has an override of its own, a function that branches on the number in the block (PickBody), as the C# emitter's
+// `DataMethodTarget` finds it.
+string Picked(Emit e, Function f) {
+    type = f.Params[0].Type
+    name = MemberName(f)
+    if !Overridable(e, f) {
+        return Symbol(e, f)
+    }
+
+    for k in Kinds(e, type) {
+        if FindFunction(e, "{TypeName(k)}.{name}") != FindFunction(e, "{TypeName(type)}.{name}") {
+            return OtherHelper(e, "pick.{name}", type)
+        }
+    }
+
+    return Symbol(e, f)
+}
+
+// K7, D16: whether a method of a `data` type is marked `virtual` or `override`.
+bool Overridable(Emit e, Function f) {
+    kin = TheRecord(e, OwnerOf(f)).Kin
+    return Has(kin.Virtual, MemberName(f)) || Has(kin.Override, MemberName(f))
+}
+
+// K7, D16: `pick.Name.Type`, a call of the method of the type the block holds, given the parameters as they are, a `mut` receiver as the
+// place that holds the block.
+void PickBody(Emit e, string key) {
+    names = key.Split(".")
+    type = RecordType(names[2])
+    f = e.Functions[FindFunction(e, "{names[2]}.{names[1]}")]
+    mut parameters = List<string>()
+    for k in 0..<f.Params.Count {
+        mut ir = Ir(f.Params[k].Type)
+        if f.Params[k].Mut {
+            ir = "ptr"
+        }
+
+        parameters.Add("{ir} %a{k}")
+    }
+
+    given = string.Join(", ", parameters)
+    mut block = "%a0"
+    if f.Params[0].Mut {
+        block = Got(e, "load ptr, ptr %a0")
+    }
+
+    kinds = Kinds(e, type)
+    labels = ByKind(e, block, kinds)
+    for i in 0..<kinds.Count {
+        Open(e, labels[i])
+        call = "call {Ir(f.Type)} {Symbol(e, e.Functions[FindFunction(e, "{TypeName(kinds[i])}.{names[1]}")])}({given})"
+        if f.Type == VoidType() {
+            Line(e, "  {call}")
+            Line(e, "  ret void")
+        } else {
+            Line(e, "  ret {Ir(f.Type)} {Got(e, call)}")
+        }
+    }
+
+    Close(e, "define internal {Ir(f.Type)} @\"stage1.{key}\"({given}) \{")
+}
+
+// C4, D6: a value of a type of a relation as the arm's type, which derives from it, where its block holds one of that type or below, else
+// the path goes to `other`, as the C# emitter's `HoldsDerived` tests it.
+Value KinNarrowed(Emit e, Value v, Type type, string other) {
+    number = NumberIn(e, v.Ir)
+    mut holds = "false"
+    for k in Kinds(e, type) {
+        same = Got(e, "icmp eq i32 {number}, {TagOf(e, k)}")
+        if holds == "false" {
+            holds = same
+        } else {
+            holds = Got(e, "or i1 {holds}, {same}")
+        }
+    }
+
+    take = Label(e)
+    Line(e, "  br i1 {holds}, label %{take}, label %{other}")
+    Open(e, take)
+    return Value(type, v.Ir, false)
+}
+
+// D6: the base each `data` type names, a `data` type of the file, and the types of the relations, each a block (IsKin). A name that is no
+// type is `unknown-name` (V10), an enum or a union `type-mismatch`; a cycle of bases is one `base-cycle` at the base of the
+// member declared last, which closes it, and none at a type that only derives from a cycle, as the C# checker's `FindBaseCycles` reads
+// it. A generic type, a class and a type of the standard library as the base are not read.
+void | Fail DataBases(Emit e) {
+    mut some = false
+    for r in e.Records {
+        if !r.Class && r.Kin.Base != "" {
+            some = true
+            DataBase(e, r)
+            e.Blocks[r.Id] = 4
+            e.Blocks[r.Kin.Base] = 4
+        }
+    }
+
+    if !some {
+        return
+    }
+
+    mut walked = Map<string, int>()
+    mut closing = 0
+    mut found = ""
+    for i in 0..<e.Records.Count {
+        if e.Records[i].Class {
+            continue
+        }
+
+        mut path = List<string>()
+        mut at = e.Records[i].Id
+        while at != "" && !walked.ContainsKey(at) {
+            walked[at] = i
+            path.Add(at)
+            at = TheRecord(e, at).Kin.Base
+        }
+
+        if at == "" || (walked[at] ?? -1) != i {
+            continue
+        }
+
+        // the walk met a type of its own path: the types from it on are the cycle
+        mut last = 0
+        mut inside = false
+        for id in path {
+            inside = inside || id == at
+            if inside && (e.RecordAt[id] ?? 0) > last {
+                last = e.RecordAt[id] ?? 0
+            }
+        }
+
+        if found == "" || e.Records[last].Kin.Line < closing {
+            closing = e.Records[last].Kin.Line
+            found = e.Records[last].Id
+        }
+    }
+
+    if found != "" {
+        return Fail(closing, "base-cycle", "the base `{TheRecord(e, found).Kin.Base}` of `{found}` closes a cycle of bases: a data type cannot be its own base (D6)")
+    }
+}
+
+void | Fail DataBase(Emit e, Record r) {
+    id = r.Kin.Base
+    line = r.Kin.Line
+    for g in e.Generics {
+        if g.Of.Id == id {
+            return Unsupported(line, "a generic `data` type as a base (T19)")
+        }
+    }
+
+    if e.EnumAt.ContainsKey(id) || e.UnionAt.ContainsKey(id) {
+        return Fail(line, "type-mismatch", "the base of a data type is a data type (D6), not `{id}`")
+    }
+
+    if !e.RecordAt.ContainsKey(id) {
+        if e.Sees.ContainsKey(id) {
+            return Unsupported(line, "a type of the standard library as the base of a `data` type (D6)")
+        }
+
+        return Fail(line, "unknown-name", "no type `{id}` is visible here (V10)")
+    }
+
+    b = TheRecord(e, id)
+    if b.Class {
+        return Unsupported(line, "a class as the base of a `data` type")
+    }
+
+    if b.Line <= 0 {
+        return Unsupported(line, "a type of the standard library as the base of a `data` type (D6)")
+    }
+}
+
+// D7, D16: the fields of each `data` type with a base: the base's as the base holds them, its fields of the body among them, then its own;
+// one with the name of a field of the base is `redeclared` (V9), a private one of its body among them.
+void | Fail InheritData(Emit e) {
+    mut done = Map<string, int>()
+    for i in 0..<e.Records.Count {
+        DataAbove(e, e.Records[i].Id, mut done)
+    }
+}
+
+void | Fail DataAbove(Emit e, string id, mut Map<string, int> done) {
+    r = TheRecord(e, id)
+    if r.Class || r.Kin.Base == "" || done.ContainsKey(id) {
+        return
+    }
+
+    done[id] = 1
+    DataAbove(e, r.Kin.Base, mut done)
+    b = TheRecord(e, r.Kin.Base)
+    mut fields = b.Fields
+    for f in r.Fields {
+        if FieldIndex(b, f.Id) >= 0 {
+            return Fail(f.Line, "redeclared", "the field `{f.Id}` is declared already, in a base of `{id}` (V9, D7)")
+        }
+
+        fields.Add(f)
+    }
+
+    e.Records[e.RecordAt[id] ?? 0] = r with { Fields = fields, Kin = r.Kin with { Own = r.Fields } }
+}
+
+// D16, K7: the methods of each `data` type with a base: its own judged against those of the base (DataOverriding), then those it inherits,
+// each found by the type's name and the method's as its own are, the initializers of the base's fields of the body among them
+// (BodyFields), and a private one, which a call finds `not-visible` (F9). A field of its own named as a `pub` method of a base is
+// `redeclared` (V9).
+void | Fail InheritDataMethods(Emit e) {
+    mut done = Map<string, int>()
+    for i in 0..<e.Records.Count {
+        DataMethodsAbove(e, e.Records[i].Id, mut done)
+    }
+}
+
+void | Fail DataMethodsAbove(Emit e, string id, mut Map<string, int> done) {
+    r = TheRecord(e, id)
+    if r.Class || r.Kin.Base == "" || done.ContainsKey(id) {
+        return
+    }
+
+    done[id] = 1
+    DataMethodsAbove(e, r.Kin.Base, mut done)
+    for f in r.Kin.Own {
+        if Seen(e, r.Kin.Base, f.Id) >= 0 {
+            return Fail(f.Line, "redeclared", "`{f.Id}` is a method of a base of `{id}` already (V9, D16)")
+        }
+    }
+
+    for f in e.Functions {
+        if f.Id.StartsWith("{id}.") && !f.Id.EndsWith("=") {
+            DataOverriding(e, r, f)
+        }
+    }
+
+    mut names = List<string>()
+    for name, at in e.FunctionAt {
+        if name.StartsWith("{r.Kin.Base}.") {
+            names.Add(After(name, r.Kin.Base.Bytes.Count + 1))
+        }
+    }
+
+    for name in names {
+        if !e.FunctionAt.ContainsKey("{id}.{name}") && FieldIndex(r, name) < 0 {
+            e.FunctionAt["{id}.{name}"] = FindFunction(e, "{r.Kin.Base}.{name}")
+        }
+    }
+}
+
+// K7, D16: a method of a `data` type against the nearest one of its name in a base that the type sees (Seen), as the C# checker's
+// `CheckDataOverride` judges it: as a class's method is (Overriding), and an override is `mut` exactly where the method it overrides is,
+// else `override-mut`. One named as a field of the base is `redeclared`, but for a private field of the base's body, which the type does
+// not see (F9). A method with the name of one of a base and other parameters is not read.
+void | Fail DataOverriding(Emit e, Record r, Function f) {
+    name = MemberName(f)
+    overrides = Has(r.Kin.Override, name)
+    field = FieldIndex(r, name)
+    if field >= 0 && (!r.Fields[field].Body || r.Fields[field].Pub) {
+        return Fail(f.Line, "redeclared", "`{name}` is a field of `{r.Id}` already (V9, D16)")
+    }
+
+    at = Seen(e, r.Kin.Base, name)
+    if at < 0 {
+        if overrides {
+            return Fail(f.Line, "override-without-virtual", "`{name}` overrides nothing: no base of `{r.Id}` has a method of this name and these parameter types that it sees (D16, K7)")
+        }
+
+        return
+    }
+
+    b = e.Functions[at]
+    if !SameMembers(b, f) {
+        if overrides {
+            return Fail(f.Line, "override-without-virtual", "`{name}` overrides nothing: no base of `{r.Id}` has a method of this name and these parameter types that it sees (D16, K7)")
+        }
+
+        return Unsupported(f.Line, "a method with the name of one of a base and other parameters (F12, K7)")
+    }
+
+    if !overrides {
+        return Fail(f.Line, "hides-member", "`{name}` has the name and the parameter types of a method of `{OwnerOf(b)}`: an override is marked `override`, and the method it overrides `virtual` (D16, K7)")
+    }
+
+    if !Overridable(e, b) {
+        return Fail(f.Line, "override-without-virtual", "`{name}` of `{OwnerOf(b)}` is marked neither `virtual` nor `override`, so nothing overrides it (D16, K7)")
+    }
+
+    if f.Type != b.Type {
+        return Fail(f.Line, "override-return-type", "`{name}` returns {Article(f.Type)}, and the method of `{OwnerOf(b)}` it overrides {Article(b.Type)} (D16, K7)")
+    }
+
+    if f.Params[0].Mut != b.Params[0].Mut {
+        return Fail(f.Line, "override-mut", "`{name}` is `mut` exactly where the method of `{OwnerOf(b)}` it overrides is (D16, K7)")
+    }
+
+    for k in 1..<f.Params.Count {
+        if f.Params[k].Mut != b.Params[k].Mut {
+            return Unsupported(f.Line, "an override whose `mut` parameters are not those of the method it overrides (K7, M7)")
+        }
+    }
+}
+
+// F9, D16: the type of the relation whose declaration gives the field, the one furthest up that has it.
+string Declarer(Emit e, string owner, string id) {
+    mut at = owner
+    mut above = TheRecord(e, at).Kin.Base
+    while above != "" && FieldIndex(TheRecord(e, above), id) >= 0 {
+        at = above
+        above = TheRecord(e, at).Kin.Base
+    }
+
+    return at
+}

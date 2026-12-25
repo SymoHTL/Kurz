@@ -1,0 +1,119 @@
+// ---- `data` types that derive from another (D6, D7, D15, D16, D21, C4) ----------------------------------------------------------
+
+test "the base of a `data` type is a `data` type of the file (D6, V10)" {
+    check(Verdict("data A(int X)\ndata B(int Y) : A\nprint(B(1, 2))\n") == "ok true")
+    check(Verdict("data B(int Y) : A\ndata A(int X)\nprint(B(1, 2).X)\n") == "ok true")
+    check(Verdict("data B(int Y) : Nope\nprint(1)\n") == "1 unknown-name")
+    check(Verdict("enum Kind \{ One, Two }\ndata B(int Y) : Kind\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("class K(int A)\ndata B(int Y) : K\nprint(1)\n") == "2 not supported")
+    check(Verdict("union U(int, string)\ndata B(int Y) : U\nprint(1)\n") == "2 type-mismatch")
+    check(Verdict("data G<T>(T V)\ndata B(int Y) : G\nprint(1)\n") == "2 not supported")
+    check(Verdict("data A(int X)\ndata B(int Y) : A(X)\nprint(1)\n") == "2 not supported")
+}
+
+test "a cycle of bases is one `base-cycle`, at the base of its member declared last (D6)" {
+    check(Verdict("data A : A\nprint(1)\n") == "1 base-cycle")
+    check(Verdict("data A : B\ndata B : A\nprint(1)\n") == "2 base-cycle")
+    check(Verdict("data A : C\ndata B : A\ndata C : B\nprint(1)\n") == "3 base-cycle")
+    // a type that only derives from a cycle is not at fault, wherever it stands
+    check(Verdict("data Z : A\ndata A : B\ndata B : A\nprint(1)\n") == "3 base-cycle")
+    check(Verdict("data A : B\ndata B : A\ndata Z : A\nprint(1)\n") == "2 base-cycle")
+    // of two cycles the first error is the one of the line further up
+    check(Verdict("data A : B\ndata C : D\ndata D : C\ndata B : A\nprint(1)\n") == "3 base-cycle")
+}
+
+test "the fields of the base come first, and none is declared twice (D7, V9)" {
+    check(Writes("data A(int X)\ndata B(string Y) : A\nprint(B(1, \"y\"))\n", "%\"stage1.b.B\" = type \{ i64, i32, i32, %kz.str }\n"))
+    check(Verdict("data A(int X)\ndata B(int Y) : A\nprint(B(1))\n") == "3 argument-mismatch")
+    check(Verdict("data A(int X)\ndata B(int X) : A\nprint(1)\n") == "2 redeclared")
+    check(Verdict("data A(int X) \{\n    pub int F = 1\n}\ndata B(int F) : A\nprint(1)\n") == "4 redeclared")
+    check(Verdict("data A(int X) \{\n    int F = 1\n}\ndata B(int F) : A\nprint(1)\n") == "4 redeclared")
+    check(Verdict("data A(int X) \{\n    pub int F() => 1\n}\ndata B(int F) : A\nprint(1)\n") == "4 redeclared")
+    // a private method of the base is one the type does not see
+    check(Verdict("data A(int X) \{\n    int F() => 1\n}\ndata B(int F) : A\nprint(B(1, 2).F)\n") == "ok true")
+}
+
+test "a method of a `data` type overrides one its base marks `virtual` (D16, K7)" {
+    base = "data A(int X) \{\n    pub virtual int F(int a) => a\n    pub int G() => 1\n    pub virtual mut void H() \{\n        X = 1\n    }\n}\n"
+    check(Verdict("{base}data B(int Y) : A \{\n    pub override int F(int a) => 1\n}\nprint(B(1, 2).F(3))\n") == "ok true")
+    check(Verdict("{base}data B(int Y) : A \{\n    pub int F(int a) => 1\n}\nprint(1)\n") == "9 hides-member")
+    check(Verdict("{base}data B(int Y) : A \{\n    pub int G() => 1\n}\nprint(1)\n") == "9 hides-member")
+    check(Verdict("{base}data B(int Y) : A \{\n    pub override int G() => 1\n}\nprint(1)\n") == "9 override-without-virtual")
+    check(Verdict("{base}data B(int Y) : A \{\n    pub override int N() => 1\n}\nprint(1)\n") == "9 override-without-virtual")
+    check(Verdict("{base}data B(int Y) : A \{\n    pub override int F(string a) => 1\n}\nprint(1)\n") == "9 override-without-virtual")
+    check(Verdict("{base}data B(int Y) : A \{\n    pub int F(string a) => 1\n}\nprint(1)\n") == "9 not supported")
+    check(Verdict("{base}data B(int Y) : A \{\n    pub override long F(int a) => 1\n}\nprint(1)\n") == "9 override-return-type")
+    check(Verdict("{base}data B(int Y) : A \{\n    pub override void H() \{\n        print(1)\n    }\n}\nprint(1)\n") == "9 override-mut")
+    check(Verdict("{base}data B(int Y) : A \{\n    pub int X() => 1\n}\nprint(1)\n") == "9 redeclared")
+    check(Verdict("data A(int X) \{\n    pub override int F() => 1\n}\nprint(1)\n") == "2 override-without-virtual")
+}
+
+test "a call branches on the type held only where a type below the receiver's overrides (D16, K7)" {
+    program = "data A(int X) \{\n    pub virtual int F() => 1\n    pub int G() => 2\n}\ndata B(int Y) : A \{\n    pub override int F() => 3\n}\ndata C(int Z) : B\n"
+    check(Writes("{program}A a = B(1, 2)\nprint(a.F())\n", "call i32 @\"stage1.pick.F.A\"("))
+    check(!Writes("{program}A a = B(1, 2)\nprint(a.G())\n", "stage1.pick."))
+    check(!Writes("{program}B b = C(1, 2, 3)\nprint(b.F())\n", "stage1.pick."))
+}
+
+test "a private member of the base is out of the sight of the type that derives (F9, D16)" {
+    base = "data A(int X) \{\n    int P = 1\n    int M() => P\n    pub int S() => M() + P\n}\n"
+    check(Verdict("{base}data B(int Y) : A\nprint(B(1, 2).S())\n") == "ok true")
+    check(Verdict("{base}data B(int Y) : A\nprint(B(1, 2).P)\n") == "7 not-visible")
+    check(Verdict("{base}data B(int Y) : A\nprint(B(1, 2).M())\n") == "7 not-visible")
+    check(Verdict("{base}data B(int Y) : A \{\n    pub int Q() => P\n}\nprint(1)\n") == "7 not-visible")
+    // a method may take the name of the private field, and is what the name means in the type
+    check(Verdict("{base}data B(int Y) : A \{\n    pub int P() => Y\n    pub int Q() => P()\n}\nprint(B(1, 2).Q())\n") == "ok true")
+}
+
+test "an initializer reads every field of the constructors and its own body's before it, no body field of a base (D16)" {
+    base = "data A(int X) \{\n    pub int P = X\n}\n"
+    check(Verdict("{base}data B(int Y) : A \{\n    pub int Q = X + Y\n    pub int R = Q\n}\nprint(B(1, 2))\n") == "ok true")
+    check(Verdict("{base}data B(int Y) : A \{\n    pub int Q = P\n}\nprint(1)\n") == "5 unknown-name")
+    check(Verdict("{base}data B(int Y) : A \{\n    pub int R = Q\n    pub int Q = 1\n}\nprint(1)\n") == "5 unknown-name")
+}
+
+test "a type of a relation without fields is a constant no count changes (D8, D21)" {
+    program = "data Tag\ndata Mark : Tag\nTag t = Mark\nprint(t)\n"
+    check(Writes(program, "@\"stage1.unit.Mark\" = internal constant"))
+    check(Writes(program, "icmp slt i64"))
+    check(!Writes("data A(int X)\ndata B(int Y) : A\nA t = B(1, 2)\nprint(t)\n", "@\"stage1.unit."))
+    // the bare name of a type that takes fields from its base is no value
+    check(Verdict("data A(int X)\ndata B : A\nprint(B)\n") == "3 syntax")
+    check(Verdict("data A(int X)\ndata B : A\nprint(B(4))\n") == "ok true")
+    check(Verdict("data A(int X)\ndata B : A \{\n    pub int Q = 1\n}\nprint(1)\n") == "3 not supported")
+}
+
+test "a derived value stands where its base does, and not the other way (D6)" {
+    program = "data A(int X)\ndata B(int Y) : A\n"
+    check(Verdict("{program}A a = B(1, 2)\nprint(a.X)\n") == "ok true")
+    check(Verdict("{program}List<A> xs = [A(1), B(1, 2)]\nprint(xs)\n") == "ok true")
+    check(Verdict("{program}B b = A(1)\nprint(b)\n") == "3 type-mismatch")
+    // items of a type and of its base have the base's type, wherever its item stands (T27); two types beside each other have none
+    check(Writes("{program}xs = [B(1, 2), A(3)]\nprint(xs[0] with \{ X = 4 })\n", "@\"stage1.copy.A\""))
+    check(Verdict("{program}data C(int Z) : A\nxs = [B(1, 2), C(3, 4)]\nprint(xs)\n") == "4 cannot-infer")
+    check(Verdict("class K(int X)\nclass L(int Y) : K\nxs = [L(1, 2), K(3)]\nprint(xs.Count)\n") == "3 cannot-infer")
+    check(Verdict("{program}A a = B(1, 2)\nprint(a.Y)\n") == "4 unknown-name")
+}
+
+test "an arm takes the type and those below it (C4, D6)" {
+    program = "data A(int X)\ndata B(int Y) : A\nA a = B(1, 2)\n"
+    check(Verdict("{program}match a \{\n    B b => print(b.Y)\n    A x => print(x.X)\n}\n") == "ok true")
+    check(Verdict("{program}match a \{\n    A x => print(x.X)\n    B b => print(b.Y)\n}\n") == "6 unreachable-arm")
+    check(Verdict("{program}match a \{\n    B b => print(b.Y)\n}\n") == "4 match-not-exhaustive")
+}
+
+test "`with` keeps the type a value holds, and computes the fields of its body again (D5, D6, D16)" {
+    program = "data A(int X)\ndata B(int Y) : A"
+    check(Writes("{program}\nA a = B(1, 2)\nprint(a with \{ X = 3 })\n", "call ptr @\"stage1.copy.A\"(ptr"))
+    check(!Writes("{program}\nA a = B(1, 2)\nprint(a with \{ X = 3 })\n", "stage1.bodies."))
+    check(Writes("{program} \{\n    pub int Q = Y\n}\nA a = B(1, 2)\nprint(a with \{ X = 3 })\n", "call void @\"stage1.bodies.A\"(ptr"))
+}
+
+test "a value of a type of a relation has a text where each type it may hold has one (A4, A9, D16)" {
+    program = "data A(int X)\ndata B(int Y) : A \{\n    TEXT\n}\nA a = A(1)\nprint(a)\n"
+    check(Verdict(program.Replace("TEXT", "pub string Text() => \"b\"")) == "ok true")
+    check(Verdict(program.Replace("TEXT", "string Text() => \"b\"")) == "6 not supported")
+    check(Verdict(program.Replace("TEXT", "pub int Text() => 1")) == "6 not supported")
+    check(Verdict("data A(int X)\ndata B(File F) : A\nA a = A(1)\nprint(a)\n") == "4 not supported")
+    check(Verdict("data A(File F)\ndata B(int Y) : A\nvoid | IoError F(A a) \{\n    print(a)\n}\nprint(1)\n") == "4 no-text")
+}

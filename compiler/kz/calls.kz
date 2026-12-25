@@ -846,14 +846,20 @@ Value | Fail Filled(Emit e, Call c, Record r, string into) {
     block = IsBlock(e, type)
     mut made = "undef"
     mut taken = List<string>()
+    // D16: the fields of the body start as zero in a block, as the C# emitter's `Make` writes them; D7: those of a base's body stand
+    // before the type's own fields, so that a place among the constructor's is one of `spots`
     mut values = List<string>()
-    for k in 0..<found.Args.Count {
-        values.Add("")
+    mut spots = List<int>()
+    for i in 0..<r.Fields.Count {
+        values.Add("zeroinitializer")
+        if !r.Fields[i].Body {
+            spots.Add(i)
+        }
     }
 
     owner = e.Class
     for k in 0..<found.Args.Count {
-        at = found.Places[k]
+        at = spots[found.Places[k]]
         f = r.Fields[at]
         if k >= c.Args.Count {
             // D11, F12: a default, read outside the class around the call
@@ -879,21 +885,16 @@ Value | Fail Filled(Emit e, Call c, Record r, string into) {
     }
 
     if into != "" {
-        for k in 0..<values.Count {
+        for k in spots {
             Line(e, "  store {Ir(r.Fields[k].Type)} {values[k]}, ptr {FieldAt(e, type, into, k)}")
         }
 
         made = into
     } else if block {
-        // D16: the fields of the body start as zero in the block, as the C# emitter's `Make` writes them
-        while values.Count < r.Fields.Count {
-            values.Add("zeroinitializer")
-        }
-
         made = Instance(e, type, MakeBlock(e, type, values))
     }
 
-    made = BodyFields(e, r, made, c.Line)
+    made = BodyFields(e, r, made, c.Line, false)
     for ir in taken {
         mut i = e.Held.Count - 1
         while i >= 0 && e.Held[i].Ir != ir {
@@ -911,17 +912,37 @@ Value | Fail Filled(Emit e, Call c, Record r, string into) {
 // D16, D5: the fields of a type's body, each given by its initializer (DataBody), called in the order of their declarations with the
 // value as made so far, borrowed for the call, whose result the value takes over, put into the plain value or stored into the block
 // over the zero or the value a copy shares with its source, which it holds no count of, as the C# emitter's `BodyFields` makes them
-// after a construction and after `with`.
-string BodyFields(Emit e, Record r, string made, int line) {
+// after a construction and after `with`, whose copy of a block lets go of what the field held (`over`). The fields of the type's own body
+// come first, then those of its base's, up the bases, as a class's initializers run (section 4, issue 455, comment 6808456513, H4).
+string BodyFields(Emit e, Record r, string made, int line, bool over) {
     type = RecordType(r.Id)
     mut value = made
-    for i in 0..<r.Fields.Count {
+    mut turns = List<int>()
+    mut end = r.Fields.Count
+    mut above = r.Kin.Base
+    while end > 0 {
+        mut first = 0
+        if above != "" {
+            first = TheRecord(e, above).Fields.Count
+            above = TheRecord(e, above).Kin.Base
+        }
+
+        for i in first..<end {
+            turns.Add(i)
+        }
+
+        end = first
+    }
+
+    for i in turns {
         f = r.Fields[i]
         if f.Body && !ByConstructor(e, r.Id, f) {
             At(e, line)
             CallRan(e) // N9: the initializer can call any function, in a copy by `with` too
             given = Got(e, "call {Ir(f.Type)} {Symbol(e, e.Functions[FindFunction(e, "{r.Id}.{f.Id}=")])}({Ir(type)} {value})")
-            if IsBlock(e, type) {
+            if over {
+                StoreOver(e, Value(f.Type, given, false), FieldAt(e, type, value, i))
+            } else if IsBlock(e, type) {
                 Line(e, "  store {Ir(f.Type)} {given}, ptr {FieldAt(e, type, value, i)}")
             } else {
                 value = Got(e, "insertvalue {Ir(type)} {value}, {Ir(f.Type)} {given}, {i}")
@@ -937,9 +958,7 @@ string BodyFields(Emit e, Record r, string made, int line) {
 // argument of EmitRecord is; then the copy holds those values and a count of each counted value of a field of the primary
 // constructor it keeps, and its fields of the body are computed again (BodyFields, D16). A value of another type is `type-mismatch`
 // and a nullable one `nullable-unchecked` (D5, N2), a field the type does not have `unknown-name` (V10), a field of the body
-// `assign-immutable` (D16), as the C# checker's `CheckWith` reads them; a type laid out as a block (IsBlock) and a field given twice
-// are not read. The
-// value read is
+// `assign-immutable` (D16), as the C# checker's `CheckWith` reads them; a field given twice is not read. The value read is
 // borrowed while the fields' values run, as a field read is, and the copy counts the fields it keeps after them: nothing changes the
 // variable it is read from in the statement but the place `this` of a `mut` method is, whose fields are read with a count of their
 // own (Placed), since a function reaches no variable of its caller (F16), a `mut` argument stands only
@@ -975,10 +994,6 @@ Value | Fail EmitWith(Emit e, Call w) {
     }
 
     type = target.Type
-    if IsBlock(e, type) {
-        return Unsupported(w.Line, "`with` on a value of a `data` type laid out as a block")
-    }
-
     r = TheRecord(e, owner)
     mut indexes = List<int>()
     mut taken = List<string>()
@@ -1012,22 +1027,7 @@ Value | Fail EmitWith(Emit e, Call w) {
         values.Add(given.Ir)
     }
 
-    mut copy = target.Ir
-    for i in 0..<r.Fields.Count {
-        if !indexes.Contains(i) && !r.Fields[i].Body && Counted(e, r.Fields[i].Type) {
-            Retained(e, Value(r.Fields[i].Type, FieldOf(e, type, target.Ir, i), false))
-        }
-    }
-
-    for k in 0..<indexes.Count {
-        t = Temp(e)
-        Line(e, "  {t} = insertvalue {Ir(type)} {copy}, {Ir(r.Fields[indexes[k]].Type)} {values[k]}, {indexes[k]}")
-        copy = t
-    }
-
-    // D16: the fields of the body computed again from the copy, over the values it shares with its source
-    copy = BodyFields(e, r, copy, w.Line)
-
+    copy = Copied(e, r, target.Ir, indexes, values, w.Line)
     for ir in taken {
         mut i = e.Held.Count - 1
         while i >= 0 && e.Held[i].Ir != ir {
@@ -1040,6 +1040,51 @@ Value | Fail EmitWith(Emit e, Call w) {
     }
 
     return Value(type, copy, false)
+}
+
+// D5: the copy of a value of the type with the values given in the fields at `indexes`, and the fields of the body computed again from it,
+// over the values it shares with its source (D16). A block is copied whole, as the type it holds, so that a derived value stays one (D6),
+// and the copy lets go of the value it took a count of in each field given another; the fields of the body are those of the type it holds
+// (`bodies`, KinBody), whose initializers can call any function (N9).
+string Copied(Emit e, Record r, string source, List<int> indexes, List<string> values, int line) {
+    type = RecordType(r.Id)
+    mut copy = source
+    if IsBlock(e, type) {
+        copy = Got(e, "call ptr {OtherHelper(e, "copy", type)}(ptr {source})")
+        for k in 0..<indexes.Count {
+            StoreOver(e, Value(r.Fields[indexes[k]].Type, values[k], false), FieldAt(e, type, copy, indexes[k]))
+        }
+
+        mut computed = false
+        if IsKin(e, type) {
+            for held in Kinds(e, type) {
+                for f in FieldsOf(e, held) {
+                    computed = computed || (f.Body && held != type)
+                }
+            }
+        }
+
+        if computed {
+            At(e, line)
+            CallRan(e)
+            Line(e, "  call void {OtherHelper(e, "bodies", type)}(ptr {copy})")
+            return copy
+        }
+
+        return BodyFields(e, r, copy, line, true)
+    }
+
+    for i in 0..<r.Fields.Count {
+        if !indexes.Contains(i) && !r.Fields[i].Body && Counted(e, r.Fields[i].Type) {
+            Retained(e, Value(r.Fields[i].Type, FieldOf(e, type, source, i), false))
+        }
+    }
+
+    for k in 0..<indexes.Count {
+        copy = Got(e, "insertvalue {Ir(type)} {copy}, {Ir(r.Fields[indexes[k]].Type)} {values[k]}, {indexes[k]}")
+    }
+
+    return BodyFields(e, r, copy, line, false)
 }
 
 // D10, R1: a block of the `data` type from the runtime's `Allocate`, which holds one count, the caller's, the number of its type

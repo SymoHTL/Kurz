@@ -173,7 +173,7 @@ Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
         return Fail(c.Line, "not-visible", "the method `{name}` of `{owner}` has no `pub` and is called outside its class (F9)")
     }
 
-    return f
+    return Aimed(e, f, type)
 }
 
 // K7: the property an expression reads, by a name alone inside its class or as a member of an instance, by its place among the
@@ -465,6 +465,10 @@ void | Fail Showable(Emit e, Type type, int line) {
         return
     }
 
+    if IsKin(e, type) {
+        return KinShowable(e, type, line)
+    }
+
     if DataText(e, type) {
         // A4, A9, D16: a `data` value whose type's body declares `Text()` shows what it gives, as an instance does
         f = e.Functions[FindFunction(e, "{TypeName(type)}.Text")]
@@ -535,6 +539,8 @@ bool HoldsAddress(Emit e, Type type, bool views) {
                 for f in TheRecord(e, d.Name).Fields {
                     parts.Add(f.Type)
                 }
+
+                parts.AddRange(Heirs(e, d.Name))
             }
         }
         UnionOf u => {
@@ -577,6 +583,10 @@ bool Holding(Emit e, Type type, bool texted) {
                         found = true
                     }
                 }
+
+                for x in Heirs(e, d.Name) {
+                    found = found || Holding(e, x, texted)
+                }
             }
         }
         UnionOf u => {
@@ -601,12 +611,13 @@ bool Holding(Emit e, Type type, bool texted) {
     return found
 }
 
-// Whether a value of the type is a `data` value that holds a value of its own type, in a block or through a list (HoldsItself), whose
+// Whether a value of the type is a `data` value that holds a value of its own type, in a block or through a list (HoldsItself), or one of
+// a type of a relation (IsKin), whose
 // equality and text are functions of the module, which call themselves for the values it holds, as the C# emitter's are.
 bool Recursive(Emit e, Type type) {
     mut found = false
     match type {
-        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 1 || (e.Blocks[d.Name] ?? 0) == 2
+        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 1 || (e.Blocks[d.Name] ?? 0) == 2 || (e.Blocks[d.Name] ?? 0) == 4
         else => found = false
     }
 

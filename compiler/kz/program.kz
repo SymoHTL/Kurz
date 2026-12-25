@@ -641,6 +641,9 @@ Bytes | Fail Generated(Emit e, Program program) {
 
             parts.AddRange(fields)
             Global(e, "{BlockIr(r.Id)} = type \{ {string.Join(", ", parts)} }\n")
+            if IsKin(e, RecordType(r.Id)) && fields.Count == 0 {
+                UnitBody(e, r.Id)
+            }
         } else {
             Global(e, "{Ir(RecordType(r.Id))} = type \{ {string.Join(", ", fields)} }\n")
         }

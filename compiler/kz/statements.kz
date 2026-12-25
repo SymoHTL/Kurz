@@ -124,7 +124,7 @@ Shown ShowOf(Emit e, Value v) {
         return Shown(Constant(e, "null"), false)
     }
 
-    if DataText(e, v.Type) {
+    if DataText(e, v.Type) && !IsKin(e, v.Type) {
         // A4, D16: the text its type's `pub string Text()` gives (Showable), the value passed as the method's `this`
         text = Temp(e)
         Line(e, "  {text} = call %kz.str {Symbol(e, e.Functions[FindFunction(e, "{TypeName(v.Type)}.Text")])}({Ir(v.Type)} {v.Ir})")

@@ -350,6 +350,8 @@ bool ReachesWeak(Emit e, Type type, mut Map<string, int> walked) {
                 for f in TheRecord(e, TypeName(type)).Fields {
                     parts.Add(f.Type)
                 }
+
+                parts.AddRange(Heirs(e, TypeName(type)))
             }
         }
         else => parts = List<Type>()
@@ -745,6 +747,10 @@ bool HoldsIn(Emit e, Type type, Type target) {
                     if !found && HoldsIn(e, f.Type, target) {
                         found = true
                     }
+                }
+
+                for x in Heirs(e, d.Name) {
+                    found = found || HoldsIn(e, x, target)
                 }
             }
         }
@@ -1368,6 +1374,11 @@ Value Convert(Emit e, Value v, Type target) {
 
     if IsWeak(target) {
         return Weakened(e, v, target)
+    }
+
+    if IsKin(e, v.Type) && Inherits(e, v.Type, target) {
+        // D6: a derived value where its base stands, the same block
+        return Value(target, v.Ir, false)
     }
 
     if Inherits(e, v.Type, target) {

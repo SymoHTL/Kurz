@@ -145,6 +145,7 @@ void | Fail Declarations(Emit e) {
     }
 
     InheritFields(e)
+    InheritData(e)
     for r in e.Records {
         for id in r.Clause {
             if FieldIndex(r, id) < 0 {
@@ -258,6 +259,7 @@ void | Fail Declarations(Emit e) {
     }
 
     InheritMethods(e)
+    InheritDataMethods(e)
     Implementations(e)
     for i in 0..<e.Enums.Count {
         if e.Enums[i].Flags {
@@ -1061,6 +1063,12 @@ void HoldsItself(Emit e) {
             continue
         }
 
+        if (e.Blocks[r.Id] ?? 0) == 4 {
+            // D6: a type of a relation, a block whatever its fields hold (DataBases)
+            TagOf(e, RecordType(r.Id))
+            continue
+        }
+
         e.Seen = Map<string, int>()
         if HoldsType(e, r.Id, r.Id, false) {
             e.Blocks[r.Id] = 1
@@ -1117,11 +1125,11 @@ bool Within(Emit e, Type type, string id, bool lists) {
 }
 
 // D10, K3: whether a value of the type is a block with a count (HoldsItself), its IR the address of the block: a `data` value that holds
-// one of its type, and an instance of a class.
+// one of its type or is of a type of a relation (IsKin), and an instance of a class.
 bool IsBlock(Emit e, Type type) {
     mut found = false
     match type {
-        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 1 || (e.Blocks[d.Name] ?? 0) == 3
+        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 1 || (e.Blocks[d.Name] ?? 0) >= 3
         else => found = false
     }
 
@@ -1171,8 +1179,9 @@ bool Reaches(Emit e, Type type, string id, bool changed) {
                     }
                 }
 
-                // K6: the value can be an instance of a class derived from the type, or that implements it
-                if e.Derived.ContainsKey(d.Name) {
+                // K6: the value can be an instance of a class derived from the type, or that implements it, D6: or of a
+                // `data` type derived from it
+                if Extended(e, d.Name) {
                     for x in e.Records {
                         if !found && Beneath(x, d.Name) && Reaches(e, RecordType(x.Id), id, changed) {
                             found = true
@@ -1324,8 +1333,9 @@ bool Compared(Emit e, Type type, bool clause) {
                     }
                 }
 
-                // K13: the fields that count of each class derived from it, whose instance the value can be
-                if e.Derived.ContainsKey(d.Name) {
+                // K13: the fields that count of each class derived from it, whose instance the value can be, and of each
+                // `data` type derived from it (D15)
+                if Extended(e, d.Name) {
                     for x in e.Records {
                         if !found && Beneath(x, d.Name) && Compared(e, RecordType(x.Id), clause) {
                             found = true
@@ -1365,7 +1375,7 @@ int FieldIndex(Record r, string id) {
 // D16, K7, F9: whether a field of the `data` type or the class `owner` is out of sight where the emitter reads: a field of its body
 // without `pub` outside the type, its methods and the initializers of its fields, as the C# checker's `DataFieldVisible` and
 // `FieldVisible` read it.
-bool Hidden(Emit e, string owner, Field f) => f.Body && !f.Pub && e.Class != owner
+bool Hidden(Emit e, string owner, Field f) => f.Body && !f.Pub && e.Class != Declarer(e, owner, f.Id)
 
 string NotVisible(string owner, string id) => "`{id}` of `{owner}` is private to its type: a field of the body is visible outside it with `pub` (F9, D16)"
 
@@ -1380,6 +1390,16 @@ int InReach(Emit e, string id) {
 
     at = FieldIndex(TheRecord(e, e.Class), id)
     if e.Initializing >= 0 && at >= e.Initializing {
+        return -1
+    }
+
+    if at >= 0 && Hidden(e, e.Class, TheRecord(e, e.Class).Fields[at]) && FindFunction(e, "{e.Class}.{id}") >= 0 {
+        // D16, F9: the type may name a method as a private field of a base's body, which it does not see
+        return -1
+    }
+
+    if at >= 0 && e.Initializing >= 0 && TheRecord(e, e.Class).Fields[at].Body && Declarer(e, e.Class, id) != e.Class {
+        // D16: a base's fields of the body are computed after the type's own (BodyFields)
         return -1
     }
 

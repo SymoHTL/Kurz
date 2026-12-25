@@ -780,7 +780,11 @@ that is no case itself, which takes the instances that are of it, held as the ar
 takes each of them. An arm is reached no more after one of its type or of a type above it, and arms of each type that names a `closed`
 one take all of that (O8). A thrown value whose type declares no `Text()` gives that of the class the instance was made of, or its
 name (O7). The errors are `interface-method-private` and `missing-member` (K7), `closed-made` (K21), and `syntax` for a body of a method in an
-interface and for arguments after one (K7, K10). It reads a generic function (T19), whose body is checked once on its text, a value
+interface and for arguments after one (K7, K10). It reads a `data` type that derives from another of the file (D6, D7, D21), its
+value where one of a base stands, `virtual` and `override` in its body (D16, K7), `==` by the type held (D15), `with`, which keeps that
+type (D5), arms of a type and of its base (C4), and a list literal of items of both, which has the base's type (M11, T27); its errors are
+`base-cycle`, `unknown-name`, `type-mismatch` and `redeclared` for the base and the fields, and those of a class's method with
+`override-mut` for one of its body. It reads a generic function (T19), whose body is checked once on its text, a value
 of a type parameter being one of a type nothing is known of, and which is a function of the module for each list of type arguments a call
 writes or its arguments give (T27): from those whose type is known, a value of a generic type, a list, a map and a nullable type
 among them, then from the list literals and the literals. It reads a generic `data` type with fields in parentheses, a type of its own
@@ -1030,7 +1034,9 @@ are declared as the C# checker declares the types every file sees, after the fil
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
-construct and every other error, a base of a `data` type among them, a default value that is an operation on values of an enum or of `flags`, a list literal or a case of a union or of a nullable type
+construct and every other error, a base of a `data` type that is generic, a class or a type of the standard library, arguments after
+a base, a field in the body of a `data` type without parentheses, a method with the name of one of a base and other parameters, and
+the text of a value whose type a type derives from that holds a file, a socket or a value with a `Text()`, or declares a `Text()` without `pub` (D6, D16, A9), among them, a default value that is an operation on values of an enum or of `flags`, a list literal or a case of a union or of a nullable type
 other than `null`, one that names a generic function or type, one of a `mut` parameter, one of a parameter whose type names a type parameter, one of a `static` method that names a member of its class, one that names a type in a folder a program uses,
 one on a field that the short form passes to the base (K16), an argument by name in a call of a member of the standard library or of a function value, or after the base of a class, of generics a class, a method, a union and an interface with type
 parameters, a type as the default of a type parameter, a type parameter that holds a constant of an integer type of fewer than 32 bits, whose name
@@ -1063,7 +1069,7 @@ field of an instance, on an item of a list, on a value of a map, on a value that
 thrown value whose type's body declares `Text()` and the text of a value that holds one, `From` of a `flags` type, the
 name of a `flags` type that starts with no capital, a number of a `flags` name that is no literal and no call without arguments,
 past the range of a `long`, followed by an operator, which the C# checker folds, or a call without arguments of a name that is
-no function of the file taking none and giving a value, or that is overloaded, `with` on a value laid out as a block, with its `{` on a line after it,
+no function of the file taking none and giving a value, or that is overloaded, `with` with its `{` on a line after it,
 with a field named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
 the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), of a class with a base or with classes derived
 from it `prot`, a field in the body and a `static` member, a method with the name of one of a base and other
@@ -1187,8 +1193,12 @@ after it read it: the count of its holders, the count of its items, the count it
 A `data` type that holds a value of its own type through its fields and the cases of the unions among them is a block with a
 count, as the C# emitter's `Layout` decides it (D10): its value is the address of its block, `%"stage1.d.Name"` a name of `ptr`,
 and the block, `%"stage1.b.Name"`, holds the count of its holders, the number of its type and its fields, made by the runtime's
-`Allocate` with one count, the maker's; stage 1 numbers those types first, as the C# emitter does, and reads the number nowhere,
-since no `data` type it reads derives from another. One that holds itself through a list alone is a plain value, whose list holds its
+`Allocate` with one count, the maker's; stage 1 numbers those types first, as the C# emitter does. A `data`
+type that derives from another, or from which one derives, is such a block whatever its fields hold (D6, D10), its base's fields first, and
+what differs by the type a block holds branches on that number: the end of the block, its copy, its text, its `==`, the fields of its
+body computed again after `with`, an arm of a type that derives, and a call of a `virtual` method that a type under the receiver's
+overrides, which any other call names directly. The value of such a type without fields is a constant block, `@"stage1.unit.Name"`,
+whose count carries the highest bit and is changed by no holder (D8). One that holds itself through a list alone is a plain value, whose list holds its
 values in a block of its own. A `T?` of a list, of such a block or of an instance of a class is the address alone, a name of
 `ptr` whose line stands before every structure, its `null` an address no value of `T` has, 1 for a list and 0 for the others,
 whose case it reads by a comparison with that address, as the C# emitter's `Layout.Niche` lays it out (N1, section 4, the owner,

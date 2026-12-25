@@ -121,6 +121,10 @@ Value | Fail Load(Emit e, Name n) {
         // K7: a field of the instance by its name alone (`knowledge/a-name-without-a-variable-may-be-a-field.md`)
         Readable(e, n.Id, n.Line)
         self = This(e)
+        if Hidden(e, e.Class, TheRecord(e, e.Class).Fields[field]) {
+            return Fail(n.Line, "not-visible", NotVisible(e.Class, n.Id))
+        }
+
         if !IsClass(e, self.Type) {
             // D16: a field of the `data` value a method runs on, read from it as a member of a `data` value is, in a `mut` method with a
             // count of its own (Placed)
@@ -143,6 +147,10 @@ Value | Fail Load(Emit e, Name n) {
         }
 
         if e.RecordAt.ContainsKey(n.Id) && TheRecord(e, n.Id).Fields.Count == 0 && !TheRecord(e, n.Id).Class {
+            if IsKin(e, RecordType(n.Id)) {
+                return Value(RecordType(n.Id), Unit(n.Id), true)
+            }
+
             return Value(RecordType(n.Id), "zeroinitializer", true)
         }
 

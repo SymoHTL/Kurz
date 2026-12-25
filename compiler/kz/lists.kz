@@ -215,8 +215,9 @@ Value | Fail NewList(Emit e, Call c) {
 // M11: `[a, b, c]`, its items run in order, each counted and held by the statement, which hands it to the list, then one block
 // with room for all of them, as the C# emitter's `EmitListLiteral` makes it. The literal takes the list type that stands there, or
 // the one list type among the cases of a union that stands there, and each item is read under its item type, an item of another
-// type `type-mismatch`; where no list type stands, the items give it, `[]` and items of no one type `cannot-infer`. Items of
-// two integer types, a `byte` among them, and of a union beside another type are not read.
+// type `type-mismatch`; where no list type stands, the items give it, the base where `data`
+// types derive from one among them (T27, D6), `[]` and items of no one type `cannot-infer`. Items of two integer types, a
+// `byte` among them, and of a union beside another type are not read.
 Value | Fail ListLiteral(Emit e, Call c, Type want) {
     mut Type type = NoType()
     if IsList(want) {
@@ -284,13 +285,29 @@ Value | Fail ListLiteral(Emit e, Call c, Type want) {
             }
         }
 
+        // T27, D6: items of `data` types of which one is the base of the others have the base's
+        mut types = List<Type>()
         for v in values {
-            if v.Type != item {
-                if numbers || unions {
-                    return Unsupported(c.Line, "a list of items of more than one type where no list type stands")
-                }
+            types.Add(v.Type)
+        }
 
-                return Fail(c.Line, "cannot-infer", "the items of the list have no one type where no list type stands (M11, T27)")
+        for t in types {
+            if !AllAre(e, types, item) && AllAre(e, types, t) {
+                item = t
+            }
+        }
+
+        if !AllAre(e, types, item) {
+            if numbers || unions {
+                return Unsupported(c.Line, "a list of items of more than one type where no list type stands")
+            }
+
+            return Fail(c.Line, "cannot-infer", "the items of the list have no one type where no list type stands (M11, T27)")
+        }
+
+        for i in 0..<values.Count {
+            if types[i] != item {
+                values[i] = Coerce(e, values[i], item, c.Line)
             }
         }
 
