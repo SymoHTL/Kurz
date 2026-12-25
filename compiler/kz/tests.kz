@@ -54,7 +54,27 @@ test "a call by name, `mut` or `if` in the place of a block is braces-required, 
     check(Verdict("x = 1\nif x == 1 mut y = 2\n") == "2 braces-required")
     check(Verdict("x = 1\nwhile x == 1 if x == 1 \{\n    print(x)\n}\n") == "2 braces-required")
     check(Verdict("int F(int n) requires n > 0 \{\n    return n\n}\nprint(F(1))\n") == "1 not supported")
-    check(Verdict("test \"a\" skip \"why\" \{\n    check true\n}\n") == "1 not supported")
+    check(Verdict("test \"a\" fast \{\n    check true\n}\n") == "1 braces-required")
+}
+
+test "the words after a test's name stand in any order, each once (Y16, Y18, Y27)" {
+    block = " \{\n    check true\n}\n"
+    for words in ["within 2s", "skip \"why\"", "tags fast, unit", "within 1.5min tags slow skip \"why\"", "tags print, args", "skip \"why\" tags slow within 3ms", "tags slow skip \"why\""] {
+        check(Verdict("test \"a\" {words}{block}") == "ok true")
+    }
+
+    for words in ["tags a within 1s tags b", "within 1s within 2s", "skip \"a\" skip \"b\"", "tags", "tags a,", "tags a, a", "tags skip \"why\"", "tags rows", "tags if", "skip", "skip \"\"", "skip \"\{1}\"", "within", "within x", "within -x"] {
+        check(Verdict("print(1)\ntest \"a\" {words}{block}") == "2 syntax")
+    }
+
+    check(Verdict("test \"a\" tags fast slow{block}") == "1 braces-required")
+    check(Verdict("test \"a\" within 5{block}") == "1 type-mismatch")
+    check(Verdict("test \"a\" within 1.5{block}") == "1 type-mismatch")
+    check(Verdict("test \"a\" within 0s{block}") == "1 bound-not-positive")
+    check(Verdict("test \"a\" within -2s{block}") == "1 bound-not-positive")
+    check(Verdict("test \"a\" within 2s.TotalSeconds{block}") == "1 not supported")
+    // the words are names everywhere else
+    check(Verdict("within = 1\ntags = 2\nskip = 3\nprint(within + tags + skip)\n") == "ok true")
 }
 
 test "an arm of else gives a count with a unit, and a write of an item gives no value (O5)" {

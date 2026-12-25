@@ -91,6 +91,10 @@ int | Fail Jumped(Emit e, string word, string label, string way, int line) {
             return Fail(line, "break-outside-loop", "`{word}` with no label in a `while`'s condition, which each round reads (C7, C12, O5)")
         }
 
+        if e.Loops[e.Loops.Count - 1].Kind == 3 {
+            return Unsupported(line, Unrolled(word))
+        }
+
         return e.Loops.Count - 1
     }
 
@@ -103,8 +107,15 @@ int | Fail Jumped(Emit e, string word, string label, string way, int line) {
         return Fail(line, "unknown-label", "`{word} {label}` names a label that no loop around it carries (C12)")
     }
 
+    if e.Loops[at].Kind == 3 {
+        return Unsupported(line, Unrolled(word))
+    }
+
     return at
 }
+
+// T33: a loop over the fields of a type is written once for each, with no loop left to leave, as the C# checker says it.
+string Unrolled(string word) => "`{word}` of a loop over the fields of a type (T33)"
 
 // The label of the IR a jump goes to: `way`, which the code around it was given, for the innermost loop, whose jumps a guarded block's
 // function takes by labels of its own (EmitGuarded), and `own`, the loop's, for one further out or from the condition of a `while`; out of a

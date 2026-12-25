@@ -28,10 +28,13 @@ public sealed class CommandTests : IDisposable
     public void Dispose() => Directory.Delete(root, recursive: true);
 
     /// <summary>Runs <c>kurz</c> with the arguments given; its exit code and both streams.</summary>
-    internal static (int Code, string Output, string Error) Kurz(params string[] arguments)
+    internal static (int Code, string Output, string Error) Kurz(params string[] arguments) => KurzWithin(TimeSpan.FromMinutes(2), arguments);
+
+    /// <summary>As above, ended where it gave no answer within the limit given.</summary>
+    internal static (int Code, string Output, string Error) KurzWithin(TimeSpan limit, params string[] arguments)
     {
         Assert.True(File.Exists(Dll), $"the command is not built beside the suite: {Dll}");
-        return Processes.Capture(Host, [Dll, .. arguments], null, TimeSpan.FromMinutes(2));
+        return Processes.Capture(Host, [Dll, .. arguments], null, limit);
     }
 
     /// <summary>Runs the command line in this process with the search given; its exit code and both streams.</summary>

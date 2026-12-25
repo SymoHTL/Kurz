@@ -66,6 +66,11 @@ too:
   4800, and 4500 + 120 + 1200 = 5820 s of 6000). The cost: a run that hangs ends at 100 minutes in
   `gates` in place of 80, and at 80 in the other two in place of 65.
 
+The limit of one command inside a test is grown into the same way. On 2026-12-25 the Windows job ended
+`SelfHostTests.Stage_1_s_own_tests_pass_under_kurz_test` with "gave no answer within" its 2 minutes (run
+51806346536): it runs `kurz test` on the compiler written in Kurz, which builds that compiler and starts a
+process for each of its test blocks, 429 at that head. It has a limit of its own, 10 minutes, since then.
+
 Each change that adds tests moves every job that runs the gate closer to its limit, and each that
 adds red proofs moves the `gates` job, the one that replays them; so the failure comes back more
 often, on heads that have nothing to do with it, and on a slow runner first.

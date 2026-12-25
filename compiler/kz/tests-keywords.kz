@@ -198,13 +198,146 @@ test "a name slot the template reads stands for what the use's name names (J7)" 
     check(Verdict("keyword k <name t> \{\n    mut t = 1\n    print(t)\n}\n") == "2 not supported")
 }
 
+test "a keyword's use as an expression has the value its template ends in (J11)" {
+    // the pattern's end is the use's, a slot at it takes the whole expression, and an empty pattern is the word alone
+    check(Verdict("keyword k <int n> \{\n    m = n * 2\n    m\n}\nprint(k 3)\n") == "ok true")
+    check(Verdict("keyword k <block b> \{\n    b\n    1\n}\nv = k \{\n    print(2)\n} + 1\nprint(v)\n") == "ok true")
+    check(Verdict("keyword k \{\n    7\n}\nint F() \{\n    return k - 1\n}\nmut long n = k\nn = k + n\nprint(F() + n)\n") == "ok true")
+    check(Verdict("int F(int n) => n\nkeyword k <int n> \{\n    F(n)\n}\nk 3\nprint(k 3)\n") == "ok true")
+    check(Verdict("keyword k <name c> \{\n    c.Count + 1\n}\nxs = [1, 2]\nprint(k xs)\n") == "ok true")
+    check(Verdict("keyword k \{\n    loop \{\n        break 4\n    }\n}\nk\nprint(k)\n") == "ok true")
+    // its type is the last expression's, against the type that stands around the use
+    check(Verdict("keyword k <int n> \{\n    n * 2\n}\nstring s = k 3\nprint(s)\nprint(s)\n") == "4 type-mismatch")
+    check(Verdict("keyword k \{\n    700\n}\nbyte b = k\nprint(b)\nprint(b)\n") == "4 constant-overflow")
+    // an error of the last expression is the declaration's
+    check(Verdict("data P(int X)\nkeyword k <int n> \{\n    P(n).Y\n}\nprint(1)\n") == "3 unknown-name")
+    check(Verdict("keyword k \{\n    null\n}\nprint(1)\n") == "2 type-mismatch")
+}
+
+test "a use as an expression whose template gives no value is refused at the use (J11, O10, C11)" {
+    check(Verdict("keyword k <int n> \{\n    m = n\n}\nx = k 2\nprint(x)\n") == "4 keyword-place")
+    check(Verdict("keyword k <block b> \{\n    b\n}\nx = k \{\n    print(1)\n}\nprint(x)\n") == "4 keyword-place")
+    check(Verdict("keyword k <int n> \{\n    print(n)\n}\nx = k 1\nprint(x)\nprint(x)\n") == "4 syntax")
+    check(Verdict("void F(int n) \{\n    print(n)\n}\nkeyword k <int n> \{\n    F(n)\n}\nx = k 1\nprint(x)\nprint(x)\n") == "7 syntax")
+    check(Verdict("keyword k \{\n    loop \{\n        break\n    }\n}\nx = k\nprint(x)\nprint(x)\n") == "6 syntax")
+    // a value alone is no statement (F5)
+    check(Verdict("keyword k <int n> \{\n    n + 1\n}\nk 3\n") == "4 syntax")
+}
+
+test "a use as an expression that its statement does not evaluate first is not read (J11, M7)" {
+    k = "keyword k <block b> \{\n    b\n    1\n}\nkeyword seven \{\n    7\n}\nmut n = 5\n"
+    check(Verdict("{k}print(k \{\n    n = 9\n} + n)\n") == "ok true")
+    check(Verdict("{k}print(n + k \{\n    n = 9\n})\n") == "9 not supported")
+    check(Verdict("{k}xs = [seven, 2]\nprint(xs.Count + n)\n") == "9 not supported")
+    // in a header, in a hole, a block with a jump or an end, a template that ends in another's use, a value that can hold a function
+    check(Verdict("{k}if seven > n \{\n    print(1)\n}\n") == "9 not supported")
+    check(Verdict("{k}print(\"\{seven}\")\n") == "9 not supported")
+    check(Verdict("{k}for i in 0..<2 \{\n    n = k \{\n        break\n    }\n}\n") == "11 not supported")
+    check(Verdict("{k}int F() \{\n    v = k \{\n        return 2\n    }\n    return v\n}\nprint(F() + n)\n") == "10 not supported")
+    check(Verdict("{k}keyword more \{\n    seven\n}\nprint(more)\n") == "12 not supported")
+    check(Verdict("{k}keyword f <int a> \{\n    () => a\n}\ng = f 3\nprint(g())\n") == "12 not supported")
+    // a word that names a parameter is a name
+    check(Verdict("{k}f = (seven) => 1\n") == "9 not supported")
+    check(Verdict("{k}void F(seven a) \{\n    print(1)\n}\n") == "9 not supported")
+}
+
+test "a type slot takes the type the values of a use give it (J2, J5)" {
+    // each use its own, from a value, a list, a nullable type and a literal beside a value
+    check(Verdict("keyword k <type K> <K x> \{\n    List<K> xs = [x, x]\n    xs\n}\nys = k 3\nprint(ys[0] + 1)\nzs = k \"a\"\nprint(zs[1])\n") == "ok true")
+    check(Verdict("keyword k <type K> <type V> <List<K> ks> to <V v> \{\n    Map<string, V> m = Map<string, V>()\n    print(m.Count + ks.Count)\n    V w = v\n    print(\"\{ks.Count}\")\n    x = [w]\n    print(x.Count)\n}\nk [1] to true\nk [\"a\"] to 2\n") == "ok true")
+    check(Verdict("keyword k <type K> <K a> and <K b> \{\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\nx = 1\nk 2 and x\nk 1 and 2.5\n") == "ok true")
+    check(Verdict("keyword k <type K> <K? a> \{\n    K? b = a\n    print(b == null)\n}\nint? n = 3\nk n\nk 4\n") == "ok true")
+    // two types, no type, and a value the place around the use does not take
+    check(Verdict("keyword k <type K> <K a> and <K b> \{\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\nk 1 and \"a\"\n") == "5 type-mismatch")
+    check(Verdict("class A(string N) \{\n}\nclass B(string N) : A(N) \{\n}\nkeyword k <type K> <K a> and <K b> \{\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\nk A(\"a\") and B(\"b\")\n") == "9 type-mismatch")
+    check(Verdict("keyword k <type K> <List<K> xs> \{\n    print(xs.Count)\n}\nk []\n") == "4 cannot-infer")
+    check(Verdict("keyword k <type K> <K n> \{\n    n\n}\nstring s = k 3\nprint(s)\nprint(s)\n") == "4 type-mismatch")
+    // in a generic function, and a call of one in the template
+    check(Verdict("int Many<T>(List<T> xs) => xs.Count\nvoid F<T>(T x) \{\n    k x\n}\nkeyword k <type K> <K n> \{\n    print(Many<K>([n]))\n}\nF(1)\nF(\"a\")\n") == "ok true")
+}
+
+test "a type slot is a type parameter with no limit in the template, whose name is its own (J2, J7, J8)" {
+    check(Verdict("keyword k <type K> <K x> \{\n    K y = x\n    print(y == x)\n}\nk 1\n") == "3 type-mismatch")
+    check(Verdict("keyword k <type K> <K x> \{\n    K y = x\n    print(y)\n}\nk 1\n") == "3 no-text")
+    check(Verdict("keyword k <type K> <K x> \{\n    K y = x\n    print(y.ToUpper())\n}\nk \"a\"\n") == "3 unknown-name")
+    // the block of the use reads the file's type of that name
+    check(Verdict("data K(int N)\nkeyword k <type K> <K x> <block b> \{\n    List<K> xs = [x]\n    b\n    print(xs.Count)\n}\nk 5 \{\n    K a = K(7)\n    print(a.N)\n}\nK c = K(8)\nprint(c.N)\n") == "ok true")
+    check(Verdict("keyword k <type K> <K x> \{\n    K = 1\n    List<K> xs = [x]\n    print(xs.Count + K)\n}\nk 1\n") == "2 redeclared")
+    check(Verdict("keyword k <type int> <int x> \{\n    print(x)\n}\nk 1\n") == "1 reserved-word")
+    // named by no expression slot, and between two of them
+    check(Verdict("keyword k <type K> <int x> \{\n    List<K> xs = []\n    print(x + xs.Count)\n}\nk 1\n") == "1 syntax")
+    check(Verdict("keyword k <K a> <type K> <K b> \{\n    List<K> xs = [a, b]\n    print(xs.Count)\n}\n") == "1 syntax")
+    // a limit, one in an optional part, one read as a type or in a hole
+    check(Verdict("keyword k <type K: Named> <K x> \{\n    print([x].Count)\n}\n") == "1 not supported")
+    check(Verdict("keyword k <int n> [and <type K> <K x>] \{\n    print(n)\n}\n") == "1 not supported")
+    check(Verdict("keyword k <type K> <K x> \{\n    print([x].Count)\n    print(K(1))\n}\n") == "3 not supported")
+    check(Verdict("keyword k <type K> <K x> \{\n    print([x].Count)\n    print(\"\{K}\")\n}\n") == "3 not supported")
+}
+
+test "the uses of a keyword fill the list its declaration names, read-only data in the order of the file (J12)" {
+    n = "keyword n <int a> into xs \{\n    a\n}\n"
+    // two keywords, uses before the list's declaration, a name bound in the template, and no use at all
+    text = "{n}keyword m <int a> into xs \{\n    b = a\n    b\n}\nm 1\nList<int> xs\nn 2\nm -4\nprint(xs.Count)\n"
+    check(Writes(text, "private unnamed_addr constant \{ i64, i32, i32, [3 x i32] } \{ i64 -9223372036854775808, i32 3, i32 3, [3 x i32] [i32 1, i32 2, i32 -4] }"))
+    none = "{n}List<int> xs\nprint(xs.Count)\n"
+    check(Verdict(none) == "ok true" && !Writes(none, "stage1.entries"))
+    // a `data` value with an argument by name and a default, a duration, and a lambda that captures nothing
+    check(Verdict("data P(int X, int Y = 7)\nkeyword p <int x> into ps \{\n    P(X: x)\n}\nList<P> ps\np 1\nprint(ps[0].Y)\n") == "ok true")
+    check(Verdict("keyword d <duration t> into ts \{\n    t\n}\nList<duration> ts\nd 5s\nprint(ts[0])\n") == "ok true")
+    check(Verdict("keyword f <(int) => int g> into fs \{\n    g\n}\nList<(int) => int> fs\nf x => x + 1\nfor g in fs \{\n    print(g(4))\n}\n") == "ok true")
+    // the list changes through no name of it
+    check(Verdict("{n}List<int> xs\nxs.Add(3)\nprint(xs.Count)\n") == "5 mut-required")
+    check(Verdict("{n}List<int> xs\nxs = [2]\nprint(xs.Count)\n") == "5 assign-immutable")
+    check(Verdict("{n}List<int> xs\nn \"a\"\nprint(xs.Count)\n") == "5 type-mismatch")
+}
+
+test "an entry is a value the build computes, of a use that stands alone at the top level (J12)" {
+    n = "keyword n <int a> into xs \{\n    a\n}\n"
+    // the list: `mut`, of another type, with a value, declared nowhere
+    check(Verdict("{n}mut List<int> xs\nprint(1)\n") == "4 keyword-entry")
+    check(Verdict("{n}int xs\nprint(1)\n") == "4 keyword-entry")
+    check(Verdict("{n}List<int> xs = [1]\nprint(xs.Count)\n") == "1 keyword-entry")
+    check(Verdict("{n}print(1)\n") == "1 keyword-entry")
+    // the use: in a block, as a value
+    check(Verdict("{n}List<int> xs\nif xs.Count == 0 \{\n    n 1\n}\n") == "6 keyword-entry")
+    check(Verdict("{n}List<int> xs\ny = n 1\nprint(xs.Count + y)\n") == "5 keyword-entry")
+    // the value: a call, a variable, a lambda that captures
+    check(Verdict("int F() => 1\n{n}List<int> xs\nn F()\nprint(xs.Count)\n") == "6 keyword-entry-value")
+    check(Verdict("k = 1\n{n}List<int> xs\nn k\nprint(xs.Count)\n") == "6 keyword-entry-value")
+    check(Verdict("k = 1\nkeyword f <(int) => int g> into fs \{\n    g\n}\nList<(int) => int> fs\nf x => x + k\nprint(fs.Count)\n") == "6 keyword-entry-value")
+    // the template ends in no value, whether or not a use follows
+    check(Verdict("keyword n <int a> into xs \{\n    print(a)\n}\nList<int> xs\nprint(xs.Count)\n") == "1 keyword-place")
+    check(Verdict("void G(int a) \{\n}\nkeyword n <int a> into xs \{\n    G(a)\n}\nList<int> xs\nprint(xs.Count)\n") == "3 keyword-place")
+    // a keyword's word as a variable of a template (J9)
+    check(Verdict("keyword n <int a> into xs \{\n    n = a\n    n\n}\nList<int> xs\nprint(xs.Count)\n") == "2 reserved-word")
+    // entries whose constant stage 1 does not write, and `into` before anything but a list at the pattern's end
+    check(Verdict("keyword n <int? a> into xs \{\n    a\n}\nList<int?> xs\nn 1\nprint(xs.Count)\n") == "5 not supported")
+    check(Verdict("data T<A>(A X)\nkeyword n <int a> into xs \{\n    T(a)\n}\nList<T<int>> xs\nn 1\nprint(xs.Count)\n") == "6 not supported")
+    check(Verdict("keyword n <type K> <K a> into xs \{\n    a\n}\nList<int> xs\nn 1\nprint(xs.Count)\n") == "5 not supported")
+    check(Verdict("keyword n <int a> into \{\n    print(a)\n}\n") == "1 not supported")
+}
+
+test "a label in a template keeps its name in every use (C12)" {
+    k = "keyword k <int n> \{\n    outer: for i in 0..<n \{\n        for j in 0..<n \{\n            if j == 1 \{\n                break outer\n            }\n            print(j)\n        }\n    }\n}\n"
+    check(Verdict("{k}k 3\nk 2\n") == "ok true")
+    check(Verdict("{k}outer: for q in 0..<2 \{\n    k 1\n    print(q)\n}\n") == "12 duplicate-label")
+    check(Verdict("{k}outer = 5\nk 1\nprint(outer)\n") == "12 label-shares-name")
+    check(Verdict("keyword k <block b> \{\n    outer: for i in 0..<2 \{\n        b\n    }\n}\nk \{\n    outer: for j in 0..<1 \{\n        print(j)\n    }\n}\n") == "7 duplicate-label")
+    // the value of a labelled `loop`, bound and as the template's own
+    check(Verdict("keyword k <int n> \{\n    x = outer: loop \{\n        break outer n\n    }\n    print(x)\n}\nk 3\n") == "ok true")
+    check(Verdict("keyword k <int n> \{\n    outer: loop \{\n        break outer n\n    }\n}\nx = k 3\nprint(x)\n") == "ok true")
+    // at the declaration, with no use
+    check(Verdict("keyword k <int n> \{\n    outer: print(n)\n}\n") == "2 label-not-loop")
+    check(Verdict("keyword k <int n> \{\n    n: for i in 0..<n \{\n        break n\n    }\n}\n") == "2 label-shares-name")
+    check(Verdict("keyword k <int n> \{\n    outer: for i in 0..<n \{\n        outer = 3\n        print(outer)\n    }\n}\n") == "2 not supported")
+    check(Verdict("keyword k <name t> \{\n    t: for i in 0..<3 \{\n        break t\n    }\n}\n") == "2 not supported")
+}
+
 test "the forms of a keyword stage 1 does not read are not supported at their line (J2, J6, J11, J12, J17)" {
     check(Verdict("keyword k <int n> [to <int m> [by2 <int s>]] \{\n    print(n)\n}\n") == "1 not supported")
     check(Verdict("keyword k <int... n> \{\n    print(n)\n}\n") == "1 not supported")
     check(Verdict("keyword k <int n> \"5\" \{\n    print(n)\n}\n") == "1 not supported")
-    check(Verdict("keyword k <type T> \{\n    print(1)\n}\n") == "1 not supported")
     check(Verdict("keyword k <int n> into2 <name t> \{\n    t = n\n}\n") == "2 not supported")
-    check(Verdict("keyword k <int n> \{\n    print(n)\n}\nx = k 1\n") == "4 not supported")
     check(Verdict("keyword k <int n> \{\n    print(n)\n}\nprint(\"\{k}\")\n") == "4 not supported")
     // a jump out of a block that the template runs in a loop of its own
     r = "keyword r <int n> <block b> \{\n    for i in 0..<n \{\n        b\n    }\n}\n"

@@ -722,6 +722,11 @@ Writable WritablePath(Emit e, string slot, List<Type> owners, List<int> indexes)
 data Writable(string Place, Value Block)
 
 void | Fail EmitDeclare(Emit e, Declare d) {
+    if IsEntries(d.Value) {
+        EmitEntries(e, d)
+        return
+    }
+
     Fresh(e, d.Id, d.Line)
     written = Resolve(e, d.Type, d.Line, false)
     value = Owned(e, Given(e, d.Value, written))
@@ -933,6 +938,10 @@ Value Strong(Emit e, Value v) {
 // O2, O4: a call whose result is an unnamed union, kept whole where the type that stands there keeps its cases (KeepsCases), and
 // unwrapped elsewhere (Unwrap), as the value of any other expression is.
 Value | Fail Kept(Emit e, Expr x, Type want) {
+    if Lowers(e, x) {
+        return Evaluate(e, x, want)
+    }
+
     mut v = Value(NoType(), "", false)
     match x {
         Call c => {
@@ -958,6 +967,11 @@ Value | Fail Kept(Emit e, Expr x, Type want) {
 // C8: the range's ends, start first, in their common type, the end before the start `reversed-range-at-run-time` before the
 // first round, and the loop's variable, immutable, in a scope with the block.
 void | Fail EmitFor(Emit e, For f) {
+    walked = FieldsOf(e, f)
+    if walked != "" {
+        return EmitFields(e, f, walked)
+    }
+
     if f.RangeLine == 0 {
         return EmitForIn(e, f)
     }

@@ -4,12 +4,14 @@
 // C# compiler make one copy of the code for each, with no copy of the syntax: every written type goes through Resolve by its name, which
 // reads a type parameter in the table of the copy (`Bound`).
 // A generic `data` type (`Data`) stands as the function that makes a value of it: its fields are the parameters, and its result is the type.
-// Its limits stand as parameters do, each by the name of its type parameter (Limits).
-data Generic(Function Of, List<string> Types, bool Data, List<Param> Limits)
+// Its limits stand as parameters do, each by the name of its type parameter (Limits). One that `Reads` its type (T33) is checked in its copies
+// alone; `Words` are the words of its text, which name what it calls (MayRead).
+data Generic(Function Of, List<string> Types, bool Data, List<Param> Limits, bool Reads, List<string> Words)
 
 // A copy of a generic function: the function with the types of its parameters and its result, named `Pick<int>`, and the type each type
-// parameter stands for, by its name.
-data Copy(Function Of, Map<string, string> Bound)
+// parameter stands for, by its name; the line of the call outside every copy that led to it, the place of the copy whose code calls it, -1
+// for none, how many copies stand between that call and it, and whether it reads its type (T33, T34).
+data Copy(Function Of, Map<string, string> Bound, int Line, int Parent, int Depth, bool Reads)
 
 // T34: a call in the body of a generic function that gives a type parameter of the function it calls, `To`, a type that names one of its own,
 // `From`, inside a larger one where it `Grows`; each is named by its function, `Pick T`.
@@ -58,7 +60,7 @@ List<string> | Fail ParseTypeParameters(Cursor c, mut List<Param> limits) {
     return names
 }
 
-// T19: a generic function of the file, whose tokens name no type parameter before `.` or `(`, which read its type (T33).
+// T19: a generic function of the file; one whose tokens name a member of a type parameter reads its type (T33).
 Generic | Fail ParseGeneric(Cursor c) {
     start = c.Pos
     typeToken = Peek(c)
@@ -75,22 +77,40 @@ Generic | Fail ParseGeneric(Cursor c) {
     }
 
     f = FunctionOf(c, typeToken, result, name)
+    mut reads = false
+    mut words = List<string>()
     for i in start..<c.Pos {
         t = c.Tokens[i]
-        if t.Kind == Tk.Word && Has(names, t.Text) && (IsSign(c.Tokens[i + 1], ".") || IsSign(c.Tokens[i + 1], "(")) {
+        if t.Kind == Tk.Word {
+            words.Add(t.Text)
+        }
+
+        if ReadsType(c.Tokens, i, names) {
+            if c.Tokens[i + 2].Text == "Make" {
+                return Unsupported(t.Line, "a value made of the fields of a type parameter (T33)")
+            }
+
+            reads = true
+        } else if t.Kind == Tk.Word && Has(names, t.Text) && (IsSign(c.Tokens[i + 1], ".") || IsSign(c.Tokens[i + 1], "(")) {
             return Unsupported(t.Line, "a type parameter read as a type in generic code (T33)")
         }
 
         if t.Kind == Tk.Template {
-            for word in HoleWords(t) {
-                if Has(names, word) {
-                    return Unsupported(t.Line, "a type parameter named in a hole of a string")
+            held = HoleWords(t)
+            words.AddRange(held)
+            for k in 0..<held.Count {
+                if Has(names, held[k]) {
+                    if k + 1 == held.Count || held[k + 1] != "Kind" {
+                        return Unsupported(t.Line, "a type parameter named in a hole of a string")
+                    }
+
+                    reads = true
                 }
             }
         }
     }
 
-    return Generic(f, names, false, limits)
+    return Generic(f, names, false, limits, reads, words)
 }
 
 // T19: a generic `data` type of the file, `data Pair<A, B>(A First, B Second)`; one with a body, with no fields or with a base is not read.
@@ -113,7 +133,7 @@ Generic | Fail ParseGenericData(Cursor c) {
     }
 
     whole = Named("{name.Text}<{string.Join(", ", names)}>")
-    return Generic(Function(word.Line, whole, name.Text, parameters, Block(List<Stmt>()), true, false), names, true, limits)
+    return Generic(Function(word.Line, whole, name.Text, parameters, Block(List<Stmt>()), true, false), names, true, limits, false, List<string>())
 }
 
 // T19, T20: how many tokens type arguments that start here stand on, `<int, string>` before a `(`, as the C# parser tells them from a
@@ -292,8 +312,25 @@ Function | Fail CopyFor(Emit e, Call c) {
     }
 
     if !e.CopyAt.ContainsKey(f.Id) {
+        mut line = c.Line
+        mut depth = 0
+        mut parent = -1
+        if e.Bound.ContainsKey("0 copy") {
+            line = ThisCopy(e).Line
+            parent = e.CopyAt[ThisCopy(e).Of.Id] ?? -1
+            depth = ThisCopy(e).Depth + 1
+        }
+
+        if depth > 64 {
+            return Unsupported(line, "a chain of more than 64 copies of generic functions (T34)")
+        }
+
+        if GrownOften(e, g, bound, parent) {
+            return Unsupported(line, "a chain of copies of `{g.Of.Id}`, each for a type that holds the one before (T34)")
+        }
+
         e.CopyAt[f.Id] = e.Copies.Count
-        e.Copies.Add(Copy(f, bound))
+        e.Copies.Add(Copy(f, bound, line, parent, depth, g.Reads))
     }
 
     return f
@@ -473,7 +510,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
     for k in 0..<types.Count {
         written = TypeName(f.Params[places[k]].Type)
         if types[k] != NoType() && !Has(g.Types, written) && !Unify(e, g.Types, mut bound, written, types[k]) {
-            return CannotInfer(c, g)
+            return TypesDiffer(c, g)
         }
     }
 
@@ -498,7 +535,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
             }
 
             if common == NoType() || !AllAre(e, known, common) {
-                return CannotInfer(c, g)
+                return TypesDiffer(c, g)
             }
 
             bound[t] = Argument(e, common, c.Line)
@@ -529,7 +566,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
                 }
 
                 if listed.ContainsKey(t) && listed[t] != TypeName(type) {
-                    return CannotInfer(c, g)
+                    return TypesDiffer(c, g)
                 }
 
                 listed[t] = Argument(e, type, c.Line)
@@ -562,7 +599,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
 
                     both = LiteralBoth(fixed, own)
                     if both == NoType() {
-                        return CannotInfer(c, g)
+                        return TypesDiffer(c, g)
                     }
 
                     fixed = both
@@ -579,6 +616,9 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
 
     return bound
 }
+
+// T27: two arguments that give one type parameter two types, which are `type-mismatch` for a type slot (J5).
+Fail TypesDiffer(Call c, Generic g) => IsUse(g) ? TwoTypes(c.Line) : CannotInfer(c, g)
 
 Fail CannotInfer(Call c, Generic g) => Fail(c.Line, "cannot-infer", "the arguments of `{g.Of.Id}` do not give each of its type parameters one type; the call writes them, `{g.Of.Id}<...>(...)` (T27)")
 
@@ -824,27 +864,9 @@ bool Unify(Emit e, List<string> names, mut Map<string, string> bound, string wri
 // known of (Generics) but its limits (Limited).
 void | Fail Drafts(Emit e) {
     for g in e.Generics {
-        mut bound = Map<string, string>()
-        for name in g.Types {
-            bound[name] = name
+        if !IsTemplate(g.Of) {
+            Draft(e, g)
         }
-
-        if g.Data {
-            mut fields = Saved(e)
-            Limited(fields, g)
-            fields.Bound = bound
-            Instance(fields, TypeName(g.Of.Type), g.Of.Line)
-            continue
-        }
-
-        // a copy of the emitter's state takes what the text needs, of which the module keeps nothing
-        draft = Saved(e)
-        Limited(draft, g)
-        f = Signature(draft, g, bound)
-        draft.Drafting = g.Of.Id
-        draft.Bound = bound
-        EmitFunction(draft, f)
-        e.Passed = draft.Passed
     }
 
     // T34: a type parameter that reaches itself through calls of which one makes it larger has copies without end
@@ -853,6 +875,56 @@ void | Fail Drafts(Emit e) {
             return Fail(p.Line, "growing-type-argument", "the call gives `{p.To.Split(" ")[0]}` a type larger than the `{p.From.Split(" ")[1]}` it is made from, and that type comes back to it, so each copy makes a larger one without end (T34)")
         }
     }
+}
+
+void | Fail Draft(Emit e, Generic g) {
+    mut bound = Map<string, string>()
+    for name in g.Types {
+        bound[name] = name
+    }
+
+    if g.Data {
+        mut fields = Saved(e)
+        Limited(fields, g)
+        fields.Bound = bound
+        Instance(fields, TypeName(g.Of.Type), g.Of.Line)
+        return
+    }
+
+    // a copy of the emitter's state takes what the text needs, of which the module keeps nothing
+    draft = Saved(e)
+    Limited(draft, g)
+    f = Signature(draft, g, bound)
+    draft.Drafting = g.Of.Id
+    draft.Bound = bound
+    reads = MayRead(e, g.Of.Id)
+    if reads && g.Limits.Count > 0 {
+        // T19 with T33: a copy that reads its type reaches the members of the limits alone, which a check of the copy's own type does not hold
+        return Unsupported(g.Of.Line, "a limit on a type parameter of a function that may read its type (T19, T33)")
+    }
+
+    if g.Reads {
+        // T33: its signature alone is checked on its text
+        for word in g.Words {
+            if e.GenericAt.ContainsKey(word) && e.Generics[e.GenericAt[word] ?? 0].Limits.Count > 0 {
+                // T19: such a call meets the limits by the type the text writes, which no copy holds
+                return Unsupported(g.Of.Line, "`{word}`, whose type parameter has a limit, in a function that reads its type (T19, T33)")
+            }
+        }
+
+        return
+    }
+
+    EmitFunction(draft, f) else {
+        Fail x => {
+            if x.Id != "" && reads {
+                return Unsupported(x.Line, "`{x.Id}` in a generic function that may pass its type parameter to one that reads its type (T33)")
+            }
+
+            return x
+        }
+    }
+    e.Passed = draft.Passed
 }
 
 // T34: whether a type argument holds the type parameter `from` inside a form of a type, a list or a `data` type among them, so that a copy
@@ -895,9 +967,10 @@ void | Fail CopiesOf(Emit e) {
     while at < e.Copies.Count {
         copy = e.Copies[at]
         e.Bound = copy.Bound
+        e.Bound["0 copy"] = copy.Of.Id
         EmitFunction(e, copy.Of) else {
             Fail x => {
-                if x.Id == "" {
+                if x.Id == "" || (copy.Reads && x.Id != "unused-variable" && x.Id != "missing-return") {
                     return x
                 }
 

@@ -696,6 +696,7 @@ Bytes | Fail Generated(Emit e, Program program) {
         // R11: nor does an `asm` in a test count as one of the module, which a build for 64-bit Arm refuses
         built = e.AsmLine
         e.InTest = true
+        CheckBound(e, test.Bound)
         EmitFunction(e, test)
         e.InTest = false
         e.AsmLine = built
@@ -748,7 +749,8 @@ Bytes | Fail Generated(Emit e, Program program) {
     e.Globals = ""
     out = "{addresses}{out}"
     if linked {
-        // the runtime's types the module names: a string's, which its code writes, and those its declarations name
+        // the runtime's types the module names: a string's, which its code writes, and those its declarations name; before the constants,
+        // since clang refuses one of a type that is defined after it, a list keywords fill with lambdas (J12)
         mut texts = List<string>()
         texts.Add("%kz.str")
         for i in 0..<e.Used.Count {
@@ -759,7 +761,7 @@ Bytes | Fail Generated(Emit e, Program program) {
             texts.Add("%kz.fn")
         }
 
-        out = "{out}{TypesNamed(e.Rt, texts)}"
+        out = "{TypesNamed(e.Rt, texts)}{out}"
     }
 
     for i in 0..<e.Used.Count {

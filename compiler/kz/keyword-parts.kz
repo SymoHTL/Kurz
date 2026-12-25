@@ -87,6 +87,12 @@ void | Fail SlotsEnd(List<PatternPart> found) {
         mut j = i + 1
         while j < found.Count {
             next = found[j]
+            if next.Kind == 5 {
+                // a use writes nothing for a type slot
+                j = j + 1
+                continue
+            }
+
             if next.Kind == 1 || (next.Kind == 0 && (next.Id == "else" || next.Id == "with")) || (next.Kind == 4 && GoesOn(next.Id)) {
                 return Fail(next.Line, "syntax", "nothing ends the expression slot before it (J2)")
             }
@@ -319,47 +325,53 @@ void | Fail ReadSets(Cursor c, Keyword k, Map<string, string> renames, Map<strin
                 continue
             }
 
-            mut body = ReadSet(c, k, left, renames, fills, given)
-            mut params = List<Param>()
-            for e in k.Pattern {
-                if e.Kind == 1 && !left.Contains(e.Part) {
-                    params.Add(Param(e.Line, e.Type, renames[e.Id] ?? "", false))
-                }
-            }
-
-            mut id = "keyword {k.Word}"
-            if count > 0 {
-                id = "template {k.Word} {set}"
-            }
-
-            if ReadsName(k, left) {
-                k.Needed.Add(SetName(k.Moving, left))
-                if count > 0 {
-                    continue
-                }
-
-                body = Block(List<Stmt>())
-            }
-
-            k.Checks.Add(Function(k.Line, Prim("void"), id, params, body, false, false))
+            KeepSet(k, set, left, renames, ReadSet(c, k, left, renames, fills, given))
         }
+    }
+}
+
+// The function one set of the parts left out, the set's number and its parts, is read as, among the keyword's: a function of its own, off the
+// path the templates nest through (ParseStatement).
+void KeepSet(Keyword k, int set, List<int> left, Map<string, string> renames, Block read) {
+    mut params = List<Param>()
+    for e in k.Pattern {
+        if e.Kind == 1 && !left.Contains(e.Part) {
+            params.Add(Param(e.Line, Reworded(e.Type, renames), renames[e.Id] ?? "", false))
+        }
+    }
+
+    mut id = "keyword {k.Word}"
+    if left.Count > 0 {
+        id = "template {k.Word} {set}"
+    }
+
+    mut body = read
+    if ReadsName(k, left) {
+        k.Needed.Add(SetName(k.Moving, left))
+        if left.Count > 0 {
+            return
+        }
+
+        body = Block(List<Stmt>())
+    }
+
+    made = Function(k.Line, Prim("void"), id, params, body, false, false)
+    types = SlotTypes(k, renames)
+    if types.Count > 0 {
+        k.Drafts.Add(Generic(made, types, false, List<Param>(), false, List<string>()))
+    } else {
+        k.Checks.Add(made)
     }
 }
 
 Block | Fail ReadSet(Cursor c, Keyword k, List<int> left, Map<string, string> renames, Map<string, int> fills, List<Block> given) {
     tokens = Standing(Grouped(k, left), renames, 0)
     // J8: one level deep, wherever the use stands that reads it first
-    body = TemplateBlock(c, tokens, fills, given, 1) else {
-        Fail f => {
-            if f.Text.StartsWith("a conditional is no statement") {
-                return Unsupported(f.Line, "a keyword's template that ends in a value")
-            }
-
-            return f
-        }
+    if k.Into != "" {
+        return EndsInEntry(k, TemplateBlock(c, tokens, fills, given, 1, 3))
     }
 
-    return body
+    return TemplateBlock(c, tokens, fills, given, 1, 0)
 }
 
 // Whether the function is one a keyword's declaration is read as (ReadSets), whose name no program can write.
@@ -368,8 +380,10 @@ bool IsTemplate(Function f) => f.Id.StartsWith("keyword ") || f.Id.StartsWith("t
 // J2, E1: the templates are read before the code that uses them, so that an error of one is its declaration's; a build emits none, so their
 // text leaves the module, as a test's does.
 void | Fail EmitTemplates(Emit e) {
+    mut drafted = 0
     for f in e.Functions {
         if IsTemplate(f) {
+            DraftTemplates(e, mut drafted, f.Line)
             code = e.Code
             built = e.AsmLine
             e.Code = ""
@@ -378,6 +392,8 @@ void | Fail EmitTemplates(Emit e) {
             e.Code = code
         }
     }
+
+    DraftTemplates(e, mut drafted, 0)
 }
 
 // J7: a template that reads a name slot is read whole at a use alone, so a set of its parts that no use of the file writes is not read.

@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1009;
+    private static readonly int Floor = 1056;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -132,6 +132,13 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     private static readonly TimeSpan CheckLimit = TimeSpan.FromMinutes(2);
 
     private static readonly TimeSpan BuildLimit = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Section 2 (issue 763): the limit of <c>kurz test</c> on stage 1's own tests, which builds stage 1 with them and runs each in a process
+    /// of its own, so that its time grows with every test block: it met 2 minutes in run 51806346536 of <c>compiler-windows</c>, beside the
+    /// suite's other tests. The limit ends a hang and measures no speed.
+    /// </summary>
+    private static readonly TimeSpan OwnTestsLimit = TimeSpan.FromMinutes(10);
 
     private static string CorpusDirectory => Path.Combine(CorpusTests.Root, "corpus");
 
@@ -3027,7 +3034,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     [Fact]
     public void Stage_1_s_own_tests_pass_under_kurz_test()
     {
-        var (code, written, error) = CommandTests.Kurz("test", Path.Combine(CorpusTests.Root, Stage1.SourcePath));
+        var (code, written, error) = CommandTests.KurzWithin(OwnTestsLimit, "test", Path.Combine(CorpusTests.Root, Stage1.SourcePath));
         var lines = Toolchain.Lines(written);
         Assert.Equal("", error);
         Assert.NotEmpty(lines);
@@ -3417,13 +3424,18 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// Stage 1's <c>check</c> of the cases, a chunk of paths of one set of grants (<see cref="Allow"/>) at a time, in the corpus directory, so that its lines name a case by its path
     /// there; a case it writes no line for reads clean. A check that ends otherwise than with 0 and no line or 1 and a line for each case it
     /// stopped at, a line in neither form and a line of a case it was not given are failures, and the chunk's cases get no verdict.
+    /// On x86-64 Linux it runs under a stack limit of 1 MiB, the main thread's stack on Windows, so that a recursion that overflows it there is
+    /// red here too (issue 958).
     /// </summary>
     private Dictionary<string, Checked> Check(IReadOnlyList<string> cases, List<string?> failures)
     {
         var verdicts = new Dictionary<string, Checked>(StringComparer.Ordinal);
         foreach (var chunk in cases.GroupBy(c => string.Join(' ', Allow(c)), StringComparer.Ordinal).SelectMany(g => g.Chunk(Chunk)))
         {
-            var (code, written, error) = Processes.Capture(stage1.Executable, ["check", "--runtime", stage1.TestIr, .. Allow(chunk[0]), .. chunk], CorpusDirectory, CheckLimit);
+            string[] words = ["check", "--runtime", stage1.TestIr, .. Allow(chunk[0]), .. chunk];
+            var (code, written, error) = OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64
+                ? Processes.Capture("/bin/sh", ["-c", "ulimit -s 1024 && exec \"$@\"", "sh", stage1.Executable, .. words], CorpusDirectory, CheckLimit)
+                : Processes.Capture(stage1.Executable, words, CorpusDirectory, CheckLimit);
             var lines = Toolchain.Lines(error);
             var found = new Dictionary<string, Checked>(StringComparer.Ordinal);
             var sound = code is 0 or 1 && (code == 0) == (lines.Count == 0) && written.Length == 0;

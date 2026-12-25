@@ -3,6 +3,10 @@
 // the calls among its values end what was known as they run (D5). A call that runs no code of the program and assigns no field, which
 // its own reading marks (`e.Quiet`, Quieted), ends what was known of the paths through a `weak` reference alone (QuietRan).
 Value | Fail EmitCall(Emit e, Call c) {
+    if IsFieldGet(e, c) {
+        return Unsupported(c.Line, "`{Root(c.Args[0])}.Get` of a loop over the fields of a type here (T33)")
+    }
+
     taken = e.Takes.Count
     v = CallOf(e, c)
     if e.Takes.Count > taken && !CanKeep(e, v.Type) {
@@ -372,8 +376,9 @@ Expr Unmarked(Expr a) {
 // `static` field's (K18), a property's (K7), the name of a C function's (R17), `!`'s, a comparison's and `&&`'s and `||`'s, integer
 // arithmetic's (T8, T28), a raw pointer's and what it points to (R10, R14), a count's, an item's, and the result of a call (CallType); `NoType()` for every other argument, a value that may be `null` and a
 // call's whole result among them (O4).
-Type ArgumentType(Emit e, Expr x) {
+Type ArgumentType(Emit e, Expr written) {
     mut type = NoType()
+    x = Lowered(e, written)
     match x {
         Num n => {
             if n.Digits != "" {

@@ -133,7 +133,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
         n = TypeLength(c, 0)
         if c.Words.Starts.ContainsKey("{c.Pos}") {
             spans.Add(c.Pos)
-            checks = DeclareKeyword(c)
+            checks = DeclareKeyword(c, mut generics)
             functions.AddRange(checks)
             spans.Add(c.Pos)
         } else if IsWord(t, "test") && IsString(PeekAt(c, 1)) {
@@ -202,6 +202,14 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
             g = ParseGeneric(c)
             generics.Add(g)
             spans.Add(c.Pos)
+        } else if StartsFilled(c) {
+            s = ParseFilled(c)
+            items.Add(s)
+        } else if StartsEntry(c) {
+            start = c.Pos
+            ParseEntry(c, parts)
+            names = NamesArgs(c, start)
+            args = args || names
         } else {
             start = c.Pos
             s = ParseStatement(c)
@@ -224,7 +232,8 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     }
 
     ReadNames(c)
-    return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics)
+    whole = TakeEntries(c, items)
+    return Program(functions, records, enums, unions, Block(whole), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics)
 }
 
 // K21: whether `closed` stands `ahead` tokens on before a class or an interface; another `closed` is a name (L12).
@@ -514,13 +523,77 @@ Function | Fail ParseTest(Cursor c, mut Map<string, int> named, List<FilePart> p
     }
 
     named[name.Text] = t.Line
-    if IsName(Peek(c)) {
-        // Y18, Y27: `skip`, `tags` and the other words of a test's header, which stage 1 does not read, stand before the block
-        return Unexpected(Peek(c))
+    bound = TestWords(c, t.Line)
+    body = ParseBlockAfter(c, name.Line)
+    return Function(t.Line, VoidType(), "test", List<Param>(), body, false, false, bound)
+}
+
+// Y16, Y18, Y27: the words after a test's name, in any order, each once, and the bound that `within` gives, `true` where none stands
+// there. A build runs no test (Y7), so the tags and the reason are held to their forms alone.
+Expr | Fail TestWords(Cursor c, int line) {
+    mut Expr bound = Truth(line, true)
+    mut seen = List<string>()
+    while IsWord(Peek(c), "within") || IsWord(Peek(c), "tags") || IsWord(Peek(c), "skip") {
+        word = Take(c)
+        if seen.Contains(word.Text) {
+            return Fail(line, "syntax", "the word `\{word.Text}` stands once after a test's name (Y27)")
+        }
+
+        seen.Add(word.Text)
+        if word.Text == "within" {
+            first = Peek(c)
+            negative = IsSign(first, "-")
+            digits = negative ? PeekAt(c, 1) : first
+            if digits.Kind != Tk.Number && digits.Kind != Tk.Unit {
+                return Fail(first.Line, "syntax", "a number literal stands after `within` (Y16)")
+            }
+
+            if negative {
+                Take(c)
+            }
+
+            // the literal alone, with no member after it
+            Take(c)
+            if digits.Kind == Tk.Unit {
+                bound = UnitLiteral(digits, negative)
+            } else {
+                bound = NumberOf(digits, negative)
+            }
+        } else if word.Text == "tags" {
+            TestTags(c, line)
+        } else {
+            reason = Take(c)
+            // a reason of several lines, a `"""` block, ends on a line after its own
+            if reason.Kind != Tk.Text || reason.Text == "" || Peek(c).Line != reason.Line {
+                return Fail(line, "syntax", "`skip` takes its reason, a string literal of one line with no hole and at least one character (Y18)")
+            }
+        }
     }
 
-    body = ParseBlockAfter(c, name.Line)
-    return Function(t.Line, VoidType(), "test", List<Param>(), body, false, false)
+    return bound
+}
+
+// Y27: the names after `tags`, separated by commas, none twice, and none a word of a test.
+void | Fail TestTags(Cursor c, int line) {
+    mut tags = List<string>()
+    mut more = true
+    while more {
+        tag = Peek(c)
+        if (!IsName(tag) && !IsWord(tag, "print")) || Has(["within", "skip", "tags", "rows"], tag.Text) {
+            return Fail(line, "syntax", "`tags` takes the names of the test's tags, separated by commas, and a word of a test is none (Y27)")
+        }
+
+        if tags.Contains(tag.Text) {
+            return Fail(line, "syntax", "the tag `\{tag.Text}` stands once among a test's tags (Y27)")
+        }
+
+        tags.Add(tag.Text)
+        Take(c)
+        more = IsSign(Peek(c), ",")
+        if more {
+            Take(c)
+        }
+    }
 }
 
 // D9: how many tokens the type that starts `ahead` tokens on stands on, one type (OneTypeLength), then `|` and one type for each
@@ -656,6 +729,10 @@ int BareTypeLength(Cursor c, int ahead) {
         }
 
         return inner + 1
+    }
+
+    if IsFieldType(c, ahead) {
+        return 3
     }
 
     if !IsTypeWord(t) && !IsWord(t, "void") {
@@ -794,6 +871,13 @@ Type | Fail ParseBareType(Cursor c) {
         return Named("weak {TypeName(inner)}")
     }
 
+    if IsName(first) && !IsCapital(first) && IsSign(Peek(c), ".") && IsWord(PeekAt(c, 1), "Type") {
+        // T33: `f.Type` of a loop over `T.Fields`
+        Take(c)
+        Take(c)
+        return Named("{first.Text}.Type")
+    }
+
     if !IsTypeWord(first) && !IsWord(first, "void") {
         return Unexpected(first)
     }
@@ -923,7 +1007,7 @@ List<Field> | Fail PrimaryFields(Cursor c) {
 
         type = ParseType(c)
         id = Take(c)
-        if !IsCapital(id) {
+        if !IsName(id) {
             return Unexpected(id)
         }
 
@@ -1017,7 +1101,7 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                 methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false))
             } else if isPub && (IsWord(marked, "virtual") || IsWord(marked, "override")) {
                 return Unsupported(marked.Line, "`{marked.Text}` before a field of the body of a `data` type (D16, F9)")
-            } else if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsCapital(PeekAt(c, n)) && (PeekAt(c, n + 1).Kind == Tk.Newline || IsSign(PeekAt(c, n + 1), "}") || IsSign(PeekAt(c, n + 1), "=")) {
+            } else if n > 0 && IsName(PeekAt(c, n)) && (PeekAt(c, n + 1).Kind == Tk.Newline || IsSign(PeekAt(c, n + 1), "}") || IsSign(PeekAt(c, n + 1), "=")) {
                 id = PeekAt(c, n)
                 if IsWord(Peek(c), "void") {
                     // F4, D16: the C# checker gives `syntax` and then `field-unassigned` too
@@ -1103,7 +1187,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
 
         type = ParseType(c)
         id = Take(c)
-        if !IsCapital(id) {
+        if !IsName(id) {
             return Unsupported(id.Line, "{Describe(id)} as the name of a field of a class")
         }
 
@@ -1466,7 +1550,7 @@ Enumeration | Fail ParseEnum(Cursor c) {
     mut more = true
     while more {
         id = Take(c)
-        if !IsCapital(id) {
+        if !IsName(id) {
             return Unexpected(id)
         }
 
@@ -1569,7 +1653,7 @@ Enumeration | Fail ParseFlags(Cursor c) {
             more = false
         } else {
             id = Take(c)
-            if !IsCapital(id) {
+            if !IsName(id) {
                 return Unexpected(id)
             }
 
@@ -1772,11 +1856,23 @@ Stmt CallStatement(Call call) {
     return Run(call.Line, call)
 }
 
-// A statement of a block (F3) or of the top-level code (F5): `if` (ParseIf); `while`, its condition and its block (C5); `for`
+// A statement of a block (F3) or of the top-level code (F5): a use of a keyword, or any other (OtherStatement). The 64 uses that J8 lets stand
+// inside one another nest through here on the main thread's stack, 1 MiB on Windows, so the function that reads the rest, whose frame is
+// large, is not on their path.
+Stmt | Fail ParseStatement(Cursor c) {
+    t = Peek(c)
+    if t.Kind == Tk.Word && !c.Fills.ContainsKey(t.Text) && c.Words.At.ContainsKey(t.Text) {
+        return FillKeyword(c, c.Words.All[c.Words.At[t.Text] ?? 0], false)
+    }
+
+    return OtherStatement(c)
+}
+
+// A statement that is no use of a keyword: `if` (ParseIf); `while`, its condition and its block (C5); `for`
 // (ParseFor); `break` and `continue` (C7); `return` and `throw`, bare or with a value (F3, F4, O7); a declaration (ParseDeclare),
 // with a type of the file too, `Point p = ...`; `print` with one argument (A1); `name = value`; `name.Field = value` (ParsePath);
 // and a call of a function of the file, `name(arguments)` (F1), which may stand before its declaration (F6).
-Stmt | Fail ParseStatement(Cursor c) {
+Stmt | Fail OtherStatement(Cursor c) {
     t = Peek(c)
     if IsSign(t, ";") {
         return Fail(t.Line, "semicolon", "a `;` starts a statement (L5)")
@@ -1801,11 +1897,7 @@ Stmt | Fail ParseStatement(Cursor c) {
     if c.Fills.ContainsKey(t.Text) {
         // J4: a block slot of the template being read, where the use's block stands
         Take(c)
-        return Expansion(t.Line, c.Given[c.Fills[t.Text] ?? 0], List<string>(), false)
-    }
-
-    if c.Words.At.ContainsKey(t.Text) {
-        return ParseKeywordUse(c, c.Words.All[c.Words.At[t.Text] ?? 0])
+        return Expansion(t.Line, c.Given[c.Fills[t.Text] ?? 0], List<string>(), false, List<string>(), 0)
     }
 
     if StartsKeyword(c.Tokens, c.Pos) {
@@ -1922,7 +2014,7 @@ Stmt | Fail ParseStatement(Cursor c) {
         return MatchStmt(t.Line, subject, arms)
     }
 
-    if word == "mut" || word == "weak" || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) || (TakesTypes(word) && IsSign(PeekAt(c, 1), "<") && (PeekAt(c, OneTypeLength(c, 0)).Kind == Tk.Word || IsSign(PeekAt(c, OneTypeLength(c, 0)), "|"))) || (IsCapital(t) && IsSign(PeekAt(c, 1), "<") && TypeLength(c, 0) > 0 && PeekAt(c, TypeLength(c, 0)).Kind == Tk.Word) {
+    if word == "mut" || word == "weak" || DeclaresFieldType(c) || (IsType(word) && !IsSign(PeekAt(c, 1), "(")) || (IsCapital(t) && (PeekAt(c, 1).Kind == Tk.Word || IsSign(PeekAt(c, 1), "|") || IsSign(PeekAt(c, 1), "?"))) || ((word == "List" || word == "Map") && IsSign(PeekAt(c, 1), "<")) || (TakesTypes(word) && IsSign(PeekAt(c, 1), "<") && (PeekAt(c, OneTypeLength(c, 0)).Kind == Tk.Word || IsSign(PeekAt(c, OneTypeLength(c, 0)), "|"))) || (IsCapital(t) && IsSign(PeekAt(c, 1), "<") && TypeLength(c, 0) > 0 && PeekAt(c, TypeLength(c, 0)).Kind == Tk.Word) {
         return ParseDeclare(c)
     }
 
@@ -2515,7 +2607,7 @@ bool StartsValue(Cursor c) {
         return true
     }
 
-    if !IsName(t) || IsType(t.Text) || IsSign(after, "=") || IsSign(after, "(") || after.Kind == Tk.Word {
+    if !IsName(t) || IsType(t.Text) || IsSign(after, "=") || IsSign(after, "(") || after.Kind == Tk.Word || DeclaresFieldType(c) {
         return false
     }
 
@@ -3096,6 +3188,10 @@ Expr | Fail ParseList(Cursor c) {
 Expr | Fail ParseAtom(Cursor c) {
     if IsSign(Peek(c), "[") {
         return ParseList(c)
+    }
+
+    if Peek(c).Kind == Tk.Word && c.Words.At.ContainsKey(Peek(c).Text) {
+        return ParseValuedUse(c, c.Words.All[c.Words.At[Peek(c).Text] ?? 0])
     }
 
     if (IsWord(Peek(c), "List") || IsWord(Peek(c), "Map")) && IsSign(PeekAt(c, 1), "<") {

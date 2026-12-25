@@ -1,0 +1,64 @@
+// Tests of `type-reads.kz`: `T.Kind` and a loop over `T.Fields` in the copies of a generic function (T33).
+
+string Shows(string body) => "data P(int A, string B)\nvoid Show<T>(T value) \{\n{body}}\nShow(P(1, \"b\"))\n"
+
+string InFields(string body) => Shows("    for f in T.Fields \{\n        {body}\n    }\n")
+
+test "the kind of a type parameter is a value of `TypeKind`, and a match on it is written for the copy's kind alone (T33)" {
+    check(Verdict("void K<T>() \{\n    print(T.Kind)\n}\nK<int>()\nK<string>()\n") == "ok true")
+    taken = "void K<T>(T value) \{\n    match T.Kind \{\n        TypeKind.Int => print(value + 1)\n        TypeKind.String => print(value.Bytes.Count)\n        else => print(\"other\")\n    }\n}\n"
+    check(Verdict("{taken}K(1)\nK(\"a\")\nK(true)\n") == "ok true")
+    check(Writes("{taken}K(true)\n", "c\"other\"") && !Writes("{taken}K(1)\n", "c\"other\""))
+    check(Verdict("void K<T>(T value) \{\n    print(\"\{T.Kind}\")\n}\nK(1)\n") == "ok true")
+}
+
+test "a kind that no arm of the match takes, and the fields of a type that is no `data` type, are errors at the call that made the copy (T33)" {
+    one = "void K<T>(T value) \{\n    match T.Kind \{\n        TypeKind.Int => print(1)\n    }\n}\n"
+    check(Verdict("{one}K(1)\n") == "ok true")
+    check(Verdict("{one}K(1)\nK(\"a\")\n") == "7 kind-not-read")
+    check(Verdict("{one}void Outer<U>(U value) \{\n    K(value)\n}\nOuter(\"a\")\n") == "9 kind-not-read")
+    check(Verdict("void F<T>(T value) \{\n    for f in T.Fields \{\n        print(f.Name)\n    }\n}\nF(3)\n") == "6 kind-not-read")
+}
+
+test "a loop over the fields of a type is written once for each field, with its name, its type and its value (T33)" {
+    check(Verdict(InFields("print(\"\{f.Name} \{f.Get(value)}\")")) == "ok true")
+    check(Verdict(InFields("f.Type x = f.Get(value)\n        List<f.Type> xs = [x]\n        print(xs.Count)")) == "ok true")
+    named = InFields("print(f.Name)")
+    check(Writes(named, "c\"A\"") && Writes(named, "c\"B\""))
+    body = "data P(int A) \{\n    int Hidden = 2\n    pub int Shown = 3\n}\nvoid Show<T>(T value) \{\n    for f in T.Fields \{\n        print(f.Name)\n    }\n}\nShow(P(1))\n"
+    check(Writes(body, "c\"Shown\"") && !Writes(body, "c\"Hidden\""))
+}
+
+test "the name of a loop over the fields stands in its three forms alone, and `Get` takes a value of the type walked (T33)" {
+    check(Verdict(InFields("print(f)")) == "4 syntax")
+    check(Verdict(InFields("print(f.Get(3))")) == "4 type-mismatch")
+    check(Verdict(InFields("mut f = 3\n        print(f)")) == "4 redeclared")
+    check(Verdict(Shows("    for a, b in T.Fields \{\n        print(a)\n    }\n")) == "3 type-mismatch")
+    check(Verdict("void K<T>(T value) \{\n    T = 3\n    print(T.Kind)\n}\nK(1)\n") == "2 redeclared")
+}
+
+test "a function that reads its type is checked in its copies, and one that no call makes a copy of has no error (T33)" {
+    wrong = "void K<T>(T value) \{\n    x = 1 + value\n    print(\"\{T.Kind} \{x}\")\n}\n"
+    check(Verdict("{wrong}K(2)\n") == "ok true")
+    check(Verdict("{wrong}K(true)\n") == "2 type-mismatch")
+    check(Verdict("{wrong}print(1)\n") == "ok true")
+}
+
+test "a chain of copies whose type grows, and a limit of a function that reads its type, are not read (T19, T33, T34)" {
+    grows = "data P(int X, int Y)\ndata Pair<A, B>(A First, B Second)\nvoid Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        if n > 0 \{\n            Deep(Pair<f.Type, T>(f.Get(x), x), n - 1)\n        }\n    }\n}\n"
+    check(Verdict("{grows}Deep(P(1, 2), 3)\n") == "10 not supported")
+    limited = "interface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n    pub int M() => 2\n}\nvoid K<T : I>(T value) \{\n    print(T.Kind)\n}\n"
+    check(Verdict("{limited}K(C())\n") == "8 not supported")
+    calls = "interface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n}\nint L<T : I>(T value) => value.N()\nvoid K<T>(T value) \{\n    print(\"\{T.Kind} \{L(value)}\")\n}\n"
+    check(Verdict("{calls}K(C())\n") == "8 not supported")
+    passes = "void R<T>(T value) \{\n    print(T.Kind)\n}\ninterface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n}\nvoid K<T : I>(T value) \{\n    R(value)\n}\n"
+    check(Verdict("{passes}K(C())\n") == "10 not supported")
+}
+
+test "what stage 1 does not read of a type in generic code is said so (T33, T34)" {
+    check(Verdict(InFields("if f.Name == \"A\" \{\n            continue\n        }\n\n        print(1)")) == "5 not supported")
+    check(Verdict(InFields("return")) == "3 not supported")
+    check(Verdict("data P(int A)\nT F<T>(T x) => T.Make(f => f.Get(x))\nprint(F(P(1)))\n") == "2 not supported")
+    check(Verdict("interface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n}\nvoid K<T>(T value) \{\n    print(T.Kind)\n}\nI i = C()\nK(i)\n") == "8 not supported")
+    check(Verdict("data Box<T>(T Item)\nvoid Deep<T>(T x, int n) \{\n    print(T.Kind)\n    if n > 0 \{\n        Deep(Box(x), n - 1)\n    }\n}\nDeep(1, 2)\n") == "8 not supported")
+}

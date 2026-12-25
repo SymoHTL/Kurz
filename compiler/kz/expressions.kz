@@ -1,4 +1,10 @@
 Value | Fail Evaluate(Emit e, Expr x, Type want) {
+    FieldRead(e, x)
+    if Lowers(e, x) {
+        // T33: a field's name or value, or the kind of a type parameter
+        return Evaluate(e, Lowered(e, x), want)
+    }
+
     if Literal(x) {
         reach = Reach(e, want)
         if IsReal(reach) || HasReal(x) {
@@ -62,6 +68,7 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
         Lambda l => v = Loose(e, EmitLambda(e, l, want))
         Either c => v = EmitEither(e, c, want)
         Endless l => v = EmitEndless(e, l, want)
+        KeywordValue u => v = EmitValued(e, u, want)
     }
 
     // M7: a value that can hold no function keeps no lambda, as a borrow of Rust's closure ends with a call whose result does not hold it

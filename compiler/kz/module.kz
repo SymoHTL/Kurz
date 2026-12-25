@@ -328,6 +328,10 @@ int FindFunction(Emit e, string id) => e.FunctionAt[id] ?? -1
 // where the C# compiler gives an error of its own: a lowercase name of that line, which no word of IsRefused holds, is `not
 // supported` here too.
 void | Fail NameAllowed(Emit e, string id, int line) {
+    if IsFieldName(e, id) || IsBound(e, id) {
+        return Fail(line, "redeclared", "`{id}` is visible already, a type parameter or the name of a loop over its fields (T33, V9)")
+    }
+
     if IsMember(e, id) {
         return Fail(line, "redeclared", "`{id}` is visible already, a member of `{e.Class}` (K7, V9)")
     }

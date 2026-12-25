@@ -1,0 +1,362 @@
+// ---- reading a type in generic code (T33) ----------------------------------------------------------------------------------------
+
+// T33: a member of a type parameter that reads the type a copy is made for. Such a function is checked in its copies alone.
+bool IsTypeMember(string id) => id == "Kind" || id == "Fields" || id == "Make"
+
+// T33: whether the place holds a type parameter before `.` and a member that reads its type.
+bool ReadsType(List<Token> tokens, int at, List<string> names) => tokens[at].Kind == Tk.Word && Has(names, tokens[at].Text) && IsSign(tokens[at + 1], ".") && IsTypeMember(tokens[at + 2].Text)
+
+// T33: `f.Type` of a loop over `T.Fields`, where a type stands.
+bool IsFieldType(Cursor c, int ahead) {
+    t = PeekAt(c, ahead)
+    return IsName(t) && !IsCapital(t) && IsSign(PeekAt(c, ahead + 1), ".") && IsWord(PeekAt(c, ahead + 2), "Type")
+}
+
+// T33: whether a statement starts with `f.Type` as the type of the variable it declares.
+bool DeclaresFieldType(Cursor c) {
+    after = PeekAt(c, 3)
+    return IsFieldType(c, 0) && (after.Kind == Tk.Word || IsSign(after, "?") || IsSign(after, "|"))
+}
+
+// T33: whether a generic function's text may call, itself or through others, one that reads its type: one that passes its type parameter to
+// such a function is checked in its copies too.
+bool MayRead(Emit e, string id) {
+    mut met = [id]
+    mut at = 0
+    while at < met.Count {
+        g = e.Generics[e.GenericAt[met[at]] ?? 0]
+        if g.Reads {
+            return true
+        }
+
+        for word in g.Words {
+            if e.GenericAt.ContainsKey(word) && !Has(met, word) {
+                met.Add(word)
+            }
+        }
+
+        at = at + 1
+    }
+
+    return false
+}
+
+// T33: the name of the value of `TypeKind` for a type, as the C# checker's `KindOf` gives it.
+string KindName(Emit e, Type type) {
+    if IsNullable(e, type) {
+        return "Nullable"
+    }
+
+    if IsUnion(type) {
+        return "Union"
+    }
+
+    if IsMap(type) {
+        return "Map"
+    }
+
+    if IsList(type) || TypeName(type) == "TextBuilder" {
+        return "List"
+    }
+
+    if IsEnum(type) {
+        return "Enum"
+    }
+
+    if IsFunction(type) || IsCFunction(type) {
+        return "Function"
+    }
+
+    if IsPointer(type) {
+        return "Pointer"
+    }
+
+    name = TypeName(type)
+    if IsType(name) {
+        return match name {
+            "sbyte" => "SByte"
+            "byte" => "Byte"
+            "short" => "Short"
+            "ushort" => "UShort"
+            "int" => "Int"
+            "uint" => "UInt"
+            "long" => "Long"
+            "ulong" => "ULong"
+            "float" => "Float"
+            "double" => "Double"
+            "bool" => "Bool"
+            "string" => "String"
+            "char" => "Char"
+            "duration" => "Duration"
+            "timestamp" => "Timestamp"
+            "longduration" => "LongDuration"
+            "longtimestamp" => "LongTimestamp"
+            else => "Instant"
+        }
+    }
+
+    if IsClass(e, type) {
+        return "Class"
+    }
+
+    if e.RecordAt.ContainsKey(name) {
+        return "Data"
+    }
+
+    return ""
+}
+
+// T33: whether a name is a type parameter whose type the copy being written binds.
+bool IsBound(Emit e, string id) => e.Drafting == "" && id != "" && IsUpper(id.Bytes[0]) && e.Bound.ContainsKey(id)
+
+// T33: whether a name is the variable of a loop over `T.Fields` around the code.
+bool IsFieldName(Emit e, string id) => e.Bound.ContainsKey("{id}.Name")
+
+// T33: whether a call is `f.Get(value)` of such a loop's variable.
+bool IsFieldGet(Emit e, Call c) => c.Callee == ".Get" && c.Args.Count == 2 && IsFieldName(e, Root(c.Args[0]))
+
+// T33: whether an expression of a copy stands for another one (Lowered).
+bool Lowers(Emit e, Expr x) {
+    if e.Bound.Count == 0 {
+        return false
+    }
+
+    mut found = false
+    match x {
+        Member m => found = (m.Id == "Name" && IsFieldName(e, Root(m.Target))) || (m.Id == "Kind" && IsBound(e, Root(m.Target)))
+        Call c => found = IsFieldGet(e, c)
+        else => found = false
+    }
+
+    return found
+}
+
+// T33: what an expression of a copy stands for: `f.Name` the name's text, `f.Get(value)` the value's field, `T.Kind` a value of `TypeKind`; any
+// other expression itself.
+Expr Lowered(Emit e, Expr x) {
+    if e.Bound.Count == 0 {
+        return x
+    }
+
+    mut read = x
+    match x {
+        Member m => {
+            root = Root(m.Target)
+            if m.Id == "Name" && IsFieldName(e, root) {
+                read = Str(m.Line, e.Bound["{root}.Name"] ?? "")
+            } else if m.Id == "Kind" && IsBound(e, root) {
+                kind = KindName(e, KeyType(e, e.Bound[root] ?? ""))
+                if kind != "" {
+                    read = Member(m.Line, Name(m.Line, "TypeKind"), kind)
+                }
+            }
+        }
+        Call c => {
+            if IsFieldGet(e, c) {
+                read = Member(c.Line, c.Args[1], e.Bound["{Root(c.Args[0])}.Name"] ?? "")
+            }
+        }
+        else => read = x
+    }
+
+    return read
+}
+
+// T33: the value `f.Get` takes is one of the type whose fields the loop walks, or of one derived from it; and `f` alone is no value.
+void | Fail FieldRead(Emit e, Expr x) {
+    if e.Bound.Count == 0 {
+        return
+    }
+
+    match x {
+        Name n => {
+            if IsFieldName(e, n.Id) {
+                return Fail(n.Line, "syntax", AloneText(n.Id))
+            }
+        }
+        Member m => {
+            if m.Id != "Name" && IsFieldName(e, Root(m.Target)) {
+                return Fail(m.Line, "syntax", AloneText(Root(m.Target)))
+            }
+
+            if IsBound(e, Root(m.Target)) && m.Id != "Kind" {
+                return Unsupported(m.Line, "`{m.Id}` of a type parameter here (T33)")
+            }
+
+            if IsBound(e, Root(m.Target)) {
+                bound = e.Bound[Root(m.Target)] ?? ""
+                if IsFace(e, bound) || KindName(e, KeyType(e, bound)) == "" {
+                    return Unsupported(m.Line, "the kind of `{bound}` (T33)")
+                }
+            }
+        }
+        Call c => {
+            if c.Callee.StartsWith(".") && c.Args.Count > 0 && IsBound(e, Root(c.Args[0])) {
+                return Unsupported(c.Line, "a call of `{After(c.Callee, 1)}` of a type parameter (T33)")
+            }
+
+            if IsFieldGet(e, c) {
+                root = Root(c.Args[0])
+                walked = KeyType(e, e.Bound["{root}.Of"] ?? "")
+                given = ArgumentType(e, c.Args[1])
+                if given == NoType() {
+                    return Unsupported(c.Line, "`{root}.Get` of a value whose type stage 1 does not find before it reads it (T33)")
+                }
+
+                if given != walked && !Inherits(e, given, walked) {
+                    return Fail(c.Line, "type-mismatch", "`{root}.Get` takes a `{TypeName(walked)}`, not {Article(given)} (T33, T1)")
+                }
+            }
+        }
+        else => return
+    }
+}
+
+string AloneText(string id) => "`{id}` stands in `{id}.Name`, `{id}.Type` and `{id}.Get(value)` alone (T33)"
+
+// T33: the arm of a `match` on `T.Kind` the copy takes, the one of its kind or `else`; none is `kind-not-read` at the call outside every
+// copy that made the copy.
+MatchArm | Fail KindArm(Emit e, string name, int line, List<MatchArm> arms) {
+    kind = KindName(e, KeyType(e, e.Bound[name] ?? ""))
+    kinds = TheEnum(e, "TypeKind")
+    mut seen = List<string>()
+    mut taken = -1
+    for i in 0..<arms.Count {
+        arm = arms[i]
+        if arm.Kind == 2 {
+            if arm.Bind != "" || i < arms.Count - 1 {
+                return Unsupported(arm.Line, "an `else` with a name, or before another arm, in a `match` on the kind of a type (T33)")
+            }
+
+            if taken < 0 {
+                taken = i
+            }
+
+            continue
+        }
+
+        mut id = ""
+        match arm.Value {
+            Member m => {
+                if arm.Kind == 1 && Root(m.Target) == "TypeKind" {
+                    id = m.Id
+                }
+            }
+            else => id = ""
+        }
+
+        mut known = false
+        for v in kinds.Values {
+            known = known || v.Id == id
+        }
+
+        if !known {
+            return Unsupported(arm.Line, "an arm that names no value of `TypeKind` in a `match` on the kind of a type (T33)")
+        }
+
+        if Has(seen, id) {
+            return Fail(arm.Line, "unreachable-arm", "an arm before it takes `TypeKind.{id}` (O8)")
+        }
+
+        seen.Add(id)
+        if id == kind && taken < 0 {
+            taken = i
+        }
+    }
+
+    if taken < 0 {
+        return NotRead(e, name, "which no arm of the `match` on `{name}.Kind` takes")
+    }
+
+    return arms[taken] with { Kind = 2 }
+}
+
+// T33: the copy being written, whose name its table holds (CopiesOf).
+Copy ThisCopy(Emit e) => e.Copies[e.CopyAt[e.Bound["0 copy"] ?? ""] ?? 0]
+
+// T34: whether the copies that led to a new one hold four of its function, each for a type that stands inside the next one's. The C# checker
+// finds such a chain on the text of a function that reads its type; here each copy could make several larger ones, so the chain ends early.
+bool GrownOften(Emit e, Generic g, Map<string, string> bound, int parent) {
+    for name in g.Types {
+        mut type = bound[name] ?? ""
+        mut grown = 0
+        mut at = parent
+        while at >= 0 {
+            copy = e.Copies[at]
+            if copy.Of.Id.StartsWith("{g.Of.Id}<") {
+                held = copy.Bound[name] ?? ""
+                if held != type && type.Contains(held) {
+                    grown = grown + 1
+                    type = held
+                }
+            }
+
+            at = copy.Parent
+        }
+
+        if grown > 3 {
+            return true
+        }
+    }
+
+    return false
+}
+
+Fail NotRead(Emit e, string name, string why) {
+    copy = ThisCopy(e)
+    bound = e.Bound[name] ?? ""
+    return Fail(copy.Line, "kind-not-read", "`{copy.Of.Id}`: `{bound}` is of the kind `TypeKind.{KindName(e, KeyType(e, bound))}`, {why} (T33)")
+}
+
+// T33: the type parameter whose fields a `for` walks, or the empty string.
+string FieldsOf(Emit e, For f) {
+    mut name = ""
+    match f.From {
+        Member m => {
+            if m.Id == "Fields" && IsBound(e, Root(m.Target)) {
+                name = Root(m.Target)
+            }
+        }
+        else => name = ""
+    }
+
+    return name
+}
+
+// T33: `for f in T.Fields`, unrolled: its body is written once for each field of the primary constructor (D14), then for each `pub` field of the
+// body (D16), in the order of their declaration, with the field's type and name bound to `f.Type` and `f.Name`.
+void | Fail EmitFields(Emit e, For f, string name) {
+    if f.Second != "" {
+        return Fail(LineOf(f.From), "type-mismatch", "two names walk the entries of a map, not the fields of `{name}` (C6, T33)")
+    }
+
+    bound = e.Bound[name] ?? ""
+    type = KeyType(e, bound)
+    if IsFace(e, bound) {
+        return Unsupported(f.Line, "`{name}.Fields` where `{name}` is an interface (T33)")
+    }
+
+    if KindName(e, type) != "Data" {
+        return NotRead(e, name, "and `{name}.Fields` walks the fields of a `data` type alone")
+    }
+
+    Fresh(e, f.Id, f.Line)
+    if Flow(f.Body) != 0 {
+        return Unsupported(f.Line, "a loop over `{name}.Fields` whose body does not reach its end (T33)")
+    }
+
+    outer = e.Bound
+    for field in TheRecord(e, bound).Fields {
+        if !field.Body || field.Pub {
+            e.Bound["{f.Id}.Type"] = TypeName(field.Type)
+            e.Bound["{f.Id}.Name"] = field.Id
+            e.Bound["{f.Id}.Of"] = bound
+            Into(e, f.Label, 3, "", "")
+            Push(e)
+            EmitBlock(e, f.Body, "", "")
+            Pop(e)
+            e.Loops.RemoveAt(e.Loops.Count - 1)
+            e.Bound = outer
+        }
+    }
+}
