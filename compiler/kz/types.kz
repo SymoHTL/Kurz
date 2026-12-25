@@ -687,9 +687,9 @@ Type NonNull(Emit e, Type type) {
 
 // N1: the `null` of a `T?` whose `T` is held through an address, an address no value of `T` has, as the C# emitter's `Layout.Niche`
 // gives it (section 4, the owner, 2026-10-30, "Rust's niche"): a list's the address 1, since a list without items is the address 0, and
-// a block's, an instance's and a C function's (R17) the address 0; such a union is the address alone, or the pair of an instance of a
-// class another one derives from (Fat), whose `null` is the address 0 and no table, or the pair of a function (F7), whose `null` is no
-// address of code. The empty string for every other union, which keeps its tag.
+// a block's, an instance's and a C function's (R17) the address 0; such a union is the address alone, or the pair of an instance held
+// as an interface or as a class another one derives from (Fat), whose `null` is the address 0 and no table, or the pair of a function
+// (F7), whose `null` is no address of code. The empty string for every other union, which keeps its tag.
 string Niche(Emit e, Type type) {
     if !IsNullable(e, type) {
         return ""
@@ -1192,7 +1192,8 @@ Size Room(Emit e, Type type) {
 }
 
 // A union's structure in the IR: its tag, an `i8`, and its room; of a union laid out as an address (Niche), `ptr`, or the pair
-// of an instance and its class's table where the address is of a class another one derives from (Fat).
+// of an instance and its class's table where the address is of an interface or of a class another one derives
+// from (Fat).
 string UnionIr(Emit e, Shape s) {
     if Niche(e, UnionOf(s.Key)) != "" {
         if Fat(e, NonNull(e, UnionOf(s.Key))) {

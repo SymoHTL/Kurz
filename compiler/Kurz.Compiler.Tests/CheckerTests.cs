@@ -4439,6 +4439,13 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.NullableUnchecked, 10)], Errors(Box + "if x.L != null {\n    x.L[0] = Clear(x)\n}"));
         Assert.Equal([(ErrorIds.NullableUnchecked, 10)], Errors(Box + "if x.M != null {\n    x.M[\"k\"] = Clear(x)\n}"));
         Assert.Equal("`Clear(x)` can set `x.L` to `null`: run it into a variable before this line", Assert.Single(Check(Box + "if x.L != null {\n    x.L[0] = Clear(x)\n}").Diagnostics.Items).Help);
+        // issue 951: a variable, and a field of a `data` value, that the call takes as `mut`, in the value, the position and the key
+        const string Drops = "int Drop(mut List<int>? it) {\n    it = null\n    return 0\n}\n\nmut List<int>? xs = [1]\nif xs != null {\n";
+        Assert.Equal("`Drop(mut xs)` can set `xs` to `null`: run it into a variable before this line", Assert.Single(Check(Drops + "    xs[0] = Drop(mut xs)\n}").Diagnostics.Items).Help);
+        Assert.Equal((ErrorIds.NullableUnchecked, 8), Assert.Single(Check(Drops + "    xs[Drop(mut xs)] = 1\n}").Diagnostics.Items) is var position ? (position.Id, position.Line) : default);
+        Assert.Empty(Check(Drops + "    n = Drop(mut xs)\n    if xs != null {\n        xs[0] = n\n    }\n}").Diagnostics.Items);
+        Assert.Equal(ErrorIds.NullableUnchecked, Assert.Single(Check("data Q(Map<string, int>? M)\n\nint Drop(mut Q it) {\n    it.M = null\n    return 0\n}\n\nmut q = Q(Map<string, int>())\nif q.M != null {\n    q.M[\"a\"] = Drop(mut q)\n}").Diagnostics.Items).Id);
+        Assert.Equal(ErrorIds.ChangedWhileHeld, Assert.Single(Check(Drops + "    xs.Add(Drop(mut xs))\n}").Diagnostics.Items).Id);
         Clean(Box + "if x.L != null {\n    x.L[0] = 7\n}\nif x.M != null {\n    x.M[\"k\"] = 7\n}");
     }
 
