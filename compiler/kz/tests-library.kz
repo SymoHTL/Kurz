@@ -55,6 +55,39 @@ test "an enum stands over several lines, with a comma after its last value or no
     check(Verdict("enum Color \{\n    Red\n    Green\n}\nprint(Color.Red)\n") == "3 not supported")
 }
 
+test "a string's change of case in ASCII is the string the standard library's AsciiCase makes (X3)" {
+    check(Writes("print(\"aB\".ToLowerAscii())\n", " = call ptr @\"std.AsciiCase.\"(ptr ") && Writes("print(\"aB\".ToLowerAscii())\n", ", i1 false, ptr ") && Writes("print(\"aB\".ToUpperAscii())\n", ", i1 true, ptr "))
+    check(Verdict("print(\"a\".ToLowerAscii(1))\n") == "1 argument-mismatch" && Verdict("print(\"a\".ToLower())\n") == "1 not supported")
+}
+
+test "File.Size is the count the runtime's FileSize gives, or IoError (S6, S1)" {
+    program = "match File.Size(\"a\") \{\n    long n => print(n)\n    IoError e => print(e)\n}\n"
+    check(Verdict(program) == "ok true" && Writes(program, " = call i64 @\"rt.sys.FileSize.\"(ptr ") && Writes(program, "  call void @\"rt.common.FreePath.\"(ptr ") && !Writes(program, " = call i64 @\"file.read.all\"("))
+    check(Verdict("void F(string? p) \{\n    print(File.Size(p))\n}\nF(null)\n") == "2 nullable-unchecked" && Verdict("void F(string? p) \{\n    print(File.ReadAll(p))\n}\nF(null)\n") == "2 nullable-unchecked")
+    check(Verdict("print(File.Size(1))\n") == "1 type-mismatch" && Verdict("print(File.Size())\n") == "1 argument-mismatch" && Verdict("print(File.Size(\"a\", \"b\"))\n") == "1 argument-mismatch")
+}
+
+test "base is a name, a member after it too (L12)" {
+    check(Verdict("data U(string Host)\nstring F(U base) => \"\{base.Host}!\"\nprint(F(U(\"a\")))\n") == "ok true" && Verdict("base = \"a\"\nprint(base.Contains(\"a\"))\n") == "ok true")
+    check(Verdict("print(base.Host)\n") == "1 unknown-name")
+}
+
+test "a pub method in the body of a data type may be virtual, and an override there overrides nothing (D16, K7)" {
+    check(Verdict("data E(string Detail) \{\n    pub virtual string Text() => Detail\n    pub virtual int Twice() => 2\n}\nprint(E(\"x\"))\nprint(E(\"x\").Twice())\n") == "ok true")
+    check(Verdict("data E(int N) \{\n    pub override string Text() => \"a\"\n}\nprint(E(1))\n") == "2 override-without-virtual")
+    check(Verdict("data E(int N) \{\n    virtual int Twice() => N * 2\n}\nprint(E(4))\n") == "2 not supported" && Verdict("data E(int N) \{\n    pub virtual int M = 2\n}\nprint(E(4))\n") == "2 not supported")
+}
+
+test "an arm of a match used as a value may throw, and one arm at least gives a value (C9, O6)" {
+    check(Verdict("int F(int n) => match n \{\n    1 => 5\n    else => throw \"no\"\n}\nprint(F(1))\n") == "ok true" && Verdict("int F(int? n) \{\n    x = match n \{\n        null => throw \"none\"\n        int k => k\n    }\n    return x + 1\n}\nprint(F(2))\n") == "ok true")
+    check(Verdict("int F(int n) \{\n    x = match n \{\n        1 => throw \"a\"\n        else => throw \"b\"\n    }\n    return x\n}\nprint(F(1))\n") == "2 syntax")
+    check(Verdict("int F(int n) \{\n    print(File.Size(1))\n    return match n \{\n        1 => throw \"a\"\n        else => throw \"b\"\n    }\n}\nprint(F(1))\n") == "2 type-mismatch")
+    // the errors of the arms and of a case they leave come before it
+    check(Verdict("int F(int n) => match n \{\n    \"a\" => throw \"x\"\n    else => throw \"y\"\n}\nprint(F(1))\n") == "2 type-mismatch")
+    check(Verdict("int F(int n) => match n \{\n    1 => throw \"x\"\n}\nprint(F(1))\n") == "1 match-not-exhaustive")
+    check(Verdict("int F(int n) => match n \{\n    1 => 5\n    else => throw\n}\nprint(F(1))\n") == "3 not supported")
+}
+
 test "an error in an enum's numbers names the line of the value or of the number (D20)" {
     check(Verdict("enum E \{\n    A = 1,\n    B\n}\nprint(E.A)\n") == "3 enum-number" && Verdict("enum E \{\n    A = 1,\n    B = 2,\n    C =\n        1\n}\nprint(E.A)\n") == "5 enum-number")
     check(Verdict("enum E \{\n    A = 1,\n    B, C\n}\nprint(E.A)\n") == "3 enum-number" && Verdict("enum E \{\n    A = 1,\n    B,\n    C\n}\nprint(E.A)\n") == "4 not supported")

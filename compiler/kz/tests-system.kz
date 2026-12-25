@@ -149,7 +149,7 @@ test "File.ReadAll gives the bytes of a file or the case IoError, whose text nam
     check(Writes(program, "%\"stage1.d.IoError\" = type \{ i32, i32, %kz.str }\n"))
     check(KindWords("NotADirectory") == "not a directory" && KindWords("Other") == "other")
     check(Verdict("match File.ReadAll() \{\n    Bytes b => print(b.Count)\n    IoError x => print(x)\n}\n") == "1 argument-mismatch")
-    check(Verdict("match File.ReadAll(1) \{\n    Bytes b => print(b.Count)\n    IoError x => print(x)\n}\n") == "1 not supported")
+    check(Verdict("match File.ReadAll(1) \{\n    Bytes b => print(b.Count)\n    IoError x => print(x)\n}\n") == "1 type-mismatch")
     check(Verdict("match File.Open(\"a\") \{\n    IoError x => print(x)\n    else => print(1)\n}\n") == "1 not supported")
 }
 
@@ -195,7 +195,7 @@ test "Replace gives the string with each part that is the first argument replace
     check(Writes(program, " = call ptr @\"std.Replace.\"(ptr "))
     check(Writes(program, " = icmp eq i64 ") && Writes(program, ", -1\n") && Writes(program, "  call void @\"retain.string\"(%kz.str "))
     check(Verdict("s = \"ab\"\nprint(s.Replace(\"a\"))\n") == "2 argument-mismatch")
-    check(Verdict("s = \"ab\"\nprint(s.Replace(1, 2))\n") == "2 not supported")
+    check(Verdict("s = \"ab\"\nprint(s.Replace(1, 2))\n") == "2 argument-mismatch")
 }
 
 test "the line `; types:` gives each type it names the runtime's number, wherever it stands, and a text without it is refused (section 5)" {

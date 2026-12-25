@@ -1,0 +1,49 @@
+// A `char`: its literal, its value and the members of a string that take one (T21, L7, L16, X1, X4 to X6, A8).
+
+test "a char literal is one code point, and a brace, a double quote and a tab in it are ordinary (T21, L7, L16)" {
+    check(Writes("print('a')\n", " = call %kz.str @\"rt.common.TextOfChar.\"(i32 97)"))
+    check(Writes("print('\{')\n", "TextOfChar.\"(i32 123)") && Writes("print('\"')\n", "TextOfChar.\"(i32 34)") && Writes("print('\t')\n", "TextOfChar.\"(i32 9)"))
+    check(Writes("print('é')\n", "TextOfChar.\"(i32 233)") && Writes("print('€')\n", "TextOfChar.\"(i32 8364)") && Writes("print('😀')\n", "TextOfChar.\"(i32 128512)"))
+    check(Writes("print('\\'')\n", "TextOfChar.\"(i32 39)") && Writes("print('\\n')\n", "TextOfChar.\"(i32 10)") && Writes("print('\\U0001F600')\n", "TextOfChar.\"(i32 128512)"))
+}
+
+test "a char literal of none or several code points or with no end on its line is syntax, and a wrong escape in it unknown-escape alone (T21, L16, E1)" {
+    for literal in ["''", "'ab'", "'a", "'''", "'"] {
+        check(Verdict("c = {literal}\nprint(c)\n") == "1 syntax")
+    }
+
+    for literal in ["'\\q'", "'\\q", "'\\", "'\\qab'", "'\\uD800'", "'\\u12'"] {
+        check(Verdict("c = {literal}\nprint(c)\n") == "1 unknown-escape")
+    }
+}
+
+test "a hole passes over a char literal, whose brace, quote and colon close and start nothing (L6, X13)" {
+    check(Verdict("print(\"\{'}'}\{'\{'}\{'\"'}\{':'}\{'\\''}\")\n") == "ok true")
+    check(Verdict("print(\"\{'a'\")\n") == "1 not supported" && Verdict("print(\"\{'a}\")\n") == "1 syntax" && Verdict("print(\"\{''}\")\n") == "1 syntax" && Verdict("print(\"\{'\\q'}\")\n") == "1 unknown-escape")
+}
+
+test "two chars compare by their code points, and a char is no number and no string (T18, T21, T10, T1)" {
+    check(Writes("mut c = 'a'\nc = 'b'\nprint(c < 'z')\n", " = icmp ult i32 ") && Writes("mut c = 'a'\nc = 'b'\nprint(c == 'z')\n", " = icmp eq i32 "))
+    for wrong in ["'a' + 1", "'a' == 97", "'a' < 97", "'a' == \"a\"", "int('a')", "-'a'", "!'a'"] {
+        check(Verdict("print({wrong})\n") == "1 type-mismatch")
+    }
+
+    check(Verdict("char c = 97\nprint(c)\n") == "1 type-mismatch" && Verdict("int n = 'a'\nprint(n)\n") == "1 type-mismatch" && Verdict("print(\"\{'a':X}\")\n") == "1 format-mismatch")
+}
+
+test "a char stands where a value stands: an arm, a default, a static field, a list, a map's key, a field and a mut parameter (T21, C9, F12, K20, M9)" {
+    check(Verdict("char Next(char c) => match c \{\n    'a' => 'b'\n    else => '?'\n}\nprint(Next('a'))\n") == "ok true" && Verdict("match 'a' \{\n    'a' => print(1)\n    'a' => print(2)\n    else => print(3)\n}\n") == "3 unreachable-arm")
+    check(Verdict("data P(char C = 'q')\nclass C \{\n    pub static char Sep = ','\n}\nstring F(char c = 'r') => \"\{c}\"\nprint(P())\nprint(C.Sep)\nprint(F())\n") == "ok true")
+    check(Verdict("mut xs = ['b', 'a']\nxs.Sort()\nprint(xs.Contains('a'))\nmut m = Map<char, int>()\nm['a'] = 1\nprint(m['a'] ?? 0)\nprint(xs)\n") == "ok true")
+    check(Verdict("void Up(mut char c) \{\n    c = 'Z'\n}\nmut x = 'a'\nUp(mut x)\nprint(x)\n") == "ok true" && Verdict("char? c = null\nprint(c ?? 'x')\n") == "ok true")
+}
+
+test "the members of a string and string.Join take a char as its bytes in UTF-8 (X1, X4 to X6)" {
+    for call in ["Contains('-')", "StartsWith('-')", "EndsWith('-')", "IndexOf('-') ?? 0", "Split('-')", "Replace('-', '+')", "Replace('-', \"\")", "Trim('-')", "TrimStart('-')", "TrimEnd('-')"] {
+        check(Writes("print(\"a-b\".{call})\n", " = call i64 @\"std.Utf8.\"(i32 45, ptr "))
+    }
+
+    check(Writes("print(\"a\".Trim('-'))\n", " = call i64 @\"std.RunStart.\"(") && Writes("print(\"a\".Trim('-'))\n", " = call i64 @\"std.RunEnd.\"(") && !Writes("print(\"a\".TrimEnd('-'))\n", "call i64 @\"std.RunStart.\"(") && !Writes("print(\"a\".TrimStart('-'))\n", "call i64 @\"std.RunEnd.\"("))
+    check(Verdict("print(string.Join(',', [\"a\", \"b\"]))\n") == "ok true" && Verdict("print(\"a\".Replace(\"a\", 'b'))\n") == "1 argument-mismatch" && Verdict("print(\"a\".Trim(\"a\"))\n") == "1 argument-mismatch")
+    check(Verdict("print(\"ab\".Chars.Count)\n") == "1 not supported" && Verdict("print(char(97))\n") == "1 not supported")
+}

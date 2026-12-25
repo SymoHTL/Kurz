@@ -97,7 +97,7 @@ void HashBody(Emit e, Type type) {
     Line(e, "  ret i64 {Got(e, "call i64 {Fn(e, "std.HashEnd.")}(ptr {state})")}")
 }
 
-// M9: a key of one word as an `i64`, as the C# emitter's `Word` widens it: an `int` by its sign, a `byte`, a `bool` and a value of an
+// M9: a key of one word as an `i64`, as the C# emitter's `Word` widens it: an `int` by its sign, a `byte`, a `bool`, a `char` and a value of an
 // enum by zeros; K4: an instance that compares by identity by its address, which its count keeps while it is a key.
 string KeyWord(Emit e, string value, Type type) {
     if type == LongType() || IsTime(TypeName(type)) {

@@ -314,17 +314,17 @@ bool IsFormat(string format) {
 // ---- the members of a string (X1, X2, X4) -----------------------------------------------------------------------------------
 
 // X1, X2, X4: a call of a member of a string, its target read before its arguments: `Contains`, `StartsWith` and `EndsWith` of a
-// string, over its bytes (Search); `Substring` of two `int`s (CutOf); `Trim`, `TrimStart` and `TrimEnd` over Unicode's White_Space
-// (Trimmed); `Split`, the list of its parts, and `IndexOf`, an `int?` (X1, X9). A member of a list, a map, a `data` value, an instance or
+// string or a `char`, over its bytes (Search); `Substring` of two `int`s (CutOf); `Trim`, `TrimStart` and `TrimEnd` over Unicode's White_Space
+// (Trimmed) or of a `char` (TrimmedOf); `Split`, the list of its parts, and `IndexOf`, an `int?` (X1, X9). A member of a list, a map, a `data` value, an instance or
 // a set of flags goes to its own reader. A member given a count of arguments that none of its forms takes, and a search, a split, a trim and a change of case
 // given an argument that none of their forms takes, are `argument-mismatch` at the call (F13, D11), and a part given a `long`
-// `narrowing-conversion` (T7). A `char`, a change of case, `Substring` given a value that is no number, which the C# checker refuses as `type-mismatch` (T1), and
+// `narrowing-conversion` (T7). A change of case, `Substring` given a value that is no number, which the C# checker refuses as `type-mismatch` (T1), and
 // every other member are not read. Its target is borrowed while its arguments run, which change no counted place: a
 // `mut` argument stands only at a call that is its statement whole or the value that declares a variable whole (WholeCall), which an
 // argument is not, and stage 1 says `not supported` to an assignment of a counted place and to a change of a list or a map in an arm of
 // `else` inside an expression (ArmAssigns). A list's target is read before the arguments, with no count of its own: an item's read
 // counts its block (`ListItem`), a loose value its region holds, and an arm of a postfix `else` assigns no counted place and changes
-// no list or map declared before it (`ArmAssigns`, M7); a function reads no variable of its caller (F16), and stage 1 reads no `mut` parameter
+// no list or map declared before it (`ArmAssigns`, M7); a function reads no variable of its caller (F16) but through a `mut` parameter
 // (`knowledge/a-borrow-outlives-its-source.md`). Outside such an arm an argument still changes the list the target read, a
 // `RemoveAt` of it among them, which the C# checker refuses as `changed-while-held` (M7): where the argument is one of a member's
 // call whose target is that list, or a map, a `mut` variable holds, `xs.Contains(xs.RemoveAt(0))`, stage 1 says `not supported` at
@@ -593,7 +593,7 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
             return Fail(m.Line, "argument-mismatch", "`{id}` takes one argument (F13, D11)")
         }
 
-        if args[0].Type != StringType() {
+        if args[0].Type != StringType() && args[0].Type != CharType() {
             return Fail(m.Line, "argument-mismatch", "`{id}` takes a `string` or a `char`, and {Article(args[0].Type)} is neither (X1, X5, F13)")
         }
 
@@ -609,11 +609,23 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
             return Fail(m.Line, "argument-mismatch", "`{id}` takes no argument or one (F13, D11)")
         }
 
-        if args.Count == 1 {
+        if args.Count == 1 && args[0].Type != CharType() {
             return Fail(m.Line, "argument-mismatch", "`{id}` takes no argument or a `char`, and {Article(args[0].Type)} is none (X4, F13)")
         }
 
+        if args.Count == 1 {
+            return TrimmedOf(e, id, target, args[0])
+        }
+
         return Trimmed(e, id, target)
+    }
+
+    if id == "ToLowerAscii" || id == "ToUpperAscii" {
+        if args.Count > 0 {
+            return Fail(m.Line, "argument-mismatch", "`{id}` takes no argument (X3, F13)")
+        }
+
+        return Recased(e, target, id == "ToUpperAscii")
     }
 
     if id == "ToLower" || id == "ToUpper" {
@@ -629,8 +641,10 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
             return Fail(m.Line, "argument-mismatch", "`Replace` takes two arguments (X5, D11)")
         }
 
-        if args[0].Type != StringType() || args[1].Type != StringType() {
-            return Unsupported(m.Line, "`Replace` of other than two strings")
+        old = args[0].Type
+        into = args[1].Type
+        if (old != StringType() && old != CharType()) || (into != StringType() && into != CharType()) || (old == StringType() && into == CharType()) {
+            return Fail(m.Line, "argument-mismatch", "`Replace` takes two strings, a `char` and a string or two `char`s, no `{Written(old)}` and `{Written(into)}` (X5, F13)")
         }
 
         return Replaced(e, target, args[0], args[1])
@@ -698,6 +712,20 @@ string TextBytes(Emit e, Value text) {
     return t
 }
 
+// X1, X4, X5: the bytes a member of a string looks for and their count, as the C# emitter's `Needle` gives them.
+data Sought(string Bytes, string Count)
+
+// X1, X4, X5: a string's own bytes, or a `char`'s in UTF-8, which the standard library's `Utf8` writes to a place of the function.
+Sought NeedleOf(Emit e, Value x) {
+    if x.Type == CharType() {
+        place = NewSlot(e, "[4 x i8]")
+        return Sought(place, Got(e, "call i64 {Fn(e, "std.Utf8.")}(i32 {x.Ir}, ptr {place})"))
+    }
+
+    bytes = TextBytes(e, x)
+    return Sought(bytes, TextCount(e, x))
+}
+
 string TextCount(Emit e, Value text) {
     marked = Temp(e)
     t = Temp(e)
@@ -711,8 +739,9 @@ string TextCount(Emit e, Value text) {
 Value Search(Emit e, string id, Value text, Value needle) {
     hay = TextBytes(e, text)
     n = TextCount(e, text)
-    pin = TextBytes(e, needle)
-    m = TextCount(e, needle)
+    sought = NeedleOf(e, needle)
+    pin = sought.Bytes
+    m = sought.Count
     if id == "IndexOf" {
         // N1: the position of the first part that is the needle, an `int?`, `null` where there is none (Found)
         found = Got(e, "call i64 {Fn(e, "std.Find.")}(ptr {hay}, i64 {n}, ptr {pin}, i64 {m})")
@@ -748,8 +777,9 @@ Value Found(Emit e, string at) {
 // X5: `s.Split(separator)`, the list of strings the standard library's `Split` makes, with a count of its own, as the C# emitter's
 // `EmitStringSplit` makes it; a block the system refuses ends the program (M9).
 Value Split(Emit e, Value text, Value separator) {
-    pin = TextBytes(e, separator)
-    m = TextCount(e, separator)
+    sought = NeedleOf(e, separator)
+    pin = sought.Bytes
+    m = sought.Count
     bytes = TextBytes(e, text)
     marked = Got(e, "extractvalue %kz.str {text.Ir}, 1")
     n = Got(e, "and i64 {marked}, 9223372036854775807")
@@ -765,9 +795,21 @@ Value Split(Emit e, Value text, Value separator) {
 Value Replaced(Emit e, Value text, Value old, Value replacement) {
     made = NewSlot(e, "i64")
     asked = Asked(e)
-    result = Got(e, "call ptr {Fn(e, "std.Replace.")}(ptr {TextBytes(e, text)}, i64 {TextCount(e, text)}, ptr {TextBytes(e, old)}, i64 {TextCount(e, old)}, ptr {TextBytes(e, replacement)}, i64 {TextCount(e, replacement)}, ptr {made}, ptr {asked})")
+    from = NeedleOf(e, old)
+    into = NeedleOf(e, replacement)
+    result = Got(e, "call ptr {Fn(e, "std.Replace.")}(ptr {TextBytes(e, text)}, i64 {TextCount(e, text)}, ptr {from.Bytes}, i64 {from.Count}, ptr {into.Bytes}, i64 {into.Count}, ptr {made}, ptr {asked})")
     Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
     return MadeText(e, result, Got(e, "load i64, ptr {made}"), text)
+}
+
+// X3: `s.ToLowerAscii()` and `s.ToUpperAscii()`, the string the standard library's `AsciiCase` makes, or the string itself where nothing
+// changes, as the C# emitter's `EmitStringCase` makes it (MadeText).
+Value Recased(Emit e, Value text, bool upper) {
+    asked = Asked(e)
+    n = TextCount(e, text)
+    result = Got(e, "call ptr {Fn(e, "std.AsciiCase.")}(ptr {TextBytes(e, text)}, i64 {n}, i1 {upper}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    return MadeText(e, result, Got(e, "select i1 {Got(e, "icmp eq ptr {result}, null")}, i64 -1, i64 {n}"), text)
 }
 
 // X2: `s.Substring(start, length)`, the part of the string from the byte at `start`, `length` bytes of it, as the C# emitter's
@@ -801,6 +843,26 @@ Value CutOf(Emit e, Value text, Value start, Value length, int line) {
     t = Temp(e)
     Line(e, "  {t} = call %kz.str {Fn(e, "piece.string")}(%kz.str {text.Ir}, i64 {from.Ir}, i64 {count.Ir})")
     return Value(StringType(), t, false)
+}
+
+// X4: `Trim`, `TrimStart` and `TrimEnd` of a `char`, the part of the string without the repeats of its UTF-8 bytes at both ends, the start or
+// the end, between the positions the standard library's `RunStart` and `RunEnd` give, as the C# emitter's `EmitStringTrim` makes it.
+Value TrimmedOf(Emit e, string id, Value text, Value letter) {
+    run = NeedleOf(e, letter)
+    bytes = TextBytes(e, text)
+    n = TextCount(e, text)
+    mut start = "0"
+    if id != "TrimEnd" {
+        start = Got(e, "call i64 {Fn(e, "std.RunStart.")}(ptr {bytes}, i64 {n}, ptr {run.Bytes}, i64 {run.Count})")
+    }
+
+    mut end = n
+    if id != "TrimStart" {
+        end = Got(e, "call i64 {Fn(e, "std.RunEnd.")}(ptr {bytes}, i64 {start}, i64 {n}, ptr {run.Bytes}, i64 {run.Count})")
+    }
+
+    length = Got(e, "sub i64 {end}, {start}")
+    return Value(StringType(), Got(e, "call %kz.str {Fn(e, "piece.string")}(%kz.str {text.Ir}, i64 {start}, i64 {length})"), false)
 }
 
 // X4: `Trim`, `TrimStart` and `TrimEnd`, the part of the string between the positions the standard library's `TrimStart` and

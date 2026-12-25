@@ -284,7 +284,7 @@ void | Fail Pop(Emit e) {
     mut line = 0
     mut name = ""
     for v in e.Vars {
-        if v.Live && v.Depth == e.Depth && v.Kind == 0 && !v.Read {
+        if v.Live && v.Depth == e.Depth && v.Kind == 0 && !v.Read && !LeftToUse(e, v) {
             unused = unused + 1
             if unused == 1 {
                 line = v.Line

@@ -1391,7 +1391,7 @@ Value | Fail StringCall(Emit e, Call m) {
     return Value(result, r, false)
 }
 
-// X6: `string.Join(separator, texts)` of a string and a list of strings, the strings with the separator between two of them, joined by
+// X6: `string.Join(separator, texts)` of a string or a `char` (NeedleOf) and a list of strings, the strings with the separator between two of them, joined by
 // the standard library's `Join`, as the C# emitter's `EmitStringJoin` joins a list of strings: the new string, or the empty string
 // where it has no bytes (Made). The separator and the list are borrowed for the call; a block the system refuses, or one past the
 // largest `int`, is the library's `asked`, which ends the program (M9, T15). Other arguments are not read.
@@ -1402,15 +1402,16 @@ Value | Fail JoinCall(Emit e, Call m) {
 
     separator = Evaluate(e, m.Args[1], StringType())
     list = Evaluate(e, m.Args[2], NoType())
-    if separator.Type != StringType() || list.Type != TextsType() {
-        return Unsupported(m.Line, "`string.Join` of other than a `string` and a list of strings")
+    if (separator.Type != StringType() && separator.Type != CharType()) || list.Type != TextsType() {
+        return Unsupported(m.Line, "`string.Join` of other than a `string` or a `char` and a list of strings")
     }
 
     count = Got(e, "sext i32 {ListCount(e, list.Ir)} to i64")
     made = NewSlot(e, "i64")
     asked = Asked(e)
     texts = ItemsOf(e, list.Ir)
-    joined = Got(e, "call ptr {Fn(e, "std.Join.")}(ptr {texts}, i64 {count}, ptr {TextBytes(e, separator)}, i64 {TextCount(e, separator)}, ptr {made}, ptr {asked})")
+    between = NeedleOf(e, separator)
+    joined = Got(e, "call ptr {Fn(e, "std.Join.")}(ptr {texts}, i64 {count}, ptr {between.Bytes}, i64 {between.Count}, ptr {made}, ptr {asked})")
     Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
     return MadeText(e, joined, Got(e, "load i64, ptr {made}"), Value(NoType(), "", false))
 }

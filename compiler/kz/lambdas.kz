@@ -506,7 +506,7 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
         held = Got(e, "load {Ir(v.Type)}, ptr {v.Slot}")
         Retained(e, Value(v.Type, held, false))
         Line(e, "  store {Ir(v.Type)} {held}, ptr {place}")
-        if !IsInteger(v.Type) && !IsReal(v.Type) && v.Type != BoolType() && !IsClass(e, v.Type) && !IsFunction(v.Type) {
+        if !IsInteger(v.Type) && !IsReal(v.Type) && v.Type != BoolType() && v.Type != CharType() && !IsClass(e, v.Type) && !IsFunction(v.Type) {
             // M7: a value of another type is no copy, and the lambda holds it
             e.Takes.Add(v.Slot)
         }

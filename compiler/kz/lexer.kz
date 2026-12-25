@@ -9,8 +9,8 @@ Fail Unsupported(int line, string text) => Fail(line, "", text)
 
 // A sign is `Glued` where it is a `>` written directly before another `>`, the first half of the shift `>>` where an operator
 // stands (T22, ParseShift), which closes a list of a type elsewhere, as a `Sign` does (IsSign). `Asm` is a template of an `asm`, whose
-// braces name its operands (R11, AtTemplate).
-enum Tk { Word, Number, Unit, Text, Template, Asm, Sign, Glued, Newline, End }
+// braces name its operands (R11, AtTemplate). `Char` is a `char` literal, its text the decimal digits of its code point (T21, LexChar).
+enum Tk { Word, Number, Unit, Text, Char, Template, Asm, Sign, Glued, Newline, End }
 
 data Token(Tk Kind, string Text, int Line)
 
@@ -141,7 +141,7 @@ bool IsReserved(string word) => match word {
     else => false
 }
 
-bool IsType(string word) => IsIntegerWord(word) || IsRealWord(word) || word == "bool" || word == "string" || IsTime(word)
+bool IsType(string word) => IsIntegerWord(word) || IsRealWord(word) || word == "bool" || word == "string" || word == "char" || IsTime(word)
 
 // T2, T26: the names of the floating-point types, `double` of 64 bits and `float` of 32, IEEE 754's binary64 and binary32.
 bool IsRealWord(string word) => word == "double" || word == "float"
@@ -190,7 +190,6 @@ bool IsRefused(string word) => match word {
     "override" => true
     "use" => true
     "decimal" => true
-    "char" => true
     "internal" => true
     "actor" => true
     "spawn" => true
@@ -201,7 +200,6 @@ bool IsRefused(string word) => match word {
     "assert" => true
     "mock" => true
     "advance" => true
-    "base" => true
     "as" => true
     "vouch" => true
     "retry" => true
@@ -219,7 +217,6 @@ bool IsFormWord(string word) => match word {
     "assert" => true
     "mock" => true
     "advance" => true
-    "base" => true
     "as" => true
     "vouch" => true
     "cache" => true
@@ -250,6 +247,27 @@ bool IsNamed(Bytes source, int at, List<Token> tokens) {
 }
 
 string Cut(Bytes source, int from, int to) => string.FromUtf8Lossy(source[from..<to])
+
+// J1: whether a line after the position starts with the word `keyword`.
+bool KeyedAfter(Bytes source, int from) {
+    mut at = from
+    while at < source.Count {
+        while at < source.Count && source[at] != 10 {
+            at = at + 1
+        }
+
+        at = at + 1
+        while at < source.Count && (source[at] == 32 || source[at] == 9) {
+            at = at + 1
+        }
+
+        if at + 8 < source.Count && source[at] == 107 && Cut(source, at, at + 7) == "keyword" && !IsLetter(source[at + 7]) && !IsDigit(source[at + 7]) {
+            return true
+        }
+    }
+
+    return false
+}
 
 // Whether a `=` that is no `==` stands at a position, after spaces and tabs.
 bool Assigns(Bytes source, int from) {
@@ -602,11 +620,18 @@ List<Token> | Fail Lex(Bytes source, int first) {
     // L4: the brackets open at a place; where the last of them is a `(` or a `[`, a line's end ends nothing and is no token
     mut open = List<string>()
     mut depth = 0
+    mut keyed = false // J1: whether a keyword's declaration starts before
+    // J2: the first words of the optional parts of the declaration's pattern, whose `[` in its template opens a group, code whose lines end
+    // as those between braces do; whether the lexer stands in the pattern, and how many brackets are open around the template
+    mut parted = List<string>()
+    mut heading = false
+    mut outside = 0
     while at < n {
         c = source[at]
         if c == 10 {
             if open.Count == 0 || open[open.Count - 1] == "\{" {
                 tokens.Add(Token(Tk.Newline, "", line))
+                heading = false
             }
 
             line = line + 1
@@ -637,7 +662,21 @@ List<Token> | Fail Lex(Bytes source, int first) {
             // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`; K8: the
             // words of `equal by` after the head of a type (IsClauseWord)
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
-            if IsRefused(word) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "internal" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !Starts(source, at, word, tokens) && !(word == "base" && tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], ":")) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
+            // J1, J2: `keyword` first on its line, and `as`, a fixed word of a pattern and of its uses
+            keys = word == "keyword" && (tokens.Count == 0 || tokens[tokens.Count - 1].Kind == Tk.Newline)
+            keyed = keyed || keys
+            if keys {
+                heading = true
+                parted = List<string>()
+            } else if tokens.Count > 0 && IsSign(tokens[tokens.Count - 1], "[") {
+                if heading {
+                    parted.Add(word)
+                } else if parted.Contains(word) && tokens[tokens.Count - 1].Line == line && !AfterValue(tokens, tokens.Count - 1) {
+                    open[open.Count - 1] = "\{"
+                }
+            }
+
+            if IsRefused(word) && !keys && !(word == "as" && (keyed || KeyedAfter(source, at))) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "internal" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !Starts(source, at, word, tokens) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
                 return Unsupported(line, "the word `{word}`")
             }
 
@@ -656,10 +695,18 @@ List<Token> | Fail Lex(Bytes source, int first) {
                     text.AddRange(part.Text)
                 }
 
+                if heading && IsSign(tokens[tokens.Count - 1], "[") {
+                    parted.Add(string.FromUtf8Lossy(text))
+                }
+
                 tokens.Add(Token(Tk.Text, string.FromUtf8Lossy(text), line))
             }
 
             at = quoted.End + 1
+        } else if c == 39 {
+            letter = LexChar(source, at, line)
+            tokens.Add(Token(Tk.Char, "{letter.Point}", line))
+            at = letter.End
         } else {
             sign = LexSign(source, at, line)
             mut kind = Tk.Sign
@@ -668,9 +715,17 @@ List<Token> | Fail Lex(Bytes source, int first) {
             }
 
             if sign == "(" || sign == "[" || sign == "\{" {
+                if heading && sign == "\{" {
+                    heading = false
+                    outside = open.Count
+                }
+
                 open.Add(sign)
             } else if (sign == ")" || sign == "]" || sign == "}") && open.Count > 0 {
                 open.RemoveAt(open.Count - 1)
+                if !heading && open.Count == outside {
+                    parted = List<string>()
+                }
             }
 
             depth = AsmDepth(tokens, depth, sign)
@@ -780,6 +835,93 @@ Quoted | Fail LexString(Bytes source, int at, int line) {
     return Quoted(parts, holes, i)
 }
 
+// T21: the `char` literal whose `'` stands at `at`, read as the C# lexer's `LexChar` reads it: one code point, a plain one or an escape
+// (Escape, L7, L16), and the `'` after it on its line, the code point and the place after that `'`. A literal of none, `''`, or of
+// several and one that does not end on its line are `syntax`, but an escape that is none is the one error of its literal. A `{`, a `"` and a
+// tab are ordinary characters in it; another byte of control is not read.
+Esc | Fail LexChar(Bytes source, int at, int line) {
+    n = source.Count
+    mut points = 0
+    mut long point = 0
+    mut i = at + 1
+    while i < n && source[i] != 39 && source[i] != 10 {
+        d = source[i]
+        if d == 92 {
+            if i + 1 >= n || source[i + 1] == 10 {
+                return Fail(line, "unknown-escape", "a backslash before the end of a line is no escape (L16)")
+            }
+
+            escape = Escape(source, i, line)
+            point = escape.Point
+            i = escape.End
+        } else if (d < 32 && d != 9) || d == 127 {
+            return Unsupported(line, "a byte of control in a `char` literal")
+        } else {
+            read = PointAt(source, i)
+            point = read.Point
+            i = read.End
+        }
+
+        points = points + 1
+    }
+
+    if i >= n || source[i] != 39 {
+        return Fail(line, "syntax", "a `char` literal ends with `'` on its line (T21)")
+    }
+
+    if points != 1 {
+        return Fail(line, "syntax", "a `char` literal holds one code point (T21)")
+    }
+
+    return Esc(point, i + 1)
+}
+
+// L1: the code point whose UTF-8 starts at `at`, and the place after it.
+Esc PointAt(Bytes source, int at) {
+    first = long(source[at])
+    if first < 128 {
+        return Esc(first, at + 1)
+    }
+
+    mut long point = first % 8
+    mut more = 3
+    if first < 224 {
+        point = first % 32
+        more = 1
+    } else if first < 240 {
+        point = first % 16
+        more = 2
+    }
+
+    mut i = at + 1
+    while i < source.Count && i <= at + more {
+        point = point * 64 + long(source[i]) % 64
+        i = i + 1
+    }
+
+    return Esc(point, i)
+}
+
+// The place after the literal whose `'` stands at `at` inside a hole, or the end of its line where none closes it, passed over as the C#
+// lexer's `SkipNestedLiteral` passes over it; the hole's own reading finds what is wrong with it.
+int AfterChar(Bytes source, int at) {
+    n = source.Count
+    mut i = at + 1
+    while i < n && source[i] != 39 && source[i] != 10 {
+        if source[i] == 92 && i + 1 < n && source[i + 1] != 10 {
+            i = i + 1
+        }
+
+        i = i + 1
+    }
+
+    if i < n && source[i] == 39 {
+        return i + 1
+    }
+
+    return i
+}
+
 // An escape read: the code point it writes and the place after it.
 data Esc(long Point, int End)
 
@@ -886,7 +1028,7 @@ data HoleAt(int End, int Colon)
 // `syntax`, as the C# lexer finds them, and so is a hole no `}` on its line closes where no `"` stands after its `{` on that line; a
 // `"` inside a hole opens a literal read as `LexString` reads one, so that where it is the closing `"` of the hole's own literal,
 // `"a{1"`, the hole is `not supported` (a string that does not end on its line), where the C# lexer passes over it and finds
-// `syntax` (Q10). A character or a raw literal inside a hole is not read.
+// `syntax` (Q10). A `char` literal inside a hole is passed over too (AfterChar); a raw literal inside one is not read.
 HoleAt | Fail HoleEnd(Bytes source, int at, int line) {
     n = source.Count
     mut closers = Bytes()
@@ -904,7 +1046,9 @@ HoleAt | Fail HoleEnd(Bytes source, int at, int line) {
         }
 
         if d == 39 {
-            return Unsupported(line, "the sign `'`")
+            i = AfterChar(source, i)
+            blank = false
+            continue
         }
 
         if d == 114 && i + 1 < n && (source[i + 1] == 34 || source[i + 1] == 35) && !IsLetter(source[i - 1]) && !IsDigit(source[i - 1]) {

@@ -321,6 +321,7 @@ int StatementFlow(Stmt s) {
         Break => flow = 1
         Continue => flow = 1
         RawBlock r => flow = Flow(r.Body)
+        Expansion x => flow = Flow(x.Body)
         If x => flow = Branches(x.Condition, Flow(x.Then), Flow(x.Else))
         While w => {
             if Dynamic(w.Condition) {
@@ -412,6 +413,7 @@ int Breaks(Block b, string label, bool inner) {
                 }
             }
             RawBlock r => f = Breaks(r.Body, label, inner)
+            Expansion x => f = Breaks(x.Body, label, inner)
             If x => {
                 f = Max(Breaks(x.Then, label, inner), Breaks(x.Else, label, inner))
                 if f > 0 && !Dynamic(x.Condition) {
@@ -692,6 +694,17 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
         }
         Throw t => EmitThrow(e, t)
         RawBlock r => EmitRaw(e, r, exit, again)
+        Expansion x => {
+            ReadsNoVariable(e, x)
+            if x.Reads {
+                // J7: an error may be the template's, at its line there, or the use's
+                Scoped(e, x.Body, exit, again) else {
+                    Fail => return Unsupported(x.Line, "a use of a keyword whose template reads a name slot, with an error in it")
+                }
+            } else {
+                Scoped(e, x.Body, exit, again)
+            }
+        }
         Asm a => EmitAsm(e, a)
     }
 

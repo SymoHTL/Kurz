@@ -179,6 +179,19 @@ data Module(Bytes Ir, List<string> Libraries, int AsmLine)
 // F10: the module of a program of the files given, or its first error, at its line among the program's (Parts): each file is read to
 // its own end, so that no construct starts in one file and ends in another, and what they declare is one program's.
 Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, Runtime rt) {
+    mut read = List<Keywords>()
+    for s in sources {
+        read.Add(NoKeywords())
+    }
+
+    made = Linked(sources, release, allow, rt, read) else {
+        Fail f => return Fail(f.Line, f.Id, Written(read, f.Text))
+    }
+    return made
+}
+
+// The module as Linkable gives it, with the keywords of each file put in `read`.
+Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Runtime rt, List<Keywords> keywords) {
     parts = Parts(sources)
     mut folders = List<string>()
     for s in sources {
@@ -216,7 +229,7 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
         if sources[i].Folder != "" {
             // F10: a file of a folder the program uses, read whole and seen as its functions alone (FolderFunctions)
             mut others = Map<string, int>()
-            read = ParseProgram(Cursor(tokens, 0, first, false, List<string>(), 0), mut others, parts)
+            read = ParseProgram(FileReader(tokens, first, keywords[i]), mut others, parts)
             if read.Generics.Count > 0 {
                 return Unsupported(read.Generics[0].Of.Line, "a generic function or `data` type in a folder a program uses")
             }
@@ -228,7 +241,7 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
             continue
         }
 
-        program = ParseProgram(Cursor(tokens, 0, first, false, List<string>(), 0), mut named, parts)
+        program = ParseProgram(FileReader(tokens, first, keywords[i]), mut named, parts)
         for line in Lonely(tokens, program.Spans) {
             // V5, R13: a field of a type's body and state outside a function are no variables, named once or not
             if !FieldLine(program, line) {
@@ -236,6 +249,7 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
             }
         }
 
+        KeepSlots(keywords[i], i, mut uses)
         for name, one in Pointed(tokens) {
             pointed[name] = one
         }
@@ -251,9 +265,33 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
         }
     }
 
-    made = Generate(parts, release, allow, rt, whole, once, pointed, uses) else {
-        Fail f => return BesideStart(starts, f)
+    // J10: a keyword declared without the grant `keywords`, an error of its own beside every other the C# checker finds
+    mut lacking = 0
+    mut lackingLine = 0
+    for f in whole.Functions {
+        if f.Id.StartsWith("keyword ") && !Has(allow, "keywords") {
+            lacking = lacking + 1
+            lackingLine = f.Line
+        }
     }
+
+    made = Generate(parts, release, allow, rt, whole, once, pointed, uses) else {
+        Fail f => {
+            if lacking > 0 {
+                return Unsupported(lackingLine, "a `keyword` without the grant `keywords` in a program that holds an error too")
+            }
+
+            return BesideStart(starts, f)
+        }
+    }
+    if lacking > 1 {
+        return Unsupported(lackingLine, "more than one `keyword` without the grant `keywords`")
+    }
+
+    if lacking == 1 {
+        return Fail(lackingLine, "keyword-grant", "a `keyword` needs the grant `keywords`, which this package does not have (J10)")
+    }
+
     SecondStart(starts, parts)
     return made
 }
@@ -608,6 +646,7 @@ Bytes | Fail Generated(Emit e, Program program) {
     e.FileText = Constant(e, e.Files[0].Path)
     e.TrueText = Constant(e, "true")
     e.FalseText = Constant(e, "false")
+    EmitTemplates(e)
     main = Subprogram(e, "main", "kz.main", 1)
     StatesInSight(e)
     Push(e)
@@ -626,6 +665,10 @@ Bytes | Fail Generated(Emit e, Program program) {
     // `kz.main`, which the runtime's `main` calls: in the object's module where that is linked, so not internal there
     Close(e, "define {linkage}void @kz.main() uwtable{e.Rt.Probe}{main} \{")
     for f in e.Functions {
+        if IsTemplate(f) {
+            continue
+        }
+
         if IsFolders(f) {
             continue // F10: declared where a call names it (FolderSymbol)
         }

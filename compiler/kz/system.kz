@@ -1,32 +1,43 @@
 // ---- files (S1, S6) ------------------------------------------------------------------------------------------------------------
 
-// S6: `File.ReadAll(path)`, the bytes of the file at the path or the case `IoError` (S1), as the C# emitter's `EmitPathCall` reads it:
+// S6: `File.ReadAll(path)`, the bytes of the file at the path, and `File.Size(path)`, their count, by the runtime's `FileSize`, or the case
+// `IoError` (S1), as the C# emitter's `EmitPathCall` reads both:
 // the path as C reads it (the runtime's `CPath`), a NUL byte in which ends the call with `InvalidInput` and the number 0; the file read
 // whole by the function the C# emitter writes for it, `file.read.all`, which stage 1 calls in the runtime's IR as it calls the
 // runtime's own; a result below 0 the case `IoError` of the kind and the number the runtime's `ErrorKind` and `ErrorCode` give, with
 // the path, and the bytes read let go of; then the runtime's `WaitCut`, which ends a call a deadline cut (issue 750). The path is
-// borrowed for the call. A path of another type and every other member of `File` but `WriteAll` (WriteCall) are not read.
+// borrowed for the call. Every other member of `File` but `WriteAll` (WriteCall) is not read.
 Value | Fail FileCall(Emit e, Call m) {
     id = After(m.Callee, 1)
     if id == "WriteAll" {
         return WriteCall(e, m)
     }
 
-    if id != "ReadAll" {
+    if id != "ReadAll" && id != "Size" {
         return Unsupported(m.Line, "the member `{id}` of `File`")
     }
 
     if m.Args.Count != 2 {
-        return Fail(m.Line, "argument-mismatch", "`File.ReadAll` takes one argument, a path (S6, F13)")
+        return Fail(m.Line, "argument-mismatch", "`File.{id}` takes one argument, a path (S6, F13)")
     }
 
     path = Evaluate(e, m.Args[1], StringType())
+    if IsNullable(e, path.Type) && NonNull(e, path.Type) == StringType() {
+        return Fail(m.Line, "nullable-unchecked", "a `string?` where a `string` is required (N2)")
+    }
+
     if path.Type != StringType() {
-        return Unsupported(m.Line, "`File.ReadAll` of another value than a `string`")
+        return Fail(m.Line, "type-mismatch", "{Article(path.Type)} where a `string` is required (T1)")
+    }
+
+    sized = id == "Size"
+    mut success = BytesType()
+    if sized {
+        success = LongType()
     }
 
     mut cases = List<Type>()
-    cases.Add(BytesType())
+    cases.Add(success)
     cases.Add(RecordType("IoError"))
     whole = UnionType(e, cases)
     slot = NewSlot(e, Ir(whole))
@@ -40,23 +51,38 @@ Value | Fail FileCall(Emit e, Call m) {
     Open(e, nul)
     IoFailed(e, whole, slot, "{KindAt(e, "InvalidInput")}", "0", path.Ir, done)
     Open(e, named)
-    list = NewSlot(e, "ptr")
-    Line(e, "  store ptr null, ptr {list}")
-    r = Got(e, "call i64 {Fn(e, "file.read.all")}(ptr {copy}, ptr {list})")
+    mut list = ""
+    mut call = ""
+    if sized {
+        call = "call i64 {Fn(e, "rt.sys.FileSize.")}(ptr {copy})"
+    } else {
+        list = NewSlot(e, "ptr")
+        Line(e, "  store ptr null, ptr {list}")
+        call = "call i64 {Fn(e, "file.read.all")}(ptr {copy}, ptr {list})"
+    }
+
+    r = Got(e, call)
     Line(e, "  call void {Fn(e, "rt.common.FreePath.")}(ptr {copy}, %kz.str {path.Ir})")
     failed = Label(e)
-    read = Label(e)
-    Line(e, "  br i1 {Got(e, "icmp slt i64 {r}, 0")}, label %{failed}, label %{read}")
+    stands = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {r}, 0")}, label %{failed}, label %{stands}")
     Open(e, failed)
     Line(e, "  store i64 {r}, ptr {cut}")
-    Released(e, Value(BytesType(), Got(e, "load ptr, ptr {list}"), false))
+    if !sized {
+        Released(e, Value(BytesType(), Got(e, "load ptr, ptr {list}"), false))
+    }
+
     // the kind in the `i8` the C# emitter lays `IoKind` out in, its values all below 256 (Lower.EnumBits), widened to stage 1's `i32`
     kind = Got(e, "zext i8 {Got(e, "call i8 {Fn(e, "rt.sys.ErrorKind.")}(i64 {r})")} to i32")
     code = Got(e, "call i32 {Fn(e, "rt.sys.ErrorCode.")}(i64 {r})")
     IoFailed(e, whole, slot, kind, code, path.Ir, done)
-    Open(e, read)
-    bytes = Got(e, "load ptr, ptr {list}")
-    Line(e, "  store {Ir(whole)} {MakeUnion(e, whole, BytesType(), bytes)}, ptr {slot}")
+    Open(e, stands)
+    mut read = r
+    if !sized {
+        read = Got(e, "load ptr, ptr {list}")
+    }
+
+    Line(e, "  store {Ir(whole)} {MakeUnion(e, whole, success, read)}, ptr {slot}")
     Line(e, "  br label %{done}")
     Open(e, done)
     failure = Got(e, "load i64, ptr {cut}")

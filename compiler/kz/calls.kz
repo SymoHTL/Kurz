@@ -385,6 +385,7 @@ Type ArgumentType(Emit e, Expr x) {
         Str => type = StringType()
         Interp => type = StringType()
         Truth => type = BoolType()
+        Letter => type = CharType()
         Name n => {
             at = Find(e, n.Id)
             if at >= 0 {

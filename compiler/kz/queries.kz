@@ -217,7 +217,7 @@ void | Fail Sortable(Emit e, Type type, int line, string what) {
         value = NonNull(e, type)
     }
 
-    if IsInteger(value) || IsReal(value) || IsTime(TypeName(value)) || value == StringType() {
+    if IsInteger(value) || IsReal(value) || IsTime(TypeName(value)) || value == StringType() || value == CharType() {
         return
     }
 

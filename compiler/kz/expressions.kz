@@ -30,6 +30,7 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
         Num n => v = Value(IntType(), "{n.Value}", true)
         Str s => v = Value(StringType(), Constant(e, s.Value), true)
         Truth t => v = Value(BoolType(), "{t.Value}", true)
+        Letter l => v = Value(CharType(), l.Point, true)
         Name n => {
             if n.Id == "null" {
                 v = NullValue(e, n, want)

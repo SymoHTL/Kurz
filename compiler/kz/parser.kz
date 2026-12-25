@@ -1,6 +1,6 @@
 // ---- the parser -----------------------------------------------------------------------------------------------------------
 
-class Cursor(List<Token> Tokens, mut int Pos, mut int Last, mut bool NoLambda, mut List<string> Labels, mut int Headers)
+class Cursor(List<Token> Tokens, mut int Pos, mut int Last, mut bool NoLambda, mut List<string> Labels, mut int Headers, Keywords Words, int Deep, Map<string, int> Fills, List<Block> Given)
 
 Token Peek(Cursor c) => c.Tokens[c.Pos]
 
@@ -86,6 +86,10 @@ string Describe(Token t) {
         return "a string"
     }
 
+    if t.Kind == Tk.Char {
+        return "a `char` literal"
+    }
+
     if t.Kind == Tk.Word && IsName(t) {
         return "a name"
     }
@@ -115,6 +119,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     mut own = List<int>()
     mut bare = List<int>()
     mut generics = List<Generic>()
+    FindKeywords(c)
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
         marked = StartsPublic(c)
@@ -126,7 +131,12 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
 
         t = Peek(c)
         n = TypeLength(c, 0)
-        if IsWord(t, "test") && IsString(PeekAt(c, 1)) {
+        if c.Words.Starts.ContainsKey("{c.Pos}") {
+            spans.Add(c.Pos)
+            checks = DeclareKeyword(c)
+            functions.AddRange(checks)
+            spans.Add(c.Pos)
+        } else if IsWord(t, "test") && IsString(PeekAt(c, 1)) {
             test = ParseTest(c, mut named, parts)
             tests.Add(test)
         } else if StartsCBlock(c) {
@@ -213,6 +223,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
         SkipNewlines(c)
     }
 
+    ReadNames(c)
     return Program(functions, records, enums, unions, Block(items), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics)
 }
 
@@ -458,7 +469,7 @@ bool IsString(Token t) => t.Kind == Tk.Text || t.Kind == Tk.Template
 // Y1: `check` starts its statement before a token that can start an expression and is no `[`, a word among them, a core word as a
 // name, as the C# parser's `CanStartExpression` takes a keyword's token or a name's; before `=`, `.` and `[` it is a name.
 bool StartsCheck(Token t) {
-    if t.Kind == Tk.Number || t.Kind == Tk.Unit || IsString(t) || IsSign(t, "(") || IsSign(t, "-") || IsSign(t, "!") {
+    if t.Kind == Tk.Number || t.Kind == Tk.Unit || t.Kind == Tk.Char || IsString(t) || IsSign(t, "(") || IsSign(t, "-") || IsSign(t, "!") {
         return true
     }
 
@@ -943,7 +954,8 @@ List<Field> | Fail PrimaryFields(Cursor c) {
 // the value being made, `this`, without `mut`, and whose body returns the value after `=`, as the C# checker's `DeclareDataField`
 // reads it. A method named like a field is `redeclared` (V9), at the method's line where the field of the body stands after it, as
 // the C# checker reads the fields first. A `mut` method takes the value as a `mut` parameter, by its place, and changes it there (M5,
-// M6, MutCall). A `mut` method named `Text`, a method named `Equals` or `GetHashCode`, which section 14 leaves open (K5), and a member
+// M6, MutCall). `virtual` before a `pub` method lets a type that derives give its own (K7), and none here does, so that a call reads the
+// one method; `override` finds nothing to override. A `mut` method named `Text`, a method named `Equals` or `GetHashCode`, which section 14 leaves open (K5), and a member
 // that is no method or field are not read.
 void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Function> methods) {
     Take(c)
@@ -961,6 +973,11 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                 isPub = true
             }
 
+            marked = Peek(c)
+            if isPub && (IsWord(marked, "virtual") || IsWord(marked, "override")) {
+                Take(c)
+            }
+
             mut isMut = false
             if IsWord(Peek(c), "mut") {
                 Take(c)
@@ -976,6 +993,11 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
             n = TypeLength(c, 0)
             if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsSign(PeekAt(c, n + 1), "(") {
                 f = ParseFunction(c)
+                if isPub && IsWord(marked, "override") {
+                    // D16, K7: no `data` type with a body derives from another here, so that there is nothing to override
+                    return Fail(f.Line, "override-without-virtual", "`{f.Id}` overrides nothing: `{type}` has no base type (D16, K7)")
+                }
+
                 if isMut && f.Id == "Text" {
                     // A5: the C# checker says `not supported` to it too
                     return Unsupported(f.Line, "a `mut` method named `Text` of a `data` type (D16, A5)")
@@ -993,6 +1015,8 @@ void | Fail DataBody(Cursor c, string type, mut List<Field> fields, mut List<Fun
                 parameters.Add(Param(f.Line, Named(type), "this", isMut))
                 parameters.AddRange(f.Params)
                 methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false))
+            } else if isPub && (IsWord(marked, "virtual") || IsWord(marked, "override")) {
+                return Unsupported(marked.Line, "`{marked.Text}` before a field of the body of a `data` type (D16, F9)")
             } else if n > 0 && PeekAt(c, n).Kind == Tk.Word && IsCapital(PeekAt(c, n)) && (PeekAt(c, n + 1).Kind == Tk.Newline || IsSign(PeekAt(c, n + 1), "}") || IsSign(PeekAt(c, n + 1), "=")) {
                 id = PeekAt(c, n)
                 if IsWord(Peek(c), "void") {
@@ -1774,6 +1798,20 @@ Stmt | Fail ParseStatement(Cursor c) {
         return Unexpected(t)
     }
 
+    if c.Fills.ContainsKey(t.Text) {
+        // J4: a block slot of the template being read, where the use's block stands
+        Take(c)
+        return Expansion(t.Line, c.Given[c.Fills[t.Text] ?? 0], List<string>(), false)
+    }
+
+    if c.Words.At.ContainsKey(t.Text) {
+        return ParseKeywordUse(c, c.Words.All[c.Words.At[t.Text] ?? 0])
+    }
+
+    if StartsKeyword(c.Tokens, c.Pos) {
+        return Fail(t.Line, "syntax", "a keyword is declared at the top level of a file alone (J1)")
+    }
+
     if IsName(t) && IsSign(PeekAt(c, 1), ":") {
         return ParseLabelled(c)
     }
@@ -1927,6 +1965,11 @@ Stmt | Fail ParseStatement(Cursor c) {
     if word == "this" && IsSign(after, ".") {
         // K7: `this.Field = value`, `this.Items.Add(x)` and `this.Next()`
         return ParsePath(c)
+    }
+
+    if word == "Ptr" && IsSign(after, "<") {
+        // R10, R14: `Ptr<T>(p)[i] = value`
+        return ParsePointerWrite(c)
     }
 
     if !IsName(t) {
@@ -2352,7 +2395,7 @@ List<MatchArm> | Fail ParseArms(Cursor c, int line, int mode) {
 
 // An arm (C4, C9): a type of the subset, with a name for the value or none; a literal, an integer with a `-` or not, a string,
 // `true` or `false`; a value of an enum, `Plan.Free` (D12); or `else`, with a name or none; then `=>`, which the body may follow on
-// the line after it, and a block, or for a `match` used as a value an expression (C9), for a postfix `else` an expression where a
+// the line after it, and a block, or for a `match` used as a value an expression or a `throw` (C9, O6), for a postfix `else` an expression where a
 // value opens it (O5), else a statement. A union as an arm's type and a deeper path are not read.
 MatchArm | Fail ParseArm(Cursor c, int mode) {
     t = Peek(c)
@@ -2366,7 +2409,7 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
         if IsName(Peek(c)) {
             bind = Take(c).Text
         }
-    } else if t.Kind == Tk.Number || t.Kind == Tk.Text || IsWord(t, "true") || IsWord(t, "false") || (IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Number) {
+    } else if t.Kind == Tk.Number || t.Kind == Tk.Text || t.Kind == Tk.Char || IsWord(t, "true") || IsWord(t, "false") || (IsSign(t, "-") && PeekAt(c, 1).Kind == Tk.Number) {
         kind = 1
         first = Take(c)
         if IsSign(first, "-") || first.Kind == Tk.Number {
@@ -2387,6 +2430,8 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
             value = literal
         } else if first.Kind == Tk.Text {
             value = Str(first.Line, first.Text)
+        } else if first.Kind == Tk.Char {
+            value = Letter(first.Line, first.Text)
         } else {
             value = Truth(first.Line, first.Text == "true")
         }
@@ -2434,9 +2479,15 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
         Take(c)
         body = ParseBlockBody(c)
         braced = true
-    } else if mode == 1 || (mode == 2 && StartsValue(c)) {
+    } else if (mode == 1 && !IsWord(Peek(c), "throw")) || (mode == 2 && StartsValue(c)) {
         result = ParseExpr(c)
     } else {
+        after = PeekAt(c, 1)
+        if mode == 1 && (Ends(after) || IsSign(after, "}") || IsSign(after, ";")) {
+            // O7: `syntax` and `throw-needs-value`, two errors of one line
+            return Unsupported(t.Line, "a bare `throw` as an arm of a `match` used as a value")
+        }
+
         s = ParseStatement(c)
         mut items = List<Stmt>()
         items.Add(s)
@@ -2460,7 +2511,7 @@ Rescue | Fail ParseRescue(Cursor c, Call call) {
 bool StartsValue(Cursor c) {
     t = Peek(c)
     after = PeekAt(c, 1)
-    if t.Kind == Tk.Number || t.Kind == Tk.Unit || t.Kind == Tk.Text || t.Kind == Tk.Template || IsSign(t, "-") || IsSign(t, "!") || IsSign(t, "(") || IsWord(t, "true") || IsWord(t, "false") {
+    if t.Kind == Tk.Number || t.Kind == Tk.Unit || t.Kind == Tk.Text || t.Kind == Tk.Char || t.Kind == Tk.Template || IsSign(t, "-") || IsSign(t, "!") || IsSign(t, "(") || IsWord(t, "true") || IsWord(t, "false") {
         return true
     }
 
@@ -3122,6 +3173,10 @@ Expr | Fail ParseAtom(Cursor c) {
         return Str(t.Line, t.Text)
     }
 
+    if t.Kind == Tk.Char {
+        return Letter(t.Line, t.Text)
+    }
+
     if t.Kind == Tk.Template {
         return ParseTemplate(t)
     }
@@ -3248,7 +3303,8 @@ Expr | Fail ParseHole(Part p, int line) => HoleOn(Lex(p.Text, line), line)
 // L6: the expression of a hole, read from its own tokens, on the line of its literal. A hole of more than one expression is `syntax`.
 Expr | Fail HoleOn(List<Token> tokens, int line) {
     // C12: the labels of the loops around the string are not known here, which `?` stands for (ParseBreak)
-    inner = Cursor(tokens, 0, line, false, ["?"], 0)
+    inner = Reader(tokens, line)
+    inner.Labels = ["?"]
     value = ParseExpr(inner)
     if Peek(inner).Kind != Tk.End {
         return Fail(line, "syntax", "an interpolation holds one expression (L6)")

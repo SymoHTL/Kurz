@@ -162,9 +162,8 @@ int PathKind(Emit e, Expr x) {
     return 1
 }
 
-// N7: an assignment of the path ends what was known of it and of every path through it, as the C# checker's `EndNarrowing` reads
-// it; a `mut` argument, which ends it there too, reaches none here, since stage 1 says `not supported` to a `mut` parameter of any
-// type but a list or a map, which hold no path `e.Known` keeps.
+// N7: an assignment of the path, or its variable as a `mut` argument (MutArgument), ends what was known of it and of every path through
+// it, as the C# checker's `EndNarrowing` reads it.
 void EndNarrowing(Emit e, string path) {
     mut kept = Map<string, int>()
     for k, v in e.Known {
@@ -902,6 +901,7 @@ bool Mentions(Expr x, string id) {
         Num => found = false
         Str => found = false
         Truth => found = false
+        Letter => found = false
         else => found = true
     }
 
@@ -962,6 +962,7 @@ bool Calls(Expr x) {
         Num => found = false
         Str => found = false
         Truth => found = false
+        Letter => found = false
         else => found = true
     }
 
@@ -1141,8 +1142,12 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
         }
     }
 
+    if IsWeak(v.Type) || IsWeak(p.Type) {
+        return Unsupported(line, "a `weak` reference as a `mut` argument or parameter (R3, M7)")
+    }
+
     if v.Type != p.Type {
-        return Unsupported(line, "a `mut` argument of another type than its parameter's")
+        return Fail(line, "type-mismatch", "{Article(v.Type)} passed as `mut` where a `mut {TypeName(p.Type)}` is required: a `mut` parameter takes a variable of its own type (M7, T1)")
     }
 
     if IsState(v) {
@@ -1158,17 +1163,17 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
         return Unsupported(line, ArmAssigns())
     }
 
-    // a number, a `bool` or a raw pointer another argument reads is copied out of the variable before the call runs; a string, a list or a
+    // a number, a `bool`, a `char` or a raw pointer another argument reads is copied out of the variable before the call runs; a string, a list or a
     // map is borrowed, and the call could end what it reads
-    copied = IsInteger(v.Type) || IsReal(v.Type) || v.Type == BoolType() || IsPointer(v.Type)
+    copied = IsInteger(v.Type) || IsReal(v.Type) || v.Type == BoolType() || v.Type == CharType() || IsPointer(v.Type)
     for j in 0..<args.Count {
         if j != k && !copied && !MutOf(args[j], name) && Mentions(args[j], name) {
             return Unsupported(line, "a `mut` argument whose variable another argument of the call names")
         }
     }
 
-    // N7: the call changes the variable, so that nothing known of it holds from the argument on (MutArgumentRead)
-    e.Known.Remove(v.Slot)
+    // N7: the call changes the variable, so that nothing known of it and of the paths through it holds from the argument on (MutArgumentRead)
+    EndNarrowing(e, v.Slot)
     v.Read = true
     return v.Slot
 }
@@ -1199,6 +1204,7 @@ List<string> Wanted() {
     keys.Add("rt.common.FormatFloat.")
     keys.Add("rt.common.TextOfDuration.")
     keys.Add("rt.common.TextOfTimestamp.")
+    keys.Add("rt.common.TextOfChar.")
     keys.Add("rt.common.Order.")
     keys.Add("rt.common.NotCharBoundary.")
     keys.Add("std.Find.")
@@ -1206,6 +1212,11 @@ List<string> Wanted() {
     keys.Add("std.SubstringCut.")
     keys.Add("std.TrimStart.")
     keys.Add("std.TrimEnd.")
+    keys.Add("std.Utf8.")
+    keys.Add("std.AsciiCase.")
+    keys.Add("rt.sys.FileSize.")
+    keys.Add("std.RunStart.")
+    keys.Add("std.RunEnd.")
     keys.Add("rt.common.Allocate.")
     keys.Add("rt.common.AllocationFailed.")
     keys.Add("rt.common.ListText.")

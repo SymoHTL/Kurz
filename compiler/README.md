@@ -383,8 +383,8 @@ the call and its place, `CommandTests` the flag and the link of `winmm`, which o
 `kurz runtime-ir [--release] -o <file.ll>` writes to the file the IR of the runtime of the machine's target and of `std/` that a
 test build, or with `--release` a release build, emits, for the compiler written in Kurz (the section "The compiler written in
 Kurz"), which joins its own IR to it and hands the whole to clang (design record, section 2: the owner, 2026-12-11, issue 763,
-"New kurz flag"; the command's spelling is *(assumed)*). The text is the module the emitter writes for a program of 26 lines,
-which reaches every function of the runtime a program of stage 1 calls, each called by `kz.main` itself or by a helper of the
+"New kurz flag"; the command's spelling is *(assumed)*). The text is the module the emitter writes for one program,
+`RuntimeHarness` in `Build/Command.cs`, which reaches every function of the runtime a program of stage 1 calls, each called by `kz.main` itself or by a helper of the
 emitter's that `kz.main` reaches, the release of a list, its text and the room of an item added among them: `rt.common.Print.`, the
 print of a text that every print ends in, `rt.common.TextOfLong.`, the text of a number, `rt.common.Raise.`, the raise of an
 exception, `rt.common.Same.`, the comparison of two strings, and the four that write an interpolation's pieces in one block,
@@ -393,7 +393,9 @@ counted and written, and `std.StringTakeOver.`, the block taken over as a string
 count of a string's block raised and lowered (R1); `rt.common.FormatHex.` and `rt.common.FormatLong.`, the text of an integer with
 its format (X13); `rt.common.Order.`, the order of two strings (T32); `std.Find.` and `std.BytesAt.`, a string's search (X1);
 `std.SubstringCut.`, `rt.common.NotCharBoundary.` and `piece.string`, a part of a string checked, its refusal written and the
-part made (X2); `std.TrimStart.` and `std.TrimEnd.`, the ends of a trim (X4); the block of a list (M9, M11), `std.ListAllocate.`,
+part made (X2); `std.TrimStart.` and `std.TrimEnd.`, the ends of a trim (X4), and of a trim of a `char`, `std.RunStart.` and `std.RunEnd.`; the text
+of a `char` (A8), `rt.common.TextOfChar.`, and its bytes in UTF-8, `std.Utf8.`; a string's change of case in ASCII (X3), `std.AsciiCase.`, and the size
+of a file (S6), `rt.sys.FileSize.`; the block of a list (M9, M11), `std.ListAllocate.`,
 `std.ListTakeOver.` and `std.ListOf.`, a block made, `std.ListCount.` and `std.ListItems.`, its count and its items read,
 `std.ListRetain.`, `std.ListRelease.` and `std.ListFree.`, its count raised and lowered and the block freed (R1),
 `std.ListShared.` and `std.ListCopy.`, a block other values hold copied before it changes (M3), `std.ListHasRoom.`,
@@ -628,7 +630,7 @@ the C# checker reads it *(assumed: the record's reading of a case that widens, w
 the print of a union, the text of its case; `match` as a statement and as a value (C4,
 C9), over a union, an `int`, a `long`, a `bool`, a `string` and an enum, with arms of a type, with a name or none, of a literal,
 of an enum's value, `else` and `else` with a name, each arm a statement or a block, and an expression where the `match` gives a
-value; and a call whose result lists cases beside its success, whose success it takes where no type that holds those cases
+value, or a `throw` where another arm gives one (O6); and a call whose result lists cases beside its success, whose success it takes where no type that holds those cases
 stands, and whose other cases leave the function where its result lists them (O1 to O3), or that a postfix `else` takes, after a call of a function or of a member, each
 arm a case's type, with a name or none, or `else`, with a name or none, recovering with a value of the success's type,
 returning, or a `break` or a `continue` of the loop around the call, or, after a `void` success, a statement or a block after
@@ -647,10 +649,27 @@ of its statement, the arm's name or the hold of the call's result. It reads inte
 (L6): a string's holes, of every type it reads, each written as `print` shows it (A2 to A4) and all of them in one block, as the
 C# emitter writes them, a `}` outside a hole a character of the text (L7), and a number's format after the first `:` outside the
 brackets of its hole, written by the runtime's `FormatHex` and `FormatLong` (X13); the members `Contains`, `StartsWith` and
-`EndsWith` of a string, given a string (X1), `Substring`, given two `int`s, a `long` among them `narrowing-conversion` (T7), whose
+`EndsWith` of a string, given a string or a `char` (X1), `Substring`, given two `int`s, a `long` among them `narrowing-conversion` (T7), whose
 part past the string raises
-`index-out-of-range` and whose cut inside a code point `not-char-boundary` (X2, X10), and `Trim`, `TrimStart` and `TrimEnd`
-(X4); and `<`, `<=`, `>` and `>=` on two strings, by their bytes (T32). It reads lists (M9, M11): `List<T>` and `Bytes`, a
+`index-out-of-range` and whose cut inside a code point `not-char-boundary` (X2, X10), and `Trim`, `TrimStart` and `TrimEnd`,
+without an argument or of a `char` (X4), and `ToLowerAscii` and `ToUpperAscii` (X3); and `<`, `<=`, `>` and `>=` on two strings, by their bytes (T32). It reads a `char`, an `i32` of
+its code point, and its literal, one code point or one escape between two `'`, in a hole of a string too (T21, L7, L16), where a
+literal of none, of several or with no `'` on its line is `syntax` and a wrong escape `unknown-escape`: compared with another
+`char`, by the code points, shown as its text, by the runtime's `TextOfChar` (A8), an arm of a `match`, a default value, the value of a
+`static` field, an item sorted by and a map's key, its search in a string that of its bytes in UTF-8, by the standard library's `Utf8`;
+`type-mismatch` beside a number or a string and in a conversion to a number (T1, T10, T18). It reads the keywords a file declares
+(chapter 21, `compiler/kz/keywords.kz` and `keyword-parts.kz`), found before anything is parsed, so that a use may stand before its declaration (J1): a pattern
+of fixed words, of quoted tokens, of expression slots, of name slots, of block slots, detached ones among them, and of optional parts, whose code
+stands in the groups of the template (J2), and a use as a statement (J3), whose expression slots are variables in front of
+the template, in the pattern's order (J5), and which reads the template again on the use's line, the names it declares and its slots
+renamed to names no word of the file holds, those in the holes of its strings too (J7); a template is read once where it is declared too, as a function of
+its expression slots, so that its errors stand there without a use, and once more for every set of its optional parts a use can leave out, whose
+expression slots are then no names (J2). A name slot the template reads and does not declare stands for what the use's name names (J7), known at a use
+alone, so a declaration no use of the file reads that way is `not supported`, and so is an error in such a use. A `return` in a detached block, and a
+`break` or a `continue` that leaves it, is `keyword-jump` (J6). A slot the template names nowhere, two
+expression slots with nothing between, a group that names no one part or that no `]` closes and a declaration in a block are `syntax`, a use inside its own template `keyword-depth` (J8), a core word or a
+word declared twice `keyword-redefined` (J9), a use that does not match `keyword-no-match` (J3), a name of the template that a variable or a member around the use
+takes `unknown-name` there (J7), and a declaration without the grant `keywords` `keyword-grant` (J10). It reads lists (M9, M11): `List<T>` and `Bytes`, a
 `List<byte>`, of every type it reads, lists among them, made by `List<T>()` and `Bytes()` and by a literal `[a, b]`, which takes
 the list type that stands there or the one list type among the cases of a union there, and else the type of its items, `[]` and
 items of no one type `cannot-infer` (T27), but items of more than one type that are all integers, a `byte` among them, or among
@@ -763,7 +782,7 @@ after a statement on its line are `syntax`. It reads the label of a loop and the
 `else`, with `duplicate-label`, `label-shares-name`, `label-not-loop` and `unknown-label`, and a `loop` whose breaks give a value (C11), as the whole value
 of an assignment of a variable, a declaration, a `print`, a `return` or a `break`, and as a statement, which drops it, with `break-value`,
 `type-mismatch` and the `syntax` of a `loop` none of whose breaks gives one. It reads
-the body of a `data` type (D16): its methods, `pub` or not, each a function of the module whose first
+the body of a `data` type (D16): its methods, `pub` or not, a `pub` one `virtual` too, which no type overrides here, so that `override` is `override-without-virtual` (K7), each a function of the module whose first
 parameter is the value, `this`, passed as its type holds it, a plain value or the address of its block, and borrowed for the call
 as an argument is, called on a value and by its name alone inside another method of the type, where a field named alone is the
 value's, `not-visible` for one without `pub` called outside its type (F9), `redeclared` for a method or a field of the body named as a
@@ -876,8 +895,8 @@ where it is, in a hole with a format too (A4, X13); a string's `IndexOf` and a l
 `null` where none is found, and `argument-mismatch` for an integer the items' type does not take (X1, X9, N1, F14); a nullable
 value under an
 operator, as a condition, an index, the target of a member, the collection of a `for` and where the type it makes nullable
-stands, which is `nullable-unchecked` at that line (N2); and a `mut` parameter of a number, a `bool`, a string, a raw pointer, a list or a
-map, passed by a `mut` variable marked `mut`, `line = base + Step(mut at)`, at a call that is the statement, or that stands in the value
+stands, which is `nullable-unchecked` at that line (N2); and a `mut` parameter of every type,
+passed by a `mut` variable marked `mut`, `line = base + Step(mut at)`, at a call that is the statement, or that stands in the value
 a statement prints, assigns, declares a variable with or returns or in the condition of an `if` or a `while`, among calls, members and operators that name
 the variable nowhere else (M7); a `mut` argument in any other place and a `static mut` variable after `mut` are `not supported`. In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
@@ -948,13 +967,13 @@ literal, literals it folds, `null`, a value of an enum, a `data` value of such a
 stands in, after its arguments; an argument may name its parameter, the arguments then run in the order written; and a
 constructor whose every parameter has a default is the one without arguments (D11, K14). Its errors are `argument-mismatch`, before an argument's own,
 `default-not-constant` and the default's own (F12, T1). It reads
-`File.ReadAll(path)`, the file's bytes, and `File.WriteAll(path, bytes)`, `void`, with `WriteZero` and the number 0 where fewer
+`File.ReadAll(path)`, the file's bytes, `File.Size(path)`, their count as a `long`, and `File.WriteAll(path, bytes)`, `void`, with `WriteZero` and the number 0 where fewer
 bytes than the count were written (S4), or the case `IoError` of its kind, the system's number and the path, a path with a NUL byte
 `InvalidInput` with the number 0, and the text of an `IoError`, the words of its kind in lower case, a colon and its path, or the
 words alone where the path is empty, and `Other`'s with the system's number after them (S1, S6); `Sha256.Hash` and `Hex.Encode`
 of bytes (H1, H2); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
-that is not UTF-8 (T15); `string.Join` of a string and a list of strings (X6); and a string's `Split` of a string and `Replace` of
-two (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
+that is not UTF-8 (T15); `string.Join` of a string or a `char` and a list of strings (X6); and a string's `Split` of a string or a `char` and `Replace` of
+two strings, of a `char` and a string or of two `char`s (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
 in one chain, `Command.New(program)`, with `Args` of a list of strings and `Input` of bytes after it, in any number and order,
 which `Output()` ends, the union of `ProcessOutput`, `IoError` and `ExitError` the runtime gives (S17, S18), with
 `argument-mismatch` for an argument of `Output`; `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `Stdio`, `ProcessOutput` and `ExitError`
@@ -1022,7 +1041,7 @@ a union with generic parameters, one that holds itself through lists alone, with
 reads since issue 823, a file whose unions have more than one error among
 them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
-among its cases, a `char`, `string.Join` of other than a string and a list of strings, a `Command` other than one chain that
+among its cases, a string's `Chars` as a list and a conversion to a `char`, which the C# compiler does not read either, `string.Join` of other than a string or a `char` and a list of strings, a `Command` other than one chain that
 `Output()` ends, `Input` of a string, the text of an `ExitError` (S18), a case of a union whose number is past 255, a list's
 `IndexOf` of a run of items, a member that changes a list or a map after `?.` or in a chain on a `mut` variable or a path, which
 changes the place the chain names, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map
@@ -1053,8 +1072,8 @@ grant that holds an error too or in the C calling convention, `naked extern "C"`
 as a text, a time of a
 count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a second method of one name, an argument of a call of a name with more than one
-function whose type it does not find before it reads it, a `mut` parameter of another type, a `mut` argument of a call that is no statement and no value
-of a declaration whole or whose variable, of a string, a list or a map, another argument of the call names, `null` as an argument that leaves more than one function of a name to fit, a change of case, `Substring` given a value that is no number, a list's other
+function whose type it does not find before it reads it, a path of fields as a `mut` argument, a `mut` argument of a call that is no statement and no value
+of a declaration whole or whose variable, of another type than a number, a `bool`, a `char` or a raw pointer, another argument of the call names, a `weak` reference as a `mut` argument or parameter, `null` as an argument that leaves more than one function of a name to fit, of a keyword a type slot, a repeated part, an optional part inside another, more than eight optional parts that change what the template reads, a quoted literal, the quoted token `>>`, `into`, a use as an expression, a use of a keyword in a detached block, a jump in an arm or a lambda in one and a `break` or a `continue` there with a label or a value, a template that reads a name slot before it declares it, one that declares a name slot at its outermost level but for one with `mut` or of an optional part beside a block slot, or assigns one it does not declare or calls a member of it, a label in one, a slot's or a template's name in a hole that holds a string, a `char` or a `:`, a `break` or a `continue` in a block the template runs in a loop, a keyword's word where no statement starts, a plain block slot in an arm, a lambda or an `attempt` of a template, a template that declares the name of an expression slot, a slot named with a capital or a word of a statement or with a limit, a name a template leaves free that may be a variable or a member's, and a declaration without the grant beside another or beside an error, and the keywords of `std/`, `ToLower` and `ToUpper`, a bare `throw` as an arm of a `match` used as a value, `Substring` given a value that is no number, a list's other
 members, a change
 of a list or a map that no variable holds, a field of a `data` value and a field reached through another field among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,
@@ -4989,7 +5008,7 @@ reached through an item or a call, or into a path that goes on after the key or 
 on an element of a list and an item of a list or an entry of a map, or a path through one, passed as `mut` (M7, M9), a path through a class instance or through a `weak` reference passed as `mut` (M7, R3: the owner, 2026-11-25, issue 646, "Data fields only"); of the body of a `data`
 type (D16), a property, which section 14 leaves open, a field of a type without a primary constructor, a `static` field, a field without
 a written type and one with a modifier but `pub` and `mut`, a constructor, a `static` method, and, as in a class (K7),
-a method marked both `virtual` and `override`, or `virtual` without `pub`, a method marked `prot`, `internal` or another modifier of a method but `pub` and `mut`, a method with
+a method marked both `virtual` and `override`, or `virtual` without `pub` or before it, a method marked `prot`, `internal` or another modifier of a method but `pub` and `mut`, a method with
 type parameters of its own, one named `Equals` or `GetHashCode`, which section 14 leaves open, a `mut` one named `Text`, the body of a generic `data` type, a member the body declares after the type's name, where a name it does
 not declare is `unknown-name` as after a type without a body (V10), and a method named without a
 call, and `equal by` (K8); of a named union (D22, D24), type parameters, whose reading follows T17's, a case that

@@ -7,7 +7,24 @@ test "a `mut` parameter of a number, a bool, a string and a raw pointer is the p
     check(Verdict("void Flip(mut bool on, mut double d, mut byte b, mut string s) \{\n    on = !on\n    d = d * 2.0\n    b = 7\n    s = \"\{s}!\"\n}\nmut u = false\nmut x = 1.5\nmut byte y = 1\nmut t = \"a\"\nFlip(mut u, mut x, mut y, mut t)\nprint(\"\{u}\{x}\{y}\{t}\")\n") == "ok true")
     check(Verdict("int Next(mut int* p) \{\n    raw \{\n        p = p + 1\n        return *p\n    }\n}\nraw \{\n    mut xs = [1, 2, 3]\n    mut q = xs.Pointer\n    print(Next(mut q))\n    xs.Add(1)\n}\n") == "ok true")
     check(Verdict("{step}Step(p, 2)\n") == "7 mut-at-call" && Verdict("{step}Step(mut p, mut p)\n") == "7 mut-at-call")
-    check(Said("void Set(mut int? n) \{\n    n = null\n}\nprint(1)\n") == "a `mut` parameter of another type than a number, a `bool`, a string, a raw pointer, a list or a map")
+}
+
+test "a `mut` parameter of every other type is the caller's place too, and what is known of null ends at the call (M7, N7, N9)" {
+    p = "data P(int X, int? Age)\nvoid Move(mut P at) \{\n    at = P(at.X + 1, null)\n    at.X = 3\n}\nmut p = P(1, 2)\n"
+    check(Writes("{p}Move(mut p)\nprint(p)\n", "(ptr %p0)"))
+    check(Verdict("{p}if p.Age != null \{\n    print(p.Age + 1)\n}\n") == "ok true" && Verdict("{p}if p.Age != null \{\n    Move(mut p)\n    print(p.Age + 1)\n}\n") == "9 nullable-unchecked")
+    check(Verdict("int One() => 1\nvoid Set(mut int? at) \{\n    at = 5\n    print(at + One())\n}\nmut int? n = 4\nSet(mut n)\n") == "ok true" && Verdict("int One() => 1\nvoid Set(mut int? at) \{\n    at = 5\n    One()\n    print(at + 1)\n}\nmut int? n = 4\nSet(mut n)\n") == "5 nullable-unchecked")
+    check(Verdict("enum C \{ Red, Green }\nvoid Turn(mut C c, mut int | string u) \{\n    c = C.Green\n    u = \"a\"\n}\nmut now = C.Red\nmut int | string v = 1\nTurn(mut now, mut v)\nprint(now)\nprint(v)\n") == "ok true")
+}
+
+test "a `mut` argument is a variable of the parameter's own type (M7, T1)" {
+    check(Verdict("void Set(mut int? at) \{\n    at = 1\n}\nmut n = 4\nSet(mut n)\n") == "5 type-mismatch" && Verdict("void Set(mut long at) \{\n    at = 1\n}\nmut n = 4\nSet(mut n)\n") == "5 type-mismatch")
+    check(Said("class B(int N)\nvoid Drop(mut weak B? w) \{\n    w = null\n}\nb = B(1)\nmut weak B? x = b\nDrop(mut x)\n") == "a `weak` reference as a `mut` argument or parameter (R3, M7)")
+}
+
+test "a statement may start with Ptr<T>, a write through the pointer it gives (R10, R14)" {
+    check(Verdict("void Set(byte* p) \{\n    raw \{\n        Ptr<long>(p)[1] = 7L\n        Ptr<long>(Ptr<byte*>(p))[0] = 9L\n    }\n}\nprint(1)\n") == "ok true")
+    check(Verdict("void Set(byte* p) \{\n    raw \{\n        Ptr<long>(p)\n    }\n}\nprint(1)\n") == "3 not supported")
 }
 
 test "a `mut` argument stands in an expression that names its variable nowhere else (M7)" {
