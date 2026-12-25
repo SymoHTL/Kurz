@@ -133,6 +133,13 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
     private static readonly TimeSpan BuildLimit = TimeSpan.FromMinutes(2);
 
+    /// <summary>
+    /// Section 2 (issue 763): the limit of <c>kurz test</c> on stage 1's own tests, which builds stage 1 with them and runs each in a process
+    /// of its own, so that its time grows with every test block: it met 2 minutes in run 51806346536 of <c>compiler-windows</c>, beside the
+    /// suite's other tests. The limit ends a hang and measures no speed.
+    /// </summary>
+    private static readonly TimeSpan OwnTestsLimit = TimeSpan.FromMinutes(10);
+
     private static string CorpusDirectory => Path.Combine(CorpusTests.Root, "corpus");
 
     /// <summary>Q2 (a): the form of a line for a construct a compiler does not read, stage 1's and this compiler's alike.</summary>
@@ -3027,7 +3034,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     [Fact]
     public void Stage_1_s_own_tests_pass_under_kurz_test()
     {
-        var (code, written, error) = CommandTests.Kurz("test", Path.Combine(CorpusTests.Root, Stage1.SourcePath));
+        var (code, written, error) = CommandTests.KurzWithin(OwnTestsLimit, "test", Path.Combine(CorpusTests.Root, Stage1.SourcePath));
         var lines = Toolchain.Lines(written);
         Assert.Equal("", error);
         Assert.NotEmpty(lines);
