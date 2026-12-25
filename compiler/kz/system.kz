@@ -22,6 +22,10 @@ Value | Fail FileCall(Emit e, Call m) {
     }
 
     path = Evaluate(e, m.Args[1], StringType())
+    if IsNullable(e, path.Type) && NonNull(e, path.Type) == StringType() {
+        return Fail(m.Line, "nullable-unchecked", "a `string?` where a `string` is required (N2)")
+    }
+
     if path.Type != StringType() {
         return Fail(m.Line, "type-mismatch", "{Article(path.Type)} where a `string` is required (T1)")
     }

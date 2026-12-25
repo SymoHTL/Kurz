@@ -644,7 +644,7 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
         old = args[0].Type
         into = args[1].Type
         if (old != StringType() && old != CharType()) || (into != StringType() && into != CharType()) || (old == StringType() && into == CharType()) {
-            return Fail(m.Line, "argument-mismatch", "`Replace` takes two strings, a `char` and a string or two `char`s, no {Written(old)} and {Written(into)} (X5, F13)")
+            return Fail(m.Line, "argument-mismatch", "`Replace` takes two strings, a `char` and a string or two `char`s, no `{Written(old)}` and `{Written(into)}` (X5, F13)")
         }
 
         return Replaced(e, target, args[0], args[1])

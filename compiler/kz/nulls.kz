@@ -1142,11 +1142,11 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
         }
     }
 
-    if v.Type != p.Type {
-        if IsWeak(v.Type) || IsWeak(p.Type) {
-            return Unsupported(line, "a `weak` reference as a `mut` argument or parameter (R3, M7)")
-        }
+    if IsWeak(v.Type) || IsWeak(p.Type) {
+        return Unsupported(line, "a `weak` reference as a `mut` argument or parameter (R3, M7)")
+    }
 
+    if v.Type != p.Type {
         return Fail(line, "type-mismatch", "{Article(v.Type)} passed as `mut` where a `mut {TypeName(p.Type)}` is required: a `mut` parameter takes a variable of its own type (M7, T1)")
     }
 

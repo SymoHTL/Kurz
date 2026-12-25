@@ -63,6 +63,7 @@ test "a string's change of case in ASCII is the string the standard library's As
 test "File.Size is the count the runtime's FileSize gives, or IoError (S6, S1)" {
     program = "match File.Size(\"a\") \{\n    long n => print(n)\n    IoError e => print(e)\n}\n"
     check(Verdict(program) == "ok true" && Writes(program, " = call i64 @\"rt.sys.FileSize.\"(ptr ") && Writes(program, "  call void @\"rt.common.FreePath.\"(ptr ") && !Writes(program, " = call i64 @\"file.read.all\"("))
+    check(Verdict("void F(string? p) \{\n    print(File.Size(p))\n}\nF(null)\n") == "2 nullable-unchecked" && Verdict("void F(string? p) \{\n    print(File.ReadAll(p))\n}\nF(null)\n") == "2 nullable-unchecked")
     check(Verdict("print(File.Size(1))\n") == "1 type-mismatch" && Verdict("print(File.Size())\n") == "1 argument-mismatch" && Verdict("print(File.Size(\"a\", \"b\"))\n") == "1 argument-mismatch")
 }
 
@@ -81,6 +82,9 @@ test "an arm of a match used as a value may throw, and one arm at least gives a 
     check(Verdict("int F(int n) => match n \{\n    1 => 5\n    else => throw \"no\"\n}\nprint(F(1))\n") == "ok true" && Verdict("int F(int? n) \{\n    x = match n \{\n        null => throw \"none\"\n        int k => k\n    }\n    return x + 1\n}\nprint(F(2))\n") == "ok true")
     check(Verdict("int F(int n) \{\n    x = match n \{\n        1 => throw \"a\"\n        else => throw \"b\"\n    }\n    return x\n}\nprint(F(1))\n") == "2 syntax")
     check(Verdict("int F(int n) \{\n    print(File.Size(1))\n    return match n \{\n        1 => throw \"a\"\n        else => throw \"b\"\n    }\n}\nprint(F(1))\n") == "2 type-mismatch")
+    // the errors of the arms and of a case they leave come before it
+    check(Verdict("int F(int n) => match n \{\n    \"a\" => throw \"x\"\n    else => throw \"y\"\n}\nprint(F(1))\n") == "2 type-mismatch")
+    check(Verdict("int F(int n) => match n \{\n    1 => throw \"x\"\n}\nprint(F(1))\n") == "1 match-not-exhaustive")
     check(Verdict("int F(int n) => match n \{\n    1 => 5\n    else => throw\n}\nprint(F(1))\n") == "3 not supported")
 }
 

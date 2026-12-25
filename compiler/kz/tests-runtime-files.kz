@@ -19,6 +19,7 @@ test "a `mut` parameter of every other type is the caller's place too, and what 
 
 test "a `mut` argument is a variable of the parameter's own type (M7, T1)" {
     check(Verdict("void Set(mut int? at) \{\n    at = 1\n}\nmut n = 4\nSet(mut n)\n") == "5 type-mismatch" && Verdict("void Set(mut long at) \{\n    at = 1\n}\nmut n = 4\nSet(mut n)\n") == "5 type-mismatch")
+    check(Said("class B(int N)\nvoid Drop(mut weak B? w) \{\n    w = null\n}\nb = B(1)\nmut weak B? x = b\nDrop(mut x)\n") == "a `weak` reference as a `mut` argument or parameter (R3, M7)")
 }
 
 test "a statement may start with Ptr<T>, a write through the pointer it gives (R10, R14)" {
