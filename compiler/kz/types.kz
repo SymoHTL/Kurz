@@ -1163,7 +1163,8 @@ Size Room(Emit e, Type type) {
     return Size(Round(most, align), align)
 }
 
-// A union's structure in the IR: its tag, an `i8`, and its room; of a union laid out as an address (Niche), `ptr`.
+// A union's structure in the IR: its tag, an `i8`, and its room; of a union laid out as an address (Niche), `ptr`, or the pair
+// of an instance and its class's table where the address is of a class another one derives from (Fat).
 string UnionIr(Emit e, Shape s) {
     if Niche(e, UnionOf(s.Key)) != "" {
         if Fat(e, NonNull(e, UnionOf(s.Key))) {

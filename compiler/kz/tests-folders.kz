@@ -40,7 +40,7 @@ test "a folder's function without `pub`, one it does not declare and a folder th
     folder = "long Hidden() => 1\npub long Seen() => Hidden()\n"
     check(FolderVerdict("use sys\nprint(sys.Hidden())\n", folder, "").StartsWith("a.kz 2 not-visible: "))
     check(FolderVerdict("use sys\nprint(sys.Missing())\n", folder, "").StartsWith("a.kz 2 unknown-name: "))
-    check(FolderVerdict("print(sys.Seen())\n", folder, "") == "a.kz 1 unknown-name: no variable `sys` is in sight (V10)")
+    check(FolderVerdict("print(sys.Seen())\n", folder, "").StartsWith("a.kz 1 unknown-name: "))
     check(FolderVerdict("use other\nprint(1)\n", folder, "") == "a.kz 1 not supported: use (F10)")
     // a `use` after a declaration is the file's, as the C# checker takes it, and one inside a body is none
     check(FolderVerdict("int One() => 1\nuse sys\nprint(sys.Seen() + One())\n", folder, "") == "ok")

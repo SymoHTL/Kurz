@@ -591,6 +591,33 @@ string Describe(Shape s) => match s {
 print(Describe(Square(1)))
 ```
 
+Case: [classes/closed-arm-unreachable.kz](../corpus/classes/closed-arm-unreachable.kz)
+```kurz
+interface Voice {
+    int Loud()
+}
+
+closed class Shape : Voice {
+    pub int Loud() => 1
+}
+
+class Circle : Shape
+class Square : Shape
+
+class Bell : Voice {
+    pub int Loud() => 2
+}
+
+int Level(Shape | Bell v) => match v {
+    Circle c => c.Loud()
+    Square s => s.Loud()
+    Bell b => b.Loud()
+    Voice x => x.Loud()
+}
+
+print(Level(Bell()))
+```
+
 Case: [classes/closed-data.kz](../corpus/classes/closed-data.kz)
 ```kurz
 closed data Mark(int From)

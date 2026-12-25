@@ -59,6 +59,14 @@ test "a `closed` type is made by a type that names it alone, and arms of each of
     check(Verdict("{shapes}int F(Shape s) => match s \{\n    Dot d => 1\n}\nprint(F(Dot(\"a\", 1)))\n") == "5 match-not-exhaustive")
     check(Verdict("{shapes}int F(Shape s) => match s \{\n    Dot d => 1\n    Tri t => 2\n    Poly p => 3\n}\nprint(F(Dot(\"a\", 1)))\n") == "8 unreachable-arm")
     check(Verdict("closed interface R \{\n    int F()\n}\nclass A(int N) : R \{\n    pub int F() => N\n}\nint G(R r) => match r \{\n    A a => a.N\n}\nprint(G(A(1)))\n") == "ok true")
+    // an arm of an interface takes nothing where the arms before it take its `closed` case through the types that name that one (C4, O5)
+    voices = "interface Voice \{\n    int Loud()\n}\nclosed class Shape(int N) : Voice \{\n    pub int Loud() => 1\n}\nclass Dot(int X) : Shape\nclass Box(int Y) : Shape\nclass Bell(int Z) : Voice \{\n    pub int Loud() => 2\n}\n"
+    level = "{voices}int Level(Shape | Bell v) => match v \{\n    Dot d => 1\n    Bell b => 2\n"
+    check(Verdict("{level}    Voice x => 3\n}\nprint(Level(Bell(1)))\n") == "ok true")
+    check(Verdict("{level}    Box x => 3\n    Voice y => 4\n}\nprint(Level(Bell(1)))\n") == "16 unreachable-arm")
+    find = "{voices}int | Shape | Bell Find() => Bell(1)\nn = Find() else \{\n    Dot d => 1\n    Bell b => 2\n"
+    check(Verdict("{find}    Voice x => 3\n}\nprint(n)\n") == "ok true")
+    check(Verdict("{find}    Box x => 3\n    Voice y => 4\n}\nprint(n)\n") == "17 unreachable-arm")
 }
 
 test "a body in an interface is `syntax`, arguments after one too, and what stage 1 does not read of one is said so (K6, K7, K10)" {

@@ -6162,6 +6162,16 @@ public sealed class CheckerTests
         Assert.Equal([(ErrorIds.MatchNotExhaustive, 12)], Errors(faces.Replace("closed ", "", StringComparison.Ordinal) + area));
         Assert.Equal([(ErrorIds.MatchNotExhaustive, 12)], Errors(faces + "int Size(Shape s) => match s {\n    Dot d => d.Area()\n}\n\nprint(Size(Dot()))"));
 
+        // C4: an arm of an interface over a `closed` case that the arms before it take through its direct descendants takes nothing, in a
+        // `match` and among the arms of a postfix `else` (O5), and takes the case where one of them has no arm (issue 950)
+        const string voices = "interface Voice {\n    int Loud()\n}\nclosed class Shape : Voice {\n    pub int Loud() => 1\n}\nclass Dot : Shape\nclass Box : Shape\nclass Bell : Voice {\n    pub int Loud() => 2\n}\n\n";
+        const string level = "int Level(Shape | Bell v) => match v {\n    Dot d => 1\n    Bell b => 2\n";
+        Clean(voices + level + "    Voice x => 3\n}\n\nprint(Level(Bell()))");
+        Assert.Equal([(ErrorIds.UnreachableArm, 17)], Errors(voices + level + "    Box x => 3\n    Voice y => 4\n}\n\nprint(Level(Bell()))"));
+        const string find = "int | Shape | Bell Find() => Bell()\nn = Find() else {\n    Dot d => 1\n    Bell b => 2\n";
+        Clean(voices + find + "    Voice x => 3\n}\nprint(n)");
+        Assert.Equal([(ErrorIds.UnreachableArm, 18)], Errors(voices + find + "    Box x => 3\n    Voice y => 4\n}\nprint(n)"));
+
         // an actor that names a `closed` interface is a direct descendant of it, as a class is (U1)
         const string store = "closed interface Store {\n    long Get(string key)\n}\nactor Cache : Store {\n    pub long Get(string key) => 5\n}\nclass Disk : Store {\n    pub long Get(string key) => 7\n}\n\n";
         Clean(store + "long Kind(Store s) => match s {\n    Cache c => c.Get(\"a\")\n    Disk d => d.Get(\"a\")\n}\n\nprint(Kind(Disk()))\nprint(Kind(spawn Cache()))");

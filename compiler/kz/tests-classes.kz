@@ -672,8 +672,8 @@ test "a constructor written : this(...) runs another on the instance first, its 
     check(Said("class A \{\n    pub A(int n) : this(\"a\{n}\") \{\n    }\n    pub A(string s) : this(1) \{\n        print(s)\n    }\n}\nprint(1)\n") == ring)
     // a field no constructor assigns
     check(Verdict("class A(int K) \{\n    pub int N\n    pub A(string s) : this(1) \{\n        print(s)\n    }\n}\nprint(1)\n") == "2 field-unassigned")
-    // no other `:` is read
-    check(Said("class A : B \{\n    int n = 1\n}\nprint(1)\n") == "no type `B` is visible here (V10)")
+    // the `:` of a class's head names its base, here one the program does not declare
+    check(Verdict("class A : B \{\n    int n = 1\n}\nprint(1)\n") == "1 unknown-name")
 }
 
 test "a property of a class is a call of its method at every read, through an instance and by its name alone inside the class (K7, N9)" {

@@ -108,14 +108,14 @@ public sealed partial class Checker
                                     : $"`{type}` is no case of `{subjectType}` and derived from none (C4, T1)");
                                 armWrong = true;
                             }
-                            else if (covered.Any(c => IsCaseOf(type, c)) || ClosedCovered(type, covered) || (!namesCase && below.All(c => covered.Any(t => IsCaseOf(c, t)))))
+                            else if (covered.Any(c => IsCaseOf(type, c)) || ClosedCovered(type, covered) || (!namesCase && below.All(c => Handled(c, covered))))
                             {
                                 // an arm that every case it covers reached above, as C# reads a pattern earlier ones subsume (the owner, 2026-11-09),
                                 // or whose type an earlier arm's type subsumes, also where it tests a case at run time (the owner, 2026-10-09), or a
                                 // `closed` type whose direct descendants the arms above cover (K21)
                                 Report(ErrorIds.UnreachableArm, arm.Line, !covered.Any(c => IsCaseOf(type, c)) && ClosedCovered(type, covered)
                                     ? model.DirectDescendants(type) is [] ? $"no type derives from the `closed` `{type}`, so no value reaches its arm (C4, K21)" : $"the arms above cover every direct descendant of the `closed` `{type}` (C4, K21)"
-                                    : namesCase || !below.All(c => covered.Any(t => IsCaseOf(c, t))) ? $"an earlier arm covers `{type}` (C4)"
+                                    : namesCase || !below.All(c => Handled(c, covered)) ? $"an earlier arm covers `{type}` (C4)"
                                     : below.Any(c => c is InterfaceType) ? $"the arms above cover every case of `{subjectType}` that `{type}` covers or tests (C4, K6)"
                                     : $"the arms above cover every case of `{subjectType}` that {(type is InterfaceType ? "implements" : "derives from")} `{type}` (C4, K6)");
                             }
@@ -781,13 +781,13 @@ public sealed partial class Checker
                                 Report(ErrorIds.TypeMismatch, arm.Line, $"`{type}` is no case {wrong}");
                                 armWrong = true;
                             }
-                            else if (handled.Any(h => IsCaseOf(type, h)) || ClosedCovered(type, handled) || (!namesCase && below.All(c => handled.Any(h => IsCaseOf(c, h)))))
+                            else if (handled.Any(h => IsCaseOf(type, h)) || ClosedCovered(type, handled) || (!namesCase && below.All(c => Handled(c, handled))))
                             {
                                 // as an arm of `match`: also an arm whose type an earlier arm's type subsumes (the owner, 2026-10-09), and an arm of a
                                 // `closed` type whose direct descendants the arms above handle (K21)
                                 Report(ErrorIds.UnreachableArm, arm.Line, !handled.Any(h => IsCaseOf(type, h)) && ClosedCovered(type, handled)
                                     ? model.DirectDescendants(type) is [] ? $"no type derives from the `closed` `{type}`, so no value reaches its arm (O5, C4, K21)" : $"the arms above handle every direct descendant of the `closed` `{type}` (O5, C4, K21)"
-                                    : namesCase || !below.All(c => handled.Any(h => IsCaseOf(c, h))) ? $"an earlier arm handles `{type}` (O5, C4)"
+                                    : namesCase || !below.All(c => Handled(c, handled)) ? $"an earlier arm handles `{type}` (O5, C4)"
                                     : below.Any(c => c is InterfaceType) ? $"the arms above handle every case of the call that `{type}` covers or tests (O5, C4, K6)"
                                     : $"the arms above handle every case of the call that {(type is InterfaceType ? "implements" : "derives from")} `{type}` (O5, C4, K6)");
                             }
