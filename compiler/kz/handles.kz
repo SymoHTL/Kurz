@@ -1,0 +1,697 @@
+// ---- files and sockets as values (S2 to S5, S9, S24, S27) --------------------------------------------------------------------------
+
+// S5: a handle, a value of `File`, `TcpListener` or `TcpStream`, is the address of a block every copy of the value holds, laid out as the
+// C# emitter's `NewHandle` lays it out: its count at 0, the descriptor at 8, a listener's port at 12, the path or the address at 16, the
+// reader's buffer at 32, its position and its count at 40 and 44, its lock at 48, the word of the calls in flight at 52, whose lowest bit
+// is the mark of a `Close`, the buffer's room at 56, and the links of the list of the heap's handles at 64 and 72. The functions that
+// raise and lower the count, take a call in flight and end it, close the handle and lock its reader are the ones the C# emitter writes,
+// which stage 1 calls in the runtime's IR (Wanted).
+long HandleSize() => 80
+
+// S3: the bytes the reader of a handle holds at most.
+int ReaderBytes() => 8192
+
+Type FileType() => Prim("File")
+
+Type ListenerType() => Prim("TcpListener")
+
+Type StreamType() => Prim("TcpStream")
+
+bool IsHandleWord(string word) => word == "File" || word == "TcpListener" || word == "TcpStream"
+
+bool IsHandle(Type type) {
+    mut found = false
+    match type {
+        Prim p => found = IsHandleWord(p.Name)
+        else => found = false
+    }
+
+    return found
+}
+
+// S5: whether a value of the type is or holds a handle, at any depth.
+bool HoldsHandle(Emit e, Type type) => Holds(e, type, FileType()) || Holds(e, type, ListenerType()) || Holds(e, type, StreamType())
+
+// R1: whether letting go of a value of the type may close a handle at once and not from a work list, as the C# emitter's `Closes` reads
+// it: a handle, and a list, a map, a plain `data` value or a union that holds one.
+bool ClosesHandle(Emit e, Type type, mut Map<string, int> walked) {
+    if IsHandle(type) {
+        return true
+    }
+
+    if walked.ContainsKey(TypeName(type)) || IsBlock(e, type) || Chained(e, type) {
+        return false
+    }
+
+    walked[TypeName(type)] = 1
+    mut parts = List<Type>()
+    match type {
+        ListOf l => parts = One(ItemOf(e, l))
+        MapOf m => parts = [KeyType(e, m.Key), KeyType(e, m.Value)]
+        UnionOf => parts = CasesOf(e, type)
+        DataOf => {
+            for f in FieldsOf(e, type) {
+                parts.Add(f.Type)
+            }
+        }
+        else => parts = List<Type>()
+    }
+
+    for part in parts {
+        closes = ClosesHandle(e, part, mut walked)
+        if closes {
+            return true
+        }
+    }
+
+    return false
+}
+
+// R1: whether a value of the type is a list or a map whose items may hold both a handle that closes at once and a value that a work list
+// ends, whose release the C# emitter splits into three walks (`Split`), which stage 1 does not write.
+bool SplitsRelease(Emit e, Type type) {
+    if !IsList(type) && !IsMap(type) {
+        return false
+    }
+
+    mut walked = Map<string, int>()
+    closes = ClosesHandle(e, type, mut walked)
+    return closes && Listed(e, type)
+}
+
+// ---- the outcome of a call -------------------------------------------------------------------------------------------------------
+
+// S1: the result of a call on a path, an address or a handle while it is written: its union, the case of its success, the slot that takes
+// the value, the block after it, and the slot of the failure the system gave, 0 for none, as the C# emitter's `FileOutcome`.
+data Io(Type Union, Type Success, string Slot, string Done, string Cut)
+
+Io IoBegun(Emit e, Type success) {
+    mut cases = List<Type>()
+    cases.Add(success)
+    cases.Add(RecordType("IoError"))
+    return IoOver(e, success, cases)
+}
+
+// The outcome of a call that gives one of the cases, the first of them its success.
+Io IoOver(Emit e, Type success, List<Type> cases) {
+    whole = UnionType(e, cases)
+    slot = NewSlot(e, Ir(whole))
+    cut = NewSlot(e, "i64")
+    Line(e, "  store i64 0, ptr {cut}")
+    return Io(whole, success, slot, Label(e), cut)
+}
+
+// The value of the call at its end, after the runtime's `WaitCut`, which ends a call a deadline cut (issue 750).
+Value IoEnded(Emit e, Io o, int line) {
+    Open(e, o.Done)
+    failure = Got(e, "load i64, ptr {o.Cut}")
+    Line(e, "  call void {Fn(e, "rt.common.WaitCut.")}(i64 {failure}, {Site(e, line)})")
+    return Value(o.Union, Got(e, "load {Ir(o.Union)}, ptr {o.Slot}"), false)
+}
+
+// The success of the call, `ir` its value, "" for `void`.
+void IoGiven(Emit e, Io o, string ir) {
+    Line(e, "  store {Ir(o.Union)} {MakeUnion(e, o.Union, o.Success, ir)}, ptr {o.Slot}")
+    Line(e, "  br label %{o.Done}")
+}
+
+// S1: the case `IoError` of the kind, the number and the path, which it holds a count of, as the C# emitter's `Fail` makes it.
+void IoFailed(Emit e, Io o, string kind, string code, string path) {
+    Retained(e, Value(StringType(), path, false))
+    error = Ir(RecordType("IoError"))
+    withKind = Got(e, "insertvalue {error} undef, i32 {kind}, 0")
+    withCode = Got(e, "insertvalue {error} {withKind}, i32 {code}, 1")
+    value = Got(e, "insertvalue {error} {withCode}, %kz.str {path}, 2")
+    Line(e, "  store {Ir(o.Union)} {MakeUnion(e, o.Union, RecordType("IoError"), value)}, ptr {o.Slot}")
+    Line(e, "  br label %{o.Done}")
+}
+
+// S1: the case `IoError` of a result of the system below 0, its kind the one the runtime's function `kinds` gives, `ErrorKind`, or
+// `SocketErrorKind` for a read, a write and an `Accept` of a socket (S9), in the `i8` the C# emitter lays `IoKind` out in, its values all
+// below 256 (Lower.EnumBits), widened to stage 1's `i32`.
+void IoRefused(Emit e, Io o, string result, string path, string kinds) {
+    kind = Got(e, "zext i8 {Got(e, "call i8 {Fn(e, "rt.sys.{kinds}.")}(i64 {result})")} to i32")
+    code = Got(e, "call i32 {Fn(e, "rt.sys.ErrorCode.")}(i64 {result})")
+    IoFailed(e, o, kind, code, path)
+}
+
+// S1: a result of the system below 0 ends the call with its `IoError`, the result kept for `WaitCut`, as the C# emitter's
+// `FailBelowZero`, after the lock at `word` is let go of, "" for none; else the code after it goes on.
+void IoChecked(Emit e, Io o, string result, string path, string kinds, string word) {
+    failed = Label(e)
+    ok = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {result}, 0")}, label %{failed}, label %{ok}")
+    Open(e, failed)
+    Line(e, "  store i64 {result}, ptr {o.Cut}")
+    if word != "" {
+        Unlocked(e, word)
+    }
+
+    IoRefused(e, o, result, path, kinds)
+    Open(e, ok)
+}
+
+// S4: fewer bytes written than `count` ends the call with `WriteZero` and the number 0.
+void IoWritten(Emit e, Io o, string written, string count, string path) {
+    fewer = Label(e)
+    full = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {written}, {count}")}, label %{fewer}, label %{full}")
+    Open(e, fewer)
+    IoFailed(e, o, "{KindAt(e, "WriteZero")}", "0", path)
+    Open(e, full)
+}
+
+// The path as C reads it (the runtime's `CPath`), a NUL byte in which ends the call with `InvalidInput` and the number 0; the runtime's
+// `FreePath` gives it back (PathFreed).
+string PathCopied(Emit e, Io o, string path) {
+    copy = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {path})")
+    nul = Label(e)
+    named = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {copy}, null")}, label %{nul}, label %{named}")
+    Open(e, nul)
+    IoFailed(e, o, "{KindAt(e, "InvalidInput")}", "0", path)
+    Open(e, named)
+    return copy
+}
+
+void PathFreed(Emit e, string copy, string path) => Line(e, "  call void {Fn(e, "rt.common.FreePath.")}(ptr {copy}, %kz.str {path})")
+
+// ---- the block of a handle --------------------------------------------------------------------------------------------------------
+
+string HandlePart(Emit e, string handle, int offset) => Got(e, "getelementptr i8, ptr {handle}, i64 {offset}")
+
+string HandleDescriptor(Emit e, string handle) => Got(e, "load i32, ptr {HandlePart(e, handle, 8)}")
+
+string HandlePath(Emit e, string handle) => Got(e, "load %kz.str, ptr {HandlePart(e, handle, 16)}")
+
+// S5: a new handle's block, held by one value, for the descriptor in the `i64` given and the path, of which it holds a count, put on the
+// list of the handles of its heap (issue 799), as the C# emitter's `NewHandle` makes it.
+string HandleMade(Emit e, string opened, string path) {
+    fd = Got(e, "trunc i64 {opened} to i32")
+    handle = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {HandleSize()})")
+    Line(e, "  store i64 1, ptr {handle}")
+    Line(e, "  store i32 {fd}, ptr {HandlePart(e, handle, 8)}")
+    Retained(e, Value(StringType(), path, false))
+    Line(e, "  store %kz.str {path}, ptr {HandlePart(e, handle, 16)}")
+    Line(e, "  store ptr null, ptr {HandlePart(e, handle, 32)}")
+    Line(e, "  store i64 0, ptr {HandlePart(e, handle, 40)}")
+    Line(e, "  store i32 0, ptr {HandlePart(e, handle, 48)}")
+    Line(e, "  store i32 0, ptr {HandlePart(e, handle, 52)}")
+    Line(e, "  store i64 0, ptr {HandlePart(e, handle, 56)}")
+    Line(e, "  call void {Fn(e, "rt.common.HandleListed.")}(ptr {handle})")
+    return handle
+}
+
+// S5, S6, S9: a descriptor that no handle holds, put on the list of the handles of the heap for the length of the call that opened it, so
+// that a fall while the call waits closes it (issue 808), as the C# emitter's `Listed` puts it there; `mark` is 1 for a socket the runtime
+// opens and writes into the block during the call. DescriptorUnlisted takes it off again.
+string DescriptorListed(Emit e, string fd, int mark) {
+    entry = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {HandleSize()})")
+    Line(e, "  store i32 {fd}, ptr {HandlePart(e, entry, 8)}")
+    Line(e, "  store i32 {mark}, ptr {HandlePart(e, entry, 52)}")
+    Line(e, "  call void {Fn(e, "rt.common.HandleListed.")}(ptr {entry})")
+    return entry
+}
+
+void DescriptorUnlisted(Emit e, string entry) {
+    Line(e, "  call void {Fn(e, "std.HandleUnlisted.")}(ptr {entry}, i64 {HandleSize()})")
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr {entry}, i64 {HandleSize()})")
+}
+
+// ---- the calls that make a handle -------------------------------------------------------------------------------------------------
+
+// The arguments of a call after its target.
+List<Expr> RestOf(Call m) {
+    mut rest = List<Expr>()
+    for k in 1..<m.Args.Count {
+        rest.Add(m.Args[k])
+    }
+
+    return rest
+}
+
+// The arguments of a member of a handle or of its type, each as the IR of a value of its parameter's type, matched with the parameters as
+// those of a function of the file are (Arranged); a `mut` parameter's is the address of the variable's place.
+List<string> | Fail HandleArguments(Emit e, Call m, List<Param> parameters, bool whole) {
+    f = Function(0, VoidType(), "", parameters, Block(List<Stmt>()), true, false)
+    typed = Arranged(e, f, RestOf(m), 0, m.Line, whole)
+    mut bare = List<string>()
+    for i in 0..<typed.Count {
+        mut kind = Ir(parameters[i].Type)
+        if parameters[i].Mut {
+            kind = "ptr"
+        }
+
+        bare.Add(After(typed[i], kind.Bytes.Count + 1))
+    }
+
+    return bare
+}
+
+// S2: `File.Open(path)` and `File.Create(path)`, by the system's `OpenFile`; S9: `TcpListener.Bind(address)`, by its `Listen`, which gives
+// the port it took, and `TcpStream.Connect(address)` and `TcpStream.Connect(address, timeout)`, by its `Connect` and its `ConnectWithin`,
+// the socket of a connection in progress on the list of the handles while the call waits (DescriptorListed): the handle or the case
+// `IoError` with the path or the address, as the C# emitter's `EmitPathCall` writes them.
+Value | Fail OpenCall(Emit e, Call m, string named) {
+    id = After(m.Callee, 1)
+    mut word = "address"
+    if named == "File" {
+        word = "path"
+    }
+
+    mut parameters = List<Param>()
+    parameters.Add(Param(m.Line, StringType(), word, false))
+    if id == "Connect" && m.Args.Count > 2 {
+        // F13: the second form, told apart by the count of the arguments
+        parameters.Add(Param(m.Line, DurationType(), "timeout", false))
+    }
+
+    given = HandleArguments(e, m, parameters, false)
+    path = given[0]
+    o = IoBegun(e, Prim(named))
+    copy = PathCopied(e, o, path)
+    mut port = ""
+    mut opened = ""
+    if named == "File" {
+        opened = Got(e, "call i64 {Fn(e, "rt.sys.OpenFile.")}(ptr {copy}, i1 {id == "Create"})")
+    } else if named == "TcpListener" {
+        port = NewSlot(e, "i32")
+        opened = Got(e, "call i64 {Fn(e, "rt.sys.Listen.")}(ptr {copy}, ptr {port})")
+    } else {
+        unheld = DescriptorListed(e, "-1", 1)
+        if given.Count == 2 {
+            opened = Got(e, "call i64 {Fn(e, "rt.sys.ConnectWithin.")}(ptr {copy}, i64 {given[1]}, ptr {unheld})")
+        } else {
+            opened = Got(e, "call i64 {Fn(e, "rt.sys.Connect.")}(ptr {copy}, ptr {unheld})")
+        }
+
+        DescriptorUnlisted(e, unheld)
+    }
+
+    PathFreed(e, copy, path)
+    IoChecked(e, o, opened, path, "ErrorKind", "")
+    handle = HandleMade(e, opened, path)
+    if port != "" {
+        Line(e, "  store i32 {Got(e, "load i32, ptr {port}")}, ptr {HandlePart(e, handle, 12)}")
+    }
+
+    IoGiven(e, o, handle)
+    return IoEnded(e, o, m.Line)
+}
+
+// S9: a function of `TcpListener` or of `TcpStream`, each of which has one; any other name is `unknown-name` (V10).
+Value | Fail SocketCall(Emit e, Call m, string named) {
+    id = After(m.Callee, 1)
+    if (named == "TcpListener" && id == "Bind") || (named == "TcpStream" && id == "Connect") {
+        return OpenCall(e, m, named)
+    }
+
+    return Fail(m.Line, "unknown-name", "`{named}` has no function `{id}` (S9, V10)")
+}
+
+// ---- the members of a handle ------------------------------------------------------------------------------------------------------
+
+// S9: `listener.Port`, the port it listens on, an `int`; every other member read without a call is `unknown-name` (V10).
+Value | Fail HandleMember(Emit e, Member m, Value target) {
+    if target.Type == ListenerType() && m.Id == "Port" {
+        return Value(IntType(), Got(e, "load i32, ptr {HandlePart(e, target.Ir, 12)}"), false)
+    }
+
+    return Fail(m.Line, "unknown-name", "{Article(target.Type)} has no member `{m.Id}` (V10)")
+}
+
+// S3 to S5, S9, S24, S27: the parameters of a handle's member, as the C# checker's `CheckFileMethod` gives them, and `unknown-name` (V10)
+// for a member the handle's type does not have.
+List<Param> | Fail HandleParams(Emit e, Call m, Type type) {
+    id = After(m.Callee, 1)
+    listener = type == ListenerType()
+    stream = type == StreamType()
+    mut parameters = List<Param>()
+    if id == "Close" || (id == "Accept" && listener) || (id == "ShutdownWrite" && stream) {
+        return parameters
+    }
+
+    if ((id == "SetReadTimeout" || id == "SetWriteTimeout") && stream) || (id == "SetAcceptTimeout" && listener) {
+        parameters.Add(Param(m.Line, Nullable(e, DurationType()), "timeout", false))
+        return parameters
+    }
+
+    if !listener && (id == "Read" || id == "Fill") {
+        parameters.Add(Param(m.Line, BytesType(), "into", true))
+        if id == "Read" {
+            parameters.Add(Param(m.Line, IntType(), "max", false))
+        }
+
+        return parameters
+    }
+
+    if !listener && id == "Consume" {
+        parameters.Add(Param(m.Line, IntType(), "n", false))
+        return parameters
+    }
+
+    if !listener && id == "Seek" {
+        parameters.Add(Param(m.Line, LongType(), "offset", false))
+        return parameters
+    }
+
+    if !listener && id == "Write" {
+        parameters.Add(Param(m.Line, BytesType(), "bytes", false))
+        return parameters
+    }
+
+    if stream && Has(e.Allow, Library()) && (id == "SetNoDelay" || id == "WriteWithin") {
+        // W10, W11: a stream's `TCP_NODELAY` and a write held to a time, which the standard library's own source alone reaches
+        if id == "SetNoDelay" {
+            parameters.Add(Param(m.Line, BoolType(), "on", false))
+            return parameters
+        }
+
+        parameters.Add(Param(m.Line, BytesType(), "bytes", false))
+        parameters.Add(Param(m.Line, DurationType(), "bound", false))
+        return parameters
+    }
+
+    if id == "Lines" && type == FileType() {
+        return Fail(m.Line, "syntax", "`f.Lines()` stands as the collection of a `for` loop alone (S16)")
+    }
+
+    return Fail(m.Line, "unknown-name", "{Article(type)} has no member `{id}` (S3 to S5, S9, S24, S27, V10)")
+}
+
+// S3 to S5, S9, S24, S27: a member called on a handle, `void`, a count or a stream, or the case `IoError` with the handle's path (S1), as
+// the C# emitter's `EmitFileCall` writes it: the handle borrowed for the call, its arguments after it, a count or an offset below 0
+// `index-out-of-range`, the room for a `Read` made before the call is taken as one in flight on the handle (HandleEntered), and every
+// way out of the call ends it (HandleLeft); `whole` says whether the call is its statement whole (MutArgument).
+Value | Fail HandleCall(Emit e, Call m, Value target, bool whole) {
+    id = After(m.Callee, 1)
+    handle = target.Ir
+    socket = target.Type != FileType()
+    mut kinds = "ErrorKind"
+    if socket && (id == "Read" || id == "Fill" || id == "Consume" || id == "Seek" || id == "Write" || id == "WriteWithin" || id == "Accept") {
+        kinds = "SocketErrorKind"
+    }
+
+    given = HandleArguments(e, m, HandleParams(e, m, target.Type), whole)
+    mut success = VoidType()
+    if id == "Read" || id == "Fill" {
+        success = IntType()
+    } else if id == "Accept" {
+        success = StreamType()
+    }
+
+    outer = IoBegun(e, success)
+    if id == "Close" {
+        r = Got(e, "call i64 {Fn(e, "close.handle")}(ptr {handle}, i1 {socket})")
+        IoChecked(e, outer, r, HandlePath(e, handle), "ErrorKind", "")
+        IoGiven(e, outer, "")
+        return IoEnded(e, outer, m.Line)
+    }
+
+    if id == "Read" {
+        // S3: the room for `max` more bytes, made as `Add` grows a list before any byte is read
+        AtLeastZero(e, "i32", given[1], m.Line)
+        more = Got(e, "sext i32 {given[1]} to i64")
+        block = RoomFor(e, given[0], more)
+        o = HandleEntered(e, outer, handle, kinds)
+        ReadInto(e, o, handle, kinds, block, given[1], more)
+        HandleLeft(e, o, outer, handle)
+    } else if id == "Fill" {
+        o = HandleEntered(e, outer, handle, kinds)
+        FillInto(e, o, handle, kinds, given[0])
+        HandleLeft(e, o, outer, handle)
+    } else if id == "Consume" {
+        AtLeastZero(e, "i32", given[0], m.Line)
+        o = HandleEntered(e, outer, handle, kinds)
+        Consumed(e, handle, given[0], m.Line)
+        IoGiven(e, o, "")
+        HandleLeft(e, o, outer, handle)
+    } else if id == "Seek" {
+        AtLeastZero(e, "i64", given[0], m.Line)
+        o = HandleEntered(e, outer, handle, kinds)
+        // S27: a seek that moves the file drops the bytes the reader holds, under its lock, and one that fails keeps them
+        word = Locked(e, handle)
+        r = Got(e, "call i64 {Fn(e, "rt.sys.Seek.")}(i32 {HandleDescriptor(e, handle)}, i64 {given[0]})")
+        IoChecked(e, o, r, HandlePath(e, handle), kinds, word)
+        Line(e, "  store i32 0, ptr {HandlePart(e, handle, 40)}")
+        Line(e, "  store i32 0, ptr {HandlePart(e, handle, 44)}")
+        Unlocked(e, word)
+        IoGiven(e, o, "")
+        HandleLeft(e, o, outer, handle)
+    } else if id == "Write" || id == "WriteWithin" {
+        // S4: every byte, a write of which the system takes none `WriteZero`; W10: held to the time across the system's calls
+        items = ItemsOf(e, given[0])
+        count = Got(e, "zext i32 {ListCount(e, given[0])} to i64")
+        o = HandleEntered(e, outer, handle, kinds)
+        mut callee = "rt.sys.WriteFile."
+        mut bound = ""
+        if id == "WriteWithin" {
+            callee = "rt.sys.WriteWithin."
+            bound = ", i64 {given[1]}"
+        }
+
+        wrote = Got(e, "call i64 {Fn(e, callee)}(i32 {HandleDescriptor(e, handle)}, ptr {items}, i64 {count}{bound})")
+        r = Woken(e, handle, wrote, kinds, false)
+        path = HandlePath(e, handle)
+        IoChecked(e, o, r, path, kinds, "")
+        IoWritten(e, o, r, count, path)
+        IoGiven(e, o, "")
+        HandleLeft(e, o, outer, handle)
+    } else if id == "Accept" {
+        // S9: a stream that holds the listener's address on a count of its own
+        o = HandleEntered(e, outer, handle, kinds)
+        r = Woken(e, handle, Got(e, "call i64 {Fn(e, "rt.sys.Accept.")}(i32 {HandleDescriptor(e, handle)})"), kinds, false)
+        address = HandlePath(e, handle)
+        IoChecked(e, o, r, address, kinds, "")
+        IoGiven(e, o, HandleMade(e, r, address))
+        HandleLeft(e, o, outer, handle)
+    } else if id == "ShutdownWrite" || id == "SetNoDelay" {
+        o = HandleEntered(e, outer, handle, kinds)
+        mut on = ""
+        if id == "SetNoDelay" {
+            on = ", i1 {given[0]}"
+        }
+
+        r = Got(e, "call i64 {Fn(e, "rt.sys.{id}.")}(i32 {HandleDescriptor(e, handle)}{on})")
+        IoChecked(e, o, r, HandlePath(e, handle), kinds, "")
+        IoGiven(e, o, "")
+        HandleLeft(e, o, outer, handle)
+    } else {
+        TimeoutSet(e, outer, handle, id, given[0])
+    }
+
+    return IoEnded(e, outer, m.Line)
+}
+
+// S9: a stream's `SetReadTimeout` and `SetWriteTimeout` and a listener's `SetAcceptTimeout`, by the system's `SetTimeout`, with the option
+// `SO_RCVTIMEO` (20), which bounds a read and an `accept`, or `SO_SNDTIMEO` (21), the nanoseconds of the time, a `duration?`, and whether
+// there is one, `null` being no bound.
+void TimeoutSet(Emit e, Io outer, string handle, string id, string time) {
+    nullable = Nullable(e, DurationType())
+    bounded = Got(e, "icmp ne i8 {Got(e, "extractvalue {Ir(nullable)} {time}, 0")}, {TagOf(e, NullType())}")
+    held = Payload(e, Value(nullable, time, false), DurationType())
+    nanoseconds = Got(e, "select i1 {bounded}, i64 {held.Ir}, i64 0")
+    mut option = 20
+    if id == "SetWriteTimeout" {
+        option = 21
+    }
+
+    o = HandleEntered(e, outer, handle, "ErrorKind")
+    r = Got(e, "call i64 {Fn(e, "rt.sys.SetTimeout.")}(i32 {HandleDescriptor(e, handle)}, i32 {option}, i64 {nanoseconds}, i1 {bounded})")
+    IoChecked(e, o, r, HandlePath(e, handle), "ErrorKind", "")
+    IoGiven(e, o, "")
+    HandleLeft(e, o, outer, handle)
+}
+
+// S3, S24, S27: a count or an offset below 0 is `index-out-of-range` at the call's line, before the call enters the handle.
+void AtLeastZero(Emit e, string kind, string ir, int line) => Outside(e, Got(e, "icmp slt {kind} {ir}, 0"), "index-out-of-range", line)
+
+// S5: the call that follows taken as one in flight on the handle (`enter.handle`); on a handle a `Close` marked, the call ends with the
+// system's error of a descriptor that is not open. The outcome the call ends through, whose end HandleLeft writes.
+Io HandleEntered(Emit e, Io o, string handle, string kinds) {
+    open = Label(e)
+    marked = Label(e)
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "enter.handle")}(ptr {handle})")}, label %{open}, label %{marked}")
+    Open(e, marked)
+    IoRefused(e, o, ClosedResult(e), HandlePath(e, handle), kinds)
+    Open(e, open)
+    return o with { Done = Label(e) }
+}
+
+// The system's error of a descriptor that is not open, `EBADF` and on Windows `ERROR_INVALID_HANDLE`, as a call's result.
+string ClosedResult(Emit e) {
+    if e.Rt.Windows {
+        return "-6"
+    }
+
+    return "-9"
+}
+
+void HandleLeft(Emit e, Io inner, Io outer, string handle) {
+    Open(e, inner.Done)
+    Line(e, "  call void {Fn(e, "leave.handle")}(ptr {handle})")
+    Line(e, "  br label %{outer.Done}")
+}
+
+// S5, S9: the result of a call on a socket that blocks, a failure of which, or a read of no byte, on a handle a `Close` marked while the
+// call was in flight is that close's shutdown and gives the closed handle's error (`woken.socket`); a file's result as it is.
+string Woken(Emit e, string handle, string result, string kinds, bool read) {
+    if kinds != "SocketErrorKind" {
+        return result
+    }
+
+    return Got(e, "call i64 {Fn(e, "woken.socket")}(ptr {handle}, i64 {result}, i1 {read})")
+}
+
+// S3: the lock of the handle's reader taken, the address of its word, which Unlocked lets go of.
+string Locked(Emit e, string handle) {
+    word = HandlePart(e, handle, 48)
+    Line(e, "  call void {Fn(e, "lock.reader")}(ptr {word})")
+    return word
+}
+
+void Unlocked(Emit e, string word) => Line(e, "  call void {Fn(e, "unlock.reader")}(ptr {word})")
+
+// ---- the reader of a handle -------------------------------------------------------------------------------------------------------
+
+// M9: the room for `more` bytes, an `i64`, after the items of the list of bytes at `place`, in a block no other value holds, stored back
+// there: the block; `allocation-failed` as `Add` raises it.
+string RoomFor(Emit e, string place, string more) {
+    asked = Asked(e)
+    block = Got(e, "call ptr {Fn(e, "std.BytesReserve.")}(ptr {Got(e, "load ptr, ptr {place}")}, i64 {more}, ptr {asked})")
+    Refused(e, Got(e, "icmp sgt i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    Line(e, "  store ptr {block}, ptr {place}")
+    return block
+}
+
+// The `count` bytes at `from`, an `i64`, added at the end of the list whose block RoomFor made room in.
+void BytesGiven(Emit e, string block, string from, string count) {
+    Use(e, "llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)")
+    end = Got(e, "call ptr {Fn(e, "std.BytesEnd.")}(ptr {block})")
+    Line(e, "  call void @llvm.memcpy.p0.p0.i64(ptr {end}, ptr {from}, i64 {count}, i1 false)")
+    Line(e, "  call void {Fn(e, "std.BytesAdded.")}(ptr {block}, i64 {count})")
+}
+
+// S3: a `Read` of at most `max` bytes through the reader of the handle, under its lock: the bytes the buffer holds first, with no call of
+// the system; where it holds none, a `max` of 8 KiB or more, and one of 0, read straight into the list with the lock let go, and a smaller
+// one by one read that fills the buffer, at most `max` of it taken and the rest kept, as the C# emitter's `EmitFileRead` writes it.
+void ReadInto(Emit e, Io o, string handle, string kinds, string block, string max, string more) {
+    word = Locked(e, handle)
+    position = HandlePart(e, handle, 40)
+    at = Got(e, "load i32, ptr {position}")
+    held = Got(e, "sub i32 {Got(e, "load i32, ptr {HandlePart(e, handle, 44)}")}, {at}")
+    take = Label(e)
+    empty = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i32 {held}, 0")}, label %{take}, label %{empty}")
+    Open(e, take)
+    buffer = Got(e, "load ptr, ptr {HandlePart(e, handle, 32)}")
+    taken = Got(e, "select i1 {Got(e, "icmp slt i32 {held}, {max}")}, i32 {held}, i32 {max}")
+    from = Got(e, "getelementptr i8, ptr {buffer}, i64 {Got(e, "sext i32 {at} to i64")}")
+    BytesGiven(e, block, from, Got(e, "sext i32 {taken} to i64"))
+    Line(e, "  store i32 {Got(e, "add i32 {at}, {taken}")}, ptr {position}")
+    Unlocked(e, word)
+    IoGiven(e, o, taken)
+
+    Open(e, empty)
+    straight = Label(e)
+    fill = Label(e)
+    large = Got(e, "icmp sge i32 {max}, {ReaderBytes()}")
+    Line(e, "  br i1 {Got(e, "or i1 {large}, {Got(e, "icmp eq i32 {max}, 0")}")}, label %{straight}, label %{fill}")
+    Open(e, straight)
+    Unlocked(e, word)
+    end = Got(e, "call ptr {Fn(e, "std.BytesEnd.")}(ptr {block})")
+    r = EndAtClosed(e, handle, Woken(e, handle, Got(e, "call i64 {Fn(e, "rt.sys.ReadFile.")}(i32 {HandleDescriptor(e, handle)}, ptr {end}, i64 {more})"), kinds, true))
+    IoChecked(e, o, r, HandlePath(e, handle), kinds, "")
+    Line(e, "  call void {Fn(e, "std.BytesAdded.")}(ptr {block}, i64 {r})")
+    IoGiven(e, o, Got(e, "trunc i64 {r} to i32"))
+
+    Open(e, fill)
+    filled = BufferFilled(e, o, handle, kinds, word)
+    given = Got(e, "select i1 {Got(e, "icmp slt i64 {filled.Read}, {more}")}, i64 {filled.Read}, i64 {more}")
+    BytesGiven(e, block, filled.Buffer, given)
+    gave = Got(e, "trunc i64 {given} to i32")
+    KeptUnlessMarked(e, handle, gave, Got(e, "trunc i64 {filled.Read} to i32"))
+    Unlocked(e, word)
+    IoGiven(e, o, gave)
+}
+
+// S24: a `Fill`, every byte the buffer holds appended and none consumed, the buffer filled first by one read where it holds none, as the
+// C# emitter's `EmitFileFill` writes it.
+void FillInto(Emit e, Io o, string handle, string kinds, string place) {
+    word = Locked(e, handle)
+    at = Got(e, "load i32, ptr {HandlePart(e, handle, 40)}")
+    held = Got(e, "sub i32 {Got(e, "load i32, ptr {HandlePart(e, handle, 44)}")}, {at}")
+    take = Label(e)
+    empty = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i32 {held}, 0")}, label %{take}, label %{empty}")
+    Open(e, take)
+    count = Got(e, "sext i32 {held} to i64")
+    buffer = Got(e, "load ptr, ptr {HandlePart(e, handle, 32)}")
+    from = Got(e, "getelementptr i8, ptr {buffer}, i64 {Got(e, "sext i32 {at} to i64")}")
+    BytesGiven(e, RoomFor(e, place, count), from, count)
+    Unlocked(e, word)
+    IoGiven(e, o, held)
+    Open(e, empty)
+    filled = BufferFilled(e, o, handle, kinds, word)
+    BytesGiven(e, RoomFor(e, place, filled.Read), filled.Buffer, filled.Read)
+    gave = Got(e, "trunc i64 {filled.Read} to i32")
+    KeptUnlessMarked(e, handle, "0", gave)
+    Unlocked(e, word)
+    IoGiven(e, o, gave)
+}
+
+// S24: a `Consume`, the first `n` bytes the buffer holds dropped under the lock; one past them is `index-out-of-range`.
+void Consumed(Emit e, string handle, string n, int line) {
+    word = Locked(e, handle)
+    position = HandlePart(e, handle, 40)
+    at = Got(e, "load i32, ptr {position}")
+    held = Got(e, "sub i32 {Got(e, "load i32, ptr {HandlePart(e, handle, 44)}")}, {at}")
+    past = Label(e)
+    within = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i32 {n}, {held}")}, label %{past}, label %{within}")
+    Open(e, past)
+    Unlocked(e, word)
+    Raise(e, "index-out-of-range", line)
+    Open(e, within)
+    Line(e, "  store i32 {Got(e, "add i32 {at}, {n}")}, ptr {position}")
+    Unlocked(e, word)
+}
+
+// The buffer of a handle's reader and the count of the bytes a read put into it, an `i64`.
+data ReaderFill(string Buffer, string Read)
+
+// S3, S24: the empty buffer of the handle's reader filled by one read under the lock at `word`, the buffer made at the first; a failure
+// lets the lock go and stores nothing.
+ReaderFill BufferFilled(Emit e, Io o, string handle, string kinds, string word) {
+    slot = HandlePart(e, handle, 32)
+    none = Label(e)
+    made = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {Got(e, "load ptr, ptr {slot}")}, null")}, label %{none}, label %{made}")
+    Open(e, none)
+    mut maker = "rt.common.Allocate."
+    if handle == StdinName() {
+        // S22: in the heap of standard input, which outlives the code that fills the buffer first (issue 771)
+        maker = "rt.common.StdinAllocate."
+    }
+
+    Line(e, "  store ptr {Got(e, "call ptr {Fn(e, maker)}(i64 {ReaderBytes()})")}, ptr {slot}")
+    Line(e, "  br label %{made}")
+    Open(e, made)
+    buffer = Got(e, "load ptr, ptr {slot}")
+    r = EndAtClosed(e, handle, Woken(e, handle, Got(e, "call i64 {Fn(e, "rt.sys.ReadFile.")}(i32 {HandleDescriptor(e, handle)}, ptr {buffer}, i64 {ReaderBytes()})"), kinds, true))
+    IoChecked(e, o, r, HandlePath(e, handle), kinds, word)
+    return ReaderFill(buffer, r)
+}
+
+// S5: the position and the count, `i32`s, a fill leaves in the reader, unless a `Close` marked the handle while its read waited.
+void KeptUnlessMarked(Emit e, string handle, string position, string count) {
+    kept = Label(e)
+    done = Label(e)
+    mark = Got(e, "and i32 {Got(e, "load atomic i32, ptr {HandlePart(e, handle, 52)} monotonic, align 4")}, 1")
+    Line(e, "  br i1 {Got(e, "icmp eq i32 {mark}, 0")}, label %{kept}, label %{done}")
+    Open(e, kept)
+    Line(e, "  store i32 {position}, ptr {HandlePart(e, handle, 40)}")
+    Line(e, "  store i32 {count}, ptr {HandlePart(e, handle, 44)}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}

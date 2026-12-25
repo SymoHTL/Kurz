@@ -547,8 +547,9 @@ Value | Fail Picked(Emit e, Call c, string owner, List<Intrinsic> among, string 
     }
 
     if e.Rt.Arm || owner.StartsWith("Arm.") {
-        // a class the target cannot have: code a test guards is never reached, and any other is refused
-        if !known {
+        // a class the target cannot have: code a test guards is never reached, and any other is refused, but in the library checked by
+        // itself, where no module is built and what reaches such code is a test in another of its functions, as the C# checker reads it
+        if !known && !Has(e.Allow, Library()) {
             return Unsupported(c.Line, "`{owner}.{x.Name}` outside a test of `{owner}.IsSupported`, which the target does not have (R18)")
         }
 

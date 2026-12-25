@@ -127,7 +127,7 @@ void | Fail BindTypes(Emit e, Expansion x) {
         }
     }
 
-    slots = Generic(Function(x.Line, Prim("void"), "keyword", params, Block(List<Stmt>()), false, false), x.Types, false, List<Param>(), false, List<string>())
+    slots = Generic(Function(x.Line, Prim("void"), "keyword", params, Block(List<Stmt>()), false, false), x.Types, false, List<Param>(), false, List<string>(), List<ConstantParam>())
     bound = Bindings(e, Call(x.Line, "keyword", values), slots)
     mut types = e.Bound
     for name, type in bound {

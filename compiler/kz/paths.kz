@@ -1,0 +1,165 @@
+// ---- files and directories by their path (S7, S8, S15, S29) ---------------------------------------------------------------------------
+
+// The runtime's function that `File` or `Directory` calls for a member that takes paths alone, "" for a name neither has.
+string PathFunction(string named, string id) => match "{named}.{id}" {
+    "File.Delete" => "DeleteFile"
+    "File.Rename" => "RenameFile"
+    "File.Exists" => "FileExists"
+    "File.Modified" => "FileModified"
+    "Directory.Create" => "CreateDirectories"
+    "Directory.List" => "ListDirectory"
+    "Directory.Delete" => "DeleteDirectory"
+    else => ""
+}
+
+// The argument `at` of a call on a path, a `string` borrowed for the call; a `string?` is `nullable-unchecked` (N2), and a call
+// with no value and a value of another union, for which the C# checker has errors of their own (E4), are not read.
+Value | Fail PathGiven(Emit e, Call m, int at) {
+    path = Evaluate(e, m.Args[at], StringType())
+    if IsNullable(e, path.Type) && NonNull(e, path.Type) == StringType() {
+        return Fail(LineOf(m.Args[at]), "nullable-unchecked", "a `string?` where a `string` is required (N2)")
+    }
+
+    if path.Type == VoidType() || IsUnion(path.Type) {
+        return Unsupported(LineOf(m.Args[at]), "a call on a path given a call with no value or a union")
+    }
+
+    if path.Type != StringType() {
+        return Fail(LineOf(m.Args[at]), "type-mismatch", "{Article(path.Type)} where a `string` is required (T1)")
+    }
+
+    return path
+}
+
+// S7, S8, S15: `File.Delete`, `File.Rename`, `File.Exists` and `File.Modified`, `Directory.Create`, `Directory.List` and
+// `Directory.Delete`, the success of each or the case `IoError` (S1), as the C# emitter's `EmitPathCall` writes them: each path as C reads
+// it (the runtime's `CPath`), a NUL byte in which ends the call with `InvalidInput` and the number 0; the system's function; the copies
+// given back; and a result below 0 the case `IoError` of the kind and the number the system gives, with the path, for `Rename` the one it
+// renames from. `Create` takes the count of the path's bytes and where the system keeps the mode of a file too, `Modified` a slot for the
+// time, and `List` one for the list of the names, which a failure lets go of. The paths are borrowed for the call.
+Value | Fail PathCall(Emit e, Call m, string named) {
+    id = After(m.Callee, 1)
+    function = PathFunction(named, id)
+    if function == "" {
+        return Fail(m.Line, "unknown-name", "`{named}` has no function `{id}` (S2, S6 to S8, S15, V10)")
+    }
+
+    moves = function == "RenameFile"
+    if m.Args.Count != (moves ? 3 : 2) {
+        return Fail(m.Line, "argument-mismatch", "`{named}.{id}` given {m.Args.Count - 1} arguments (S7, S8, S15, F13)")
+    }
+
+    path = PathGiven(e, m, 1)
+    mut target = path
+    if moves {
+        target = PathGiven(e, m, 2)
+    }
+
+    mut success = VoidType()
+    if function == "FileExists" {
+        success = BoolType()
+    } else if function == "FileModified" {
+        success = TimestampType()
+    } else if function == "ListDirectory" {
+        success = TextsType()
+    }
+
+    o = IoBegun(e, success)
+    copy = PathCopied(e, o, path.Ir)
+    mut second = ""
+    mut slot = ""
+    mut given = "ptr {copy}"
+    if moves {
+        second = SecondCopied(e, o, target.Ir, copy, path.Ir)
+        given = "{given}, ptr {second}"
+    } else if function == "CreateDirectories" {
+        count = Got(e, "and i64 {Got(e, "extractvalue %kz.str {path.Ir}, 1")}, 9223372036854775807")
+        mode = Got(e, "call i64 {Fn(e, "rt.sys.StatModeAt.")}()")
+        given = "{given}, i64 {count}, i64 {mode}"
+    } else if function == "FileModified" {
+        slot = NewSlot(e, "i64")
+        given = "{given}, ptr {slot}"
+    } else if function == "ListDirectory" {
+        slot = NewSlot(e, "ptr")
+        Line(e, "  store ptr null, ptr {slot}")
+        given = "{given}, ptr {slot}"
+    }
+
+    r = Got(e, "call i64 {Fn(e, "rt.sys.{function}.")}({given})")
+    PathFreed(e, copy, path.Ir)
+    if moves {
+        PathFreed(e, second, target.Ir)
+    }
+
+    if function == "ListDirectory" {
+        failed = Label(e)
+        stands = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp slt i64 {r}, 0")}, label %{failed}, label %{stands}")
+        Open(e, failed)
+        Line(e, "  store i64 {r}, ptr {o.Cut}")
+        Released(e, Value(TextsType(), Got(e, "load ptr, ptr {slot}"), false))
+        IoRefused(e, o, r, path.Ir, "ErrorKind")
+        Open(e, stands)
+        IoGiven(e, o, Got(e, "load ptr, ptr {slot}"))
+    } else {
+        IoChecked(e, o, r, path.Ir, "ErrorKind", "")
+        mut value = ""
+        if function == "FileExists" {
+            value = Got(e, "icmp ne i64 {r}, 0")
+        } else if function == "FileModified" {
+            value = Got(e, "load i64, ptr {slot}")
+        }
+
+        IoGiven(e, o, value)
+    }
+
+    return IoEnded(e, o, m.Line)
+}
+
+// S7: the path `Rename` renames to as C reads it; a NUL byte in it gives the first copy back and ends the call with `InvalidInput`, the
+// number 0 and the path it renames from, as the C# emitter's.
+string SecondCopied(Emit e, Io o, string path, string first, string named) {
+    copy = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {path})")
+    nul = Label(e)
+    stands = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {copy}, null")}, label %{nul}, label %{stands}")
+    Open(e, nul)
+    PathFreed(e, first, named)
+    IoFailed(e, o, "{KindAt(e, "InvalidInput")}", "0", named)
+    Open(e, stands)
+    return copy
+}
+
+// S29: `File.ReadAllLines(path)`, the lines of the whole file or the case `IoError` or `InvalidUtf8`, by the standard library's
+// `FileReadAllLines`, as the C# emitter's `EmitReadAllLines` calls it, the path borrowed for the call.
+Value | Fail AllLinesCall(Emit e, Call m) {
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "`File.ReadAllLines` takes one argument, a path (S29, F13)")
+    }
+
+    path = PathGiven(e, m, 1)
+    mut cases = List<Type>()
+    cases.Add(TextsType())
+    cases.Add(RecordType("IoError"))
+    cases.Add(RecordType("InvalidUtf8"))
+    whole = UnionType(e, cases)
+    result = NewSlot(e, Ir(whole))
+    // the union in the literal structure the C# emitter's call and the library's definition name (UnionIr)
+    given = UnionIr(e, ShapeOf(e, whole))
+    Line(e, "  store {given} {Got(e, "call {given} {Fn(e, "std.FileReadAllLines.")}(%kz.str {path.Ir})")}, ptr {result}")
+    KindWidened(e, whole, result)
+    return Value(whole, Got(e, "load {Ir(whole)}, ptr {result}"), false)
+}
+
+// The kind of the case `IoError` of a union a function of the runtime or the library gave, an `i8` where the C# emitter lays it out
+// (Lower.EnumBits), widened in place to stage 1's `i32`.
+void KindWidened(Emit e, Type whole, string result) {
+    widen = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i8 {Got(e, "load i8, ptr {result}")}, {TagOf(e, RecordType("IoError"))}")}, label %{widen}, label %{done}")
+    Open(e, widen)
+    at = Got(e, "getelementptr {Ir(whole)}, ptr {result}, i32 0, i32 1")
+    Line(e, "  store i32 {Got(e, "zext i8 {Got(e, "load i8, ptr {at}")} to i32")}, ptr {at}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}

@@ -37,6 +37,17 @@ test "a `mut` argument stands in an expression that names its variable nowhere e
     check(Said("{step}p = 1 + Step(mut p)\nprint(p)\n") == more)
     check(Said("{step}print(\"\{Step(mut p)}\")\n") == more)
     check(Said("{step}for i in 0..<Step(mut p) \{\n    print(i)\n}\n") == more)
+    // an arm of an `else` in a larger expression names the variable in no statement, a write of another one, a declaration and an `if` among them
+    take = "data Bad(int N)\nint Same(int n) => n\nint | Bad Take(mut int at) \{\n    at = at + 1\n    return at > 9 ? Bad(at) : at\n}\nmut p = 1\nmut q = 1\n"
+    for held in ["q = 2", "int r = q\n        print(r)", "if q > 1 \{\n            q = 3\n        } else \{\n            print(q)\n        }"] {
+        check(Verdict("{take}x = 0 + (Take(mut p) else \{\n    Bad => \{\n        {held}\n        Same(0)\n    }\n})\nprint(x)\nprint(q)\n") == "ok true")
+    }
+
+    for held in ["p = 2", "q = p", "int r = p\n        print(r)", "if q > 1 \{\n            print(1)\n        } else \{\n            print(p)\n        }", "if p > 1 \{\n            print(1)\n        }"] {
+        check(Verdict("{take}x = Take(mut p) else \{\n    Bad => \{\n        {held}\n        Same(0)\n    }\n}\nprint(x)\nprint(q)\n") == "ok true")
+        check(Said("{take}x = 0 + (Take(mut p) else \{\n    Bad => \{\n        {held}\n        Same(0)\n    }\n})\nprint(x)\nprint(q)\n") == more)
+    }
+
     // an expression of an `if` is none of its block's statements
     check(Said("{step}if Step(mut p) > 1 \{\n    for i in 0..<Step(mut p) \{\n        print(i)\n    }\n}\n") == more)
 }
@@ -51,6 +62,13 @@ test "an argument of a raw pointer, a count, an item and a number with a sign pi
     check(Writes("{of}print(Of(xs[0]))\nOf(\"a\", mut k)\n", "@\"f.Of.4\"(i64 "))
     check(Writes("{of}print(Of(xs.Count))\nOf(\"a\", mut k)\n", "@\"f.Of.3\"(i32 "))
     check(Verdict("int Of(byte n) => 1\nint Of(string n) => 2\nprint(Of(-3))\n") == "3 argument-mismatch")
+    // N1, N3: a variable that may be `null` is weighed by its nullable type, one a test showed not `null` by the type without it, and one
+    // passed as `mut` by the type it was declared with
+    may = "int? Get(int n) => n > 1 ? n : null\nstring Of(string s) => s\n"
+    check(Writes("{may}string Of(int? n) => \"int?\"\na = Get(2)\nprint(Of(a))\n", "@\"f.Of.2\"("))
+    check(Verdict("{may}string Of(int n) => \"int\"\na = Get(2)\nprint(Of(a))\n") == "5 argument-mismatch")
+    check(Verdict("{may}string Of(int n) => \"int\"\na = Get(2)\nif a != null \{\n    print(Of(a))\n}\n") == "ok true")
+    check(Verdict("{may}string Of(mut int? n) \{\n    n = null\n    return \"int?\"\n}\nmut a = Get(2)\nif a != null \{\n    print(Of(mut a))\n}\nprint(a == null)\n") == "ok true")
 }
 
 test "`pub` before a type and a function of the file changes nothing in a program of one folder (F9)" {

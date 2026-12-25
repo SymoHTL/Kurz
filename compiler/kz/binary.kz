@@ -110,16 +110,14 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
         type = left.Type
         l = left
         r = right
-        if (op == "/" || op == "%") && IsConstant(b.Right) && r.Ir == "0" {
+        if (op == "/" || op == "%") && KnownConstant(e, b.Right) && r.Ir == "0" {
             return Fail(b.Line, "constant-divide-by-zero", "`{op}` by a constant zero can never succeed (T25)")
         }
 
-        if IsConstant(b.Left) && IsConstant(b.Right) && (op == "+" || op == "-" || op == "*" || op == "/" || op == "%") {
+        if KnownConstant(e, b.Left) && KnownConstant(e, b.Right) && (op == "+" || op == "-" || op == "*" || op == "/" || op == "%") {
             // T6: two constants, a limit or a conversion of a literal among them, folded as the C# checker's `Arithmetic` folds them
-            lv = ConstantOf(l, b.Line)
-            rv = ConstantOf(r, b.Line)
-            folded = Fold(op, lv, rv, type, b.Line)
-            return Value(type, "{folded}", true)
+            folded = Fold(op, ConstantOf(l), ConstantOf(r), type, b.Line)
+            return Value(type, WideText(folded), true)
         }
 
         if op == "+" {
@@ -197,7 +195,7 @@ Value | Fail EmitBinary(Emit e, Binary b, Type want) {
     }
 
     if ComparesMap(e, left.Type) {
-        return Fail(b.Line, "type-mismatch", "`{op}` compares no values that hold a map, which takes no `==` (M9, T18)")
+        return Fail(b.Line, "type-mismatch", "`{op}` compares no values that hold a map, a file or a socket, which take no `==` (M9, T18)")
     }
 
     // N9, K5: the comparison is a call (Unchangeable), but not one a condition counts (CallRan): it reads fields and lets go of no
@@ -288,11 +286,8 @@ Value | Fail EmitBits(Emit e, Binary b, Type want) {
         return Fail(b.Line, "sign-mix", "`{op}` between {Article(left.Type)} and {Article(right.Type)} mixes the signedness (T9)")
     }
 
-    if IsConstant(b.Left) && IsConstant(b.Right) {
-        lv = ConstantOf(left, b.Line)
-        rv = ConstantOf(right, b.Line)
-        folded = FoldBits(op, lv, rv, type, b.Line)
-        return Value(type, "{folded}", true)
+    if KnownConstant(e, b.Left) && KnownConstant(e, b.Right) {
+        return Value(type, WideText(FoldBits(op, ConstantOf(left), ConstantOf(right), type)), true)
     }
 
     l = Widen(e, left, type)

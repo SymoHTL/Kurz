@@ -113,7 +113,24 @@ void | Fail FieldWrite(Emit e, int line, Type type, string slot, List<string> pa
 // K7: a call of a method on an instance, the instance read first and borrowed for the call, then the arguments as a function's, as
 // the C# emitter's `EmitMethodCall` makes it; a method without `pub` is called inside its class alone (F9), a name the class does
 // not declare is `unknown-name` (V10).
-Value | Fail MethodCall(Emit e, Call c, Value instance, string name, List<Expr> args) => Called(e, c, MethodOf(e, c, instance.Type, name), args, Viewed(e, instance))
+Value | Fail MethodCall(Emit e, Call c, Value instance, string name, List<Expr> args) => Called(e, c, MethodFor(e, c, MethodOf(e, c, instance.Type, name), args, 1), args, Viewed(e, instance))
+
+// F12, F13: of the methods of a class that have the name of `f`, the one the arguments pick, as a call of a function picks one
+// (Fitting); `skip` is 1 for the methods of an instance, which take it first.
+Function | Fail MethodFor(Emit e, Call c, Function f, List<Expr> args, int skip) {
+    if !e.Overloaded.ContainsKey(f.Id) || IsFolders(f) {
+        return f
+    }
+
+    mut among = List<Function>()
+    for g in e.Functions {
+        if g.Id == f.Id {
+            among.Add(g)
+        }
+    }
+
+    return Fitting(e, Call(c.Line, MemberName(f), args), among, skip)
+}
 
 // The method of the name of a class or of a `data` type, in sight where the call stands (F9).
 Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
@@ -127,10 +144,6 @@ Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
             // F9, F11: a field called, out of sight first
             if Hidden(e, owner, r.Fields[field]) {
                 return Fail(c.Line, "not-visible", NotVisible(owner, name))
-            }
-
-            if CanBeCalled(e, r.Fields[field].Type) {
-                return Unsupported(c.Line, FieldCall())
             }
 
             return Fail(c.Line, "type-mismatch", "`{name}` is a field of `{owner}` and no function, and cannot be called (F11)")
@@ -477,6 +490,10 @@ void | Fail Showable(Emit e, Type type, int line) {
 
     if IsFunction(type) {
         return Fail(line, "no-text", "`{Written(type)}` has no text (A4, F7)")
+    }
+
+    if HoldsHandle(e, type) {
+        return Fail(line, "no-text", "{Article(type)} has no text (A4, S5)")
     }
 
     e.Seen = Map<string, int>()

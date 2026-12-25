@@ -2,8 +2,8 @@
 // then the types their fields, parameters and results name, each found among the file's (Resolve). A type or a function named as a
 // name every file sees is `redeclared` (V9, W1), and so is one named as a type of the file declared on a line before it (V9,
 // `NewType`); a second function of one name is told apart from the first by its parameters (F12, Overload), and two whose
-// parameters are of the same types are `duplicate-function` at the second one's line; a second method of one name, and a type or a
-// function named as a type of the file declared further down the file, are not read.
+// parameters are of the same types are `duplicate-function` at the second one's line, and so are methods (SecondMethod); a type or a
+// function named as a type of the file declared further down the file is not read.
 void | Fail Declarations(Emit e) {
     Generics(e)
     for i in 0..<e.Records.Count {
@@ -50,7 +50,7 @@ void | Fail Declarations(Emit e) {
             }
 
             if f.Id.Contains(".") && !IsFolders(f) {
-                return Unsupported(f.Line, "a second method of one name")
+                SecondMethod(e, f, e.Functions[e.FunctionAt[f.Id] ?? 0])
             }
 
             e.Overloaded[f.Id] = 1
@@ -139,7 +139,7 @@ void | Fail Declarations(Emit e) {
     for r in e.Records {
         for f in r.Fields {
             if r.Class && HoldsFunction(e, f.Type) {
-                return Unsupported(f.Line, "a field of a class whose value is or holds a function (R9, F15)")
+                e.CountAt[Fielding()] = 1
             }
         }
     }
@@ -270,6 +270,21 @@ void | Fail Declarations(Emit e) {
     FileStates(e)
     DefaultsRead(e)
     CDefaulted(e)
+}
+
+// F12: a method of a name another method of its class has. Two of which one is `static` or `pub` and the other is not, one named `Text`,
+// and one of a `data` type, of an interface or of a class with a base, an interface or a class derived from it are not read.
+void | Fail SecondMethod(Emit e, Function f, Function first) {
+    owner = OwnerOf(f)
+    r = TheRecord(e, owner)
+    mut alone = r.Class && r.Kin.Base == "" && r.Kin.Faces.Count == 0 && !r.Kin.Face
+    for other in e.Records {
+        alone = alone && other.Kin.Base != owner
+    }
+
+    if !alone || MemberName(f) == "Text" || IsStatic(f) != IsStatic(first) || f.Pub != first.Pub {
+        return Unsupported(f.Line, "a second method of one name in a `data` type, an interface or a class with a base, an interface or a derived class, one named `Text`, or beside one that is `static` or `pub` where it is not")
+    }
 }
 
 int SecondLine(int a, int b) {
@@ -647,7 +662,7 @@ Type CFunctionType(Emit e, string id) {
 }
 
 // S1, T15: the types every file sees, which no file declares (V9), read from their declarations as the C# checker's `BuiltInTypes`
-// declares them, after the file's own types: of those, stage 1 reads `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `ProcessOutput`,
+// declares them, after the file's own types: of those, stage 1 reads `InvalidUtf8`, `IoKind`, `IoError`, `ParseKind` and `ParseError` (X7), `EnvKind` and `EnvError` (S14), `HexKind` and `HexError` (H7), `ExitStatus`, `ProcessOutput`,
 // `ExitError`, `MemoryOrder` (R19), `Stdio` (S17) and `TypeKind` (T33), and `NotExchanged<T>` where a program names it (Missed).
 void | Fail BuiltIns(Emit e) {
     tokens = Lex(BuiltInText().Bytes, 1)
@@ -668,7 +683,7 @@ void | Fail BuiltIns(Emit e) {
     }
 }
 
-string BuiltInText() => "data InvalidUtf8(int At)\nenum IoKind \{ NotFound, PermissionDenied, AlreadyExists, NotADirectory, IsADirectory, DirectoryNotEmpty, ReadOnlyFilesystem, FilesystemLoop, StaleNetworkFileHandle, InvalidInput, InvalidFilename, ArgumentListTooLong, StorageFull, FilesystemQuotaExceeded, FileTooLarge, NotSeekable, TooManyLinks, CrossesDevices, ResourceBusy, ExecutableFileBusy, Deadlock, Interrupted, WouldBlock, OutOfMemory, Unsupported, TimedOut, BrokenPipe, AddressInUse, AddressNotAvailable, NetworkDown, NetworkUnreachable, HostUnreachable, ConnectionRefused, ConnectionReset, ConnectionAborted, NotConnected, WriteZero, InvalidData, Other }\ndata IoError(IoKind Kind, int Code, string Path)\ndata ExitStatus(int Code, int? Signal, bool Success)\ndata ProcessOutput(ExitStatus Status, Bytes Stdout, Bytes Stderr)\ndata ExitError(string Program, ProcessOutput Output)\nenum MemoryOrder \{ Relaxed, Release, Acquire, AcqRel, SeqCst }\nenum Stdio \{ Inherit, Piped, Null }\nenum TypeKind \{ SByte, Byte, Short, UShort, Int, UInt, Long, ULong, Float, Double, Decimal, Bool, String, Char, Duration, Timestamp, LongDuration, LongTimestamp, Instant, List, Map, Nullable, Data, Enum, Union, Class, Interface, Function, Pointer }\n"
+string BuiltInText() => "data InvalidUtf8(int At)\nenum IoKind \{ NotFound, PermissionDenied, AlreadyExists, NotADirectory, IsADirectory, DirectoryNotEmpty, ReadOnlyFilesystem, FilesystemLoop, StaleNetworkFileHandle, InvalidInput, InvalidFilename, ArgumentListTooLong, StorageFull, FilesystemQuotaExceeded, FileTooLarge, NotSeekable, TooManyLinks, CrossesDevices, ResourceBusy, ExecutableFileBusy, Deadlock, Interrupted, WouldBlock, OutOfMemory, Unsupported, TimedOut, BrokenPipe, AddressInUse, AddressNotAvailable, NetworkDown, NetworkUnreachable, HostUnreachable, ConnectionRefused, ConnectionReset, ConnectionAborted, NotConnected, WriteZero, InvalidData, Other }\ndata IoError(IoKind Kind, int Code, string Path)\nenum ParseKind \{ Empty, InvalidDigit, TooLarge, TooSmall }\ndata ParseError(ParseKind Kind)\nenum EnvKind \{ NotPresent, NotUnicode }\ndata EnvError(EnvKind Kind, string Name)\nenum HexKind \{ OddLength, InvalidDigit }\ndata HexError(HexKind Kind, int At)\ndata ExitStatus(int Code, int? Signal, bool Success)\ndata ProcessOutput(ExitStatus Status, Bytes Stdout, Bytes Stderr)\ndata ExitError(string Program, ProcessOutput Output)\nenum MemoryOrder \{ Relaxed, Release, Acquire, AcqRel, SeqCst }\nenum Stdio \{ Inherit, Piped, Null }\nenum TypeKind \{ SByte, Byte, Short, UShort, Int, UInt, Long, ULong, Float, Double, Decimal, Bool, String, Char, Duration, Timestamp, LongDuration, LongTimestamp, Instant, List, Map, Nullable, Data, Enum, Union, Class, Interface, Function, Pointer }\n"
 
 // F12: whether two functions take as many parameters of the same types, each at its place.
 bool SameParameters(Function a, Function b) {
@@ -931,7 +946,7 @@ void | Fail Values(Enumeration x) {
         names[v.Id] = 1
         if v.Numbered {
             numbered = numbered + 1
-            if !Fits(v.Number, IntType()) {
+            if !InRange(v.Number, IntType()) {
                 return Fail(v.At, "constant-overflow", "{v.Number} does not fit an `int` (L10, T6)")
             }
 
@@ -1130,6 +1145,7 @@ bool IsClass(Emit e, Type type) {
 // whose steps are a class's fields and not a `data` type's, a `mut` one of its body among them (D16); each type is walked once for
 // each of the two states of the way (`Seen`).
 bool Cycles(Emit e, string id) {
+    // R9: a field that can hold a function reaches what the lambdas of its type take, which are known after the last body (FunctionRings)
     e.Seen = Map<string, int>()
     for f in TheRecord(e, id).Fields {
         if Reaches(e, f.Type, id, f.Mut) {
@@ -1177,10 +1193,61 @@ bool Reaches(Emit e, Type type, string id, bool changed) {
         }
         ListOf l => found = Reaches(e, ItemOf(e, l), id, changed)
         MapOf m => found = Reaches(e, KeyType(e, m.Key), id, changed) || Reaches(e, KeyType(e, m.Value), id, changed)
+        FunOf f => {
+            if !e.Seen.ContainsKey("{f.Key} {changed}") {
+                e.Seen["{f.Key} {changed}"] = 1
+                for taken in TakenAs(e, f.Key) {
+                    if !found && Reaches(e, taken, id, changed) {
+                        found = true
+                    }
+                }
+            }
+        }
         else => found = false
     }
 
     return found
+}
+
+// R9: the mark in `CountAt` of a program with a class whose field can hold a function.
+string Fielding() => "r9 fields"
+
+// R9: the mark in `CountAt` of a lambda that takes variables, its type and theirs, each on a line of its own (MadeLambda).
+string Ringed(string type, List<string> taken) => "r9 lambda\n{type}\n{string.Join("\n", taken)}"
+
+// R9: the types of the variables the program's lambdas of the type take.
+List<Type> TakenAs(Emit e, string type) {
+    mut types = List<Type>()
+    head = Ringed(type, List<string>())
+    for k, one in e.CountAt {
+        if k.StartsWith(head) && one > 0 {
+            parts = After(k, head.Bytes.Count).Split("\n")
+            for part in parts {
+                types.Add(KeyType(e, part))
+            }
+        }
+    }
+
+    return types
+}
+
+// R9, R2: the rings a function closes, judged after the last body, when every lambda of the program is known: a field that can hold a function
+// reaches the classes the lambdas of its type take, and in turn what a function such a lambda takes can be. The C# checker names the class of
+// the ring declared first.
+void | Fail FunctionRings(Emit e) {
+    if !e.CountAt.ContainsKey(Fielding()) {
+        return
+    }
+
+    for r in e.Records {
+        if r.Class && Cycles(e, r.Id) {
+            if e.Derived.Count > 0 {
+                return Unsupported(r.Line, "a reference cycle in a program with a class that derives from another or an interface (R2, K6)")
+            }
+
+            return Fail(r.Line, "reference-cycle", "`{r.Id}` can reach itself through its fields, a `mut` one among them, and what a function a field holds takes (R2, R9)")
+        }
+    }
 }
 
 // K4, K8: whether two instances of the class compare by identity, a class with no `equal by` and a `mut` field or one that holds a
@@ -1245,6 +1312,7 @@ bool Compared(Emit e, Type type, bool clause) {
     mut found = false
     match type {
         MapOf => found = !clause
+        Prim => found = !clause && IsHandle(type)
         DataOf d => {
             if !e.Seen.ContainsKey(d.Name) {
                 e.Seen[d.Name] = 1

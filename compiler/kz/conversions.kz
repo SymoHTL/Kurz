@@ -107,7 +107,7 @@ Value | Fail Conversion(Emit e, Call c) {
     x = c.Args[0]
     if Literal(x) && !HasReal(x) && IsInteger(target) {
         f = FoldIn(x, target)
-        return Value(target, "{f.Value}", true)
+        return Value(target, WideText(f.Value), true)
     }
 
     mut v = Value(NoType(), "", false)
@@ -137,14 +137,13 @@ Value | Fail Conversion(Emit e, Call c) {
         return Fail(c.Line, "type-mismatch", "{Article(v.Type)} is not converted to {Article(target)} (T10, T13)")
     }
 
-    if IsConstant(x) {
+    if KnownConstant(e, x) {
         // T6: a constant, a limit among them, converted at the build, `constant-overflow` where it does not fit (`ConvertNumber`)
-        value = ConstantOf(v, c.Line)
-        if !InRange(value, target) {
-            return Fail(c.Line, "constant-overflow", "{value} does not fit {Article(target)} (T6)")
+        if !WideInRange(ConstantOf(v), target) {
+            return Fail(c.Line, "constant-overflow", "{v.Ir} does not fit {Article(target)} (T6)")
         }
 
-        return Value(target, "{value}", true)
+        return Value(target, v.Ir, true)
     }
 
     if Widens(v.Type, target) {
@@ -270,7 +269,7 @@ Value | Fail RealConversion(Emit e, Call c, Expr x, Value v, Type target) {
         return ToReal(e, v, target)
     }
 
-    if IsConstant(x) {
+    if KnownConstant(e, x) {
         if !v.Fixed {
             return Unsupported(c.Line, "a conversion to an integer of a real constant this compiler does not fold")
         }
@@ -363,8 +362,7 @@ List<string> RangeEnds(Type target, bool single) {
 
 // T6, T26: a real constant's value, its fraction dropped toward zero, as the decimal digits of an integer of the type, as the C#
 // checker's `ConvertNumber` takes it: NaN and an infinity fit no integer type and a value outside the type's range does not fit it,
-// `constant-overflow`; a value of 2 to the 61st or more, past the bound this compiler folds a `long` in (Bound), as an integer of any
-// size (Wide).
+// `constant-overflow`; a value of 2 to the 61st or more as an integer of any size (Wide).
 string | Fail TruncatedReal(long bits, Type target, int line) {
     field = int((bits >> 52) & 2047)
     fraction = bits & 4503599627370495

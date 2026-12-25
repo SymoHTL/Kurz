@@ -5,8 +5,9 @@
 // reads a type parameter in the table of the copy (`Bound`).
 // A generic `data` type (`Data`) stands as the function that makes a value of it: its fields are the parameters, and its result is the type.
 // Its limits stand as parameters do, each by the name of its type parameter (Limits). One that `Reads` its type (T33) is checked in its copies
-// alone; `Words` are the words of its text, which name what it calls (MayRead).
-data Generic(Function Of, List<string> Types, bool Data, List<Param> Limits, bool Reads, List<string> Words)
+// alone; `Words` are the words of its text, which name what it calls (MayRead). Those of its type parameters that hold a constant (T35)
+// stand in `Constants` too, and such a function is checked in its copies alone.
+data Generic(Function Of, List<string> Types, bool Data, List<Param> Limits, bool Reads, List<string> Words, List<ConstantParam> Constants)
 
 // A copy of a generic function: the function with the types of its parameters and its result, named `Pick<int>`, and the type each type
 // parameter stands for, by its name; the line of the call outside every copy that led to it, the place of the copy whose code calls it, -1
@@ -17,17 +18,46 @@ data Copy(Function Of, Map<string, string> Bound, int Line, int Parent, int Dept
 // `From`, inside a larger one where it `Grows`; each is named by its function, `Pick T`.
 data Passes(string From, string To, bool Grows, int Line)
 
-// T19: the type parameters of a function, `<T, U: Shape + Named>`, their limits put into `limits`; another sign after a limit is `syntax`, and
-// one that holds a constant (T35) and a name written twice are not read.
-List<string> | Fail ParseTypeParameters(Cursor c, mut List<Param> limits) {
+// T19: the type parameters of a function, `<T, U: Shape + Named>`, their limits put into `limits` and those that hold a constant into
+// `constants` (T35); another sign after a limit, and one without a default after one with a default, is `syntax`, and a name written twice
+// is not read.
+List<string> | Fail ParseTypeParameters(Cursor c, mut List<Param> limits, mut List<ConstantParam> constants) {
     Take(c)
     mut names = List<string>()
+    mut defaulted = false
     mut more = true
     while more {
         SkipNewlines(c)
+        if IsWord(Peek(c), "const") {
+            p = ParseConstantParam(c)
+            if Has(names, p.Id) {
+                return Unsupported(p.Line, "two type parameters of one name")
+            }
+
+            names.Add(p.Id)
+            constants.Add(p)
+            if defaulted && p.Default == "" {
+                return Fail(p.Line, "syntax", NoDefault(p.Id))
+            }
+
+            defaulted = p.Default != ""
+            SkipNewlines(c)
+            after = Take(c)
+            more = !IsSign(after, ">")
+            if more && !IsSign(after, ",") {
+                return Unsupported(after.Line, "{Describe(after)} after a constant type parameter (T35)")
+            }
+
+            continue
+        }
+
         name = Take(c)
         if !IsCapital(name) {
-            return Unsupported(name.Line, "{Describe(name)} as a type parameter, one that holds a constant (T35) among them")
+            return Unsupported(name.Line, "{Describe(name)} as a type parameter")
+        }
+
+        if defaulted {
+            return Fail(name.Line, "syntax", NoDefault(name.Text))
         }
 
         if Has(names, name.Text) {
@@ -60,7 +90,10 @@ List<string> | Fail ParseTypeParameters(Cursor c, mut List<Param> limits) {
     return names
 }
 
-// T19: a generic function of the file; one whose tokens name a member of a type parameter reads its type (T33).
+string NoDefault(string name) => "the type parameter `{name}` without a default follows one with a default (T35)"
+
+// T19: a generic function of the file; one whose tokens name a member of a type parameter reads its type (T33), as one with a constant
+// type parameter or a `const assert` does, which its copies alone know (T35, T37).
 Generic | Fail ParseGeneric(Cursor c) {
     start = c.Pos
     typeToken = Peek(c)
@@ -71,13 +104,28 @@ Generic | Fail ParseGeneric(Cursor c) {
     }
 
     mut limits = List<Param>()
-    names = ParseTypeParameters(c, mut limits)
+    mut constants = List<ConstantParam>()
+    names = ParseTypeParameters(c, mut limits, mut constants)
     if !IsSign(Peek(c), "(") {
         return Unexpected(Peek(c))
     }
 
+    // the type parameters that stand for a type
+    mut types = List<string>()
+    for n in names {
+        mut constant = false
+        for p in constants {
+            constant = constant || p.Id == n
+        }
+
+        if !constant {
+            types.Add(n)
+        }
+    }
+
     f = FunctionOf(c, typeToken, result, name)
-    mut reads = false
+    mut reads = constants.Count > 0
+    mut asserted = false
     mut words = List<string>()
     for i in start..<c.Pos {
         t = c.Tokens[i]
@@ -85,7 +133,12 @@ Generic | Fail ParseGeneric(Cursor c) {
             words.Add(t.Text)
         }
 
-        if ReadsType(c.Tokens, i, names) {
+        if IsWord(t, "const") && IsWord(c.Tokens[i + 1], "assert") {
+            reads = true
+            asserted = true
+        }
+
+        if ReadsType(c.Tokens, i, types) {
             if c.Tokens[i + 2].Text == "Make" {
                 return Unsupported(t.Line, "a value made of the fields of a type parameter (T33)")
             }
@@ -99,8 +152,9 @@ Generic | Fail ParseGeneric(Cursor c) {
             held = HoleWords(t)
             words.AddRange(held)
             for k in 0..<held.Count {
-                if Has(names, held[k]) {
-                    if k + 1 == held.Count || held[k + 1] != "Kind" {
+                if Has(types, held[k]) {
+                    // T37: the text of a `const assert` names the type
+                    if !asserted && (k + 1 == held.Count || held[k + 1] != "Kind") {
                         return Unsupported(t.Line, "a type parameter named in a hole of a string")
                     }
 
@@ -108,9 +162,11 @@ Generic | Fail ParseGeneric(Cursor c) {
                 }
             }
         }
+
+        asserted = asserted && t.Kind != Tk.Template
     }
 
-    return Generic(f, names, false, limits, reads, words)
+    return Generic(f, names, false, limits, reads, words, constants)
 }
 
 // T19: a generic `data` type of the file, `data Pair<A, B>(A First, B Second)`; one with a body, with no fields or with a base is not read.
@@ -118,7 +174,12 @@ Generic | Fail ParseGenericData(Cursor c) {
     word = Take(c)
     name = Take(c)
     mut limits = List<Param>()
-    names = ParseTypeParameters(c, mut limits)
+    mut constants = List<ConstantParam>()
+    names = ParseTypeParameters(c, mut limits, mut constants)
+    if constants.Count > 0 {
+        return Unsupported(constants[0].Line, "a type parameter that holds a constant, of a `data` type (T35)")
+    }
+
     if !IsSign(Peek(c), "(") {
         return Unsupported(word.Line, "a generic `data` type without fields in parentheses")
     }
@@ -133,10 +194,10 @@ Generic | Fail ParseGenericData(Cursor c) {
     }
 
     whole = Named("{name.Text}<{string.Join(", ", names)}>")
-    return Generic(Function(word.Line, whole, name.Text, parameters, Block(List<Stmt>()), true, false), names, true, limits, false, List<string>())
+    return Generic(Function(word.Line, whole, name.Text, parameters, Block(List<Stmt>()), true, false), names, true, limits, false, List<string>(), constants)
 }
 
-// T19, T20: how many tokens type arguments that start here stand on, `<int, string>` before a `(`, as the C# parser tells them from a
+// T19, T20, T35: how many tokens type arguments that start here stand on, `<int, string>` and `<64>` before a `(`, as the C# parser tells them from a
 // comparison; none where no such list starts.
 int ArgumentsLength(Cursor c, int ahead) {
     if !IsSign(PeekAt(c, ahead), "<") {
@@ -146,7 +207,11 @@ int ArgumentsLength(Cursor c, int ahead) {
     mut n = ahead + 1
     mut more = true
     while more {
-        inner = TypeLength(c, n)
+        mut inner = ConstantLength(c, n)
+        if inner == 0 {
+            inner = TypeLength(c, n)
+        }
+
         if inner == 0 {
             return 0
         }
@@ -167,7 +232,12 @@ string | Fail WithArguments(Cursor c, string name) {
     mut names = List<string>()
     mut separator = Take(c)
     while !IsSign(separator, ">") {
-        names.Add(TypeName(ParseType(c)))
+        if ConstantLength(c, 0) > 0 {
+            names.Add(ParseConstant(c))
+        } else {
+            names.Add(TypeName(ParseType(c)))
+        }
+
         separator = Take(c)
     }
 
@@ -244,7 +314,8 @@ void | Fail Generics(Emit e) {
 
         e.GenericAt[id] = i
         for name in g.Types {
-            if e.Opaque.ContainsKey(name) {
+            constant = ConstantNamed(g, name).Id != ""
+            if e.Opaque.ContainsKey(name) && !constant {
                 continue
             }
 
@@ -253,7 +324,7 @@ void | Fail Generics(Emit e) {
             }
 
             for r in e.Records {
-                if r.Id == name {
+                if r.Id == name && !e.Opaque.ContainsKey(name) {
                     return Unsupported(g.Of.Line, "a type parameter named as a type (V9)")
                 }
             }
@@ -268,6 +339,10 @@ void | Fail Generics(Emit e) {
                 if a.Id == name {
                     return Unsupported(g.Of.Line, "a type parameter named as a type (V9)")
                 }
+            }
+
+            if constant {
+                continue // T35: it stands for no type
             }
 
             e.Opaque[name] = 1
@@ -295,7 +370,8 @@ bool IsGeneric(Emit e, string callee) => e.GenericAt.ContainsKey(Stem(callee))
 // T19, T27: the copy of the generic function a call names, whose type arguments it writes or its arguments give (Bindings).
 Function | Fail CopyFor(Emit e, Call c) {
     g = e.Generics[e.GenericAt[Stem(c.Callee)] ?? 0]
-    bound = Bindings(e, c, g)
+    mut bound = Bindings(e, c, g)
+    HoldConstants(g, mut bound)
     WithinLimits(e, g, bound, c.Line)
     f = Signature(e, g, bound)
     if e.Drafting != "" {
@@ -361,7 +437,7 @@ Function | Fail Typed(Emit e, Generic g) {
     result = Resolve(e, f.Type, f.Line, true)
     mut names = List<string>()
     for name in g.Types {
-        names.Add(e.Bound[name] ?? "")
+        names.Add(CopyWord(e, name))
     }
 
     return Function(f.Line, result, "{f.Id}<{string.Join(", ", names)}>", parameters, f.Body, f.Pub, false)
@@ -460,11 +536,23 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
     if c.Callee.Contains("<") {
         from = Stem(c.Callee).Bytes.Count + 1
         written = TypeParts(c.Callee.Substring(from, c.Callee.Bytes.Count - from - 1))
-        if written.Count != g.Types.Count {
+        if written.Count > g.Types.Count || (written.Count < g.Types.Count && ConstantNamed(g, g.Types[written.Count]).Default == "") {
             return Fail(c.Line, "syntax", "`{f.Id}` takes {g.Types.Count} type arguments (T19, E4)")
         }
 
-        for i in 0..<written.Count {
+        for i in 0..<g.Types.Count {
+            p = ConstantNamed(g, g.Types[i])
+            if p.Id != "" {
+                // T35: a constant the call leaves out is its default
+                given = i < written.Count ? written[i] : p.Default
+                bound[p.Id] = ConstantArgument(e, p, given, i < written.Count ? c.Line : p.Line)
+                continue
+            }
+
+            if IsConstantText(written[i]) || IsConstantName(e, Name(c.Line, written[i])) || IsEnumValue(e, written[i]) {
+                return Fail(c.Line, "type-mismatch", "`{written[i]}` is a constant, where `{g.Types[i]}` takes a type (T35, T1)")
+            }
+
             type = Resolve(e, WordType(written[i]), c.Line, false)
             bound[g.Types[i]] = Argument(e, type, c.Line)
         }
@@ -580,6 +668,13 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
 
     for t in g.Types {
         if !bound.ContainsKey(t) {
+            p = ConstantNamed(g, t)
+            if p.Default != "" {
+                // T35: no argument gives a constant, so it is its default
+                bound[t] = ConstantArgument(e, p, p.Default, p.Line)
+                continue
+            }
+
             mut fixed = NoType()
             for k in 0..<c.Args.Count {
                 x = Unmarked(c.Args[k])
@@ -894,6 +989,8 @@ void | Fail Draft(Emit e, Generic g) {
     // a copy of the emitter's state takes what the text needs, of which the module keeps nothing
     draft = Saved(e)
     Limited(draft, g)
+    ConstantTypes(e, g)
+    HoldConstants(g, mut bound)
     f = Signature(draft, g, bound)
     draft.Drafting = g.Of.Id
     draft.Bound = bound

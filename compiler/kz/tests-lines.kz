@@ -1,0 +1,55 @@
+// a loop over the lines `from` gives, its block and the arms of its `else`, on the lines after the line of its start
+string OverLines(string from, string block, string arms) => "for line in {from} \{\n    {block}\n} else \{\n    {arms}\n}"
+
+string LineArms() => "IoError x => print(x)\n    InvalidUtf8 x => print(x.At)"
+
+test "a loop over the lines of a file pulls one line a round, a call in flight on the handle (S16, S5)" {
+    program = OnFile(OverLines("h.Lines()", "print(line)", LineArms()))
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call i64 @\"lines.pull\"(ptr ") && Writes(program, " = call i1 @\"enter.handle\"(ptr ") && Writes(program, "  call void @\"leave.handle\"(ptr "))
+    check(!Writes(program, "stdin.pull") && !Writes(program, "@stage1.stdin"))
+    // the call that gives the file is read once, and a loop inside a function passes on the cases of its return type
+    check(Verdict("File | IoError Opened() => File.Open(\"a\")\nvoid | IoError | InvalidUtf8 Echo() \{\n    f = Opened()\n    for line in f.Lines() \{\n        print(line)\n    }\n}\nEcho() else \{\n    {LineArms()}\n}\n") == "ok true")
+}
+
+test "a failure of a line's read is a case its loop's `else` takes, or one the function gives (S16, O3, O5, O9)" {
+    check(Verdict(OnFile("for line in h.Lines() \{\n    print(line)\n}")) == "2 unlisted-case")
+    check(Verdict(OnFile(OverLines("h.Lines()", "print(line)", "IoError x => print(x)"))) == "2 unlisted-case")
+    check(Verdict(OnFile(OverLines("h.Lines()", "print(line)", "else x => print(x)"))) == "ok true")
+    check(Verdict(OnFile(OverLines("h.Lines()", "print(line)", "int x => print(x)"))) == "5 type-mismatch")
+    // an arm stands after the loop: its `break` is one of a loop around it
+    check(Verdict(OnFile(OverLines("h.Lines()", "print(line)", "else => break"))) == "5 break-outside-loop")
+    check(Verdict(OnFile("while true \{\n{OverLines("h.Lines()", "print(line)", "else => break")}\n    break\n}")) == "ok true")
+}
+
+test "an `else` after a loop whose collection fails with no case has no case to take (S16, C4)" {
+    check(Verdict("for x in [1] \{\n    print(x)\n} else \{\n    else => print(0)\n}\n") == "4 unreachable-arm")
+    check(Verdict("for x in 0..2 \{\n    print(x)\n} else \{\n    IoError e => print(0)\n}\n") == "4 type-mismatch")
+    check(Verdict("for x in [1] \{\n    print(x)\n} else \{\n}\n") == "3 unreachable-arm")
+}
+
+test "the lines of a file stand as the collection of a `for` alone, under one name (S16, S22, C6)" {
+    check(Verdict(OnFile("xs = h.Lines()\nprint(xs)")) == "2 syntax" && Verdict("xs = Stdin.Lines()\nprint(xs)\n") == "1 syntax")
+    check(Verdict(OnFile("for a, b in h.Lines() \{\n    print(a)\n}")) == "2 type-mismatch")
+    check(Verdict(OnFile(OverLines("h.Lines(1)", "print(line)", LineArms()))) == "2 argument-mismatch" && Verdict(OverLines("Stdin.Lines(1)", "print(line)", LineArms())) == "1 argument-mismatch")
+    // a method of the program's own by that name gives what it gives
+    check(Verdict("class T(int N) \{\n    pub List<string> Lines() => [\"a\", \"b\"]\n}\nt = T(1)\nfor s in t.Lines() \{\n    print(s)\n}\nfor s in T(2).Lines() \{\n    print(s)\n}\nprint(t.N)\n") == "ok true")
+}
+
+test "standard input is a handle of the module, read by lines, by bytes and to its end (S22)" {
+    loop = OverLines("Stdin.Lines()", "print(line)", LineArms())
+    check(Verdict(loop) == "ok true" && Writes(loop, " = call i64 @\"stdin.pull\"(ptr ") && Writes(loop, "@stage1.stdin = internal global ") && !Writes(loop, "lines.pull"))
+    // a descriptor that is not open is the end of the input
+    check(Writes(loop, "i64 0, i64 %") && !Writes(OnFile(OverLines("h.Lines()", "print(line)", LineArms())), "i64 0, i64 %"))
+    line = "match Stdin.ReadLine() \{\n    string l => print(l)\n    null => print(\"end\")\n    {LineArms()}\n}\n"
+    check(Verdict(line) == "ok true" && Writes(line, "@\"stdin.pull\"(ptr "))
+    rest = "bytes = Stdin.ReadAll() else \{ IoError x => return }\nprint(bytes.Count)\n"
+    check(Verdict(rest) == "ok true" && Writes(rest, " = call i64 @\"read.rest\"(i32 ") && Writes(rest, "@\"rt.common.StdinAllocate.\"("))
+    read = Filled("n = Stdin.Read(mut into, 3) else \{ IoError x => return }\nprint(n)")
+    check(Verdict(read) == "ok true" && Writes(read, "@\"rt.common.StdinAllocate.\"("))
+}
+
+test "a wrong use of `Stdin` is the C# checker's error (S22, V10, D11, O9)" {
+    check(Verdict("print(Stdin.Foo())\n") == "1 unknown-name" && Verdict("x = Stdin.ReadAll(1)\nprint(x)\n") == "1 argument-mismatch")
+    check(Verdict("x = Stdin.ReadAll()\nprint(x.Count)\n") == "1 unlisted-case")
+}

@@ -89,7 +89,22 @@ test "a constant past an int is constant-overflow, a division by a constant zero
     check(Verdict("enum Plan \{ Free = 0 }\nx = 5\nprint(x / Plan.Free.Number)\n") == "ok true")
 }
 
-test "a constant up to 2305843009213693952, the bound stage 1 folds a long in, is read, of 19 digits too, one past it is read alone and in a sum or a difference, constant-overflow past a long, and another operator of one is not supported" {
+test "the bits of a constant of a long or a ulong are folded whole, and a wrapping operator wraps in 64 bits (T12, T22)" {
+    check(Writes("ulong Big() => 0xFFFFFFFFFFFFFFFFUL >> 26\nprint(Big())\n", "ret i64 274877906943"))
+    check(Writes("long Big() => -9223372036854775807 >> 1\nprint(Big())\n", "ret i64 -4611686018427387904"))
+    check(Writes("long Big() => 3 << 63\nprint(Big())\n", "ret i64 -9223372036854775808"))
+    check(Writes("ulong Big() => 3 << 65\nprint(Big())\n", "ret i64 6"))
+    check(Writes("long Big() => ~2305843009213693953\nprint(Big())\n", "ret i64 -2305843009213693954"))
+    check(Writes("ulong Big() => ~1\nprint(Big())\n", "ret i64 18446744073709551614"))
+    check(Writes("ulong Big() => 0xF0F0F0F0F0F0F0F0 & 0xFF00FF00FF00FF00 | 0x0F ^ 0xFF\nprint(Big())\n", "ret i64 17294086455919964400"))
+    check(Writes("long Big() => -1 & 9223372036854775807\nprint(Big())\n", "ret i64 9223372036854775807"))
+    check(Writes("long Big() => 9223372036854775807 +% 1\nprint(Big())\n", "ret i64 -9223372036854775808"))
+    check(Writes("ulong Big() => 0 -% 1\nprint(Big())\n", "ret i64 18446744073709551615"))
+    check(Writes("ulong Big() => 0x9E3779B97F4A7C15 *% 3\nprint(Big())\n", "ret i64 15755400384260043839"))
+    check(Writes("print(ulong.MaxValue / 3)\n", "6148914691236517205"))
+}
+
+test "a constant of a long or a ulong is folded up to the ends of its type, constant-overflow past them (T6, L10)" {
     check(Verdict("long Big() => 2305843009213693952\nprint(Big())\n") == "ok true")
     check(Verdict("print(long(1000000000000000000) + 1)\n") == "ok true")
     check(Verdict("print(long(2305843009213693952) - 1)\n") == "ok true")
@@ -101,11 +116,15 @@ test "a constant up to 2305843009213693952, the bound stage 1 folds a long in, i
     check(Verdict("long Big() => 1 + 9223372036854775807\nprint(Big())\n") == "1 constant-overflow")
     check(Verdict("long Big() => -2 - 9223372036854775807\nprint(Big())\n") == "1 constant-overflow")
     check(Writes("long Big() => -1 - 9223372036854775807\nprint(Big())\n", "ret i64 -9223372036854775808"))
-    check(Verdict("long Big() => 9223372036854775807 * 1\nprint(Big())\n") == "1 not supported")
-    check(Verdict("long Big() => 9223372036854775807 >> 1\nprint(Big())\n") == "1 not supported")
-    check(Verdict("long Big() => 9223372036854775807 >> 10\nprint(Big())\n") == "1 not supported")
-    check(ErrorText("long Big() => ~2305843009213693953\nprint(Big())\n") == "`~` of a constant past 2305843009213693952, the bound this compiler folds a `long` in")
-    check(ErrorText("print(9223372036854775808 + 1)\n") == "a literal past 2305843009213693952, the bound this compiler folds a `long` in")
+    check(Writes("long Big() => 3037000499 * 3037000499\nprint(Big())\n", "ret i64 9223372030926249001"))
+    check(Verdict("long Big() => 3037000500 * 3037000500\nprint(Big())\n") == "1 constant-overflow")
+    check(Writes("long Big() => -9223372036854775807 / 10\nprint(Big())\n", "ret i64 -922337203685477580"))
+    check(Writes("long Big() => -9223372036854775807 % 10\nprint(Big())\n", "ret i64 -7"))
+    check(Verdict("long Big() => -9223372036854775808 / -1\nprint(Big())\n") == "1 constant-overflow")
+    check(Verdict("ulong Big() => 18446744073709551615 / 0\nprint(Big())\n") == "1 constant-divide-by-zero")
+    check(Writes("ulong Big() => 9223372036854775808 + 1\nprint(Big())\n", "ret i64 9223372036854775809"))
+    check(Verdict("ulong Big() => 18446744073709551615 + 1\nprint(Big())\n") == "1 constant-overflow")
+    check(Verdict("ulong Big() => 1 - 2\nprint(Big())\n") == "1 constant-overflow")
     check(Verdict("print(9223372036854775808)\n") == "ok true")
     check(Verdict("print(99999999999999999999)\n") == "1 constant-overflow")
     check(Verdict("print(007)\n") == "ok true")

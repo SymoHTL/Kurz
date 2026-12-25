@@ -88,15 +88,16 @@ string WrittenFunction(string name) {
     return "({string.Join(", ", taken)}) => {Written(WordType(parts[parts.Count - 1]))}"
 }
 
-// Whether a value of the type is or holds a function, each type walked once (`Seen`); an instance ends the walk, whose fields hold none
-// (Declarations).
+// R1: whether a value of the type is or holds a function, each type walked once (`Seen`); an instance ends the walk, since its release goes
+// through the work list of its class.
 bool HoldsFunction(Emit e, Type type) {
     e.Seen = Map<string, int>()
-    return FunctionIn(e, type)
+    return FunctionIn(e, type, false)
 }
 
-bool FunctionIn(Emit e, Type type) {
-    if IsClass(e, type) {
+// The walk of HoldsFunction, and through the fields of an instance and of the classes derived from its class where `through` says so (CanKeep).
+bool FunctionIn(Emit e, Type type, bool through) {
+    if IsClass(e, type) && !through {
         return false
     }
 
@@ -108,6 +109,14 @@ bool FunctionIn(Emit e, Type type) {
                 e.Seen[d.Name] = 1
                 for f in TheRecord(e, d.Name).Fields {
                     parts.Add(f.Type)
+                }
+
+                if e.Derived.ContainsKey(d.Name) {
+                    for x in e.Records {
+                        if Beneath(x, d.Name) {
+                            parts.Add(RecordType(x.Id))
+                        }
+                    }
                 }
             }
         }
@@ -123,7 +132,7 @@ bool FunctionIn(Emit e, Type type) {
     }
 
     for part in parts {
-        if FunctionIn(e, part) {
+        if FunctionIn(e, part, through) {
             return true
         }
     }
@@ -486,10 +495,24 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
 
     mut fields = ""
     mut drop = "env.{number}"
+    mut holds = List<string>()
+    if e.CountAt.ContainsKey(Fielding()) && (e.Drafting != "" || e.Bound.Count > 0) {
+        // R9: such a lambda, whose type or a variable it takes can name a type parameter, counts for every field
+        return Unsupported(l.Line, "a lambda of generic code that takes variables, in a program with a class whose field holds a function (R9)")
+    }
+
     for i in taken {
+        if HoldsHandle(e, outer.Inner[i].Type) {
+            // R1: its release closes the handles before it ends what its other variables hold, in walks TakenBody does not write
+            return Unsupported(l.Line, "a lambda that takes a variable that holds a file or a socket (F15, S5)")
+        }
+
         fields = "{fields}, {Ir(outer.Inner[i].Type)}"
         drop = "{drop}\n{TypeName(outer.Inner[i].Type)}"
+        holds.Add(TypeName(outer.Inner[i].Type))
     }
+
+    e.CountAt[Ringed(TypeName(type), holds)] = 1
 
     Global(e, "{env} = type \{ i64, ptr{fields} }\n")
     e.CountAt[drop] = e.Others.Count
@@ -605,7 +628,10 @@ void Back(Emit e, Waits w) {
 
 // M7, F15: whether a value of the type can hold a function: it is or holds one, or is of a generic type with one among its type arguments,
 // whether a field holds it or not (the owner, 2026-10-28, "Counts, as Rust").
-bool CanKeep(Emit e, Type type) => HoldsFunction(e, type) || TypeName(type).Contains("f(")
+bool CanKeep(Emit e, Type type) {
+    e.Seen = Map<string, int>()
+    return FunctionIn(e, type, true) || TypeName(type).Contains("f(")
+}
 
 // M7: the lambdas made since `Takes` had `taken` names are held no more.
 void Dropped(Emit e, int taken) {
@@ -860,11 +886,54 @@ void TakenBody(Emit e, string key) {
 // F11: whether a call names a variable, whose value it calls.
 bool CallsVariable(Emit e, Call c) => Find(e, c.Callee) >= 0
 
-// F11: the words of a call of the function a field of a `data` value holds, which stage 1 does not read.
-string FieldCall() => "a call of the function a field holds (F11)"
+// F9, F11, K7: the field of the type that a call `x.F(...)` names, whose value is or holds a function; -1 where a method has the name, which
+// stands first, or the type has no such field.
+int CalledField(Emit e, Call c, Type type) {
+    mut owner = ""
+    match type {
+        DataOf d => owner = d.Name
+        else => owner = ""
+    }
 
-// F11, N2: whether a value of the type is a function, or one that may be `null`, and none that holds a function inside.
-bool CanBeCalled(Emit e, Type type) => IsFunction(type) || (IsNullable(e, type) && IsFunction(NonNull(e, type)))
+    id = After(c.Callee, 1)
+    if owner == "" || e.Opaque.ContainsKey(owner) || FindFunction(e, "{owner}.{id}") >= 0 {
+        return -1
+    }
+
+    at = FieldIndex(TheRecord(e, owner), id)
+    if at < 0 || !HoldsFunction(e, TheRecord(e, owner).Fields[at].Type) {
+        return -1
+    }
+
+    return at
+}
+
+// F11: a call of the function the field `at` of `target` holds, read as a read of the field is (EmitMember), with a count of its own, since the
+// field, or the variable the value is read from, may take another value while its code runs.
+Value | Fail FieldCalled(Emit e, Call c, Value target, int at) {
+    e.Whole = false
+    f = TheRecord(e, TypeName(target.Type)).Fields[at]
+    if Hidden(e, TypeName(target.Type), f) {
+        return Fail(c.Line, "not-visible", NotVisible(TypeName(target.Type), f.Id))
+    }
+
+    read = Member(c.Line, c.Args[0], f.Id)
+    mut held = Value(f.Type, "", false)
+    if IsClass(e, target.Type) {
+        held = Narrowed(e, read, InstanceField(e, target.Type, target.Ir, at))
+    } else {
+        held = Narrowed(e, read, Value(f.Type, FieldOf(e, target.Type, target.Ir, at), false))
+        Retained(e, held)
+        Loose(e, held)
+    }
+
+    mut rest = List<Expr>()
+    for k in 1..<c.Args.Count {
+        rest.Add(c.Args[k])
+    }
+
+    return Invoked(e, c.Line, held, rest)
+}
 
 // F7, F11: the result of a call of the function a variable holds, NoType where the variable holds none.
 Type ResultOf(Emit e, Call c) {
@@ -889,33 +958,39 @@ Value | Fail CallValue(Emit e, Call c) {
     e.Whole = false
     v = e.Vars[Find(e, c.Callee)]
     f = Load(e, Name(c.Line, c.Callee))
-    if IsNullable(e, f.Type) && IsFunction(NonNull(e, f.Type)) {
-        return Fail(c.Line, "nullable-unchecked", "{Article(f.Type)} is called without a check (N2)")
-    }
-
-    if !IsFunction(f.Type) {
-        return Fail(c.Line, "type-mismatch", "{Article(f.Type)} is no function and cannot be called (F11)")
-    }
-
-    if v.Mut {
+    if v.Mut && IsFunction(f.Type) {
         Retained(e, f)
         Loose(e, f)
     }
 
+    return Invoked(e, c.Line, f, c.Args)
+}
+
+// F7, F11: a call of the function `f` with the arguments `args`; a value that may be `null` is `nullable-unchecked`, another that is no function
+// `type-mismatch`.
+Value | Fail Invoked(Emit e, int line, Value f, List<Expr> args) {
+    if IsNullable(e, f.Type) && IsFunction(NonNull(e, f.Type)) {
+        return Fail(line, "nullable-unchecked", "{Article(f.Type)} is called without a check (N2)")
+    }
+
+    if !IsFunction(f.Type) {
+        return Fail(line, "type-mismatch", "{Article(f.Type)} is no function and cannot be called (F11)")
+    }
+
     parts = PartTypes(e, f.Type)
-    if c.Args.Count != parts.Count - 1 {
-        return Unsupported(c.Line, "a call whose arguments are not as many as its function's parameters")
+    if args.Count != parts.Count - 1 {
+        return Unsupported(line, "a call whose arguments are not as many as its function's parameters")
     }
 
     code = Got(e, "extractvalue %kz.fn {f.Ir}, 0")
     taken = Got(e, "extractvalue %kz.fn {f.Ir}, 1")
     mut given = List<string>()
     given.Add("ptr {taken}")
-    for i in 0..<c.Args.Count {
+    for i in 0..<args.Count {
         type = parts[i]
-        value = Given(e, c.Args[i], type)
+        value = Given(e, args[i], type)
         if !Assignable(e, value.Type, type) {
-            return Unsupported(c.Line, "an argument of another type than its parameter's")
+            return Unsupported(line, "an argument of another type than its parameter's")
         }
 
         passed = Convert(e, value, type)
@@ -923,7 +998,7 @@ Value | Fail CallValue(Emit e, Call c) {
     }
 
     result = parts[parts.Count - 1]
-    At(e, c.Line)
+    At(e, line)
     if result == VoidType() {
         Line(e, "  call void {code}({string.Join(", ", given)})")
         return Value(result, "", false)

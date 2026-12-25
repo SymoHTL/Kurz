@@ -394,7 +394,7 @@ Value | Fail NullableEqual(Emit e, Binary b, Value left, Value right, EndCounts 
     }
 
     if ComparesMap(e, a) || ComparesMap(e, c) {
-        return Unsupported(b.Line, "`{b.Op}` on nullable values that hold a map")
+        return Unsupported(b.Line, "`{b.Op}` on nullable values that hold a map, a file or a socket")
     }
 
     mut common = a
@@ -862,13 +862,16 @@ Link | Fail MutChainCall(Emit e, Call c, bool conditional, string id, Type from)
     return Unsupported(c.Line, "a member that changes a list or a map after `?.` or in a chain of `?.` or `?[`, which changes the place the chain names (N5, M5)")
 }
 
+// R1: whether a value of the type is held whole where it is read, with nothing borrowed: a number, a `bool`, a `char` or a raw pointer.
+bool IsCopied(Type type) => IsInteger(type) || IsReal(type) || type == BoolType() || type == CharType() || IsPointer(type)
+
 // M7, M5: whether a statement's call is the whole statement, or the whole value a declaration gives its variable: a call of a function
-// of the file, which a `mut` argument is passed to with no value of the statement held while it changes its variable (Called), or of a
+// of the file or of a method of the class around it (K7), which a `mut` argument is passed to with no value of the statement held while it changes its variable (Called), or of a
 // member, which may be a `mut` method that changes the variable it is called on (MutCall).
 bool WholeCall(Emit e, Expr x) {
     mut whole = false
     match x {
-        Call c => whole = c.Callee.StartsWith(".") || (!c.Callee.StartsWith("[") && (FindFunction(e, c.Callee) >= 0 || (e.Class != "" && MutMethod(e, RecordType(e.Class), c.Callee))))
+        Call c => whole = c.Callee.StartsWith(".") || (!c.Callee.StartsWith("[") && (FindFunction(e, c.Callee) >= 0 || (e.Class != "" && (MutMethod(e, RecordType(e.Class), c.Callee) || (IsClass(e, RecordType(e.Class)) && FindFunction(e, "{e.Class}.{c.Callee}") >= 0)))))
         else => whole = false
     }
 
@@ -931,6 +934,14 @@ int Times(Expr x, string id) {
         Binary b => times = Times(b.Left, id) + Times(b.Right, id)
         Member m => times = Times(m.Target, id)
         Either c => times = Times(c.Condition, id) + Times(c.Then, id) + Times(c.Else, id)
+        Rescue r => {
+            times = Times(r.Target, id)
+            for a in r.Arms {
+                if ArmMentions(a, id) {
+                    times = times + 2
+                }
+            }
+        }
         else => {
             if Mentions(x, id) {
                 times = 2
@@ -939,6 +950,36 @@ int Times(Expr x, string id) {
     }
 
     return times
+}
+
+// M7, O5: whether an arm of a postfix `else`, which runs after the call, names the variable, or may.
+bool ArmMentions(MatchArm a, string id) => Mentions(a.Result, id) || BlockMentions(a.Body, id)
+
+// M7: whether a statement of a block names the variable, or may: a loop, a `match`, a call with an `else` of its own, a use of a keyword, a
+// `raw` block and an `asm` count as ones that do.
+bool BlockMentions(Block b, string id) {
+    mut found = false
+    for s in b.Items {
+        named = match s {
+            Print p => Mentions(p.Value, id)
+            Run r => Mentions(r.Target, id)
+            Return r => Mentions(r.Value, id)
+            Throw t => Mentions(t.Value, id)
+            Break k => Mentions(k.Value, id)
+            Continue => false
+            Assign a => a.Id == id || Mentions(a.Value, id)
+            SetField f => f.Root == id || Mentions(f.Value, id)
+            Declare d => d.Id == id || Mentions(d.Value, id)
+            If i => Mentions(i.Condition, id) || BlockMentions(i.Then, id) || BlockMentions(i.Else, id)
+            else => true
+        }
+
+        if named {
+            found = true
+        }
+    }
+
+    return found
 }
 
 // M3: whether an expression holds a call, or may: a part of it that this compiler does not walk counts as one that does, and an item
@@ -1163,11 +1204,11 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
         return Unsupported(line, ArmAssigns())
     }
 
-    // a number, a `bool`, a `char` or a raw pointer another argument reads is copied out of the variable before the call runs; a string, a list or a
-    // map is borrowed, and the call could end what it reads
-    copied = IsInteger(v.Type) || IsReal(v.Type) || v.Type == BoolType() || v.Type == CharType() || IsPointer(v.Type)
+    // a number, a `bool`, a `char` or a raw pointer another argument reads is copied out of the variable before the call runs, one read from an
+    // item of its list, `xs[0]`, too; a string, a list or a map is borrowed, and the call could end what it reads
+    copied = IsCopied(v.Type)
     for j in 0..<args.Count {
-        if j != k && !copied && !MutOf(args[j], name) && Mentions(args[j], name) {
+        if j != k && !copied && !MutOf(args[j], name) && Mentions(args[j], name) && !IsCopied(ArgumentType(e, Nameless(args[j]))) {
             return Unsupported(line, "a `mut` argument whose variable another argument of the call names")
         }
     }
@@ -1190,7 +1231,8 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
 // and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
 // deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2); the strings of a list joined (X6);
 // a string split (X5); a part of a string replaced (X5); a command made, its arguments and its input appended and its child run, its
-// output, its status or its failure given (S17, S18); a file created or emptied, written and closed (S6); the end of a `throw` (O6).
+// output, its status or its failure given (S17, S18); a file created or emptied, written and closed (S6); a handle's count, its calls in flight, its
+// close and its reader's lock, the calls of the system on it, and the list of the handles of a heap (S3 to S5, S9, S24, S27); the end of a `throw` (O6).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -1267,6 +1309,10 @@ List<string> Wanted() {
     keys.Add("rt.sys.OpenFile.")
     keys.Add("rt.sys.WriteFile.")
     keys.Add("rt.sys.CloseFile.")
+    for name in ["retain.File", "release.File", "enter.handle", "leave.handle", "close.handle", "woken.socket", "lock.reader", "unlock.reader", "rt.sys.SocketErrorKind.", "rt.sys.ReadFile.", "rt.sys.Seek.", "rt.sys.Listen.", "rt.sys.Accept.", "rt.sys.Connect.", "rt.sys.ConnectWithin.", "rt.sys.SetTimeout.", "rt.sys.ShutdownWrite.", "rt.common.HandleListed.", "std.HandleUnlisted.", "std.BytesReserve.", "lines.pull", "stdin.pull", "read.rest", "rt.common.StdinAllocate.", "rt.common.StdinFree.", "std.ParseInteger.", "parse.double", "parse.float", "rt.sys.DeleteFile.", "rt.sys.RenameFile.", "rt.sys.FileExists.", "rt.sys.FileModified.", "rt.sys.StatModeAt.", "rt.sys.CreateDirectories.", "rt.sys.ListDirectory.", "rt.sys.DeleteDirectory.", "std.FileReadAllLines.", "rt.sys.Variable.", "rt.common.Slept.", "std.HexDecode."] {
+        keys.Add(name)
+    }
+
     for name in ["MapKeys", "MapNew", "MapHash", "MapFastHash", "MapRoom", "MapControl", "MapSlots", "MapLongLookup", "MapRehashMark", "MapRehashPlace", "MapEmpty", "MapAdded", "MapTripped", "MapSwitched", "MapGrow", "MapGrown", "MapCount", "MapRetain", "MapRelease", "MapFree", "MapShared", "MapCopy", "MapErase", "MapClear", "MapWalk", "HashStart", "HashWord", "HashEnd"] {
         keys.Add("std.{name}.")
     }

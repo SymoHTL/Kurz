@@ -246,6 +246,20 @@ test "a method that changes a list or a map reached through a weak variable is m
     check(Verdict("{c}void F(A? w) \{\n    if w != null \{\n        w.Xs.Add(1)\n    }\n}\nF(null)\n") == "ok true")
 }
 
+test "a call of a method picks the one of its name whose parameters its arguments fit (F12, F13)" {
+    two = "class C \{\n    pub int F(int x) => x\n\n    pub int F(string s) => 1\n}\n"
+    check(Writes("{two}print(C().F(\"a\"))\n", "call i32 @\"f.C.F.4\"") && Writes("{two}print(C().F(2))\n", "call i32 @\"f.C.F.2\""))
+    check(Writes("{two.Replace("pub", "pub static").Replace("=> 1", "=> F(2)")}print(C.F(\"a\"))\n", "call i32 @\"f.C.F.4\""))
+    check(Verdict("{two}print(C().F(true))\n") == "6 argument-mismatch")
+    check(Verdict(two.Replace("string s", "int y")) == "4 duplicate-function")
+    // beside a private one, a `static` one, one named `Text`, in a `data` type and in a class with a derived one
+    check(Verdict(two.Replace("pub int F(string", "int F(string")) == "4 not supported")
+    check(Verdict(two.Replace("pub int F(string", "pub static int F(string")) == "4 not supported")
+    check(Verdict(two.Replace("int F(", "int Text(")) == "4 not supported")
+    check(Verdict(two.Replace("class C", "data C(int A)")) == "4 not supported")
+    check(Verdict("{two}class D : C \{\n}\n") == "4 not supported")
+}
+
 test "check takes a bool in a test, is not read in other code, and is a name before =" {
     check(Verdict("test \"t\" \{\n    check 1\n}\n") == "2 type-mismatch")
     check(Verdict("check 1 == 1\n") == "1 not supported")

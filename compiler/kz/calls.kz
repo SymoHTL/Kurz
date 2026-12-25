@@ -112,7 +112,7 @@ Value | Fail CallOf(Emit e, Call c) {
     method = e.Class != "" && e.Initializing < 0 && named >= 0
     if e.Class != "" && named >= 0 && IsStatic(e.Functions[named]) {
         // K7, K19: a `static` method of the class by its name alone, in the value of a field too
-        return Called(e, c, e.Functions[named], c.Args, "")
+        return Called(e, c, MethodFor(e, c, e.Functions[named], c.Args, 0), c.Args, "")
     }
 
     if (method && InStatic(e)) || (InStatic(e) && FieldIndex(TheRecord(e, e.Class), c.Callee) >= 0) {
@@ -141,8 +141,15 @@ Value | Fail CallOf(Emit e, Call c) {
 
     if InReach(e, c.Callee) >= 0 {
         // K7, F11: a field in reach by its name alone stands before a type, a function and a name every file sees of the name
-        if CanBeCalled(e, TheRecord(e, e.Class).Fields[InReach(e, c.Callee)].Type) {
-            return Unsupported(c.Line, FieldCall())
+        if HoldsFunction(e, TheRecord(e, e.Class).Fields[InReach(e, c.Callee)].Type) {
+            e.Whole = false
+            held = Evaluate(e, Name(c.Line, c.Callee), NoType())
+            if !IsClass(e, RecordType(e.Class)) && !ThroughPlace(e) && IsFunction(held.Type) {
+                Retained(e, held)
+                Loose(e, held)
+            }
+
+            return Invoked(e, c.Line, held, c.Args)
         }
 
         return Fail(c.Line, "type-mismatch", "`{c.Callee}` is a field and no function, and cannot be called (F11)")
@@ -257,7 +264,12 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
     mut types = List<Type>()
     for a in c.Args {
         operand = Unmarked(a)
-        mut type = ArgumentType(e, operand)
+        mut type = WeighedPlace(e, operand)
+        if Find(e, Root(operand)) >= 0 && MutOf(Nameless(a), Root(operand)) {
+            // M7: a `mut` argument is the variable, of the type it was declared with, whatever a test showed
+            type = e.Vars[Find(e, Root(operand))].Type
+        }
+
         mut whole = false
         match operand {
             // N6: `null` has no type of its own and fits each parameter here, as in the C# checker (Untyped)
@@ -285,7 +297,16 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
         }
 
         if type == NoType() {
-            Evaluate(e, operand, NoType())
+            match Evaluate(e, operand, NoType()) {
+                Value read => type = read.Type
+                Fail x => {
+                    // O4: a case the argument's own call leaves unhandled is no error where a parameter keeps the whole result
+                    if x.Id != "unlisted-case" {
+                        return x
+                    }
+                }
+            }
+
             return Unsupported(c.Line, "a call of a name with more than one function, of an argument whose type stage 1 does not find before it reads it")
         }
 
@@ -377,6 +398,32 @@ Expr Unmarked(Expr a) {
 // arithmetic's (T8, T28), a raw pointer's and what it points to (R10, R14), a count's, an item's, and the result of a call (CallType); `NoType()` for every other argument, a value that may be `null` and a
 // call's whole result among them (O4).
 Type ArgumentType(Emit e, Expr written) {
+    type = WeighedType(e, written)
+    if IsNullable(e, type) || IsWeak(type) {
+        return NoType()
+    }
+
+    return type
+}
+
+// F13, N1: the type of an argument of a name with more than one function: ArgumentType's, and of a variable or a field that may be `null`
+// its nullable type, which a parameter of that type alone takes.
+Type WeighedPlace(Emit e, Expr written) {
+    place = match written {
+        Name => true
+        Member => true
+        else => false
+    }
+
+    if place {
+        return WeighedType(e, written)
+    }
+
+    return ArgumentType(e, written)
+}
+
+// ArgumentType with the type of a value that may be `null` as it is.
+Type WeighedType(Emit e, Expr written) {
     mut type = NoType()
     x = Lowered(e, written)
     match x {
@@ -393,7 +440,9 @@ Type ArgumentType(Emit e, Expr written) {
         Letter => type = CharType()
         Name n => {
             at = Find(e, n.Id)
-            if at >= 0 {
+            if at < 0 && ConstantType(e, n.Id) != "" {
+                type = KeyType(e, ConstantType(e, n.Id))
+            } else if at >= 0 {
                 type = ReadType(e, e.Vars[at].Type)
                 if IsNullable(e, type) && e.Known.ContainsKey(e.Vars[at].Slot) {
                     // N3: a variable the flow before it shows not null, of its type without `null` (Load)
@@ -419,17 +468,16 @@ Type ArgumentType(Emit e, Expr written) {
             owner = Root(m.Target)
             held = e.StaticAt["{owner}.{m.Id}"] ?? -1
             if Find(e, owner) < 0 && InReach(e, owner) < 0 && StaticHere(e, owner) < 0 && held >= 0 && (e.Statics[held].Pub || e.Class == owner) {
-                type = e.Statics[held].Type
-                if IsNullable(e, type) || IsWeak(type) {
-                    return NoType()
-                }
-
-                return type
+                return ReadType(e, e.Statics[held].Type)
             }
 
             target = ArgumentType(e, m.Target)
             if m.Id == "Pointer" && target == StringType() {
                 return PtrOf("byte")
+            }
+
+            if m.Id == "Bytes" && target == StringType() {
+                return BytesType()
             }
 
             if m.Id == "Pointer" && IsList(target) && !Counted(e, ItemType(e, target)) {
@@ -495,6 +543,8 @@ Type ArgumentType(Emit e, Expr written) {
                 type = r
             } else if b.Op == "-" && IsPointer(l) && l == r {
                 type = LongType()
+            } else if IsTime(TypeName(l)) && IsTime(TypeName(r)) {
+                type = TimeSum(b.Op, l, r) // T31, T36
             }
         }
         Either c => {
@@ -508,10 +558,6 @@ Type ArgumentType(Emit e, Expr written) {
             }
         }
         else => type = NoType()
-    }
-
-    if IsNullable(e, type) || IsWeak(type) {
-        return NoType()
     }
 
     return type
@@ -627,13 +673,10 @@ Type CallGives(Emit e, Call c) {
 }
 
 // F1, K7: the call of a function of the file, each argument given as its parameter takes it, after `first`, the instance a method
-// takes as `this`, read before them, where the function is a method; D11, F12: the arguments in the order written, then the default of
-// each parameter the call leaves out, read outside the class around the call. M7: a `mut` parameter takes the place of the variable after `mut` (MutArgument), and `mut` stands before its argument and
-// before no other, else `mut-at-call` at the argument's line, after the argument's type, as the C# checker reads them.
+// takes as `this`, read before them, where the function is a method (Arranged, CalledWith).
 Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
     whole = e.Whole
     e.Whole = false
-    mut passed = List<string>()
     mut skip = 0
     mut parts = List<string>()
     if first != "" {
@@ -653,7 +696,22 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         }
     }
 
-    found = Matched(c.Line, args, f.Params, skip)
+    placed = Arranged(e, f, args, skip, c.Line, whole)
+    for k in skip..<f.Params.Count {
+        parts.Add(placed[k])
+    }
+
+    return CalledWith(e, c, f, first, parts)
+}
+
+// D11, F12: the arguments of a call at `line`, in the order written, then the default of each parameter the call leaves out, read outside
+// the class around the call: for each parameter after the first `skip` the type and the IR of what it is given, as the call's IR writes
+// them. M7: a `mut` parameter takes the place of the variable after `mut` (MutArgument), and `mut` stands before its argument and before
+// no other, else `mut-at-call` at the argument's line, after the argument's type, as the C# checker reads them; `whole` says whether the
+// call is its statement whole.
+List<string> | Fail Arranged(Emit e, Function f, List<Expr> args, int skip, int line, bool whole) {
+    mut passed = List<string>()
+    found = Matched(line, args, f.Params, skip)
     given = found.Args
     owner = e.Class
     mut placed = List<string>()
@@ -682,7 +740,7 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         value = Given(e, operand, p.Type)
         e.Class = owner
         if !Assignable(e, value.Type, p.Type) {
-            return Unsupported(c.Line, "an argument of another type than its parameter's")
+            return Unsupported(line, "an argument of another type than its parameter's")
         }
 
         if p.Mut && !marked {
@@ -703,10 +761,13 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         }
     }
 
-    for k in skip..<f.Params.Count {
-        parts.Add(placed[k])
-    }
+    return placed
+}
 
+// F1, K7: the call itself, given `before`, the instance and the arguments as the IR writes them (Called); K14: a constructor's instance,
+// its block made after the arguments, stands before them.
+Value CalledWith(Emit e, Call c, Function f, string first, List<string> before) {
+    mut parts = before
     mut made = Value(VoidType(), "", false)
     if first == "new" {
         mut values = List<string>()

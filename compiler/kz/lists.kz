@@ -471,21 +471,20 @@ Value | Fail ListPart(Emit e, Call c, Value list) {
     if Literal(a) && Literal(b) {
         start = FoldIn(a, NoType())
         end = FoldIn(b, NoType())
-        if end.Value < start.Value {
-            return Fail(c.Line, "reversed-range", "the range ends at {end.Value}, less than its start {start.Value} (C8, M9)")
+        from = Value(start.Type, WideText(start.Value), true)
+        to = Value(end.Type, WideText(end.Value), true)
+        if WideCompare(end.Value, start.Value) < 0 {
+            return Fail(c.Line, "reversed-range", "the range ends at {to.Ir}, less than its start {from.Ir} (C8, M9)")
         }
-
-        from = Value(start.Type, "{start.Value}", true)
-        to = Value(end.Type, "{end.Value}", true)
     } else if Literal(a) {
         to = Number(e, b, c.Line)
         start = FoldIn(a, to.Type)
-        from = Value(to.Type, "{start.Value}", true)
+        from = Value(to.Type, WideText(start.Value), true)
     } else {
         from = Number(e, a, c.Line)
         if Literal(b) {
             end = FoldIn(b, from.Type)
-            to = Value(from.Type, "{end.Value}", true)
+            to = Value(from.Type, WideText(end.Value), true)
         } else {
             to = Number(e, b, c.Line)
         }
@@ -1008,8 +1007,12 @@ Value | Fail ListRead(Emit e, Call m, Value list) {
         return Fail(m.Line, "argument-mismatch", "`Contains` takes one argument (D11)")
     }
 
+    if IsHandle(ItemType(e, list.Type)) {
+        return Fail(m.Line, "type-mismatch", "`Contains` compares its items with `==`, which a file and a socket do not take (X10, S5)")
+    }
+
     if ComparesMap(e, list.Type) {
-        return Unsupported(m.Line, "`Contains` on a list whose items hold a map")
+        return Unsupported(m.Line, "`Contains` on a list whose items hold a map, a file or a socket")
     }
 
     item = ItemType(e, list.Type)
@@ -1080,12 +1083,23 @@ Value | Fail ListIndexOf(Emit e, Call m, Value list) {
 // is `nullable-unchecked` (N2) and one of another type `type-mismatch` (C6, C8); a call that gives no value, and two names over another
 // value than a map, are not read.
 void | Fail EmitForIn(Emit e, For f) {
-    list = Evaluate(e, f.From, NoType())
+    if CallsLines(f.From) {
+        match f.From {
+            Call m => return EmitForCall(e, f, m)
+            else => return
+        }
+    }
+
+    EmitForOver(e, f, Evaluate(e, f.From, NoType()))
+}
+
+void | Fail EmitForOver(Emit e, For f, Value list) {
     if list.Type == VoidType() {
         return Unsupported(f.Line, "a `for` over a call with no value")
     }
 
     if IsMap(list.Type) {
+        Caseless(e, f)
         return EmitForInMap(e, f, list)
     }
 
@@ -1102,6 +1116,7 @@ void | Fail EmitForIn(Emit e, For f) {
         return Fail(f.Line, "type-mismatch", "a `for` loop walks a list or a range, not {Article(list.Type)} (C6, C8)")
     }
 
+    Caseless(e, f)
     if !IsLiteral(list.Ir) && !IsHeld(e, list.Ir) {
         Retained(e, list)
         e.Held.Add(list)

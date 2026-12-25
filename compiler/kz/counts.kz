@@ -4,7 +4,7 @@
 // (IsBlock), a `data` value with a field that holds one, a union with a case that holds one; a function (F15), whose block holds the variables
 // it took. A literal string holds none, which the count of its bytes says at run time (T15).
 bool Counted(Emit e, Type type) {
-    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) || IsFunction(type) {
+    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) || IsFunction(type) || IsHandle(type) {
         return true
     }
 
@@ -60,6 +60,12 @@ void Retained(Emit e, Value v) {
         return
     }
 
+    if IsHandle(v.Type) {
+        // S5: the functions the C# emitter writes for every kind of handle
+        Line(e, "  call void {Fn(e, "retain.File")}(ptr {v.Ir})")
+        return
+    }
+
     Line(e, "  call void {CountHelper(e, "retain", v.Type)}({Ir(v.Type)} {v.Ir})")
 }
 
@@ -78,6 +84,11 @@ void Released(Emit e, Value v) {
 
     if v.Type == StringType() {
         Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {v.Ir})")
+        return
+    }
+
+    if IsHandle(v.Type) {
+        Line(e, "  call void {Fn(e, "release.File")}(ptr {v.Ir})")
         return
     }
 
@@ -532,7 +543,7 @@ void OtherBody(Emit e, string key) {
         return
     }
 
-    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "parse.text", "variable.text", "hex.text", "copy", "drop", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -620,6 +631,23 @@ void KindBody(Emit e, string kind, Type type) {
 
     if kind == "io.text" {
         IoErrorText(e)
+        Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
+        return
+    }
+
+    if kind == "parse.text" {
+        ParseErrorText(e)
+        Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
+        return
+    }
+
+    if kind == "variable.text" || kind == "hex.text" {
+        if kind == "variable.text" {
+            KindedText(e, "EnvError", "EnvKind", ": ")
+        } else {
+            KindedText(e, "HexError", "HexKind", " at ")
+        }
+
         Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
         return
     }

@@ -242,6 +242,10 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
         }
 
         program = ParseProgram(FileReader(tokens, first, keywords[i]), mut named, parts)
+        if Has(allow, Library()) {
+            FolderTypes(program, mut uses)
+        }
+
         for line in Lonely(tokens, program.Spans) {
             // V5, R13: a field of a type's body and state outside a function are no variables, named once or not
             if !FieldLine(program, line) {
@@ -716,7 +720,14 @@ Bytes | Fail Generated(Emit e, Program program) {
         Global(e, "{Ir(RecordType(r.Id))} = type \{ {string.Join(", ", fields)} }\n")
     }
 
+    FunctionRings(e)
     CountHelpers(e)
+    for type in e.Counts {
+        if SplitsRelease(e, type) {
+            return Unsupported(1, "a list or a map whose items hold both a file or a socket and an instance or a function, whose release closes the handles first (R1)")
+        }
+    }
+
     for name, tag in e.Tags {
         if tag > 255 {
             return Unsupported(1, "a case of a union whose type's number is past 255, which its `i8` tag does not hold")

@@ -246,6 +246,33 @@ bool IsNamed(Bytes source, int at, List<Token> tokens) {
     return !(IsLetter(b) || IsDigit(b) || b == 34 || b == 123 || b == 40 || b == 46 || b == 39)
 }
 
+// T35, T37: whether `const`, which ends before `at`, stands before a type parameter's type, after the `<` or a `,` of their list, or before
+// `assert`, and whether `assert` stands between it and a `(`.
+bool StartsConstant(Bytes source, int at, string word, List<Token> tokens) {
+    if at + 1 >= source.Count || tokens.Count == 0 && word == "assert" {
+        return false
+    }
+
+    if word == "assert" {
+        return source[at] == 40 && IsWord(tokens[tokens.Count - 1], "const")
+    }
+
+    if word != "const" || source[at] != 32 || !IsLetter(source[at + 1]) {
+        return false
+    }
+
+    if at + 8 <= source.Count && Cut(source, at + 1, at + 8) == "assert(" {
+        return true
+    }
+
+    mut before = tokens.Count - 1
+    if before > 0 && tokens[before].Kind == Tk.Newline {
+        before = before - 1
+    }
+
+    return before >= 0 && (IsSign(tokens[before], "<") || IsSign(tokens[before], ","))
+}
+
 string Cut(Bytes source, int from, int to) => string.FromUtf8Lossy(source[from..<to])
 
 // J1: whether a line after the position starts with the word `keyword`.
@@ -676,7 +703,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
                 }
             }
 
-            if IsRefused(word) && !keys && !(word == "as" && (keyed || KeyedAfter(source, at))) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "internal" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !Starts(source, at, word, tokens) && !(IsFormWord(word) && IsNamed(source, at, tokens)) {
+            if IsRefused(word) && !keys && !(word == "as" && (keyed || KeyedAfter(source, at))) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "internal" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !Starts(source, at, word, tokens) && !(IsFormWord(word) && IsNamed(source, at, tokens)) && !StartsConstant(source, at, word, tokens) {
                 return Unsupported(line, "the word `{word}`")
             }
 

@@ -1,0 +1,32 @@
+test "Hint.BlackBox is the value read back from a slot the optimiser cannot see through (F18)" {
+    boxed = "n = Hint.BlackBox(1000)\nprint(n + 1)\n"
+    check(Verdict(boxed) == "ok true")
+    check(Writes(boxed, "  call void asm sideeffect \"\", \"r,~\{memory}\"(ptr %"))
+    check(!Writes("n = 1000\nprint(n + 1)\n", "asm sideeffect"))
+    check(Verdict("print(Hint.BlackBox(value: 1))\n") == "ok true")
+    check(Verdict("print(Hint.BlackBox(Hint.BlackBox(\"a\")))\n") == "ok true")
+    check(Verdict("int? F(int n) => n > 1 ? n : null\nw = Hint.BlackBox(F(3))\nprint(w)\n") == "ok true")
+}
+
+test "the argument of Hint.BlackBox gives its type (F18, T27)" {
+    check(Verdict("long n = Hint.BlackBox(3)\nprint(n)\n") == "ok true")
+    check(Verdict("byte b = Hint.BlackBox(3)\nprint(b)\n") == "1 narrowing-conversion")
+    check(Verdict("print(Hint.BlackBox([]))\n") == "1 cannot-infer")
+    check(Verdict("f = Hint.BlackBox((int x) => x)\nprint(f(1))\n") == "1 cannot-infer")
+    check(Verdict("print(Hint.BlackBox(null))\n") == "1 type-mismatch")
+    check(Verdict("void F() \{\n    print(1)\n}\nprint(Hint.BlackBox(F()))\n") == "4 syntax")
+}
+
+test "a call on Hint that fits no function of it is an error (F18, D11, V9, V10)" {
+    check(Verdict("print(Hint.Opaque(1))\n") == "1 unknown-name")
+    check(Verdict("print(Hint.BlackBox())\n") == "1 argument-mismatch")
+    check(Verdict("print(Hint.BlackBox(1, 2))\n") == "1 argument-mismatch")
+    check(Verdict("print(Hint.BlackBox(other: 1))\n") == "1 argument-mismatch")
+}
+
+test "an instance or a function given to Hint.BlackBox ends what was known, a number does not (N9)" {
+    box = "class Box(mut int? V) \{ }\nvoid Show(Box b, () => int f) \{\n    if b.V != null \{\n        n = Hint.BlackBox"
+    check(Verdict("{box}(3)\n        print(b.V + n + f())\n    }\n}\nShow(Box(4), () => 2)\n") == "ok true")
+    check(Verdict("{box}(b)\n        print(b.V + 1)\n        print(n.V == null)\n    }\n}\nShow(Box(4), () => 2)\n") == "5 nullable-unchecked")
+    check(Verdict("{box}(f)\n        print(b.V + 1)\n        print(n())\n    }\n}\nShow(Box(4), () => 2)\n") == "5 nullable-unchecked")
+}

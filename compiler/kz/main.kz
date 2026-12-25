@@ -39,6 +39,9 @@ int Main(List<string> words) {
             // F10: a file of a folder the program uses, `sys=linux.kz`, whose functions are another module's, so that `build` takes none
             at = at + 1
             folders.Add(words[at])
+        } else if word == "--library" && !building && !Has(allow, Library()) {
+            // W1: the files are the standard library's, checked by themselves as the C# compiler's checker of `std/` does
+            allow.Add(Library())
         } else if word == "-o" && building && output == "" && at + 1 < words.Count {
             at = at + 1
             output = words[at]
@@ -115,7 +118,7 @@ int Main(List<string> words) {
 bool IsGrant(string word) => word == "raw" || word == "native" || word == "keywords"
 
 int Usage() {
-    eprint("usage: stage1 build [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <output>\n       stage1 ir [--release] [--allow <grant>]... [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>\n       stage1 check [--allow <grant>]... [--folder <name>=<file.kz>]... --runtime <runtime.ll> <file.kz>...\n       the files of build and ir are one program, and each file of check is one of its own")
+    eprint("usage: stage1 build [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <output>\n       stage1 ir [--release] [--allow <grant>]... [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>\n       stage1 check [--library] [--allow <grant>]... [--folder <name>=<file.kz>]... --runtime <runtime.ll> <file.kz>...\n       the files of build and ir are one program, and each file of check is one of its own")
     return 1
 }
 
@@ -332,10 +335,11 @@ int Build(List<string> files, List<string> allow, Runtime runtime, string output
 }
 
 // Whether the function of the runtime's IR is the one a key of Wanted names: the key itself, or a name that starts with a key that
-// ends in a dot; the write of a descriptor, `rt.sys.WriteFile.`, is `rt.sys.WriteHandle.` in the runtime of Windows, since kernel32's
-// `WriteFile` takes that name there, as the C# emitter's `SysFunction` reads it (R16).
+// ends in a dot; the write and the read of a descriptor, `rt.sys.WriteFile.` and `rt.sys.ReadFile.`, are `rt.sys.WriteHandle.` and
+// `rt.sys.ReadHandle.` in the runtime of Windows, since kernel32's `WriteFile` and `ReadFile` take those names there, as the C# emitter's
+// `SysFunction` reads them (R16).
 bool Names(string key, string name) {
-    if key == "rt.sys.WriteFile." && name.StartsWith("rt.sys.WriteHandle.") {
+    if (key == "rt.sys.WriteFile." && name.StartsWith("rt.sys.WriteHandle.")) || (key == "rt.sys.ReadFile." && name.StartsWith("rt.sys.ReadHandle.")) {
         return true
     }
 

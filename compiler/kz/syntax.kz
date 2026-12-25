@@ -176,7 +176,8 @@ data If(int Line, Expr Condition, Block Then, Block Else)
 // C5, C11, C12: a `while` (`Kind` 0) and a `loop`, read as a `while true`, that is a statement (1) or gives a value (2), with its label or the
 // empty string.
 data While(int Line, Expr Condition, Block Body, string Label, int Kind)
-data For(int Line, string Id, string Second, Expr From, Expr To, bool Inclusive, int RangeLine, Block Body, string Label)
+// S16: `Arms` holds the arms of the `else` after its block and `ElseLine` that word's line, 0 with none.
+data For(int Line, string Id, string Second, Expr From, Expr To, bool Inclusive, int RangeLine, Block Body, string Label, List<MatchArm> Arms, int ElseLine)
 data Break(int Line, string Label, bool Valued, Expr Value)
 data Continue(int Line, string Label)
 data Return(int Line, bool Valued, Expr Value)

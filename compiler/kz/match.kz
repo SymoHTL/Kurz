@@ -152,7 +152,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
                         }
                     }
 
-                    if HasType(cases, IntType()) && (Fits(n.Value, IntType()) || !HasType(cases, LongType())) {
+                    if HasType(cases, IntType()) && (InRange(n.Value, IntType()) || !HasType(cases, LongType())) {
                         type = IntType()
                     } else if HasType(cases, LongType()) {
                         type = LongType()
@@ -160,7 +160,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
                         return Fail(arm.Line, "type-mismatch", "an integer is no case of the subject (C9)")
                     }
 
-                    if !Fits(n.Value, type) {
+                    if !InRange(n.Value, type) {
                         return Unsupported(arm.Line, "a literal arm that does not fit its case")
                     }
 
@@ -357,7 +357,12 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
 Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
     exit = e.Exit
     again = e.Again
+    whole = statement || IsWhole(e.Stated, r)
+    // M7: its arms run after the call, so that a `mut` argument they name changes nothing the statement holds, as in a call that is its
+    // statement whole; an assignment of a path is not read so, whose place may be found before
+    e.Whole = whole && !AssignsPath(e.Stated) && WholeCall(e, r.Target)
     v = EmitCall(e, r.Target)
+    e.Whole = false
     if !IsUnnamed(e, v.Type) {
         if r.Arms.Count == 0 {
             return Fail(r.Line, "unreachable-arm", "an `else` with no arms after a call with no case beside its success (O5, C4)")
@@ -370,6 +375,77 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
         return Unwrap(e, v, r.Line)
     }
 
+    return ArmsTaken(e, r.Arms, r.Line, v, statement, whole, exit, again)
+}
+
+// M7: whether a call with a postfix `else` is the whole value a statement declares or assigns a variable with, returns or prints, so that
+// nothing of the statement is read before its arms run: the statement's own `else` by its line, where no other one stands in it on that line.
+bool IsWhole(Expr stated, Rescue r) {
+    mut whole = false
+    match stated {
+        Rescue s => {
+            whole = s.Line == r.Line && !HoldsRescue(s.Target, r.Line)
+            for arm in s.Arms {
+                if HoldsRescue(arm.Result, r.Line) {
+                    whole = false
+                }
+            }
+        }
+        Binary b => {
+            if b.Op == "=" {
+                whole = IsWhole(b.Right, r)
+            }
+        }
+        else => whole = false
+    }
+
+    return whole
+}
+
+// Whether a statement assigns a path, a field or an item, and not a variable by its name.
+bool AssignsPath(Expr stated) {
+    mut path = false
+    match stated {
+        Binary b => {
+            if b.Op == "=" {
+                path = NameOf(b.Left) == ""
+            }
+        }
+        else => path = false
+    }
+
+    return path
+}
+
+// Whether an expression holds a postfix `else` on the line, or may: a part of it that this walk does not read counts as one that does.
+bool HoldsRescue(Expr x, int line) {
+    mut found = false
+    match x {
+        Call c => {
+            for a in c.Args {
+                if HoldsRescue(a, line) {
+                    found = true
+                }
+            }
+        }
+        Unary u => found = HoldsRescue(u.Operand, line)
+        Binary b => found = HoldsRescue(b.Left, line) || HoldsRescue(b.Right, line)
+        Member m => found = HoldsRescue(m.Target, line)
+        Either c => found = HoldsRescue(c.Condition, line) || HoldsRescue(c.Then, line) || HoldsRescue(c.Else, line)
+        Num => found = false
+        Str => found = false
+        Truth => found = false
+        Letter => found = false
+        Name => found = false
+        else => found = true
+    }
+
+    return found
+}
+
+// O5, S16: the arms of an `else` on `line`, which take the cases of the outcome `v` after its first: a call's (EmitRescue) or a loop's
+// over the lines of a file (EmitForLines).
+Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, bool statement, bool whole, string exit, string again) {
     cases = CasesOf(e, v.Type)
     success = cases[0]
     mut rest = List<Type>()
@@ -378,7 +454,7 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
     }
 
     if !statement && success == VoidType() {
-        return Unsupported(r.Line, "a call with a `void` success and an `else`, used as a value")
+        return Unsupported(line, "a call with a `void` success and an `else`, used as a value")
     }
 
     mut slot = ""
@@ -408,7 +484,7 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
     mut flows = [0]
     mut handled = List<Type>()
     mut hasElse = false
-    for arm in r.Arms {
+    for arm in arms {
         Open(e, skip)
         At(e, arm.Line)
         body = Label(e)
@@ -494,7 +570,7 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
 
         // M7: an arm inside an expression assigns no counted place declared before it (ArmAssigns)
         kept = e.Kept
-        if !statement {
+        if !whole {
             e.Kept = e.Depth
         }
 
@@ -516,7 +592,7 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
 
     met = Meet(ways, flows, start)
     if !met.Sure {
-        return Unsupported(r.Line, Undecided())
+        return Unsupported(line, Undecided())
     }
 
     e.Known = met.Known
@@ -530,7 +606,7 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
         }
     }
 
-    Pass(e, v, untaken, r.Line)
+    Pass(e, v, untaken, line)
     Open(e, done)
     if success == VoidType() {
         return Value(VoidType(), "", false)

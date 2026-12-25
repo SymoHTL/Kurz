@@ -318,6 +318,12 @@ int StatementFlow(Stmt s) {
     match s {
         Return => flow = 1
         Throw => flow = 1
+        Run r => {
+            // S23: no path goes on after `Environment.Exit`
+            if IsExit(r.Target) {
+                flow = 1
+            }
+        }
         Break => flow = 1
         Continue => flow = 1
         RawBlock r => flow = Flow(r.Body)
@@ -444,7 +450,13 @@ int Breaks(Block b, string label, bool inner) {
 
                 f = Max(f, HeldBreaks(w.Condition, label, true))
             }
-            For l => f = Max(Breaks(l.Body, label, true), Max(HeldBreaks(l.From, label, inner), HeldBreaks(l.To, label, inner)))
+            For l => {
+                f = Max(Breaks(l.Body, label, true), Max(HeldBreaks(l.From, label, inner), HeldBreaks(l.To, label, inner)))
+                // S16: an arm of its `else` stands after the loop
+                for arm in l.Arms {
+                    f = Max(f, Max(Breaks(arm.Body, label, inner), HeldBreaks(arm.Result, label, inner)))
+                }
+            }
             else => f = 0
         }
 
@@ -664,6 +676,10 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
                 return EmitCheck(e, r)
             }
 
+            if r.Target.Callee == "const assert" {
+                return EmitConstAssert(e, r)
+            }
+
             e.Whole = WholeCall(e, r.Target)
             whole = EmitCall(e, r.Target)
             e.Whole = false
@@ -723,7 +739,7 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
 }
 
 // M7: the expression a statement evaluates, among whose names MutArgument looks for the variable a `mut` argument changes: a call that is
-// the statement, the value it prints, declares a variable with, assigns, beside the variable it assigns, or returns, and the condition of an `if`
+// the statement, with its postfix `else` where it has one, the value it prints, declares a variable with, assigns, beside the variable it assigns, or returns, and the condition of an `if`
 // or a `while`; a literal, which names nothing, where the statement is another.
 Expr StatedBy(Stmt s) {
     mut Expr stated = Truth(0, false)
@@ -737,6 +753,7 @@ Expr StatedBy(Stmt s) {
         While w => stated = w.Condition
         Break b => stated = b.Value
         Gives g => stated = g.Value
+        Handle h => stated = h.Value
         else => stated = Truth(0, false)
     }
 

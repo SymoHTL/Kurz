@@ -1,0 +1,214 @@
+// ---- the command line, the environment and the end of the process (S13, S14, S23, S28) -----------------------------------------
+
+// S13, S14, S23, S28: a call on `Environment`, as the C# checker's `CheckEnvironmentFunction` reads it: `Args()`, `Variable(name)`,
+// `Exit(code)` and `Sleep(time)`; a name it does not have is `unknown-name` (V10). An argument that is a call with no value, `null` or
+// a value of a union is not read.
+Value | Fail EnvironmentCall(Emit e, Call m) {
+    id = After(m.Callee, 1)
+    if id == "Args" {
+        if m.Args.Count != 1 {
+            return Fail(m.Line, "argument-mismatch", "the call passes {m.Args.Count - 1} arguments to 0 parameters (D11)")
+        }
+
+        return ArgumentsRead(e, m.Line)
+    }
+
+    if id != "Variable" && id != "Exit" && id != "Sleep" {
+        return Fail(m.Line, "unknown-name", "`Environment` has no function `{id}` (S13, S14, V10)")
+    }
+
+    if id == "Variable" {
+        name = OnlyGiven(e, m, StringType(), "name")
+        return VariableRead(e, name.Ir)
+    }
+
+    if id == "Exit" {
+        code = OnlyGiven(e, m, IntType(), "code")
+        // the runtime's one exit, after which no path goes on (StatementFlow)
+        Line(e, "  call void {Fn(e, "rt.sys.Exit.")}(i32 {code.Ir})")
+        Line(e, "  unreachable")
+        Ended(e)
+        return Value(VoidType(), "", false)
+    }
+
+    time = OnlyGiven(e, m, Prim("duration"), "time")
+    Line(e, "  call void {Fn(e, "rt.common.Slept.")}(i64 {time.Ir}, {Site(e, m.Line)})")
+    return Value(VoidType(), "", false)
+}
+
+// The one argument of a call of the library on a type's name, of the type `wanted`, whose parameter is `named` (F13, D11, T1).
+Value | Fail OnlyGiven(Emit e, Call m, Type wanted, string named) {
+    if m.Args.Count == 1 {
+        return Fail(m.Line, "argument-mismatch", "the parameter `{named}` gets no argument and has no default (D11)")
+    }
+
+    if m.Args.Count != 2 {
+        return Fail(m.Line, "argument-mismatch", "the call passes {m.Args.Count - 1} arguments to 1 parameter (D11)")
+    }
+
+    line = LineOf(m.Args[1])
+    given = Evaluate(e, m.Args[1], wanted)
+    if given.Type == VoidType() || given.Type == NullType() || IsUnion(given.Type) {
+        return Unsupported(line, "a call on `Environment` or `Hex` given a call with no value, `null` or a union")
+    }
+
+    return Coerce(e, given, wanted, line)
+}
+
+// S23: whether a call is `Environment.Exit(...)`, after which no path goes on, as the C# checker's `IsExit` reads it.
+bool IsExit(Call c) {
+    mut found = false
+    if c.Callee == ".Exit" && c.Args.Count > 0 {
+        match c.Args[0] {
+            Name n => found = n.Id == "Environment"
+            else => found = false
+        }
+    }
+
+    return found
+}
+
+// S13: `Environment.Args()`, the program's arguments with its name first, a new list; one that is not UTF-8 raises `invalid-argument`
+// at the call, as the C# emitter's `EmitArguments` writes it.
+Value ArgumentsRead(Emit e, int line) {
+    list = NewSlot(e, "ptr")
+    Line(e, "  store ptr null, ptr {list}")
+    refused = Got(e, "call i32 {Fn(e, "rt.sys.Arguments.")}(i32 0, ptr {list})")
+    Outside(e, Got(e, "icmp ne i32 {refused}, 0"), "invalid-argument", line)
+    return Value(TextsType(), Got(e, "load ptr, ptr {list}"), false)
+}
+
+// S14: `Environment.Variable(name)`, the value of the variable or the case `EnvError` with its kind and the name, of which it holds a
+// count, as the C# emitter's `EmitVariable` writes it: the name as C reads it (CPath), `NotPresent` where it holds a NUL byte; the
+// system's `Variable`, whose result is 0 for a value found, 1 for none, `NotPresent`, and any other number `NotUnicode`.
+Value VariableRead(Emit e, string name) {
+    error = RecordType("EnvError")
+    mut cases = List<Type>()
+    cases.Add(StringType())
+    cases.Add(error)
+    result = UnionType(e, cases)
+    slot = NewSlot(e, Ir(result))
+    kind = NewSlot(e, "i32")
+    value = NewSlot(e, "%kz.str")
+    read = Label(e)
+    found = Label(e)
+    failed = Label(e)
+    done = Label(e)
+    // `EnvKind` numbers none of its values: `NotPresent` is stored as 0 and `NotUnicode` as 1 (D18)
+    Line(e, "  store i32 0, ptr {kind}")
+    copy = Got(e, "call ptr {Fn(e, "rt.common.CPath.")}(%kz.str {name})")
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {copy}, null")}, label %{failed}, label %{read}")
+    Open(e, read)
+    Line(e, "  store %kz.str {Constant(e, "")}, ptr {value}")
+    r = Got(e, "call i32 {Fn(e, "rt.sys.Variable.")}(ptr {copy}, ptr {value})")
+    PathFreed(e, copy, name)
+    Line(e, "  store i32 {Got(e, "zext i1 {Got(e, "icmp ne i32 {r}, 1")} to i32")}, ptr {kind}")
+    Line(e, "  br i1 {Got(e, "icmp eq i32 {r}, 0")}, label %{found}, label %{failed}")
+    Open(e, found)
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, StringType(), Got(e, "load %kz.str, ptr {value}"))}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, failed)
+    Retained(e, Value(StringType(), name, false))
+    withKind = Got(e, "insertvalue {Ir(error)} undef, i32 {Got(e, "load i32, ptr {kind}")}, 0")
+    refused = Got(e, "insertvalue {Ir(error)} {withKind}, %kz.str {name}, 1")
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, error, refused)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false)
+}
+
+// H7: `Hex.Decode(s)`, the bytes of the string's hexadecimal digits, a new list the standard library's `HexDecode` makes, or the case
+// `HexError`, as the C# emitter's `EmitHexDecode` writes it: a result below 0 is the bytes, the string's length `OddLength`, and any
+// other the place of the first byte that is no digit. The string is borrowed for the call.
+Value | Fail HexRead(Emit e, Call m) {
+    text = OnlyGiven(e, m, StringType(), "s")
+    error = RecordType("HexError")
+    mut cases = List<Type>()
+    cases.Add(BytesType())
+    cases.Add(error)
+    result = UnionType(e, cases)
+    bytes = TextBytes(e, text)
+    count = TextCount(e, text)
+    made = NewSlot(e, "ptr")
+    asked = Asked(e)
+    at = Got(e, "call i64 {Fn(e, "std.HexDecode.")}(ptr {bytes}, i64 {count}, ptr {DigitTable(e)}, ptr {made}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    slot = NewSlot(e, Ir(result))
+    read = Label(e)
+    failed = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {at}, 0")}, label %{read}, label %{failed}")
+    Open(e, read)
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, BytesType(), Got(e, "load ptr, ptr {made}"))}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, failed)
+    // `HexKind` numbers none of its values: `OddLength` is stored as 0 and `InvalidDigit` as 1 (D18)
+    kind = Got(e, "zext i1 {Got(e, "icmp ne i64 {at}, {count}")} to i32")
+    withKind = Got(e, "insertvalue {Ir(error)} undef, i32 {kind}, 0")
+    refused = Got(e, "insertvalue {Ir(error)} {withKind}, i32 {Got(e, "trunc i64 {at} to i32")}, 1")
+    Line(e, "  store {Ir(result)} {MakeUnion(e, result, error, refused)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false)
+}
+
+// H7: the global that holds each byte's value as a hexadecimal digit, 255 for a byte that is none, as the C# emitter's `HexDigits`
+// writes it, once in a module, by a name of stage 1's own, since the runtime's text holds the C# emitter's.
+string DigitTable(Emit e) {
+    name = "@\"stage1.hex.digits\""
+    if e.CountAt.ContainsKey(name) {
+        return name
+    }
+
+    e.CountAt[name] = 1
+    mut values = List<string>()
+    for b in 0..<256 {
+        mut digit = 255
+        if b >= 48 && b <= 57 {
+            digit = b - 48
+        } else if b >= 65 && b <= 70 {
+            digit = b - 55
+        } else if b >= 97 && b <= 102 {
+            digit = b - 87
+        }
+
+        values.Add("i8 {digit}")
+    }
+
+    Global(e, "{name} = private unnamed_addr constant [256 x i8] [{string.Join(", ", values)}]\n")
+    return name
+}
+
+// S14, H7: the text of the `EnvError` or the `HexError` in `%a0`, as the C# emitter's `EnvErrorText` and `HexErrorText` write them:
+// the words of its kind in lower case, `between`, and its second field, the name or the position.
+void KindedText(Emit e, string error, string kinds, string between) {
+    x = TheEnum(e, kinds)
+    type = Ir(RecordType(error))
+    value = Got(e, "extractvalue {type} %a0, 0")
+    field = Got(e, "extractvalue {type} %a0, 1")
+    other = Label(e)
+    mut labels = List<string>()
+    mut arms = ""
+    for i in 0..<x.Values.Count {
+        label = Label(e)
+        labels.Add(label)
+        arms = "{arms} i32 {Stored(x, i)}, label %{label}"
+    }
+
+    Line(e, "  switch i32 {value}, label %{other} [{arms} ]")
+    for i in 0..<x.Values.Count {
+        Open(e, labels[i])
+        mut pieces = List<Piece>()
+        pieces.Add(Piece(Constant(e, "{KindWords(x.Values[i].Id)}{between}"), false, false))
+        if error == "HexError" {
+            pieces.Add(Piece(Got(e, "sext i32 {field} to i64"), true, false))
+        } else {
+            pieces.Add(Piece(field, false, false))
+        }
+
+        Line(e, "  ret %kz.str {Joined(e, pieces)}")
+    }
+
+    Open(e, other)
+    Line(e, "  unreachable")
+}

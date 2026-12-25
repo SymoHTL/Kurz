@@ -59,11 +59,19 @@ void FolderTypes(Program program, mut Map<string, int> uses) {
     for u in program.Unions {
         uses["type {u.Id}"] = 1
     }
+
+    for g in program.Generics {
+        uses["type {g.Of.Id}"] = 1
+    }
 }
 
-// Whether a type a folder's function writes names one a folder declares (FolderTypes), alone or inside a list, a map, a union or a
-// pointer: the folder's own, whatever type of that name the program declares. A C function's type takes no such type, so that one that
-// names it is not read (Resolve).
+// W1: the mark of a check of the standard library itself, `--library`, among the grants. Its file sees the types it declares and no other
+// of those names.
+string Library() => "library"
+
+// Whether a type a folder's function writes names one a folder declares (FolderTypes), alone or inside a list, a map, a union, a pointer or
+// a function type: the folder's own, whatever type of that name the program declares. A C function's type takes no such type, so that one
+// that names it is not read (Resolve).
 bool OfFolder(Emit e, Type type) {
     mut bare = TypeName(type)
     for sign in ["<", ">", ",", "?", "|", "*", "(", ")", "="] {
