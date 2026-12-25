@@ -31,5 +31,6 @@ test "a parse given to a name with more than one function, one of which may keep
 test "a wrong call of `Parse` is the C# checker's error (X7, D11, T1, V9)" {
     check(Verdict("n = int.Parse() else \{ else => 0 }\nprint(n)\n") == "1 argument-mismatch" && Verdict("n = int.Parse(\"1\", 2) else \{ else => 0 }\nprint(n)\n") == "1 argument-mismatch")
     check(Verdict("n = int.Parse(1) else \{ else => 0 }\nprint(n)\n") == "1 type-mismatch")
+    check(Verdict("string? s = args.Count > 5 ? \"a\" : null\nn = int.Parse(s) else \{ else => 0 }\nprint(n)\n") == "2 nullable-unchecked")
     check(VerdictSeeing("ParseError ParseKind", "data ParseError(int At)\nprint(ParseError(1).At)\n") == "1 redeclared" && VerdictSeeing("ParseError ParseKind", "enum ParseKind \{ A }\nprint(ParseKind.A)\n") == "1 redeclared")
 }

@@ -161,6 +161,8 @@ void | Fail EmitForCall(Emit e, For f, Call m) {
             return Fail(m.Line, "argument-mismatch", "`Stdin.Lines` takes no argument (S16, S22, D11)")
         }
 
+        // N9: as for a file's lines
+        CallRan(e)
         return EmitForLines(e, f, StdinHandle(e))
     }
 

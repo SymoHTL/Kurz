@@ -22,7 +22,7 @@ test "a call on Environment is the runtime's function, and a name it does not ha
 test "no path goes on after Environment.Exit, as after a throw (S23, F3)" {
     check(Writes("Environment.Exit(3)\n", "  call void @\"rt.sys.Exit.\"(i32 3)\n  unreachable\n"))
     check(Verdict("int F(int n) \{\n    if n > 0 \{\n        return n\n    }\n\n    Environment.Exit(1)\n}\nprint(F(1))\n") == "ok true")
-    check(Verdict("int F(int n) \{\n    if n > 0 \{\n        return n\n    }\n\n    Environment.Sleep(1ms)\n}\nprint(F(1))\n") != "ok true")
+    check(Verdict("int F(int n) \{\n    if n > 0 \{\n        return n\n    }\n\n    Environment.Sleep(1ms)\n}\nprint(F(1))\n") == "1 missing-return")
     check(Verdict("string? s = args.Count > 5 ? \"a\" : null\nif s == null \{\n    Environment.Exit(2)\n}\nprint(s.Bytes.Count)\n") == "ok true")
     check(Verdict("Environment.Exit(\"a\")\n") == "1 type-mismatch")
     check(Verdict("Environment.Exit(5L)\n") == "1 narrowing-conversion")

@@ -4,8 +4,8 @@
 // `ParseError` of the kind the standard library gives, as the C# checker's `CheckParse` reads it and its emitter's `EmitParse` writes
 // it: an integer from `ParseInteger`, held to the type's limits, whose magnitude the result -2 negates; the bits of a `double` and a
 // `float` from the runtime text's `parse.double` and `parse.float`, which keep the room of their slow path on their own stack. A result
-// below 0 is a number, any other the index of the kind. The string is borrowed for the call. An argument that is a call with no value,
-// `null` or a value of a union is not read.
+// below 0 is a number, any other the index of the kind. The string is borrowed for the call; a `string?` is `nullable-unchecked` (N2).
+// An argument that is a call with no value, `null` or a value of another union is not read.
 Value | Fail ParseCall(Emit e, Call m, Type number) {
     if m.Args.Count == 1 {
         return Fail(m.Line, "argument-mismatch", "the parameter `s` gets no argument and has no default (D11)")
@@ -17,6 +17,10 @@ Value | Fail ParseCall(Emit e, Call m, Type number) {
 
     line = LineOf(m.Args[1])
     text = Evaluate(e, m.Args[1], StringType())
+    if IsNullable(e, text.Type) && NonNull(e, text.Type) == StringType() {
+        return Fail(line, "nullable-unchecked", "a `string?` where a `string` is required (N2)")
+    }
+
     if text.Type == VoidType() || text.Type == NullType() || IsUnion(text.Type) {
         return Unsupported(line, "`{TypeName(number)}.Parse` given a call with no value, `null` or a union")
     }

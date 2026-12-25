@@ -3943,7 +3943,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// W1 (issue 763): stage 1 checks <c>std/std.kz</c> as the standard library, <c>--library</c>, with the files of each target as its
     /// folder <c>sys</c>, up to the heading of its <c>retry</c>, whose template and that of <c>every</c> after it stage 1 does not read; the
-    /// control is the same text checked as a program, which names a type of the library beside its own. It is read with the runtime text of
+    /// control is the same text checked as a program, which declares a generic function of the library beside its own. It is read with the runtime text of
     /// this machine and with that text as a machine of 64-bit Arm has it, whose assembler has no Intel syntax, by which stage 1 tells Arm.
     /// </summary>
     [Fact]
@@ -3972,7 +3972,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                     string[] words = ["--allow", "raw", "--allow", "native", "--allow", "keywords", "--folder", $"sys={Runtime(system, $"{system}.kz")}", "--folder", $"sys={Runtime(system, processor, $"{processor}.kz")}", "--runtime", runtime, head];
                     var (code, written, error) = Processes.Capture(stage1.Executable, ["check", "--library", .. words], CorpusDirectory, CheckLimit);
                     Assert.True((code, written, error) == (0, "", ""), $"stage 1 does not read the standard library for {system} on {processor}: exit {code}, {written}{error}");
-                    Assert.Equal(1, Processes.Capture(stage1.Executable, ["check", .. words], CorpusDirectory, CheckLimit).Item1);
+                    var (refused, _, reason) = Processes.Capture(stage1.Executable, ["check", .. words], CorpusDirectory, CheckLimit);
+                    Assert.Equal(1, refused);
+                    Assert.Contains(": not supported: a generic function or type beside another declaration of its name", reason, StringComparison.Ordinal);
                 }
             }
 

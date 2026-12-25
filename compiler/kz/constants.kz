@@ -39,7 +39,7 @@ string | Fail ParseConstant(Cursor c) {
 
         n = NumberOf(t, negative)
         if n.Digits != "" || n.Past != "" || n.Value == long.MinValue {
-            return Unsupported(t.Line, "a floating-point literal, or one past the range of a `long`, as a constant type argument (T35)")
+            return Unsupported(t.Line, "a floating-point literal, the smallest `long` or a literal past the range of a `long`, as a constant type argument (T35)")
         }
 
         return "{n.Value}{n.Suffix}"

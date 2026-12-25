@@ -106,13 +106,17 @@ test "what stage 1 does not read of a lambda is said so (M7, U12, F11)" {
     check(Verdict("f = (int a) => a\nprint(f(\"s\"))\n") == "2 not supported")
     check(Verdict("f = (int a) => a\nprint(f(1, 2))\n") == "2 not supported")
     check(Verdict("class C(int N) \{\n    pub (int) => int F = x => x\n}\nprint(1)\n") == "2 not supported")
-    // a field of a `data` value that holds one, by its name alone, through a value and in a type with a body
+    check(Verdict("data D(int F) \{\n    pub int Go() => F(1)\n}\nprint(D(1).Go())\n") == "2 type-mismatch")
+    check(ErrorText("f = (int x) => x\nprint(f == f)\n").StartsWith("`==` on values that hold a function"))
+}
+
+test "a field of a `data` value that holds a function is called by its name, through a value and in a type with a body (F11)" {
     check(Verdict("data D((int) => int F) \{\n    pub int Go() => F(1)\n}\nprint(D(x => x + 1).Go())\n") == "ok true")
     check(Verdict("data D((int) => int F)\nd = D(x => x + 1)\nprint(d.F(1))\n") == "ok true")
     check(Verdict("data D((int) => int F) \{\n    pub int One() => 1\n}\nd = D(x => x + 1)\nprint(d.One() + d.F(1))\n") == "ok true")
-    check(Verdict("data D(int F) \{\n    pub int Go() => F(1)\n}\nprint(D(1).Go())\n") == "2 type-mismatch")
-    check(ErrorText("f = (int x) => x\nprint(f == f)\n").StartsWith("`==` on values that hold a function"))
-    // the places of a function type that are not read
+}
+
+test "the places of a function type that stage 1 does not read (F11)" {
     check(Verdict("class C \{\n    static (int) => int F = x => x\n}\nprint(1)\n") == "2 not supported")
     check(Verdict("union U(int, (int) => int | string)\nprint(1)\n") == "1 not supported")
     check(Verdict("union U(int, (string))\nprint(1)\n") == "1 not supported")

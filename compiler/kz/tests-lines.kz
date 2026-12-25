@@ -8,7 +8,7 @@ test "a loop over the lines of a file pulls one line a round, a call in flight o
     check(Verdict(program) == "ok true")
     check(Writes(program, " = call i64 @\"lines.pull\"(ptr ") && Writes(program, " = call i1 @\"enter.handle\"(ptr ") && Writes(program, "  call void @\"leave.handle\"(ptr "))
     check(!Writes(program, "stdin.pull") && !Writes(program, "@stage1.stdin"))
-    // the call that gives the file is read once, and a loop inside a function passes on the cases of its return type
+    // a loop inside a function passes on the cases of its return type
     check(Verdict("File | IoError Opened() => File.Open(\"a\")\nvoid | IoError | InvalidUtf8 Echo() \{\n    f = Opened()\n    for line in f.Lines() \{\n        print(line)\n    }\n}\nEcho() else \{\n    {LineArms()}\n}\n") == "ok true")
 }
 
@@ -43,6 +43,10 @@ test "standard input is a handle of the module, read by lines, by bytes and to i
     check(Writes(loop, "i64 0, i64 %") && !Writes(OnFile(OverLines("h.Lines()", "print(line)", LineArms())), "i64 0, i64 %"))
     line = "match Stdin.ReadLine() \{\n    string l => print(l)\n    null => print(\"end\")\n    {LineArms()}\n}\n"
     check(Verdict(line) == "ok true" && Writes(line, "@\"stdin.pull\"(ptr "))
+    // N9: other code can run while the loop waits, so that what was known of a field before it is not known after it
+    held = "class Box(mut string? Name)\nint | IoError | InvalidUtf8 Go(Box b) \{\n    if b.Name == null \{\n        return 0\n    }\n    LOOP\n    return b.Name.Bytes.Count\n}\ngot = Go(Box(\"a\")) else \{ else => 0 }\nprint(got)\n"
+    check(Verdict(held.Replace("LOOP", "for line in Stdin.Lines() \{ print(line) }")) == "7 nullable-unchecked")
+    check(Verdict(held.Replace("LOOP", "if b.Name == \"a\" \{ return 1 }")) == "ok true")
     rest = "bytes = Stdin.ReadAll() else \{ IoError x => return }\nprint(bytes.Count)\n"
     check(Verdict(rest) == "ok true" && Writes(rest, " = call i64 @\"read.rest\"(i32 ") && Writes(rest, "@\"rt.common.StdinAllocate.\"("))
     read = Filled("n = Stdin.Read(mut into, 3) else \{ IoError x => return }\nprint(n)")
