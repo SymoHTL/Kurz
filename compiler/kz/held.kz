@@ -1,0 +1,399 @@
+// M7: a value of a variable that an expression holds: the path of fields it was read through, which stops at an item of a list, the
+// type of the value and how the read is named; `Sure` where this compiler read what is held, and not that something may be.
+data HeldRead(string Path, Type Type, string Text, bool Sure)
+
+// M7: a change of a variable or of a path of fields from it within an expression: the variable, the path and the line.
+data Altered(string Id, string Path, int Line)
+
+// M7 (the owner, 2026-10-24 and 2026-10-25): within one expression, a read of what a call takes as `mut`, an argument after `mut` or the
+// list or the map a member changes, of a value that holds it or of one it holds, whose value the expression still holds when that call
+// runs, is `changed-while-held` at the line of the change, as the C# checker's `CheckReads` finds it. The statement's expression is walked
+// in the order it runs. A read that makes a new value first, a read after the call and one of a type that is copied hold no such value. A
+// copied value that counts what it holds, a function's among them, which the C# emitter counts there (`RecordHeldCopy`), and a part this
+// compiler does not walk, are not read. The answer says whether the statement's expression (StatedBy) makes the change.
+bool | Fail NothingHeld(Emit e, Altered change) {
+    text = Altering(e.Stated, change)
+    if text == "" {
+        return false
+    }
+
+    held = HeldAt(e, e.Stated, change)
+    for h in held {
+        if h.Sure && h.Type != NoType() && !TakesCopy(e, h.Type, List<string>()) {
+            return Fail(change.Line, "changed-while-held", "{h.Text} is still in use while {text}, and {Article(h.Type)} is not copied: copy it into a variable of its own on a line before (M7)")
+        }
+    }
+
+    for h in held {
+        if !h.Sure || h.Type == NoType() || Counted(e, h.Type) || e.Bound.Count > 0 {
+            return Unsupported(change.Line, "a change of a variable whose value the expression around it holds as a copy with a count, or may hold (M7)")
+        }
+    }
+
+    return true
+}
+
+// M7: two paths reach one value where they are the same or one is a prefix of the other; two fields of one variable are two values.
+bool Overlaps(string path, string other) => other == path || other.StartsWith("{path}.") || path.StartsWith("{other}.")
+
+// M7: the path of fields from a variable that an expression names, `b.Items`, or the empty string for another expression.
+string PathWritten(Expr x) {
+    mut path = ""
+    match x {
+        Name n => path = n.Id
+        Member m => {
+            target = PathWritten(m.Target)
+            if target != "" && !m.Id.StartsWith("?") {
+                path = "{target}.{m.Id}"
+            }
+        }
+        else => path = ""
+    }
+
+    return path
+}
+
+// M7: what stands after `mut` in an argument, by its name or by its place; `null` for an argument without it.
+Expr? AfterMut(Expr a) {
+    mut Expr? after = null
+    match Nameless(a) {
+        Unary u => {
+            if u.Op == "mut" {
+                after = u.Operand
+            }
+        }
+        else => after = null
+    }
+
+    return after
+}
+
+// M7: how the error names the change a call itself makes, by a `mut` argument or by a member that changes its receiver; the empty string
+// for another call.
+string AlteredBy(Call c, Altered change) {
+    for a in c.Args {
+        after = AfterMut(a)
+        if after != null && LineOf(a) == change.Line && PathWritten(after) == change.Path {
+            return "the call that takes `mut {change.Path}` runs"
+        }
+    }
+
+    if c.Callee.StartsWith(".") && c.Line == change.Line && PathWritten(c.Args[0]) == change.Path {
+        member = After(c.Callee, 1)
+        if IsChange(member) || IsSort(member) || member == "Remove" {
+            return "`{member}` changes `{change.Path}`"
+        }
+    }
+
+    return ""
+}
+
+// M7: how the error names the change where an expression makes it while it runs, the innermost first, or the empty string: a lambda's body
+// runs when it is called, and the statements of an arm's block are read on their own.
+string Altering(Expr x, Altered change) {
+    for part in InnerParts(x) {
+        inner = Altering(part, change)
+        if inner != "" {
+            return inner
+        }
+    }
+
+    mut own = ""
+    match x {
+        Call c => own = AlteredBy(c, change)
+        else => own = ""
+    }
+
+    return own
+}
+
+// M7: the expressions directly inside one, which run as it runs, in the order written; what stands after `mut` is passed and not read.
+List<Expr> InnerParts(Expr x) {
+    mut parts = List<Expr>()
+    match x {
+        Call c => {
+            for a in c.Args {
+                if AfterMut(a) == null {
+                    parts.Add(Nameless(a))
+                }
+            }
+        }
+        Unary u => parts.Add(u.Operand)
+        Binary b => {
+            parts.Add(b.Left)
+            parts.Add(b.Right)
+        }
+        Member m => parts.Add(m.Target)
+        Either c => {
+            parts.Add(c.Condition)
+            parts.Add(c.Then)
+            parts.Add(c.Else)
+        }
+        MatchExpr m => {
+            parts.Add(m.Subject)
+            for arm in m.Arms {
+                parts.Add(arm.Result)
+            }
+        }
+        Rescue r => {
+            parts.Add(r.Target)
+            for arm in r.Arms {
+                parts.Add(arm.Result)
+            }
+        }
+        Interp s => {
+            for p in s.Parts {
+                if p.Hole {
+                    parts.Add(HoleRead(p))
+                }
+            }
+        }
+        else => {
+        }
+    }
+
+    return parts
+}
+
+// The expression of a hole, parsed again as the emitter parses it (`ParseHole`), whose error the emitter gives.
+Expr HoleRead(Part p) {
+    hole = ParseHole(p) else {
+        Fail => return Truth(p.Line, false)
+    }
+
+    return hole
+}
+
+// M7: the reads of the variable an expression holds while the change inside it runs, whose paths meet the change's.
+List<HeldRead> HeldAt(Emit e, Expr x, Altered change) {
+    mut met = List<HeldRead>()
+    parts = InnerParts(x)
+    for part in parts {
+        met.AddRange(HeldAt(e, part, change))
+    }
+
+    // the parts the expression holds while the next ones run, in the order they run (Holding): a call holds each of its arguments while an
+    // argument after `mut` is changed, one written after it among them
+    held = Holding(e, x, parts, change.Id)
+    mut own = false
+    match x {
+        Call c => {
+            for a in c.Args {
+                after = AfterMut(a)
+                if after != null && LineOf(a) == change.Line && PathWritten(after) == change.Path {
+                    own = true
+                }
+            }
+
+            if c.Callee == change.Id && (own || Altering(x, change) != "") {
+                // F11: the variable whose function the call calls
+                met.AddRange(Meeting(HeldName(e, c.Line, change.Id), change))
+            }
+        }
+        else => own = false
+    }
+
+    for i in 0..<held.Count {
+        mut runs = own
+        for j in (i + 1)..<parts.Count {
+            runs = runs || Altering(parts[j], change) != ""
+        }
+
+        if runs {
+            met.AddRange(Meeting(held[i], change))
+        }
+    }
+
+    return met
+}
+
+// Those of the reads whose path meets the change's.
+List<HeldRead> Meeting(List<HeldRead> held, Altered change) {
+    mut met = List<HeldRead>()
+    for h in held {
+        if !h.Sure || Overlaps(h.Path, change.Path) {
+            met.Add(h)
+        }
+    }
+
+    return met
+}
+
+// M7: what an expression holds of each of its parts while the parts after it run, at the same place: the arguments of a call and the
+// receiver before them, the value and the values of a `with`, the list and the index, and the operands of an operator but `??`, whose
+// value is one of its sides; of a string the holes that are strings, any other made text where it stands. The items of a list literal, which
+// the list counts as it is made, the subject of a `match` and the call of an `else` are held by none.
+List<List<HeldRead>> Holding(Emit e, Expr x, List<Expr> parts, string id) {
+    mut kind = 0
+    match x {
+        Call c => {
+            if c.Callee != "[" && c.Callee != "[]=" {
+                kind = 1
+            }
+
+            if InChain(x) {
+                kind = 2
+            }
+        }
+        Binary b => {
+            if b.Op != "??" && b.Op != "=" && b.Op != "<-" {
+                kind = 1
+            }
+        }
+        Interp => kind = 3
+        else => kind = 0
+    }
+
+    mut held = List<List<HeldRead>>()
+    for k in 0..<parts.Count {
+        mut reads = List<HeldRead>()
+        if kind == 2 && k == 0 {
+            // N5: a chain holds the value it starts from, or the map and the key of an entry it reads
+            reads = MayHold(parts[k], id)
+        } else if kind == 3 {
+            type = WeighedType(e, parts[k])
+            if type == StringType() || type == NoType() {
+                reads = HeldIn(e, parts[k], id)
+            }
+        } else if kind > 0 {
+            reads = HeldIn(e, parts[k], id)
+        }
+
+        held.Add(reads)
+    }
+
+    return held
+}
+
+// M7: a part this compiler does not walk may hold the variable where it names it.
+List<HeldRead> MayHold(Expr x, string id) {
+    mut held = List<HeldRead>()
+    if Mentions(x, id) {
+        held.Add(HeldRead(id, NoType(), "", false))
+    }
+
+    return held
+}
+
+// M7: the variable's value, read by its name.
+List<HeldRead> HeldName(Emit e, int line, string id) => [HeldRead(id, WeighedType(e, Name(line, id)), "`{id}`", true)]
+
+// M7: the values of the variable that an expression's value is: the variable, a path of fields from it, an item of a list it holds, either
+// side of `??` and of `c ? a : b`, the value of an arm, and the variable a lambda takes (F15); any other expression makes a new value, as
+// the C# checker's `HeldBy` reads it.
+List<HeldRead> HeldIn(Emit e, Expr x, string id) {
+    mut held = List<HeldRead>()
+    match x {
+        Name n => {
+            if n.Id == id {
+                held = HeldName(e, n.Line, id)
+            }
+        }
+        Member m => {
+            owner = ArgumentType(e, m.Target)
+            if InChain(x) {
+                held = List<HeldRead>()
+            } else if owner == NoType() {
+                held = MayHold(m.Target, id)
+            } else if FieldType(e, owner, m.Id) != NoType() && !IsClass(e, owner) {
+                for h in HeldIn(e, m.Target, id) {
+                    if h.Text.StartsWith("an item of") || !h.Sure {
+                        held.Add(h with { Type = WeighedType(e, x) })
+                    } else {
+                        held.Add(HeldRead("{h.Path}.{m.Id}", WeighedType(e, x), "`{h.Path}.{m.Id}`", true))
+                    }
+                }
+            }
+        }
+        Call c => {
+            if c.Callee.StartsWith("as ") || (c.Callee == "[]" && ArgumentType(e, c.Args[0]) == NoType()) {
+                held = MayHold(x, id)
+            } else if c.Callee == "[]" && IsList(ArgumentType(e, c.Args[0])) {
+                for h in HeldIn(e, c.Args[0], id) {
+                    held.Add(HeldRead(h.Path, WeighedType(e, x), "an item of `{h.Path}`", h.Sure))
+                }
+            }
+        }
+        Binary b => {
+            if b.Op == "??" {
+                held = HeldIn(e, b.Left, id)
+                held.AddRange(HeldIn(e, b.Right, id))
+            }
+        }
+        Either c => {
+            held = HeldIn(e, c.Then, id)
+            held.AddRange(HeldIn(e, c.Else, id))
+        }
+        MatchExpr m => held = HeldByArms(e, m.Arms, id)
+        Rescue r => held = HeldByArms(e, r.Arms, id)
+        Lambda l => {
+            if BlockMentions(Block(l.Body), id) {
+                held.Add(HeldRead(id, WeighedType(e, Name(l.Line, id)), "a lambda that reads `{id}`", true))
+            }
+        }
+        Endless => held = MayHold(x, id)
+        KeywordValue => held = MayHold(x, id)
+        else => {
+        }
+    }
+
+    return held
+}
+
+// M7: the values of the variable the arms of a `match` or of an `else` give; the value a block ends in is not walked.
+List<HeldRead> HeldByArms(Emit e, List<MatchArm> arms, string id) {
+    mut held = List<HeldRead>()
+    for arm in arms {
+        held.AddRange(HeldIn(e, arm.Result, id))
+        if BlockMentions(arm.Body, id) {
+            held.Add(HeldRead(id, NoType(), "", false))
+        }
+    }
+
+    return held
+}
+
+// M7 (the owner, 2026-10-24 and 2026-10-25, "Rust's Copy line"): whether an expression holds a copy of a value of the type: a type that
+// counts nothing, a function's value, and a union or a `data` value made only of such types, whose derived types are too, that holds no
+// value of its own type; `met` holds the `data` types on the way to this one. A value that may be `null` is not copied, an `int?` among
+// them, as the C# checker's `Copied` reads the type of `null` (issue 947).
+bool TakesCopy(Emit e, Type type, List<string> met) {
+    if IsFunction(type) {
+        return true
+    }
+
+    if type == NullType() || IsClass(e, type) || IsHandle(type) || IsWeak(type) || IsList(type) || IsMap(type) {
+        return false
+    }
+
+    mut parts = List<Type>()
+    mut way = met
+    match type {
+        UnionOf => parts = CasesOf(e, type)
+        DataOf d => {
+            if !e.RecordAt.ContainsKey(d.Name) {
+                return !Counted(e, type)
+            }
+
+            if met.Contains(d.Name) {
+                return false
+            }
+
+            way.Add(d.Name)
+            for f in TheRecord(e, d.Name).Fields {
+                parts.Add(f.Type)
+            }
+
+            parts.AddRange(Heirs(e, d.Name))
+        }
+        else => return !Counted(e, type)
+    }
+
+    for part in parts {
+        if !TakesCopy(e, part, way) {
+            return false
+        }
+    }
+
+    return true
+}

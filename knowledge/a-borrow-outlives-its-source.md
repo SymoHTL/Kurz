@@ -142,17 +142,16 @@ gave `Sum` the block `AddRange` had freed as it grew the list, and an `Add` ther
 an item, a part and `Contains`; each ended with the exit code 139 under the fenced allocator, where the
 C# compiler refuses it with `changed-while-held`. Since then `ListPlace` says `not supported` to a
 change of a list a variable declared before such an arm holds, in that arm (`ArmAssigns`), which
-checks of the same test block hold. Outside such an arm stage 1 still builds a change of the list the
+checks of the same test block hold. Outside such an arm stage 1 went on building a change of the list the
 expression read: `print(xs.Contains(xs.RemoveAt(0)))`, which the C# compiler refuses with
-`changed-while-held`, prints `false` and `[2, 3]`, and with `ys = xs` before it `true`, `[2, 3]` and
+`changed-while-held`, printed `false` and `[2, 3]`, and with `ys = xs` before it `true`, `[2, 3]` and
 `[1, 2, 3]`, one call with two answers by whether another value holds the list; no block is freed there,
-since `RemoveAt` frees none. That shape stands open (issue 844), but for the form the reading of the
-round of pull request 861 named: an argument of a member's call that changes the list or the map whose
-`mut` variable the call's target names, `xs.Contains(xs.RemoveAt(0))` and `xs.Add(xs.RemoveAt(0))`
-among them, which stage 1 says `not supported` to at the call since pull request 868, 2026-12-17, from the round of
-pull request 861 (`HeldChange`, whose test block
-"an argument of a member's call that changes the list or the map its target's variable holds is not
-supported at the call" holds it); `Two(xs, xs.RemoveAt(0))` and the other positions of issue 844 stay open.
+since `RemoveAt` frees none. Pull request 868 refused the form the reading of the round of pull request
+861 named, an argument of a member's call whose target is the list, and left `Two(xs, xs.RemoveAt(0))`
+and the other positions open (issue 844). Since 2026-12-25 stage 1 walks the statement's expression as
+the C# checker does and finds `changed-while-held` for a `mut` argument and for a member that changes a
+list or a map (`NothingHeld` in `compiler/kz/held.kz`), which its test block "a change of a value the
+expression around it holds is changed-while-held (M7)" holds.
 
 **Why:** a borrow is a claim about every path from the read to the last use, and the claim was
 checked only for the paths the author thought of. A program that frees nothing never shows the
@@ -161,7 +160,7 @@ defect; one whose freed blocks are given out again shows it as wrong output, not
 **How to apply:** every construct of the emitter that reads a place and keeps what it read past a
 call or a statement names what keeps the place unchanged: the checker's refusal within one
 expression (M7, `Semantics/Checker.Reads.cs`), an interpolation's holes among them, and in the compiler written in Kurz its
-refusal of an assignment and of a change of a list in an arm of a postfix `else` inside an expression (`ArmAssigns`), and of a change, in an argument of a member's call, of the list or the map whose `mut` variable the call's target names (`HeldChange`), a change of the list elsewhere outside such an arm standing open (issue 844), no state outside a function that holds a
+refusal of an assignment and of a change of a list in an arm of a postfix `else` inside an expression (`ArmAssigns`), and its own walk of what an expression holds (`NothingHeld`), no state outside a function that holds a
 list or a string (R13),
 the count a loop holds of its collection (C6), the place of an `asm` output into a variable or a
 path of fields found after the call, when the output is stored (R11), the count the name an arm binds holds, the count

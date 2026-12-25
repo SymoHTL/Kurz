@@ -61,9 +61,8 @@ test "with of a value that is no data value is type-mismatch, of a nullable one 
     check(Verdict("data P(int X)\np = P(1)\nq = p with \{ X =\n    2 }\nprint(q)\n") == "4 not supported")
 }
 
-test "a value of with that changes the list its copied value is read from is not read, one that reads it is (M7)" {
-    // M7: the C# checker refuses it as `changed-while-held`, where the copied item would be read across the change
-    check(Verdict("data R(string K)\nmut rows = [R(\"a\"), R(\"b\")]\nx = rows[1] with \{ K = rows.RemoveAt(0).K }\nprint(x)\n") == "3 not supported")
+test "a value of with that changes the list its copied value is read from is changed-while-held, one that reads it is read (M7)" {
+    check(Verdict("data R(string K)\nmut rows = [R(\"a\"), R(\"b\")]\nx = rows[1] with \{ K = rows.RemoveAt(0).K }\nprint(x)\n") == "3 changed-while-held")
     check(Verdict("data R(string K)\nmut rows = [R(\"a\"), R(\"b\")]\nx = rows[1] with \{ K = \"\{rows.Count}\" }\nprint(x)\nrows.Clear()\n") == "ok true")
 }
 

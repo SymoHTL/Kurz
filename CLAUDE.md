@@ -451,16 +451,14 @@ Gate: review rule "rules for sessions".
   ([knowledge/a-borrow-outlives-its-source.md](knowledge/a-borrow-outlives-its-source.md)). Each
   such construct of the C# compiler has a line in a fenced program of `ListTests`, each of stage 1 that
   takes a count a line in its fenced programs of strings and of lists that `SelfHostTests` runs, and
-  each of stage 1 that rests on its refusal a check in its test blocks of the refusal (`ArmAssigns`, `HeldChange`), and
-  a refusal counts every form that changes a place. A change of the list or the map outside such an arm stands open
-  (issue 844), but for an argument of a member's call that changes the list or the map whose variable
-  the call's target names, `xs.Contains(xs.RemoveAt(0))`, found in the reading of the round of pull
-  request 861, which stage 1 says `not supported` to (`HeldChange`, whose test block holds it); in
-  another position, `Two(xs, xs.RemoveAt(0))` among them, stage 1 builds it. Gate: `compiler-tests`
+  each of stage 1 that rests on its refusal a check in its test blocks of the refusal (`ArmAssigns`, `NothingHeld`), and
+  a refusal counts every form that changes a place. A change outside such an arm, `Two(xs, xs.RemoveAt(0))` among them, is
+  `changed-while-held` in stage 1 too, from a walk of the statement's expression of its own (`NothingHeld` in
+  `compiler/kz/held.kz`), where it built the list's (issue 844). Gate: `compiler-tests`
   (`ListTests.No_block_is_read_or_written_after_it_is_freed`, and `CheckerTests` for the changes
   the walk counts, `SelfHostTests.Stage_1_s_own_tests_pass_under_kurz_test` for stage 1's refusal and
   its fenced programs) for the shapes those tests hold; a borrowing construct no program reaches, and a
-  change the walk does not count: review rule "compiler"; the open shape of issue 844: HAZARD (#844).
+  change the walk does not count: review rule "compiler".
 
 - **A module global the emitter declares is declared where its existence is decided once.** A
   helper builds the helpers it calls inside its own body (`Helper` in `Emit/Emitter.Data.cs`), so a

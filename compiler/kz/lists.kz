@@ -626,6 +626,7 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
         return Unsupported(line, ArmAssigns())
     }
 
+    NothingHeld(e, Altered(name, name, line))
     return v.Slot
 }
 

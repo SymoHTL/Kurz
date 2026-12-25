@@ -42,7 +42,8 @@ bool IsNullName(Expr x) {
 // of the chain ends the walk, as it ends the C# checker's. N9: a path a call can change is shown only where nothing that can assign a field ran since
 // `from`, what EndsOf gave before the expression was read (`e.Ended`; a call that QuietRan counts leaves it as it was), since that may have changed it after the test read it, the other side's in
 // `a.Email == Clear(a)` and the index's in `b.Xs?[Clear(b)] != null`; an expression reads each such path before its own calls. A path
-// through a `weak` reference is shown only where nothing let go of a count since either (`e.Weakened`, EndWeak).
+// through a `weak` reference is shown only where nothing let go of a count since either (`e.Weakened`, EndWeak). N7: no path is shown
+// that an assignment or a `mut` argument changed since, `a` in `a?.Email == Clear(mut a)` (`e.Moved`, ChangedSince).
 Map<string, int> TestPaths(Emit e, Expr x, EndCounts from) {
     mut paths = Map<string, int>()
     mut Expr at = x
@@ -51,7 +52,7 @@ Map<string, int> TestPaths(Emit e, Expr x, EndCounts from) {
         path = PathOf(e, at)
         if path != "" {
             kind = PathKind(e, at)
-            if kind == 1 || (kind == 2 && e.Ended == from.Ended) || (kind == 4 && e.Weakened == from.Weakened) {
+            if !ChangedSince(e, path, from.Moved) && (kind == 1 || (kind == 2 && e.Ended == from.Ended) || (kind == 4 && e.Weakened == from.Weakened)) {
                 paths[path] = kind
             }
         }
@@ -163,8 +164,9 @@ int PathKind(Emit e, Expr x) {
 }
 
 // N7: an assignment of the path, or its variable as a `mut` argument (MutArgument), ends what was known of it and of every path through
-// it, as the C# checker's `EndNarrowing` reads it.
+// it, as the C# checker's `EndNarrowing` reads it, and is kept for a test it runs in (`e.Moved`, TestPaths).
 void EndNarrowing(Emit e, string path) {
+    e.Moved.Add(path)
     mut kept = Map<string, int>()
     for k, v in e.Known {
         if k != path && !k.StartsWith("{path}.") {
@@ -217,10 +219,23 @@ void EndWeak(Emit e) {
 }
 
 // N9: how often what was known of the paths a call can change ended (`e.Ended`), and of those through a `weak` reference
-// (`e.Weakened`), before an expression was read (TestPaths).
-data EndCounts(int Ended, int Weakened)
+// (`e.Weakened`), and how many changes of a path there were (`e.Moved`), before an expression was read (TestPaths).
+data EndCounts(int Ended, int Weakened, int Moved)
 
-EndCounts EndsOf(Emit e) => EndCounts(e.Ended, e.Weakened)
+EndCounts EndsOf(Emit e) => EndCounts(e.Ended, e.Weakened, e.Moved.Count)
+
+// N7: whether one of the changes of paths after the first `count` changed the path: a change of it or of what it runs through
+// (EndNarrowing), or of the value it runs through alone, which `e.Moved` keeps with a dot after it (EndThrough).
+bool ChangedSince(Emit e, string path, int count) {
+    for k in count..<e.Moved.Count {
+        moved = e.Moved[k]
+        if path == moved || path.StartsWith(moved.EndsWith(".") ? moved : "{moved}.") {
+            return true
+        }
+    }
+
+    return false
+}
 
 // N9, R3: what is known less every path through a `weak` reference, as the C# checker's `Unweak` gives it: the end of a block that
 // declares a variable, and a write of an item or an entry, let go of counts, which can end the instance.
@@ -248,6 +263,7 @@ Map<string, int> Unweakened(Emit e, Map<string, int> shown, int ran) {
 // N7, M5: a call of a `mut` method on the value at `path` ends what was known of every path through it, and nothing of the path itself,
 // whose value stays one of its type, as the C# checker's `EndNarrowing` reads such a call.
 void EndThrough(Emit e, string path) {
+    e.Moved.Add("{path}.")
     mut kept = Map<string, int>()
     for k, v in e.Known {
         if !k.StartsWith("{path}.") {
@@ -578,8 +594,8 @@ data Link(Value Value, Type Own)
 // that changes what it was read from leaves it whole (`knowledge/a-borrow-outlives-its-source.md`). `?.` and `?[` after a value whose
 // type has no `null` are `type-mismatch`, a member after them read from a nullable one is `nullable-unchecked` (N2) unless the flow
 // shows its path not null (N3), and a part after `?[` and `?[` on a map are not supported, as the C# checker's `CheckChainMember` and
-// `CheckConditionalIndex` read them, and so is an index that changes the list or the map whose `mut` variable the chain starts at,
-// `ls[0]?[ls.RemoveAt(1)?.Count ?? 0]`, which the C# checker refuses as `changed-while-held` (M7, ChainChangesHeld); a call after `?.`
+// `CheckConditionalIndex` read them, and so is an index that changes the variable the chain starts at,
+// `ls[0]?[ls.RemoveAt(1)?.Count ?? 0]`, which the C# checker refuses as `changed-while-held` (M7, MayHold); a call after `?.`
 // or in the chain is ChainCall's.
 Link | Fail ChainLink(Emit e, Expr x) {
     mut Expr target = x
@@ -648,10 +664,6 @@ Link | Fail ChainLink(Emit e, Expr x) {
         if !IsList(from) {
             return Fail(line, "type-mismatch", "{Article(from)} is not indexed (M9)")
         }
-
-        if ChainChangesHeld(e, item) {
-            return Unsupported(line, HeldChange())
-        }
     }
 
     stop = Label(e)
@@ -699,12 +711,11 @@ Link | Fail ChainLink(Emit e, Expr x) {
 // 7130490403); a `void` call gives no value and stands as a statement (O10). The call ran, for what the flow knows of a path a call can
 // change (N9). The receiver is the link's case, borrowed as the target of any member's call is: a link after the first holds a count of
 // its own (ChainLink), a field of an instance is read with a count of its own to the statement's end (InstanceField), and no argument
-// changes a variable or a path of `data` fields from one, since stage 1 reads a `mut` argument only at a call that is its statement
-// whole (WholeCall), refuses an assignment in an arm of `else` inside an expression (ArmAssigns), reads no change of a list or a
-// map by a member through a nullable variable or path, which it says `not supported` to as a change of a list or a map that no
-// variable holds (MemberCallOn), and says `not supported` to an argument that changes the list or the map whose `mut` variable the
-// chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)` and `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`,
-// which the C# checker refuses as `changed-while-held` (M7, ChainChangesHeld), and of a map one whose call's target is a list a field of
+// changes the variable the chain starts at: stage 1 refuses an assignment in an arm of `else` inside an expression (ArmAssigns), reads
+// no change of a list or a map by a member through a nullable variable or path, which it says `not supported` to as a change of a
+// list or a map that no variable holds (MemberCallOn), and says `not supported` to an argument that changes that variable,
+// `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)` and `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`,
+// which the C# checker refuses as `changed-while-held` (M7, MayHold), and of a map one whose call's target is a list a field of
 // the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker reads. A member that changes a list or a map is MutChainCall's. A result of an unnamed
 // union of outcomes is kept whole, `null` added among its cases, where `keep` holds, as the subject of `match` keeps it (O4, EmitMatch);
 // another result of a union is not read.
@@ -734,10 +745,6 @@ Link | Fail ChainCall(Emit e, Call c, bool keep) {
         if IsNullable(e, from) {
             return Fail(c.Line, "nullable-unchecked", "`{id}` is read from {Article(from)} without a check (N2)")
         }
-    }
-
-    if ChainChangesHeld(e, c) {
-        return Unsupported(c.Line, HeldChange())
     }
 
     if (IsList(from) && IsChange(id)) || (IsMap(from) && (id == "Remove" || id == "Clear")) {
@@ -866,8 +873,8 @@ Link | Fail MutChainCall(Emit e, Call c, bool conditional, string id, Type from)
 bool IsCopied(Type type) => IsInteger(type) || IsReal(type) || type == BoolType() || type == CharType() || IsPointer(type)
 
 // M7, M5: whether a statement's call is the whole statement, or the whole value a declaration gives its variable: a call of a function
-// of the file or of a method of the class around it (K7), which a `mut` argument is passed to with no value of the statement held while it changes its variable (Called), or of a
-// member, which may be a `mut` method that changes the variable it is called on (MutCall).
+// of the file or of a method of the class around it (K7), or of a member, which may be a `mut` method that changes the variable it is
+// called on with no value of the statement held (MutCall).
 bool WholeCall(Emit e, Expr x) {
     mut whole = false
     match x {
@@ -910,50 +917,6 @@ bool Mentions(Expr x, string id) {
 
     return found
 }
-
-// M7: how many times an expression names the variable: a part of it that this compiler does not walk, and one with a hole that names it,
-// count as two, since the caller asks for one alone.
-int Times(Expr x, string id) {
-    mut times = 0
-    match x {
-        Name n => {
-            if n.Id == id {
-                times = 1
-            }
-        }
-        Call c => {
-            if c.Callee == id {
-                times = 1
-            }
-
-            for a in c.Args {
-                times = times + Times(a, id)
-            }
-        }
-        Unary u => times = Times(u.Operand, id)
-        Binary b => times = Times(b.Left, id) + Times(b.Right, id)
-        Member m => times = Times(m.Target, id)
-        Either c => times = Times(c.Condition, id) + Times(c.Then, id) + Times(c.Else, id)
-        Rescue r => {
-            times = Times(r.Target, id)
-            for a in r.Arms {
-                if ArmMentions(a, id) {
-                    times = times + 2
-                }
-            }
-        }
-        else => {
-            if Mentions(x, id) {
-                times = 2
-            }
-        }
-    }
-
-    return times
-}
-
-// M7, O5: whether an arm of a postfix `else`, which runs after the call, names the variable, or may.
-bool ArmMentions(MatchArm a, string id) => Mentions(a.Result, id) || BlockMentions(a.Body, id)
 
 // M7: whether a statement of a block names the variable, or may: a loop, a `match`, a call with an `else` of its own, a use of a keyword, a
 // `raw` block and an `asm` count as ones that do.
@@ -1019,156 +982,63 @@ bool HoleMentions(Part p, string id) {
     return Mentions(hole, id)
 }
 
-// M7: whether an argument of a call in a chain of `?.` or `?[`, an index after `?[` among them, changes the list or the map whose `mut`
-// variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)`, `ls[0]?[ls.RemoveAt(1)?.Count ?? 0]` and
-// `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker refuses as `changed-while-held` and stage 1 says `not supported`
-// to (HeldChange), as at a member's call whose target the variable is (EmitMemberCall). The link the chain read holds a count of its
-// own (ChainLink), and an entry of a map is read with one too (MapRead, `map.get`), so the refusal keeps no block, only the C# checker's
-// verdict; of a map it is wider than the C# checker's, which refuses a call whose target is the entry, a method of its class, and reads
-// one whose target is a list a field of the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`.
-bool ChainChangesHeld(Emit e, Call c) {
-    root = ChainRoot(c.Args[0])
-    held = Find(e, root)
-    if root == "" || held < 0 || !e.Vars[held].Mut || (!IsList(e.Vars[held].Type) && !IsMap(e.Vars[held].Type)) {
-        return false
+// M7: the place a `mut` argument names: the slot of its variable, and of a path of fields from it the type of each value on the path and
+// the place of the next field in it (WritablePath), none where the variable itself is passed.
+data Route(string Slot, List<Type> Owners, List<int> Indexes)
+
+// M7: `mut x` and `mut x.A.B` at a call whose parameter is `mut`, the place the function changes: after `mut` stands a variable or a
+// path of fields of `data` values from one (`mut-at-call` for another expression and for a member that is no such field), declared with
+// `mut` (`mut-required`, as for a field of the body without `mut` on the path, D16), and no path the call passes already, one of
+// `passed`, reaches the same value (`mut-at-call`, Overlaps), as the C# checker's `MutArgument` reads it, all at the argument's line. What
+// the expression around the call holds of the variable while it changes is `changed-while-held` (NothingHeld). A path through an
+// instance, a `weak` reference or a value that may be `null`, one from `this` and from a field named alone, and an argument in
+// an expression no statement walked here holds (StatedBy), are not read.
+Route | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> passed) {
+    path = PathWritten(operand)
+    ids = path.Split(".")
+    name = ids[0]
+    if PropertyOf(e, operand) >= 0 {
+        return Fail(line, "mut-at-call", "`{ids[ids.Count - 1]}` is a property, whose value is no place: after `mut` stands a `mut` variable or a path from one (M7, K7)")
     }
 
-    for k in 1..<c.Args.Count {
-        if ChangesHeld(c.Args[k], root) {
-            return true
+    if path == "" {
+        match operand {
+            Member => return Unsupported(line, "a path after `mut` from another value than a variable")
+            else => return Fail(line, "mut-at-call", "after `mut` stands a `mut` variable or a path from one, not a call result or a literal (M7)")
         }
-    }
-
-    return false
-}
-
-// N5: the variable a chain of `?.` or `?[` starts at, through its members, its items and the targets of its members' calls; the empty
-// string where it starts at another expression, a call of a function among them.
-string ChainRoot(Expr x) {
-    mut name = ""
-    match x {
-        Name n => name = n.Id
-        Member m => name = ChainRoot(m.Target)
-        Call c => {
-            if c.Args.Count > 0 && (c.Callee.StartsWith(".") || c.Callee.StartsWith("?") || c.Callee.StartsWith("[")) {
-                name = ChainRoot(c.Args[0])
-            }
-        }
-        else => name = ""
-    }
-
-    return name
-}
-
-// M7: what stage 1 says `not supported` to where an argument of a member's call changes the list or the map whose variable the
-// call's target names (EmitMemberCall), which the C# checker refuses as `changed-while-held`: the target is read before the
-// arguments with no count of its own, and the change would leave it reading the list as it was, or as the change left it, by whether
-// another value holds the list (issue 844); and where an argument of a chain, or an item of it, changes the list or the map the chain
-// starts at (ChainChangesHeld), whose link holds a count of its own, so that the refusal keeps the C# checker's verdict alone, and of a
-// map it is wider than that verdict: the C# checker reads a call whose target is a list a field of the entry holds,
-// `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, and the words say so.
-string HeldChange() => "an argument of a member's call that changes the list or the map whose `mut` variable the call's target names, or of a chain, an index after `?[` among them, that changes the list or the map whose `mut` variable the chain starts at, which the C# checker refuses by M7, but for a call on a list a field of a map's entry holds, which it reads"
-
-// M7: whether an expression changes the list or the map the variable `id` holds by a member of its own, `Add`, `AddRange`,
-// `Insert`, `RemoveAt`, `Clear` or `Remove` called on the variable's name: a call's arguments, an operand, a member's target, a
-// valued `match`'s subject and values, the call a postfix `else` follows and a string's holes are walked, as HeldBreaks walks them;
-// the arms of a postfix `else` are not, where ArmAssigns refuses a change of a list or a map declared before the arm.
-bool ChangesHeld(Expr x, string id) {
-    mut found = false
-    match x {
-        Call c => {
-            if c.Callee.StartsWith(".") && c.Args.Count > 0 && Root(c.Args[0]) == id {
-                member = After(c.Callee, 1)
-                found = IsChange(member) || IsSort(member) || member == "Remove"
-            }
-
-            for a in c.Args {
-                if !found && ChangesHeld(a, id) {
-                    found = true
-                }
-            }
-        }
-        Rescue r => found = ChangesHeld(r.Target, id)
-        Unary u => found = ChangesHeld(u.Operand, id)
-        Binary b => found = ChangesHeld(b.Left, id) || ChangesHeld(b.Right, id)
-        Member m => found = ChangesHeld(m.Target, id)
-        Either c => found = ChangesHeld(c.Condition, id) || ChangesHeld(c.Then, id) || ChangesHeld(c.Else, id)
-        MatchExpr m => {
-            found = ChangesHeld(m.Subject, id)
-            for arm in m.Arms {
-                if !found && ChangesHeld(arm.Result, id) {
-                    found = true
-                }
-            }
-        }
-        Interp s => {
-            for p in s.Parts {
-                if !found && p.Hole && HoleChanges(p, id) {
-                    found = true
-                }
-            }
-        }
-        else => found = false
-    }
-
-    return found
-}
-
-// The ChangesHeld of a hole's expression, parsed again as the emitter parses it (`ParseHole`), as HoleBreaks reads one.
-bool HoleChanges(Part p, string id) {
-    hole = ParseHole(p) else {
-        Fail => return false
-    }
-
-    return ChangesHeld(hole, id)
-}
-
-// M7: whether an argument is `mut` before the variable's name alone, which its own turn refuses as passed twice (MutArgument).
-bool MutOf(Expr x, string id) {
-    mut marked = false
-    match x {
-        Unary u => {
-            match u.Operand {
-                Name n => marked = u.Op == "mut" && n.Id == id
-                else => marked = false
-            }
-        }
-        else => marked = false
-    }
-
-    return marked
-}
-
-// M7: `mut x` at a call whose parameter is `mut`, the place of the variable passed, which the function changes in place: after `mut`
-// stands a variable (`mut-at-call` for another expression, a path of fields not read), declared with `mut` (`mut-required`), passed
-// as `mut` once, the names `passed` holds (`mut-at-call`), as the C# checker's `MutArgument` reads it, all at the argument's line. A call
-// that is not its statement whole (WholeCall) is read where the statement's expression names the variable nowhere else (Times), so that it
-// holds nothing read from it, `line + Sleb(mut p)`; one whose other arguments name the variable is not read: the C# checker's
-// `changed-while-held` reads what a statement holds of the variable while the call changes it.
-string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> passed, List<Expr> args, int k, bool whole) {
-    mut name = ""
-    match operand {
-        Name n => name = n.Id
-        Member m => {
-            if PropertyOf(e, operand) >= 0 {
-                return Fail(line, "mut-at-call", "`{m.Id}` is a property, whose value is no place: after `mut` stands a `mut` variable or a path from one (M7, K7)")
-            }
-
-            return Unsupported(line, "a path of fields after `mut`")
-        }
-        else => return Fail(line, "mut-at-call", "after `mut` stands a `mut` variable or a path from one, not a call result or a literal (M7)")
     }
 
     at = Find(e, name)
-    if at < 0 && PropertyOf(e, operand) >= 0 {
-        return Fail(line, "mut-at-call", "`{name}` is a property, whose value is no place: after `mut` stands a `mut` variable or a path from one (M7, K7)")
-    }
-
-    if at < 0 {
+    if at < 0 || name == "this" {
         return Unsupported(line, "a name after `mut` that names no variable in sight")
     }
 
     v = e.Vars[at]
+    mut type = v.Type
+    mut owners = List<Type>()
+    mut indexes = List<int>()
+    mut once = ""
+    for k in 1..<ids.Count {
+        next = FieldType(e, type, ids[k])
+        if IsNullable(e, type) || IsWeak(type) || (IsClass(e, type) && next != NoType()) {
+            return Unsupported(line, "a path after `mut` through an instance, a `weak` reference or a value that may be `null` (M7, R3, N3)")
+        }
+
+        if next == NoType() || IsClass(e, type) {
+            return Fail(line, "mut-at-call", "`{ids[k]}` is no field of a data value: after `mut` stands a `mut` variable or a path of data fields from one (M7)")
+        }
+
+        r = TheRecord(e, TypeName(type))
+        i = FieldIndex(r, ids[k])
+        if once == "" && r.Fields[i].Body && !r.Fields[i].Mut {
+            once = ids[k]
+        }
+
+        owners.Add(type)
+        indexes.Add(i)
+        type = next
+    }
+
     if IsTaken(v) {
         return TakenChange(line, name, "pass it as `mut`")
     }
@@ -1177,26 +1047,36 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
         return Fail(line, "mut-required", "`{name}` was declared without `mut` and cannot be passed as `mut` (M7)")
     }
 
+    if once != "" {
+        return Fail(line, "mut-required", "`{once}` is a field of the body without `mut`, which its initializer alone gives, and cannot be passed as `mut` (M7, D16)")
+    }
+
     for other in passed {
-        if other == name {
-            return Fail(line, "mut-at-call", "`{name}` is passed as `mut` twice (M7)")
+        if Overlaps(other, path) {
+            return Fail(line, "mut-at-call", "`{path}` is passed as `mut` twice (M7)")
         }
     }
 
-    if IsWeak(v.Type) || IsWeak(p.Type) {
-        return Unsupported(line, "a `weak` reference as a `mut` argument or parameter (R3, M7)")
+    if IsWeak(type) || IsWeak(p.Type) {
+        if !IsWeak(p.Type) {
+            return Unsupported(line, "a `weak` reference as a `mut` argument (R3, M7)")
+        }
+
+        // R3: a `weak` place is read as the strong `T?`, which is no `weak T?`, so that no argument fits such a parameter
+        return Fail(line, "type-mismatch", "{Article(ReadType(e, type))} passed as `mut` where a `mut {TypeName(p.Type)}` is required: a `mut` parameter takes a variable of its own type (M7, T1)")
     }
 
-    if v.Type != p.Type {
-        return Fail(line, "type-mismatch", "{Article(v.Type)} passed as `mut` where a `mut {TypeName(p.Type)}` is required: a `mut` parameter takes a variable of its own type (M7, T1)")
+    if type != p.Type {
+
+        return Fail(line, "type-mismatch", "{Article(type)} passed as `mut` where a `mut {TypeName(p.Type)}` is required: a `mut` parameter takes a variable of its own type (M7, T1)")
     }
 
     if IsState(v) {
         return Unsupported(line, "a `static mut` variable after `mut` (R13)")
     }
 
-    if !whole && Times(e.Stated, name) != 1 {
-        return Unsupported(line, "a `mut` argument of a call inside a larger expression that names its variable once more, or may")
+    if !NothingHeld(e, Altered(name, path, line)) {
+        return Unsupported(line, "a `mut` argument in a statement whose expression this compiler does not walk (M7)")
     }
 
     if v.Depth < e.Kept {
@@ -1204,19 +1084,10 @@ string | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> 
         return Unsupported(line, ArmAssigns())
     }
 
-    // a number, a `bool`, a `char` or a raw pointer another argument reads is copied out of the variable before the call runs, one read from an
-    // item of its list, `xs[0]`, too; a string, a list or a map is borrowed, and the call could end what it reads
-    copied = IsCopied(v.Type)
-    for j in 0..<args.Count {
-        if j != k && !copied && !MutOf(args[j], name) && Mentions(args[j], name) && !IsCopied(ArgumentType(e, Nameless(args[j]))) {
-            return Unsupported(line, "a `mut` argument whose variable another argument of the call names")
-        }
-    }
-
-    // N7: the call changes the variable, so that nothing known of it and of the paths through it holds from the argument on (MutArgumentRead)
-    EndNarrowing(e, v.Slot)
+    // N7: the call changes the place, so that nothing known of it and of the paths through it holds from the argument on (MutArgumentRead)
     v.Read = true
-    return v.Slot
+    EndNarrowing(e, "{v.Slot}{After(path, name.Bytes.Count)}")
+    return Route(v.Slot, owners, indexes)
 }
 
 // The functions of the runtime's IR stage 1 calls beside those `Runtime` names, by their names or the start of their names: the count

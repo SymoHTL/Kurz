@@ -265,9 +265,9 @@ Function | Fail Fitting(Emit e, Call c, List<Function> among, int skip) {
     for a in c.Args {
         operand = Unmarked(a)
         mut type = WeighedPlace(e, operand)
-        if Find(e, Root(operand)) >= 0 && MutOf(Nameless(a), Root(operand)) {
-            // M7: a `mut` argument is the variable, of the type it was declared with, whatever a test showed
-            type = e.Vars[Find(e, Root(operand))].Type
+        if AfterMut(a) != null && PlaceType(e, operand) != NoType() {
+            // M7: a `mut` argument is the place, of the type it was declared with, whatever a test showed
+            type = PlaceType(e, operand)
         }
 
         mut whole = false
@@ -675,7 +675,6 @@ Type CallGives(Emit e, Call c) {
 // F1, K7: the call of a function of the file, each argument given as its parameter takes it, after `first`, the instance a method
 // takes as `this`, read before them, where the function is a method (Arranged, CalledWith).
 Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
-    whole = e.Whole
     e.Whole = false
     mut skip = 0
     mut parts = List<string>()
@@ -696,7 +695,7 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         }
     }
 
-    placed = Arranged(e, f, args, skip, c.Line, whole)
+    placed = Arranged(e, f, args, skip, c.Line)
     for k in skip..<f.Params.Count {
         parts.Add(placed[k])
     }
@@ -706,11 +705,13 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
 
 // D11, F12: the arguments of a call at `line`, in the order written, then the default of each parameter the call leaves out, read outside
 // the class around the call: for each parameter after the first `skip` the type and the IR of what it is given, as the call's IR writes
-// them. M7: a `mut` parameter takes the place of the variable after `mut` (MutArgument), and `mut` stands before its argument and before
-// no other, else `mut-at-call` at the argument's line, after the argument's type, as the C# checker reads them; `whole` says whether the
-// call is its statement whole.
-List<string> | Fail Arranged(Emit e, Function f, List<Expr> args, int skip, int line, bool whole) {
+// them. M7: a `mut` parameter takes the place after `mut` (MutArgument), and `mut` stands before its argument and before no other, else
+// `mut-at-call` at the argument's line, after the argument's type, as the C# checker reads them. The place of a path is found once every
+// argument ran, a block on it copied where another value holds it (WritablePath), so that the place of the first of two paths of one
+// variable, `Two(mut p.A, mut p.B)`, stays where the second is found, as the C# emitter's `WritablePath` of a `mut` argument finds it.
+List<string> | Fail Arranged(Emit e, Function f, List<Expr> args, int skip, int line) {
     mut passed = List<string>()
+    mut routes = Map<int, Route>()
     found = Matched(line, args, f.Params, skip)
     given = found.Args
     owner = e.Class
@@ -739,7 +740,7 @@ List<string> | Fail Arranged(Emit e, Function f, List<Expr> args, int skip, int 
 
         value = Given(e, operand, p.Type)
         e.Class = owner
-        if !Assignable(e, value.Type, p.Type) {
+        if !Assignable(e, value.Type, p.Type) && !(marked && p.Mut) {
             return Unsupported(line, "an argument of another type than its parameter's")
         }
 
@@ -752,13 +753,21 @@ List<string> | Fail Arranged(Emit e, Function f, List<Expr> args, int skip, int 
         }
 
         if marked {
-            place = MutArgument(e, operand, LineOf(given[k]), p, passed, given, k, whole)
-            passed.Add(Root(operand))
-            placed[found.Places[k]] = "ptr {place}"
+            routes[found.Places[k]] = MutArgument(e, operand, LineOf(given[k]), p, passed)
+            passed.Add(PathWritten(operand))
         } else {
             converted = Convert(e, value, p.Type)
             placed[found.Places[k]] = "{Passed(e, f, p.Type)} {converted.Ir}"
         }
+    }
+
+    for k, route in routes {
+        mut place = route.Slot
+        if route.Owners.Count > 0 {
+            place = WritablePath(e, route.Slot, route.Owners, route.Indexes, true).Place
+        }
+
+        placed[k] = "ptr {place}"
     }
 
     return placed
@@ -961,23 +970,12 @@ string BodyFields(Emit e, Record r, string made, int line, bool over) {
 // `assign-immutable` (D16), as the C# checker's `CheckWith` reads them; a field given twice is not read. The value read is
 // borrowed while the fields' values run, as a field read is, and the copy counts the fields it keeps after them: nothing changes the
 // variable it is read from in the statement but the place `this` of a `mut` method is, whose fields are read with a count of their
-// own (Placed), since a function reaches no variable of its caller (F16), a `mut` argument stands only
-// where the statement's expression names its variable nowhere else (MutArgument), a method changes the fields of its instance,
-// read with a count of their own (InstanceField), and no variable, and an arm of a postfix `else` inside the expression assigns no
-// counted place declared before it (ArmAssigns, M7); a value that changes the list or the map the value is read from through its
-// `mut` variable, `xs[1] with { Key = xs.RemoveAt(0).Key }`, which the C# checker refuses as `changed-while-held` (M7), is not read.
+// own (Placed), since a function reaches no variable of its caller (F16), a value that changes the variable the copied one is read
+// from, `xs[1] with { Key = xs.RemoveAt(0).Key }`, is `changed-while-held` (M7, NothingHeld), a method changes the fields of its
+// instance, read with a count of their own (InstanceField), and no variable, and an arm of a postfix `else` inside the expression
+// assigns no counted place declared before it (ArmAssigns, M7).
 Value | Fail EmitWith(Emit e, Call w) {
     names = w.Callee.Split(" ")
-    root = ChainRoot(w.Args[0])
-    held = Find(e, root)
-    if root != "" && held >= 0 && e.Vars[held].Mut {
-        for k in 1..<w.Args.Count {
-            if ChangesHeld(w.Args[k], root) {
-                return Unsupported(LineOf(w.Args[k]), "a value of `with` that changes the list or the map whose `mut` variable the copied value is read from, which the C# checker reads by M7")
-            }
-        }
-    }
-
     target = Evaluate(e, w.Args[0], NoType())
     if IsNullable(e, target.Type) {
         return Fail(w.Line, "nullable-unchecked", "{Article(target.Type)} copied by `with` without a check (N2)")

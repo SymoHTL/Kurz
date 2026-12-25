@@ -935,9 +935,10 @@ where it is, in a hole with a format too (A4, X13); a string's `IndexOf` and a l
 value under an
 operator, as a condition, an index, the target of a member, the collection of a `for` and where the type it makes nullable
 stands, which is `nullable-unchecked` at that line (N2); and a `mut` parameter of every type,
-passed by a `mut` variable marked `mut`, `line = base + Step(mut at)`, at a call that is the statement, or that stands in the value
-a statement prints, assigns, declares a variable with or returns or in the condition of an `if` or a `while`, among calls, members and operators that name
-the variable nowhere else (M7); a `mut` argument in any other place and a `static mut` variable after `mut` are `not supported`. In that subset it finds
+passed by a `mut` variable or a path of fields of `data` values from one marked `mut`, `line = base + Step(mut at)` and
+`Two(mut p.In.A, mut p.In.B)`, in every expression, where the change of a variable whose value the expression around it holds, by a
+`mut` argument or by a member that changes a list or a map, is `changed-while-held`, but for a value it copies, made anew or reads after
+the call (M7); a `static mut` variable after `mut` is `not supported`. In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
 `break-outside-loop`, `enum-number`, `flags-number`, `argument-mismatch`, `constant-overflow`, `constant-divide-by-zero`,
 `narrowing-conversion`, `sign-mix`, `inexact-literal`, `reversed-range`, `unused-variable`, `missing-return`, `union-case-twice`, `union-one-case`,
@@ -1070,8 +1071,7 @@ thrown value whose type's body declares `Text()` and the text of a value that ho
 name of a `flags` type that starts with no capital, a number of a `flags` name that is no literal and no call without arguments,
 past the range of a `long`, followed by an operator, which the C# checker folds, or a call without arguments of a name that is
 no function of the file taking none and giving a value, or that is overloaded, `with` with its `{` on a line after it,
-with a field named twice, with a value on a line after its field's name and with a value that changes the list or the map whose `mut` variable
-the copied value is read from, which the C# compiler refuses as `changed-while-held` (M7), of a class with a base or with classes derived
+with a field named twice and with a value on a line after its field's name, of a class with a base or with classes derived
 from it `prot`, a field in the body and a `static` member, a method with the name of one of a base and other
 parameters, an override whose `mut` parameters are not those of the method it overrides, a field named as a method of a base, a field of the base listed again with another `mut` or passed on to a base with a constructor in its body, a `weak`
 reference to a class with derived classes and one as a map's key, a reference cycle of any class in a program that holds a class with a base, `this` and a method of the instance in
@@ -1104,7 +1104,7 @@ among its cases, a string's `Chars` as a list and a conversion to a `char`, whic
 `Output()` ends, `Input` of a string, the text of an `ExitError` (S18), a case of a union whose number is past 255, a list's
 `IndexOf` of a run of items, a member that changes a list or a map after `?.` or in a chain on a `mut` variable or a path, which
 changes the place the chain names, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map
-on the chain's path or the list or the map whose `mut` variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)`
+on the chain's path or the variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)`
 and `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker refuses as `changed-while-held` (M7), and of a map one
 whose call's target is a list a field of the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, which the C#
 checker reads, a statement of a chain that ends in no call, which the C# compiler
@@ -1132,9 +1132,10 @@ as a text, a time of a
 count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a second method of one name in a `data` type, in an interface or in a class with a base, an interface or a derived class,
 one named `Text` and one beside another that is `static` or `pub` where it is not, an argument of a call of a name with more than one
-function whose type it does not find before it reads it, a path of fields as a `mut` argument, a `mut` argument in a larger expression
-that names its variable once more or may, an arm of the call's own postfix `else` among them where the call is not the statement's whole value or that value goes
-to a field or an item, or whose variable, of another type than a number, a `bool`, a `char` or a raw pointer, another argument of the call names, a `weak` reference as a `mut` argument or parameter, `null` as an argument that leaves more than one function of a name to fit, of a keyword a type slot with a limit, in an optional part or named with no capital, a type slot's name before `.` or `(` or in a hole of a string, a value whose type stage 1 does not find before it reads it in a slot whose type names a type slot, a repeated part, an optional part inside another, more than eight optional parts that change what the template reads, a quoted literal, the quoted token `>>`, `into` in a program of several files, or that ends no pattern or stands in one with a type slot or a name slot its template reads, an entry whose
+function whose type it does not find before it reads it, a path of fields as a `mut` argument that goes through an instance, a value that may be `null` or a
+`weak` reference, that starts at `this` or that is a field named alone, a change of a variable whose value the expression around it holds as a copy that
+counts what it holds, a function's or, in generic code, any, which the C# compiler reads, or gives as the value of a block arm, of a
+`loop` or of a keyword's use, a `weak` reference as a `mut` argument or parameter, `null` as an argument that leaves more than one function of a name to fit, of a keyword a type slot with a limit, in an optional part or named with no capital, a type slot's name before `.` or `(` or in a hole of a string, a value whose type stage 1 does not find before it reads it in a slot whose type names a type slot, a repeated part, an optional part inside another, more than eight optional parts that change what the template reads, a quoted literal, the quoted token `>>`, `into` in a program of several files, or that ends no pattern or stands in one with a type slot or a name slot its template reads, an entry whose
 constant takes code to write, a nullable value and a union's among them, or of a generic type or function, of a `data` type with fields in its body or laid out as a block, a use as an expression after another part of its statement was read, in a header, a hole of a string, the slot of another use or a function's `=>`, with a `break` or a `continue` in its block, with statements that may end before its value, with a value that can hold a function, or of a template that ends in another keyword's use, a use of a keyword in a detached block, a jump in an arm or a lambda in one and a `break` or a `continue` there with a label or a value, a template that reads a name slot before it declares it, one that declares a name slot at its outermost level but for one with `mut` or of an optional part beside a block slot, or assigns one it does not declare or calls a member of it, a label in one with the name of a variable it declares or of a slot that is no expression slot, a slot's or a template's name in a hole that holds a string, a `char` or a `:`, a `break` or a `continue` in a block the template runs in a loop, a keyword's word where no statement starts, a plain block slot in an arm, a lambda or an `attempt` of a template, a template that declares the name of an expression slot, a slot named with a capital or a word of a statement or with a limit, a name a template leaves free that may be a variable or a member's, and a declaration without the grant beside another or beside an error, and the keywords of `std/`, `ToLower` and `ToUpper`, a bare `throw` as an arm of a `match` used as a value, `Substring` given a value that is no number, a list's other
 members, a change
 of a list or a map that no variable holds, a field of a `data` value and a field reached through another field among them, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
@@ -1237,19 +1238,17 @@ over, or count once more where they take a value something else holds; each stat
 lets go of the values made in it that nothing took, the last made first, the end of a block, a `break`, a `continue` and a `return`
 of those its variables hold, and an assignment of the value its place held, after it stores the new one. A parameter, a field read and
 a loop's variable borrow their value, as nothing changes their place while it is in use: a function reaches no variable of the code
-that calls it (F16) and takes a `mut` argument only where the statement's expression is seen to name its variable nowhere else, a
+that calls it (F16), a change of a variable by a `mut` argument or a member while the expression around it holds a value borrowed from
+it is `changed-while-held` (M7, `NothingHeld`), a
 method changes the fields of its instance, whose read takes a count of its own, and no variable, a `mut` method of a `data` type
 changes the place of its value, which the code it calls can reach through an instance that holds it, so that a counted value it
 reads from `this`, the whole value for a call of a method without `mut` among them, and the block a path from `this` passes to a `mut`
 method take a count of their own to the end of the statement, and an arm of a postfix
 `else` inside an expression assigns no place of a counted type, and no field on a path through a block, declared before the arm, and
 passes no such variable as `mut`, and changes no list or map a variable declared before it holds, by a method or a write of an item, all of
-which stage 1 says `not supported` to (M7), a change of the list or the map outside such an arm standing open (issue 844) but for an argument
-of a member's call that changes the list or the map whose `mut` variable the call's target names, `xs.Contains(xs.RemoveAt(0))`,
-or of a chain of `?.` or `?[`, an index after `?[` among them, that changes the list or the map whose `mut` variable the chain starts at,
-`ls[0]?[ls.RemoveAt(1)?.Count ?? 0]`,
-which stage 1 says `not supported` to at the call or at the index, where the C# checker says `changed-while-held` but for the one form of
-a map the list of what stage 1 does not read names (M7, `HeldChange`); an item read takes a
+which stage 1 says `not supported` to (M7), as it does to an argument of a chain of `?.` or `?[`, an index after `?[` among them, that
+changes the variable the chain starts at, `ls[0]?[ls.RemoveAt(1)?.Count ?? 0]`; the block a path after `mut` passes through is copied
+where another value holds it too (`stage1.own.`, issue 646), once every argument ran; an item read takes a
 count of its own; and a literal holds no block. The runtime's
 `retain.string` and `release.string` count a string's block, the standard library's `ListRetain` and `ListRelease` a list's, and
 functions of the module, `stage1.retain.` and `stage1.release.` with the name of the type, the strings and lists a `data`

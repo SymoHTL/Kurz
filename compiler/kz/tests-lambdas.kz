@@ -76,7 +76,7 @@ test "a variable does not change while an argument that can keep a lambda that r
     // the statement after it is free of it, and so is a value that is copied
     check(Verdict("mut xs = [1]\nf = () => xs.Count\nxs.Add(2)\nprint(f())\n") == "ok true")
     check(Verdict("mut n = 1\nmut fs = List<() => int>()\nfs.Add(() => n)\nn = 2\nprint(fs.Count)\n") == "ok true")
-    check(Verdict("int Two(() => int f, int n) => f() + n\nmut xs = [1, 2]\nprint(Two(() => xs.Count, xs.RemoveAt(0)))\n") == "3 not supported")
+    check(Verdict("int Two(() => int f, int n) => f() + n\nmut xs = [1, 2]\nprint(Two(() => xs.Count, xs.RemoveAt(0)))\n") == "3 changed-while-held")
 }
 
 test "a variable's function is called, and no other value (F11, N2)" {

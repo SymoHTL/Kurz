@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1200;
+    private static readonly int Floor = 1233;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1985,6 +1985,132 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         mut kept = 0
         while round < {{rounds}} {
             kept = kept + Pass(round)
+            round = round + 1
+        }
+
+        print(kept)
+        """;
+
+    /// <summary>
+    /// M7, M3, R1: a program stage 1 builds lets go once of every value a call that takes a place as <c>mut</c> reads, changes or leaves,
+    /// under the fenced allocator and behind the count: paths of fields from a variable and from a <c>mut</c> parameter, two and three
+    /// paths of one block that another variable or a field of an instance holds too, a path whose block an argument beside it gives
+    /// another holder, a new string made from the variable before the call changes it, an <c>else</c> whose arm reads the variable, a
+    /// <c>match</c> on a value its arm changes, and an item, an entry and a field given a value whose making changes the list, the map or the
+    /// block they stand in; thirty rounds under the fence and three hundred behind the count, and this compiler's program of it prints the
+    /// same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_once_of_every_value_beside_a_change_by_a_mut_argument()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 1830), ("counted", ListTests.Bytes(), 300, 18300) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Changes(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("changes.kz", Changes(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 18300"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-changes"))));
+    }
+
+    private static string Changes(int rounds) => $$"""
+        data Plain(int N, List<string> Names)
+
+        data Node(int N, List<string> Names, List<string> More, Plain In, Node? Rest)
+
+        data Bad(string Text)
+
+        class Keep(mut Node Held)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(string s) => s.Bytes.Count / 262144
+
+        int Sizes(List<string> of) {
+            mut all = 0
+            for one in of {
+                all = all + Size(one)
+            }
+
+            return all
+        }
+
+        int Put(mut List<string> to, string one) {
+            to.Add(one)
+            return to.Count
+        }
+
+        int Both(mut List<string> left, mut List<string> right, mut int count, int more) {
+            left.Add(Grown("l", 18))
+            right[0] = Grown("r", 18)
+            count = count + more
+            return Sizes(left) + Sizes(right)
+        }
+
+        int Store(Keep to, Node one) {
+            to.Held = one
+            return 1
+        }
+
+        int Passed(mut Node it) {
+            n = Put(mut it.In.Names, Grown("p", 18)) + Put(mut it.Names, Grown("q", 18))
+            it.N = it.N + n
+            return n
+        }
+
+        string Turned(mut string it) {
+            it = Grown("t", 18)
+            return it
+        }
+
+        string | Bad Tried(mut string it, bool good) {
+            it = Grown("u", 18)
+            if good {
+                return it
+            }
+
+            return Bad(it)
+        }
+
+        int Joined(string a, string b) => Size(a) + Size(b)
+
+        mut round = 0
+        mut kept = 0
+        while round < {{rounds}} {
+            same = [Grown("a", 18)]
+            mut x = Node(1, same, same, Plain(2, same), null)
+            first = x
+            kept = kept + Both(mut x.Names, mut x.More, mut x.N, Put(mut x.In.Names, Grown("b", 18)))
+            kept = kept + Sizes(first.Names) + Sizes(x.In.Names) + x.N
+            second = x
+            k = Keep(x)
+            kept = kept + Both(mut x.Names, mut x.In.Names, mut x.In.N, Store(k, x)) + Sizes(k.Held.Names) + Sizes(second.More)
+            kept = kept + Passed(mut x) + Sizes(x.Names) + x.N + x.In.N
+            mut s = Grown("c", 18)
+            kept = kept + Joined("{s}!", Turned(mut s)) + Joined(s.Trim(), Turned(mut s)) + Joined(Turned(mut s), s)
+            kept = kept + Size(Tried(mut s, true) else { Bad b => s }) + Size(Tried(mut s, false) else { Bad b => s })
+            match s {
+                "z" => kept = kept + 1
+                else => {
+                    Turned(mut s)
+                    kept = kept + Size(s)
+                }
+            }
+
+            mut xs = [Grown("d", 18), Grown("e", 18)]
+            xs[Put(mut xs, Grown("f", 18)) - 3] = xs[1]
+            kept = kept + Sizes(xs) + Size("{xs}{xs.RemoveAt(0)}")
+            mut m = Map<string, string>()
+            m["a"] = Grown("g", 18)
+            m["b"] = m.Remove("a") ?? ""
+            k.Held = Node(Put(mut xs, m["b"] ?? ""), xs, xs, x.In, k.Held)
+            kept = kept + Sizes(k.Held.Names) + m.Count
             round = round + 1
         }
 

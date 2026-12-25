@@ -559,7 +559,7 @@ void OtherBody(Emit e, string key) {
         return
     }
 
-    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "parse.text", "variable.text", "hex.text", "copy", "drop", "bodies", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "parse.text", "variable.text", "hex.text", "copy", "own", "drop", "bodies", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -673,8 +673,13 @@ void KindBody(Emit e, string kind, Type type) {
         return
     }
 
-    if kind == "copy" {
-        CopyBody(e, type)
+    if kind == "copy" || kind == "own" {
+        if kind == "copy" {
+            CopyBody(e, type)
+        } else {
+            OwnBody(e, type)
+        }
+
         Close(e, "define internal ptr {name}(ptr %a0) \{")
         return
     }
@@ -837,6 +842,19 @@ void CopyBody(Emit e, Type type) {
     }
 
     Line(e, "  ret ptr {copy}")
+}
+
+// M7 (issue 646, "Copy if shared"): the block the place holds made the place's own: one with one count, which the place alone holds, as it
+// is, and any other a copy put into the place, as the C# emitter's `OwnDataBlock` writes it.
+void OwnBody(Emit e, Type type) {
+    held = Got(e, "load ptr, ptr %a0")
+    alone = Label(e)
+    shared = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {Got(e, "load i64, ptr {held}")}, 1")}, label %{alone}, label %{shared}")
+    Open(e, alone)
+    Line(e, "  ret ptr {held}")
+    Open(e, shared)
+    Line(e, "  ret ptr {Copied(e, type, held, "%a0")}")
 }
 
 // R1: the work lists of the blocks let go of, each a global of the thread's own, and the function that works them off, as the C#

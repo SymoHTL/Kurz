@@ -125,7 +125,7 @@ bool NamesFolder(Emit e, string name, int line) => name != "" && e.Uses.Contains
 
 // F10, F9: `sys.Write(1, p, n)`, a call of a function of a folder: `unknown-name` for one it does not declare, `not-visible` for one
 // without `pub`, else the one of its name, or of several the one its arguments pick (F13).
-Value | Fail FolderCall(Emit e, Call m, string folder, bool whole) {
+Value | Fail FolderCall(Emit e, Call m, string folder) {
     name = After(m.Callee, 1)
     mut args = List<Expr>()
     for k in 1..<m.Args.Count {
@@ -163,7 +163,6 @@ Value | Fail FolderCall(Emit e, Call m, string folder, bool whole) {
         f = Fitting(e, call, visible, 0)
     }
 
-    e.Whole = whole
     return Called(e, call, f, args, "")
 }
 

@@ -396,7 +396,7 @@ Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<
 
     mut place = v.Slot
     if path.Count > 0 {
-        found = WritablePath(e, v.Slot, owners, indexes)
+        found = WritablePath(e, v.Slot, owners, indexes, false)
         place = found.Place
         if self {
             // R1: the block the place stands in, held to the end of the statement: the value of `this` may be given another while the
