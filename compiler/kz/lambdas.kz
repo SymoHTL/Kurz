@@ -646,34 +646,51 @@ void Dropped(Emit e, int taken) {
 Value | Fail MemberCall(Emit e, Call c) {
     taken = e.Takes.Count
     v = EmitMemberCall(e, c)
-    at = Find(e, Root(c.Args[0]))
-    if e.Takes.Count == 0 || at < 0 || !e.Vars[at].Mut || !ChangesTarget(e, c, e.Vars[at].Type) {
+    // M5: the variable whose list or map the call changes, by its name or at the end of a path of fields of `data` values (PathEnd)
+    end = PathEnd(e, c.Args[0])
+    mut path = Root(c.Args[0])
+    if end != NoType() {
+        path = PathWritten(c.Args[0])
+    }
+
+    at = Find(e, path.Split(".")[0])
+    if e.Takes.Count == 0 || at < 0 || !e.Vars[at].Mut {
+        return v
+    }
+
+    // the type of what the call changes: the list or the map at the end of the path, else the variable's, past its `null` (N2)
+    mut changed = NonNull(e, e.Vars[at].Type)
+    if end != NoType() {
+        changed = NonNull(e, end)
+    }
+
+    if !ChangesTarget(e, c, changed) {
         return v
     }
 
     root = e.Vars[at]
     for i in 0..<e.Takes.Count {
         if e.Takes[i] == root.Slot {
-            if i < taken || (!IsList(root.Type) && !IsMap(root.Type)) {
+            if i < taken || (!IsList(root.Type) && !IsMap(root.Type) && end == NoType()) {
                 return Unsupported(c.Line, "a change of a variable that a lambda in the same expression reads (M7, F15)")
             }
 
-            return Fail(c.Line, "changed-while-held", "a lambda that reads `{root.Id}` is still in use while `{After(c.Callee, 1)}` changes `{root.Id}`, and {Article(root.Type)} is not copied: copy it into a variable of its own on a line before (M7)")
+            return Fail(c.Line, "changed-while-held", "a lambda that reads `{root.Id}` is still in use while `{After(c.Callee, 1)}` changes `{path}`, and {Article(root.Type)} is not copied: copy it into a variable of its own on a line before (M7)")
         }
     }
 
     return v
 }
 
-// M5, M9, D16: whether a call of a member can change the value its target names, of a variable of the type `root`: a member of a list or a
+// M5, M9, D16: whether a call of a member can change the value its target names, of the type `held`: a member of a list or a
 // map that changes it, or a `mut` method of a `data` value.
-bool ChangesTarget(Emit e, Call c, Type root) {
+bool ChangesTarget(Emit e, Call c, Type held) {
     name = c.Callee
-    if name == ".Add" || name == ".AddRange" || name == ".Insert" || name == ".RemoveAt" || name == ".Remove" || name == ".Clear" || name == ".Reverse" || (IsList(root) && IsSort(After(name, 1))) {
+    if name == ".Add" || name == ".AddRange" || name == ".Insert" || name == ".RemoveAt" || name == ".Remove" || name == ".Clear" || name == ".Reverse" || (IsList(held) && IsSort(After(name, 1))) {
         return true
     }
 
-    return name.StartsWith(".") && MutMethod(e, root, After(name, 1))
+    return name.StartsWith(".") && MutMethod(e, held, After(name, 1))
 }
 
 // F7, F11: the body of a lambda and its end; where no type around it gives the result, `e.Returns` is NoType before it and the result

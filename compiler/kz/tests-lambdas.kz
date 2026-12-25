@@ -73,10 +73,18 @@ test "a variable does not change while an argument that can keep a lambda that r
     check(Verdict("int Count(() => int f) => f()\nmut xs = List<int>()\nxs.Add(Count(() => xs.Count))\nprint(xs)\n") == "ok true")
     // a type argument that is a function counts, stored or not
     check(Verdict("data Tag<T>(int Id)\nTag<() => int> Mark(() => int f) => Tag<() => int>(f())\nmut ts = List<Tag<() => int>>()\nts.Add(Mark(() => ts.Count))\nprint(ts.Count)\n") == "4 changed-while-held")
+    // a list at the end of a path of data fields is the variable's too, and one a field of an instance holds is not
+    check(Verdict("data B(List<() => int> Fs)\nmut b = B(List<() => int>())\nb.Fs.Add(() => b.Fs.Count)\n") == "3 changed-while-held")
+    check(Verdict("mut List<() => int>? fs = List<() => int>()\nfs?.Add(() => fs?.Count ?? 0)\n") == "2 changed-while-held")
+    check(Verdict("int Call(() => int f) => f()\nclass Box \{\n    pub mut List<int> Ns = [1]\n}\nmut b = Box()\nb.Ns.Add(Call(() => b.Ns.Count))\n") == "ok true")
     // the statement after it is free of it, and so is a value that is copied
     check(Verdict("mut xs = [1]\nf = () => xs.Count\nxs.Add(2)\nprint(f())\n") == "ok true")
     check(Verdict("mut n = 1\nmut fs = List<() => int>()\nfs.Add(() => n)\nn = 2\nprint(fs.Count)\n") == "ok true")
     check(Verdict("int Two(() => int f, int n) => f() + n\nmut xs = [1, 2]\nprint(Two(() => xs.Count, xs.RemoveAt(0)))\n") == "3 changed-while-held")
+    // the function a variable or a field holds keeps its arguments to its call, as one called by its name does
+    check(Verdict("f = (List<int> a, int b) => a.Count + b\nmut xs = [1, 2]\nprint(f(xs, xs.RemoveAt(0)))\n") == "3 changed-while-held")
+    check(Verdict("data B((List<int>, int) => int F)\nb = B((a, n) => a.Count + n)\nmut xs = [1, 2]\nprint(b.F(xs, xs.RemoveAt(0)))\n") == "4 changed-while-held")
+    check(Verdict("f = (int a, int b) => a + b\nmut xs = [1, 2]\nprint(f(xs[0], xs.RemoveAt(0)))\n") == "ok true")
 }
 
 test "a variable's function is called, and no other value (F11, N2)" {

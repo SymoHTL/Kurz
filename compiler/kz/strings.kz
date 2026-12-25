@@ -575,7 +575,7 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
     change = After(m.Callee, 1)
     if ((IsList(target.Type) && IsChange(change)) || (IsMap(target.Type) && (change == "Remove" || change == "Clear"))) && PropertyOf(e, m.Args[0]) >= 0 {
         // K7, M5: a change of the value a property gives, `mut-required` after its arguments
-        link = MutChainCall(e, m, false, change, target.Type)
+        link = MutChainCall(e, m, change, target.Type)
         return link.Value
     }
 

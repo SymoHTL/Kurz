@@ -925,8 +925,9 @@ and `null` where that is, a value of its own that holds a count of its own, `typ
 member after them read from a nullable one `nullable-unchecked` unless the flow shows its path not null, and a test of the chain
 showing every path on its way not null (N5, N3), and a call of a member after `?.` and in such a chain, `a?.M(x)`, `null` where the
 value before it is, its arguments run only where that is not, the same call on the value's case otherwise, its result made nullable,
-a `void` one as a statement, a test of it showing nothing of its way, `mut-required` for a member that changes a list or a map of a
-call's value or of a variable without `mut` (M5), the call ending what was known of a path a call can change (N9), and a result of a
+a `void` one as a statement, a test of it showing nothing of its way, one that changes a list or a map changing it in the place the
+chain names, a variable or a path of fields, which the chain's test holds no count of (N5, M3), `mut-required` for one of a
+call's value or through a variable without `mut` (M5), the call ending what was known of a path a call can change (N9), and a result of a
 union of outcomes that the subject of `match` keeps whole, `null` added among its cases (O4), as the C#
 compiler reads and emits them; what the flow shows of a variable of a nullable type and of a path of fields from one, a field named
 alone in a method among them, which it reads as its type without `null` where
@@ -1114,8 +1115,8 @@ them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
 among its cases, a string's `Chars` as a list and a conversion to a `char`, which the C# compiler does not read either, `string.Join` of other than a string or a `char` and a list of strings, a `Command` other than one chain that
 `Output()` ends, `Input` of a string, the text of an `ExitError` (S18), a case of a union whose number is past 255, a list's
-`IndexOf` of a run of items, a member that changes a list or a map after `?.` or in a chain on a `mut` variable or a path, which
-changes the place the chain names, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map
+`IndexOf` of a run of items, a member that changes a list or a map after `?.` or in a chain, of an item, of an entry, of a field a method of a
+`data` type names alone or on a path through one of them, through a call's value or through a `weak` reference, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map
 on the chain's path or the variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)`
 and `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker refuses as `changed-while-held` (M7), and of a map one
 whose call's target is a list a field of the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, which the C#

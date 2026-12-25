@@ -727,15 +727,15 @@ Link | Fail ChainCall(Emit e, Call c, bool keep) {
     mut from = NoType()
     if conditional {
         id = After(c.Callee, 2)
+    }
+
+    if ChangesPlace(e, WithoutMarks(target), id) {
+        return ChainChange(e, c, id, keep)
+    }
+
+    if conditional {
         whole = Tested(e, target)
-        if !IsNullable(e, whole.Type) {
-            if whole.Type == VoidType() || whole.Type == NoType() || IsUnion(whole.Type) {
-                return Unsupported(c.Line, "`?.` after a value of a union or of a call with no value")
-            }
-
-            return Fail(c.Line, "type-mismatch", "`?.` needs a nullable left side; {Article(whole.Type)} is not one (N5)")
-        }
-
+        Askable(e, whole, c.Line)
         from = NonNull(e, whole.Type)
     } else {
         before = ChainLink(e, target)
@@ -748,7 +748,7 @@ Link | Fail ChainCall(Emit e, Call c, bool keep) {
     }
 
     if (IsList(from) && IsChange(id)) || (IsMap(from) && (id == "Remove" || id == "Clear")) {
-        return MutChainCall(e, c, conditional, id, from)
+        return MutChainCall(e, c, id, from)
     }
 
     stop = Label(e)
@@ -758,7 +758,14 @@ Link | Fail ChainCall(Emit e, Call c, bool keep) {
     Line(e, "  br i1 {none}, label %{stop}, label %{go}")
     Open(e, go)
     Enter(e)
-    mut made = MemberCallOn(e, Call(c.Line, ".{id}", c.Args), Payload(e, whole, from))
+    made = MemberCallOn(e, Call(c.Line, ".{id}", c.Args), Payload(e, whole, from))
+    return ChainMade(e, c, made, keep, stop, done)
+}
+
+// N5: the end of a call in a chain, in the region the call was made in: its value made nullable, or `null` from the label `stop`, where
+// the chain stopped, and nothing of a `void` call; `keep` as ChainCall takes it.
+Link | Fail ChainMade(Emit e, Call c, Value call, bool keep, string stop, string done) {
+    mut made = call
     // N9: as EmitCall reads a call; the mark is taken off here, since a chain is read where no EmitCall is too (ChainLink)
     quiet = e.Quiet
     e.Quiet = false
@@ -803,11 +810,11 @@ Link | Fail ChainCall(Emit e, Call c, bool keep) {
     return Link(Value(result, Got(e, "load {Ir(result)}, ptr {slot}"), false), called)
 }
 
-// N5, M5: a member that changes a list or a map after `?.` or in a chain, its count of arguments and their types read first, as
-// EmitListCall and EmitMapCall read them: after `?.` on a call's value or on a variable without `mut`, and after a call of the chain,
-// it is `mut-required`, since no `mut` variable reaches the value, as the C# checker's `ChainReceiver` and `MutPlace` read it; on a
-// place it changes the place the chain names, which stage 1 does not read.
-Link | Fail MutChainCall(Emit e, Call c, bool conditional, string id, Type from) {
+// N5, M5: a member that changes a list or a map after `?.` or in a chain that starts at no place this compiler changes, its count of
+// arguments and their types read first, as EmitListCall and EmitMapCall read them: of a call's value it is `mut-required`, since no `mut`
+// variable reaches the value, as the C# checker's `ChainReceiver` and `MutPlace` read it; of an item of a list, an entry of a map and a
+// path through one or through a call's value it is not read. A change on a variable or a path of fields is ChainChange's.
+Link | Fail MutChainCall(Emit e, Call c, string id, Type from) {
     count = c.Args.Count - 1
     if IsList(from) {
         item = ItemType(e, from)
@@ -842,15 +849,8 @@ Link | Fail MutChainCall(Emit e, Call c, bool conditional, string id, Type from)
     }
 
     mut placeless = false
-    mut unchangeable = ""
     match c.Args[0] {
         Call k => placeless = !k.Callee.StartsWith("[") && !k.Callee.StartsWith("?[")
-        Name n => {
-            at = Find(e, n.Id)
-            if conditional && at >= 0 && !e.Vars[at].Mut {
-                unchangeable = n.Id
-            }
-        }
         else => placeless = false
     }
 
@@ -858,15 +858,105 @@ Link | Fail MutChainCall(Emit e, Call c, bool conditional, string id, Type from)
         return Fail(c.Line, "mut-required", "`{id}` changes the {kind} it is called on, and only a value reachable through a `mut` variable changes (M5)")
     }
 
-    if unchangeable != "" && IsTaken(e.Vars[Find(e, unchangeable)]) {
-        return TakenChange(c.Line, unchangeable, "change it")
+    return Unsupported(c.Line, "a member that changes a list or a map after `?.` or in a chain, of an item, of an entry or on a path through one or through a call's value (N5, M5)")
+}
+
+// N5: an expression without the marks of `?.` on its way, `a.B.C` for `a?.B.C`.
+Expr WithoutMarks(Expr x) {
+    mut Expr plain = x
+    match x {
+        Member m => plain = Member(m.Line, WithoutMarks(m.Target), Bare(m.Id))
+        else => plain = x
     }
 
-    if unchangeable != "" {
-        return Fail(c.Line, "mut-required", "`{id}` changes the {kind} it is called on, and `{unchangeable}` was declared without `mut` (M5)")
+    return plain
+}
+
+// N5: a value a chain asks whether it is `null`, without marks, and the line of the `?.` after it.
+data Question(Expr Value, int Line)
+
+// N5: the values before the `?.` on an expression's way, the first the chain asks first.
+List<Question> Questions(Expr x) {
+    mut asked = List<Question>()
+    match x {
+        Member m => {
+            asked = Questions(m.Target)
+            if m.Id.StartsWith("?") {
+                asked.Add(Question(WithoutMarks(m.Target), m.Line))
+            }
+        }
+        else => {
+        }
     }
 
-    return Unsupported(c.Line, "a member that changes a list or a map after `?.` or in a chain of `?.` or `?[`, which changes the place the chain names (N5, M5)")
+    return asked
+}
+
+// N5, M5: whether the member `id` changes the list or the map a path ends at, a variable's, a field's of an instance or one a path of
+// fields of `data` values reaches: a place ListPlace finds.
+bool ChangesPlace(Emit e, Expr plain, string id) {
+    end = PathEnd(e, plain)
+    if IsChange(id) && (IsList(end) || ListOwner(e, plain) != "") {
+        return true
+    }
+
+    return (id == "Remove" || id == "Clear") && (IsMap(end) || MapOwner(e, plain) != "")
+}
+
+// N5, M5: `a?.Items.Add(x)`: each value before a `?.` is tested in its place, in a region of its own, so that no count the test took is
+// held where the change runs and a block no other value holds is changed where it is (M3), and is known not `null` behind the test (N3);
+// the rest is the same change without the marks, whose place is taken after its arguments, `nullable-unchecked` where a call among them
+// ended what the test showed (N9), as the C# emitter's `EmitChainCall` and the C# checker's `ChainReceiver` read it. What the chain
+// showed holds for no statement after it.
+Link | Fail ChainChange(Emit e, Call c, string id, bool keep) {
+    plain = WithoutMarks(c.Args[0])
+    mut asked = Questions(c.Args[0])
+    if c.Callee.StartsWith("?.") {
+        asked.Add(Question(plain, c.Line))
+    }
+
+    stop = Label(e)
+    done = Label(e)
+    mut shown = List<string>()
+    for q in asked {
+        path = PathOf(e, q.Value)
+        Enter(e)
+        whole = Tested(e, q.Value)
+        Askable(e, whole, q.Line)
+        none = Got(e, "icmp eq i8 {Tag(e, whole)}, {TagOf(e, NullType())}")
+        Leave(e)
+        go = Label(e)
+        Line(e, "  br i1 {none}, label %{stop}, label %{go}")
+        Open(e, go)
+        if !e.Known.ContainsKey(path) {
+            e.Known[path] = PathKind(e, q.Value)
+            shown.Add(path)
+        }
+    }
+
+    mut args = c.Args
+    args[0] = plain
+    Enter(e)
+    made = MemberCall(e, Call(c.Line, ".{id}", args))
+    link = ChainMade(e, c, made, keep, stop, done)
+    for path in shown {
+        e.Known.Remove(path)
+    }
+
+    return link
+}
+
+// N5: `?.` stands after a value whose type has a `null`, else `type-mismatch`.
+void | Fail Askable(Emit e, Value whole, int line) {
+    if IsNullable(e, whole.Type) {
+        return
+    }
+
+    if whole.Type == VoidType() || whole.Type == NoType() || IsUnion(whole.Type) {
+        return Unsupported(line, "`?.` after a value of a union or of a call with no value")
+    }
+
+    return Fail(line, "type-mismatch", "`?.` needs a nullable left side; {Article(whole.Type)} is not one (N5)")
 }
 
 // R1: whether a value of the type is held whole where it is read, with nothing borrowed: a number, a `bool`, a `char` or a raw pointer.

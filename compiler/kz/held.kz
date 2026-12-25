@@ -78,8 +78,13 @@ string AlteredBy(Call c, Altered change) {
         }
     }
 
-    if c.Callee.StartsWith(".") && c.Line == change.Line && PathWritten(c.Args[0]) == change.Path {
-        member = After(c.Callee, 1)
+    // N5: a member after `?.` or in a chain changes the place the chain names without its marks (ChainChange)
+    if (c.Callee.StartsWith(".") || c.Callee.StartsWith("?.")) && c.Line == change.Line && PathWritten(WithoutMarks(c.Args[0])) == change.Path {
+        mut member = After(c.Callee, 1)
+        if c.Callee.StartsWith("?.") {
+            member = After(c.Callee, 2)
+        }
+
         if IsChange(member) || IsSort(member) || member == "Remove" {
             return "`{member}` changes `{change.Path}`"
         }

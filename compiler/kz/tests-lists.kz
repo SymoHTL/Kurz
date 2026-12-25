@@ -87,6 +87,10 @@ test "a list or a map at the end of a path of data fields is changed in its plac
     check(Verdict("{given}p.L.Add(2)\nprint(p.L)\n") == "5 mut-required" && Verdict("{given}p.L[0] = 2\nprint(p.L)\n") == "5 assign-immutable")
     // M7: the list is in use while the call beside it changes it
     check(Verdict("data P(List<int> L)\nint Two(List<int> a, int b) => a.Count + b\nmut p = P([1])\nprint(Two(p.L, p.L.RemoveAt(0)))\n") == "4 changed-while-held")
+    // M7, F15: a sort whose function reads the variable the path starts from, and one whose function does not
+    sorted = "data P(List<int> L)\nmut p = P([3, 1])\nn = 2\np.L.SortBy(x => HERE)\nprint(p)\n"
+    check(Verdict(sorted.Replace("HERE", "p.L.Count % n")) == "4 changed-while-held" && Verdict(sorted.Replace("HERE", "x % n")) == "ok true")
+    check(Verdict("mut List<int>? xs = [3, 1]\nif xs != null \{\n    xs.SortBy(x => Size(xs))\n}\nint Size(List<int>? l) => 1\n") == "3 changed-while-held")
     // a path through an instance is not read
     check(Verdict("data P(List<int> L)\nclass Box(mut P Held)\nb = Box(P([1]))\nb.Held.L.Add(1)\nprint(b.Held)\n") == "4 not supported")
 }
