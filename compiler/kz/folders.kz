@@ -117,7 +117,7 @@ Function FolderTyped(Emit e, Function f) {
         result = NoType()
     }
 
-    return Function(f.Line, result, f.Id, parameters, f.Body, f.Pub, false)
+    return Function(f.Line, result, f.Id, parameters, f.Body, f.Pub, false, f.Bound)
 }
 
 // Whether a name before a `.` on the line is a folder its file uses, where no variable has the name.

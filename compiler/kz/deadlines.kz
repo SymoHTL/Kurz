@@ -1,0 +1,239 @@
+// ---- deadlines (U36 to U45) -----------------------------------------------------------------------------------------------
+
+// U40: whether the statement that starts with the name `within` is a block of it: an expression read as a condition follows the word, and a
+// `{` that, on the line where it ends or after line ends alone; else the word is a name, whose statement the parser reads as another's. An
+// expression after the word that this compiler does not read leaves the two apart undecided, and is not read.
+bool | Fail OpensDeadline(Cursor c) {
+    after = PeekAt(c, 1)
+    if Ends(after) || IsSign(after, "=") || IsSign(after, ".") || IsSign(after, "?.") {
+        return false
+    }
+
+    from = c.Pos
+    last = c.Last
+    headers = c.Headers
+    Take(c)
+    mut failed = Fail(0, "syntax", "")
+    match ParseHeader(c) {
+        Expr => failed = Fail(0, "syntax", "")
+        Fail f => failed = f
+    }
+
+    opens = failed.Line == 0 && IsSign(PeekAt(c, NewlinesAt(c, 0)), "\{")
+    c.Pos = from
+    c.Last = last
+    c.Headers = headers
+    if failed.Line > 0 && failed.Id == "" {
+        return failed
+    }
+
+    return opens
+}
+
+// U38: `within d { ... }`, whose `{` on a line after the bound's is `braces-required` (U40).
+Stmt | Fail ParseDeadline(Cursor c) {
+    word = Take(c)
+    bound = ParseHeader(c)
+    body = ParseBlockAfter(c, c.Last)
+    return Deadline(word.Line, bound, body)
+}
+
+// U39, U41: whether an expression is a call a clause `within d` may stand after, one that has no clause: what a sign makes and the pseudo calls
+// of the parser are none.
+bool TakesClause(Expr x) => match x {
+    Call k => !k.Callee.StartsWith("[") && !k.Callee.StartsWith("?[") && !k.Callee.StartsWith("within ") && !k.Callee.StartsWith("as ") && !IsWith(k.Callee) && k.Callee != "duration"
+    else => false
+}
+
+// U39, U41: the clause of a call, `within` and a unary expression, read as the call of `within ` with the call and its bound.
+Expr | Fail ParseClause(Cursor c, Expr call) {
+    Take(c)
+    bound = ParseUnary(c)
+    return Call(LineOf(call), "within ", [call, bound])
+}
+
+// U41: the clause of a declaration, whose operand is a number literal alone, its sign included, `true` where the declaration has none.
+Expr | Fail ParseDeclaredBound(Cursor c) {
+    if !IsWord(Peek(c), "within") {
+        return Truth(0, true)
+    }
+
+    Take(c)
+    bound = PolicyValue(c, "a number literal after `within`, `within 2s` (U41)")
+    after = Peek(c)
+    if !IsSign(after, "=>") && !IsSign(after, "\{") && !Ends(after) && after.Kind != Tk.Word {
+        return Fail(after.Line, "syntax", "the body after the number literal of `within`, which stands alone (U41)")
+    }
+
+    return bound
+}
+
+// U40, U41: the nanoseconds of a bound, a `duration`: a constant of zero or less is `bound-not-positive`, and one the program computes is
+// tested where it is read, and of zero or less the crash `invalid-input` of the code that runs it, both at the line the bound starts on, while a trace
+// names `line`, the one of the statement or the call the bound belongs to.
+string | Fail BoundValue(Emit e, Expr bound, int line, string of, string rules) {
+    v = Evaluate(e, bound, DurationType())
+    At(e, line)
+    if v.Type == VoidType() {
+        return Fail(LineOf(bound), "syntax", "a call with a `void` success used as a value (O10)")
+    }
+
+    if IsNullable(e, v.Type) {
+        return Fail(LineOf(bound), "nullable-unchecked", "{Article(v.Type)} as {of} without a check (N2)")
+    }
+
+    if v.Type != DurationType() {
+        return Fail(LineOf(bound), "type-mismatch", "{of} is a `duration`, not {Article(v.Type)} (U40)")
+    }
+
+    if v.Fixed {
+        if v.Ir == "0" || v.Ir.StartsWith("-") {
+            return Fail(StartOf(bound), "bound-not-positive", "{of} is zero or less; a bound is positive ({rules})")
+        }
+
+        return v.Ir
+    }
+
+    refused = Label(e)
+    positive = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i64 {v.Ir}, 0")}, label %{positive}, label %{refused}")
+    Open(e, refused)
+    Line(e, "  call void {Fn(e, "rt.common.InvalidBound.")}(i64 {v.Ir}, {Site(e, StartOf(bound))})")
+    Line(e, "  unreachable")
+    Open(e, positive)
+    return v.Ir
+}
+
+// The deadline a block of `within` replaced, a value of the region of its statement that holds no block and that the region's end, and
+// every jump out of it, sets again (Released).
+Type DeadlineType() => Named("deadline")
+
+// U38: `within d { ... }`: its bound read, its deadline set by the runtime's `BlockEnter`, and its body. The deadline it replaced stands first
+// among what the region holds, so that it is set again once every other value is let go of, as the C# emitter's `LetGo` orders the two.
+void | Fail EmitDeadline(Emit e, Deadline d, string exit, string again) {
+    bound = BoundValue(e, d.Bound, d.Line, "the bound of `within`", "U40")
+    before = Got(e, "call i64 {Fn(e, "rt.common.BlockEnter.")}(i64 {bound})")
+    e.Held.Insert(e.Regions[e.Regions.Count - 1], Value(DeadlineType(), before, false))
+    Scoped(e, d.Body, exit, again)
+}
+
+// U39, U41: a call with a clause: one of an actor's method through a reference takes the clause as its last argument (MessageCall), and after
+// any other the clause is `syntax`, once the call's own error, which stands first, is given.
+Value | Fail ClauseCall(Emit e, Call c) {
+    call = CallIn(c.Args[0])
+    bound = c.Args[1]
+    if InChain(c.Args[0]) {
+        return Unsupported(c.Line, "a clause `within` after a call in a chain of `?.` (U39, N5)")
+    }
+
+    if call.Callee.StartsWith(".") && call.Args.Count > 0 && !NamesFolder(e, NameOf(call.Args[0]), call.Line) {
+        target = ArgumentType(e, call.Args[0])
+        if target == NoType() {
+            return Unsupported(c.Line, "a clause `within` after a call on a value whose type is not known before it is read")
+        }
+
+        if IsReference(target) {
+            return MemberCall(e, Call(call.Line, call.Callee, Claused(call.Args, bound)))
+        }
+    }
+
+    EmitCall(e, call)
+    return NoMessage(bound)
+}
+
+Fail NoMessage(Expr bound) => Fail(LineOf(bound), "syntax", "`within` after a call bounds a call of an actor's method through a reference, which waits, and this call is none (U41, U4)")
+
+Fail SentClause(Expr bound) => Fail(LineOf(bound), "syntax", "`within` bounds a call that waits, and a `send` waits for nothing (U41, U6)")
+
+// Whether a message has a bound, and its nanoseconds, as the runtime's `Enqueue` takes them.
+string Bounding(string bound) => bound == "" ? "i1 false, i64 0" : "i1 true, i64 {bound}"
+
+// The arguments of a message with the bound of its clause after them, which MessageCall takes off again.
+List<Expr> Claused(List<Expr> args, Expr bound) {
+    mut all = args
+    all.Add(Call(LineOf(bound), "within ", [bound]))
+    return all
+}
+
+bool IsClause(Expr x) => match x {
+    Call k => k.Callee == "within " && k.Args.Count == 1
+    else => false
+}
+
+// U39: the bound of a waiting call's message, read after its arguments and before its queueing: the one of the call's clause, else the literal of
+// the method's declaration, and "" where neither names one. A bound that runs a call may let go of what an argument was read from, so each
+// argument that holds a block takes a count of its own before it.
+string | Fail MessageBound(Emit e, Function f, List<Expr> clause, List<Value> values, int line) {
+    if clause.Count == 0 {
+        if !IsWritten(f.Bound) {
+            return ""
+        }
+
+        return BoundValue(e, f.Bound, line, "the bound of the declaration's `within`", "U41, U40")
+    }
+
+    bound = clause[0]
+    if MarksMut(bound) {
+        return Unsupported(LineOf(bound), "a bound of `within` that changes a variable (U39, M7)")
+    }
+
+    if Calls(bound) && !UnitOnly(bound) {
+        for v in values {
+            Loose(e, Owned(e, v))
+        }
+    }
+
+    return BoundValue(e, bound, line, "the bound of the call's `within`", "U41, U40")
+}
+
+// Whether an expression passes a variable after `mut` anywhere in it.
+bool MarksMut(Expr x) {
+    match x {
+        Call c => {
+            for a in c.Args {
+                if AfterMut(a) != null {
+                    return true
+                }
+            }
+        }
+        else => {
+        }
+    }
+
+    for part in InnerParts(x) {
+        if MarksMut(part) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// U39, U41: the clauses of the program's declarations: each a positive `duration`, on a `pub` method of an actor alone.
+void | Fail DeclaredBounds(Emit e) {
+    for f in e.Functions {
+        DeclaredBound(e, f)
+    }
+
+    for g in e.Generics {
+        DeclaredBound(e, g.Of)
+    }
+}
+
+void | Fail DeclaredBound(Emit e, Function f) {
+    if !IsWritten(f.Bound) {
+        return
+    }
+
+    if f.Pub && f.Id.Contains(".") && IsActor(e, OwnerOf(f)) {
+        BoundValue(e, f.Bound, f.Line, "the bound of the declaration's `within`", "U41, U40")
+        return
+    }
+
+    mut name = f.Id
+    if name.Contains(".") {
+        name = MemberName(f)
+    }
+
+    return Fail(LineOf(f.Bound), "syntax", "`within` on a declaration bounds the calls of a message, a `pub` method of an actor, and `{name}` is none (U41, U4, U9)")
+}

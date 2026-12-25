@@ -524,8 +524,16 @@ string MessageField(Emit e, string ir, string message, int at) => Got(e, "getele
 
 // U4, U6: a call of a method through a reference, or a `send` of one: its arguments read, copied into the heap of the message, which the
 // runtime makes with nothing run between that and its queueing, so that no crash leaves it, then queued; a call waits for the reply, and
-// takes a result that holds a block out of the heap it came in where that is one of its own.
-Value | Fail MessageCall(Emit e, Call m, Value target, List<Expr> args, bool sent, string written) {
+// takes a result that holds a block out of the heap it came in where that is one of its own. The bound of the call's clause stands after the
+// arguments (Claused).
+Value | Fail MessageCall(Emit e, Call m, Value target, List<Expr> handed, bool sent, string written) {
+    mut args = handed
+    mut clause = List<Expr>()
+    if args.Count > 0 && IsClause(args[args.Count - 1]) {
+        clause.Add(CallIn(args[args.Count - 1]).Args[0])
+        args.RemoveAt(args.Count - 1)
+    }
+
     f = MessageMethod(e, m, TypeName(target.Type), After(m.Callee, 1), args)
     values = Handovers(e, f, args, m.Line)
     CrossingArguments(e, f, args, f.Id, "a message through a reference holds no place of its caller's (U9)", m.Line)
@@ -540,11 +548,17 @@ Value | Fail MessageCall(Emit e, Call m, Value target, List<Expr> args, bool sen
         }
     }
 
-    if !sent {
+    mut bound = ""
+    if sent {
+        if clause.Count > 0 {
+            return SentClause(clause[0])
+        }
+    } else {
         Runs(e, "waits", f.Line, m.Line)
+        bound = MessageBound(e, f, clause, values, m.Line)
     }
 
-    return Messaged(e, f, target.Ir, values, sent, m.Line)
+    return Messaged(e, f, target.Ir, values, sent, bound, m.Line)
 }
 
 Fail ResultDropped(Emit e, Function f, string written, int line) {
@@ -579,7 +593,7 @@ Function | Fail MessageMethod(Emit e, Call m, string owner, string id, List<Expr
     return MethodFor(e, m, f, args, 1)
 }
 
-Value Messaged(Emit e, Function f, string reference, List<Value> values, bool sent, int line) {
+Value Messaged(Emit e, Function f, string reference, List<Value> values, bool sent, string bound, int line) {
     At(e, line)
     types = StateArguments(f)
     count = CountedAmong(e, types)
@@ -619,7 +633,7 @@ Value Messaged(Emit e, Function f, string reference, List<Value> values, bool se
 
     Line(e, "  call void {Fn(e, "rt.common.ReplyWaiter.")}(ptr {reply})")
     Line(e, "  store ptr {reply}, ptr {MessageField(e, ir, message, 2)}")
-    Line(e, "  call void {Fn(e, "rt.common.Enqueue.")}({words}, ptr {message}, i1 false, i64 0, {site})")
+    Line(e, "  call void {Fn(e, "rt.common.Enqueue.")}({words}, ptr {message}, {Bounding(bound)}, {site})")
     Line(e, "  call void {Fn(e, "rt.common.Wait.")}(ptr {reply}, ptr {message}, {site})")
     if f.Type == VoidType() {
         return Value(VoidType(), "", false)
@@ -651,6 +665,13 @@ Value | Fail SendCall(Emit e, Call c) {
         else => return NoCallSent(c.Line)
     }
 
+    // U41: a clause after the call of a `send`, `syntax` once the message's own errors are given
+    mut clause = List<Expr>()
+    if call.Callee == "within " {
+        clause.Add(call.Args[1])
+        call = CallIn(call.Args[0])
+    }
+
     e.Whole = false
     named = FindFunction(e, "{e.Class}.{call.Callee}")
     mut own = ""
@@ -680,10 +701,18 @@ Value | Fail SendCall(Emit e, Call c) {
             return ResultDropped(e, f, written, call.Line)
         }
 
-        return Messaged(e, f, ReferenceTo(e, self.Type, self.Ir).Ir, values, true, call.Line)
+        if clause.Count > 0 {
+            return SentClause(clause[0])
+        }
+
+        return Messaged(e, f, ReferenceTo(e, self.Type, self.Ir).Ir, values, true, "", call.Line)
     }
 
     if InChain(call) && call.Args.Count > 0 && !call.Callee.StartsWith("?[") {
+        if clause.Count > 0 {
+            return Unsupported(c.Line, "a clause `within` after a call in a chain of `?.` (U39, N5)")
+        }
+
         return ChainSend(e, call, c.Line)
     }
 
@@ -700,6 +729,10 @@ Value | Fail SendCall(Emit e, Call c) {
     mut written = After(call.Callee, 1)
     if NameOf(call.Args[0]) != "" {
         written = "{NameOf(call.Args[0])}.{written}"
+    }
+
+    if clause.Count > 0 {
+        args = Claused(args, clause[0])
     }
 
     return MessageCall(e, call, target, args, true, written)

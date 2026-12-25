@@ -191,6 +191,9 @@ data MatchStmt(int Line, Expr Subject, List<MatchArm> Arms)
 data Handle(int Line, Rescue Value)
 // R7: a `raw` block.
 data RawBlock(int Line, Block Body)
+
+// U38: `within d { ... }`, its bound and the block whose waits its deadline bounds.
+data Deadline(int Line, Expr Bound, Block Body)
 // J4: what a use of a keyword stands for, or the use's block where the template runs it: a block of its own scope.
 // `Free` holds the names the template leaves free (J7).
 data Expansion(int Line, Block Body, List<string> Free, bool Reads, List<string> Types, int Given)
@@ -205,12 +208,13 @@ data AsmPiece(int Line, string Text)
 data AsmOperand(int Line, string Id, string Word, bool Listed, List<AsmWord> Words, List<Expr> Values)
 // A word in the parentheses of an operand, `reg`, or a string there, `"eax"`.
 data AsmWord(int Line, string Text, bool Quoted)
-union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw, RawBlock, Expansion, Gives, Asm)
+union Stmt(Print, Run, Assign, SetField, Declare, If, While, For, Break, Continue, Return, MatchStmt, Handle, Throw, RawBlock, Expansion, Gives, Asm, Deadline)
 
 // A parameter, with its default value where it is `Defaulted` (F12).
 data Param(int Line, Type Type, string Id, bool Mut, bool Defaulted = false, Expr Default = Truth(0, false))
 // A function, or a method of a class (K7), named by its class and its name, which takes the instance first as `this`, and called
-// outside its class where it is `pub` (F9). A test has its bound of time (Y16), `true` where it writes none.
+// outside its class where it is `pub` (F9). A test has its bound of time (Y16), and a method of an actor the one its declaration gives the calls
+// of it (U41), `true` where it writes none.
 data Function(int Line, Type Type, string Id, List<Param> Params, Block Body, bool Pub, bool Property, Expr Bound = Truth(0, true))
 
 // A field of a `data` type's primary constructor (D1), or of a class's, which `mut` lets a program assign (K1); or of a `data` type's
@@ -315,6 +319,7 @@ int StatementLine(Stmt s) {
         Handle a => line = a.Line
         Throw a => line = a.Line
         RawBlock a => line = a.Line
+        Deadline a => line = a.Line
         Expansion a => line = a.Line
         Gives a => line = a.Line
         Asm a => line = a.Line

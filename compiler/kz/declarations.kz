@@ -145,6 +145,7 @@ void | Fail Declarations(Emit e) {
     }
 
     ActorMembers(e)
+    DeclaredBounds(e)
     InheritFields(e)
     InheritData(e)
     for r in e.Records {
@@ -223,7 +224,7 @@ void | Fail Declarations(Emit e) {
             return Unsupported(f.Line, "a property that gives a `weak` reference (K7, R3)")
         }
 
-        made = Function(f.Line, result, f.Id, parameters, f.Body, f.Pub, f.Property)
+        made = Function(f.Line, result, f.Id, parameters, f.Body, f.Pub, f.Property, f.Bound)
         OwnC(e, made)
         functions.Add(made)
     }

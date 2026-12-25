@@ -444,7 +444,7 @@ Function | Fail Typed(Emit e, Generic g) {
         names.Add(CopyWord(e, name))
     }
 
-    return Function(f.Line, result, "{f.Id}<{string.Join(", ", names)}>", parameters, f.Body, f.Pub, false)
+    return Function(f.Line, result, "{f.Id}<{string.Join(", ", names)}>", parameters, f.Body, f.Pub, false, f.Bound)
 }
 
 // T19: the type a written generic type names, `Pair<int, string>`, a `data` type of its own that is declared where the program names it

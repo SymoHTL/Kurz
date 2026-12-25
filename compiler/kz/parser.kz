@@ -1135,7 +1135,7 @@ void | Fail DataBody(Cursor c, string type, bool based, mut List<Field> fields, 
                 mut parameters = List<Param>()
                 parameters.Add(Param(f.Line, Named(type), "this", isMut))
                 parameters.AddRange(f.Params)
-                methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false))
+                methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false, f.Bound))
             } else if isPub && (IsWord(marked, "virtual") || IsWord(marked, "override")) {
                 return Unsupported(marked.Line, "`{marked.Text}` before a field of the body of a `data` type (D16, F9)")
             } else if n > 0 && IsName(PeekAt(c, n)) && (PeekAt(c, n + 1).Kind == Tk.Newline || IsSign(PeekAt(c, n + 1), "}") || IsSign(PeekAt(c, n + 1), "=")) {
@@ -1443,7 +1443,7 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
                     overrides.Add(f.Id)
                 }
 
-                methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false))
+                methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false, f.Bound))
             } else if n > 0 && IsName(id) && IsSign(after, "=>") {
                 if isStatic || IsWord(Peek(c), "void") {
                     // K7, O10: the C# checker says `not supported` to both too
@@ -1853,12 +1853,13 @@ Function | Fail ParseFunction(Cursor c) {
 // A function from its parameters on (ParseFunction), a generic one's after its type parameters (ParseGeneric).
 Function | Fail FunctionOf(Cursor c, Token typeToken, Type result, Token name) {
     parameters = ParseParameters(c)
+    bound = ParseDeclaredBound(c)
     t = Peek(c)
     mut items = List<Stmt>()
     if IsSign(t, "\{") {
         Take(c)
         body = ParseBlockBody(c)
-        return Function(typeToken.Line, result, name.Text, parameters, body, false, false)
+        return Function(typeToken.Line, result, name.Text, parameters, body, false, false, bound)
     }
 
     if IsSign(t, "=>") {
@@ -1875,7 +1876,7 @@ Function | Fail FunctionOf(Cursor c, Token typeToken, Type result, Token name) {
             }
         }
 
-        return Function(typeToken.Line, result, name.Text, parameters, Block(items), false, false)
+        return Function(typeToken.Line, result, name.Text, parameters, Block(items), false, false, bound)
     }
 
     if Ends(t) {
@@ -1984,6 +1985,10 @@ Stmt | Fail OtherStatement(Cursor c) {
 
     if word == "use" {
         return ParseUse(c)
+    }
+
+    if word == "within" && OpensDeadline(c) {
+        return ParseDeadline(c)
     }
 
     if word == "raw" {
@@ -2150,7 +2155,7 @@ Stmt | Fail OtherStatement(Cursor c) {
             return ChainStatement(Postfix(c, call, false), t.Line)
         }
 
-        if IsSign(Peek(c), ".") {
+        if IsSign(Peek(c), ".") || IsWord(Peek(c), "within") {
             return MemberStatement(c, call, t.Line)
         }
 
@@ -2268,7 +2273,7 @@ Stmt | Fail ParsePath(Cursor c) {
             args.Add(target)
             args.AddRange(ParseArguments(c))
             call = Call(field.Line, ".{field.Text}", args)
-            if IsSign(Peek(c), ".") {
+            if IsSign(Peek(c), ".") || IsWord(Peek(c), "within") {
                 return MemberStatement(c, call, root.Line)
             }
 
@@ -2358,7 +2363,7 @@ Stmt | Fail CalledStatement(Expr x, int line) {
     }
 
     typed = call.Callee.Contains("<") && !Has(["List", "Map", "SizeOf", "Ptr", "Allocate"], Stem(call.Callee))
-    if !call.Callee.StartsWith(".") && !typed {
+    if !call.Callee.StartsWith(".") && !typed && call.Callee != "within " {
         return Unsupported(line, "a statement that goes on after a call and ends in no call")
     }
 
@@ -3060,7 +3065,13 @@ Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
     mut x = first
     // whether `x` is still the value in the parentheses, the atom alone: a link read after it, `(p)?.Xs`, stands in no parentheses
     mut wrapped = parenthesized
-    while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) || IsWord(Peek(c), "with") || (IsWord(Peek(c), "else") && CallsMember(x)) {
+    while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) || IsWord(Peek(c), "with") || (IsWord(Peek(c), "within") && !wrapped && TakesClause(x)) || (IsWord(Peek(c), "else") && CallsMember(x)) {
+        if IsWord(Peek(c), "within") {
+            // U41: the clause of a call, before a postfix `else`
+            x = ParseClause(c, x)
+            continue
+        }
+
         if IsWord(Peek(c), "else") {
             // O5: the postfix `else` of a call of a member, `file.Read(4kb) else { ... }`
             if InChain(x) {
@@ -3133,9 +3144,9 @@ Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
     return x
 }
 
-// O5: whether a value is a call of a member, which takes a postfix `else` (Postfix).
+// O5, U41: whether a value is a call of a member or one with a clause, which takes a postfix `else` (Postfix).
 bool CallsMember(Expr x) => match x {
-    Call k => k.Callee.StartsWith(".") || k.Callee.StartsWith("?.")
+    Call k => k.Callee.StartsWith(".") || k.Callee.StartsWith("?.") || k.Callee == "within "
     else => false
 }
 
