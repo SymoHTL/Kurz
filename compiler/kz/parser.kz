@@ -1936,22 +1936,28 @@ Stmt CallStatement(Call call) {
 
 // A statement of a block (F3) or of the top-level code (F5): a use of a keyword, or any other (OtherStatement). The 64 uses that J8 lets stand
 // inside one another nest through here on the main thread's stack, 1 MiB on Windows, so the function that reads the rest, whose frame is
-// large, is not on their path.
+// large, is not on their path, and this one holds no token and one use alone.
 Stmt | Fail ParseStatement(Cursor c) {
-    t = Peek(c)
-    if t.Kind == Tk.Word && !c.Fills.ContainsKey(t.Text) && c.Words.At.ContainsKey(t.Text) {
-        return FillKeyword(c, c.Words.All[c.Words.At[t.Text] ?? 0], false)
-    }
-
-    if StartsStd(c) {
-        return FillKeyword(c, StdWord(c), false)
-    }
-
-    if IsStdWord(t) {
-        return NoStdUse(t)
+    if StartsFileWord(c) || StartsStd(c) {
+        return FillKeyword(c, WordUsed(c), false)
     }
 
     return OtherStatement(c)
+}
+
+// Whether a use of a keyword that the file declares starts at the cursor.
+bool StartsFileWord(Cursor c) {
+    t = Peek(c)
+    return t.Kind == Tk.Word && !c.Fills.ContainsKey(t.Text) && c.Words.At.ContainsKey(t.Text)
+}
+
+// The keyword whose use starts at the cursor: the file's own, or else the library's.
+Keyword WordUsed(Cursor c) {
+    if StartsFileWord(c) {
+        return c.Words.All[c.Words.At[Peek(c).Text] ?? 0]
+    }
+
+    return StdWord(c)
 }
 
 // A statement that is no use of a keyword: `if` (ParseIf); `while`, its condition and its block (C5); `for`
@@ -1960,6 +1966,10 @@ Stmt | Fail ParseStatement(Cursor c) {
 // and a call of a function of the file, `name(arguments)` (F1), which may stand before its declaration (F6).
 Stmt | Fail OtherStatement(Cursor c) {
     t = Peek(c)
+    if IsStdWord(t) {
+        return NoStdUse(t)
+    }
+
     if IsSign(t, ";") {
         return Fail(t.Line, "semicolon", "a `;` starts a statement (L5)")
     }

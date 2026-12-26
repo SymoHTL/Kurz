@@ -576,7 +576,8 @@ Gate: review rule "rules for sessions".
   2026-12-25;
   [knowledge/a-large-function-on-a-recursive-path-costs-its-whole-frame-at-each-level.md](knowledge/a-large-function-on-a-recursive-path-costs-its-whole-frame-at-each-level.md)).
   Gate: `compiler-tests` (`SelfHostTests.Every_case_stage_1_reads_gets_the_verdict_of_this_compiler_and_of_its_header`,
-  whose check runs under a stack limit of 1 MiB on x86-64 Linux) for the nesting the corpus holds; nesting of
+  whose check runs under a stack limit of 832 KiB on x86-64 Linux: the same code takes more on Windows, where a build that
+  needed 1004 KiB on Linux overflowed, run 51923468076) for the nesting the corpus holds; nesting of
   another construct, 64 `if` or 64 pairs of parentheses among it: HAZARD (#958).
 
 ### A public repository
