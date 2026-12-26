@@ -200,6 +200,7 @@ void | Fail TypeBlocks(Emit e) {
         e.Gone = 0
         e.Traced = "main"
         e.CountAt["in function"] = CrashNode(e, r.Id)
+        e.CountAt["in body"] = CrashNode(e, r.Id)
         policy = ClauseOf(r.Kin.Clauses, "on block")
         mut ir = "zeroinitializer"
         if !e.CountAt.ContainsKey("skipped {policy.Line}") {

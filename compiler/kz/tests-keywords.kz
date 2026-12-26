@@ -188,7 +188,8 @@ test "what a template declares is read from the place of a name: a field of `wit
     check(Verdict("{p}keyword k <int n> \{\n    c = P(1, 2) with \{ A = n, port = n }\n    print(c.port)\n}\nport = 3\nk port\n") == "ok true")
     check(Verdict("keyword k <int* p> \{\n    raw \{\n        *p = 4\n    }\n}\nmut n = 1\nk Ptr<int>(&n)\nprint(n)\n") == "ok true")
     check(Verdict("keyword k <name n> <block b> \{\n    if true \{\n        mut int n = 0\n        b\n        n = 1\n    }\n}\nk v \{\n    print(v)\n}\n") == "ok true")
-    check(Verdict("keyword k <name n> <block b> \{\n    if true \{\n        mut int n = 0\n        b\n    }\n\n    n = 5\n}\nk v \{\n    print(v)\n}\n") == "7 not supported")
+    check(Verdict("keyword k <name n> <block b> \{\n    if true \{\n        mut int n = 0\n        b\n    }\n\n    n = 5\n}\nk v \{\n    print(v)\n}\n") == "ok true") // J17
+    check(Verdict("keyword k <name n> <block b> \{\n    if true \{\n        mut int n = 0\n        b\n    }\n\n    if true \{\n        n = 5\n    }\n}\nk v \{\n    print(v)\n}\n") == "8 not supported")
     check(Verdict("keyword k <name n> <block b> \{\n    if true \{\n        print(\"\{n}\")\n        mut int n = 0\n        b\n    }\n}\nk v \{\n    print(v)\n}\n") == "3 not supported")
     // a name after the two dots of a range in a hole, and a member of a slot's name there
     check(Verdict("keyword k <int m> \{\n    n = 1\n    ys = [1, 2, 3]\n    print(\"\{ys[0..n].Count}\{ys[0..m].Count}\")\n}\nk 1\n") == "ok true")
@@ -221,7 +222,7 @@ test "a name slot the template reads stands for what the use's name names (J7)" 
     // one that a template with a block declares at its outermost level with `mut`, a variable of the block (J7, J17)
     e = "keyword k <int n> [as <name i>] <block b> \{\n    mut i = 0\n    while i < n \{\n        b\n        i = i + 1\n    }\n}\n"
     check(Verdict("{e}k 2 as v \{\n    print(v)\n}\nk 2 \{\n    print(1)\n}\n") == "ok true")
-    check(Verdict("keyword k <name t> \{\n    mut t = 1\n    print(t)\n}\n") == "2 not supported")
+    check(Verdict("keyword k <name t> \{\n    mut t = 1\n    print(t)\n}\n") == "2 syntax")
 }
 
 test "a keyword's use as an expression has the value its template ends in (J11)" {
@@ -371,7 +372,6 @@ test "the forms of a keyword stage 1 does not read are not supported at their li
     check(Verdict("keyword k <int n> [to <int m> [by2 <int s>]] \{\n    print(n)\n}\n") == "1 not supported")
     check(Verdict("keyword k <int... n> \{\n    print(n)\n}\n") == "1 not supported")
     check(Verdict("keyword k <int n> \"5\" \{\n    print(n)\n}\n") == "1 not supported")
-    check(Verdict("keyword k <int n> into2 <name t> \{\n    t = n\n}\n") == "2 not supported")
     check(Verdict("keyword k <int n> \{\n    print(n)\n}\nprint(\"\{k}\")\n") == "4 not supported")
     // a jump out of a block that the template runs in a loop of its own
     r = "keyword r <int n> <block b> \{\n    for i in 0..<n \{\n        b\n    }\n}\n"

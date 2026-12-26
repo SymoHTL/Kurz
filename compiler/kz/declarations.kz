@@ -270,6 +270,7 @@ void | Fail Declarations(Emit e) {
     }
 
     CDeclared(e)
+    NamesDeclared(e)
     StaticFields(e)
     FileStates(e)
     DefaultsRead(e)
@@ -1670,6 +1671,13 @@ void | Fail FileStates(Emit e) {
         e.StateVars.Add(Var(s.Id, NoType(), true, 5, s.Line, 0, "@\"s.{s.Id}\"", true, true))
     }
 
+    for s in e.States {
+        if e.Names.Made.ContainsKey(s.Id) {
+            return Fail(s.Line, "redeclared", "`{s.Id}` is declared already: the cache declares a name that a use of a keyword declares (J16, J17, V9)")
+        }
+    }
+
+    e.StateVars.AddRange(e.Names.Vars)
     for i in 0..<e.States.Count {
         s = e.States[i]
         if IsCacheState(s) {
@@ -1802,13 +1810,13 @@ bool CallsFunction(Emit e, Expr x) {
     return found
 }
 
-// R13: the variables in sight where a function or the top-level code starts, the state outside every function, but for state a member
-// of the class around the code hides (K7, K18); a cache is no variable (CacheAt).
+// R13: the variables in sight where a function or the top-level code starts, the state outside every function and the names the uses
+// of keywords declare (J17), but for one a member of the class around the code hides (K7, K18); a cache is no variable (CacheAt).
 void StatesInSight(Emit e) {
     e.Vars = List<Var>()
     e.VarAt = Map<string, int>()
     for v in e.StateVars {
-        if IsState(v) && !IsMember(e, v.Id) {
+        if (IsState(v) || IsNaming(v)) && !IsMember(e, v.Id) {
             e.VarAt[v.Id] = e.Vars.Count
             e.Vars.Add(v)
         }

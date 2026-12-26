@@ -132,7 +132,7 @@ class Emit(
     mut Map<string, int> WeakAt,
     List<string> Allow,
     mut int Raw,
-    List<State> States,
+    mut List<State> States,
     mut List<Var> StateVars,
     mut CBlocks C,
     mut Map<string, int> CAt,
@@ -157,7 +157,8 @@ class Emit(
     mut string Drafting,
     mut List<Passes> Passed,
     mut List<string> Forming,
-    mut List<string> Moved)
+    mut List<string> Moved,
+    Naming Names)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -209,7 +210,7 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
     mut pointed = Map<string, int>()
     mut starts = List<int>()
     mut seen = List<Token>()
-    mut whole = Program(List<Function>(), List<Record>(), List<Enumeration>(), List<Alias>(), Block(List<Stmt>()), List<Function>(), false, List<int>(), List<Static>(), List<State>(), CBlocks(List<int>(), List<CFunction>(), List<int>(), List<int>()), List<Generic>())
+    mut whole = Program(List<Function>(), List<Record>(), List<Enumeration>(), List<Alias>(), Block(List<Stmt>()), List<Function>(), false, List<int>(), List<Static>(), List<State>(), CBlocks(List<int>(), List<CFunction>(), List<int>(), List<int>()), List<Generic>(), List<Expansion>())
     // every file is text before any is parsed, as the C# compiler reads them
     for i in 0..<sources.Count {
         if sources[i].Folder == Std() {
@@ -275,7 +276,12 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
             FolderTypes(program, mut uses)
         }
 
-        for line in Lonely(tokens, program.Spans) {
+        mut declared = List<string>()
+        for x in program.Namings {
+            declared.AddRange(x.Names)
+        }
+
+        for line in Lonely(tokens, program.Spans, declared) {
             // V5, R13: a field of a type's body and state outside a function are no variables, named once or not
             if !FieldLine(program, line) {
                 once.Add(line)
@@ -366,7 +372,9 @@ Program JoinedProgram(Program a, Program b) {
     bare.AddRange(b.C.Naked)
     mut generics = a.Generics
     generics.AddRange(b.Generics)
-    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare), generics, a.Moves || b.Moves, a.Attempts || b.Attempts, a.Splits || b.Splits)
+    mut namings = a.Namings
+    namings.AddRange(b.Namings)
+    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare), generics, namings, a.Moves || b.Moves, a.Attempts || b.Attempts, a.Splits || b.Splits)
 }
 
 // F5, F10: the top-level code of a program stands in one file, where it starts, and the first statement of a second file that holds
@@ -466,8 +474,8 @@ bool FieldLine(Program program, int line) {
 // string is named there, and a name before the `=` of an operand of an `asm` names the operand. The words of each function (`spans`, the place of its first token and of the token after its last) are
 // counted apart, and the words outside every function together, so that a variable one function leaves unread is found where
 // another names a variable of the same name; one unread in a block of a function whose other block declares and reads the same
-// name is not.
-List<int> | Fail Lonely(List<Token> tokens, List<int> spans) {
+// name is not. A name a use of a keyword declares (`declared`) is no variable, and a line that gives it a value assigns it (J17).
+List<int> | Fail Lonely(List<Token> tokens, List<int> spans, List<string> declared) {
     mut region = List<int>()
     mut k = 0
     for i in 0..<tokens.Count {
@@ -508,12 +516,12 @@ List<int> | Fail Lonely(List<Token> tokens, List<int> spans) {
     for i in 1..<last {
         t = tokens[i]
         before = tokens[i - 1]
-        if IsName(t) && !IsCapital(t) && count["{region[i]} {t.Text}"] == 1 && IsSign(tokens[i + 1], "=") && !AtOperand(tokens, i) && (Ends(before) || IsWord(before, "mut") || IsTypeWord(before) || IsSign(before, ">") || (i > 1 && IsSign(before, "*") && !Ends(tokens[i - 2]))) {
+        if IsName(t) && !IsCapital(t) && !Has(declared, t.Text) && count["{region[i]} {t.Text}"] == 1 && IsSign(tokens[i + 1], "=") && !AtOperand(tokens, i) && (Ends(before) || IsWord(before, "mut") || IsTypeWord(before) || IsSign(before, ">") || (i > 1 && IsSign(before, "*") && !Ends(tokens[i - 2]))) {
             lines.Add(t.Line)
         }
     }
 
-    if tokens.Count > 1 && IsName(tokens[0]) && !IsCapital(tokens[0]) && count["{region[0]} {tokens[0].Text}"] == 1 && IsSign(tokens[1], "=") {
+    if tokens.Count > 1 && IsName(tokens[0]) && !IsCapital(tokens[0]) && !Has(declared, tokens[0].Text) && count["{region[0]} {tokens[0].Text}"] == 1 && IsSign(tokens[1], "=") {
         lines.Add(tokens[0].Line)
     }
 
@@ -582,7 +590,7 @@ int FirstNode(Runtime rt) {
 
 // The emitter at the start of a reading of the program.
 Emit Started(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed, Map<string, int> uses) {
-    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), List<Loop>(), Gift(NoType(), ""), 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), List<string>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false), uses, Map<string, int>(), false, program.Generics, Map<string, int>(), Map<string, int>(), Map<string, string>(), List<Copy>(), Map<string, int>(), "", List<Passes>(), List<string>(), List<string>())
+    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), List<Loop>(), Gift(NoType(), ""), 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), List<string>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false), uses, Map<string, int>(), false, program.Generics, Map<string, int>(), Map<string, int>(), Map<string, string>(), List<Copy>(), Map<string, int>(), "", List<Passes>(), List<string>(), List<string>(), NoNames(program.Namings))
     if program.Moves {
         e.CountAt["moves"] = 1 // U12: what a `move` ends is kept (HasMoves)
     }
@@ -697,6 +705,8 @@ Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, R
 Bytes | Fail Generated(Emit e, Program program) {
     linked = e.Rt.Object != ""
     Declarations(e)
+    names = e.Names
+    names.Now = 0
     if e.Rt.Unit >= 0 {
         e.FileMeta = Metadata(e, FileText(e, 0))
         e.TypeMeta = Metadata(e, "!DISubroutineType(types: !\{})")
@@ -787,6 +797,7 @@ Bytes | Fail Generated(Emit e, Program program) {
         ThreadsStart(e)
     }
 
+    NamesMade(e, program.Main)
     CachesOpened(e, program.Main)
 
     EmitBlock(e, program.Main, "", "")
@@ -843,6 +854,7 @@ Bytes | Fail Generated(Emit e, Program program) {
     }
 
     CopiesOf(e)
+    UnmadeReads(e)
 
     // the types the program's code named first (Missed, Instance), each a structure of its fields
     for i in shown..<e.Records.Count {

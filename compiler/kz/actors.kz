@@ -731,6 +731,7 @@ Value | Fail MessageCall(Emit e, Call m, Value target, List<Expr> handed, bool s
 
     mut bound = ""
     Runs(e, "asks", f.Line, m.Line)
+    CallsNamed(e, f, m.Line)
     if sent {
         if clause.Count > 0 {
             return SentClause(clause[0])

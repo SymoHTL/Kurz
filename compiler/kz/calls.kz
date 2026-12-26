@@ -967,6 +967,10 @@ List<string> | Fail Arranged(Emit e, Function f, List<Expr> args, int skip, int 
 // F1, K7: the call itself, given `before`, the instance and the arguments as the IR writes them (Called); K14: a constructor's instance,
 // its block made after the arguments, stands before them.
 Value CalledWith(Emit e, Call c, Function f, string first, List<string> before) {
+    if first != "new" {
+        CallsNamed(e, f, c.Line)
+    }
+
     mut parts = before
     mut made = Value(VoidType(), "", false)
     if first == "new" {

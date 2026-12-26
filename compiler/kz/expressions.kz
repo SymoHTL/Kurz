@@ -82,6 +82,14 @@ Value | Fail Load(Emit e, Name n) {
         return ConstantHeld(e, n.Id)
     }
 
+    if at < 0 && ReadsUnmade(e, n.Id) {
+        return UnmadeRead(e, n.Id)
+    }
+
+    if at < 0 && e.Names.Now < 0 && e.Names.Made.ContainsKey(n.Id) {
+        return Unsupported(n.Line, "a read of a name a use declares, in a declaration read before it (J17)")
+    }
+
     if n.Id == "this" {
         if InStatic(e) {
             return Fail(n.Line, "static-mismatch", NoThis())
@@ -205,6 +213,10 @@ Value | Fail Load(Emit e, Name n) {
 
     v = e.Vars[at]
     v.Read = true
+    if IsNaming(v) {
+        return NameRead(e, v, n.Line)
+    }
+
     StateRaw(e, v, n.Line)
     if HasMoves(e) {
         Unended(e, v, n.Line)

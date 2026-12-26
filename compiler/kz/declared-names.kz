@@ -1,0 +1,702 @@
+// ---- the names a keyword's use declares at the top level (J17) ---------------------------------------------------------------------
+
+// ---- the parser's part --------------------------------------------------------------------------------------------------------
+
+// J17: the key under which a file's keywords hold that the statement read stands at the outermost level of the file's top-level code.
+string TopUse() => "use at the top level"
+
+// J17: marks the statement at the cursor, one of the outermost level of the top-level code, where it is a use of a keyword of the file, for
+// the read of the use (FillKeyword).
+void MarksTop(Cursor c) {
+    t = Peek(c)
+    if t.Kind == Tk.Word && c.Words.At.ContainsKey(t.Text) {
+        c.Words.Fixed[TopUse()] = 1
+    }
+}
+
+// Whether the use whose word was taken is marked so, the mark taken off it, so that a use in one of its blocks does not carry it.
+bool AtTop(Cursor c) {
+    marked = c.Words.Fixed.ContainsKey(TopUse())
+    if marked {
+        c.Words.Fixed.Remove(TopUse())
+    }
+
+    return marked
+}
+
+// The first token of the statement of a template that the token at a place stands in, which declares or assigns the name there.
+Token StartOfStatement(List<Token> body, int at) {
+    mut first = at
+    while first > 0 && !Ends(body[first - 1]) && !IsSign(body[first - 1], "\{") {
+        first = first - 1
+    }
+
+    return body[first]
+}
+
+// J17, J7: a name slot that a template declares at its own outermost level, on `line`: a use at the top level declares its name there. One
+// declared with `mut`, or one of an optional part, is a variable for the use's block in a template with a block slot, and `syntax` in one
+// without. Whether it is such a variable.
+bool | Fail DeclaresSlot(Keyword k, PatternPart slot, int line, bool typed, bool changing) {
+    if k.Into != "" {
+        return Unsupported(slot.Line, "a name slot that a template with `into` declares at its outermost level (J17, J12)")
+    }
+
+    if !changing && slot.Part == 0 {
+        k.Declares.Add(slot.Id)
+        return false
+    }
+
+    if !HasBlockSlot(k) {
+        if changing {
+            return Fail(line, "syntax", "the template of `{k.Word}` declares the name slot `{slot.Id}` with `mut`, and the name a use at the top level declares by it is immutable: declare it without `mut` (J17)")
+        }
+
+        return Fail(slot.Line, "syntax", "the template of `{k.Word}` declares `{slot.Id}`, a name slot of an optional part, and a use that leaves the part out would declare no name: take the slot out of the optional part (J17)")
+    }
+
+    if !typed {
+        return Unsupported(line, "a template with a block slot that declares a name slot of an optional part without a type or `mut`")
+    }
+
+    return true
+}
+
+// J17: the names a use gives the name slots its template declares at its outermost level.
+List<string> NamesGiven(Keyword k, Map<string, string> renames) {
+    mut names = List<string>()
+    for id in k.Declares {
+        names.Add(renames[id] ?? id)
+    }
+
+    return names
+}
+
+// J17: a use of a template that declares a name and holds no block slot, elsewhere than at the outermost level of the top-level code; at the
+// outermost level of another keyword's template the C# compiler does not read it.
+Fail DeclaresElsewhere(Cursor c, int line, string word, string name) {
+    mut inside = 0
+    for i in 0..<c.Pos {
+        if IsSign(c.Tokens[i], "\{") {
+            inside = inside + 1
+        } else if IsSign(c.Tokens[i], "}") {
+            inside = inside - 1
+        }
+    }
+
+    if c.Deep > 0 && inside == 0 {
+        return Unsupported(line, "a use of `{word}`, which declares the name `{name}`, in the template of a keyword (J17)")
+    }
+
+    return Fail(line, "keyword-place", "`{word}` declares the name `{name}`, so it stands at the top level of a file (J17)")
+}
+
+// ---- the emitter's part -------------------------------------------------------------------------------------------------------
+
+// The constants names hold: the place of each by its name, and the expressions, each of its name's type.
+class Constancies(mut Map<string, int> At, mut List<Expr> Values)
+
+// J17: the uses that declare names, in the order of the files' paths and of their lines (`Uses`); the use of each name (`Made`), the names
+// as variables of Kind 9 (`Vars`), the constants of those that hold one (`Fixed`); the uses whose code runs before the top-level code
+// (`Coded`), the variables of the top-level code (`Around`), the line of the use whose code is being written (`Now`), 0 outside one and
+// -1 while the declarations are read, and the first error of a constant (`Wrong`), which stands after the errors of the templates.
+class Naming(List<Expansion> Uses, mut Map<string, int> Made, mut List<Var> Vars, Constancies Fixed, mut List<int> Coded, mut Map<string, int> Around, mut int Now, mut Fail Wrong)
+
+Naming NoNames(List<Expansion> uses) => Naming(uses, Map<string, int>(), List<Var>(), Constancies(Map<string, int>(), List<Expr>()), List<int>(), Map<string, int>(), -1, Fail(0, "", ""))
+
+// J17: whether a variable in sight is a name a use declares.
+bool IsNaming(Var v) => v.Kind == 9
+
+// J17, V9: what takes the name a use declares already, the empty string where nothing does; a top-level variable's clash is found with the
+// top-level code (NamesMade).
+string NameClash(Emit e, string id) {
+    if e.Names.Made.ContainsKey(id) {
+        return "another use that declares a name"
+    }
+
+    if FindFunction(e, id) >= 0 || e.GenericAt.ContainsKey(id) || e.CAt.ContainsKey(id) {
+        return "a function"
+    }
+
+    if DeclaresType(e, id) || e.UnionAt.ContainsKey(id) {
+        return "a type"
+    }
+
+    for s in e.States {
+        if s.Id == id && !IsCacheState(s) {
+            return "state outside a function"
+        }
+    }
+
+    if id == "args" {
+        return "the program's arguments"
+    }
+
+    if e.Sees.ContainsKey(id) || InPrelude(id) || id == "print" || id == "eprint" {
+        return "a name every file sees"
+    }
+
+    return ""
+}
+
+// J17: the names the uses declare, each held to what takes its name already, and those a constant gives, before the defaults, the `static`
+// fields and the state that read them.
+void | Fail NamesDeclared(Emit e) {
+    for i in 0..<e.Names.Uses.Count {
+        x = e.Names.Uses[i]
+        for id in x.Names {
+            clash = NameClash(e, id)
+            if clash != "" {
+                return Fail(x.Line, "redeclared", "`{id}` is declared already: this use declares a name that {clash} takes (J17, V9)")
+            }
+
+            if IsUpper(id.Bytes[0]) {
+                return Unsupported(x.Line, "a use that declares a name that starts with a capital (J17)")
+            }
+
+            e.Names.Made[id] = i
+            e.Names.Vars.Add(Var(id, NoType(), false, 9, x.Line, 0, "@\"stage1.name.{id}\"", true, true))
+        }
+    }
+
+    for i in 0..<e.Names.Uses.Count {
+        FixedNames(e, i)
+    }
+
+    if e.Names.Uses.Count > 0 {
+        NamesRead(e)
+    }
+}
+
+// J17: an expression with each name that holds a constant replaced by it, but for a name a member of the type around the code hides (K7).
+Expr NamesFilled(Emit e, Constancies known, Expr x) {
+    mut made = x
+    match x {
+        Name n => {
+            at = known.At[n.Id] ?? -1
+            if at >= 0 && !IsMember(e, n.Id) && StaticHere(e, n.Id) < 0 {
+                made = known.Values[at]
+            }
+        }
+        Unary u => made = Unary(u.Line, u.Op, NamesFilled(e, known, u.Operand))
+        Binary b => made = Binary(b.Line, b.Op, NamesFilled(e, known, b.Left), NamesFilled(e, known, b.Right))
+        Call c => {
+            if IsConversion(c) {
+                made = Call(c.Line, c.Callee, [NamesFilled(e, known, c.Args[0])])
+            }
+        }
+        else => made = x
+    }
+
+    return made
+}
+
+// Whether an expression is a constant once its names are filled in: a literal, a limit of a type, a value of an enum, a conversion of a
+// number, and operators on them.
+bool IsFixed(Emit e, Expr x) {
+    mut only = false
+    match x {
+        Num => only = true
+        Str => only = true
+        Truth => only = true
+        Letter => only = true
+        Unary u => only = (u.Op == "-" || u.Op == "~" || u.Op == "!") && IsFixed(e, u.Operand)
+        Binary b => only = IsFixed(e, b.Left) && IsFixed(e, b.Right)
+        Member m => only = IsConstant(x) || (Root(m.Target) != "" && e.EnumAt.ContainsKey(Root(m.Target)))
+        Call c => only = c.Callee == "duration" || (IsConversion(c) && IsFixed(e, c.Args[0]))
+        else => only = false
+    }
+
+    return only
+}
+
+// Whether an expression names a name a use declares.
+bool NamesDeclaredName(Emit e, Expr x) {
+    mut found = false
+    match x {
+        Name n => found = e.Names.Made.ContainsKey(n.Id) && !IsMember(e, n.Id) && StaticHere(e, n.Id) < 0
+        Unary u => found = NamesDeclaredName(e, u.Operand)
+        Binary b => found = NamesDeclaredName(e, b.Left) || NamesDeclaredName(e, b.Right)
+        Either c => found = NamesDeclaredName(e, c.Condition) || NamesDeclaredName(e, c.Then) || NamesDeclaredName(e, c.Else)
+        Member m => found = NamesDeclaredName(e, m.Target)
+        Call c => {
+            for a in c.Args {
+                found = found || NamesDeclaredName(e, a)
+            }
+        }
+        else => found = false
+    }
+
+    return found
+}
+
+// The name and the value of a declaration, and its type, NoType where it writes none; no name for another statement.
+Declare Declaring(Stmt s) {
+    mut made = Declare(0, false, NoType(), "", Truth(0, false))
+    match s {
+        Declare d => made = d
+        Assign a => made = Declare(a.Line, false, NoType(), a.Id, a.Value)
+        else => made = made
+    }
+
+    return made
+}
+
+// J17: the names of one use that a constant gives. A use that holds declarations alone is read from them in their order, each a constant for
+// those after it; where another statement stands in it, or a value is no constant, its code makes the names (Coded), and a name keeps the
+// constant its own value is, read with the names of the uses before it alone.
+void | Fail FixedNames(Emit e, int at) {
+    x = e.Names.Uses[at]
+    before = Constancies(e.Names.Fixed.At, e.Names.Fixed.Values)
+    known = Constancies(e.Names.Fixed.At, e.Names.Fixed.Values)
+    mut filled = List<Stmt>()
+    mut whole = true
+    mut local = List<string>()
+    for s in x.Body.Items {
+        d = Declaring(s)
+        whole = whole && d.Id != "" && FixedOver(e, before, local, d.Value)
+        local.Add(d.Id)
+        filled.Add(Declare(d.Line, d.Mut, d.Type, d.Id, NamesFilled(e, before, d.Value)))
+    }
+
+    if !whole {
+        e.Names.Coded.Add(at)
+    }
+
+    types = e.Bound
+    if whole {
+        BindTypes(e, x with { Body = Block(filled) })
+    }
+
+    for s in x.Body.Items {
+        d = Declaring(s)
+        if d.Id == "" || (!whole && !Has(x.Names, d.Id)) {
+            continue
+        }
+
+        value = whole ? NamesFilled(e, known, d.Value) : NamesFilled(e, before, d.Value)
+        if !IsFixed(e, value) || (!whole && Has(x.Types, TypeName(d.Type))) {
+            continue // the code of the use makes it
+        }
+
+        FixedName(e, x, d, value, known) else {
+            Fail f => {
+                names = e.Names
+                if names.Wrong.Line == 0 {
+                    names.Wrong = f
+                }
+
+                break
+            }
+        }
+    }
+
+    e.Bound = types
+}
+
+// Whether a value is a constant over the constants known and the names declared before it in its use.
+bool FixedOver(Emit e, Constancies known, List<string> local, Expr x) {
+    mut only = false
+    match x {
+        Name n => only = known.At.ContainsKey(n.Id) || Has(local, n.Id)
+        Unary u => only = (u.Op == "-" || u.Op == "~" || u.Op == "!") && FixedOver(e, known, local, u.Operand)
+        Binary b => only = FixedOver(e, known, local, b.Left) && FixedOver(e, known, local, b.Right)
+        Call c => only = c.Callee == "duration" || (IsConversion(c) && FixedOver(e, known, local, c.Args[0]))
+        else => only = IsFixed(e, x)
+    }
+
+    return only
+}
+
+// J17: one declaration whose value is a constant, of its type, kept for the ones after it, and, for a name the use declares, as a constant of
+// the module.
+void | Fail FixedName(Emit e, Expansion x, Declare d, Expr value, Constancies known) {
+    line = LineOf(value)
+    mut type = NoType()
+    type = Resolve(e, d.Type, d.Line, false)
+    body = e.Body.Bytes.Count
+    read = Given(e, value, type)
+    if type == NoType() {
+        type = read.Type
+    }
+
+    given = Coerce(e, read, type, d.Line)
+    if e.Body.Bytes.Count != body {
+        return Unsupported(d.Line, "a value of a use that declares a name, which stage 1 folds to no constant (J17)")
+    }
+
+    mut Expr kept = value
+    if IsInteger(type) || IsReal(type) {
+        // a constant of the declaration's type, whose value the conversion does not change
+        kept = Call(line, TypeName(type), [value])
+    } else if read.Type != type {
+        return Unsupported(d.Line, "a constant of a use that declares a name, of another type than its declaration's (J17)")
+    }
+
+    if Has(x.Names, d.Id) {
+        JudgeName(e, d.Id, type, x.Line)
+        NameTyped(e, d.Id, type)
+        Keeps(e.Names.Fixed, d.Id, kept)
+        Global(e, "@\"stage1.name.{d.Id}\" = internal constant {Ir(type)} {given.Ir}\n")
+    }
+
+    Keeps(known, d.Id, kept)
+}
+
+void Keeps(Constancies known, string id, Expr value) {
+    known.At[id] = known.Values.Count
+    known.Values.Add(value)
+}
+
+// J17, K18: the type of a name a use declares: `static-state` for one that is or may hold an instance of a class or a function; a number, a
+// `bool`, a `char`, a string, a time and a value of an enum are read, and another is not.
+void | Fail JudgeName(Emit e, string id, Type type, int line) {
+    e.Seen = Map<string, int>()
+    mut shared = HoldsClass(e, type) || HoldsFunction(e, type)
+    mut read = IsInteger(type) || IsReal(type) || type == BoolType() || type == CharType() || type == StringType()
+    match type {
+        Prim p => read = read || IsTime(p.Name)
+        EnumOf => read = !IsFlags(e, type)
+        else => read = read
+    }
+
+    if shared {
+        return Fail(line, "static-state", "`{id}`, which this use declares, is of `{TypeName(type)}`, which holds or may hold an instance of a class, and that lives in one actor's heap: a name a use declares holds an immutable value no actor owns (J17, K18)")
+    }
+
+    if !read {
+        return Unsupported(line, "a use that declares a name of another type than a number, a `bool`, a `char`, a string, a time or an enum (J17, K18)")
+    }
+}
+
+// The type of a name a use declares, once it is known, where the names in sight are read from.
+void NameTyped(Emit e, string id, Type type) {
+    for i in 0..<e.Names.Vars.Count {
+        v = e.Names.Vars[i]
+        if v.Id == id {
+            e.Names.Vars[i] = Var(id, type, false, 9, v.Line, 0, v.Slot, true, true)
+        }
+    }
+
+    for i in 0..<e.StateVars.Count {
+        v = e.StateVars[i]
+        if v.Id == id && IsNaming(v) {
+            e.StateVars[i] = Var(id, type, false, 9, v.Line, 0, v.Slot, true, true)
+        }
+    }
+
+    for i in 0..<e.Vars.Count {
+        v = e.Vars[i]
+        if v.Id == id && IsNaming(v) {
+            e.Vars[i] = Var(id, type, false, 9, v.Line, 0, v.Slot, true, true)
+        }
+    }
+}
+
+// J17: the constants of the names in the defaults of the parameters and of the fields, in the values of the `static` fields and of the state,
+// which are read before the code that makes any name; one that names a name with no constant is not read. A cache's values are filled in
+// alone, since its opening may read what code made.
+void | Fail NamesRead(Emit e) {
+    around = e.Class
+    for i in 0..<e.Functions.Count {
+        f = e.Functions[i]
+        e.Class = OwnerOf(f)
+        if !f.Id.Contains(".") {
+            e.Class = ""
+        }
+
+        e.Functions[i] = f with { Params = ParamsRead(e, f.Params) }
+    }
+
+    e.Class = ""
+    for i in 0..<e.Generics.Count {
+        g = e.Generics[i]
+        e.Generics[i] = g with { Of = g.Of with { Params = ParamsRead(e, g.Of.Params) } }
+    }
+
+    for i in 0..<e.Records.Count {
+        r = e.Records[i]
+        mut fields = List<Field>()
+        for f in r.Fields {
+            if f.Defaulted {
+                fields.Add(f with { Default = ValueRead(e, f.Default, f.Line) })
+            } else {
+                fields.Add(f)
+            }
+        }
+
+        e.Records[i] = r with { Fields = fields }
+    }
+
+    for i in 0..<e.Statics.Count {
+        s = e.Statics[i]
+        e.Class = s.Owner
+        if s.Valued {
+            e.Statics[i] = Static(s.Line, s.Owner, s.Id, s.Type, s.Mut, s.Pub, s.Valued, ValueRead(e, s.Value, s.Line))
+        }
+    }
+
+    e.Class = around
+    for i in 0..<e.States.Count {
+        s = e.States[i]
+        if IsCacheState(s) {
+            c = CallIn(s.Value)
+            mut args = List<Expr>()
+            for a in c.Args {
+                args.Add(NamesFilled(e, e.Names.Fixed, a))
+            }
+
+            e.States[i] = s with { Value = Call(c.Line, c.Callee, args) }
+        } else if s.Valued {
+            e.States[i] = s with { Value = ValueRead(e, s.Value, s.Line) }
+        }
+    }
+}
+
+List<Param> | Fail ParamsRead(Emit e, List<Param> params) {
+    mut made = List<Param>()
+    for p in params {
+        if p.Defaulted {
+            made.Add(p with { Default = ValueRead(e, p.Default, p.Line) })
+        } else {
+            made.Add(p)
+        }
+    }
+
+    return made
+}
+
+Expr | Fail ValueRead(Emit e, Expr x, int line) {
+    filled = NamesFilled(e, e.Names.Fixed, x)
+    if NamesDeclaredName(e, filled) {
+        return Unsupported(line, "a default, a `static` field's value or state that reads a name a use's code makes, or one inside another expression than an operator's (J17)")
+    }
+
+    return filled
+}
+
+// J17: whether the code of a use, being written, reads a name that holds no value there: a variable of the top-level code, the program's
+// arguments, or a name of that use or of one after it.
+bool ReadsUnmade(Emit e, string id) => e.Names.Now > 0 && (e.Names.Around.ContainsKey(id) || e.Names.Made.ContainsKey(id) || id == "args")
+
+Fail UnmadeRead(Emit e, string id) => Fail(e.Names.Now, "unknown-name", "a use whose code reads `{id}`, which holds no value where the names a use declares are made, before any top-level code runs (J17)")
+
+// J17: a call written in the body being emitted, those of its lambdas and blocks among them, of a function or a method by its name; a read of
+// a property is none, nor is a constructor's call one the C# checker follows, and a call through a value or of an interface's method leads to no
+// body.
+void CallsNamed(Emit e, Function f, int line) {
+    if e.Names.Coded.Count > 0 && !f.Property {
+        e.CountAt["follows {e.CountAt["in body"] ?? 0} {f.Line}"] = line
+    }
+}
+
+// J17: a read of a name in sight, from its global. One that code makes is tested in a function, which a call that nothing here follows, of a
+// lambda or of an interface's method, can reach from the code of a use before the name is made: `unknown-name` at the line of the read.
+Value | Fail NameRead(Emit e, Var v, int line) {
+    if v.Type == NoType() {
+        return Unsupported(line, "a read of a name a use declares, before its type is known (J17)")
+    }
+
+    if !e.Names.Fixed.At.ContainsKey(v.Id) {
+        e.CountAt["reads {e.CountAt["in body"] ?? 0}\n{v.Id}"] = line
+        if e.InFunction {
+            unmade = Label(e)
+            made = Label(e)
+            Line(e, "  br i1 {Got(e, "icmp eq i8 {Got(e, "load atomic i8, ptr {MadeMark(v.Id)} acquire, align 1")}, 0")}, label %{unmade}, label %{made}")
+            Open(e, unmade)
+            Raise(e, "unknown-name", line)
+            Open(e, made)
+        }
+    }
+
+    return Value(v.Type, Got(e, "load {Ir(v.Type)}, ptr {v.Slot}"), false)
+}
+
+string MadeMark(string id) => "@\"stage1.made.{id}\""
+
+// The code of a use among the bodies of the functions, which are told apart by their lines (CallsNamed).
+int MakingNode(int at) => -500000 - at
+
+// J17: the code of each use that makes its names, run once before the top-level code, in the order of the uses, where no variable of that
+// code and no name of the use or of one after it is in sight.
+void | Fail NamesMade(Emit e, Block main) {
+    if e.Names.Wrong.Line != 0 {
+        return e.Names.Wrong
+    }
+
+    for x in e.Names.Uses {
+        for id in x.Names {
+            if DeclaresTyped(main.Items, id) {
+                return Fail(x.Line, "redeclared", "`{id}` is declared already: this use declares a name that a top-level variable takes (J17, V9)")
+            }
+        }
+    }
+
+    if e.Names.Coded.Count == 0 {
+        return
+    }
+
+    AroundNames(e, main.Items)
+    around = e.VarAt
+    for at in e.Names.Coded {
+        x = e.Names.Uses[at]
+        mut seen = around
+        seen.Remove("args")
+        for id, owner in e.Names.Made {
+            if owner >= at {
+                seen.Remove(id)
+            }
+        }
+
+        e.VarAt = seen
+        names = e.Names
+        names.Now = x.Line
+        e.CountAt["in body"] = MakingNode(at)
+        MakeNames(e, x)
+    }
+
+    e.CountAt["in body"] = 0
+
+    names = e.Names
+    names.Now = 0
+    e.VarAt = around
+}
+
+// J17, V9: whether the outermost level of the top-level code declares a variable of the name with `mut` or a type; a `name = value` there is
+// an assignment of the name the use declares.
+bool DeclaresTyped(List<Stmt> items, string id) {
+    for s in items {
+        mut found = false
+        match s {
+            Declare d => found = d.Id == id
+            Together t => found = DeclaresTyped(t.Items, id)
+            else => found = false
+        }
+
+        if found {
+            return true
+        }
+    }
+
+    return false
+}
+
+// F16, Z2: the variables of the outermost level of the top-level code, but for the names the uses declare.
+void AroundNames(Emit e, List<Stmt> items) {
+    for s in items {
+        match s {
+            Together t => AroundNames(e, t.Items)
+            else => {
+                id = Declaring(s).Id
+                if id != "" && !e.Names.Made.ContainsKey(id) {
+                    e.Names.Around[id] = 1
+                }
+            }
+        }
+    }
+}
+
+void | Fail MakeNames(Emit e, Expansion x) {
+    for name in x.Free {
+        if e.Names.Around.ContainsKey(name) || (name.StartsWith("?") && e.Names.Around.ContainsKey(After(name, 1))) {
+            return Unsupported(x.Line, "a word of the template of a use that declares a name, which a variable of the top-level code is named (J17, J7)")
+        }
+    }
+
+    ReadsNoVariable(e, x)
+    if Flow(x.Body) != 0 {
+        return Unsupported(x.Line, "a use that declares a name, whose code may end before it (J17, F3)")
+    }
+
+    types = e.Bound
+    BindTypes(e, x)
+    Push(e)
+    if x.Reads {
+        // J7: an error may be the template's, at its line there, or the use's
+        EmitBlock(e, x.Body, "", "") else {
+            Fail => return Unsupported(x.Line, "a use of a keyword whose template reads a name slot, with an error in it")
+        }
+    } else {
+        EmitBlock(e, x.Body, "", "")
+    }
+
+    for id in x.Names {
+        NameStored(e, id, x.Line)
+    }
+
+    Pop(e)
+    e.Bound = types
+}
+
+// J17: the value the code of a use made, in the name's global, and the mark that says it is there, stored after it.
+void | Fail NameStored(Emit e, string id, int line) {
+    v = e.Vars[Find(e, id)]
+    v.Read = true
+    JudgeName(e, id, v.Type, line)
+    if e.Names.Fixed.At.ContainsKey(id) {
+        return
+    }
+
+    if v.Type == StringType() {
+        return Unsupported(line, "a use that declares a `string` whose value needs code at run time (J17)")
+    }
+
+    NameTyped(e, id, v.Type)
+    Global(e, "@\"stage1.name.{id}\" = internal global {Ir(v.Type)} zeroinitializer\n{MadeMark(id)} = internal global i8 0\n")
+    At(e, line)
+    Line(e, "  store {Ir(v.Type)} {Got(e, "load {Ir(v.Type)}, ptr {v.Slot}")}, ptr @\"stage1.name.{id}\"")
+    Line(e, "  store atomic i8 1, ptr {MadeMark(id)} release, align 1")
+}
+
+// J17: a call in the code of a use, followed through the bodies of the functions it reaches, that reads a name made by the code of that use or
+// of one after it: `unknown-name` at the use, as the C# checker follows it.
+void | Fail UnmadeReads(Emit e) {
+    for at in e.Names.Coded {
+        mut entered = Map<int, int>()
+        entered[MakingNode(at)] = 1
+        mut grows = true
+        while grows {
+            grows = false
+            for key, line in e.CountAt {
+                if key.StartsWith("follows ") {
+                    parts = key.Split(" ")
+                    to = NodeOf(parts[2])
+                    if entered.ContainsKey(NodeOf(parts[1])) && !entered.ContainsKey(to) {
+                        entered[to] = 1
+                        grows = true
+                    }
+                }
+            }
+        }
+
+        for key, line in e.CountAt {
+            if key.StartsWith("reads ") {
+                parts = After(key, 6).Split("\n")
+                if NodeOf(parts[0]) != MakingNode(at) && entered.ContainsKey(NodeOf(parts[0])) && (e.Names.Made[parts[1]] ?? 0) >= at {
+                    return Fail(e.Names.Uses[at].Line, "unknown-name", "a use whose code calls a function that reads `{parts[1]}` at {Lined(e.Files, line)}, a name the code of this use or of one after it makes (J17)")
+                }
+            }
+        }
+    }
+}
+
+// J17, J7: a name a use gives a slot its template declares at its outermost level, where the use stands as a block and that name is taken.
+void | Fail NamesFree(Emit e, Expansion x) {
+    if x.Top {
+        return
+    }
+
+    for id in x.Names {
+        Fresh(e, id, x.Line)
+    }
+}
+
+// J17: the names hidden from a keyword's template, which reads none of them (J7), and from the code of `std/`.
+void NamesHidden(Emit e) {
+    for id, owner in e.Names.Made {
+        at = Find(e, id)
+        if at >= 0 && IsNaming(e.Vars[at]) {
+            e.VarAt.Remove(id)
+        }
+    }
+}

@@ -647,7 +647,7 @@ Waits Aside(Emit e) {
 
         places[v.Id] = inner.Count
         from.Add(i)
-        if IsState(v) {
+        if IsState(v) || IsNaming(v) {
             inner.Add(v)
         } else {
             e.Slots = e.Slots + 1
