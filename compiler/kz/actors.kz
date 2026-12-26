@@ -707,10 +707,15 @@ string MessageField(Emit e, string ir, string message, int at) => Got(e, "getele
 // U4, U6: a call of a method through a reference, or a `send` of one: its arguments read, copied into the heap of the message, which the
 // runtime makes with nothing run between that and its queueing, so that no crash leaves it, then queued; a call waits for the reply, and
 // takes a result that holds a block out of the heap it came in where that is one of its own. The bound of the call's clause stands after the
-// arguments (Claused).
+// arguments (Claused), and the word `vouch` after both (VouchCall).
 Value | Fail MessageCall(Emit e, Call m, Value target, List<Expr> handed, bool sent, string written) {
     mut args = handed
     mut clause = List<Expr>()
+    vouched = args.Count > 0 && IsVouched(args[args.Count - 1])
+    if vouched {
+        args.RemoveAt(args.Count - 1)
+    }
+
     if args.Count > 0 && IsClause(args[args.Count - 1]) {
         clause.Add(CallIn(args[args.Count - 1]).Args[0])
         args.RemoveAt(args.Count - 1)
@@ -730,7 +735,7 @@ Value | Fail MessageCall(Emit e, Call m, Value target, List<Expr> handed, bool s
         }
     }
 
-    HailsMethod(e, m, f, args, sent)
+    HailsMethod(e, m, f, args, sent ? 1 : (vouched ? 5 : 0))
     mut bound = ""
     Runs(e, "asks", f.Line, m.Line)
     CallsNamed(e, f, m.Line)
@@ -853,6 +858,10 @@ Value | Fail SendCall(Emit e, Call c) {
     match c.Args[0] {
         Call k => call = k
         else => return NoCallSent(c.Line)
+    }
+
+    if call.Callee == "vouch " {
+        return SentVouch(e, c, call)
     }
 
     // U41: a clause after the call of a `send`, `syntax` once the message's own errors are given

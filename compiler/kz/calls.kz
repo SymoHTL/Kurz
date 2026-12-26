@@ -87,6 +87,10 @@ Value | Fail CallOf(Emit e, Call c) {
         return ClauseCall(e, c)
     }
 
+    if c.Callee == "vouch " {
+        return VouchCall(e, c)
+    }
+
     if IsAttempt(c.Callee) {
         return AttemptCall(e, c)
     }
@@ -729,7 +733,7 @@ Type CallGives(Emit e, Call c) {
         return KeyType(e, e.Bound[Root(c.Args[0])] ?? "")
     }
 
-    if c.Callee.StartsWith("on ") || c.Callee == "within " {
+    if c.Callee.StartsWith("on ") || c.Callee == "within " || c.Callee == "vouch " {
         return CallGives(e, CallIn(c.Args[0]))
     }
 

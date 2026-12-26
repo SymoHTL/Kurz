@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1777;
+    private static readonly int Floor = 1792;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -4935,7 +4935,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <c>not-char-boundary</c> that line ending in a colon with the line of the cut's position after it, whose number the header does not name
     /// (X10, as <see cref="RunTests"/> holds it), and for <c>thrown</c>, for <c>invalid-input</c> and for a <c>deadlock</c> that names its loop
     /// that line ending in a colon with the thrown value's, the bound's or the loop's text after it, which the header does not name (O6, U40,
-    /// U63, as <see cref="RunTests"/> holds it).
+    /// U63, as <see cref="RunTests"/> holds it); a <c>deadlock</c> that more than one call kept out closes has the count of the calls at its
+    /// place before the colon and the further places after it (U22, <see cref="RunTests.KeptOut"/>).
     /// </summary>
     private static List<string> RunVerdict(string relativePath, CaseHeader header) =>
     [
@@ -4943,6 +4944,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         .. header.OutputLines.Select(l => "out: " + l),
         .. header.Expectation != Expectation.Throws ? Array.Empty<string>()
             : header.ErrorId == ErrorIds.NotCharBoundary ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}:", Cut]
+            : RunTests.KeptOut.TryGetValue(relativePath, out var kept) ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}{kept.Calls}:", .. kept.Under.Length > 0 ? [UnderText] : Array.Empty<string>()]
             : header.ErrorId is ErrorIds.Thrown or ErrorIds.InvalidInput || RunTests.NamesALoop(header) ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}:", UnderText]
             : [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}"],
     ];
@@ -4954,8 +4956,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     private const string UnderText = "err: <the text under the error line>";
 
     /// <summary>
-    /// The index of a run's error line of a thrown value (O6), a bound of zero or less (U40) or a loop of waits (U63), the line its text
-    /// follows, or -1 where the run has none.
+    /// The index of a run's error line of a thrown value (O6), a bound of zero or less (U40), a loop of waits (U63) or more than one call kept
+    /// out (U22), the line its text follows, or -1 where the run has none.
     /// </summary>
     private static int TextAt(List<string> run) => run.FindIndex(l => Regex.IsMatch(l, $"^err: error: ({ErrorIds.Thrown}|{ErrorIds.InvalidInput}|deadlock) at .*:$"));
 

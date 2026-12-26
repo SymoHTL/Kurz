@@ -79,6 +79,7 @@ test "a clause stands on a call of an actor's method that waits alone (U41)" {
     // the error of the call itself stands first
     check(Verdict("int Twice(int x) => x * 2\nprint(Twice() within 2s)\n") == "2 argument-mismatch")
     check(Verdict("actor S \{\n    int One() => 1\n\n    pub int Two() => One() within 1s\n}\ns = spawn S()\nprint(s.Two())\n") == "4 syntax")
+    check(Verdict("actor S \{\n    int One() => 1\n\n    pub int Two() => this.One() within 1s\n}\ns = spawn S()\nprint(s.Two())\n") == "4 syntax")
     check(Verdict("actor S \{\n    pub void One() \{\n        print(1)\n    }\n\n    pub void Two() \{\n        send One() within 1s\n    }\n}\ns = spawn S()\ns.Two()\n") == "7 syntax")
     // N5: a chain is not read
     check(Verdict(Acting("void F(A? a) \{\n    a?.Add(1) within 1s\n}\nF(null)\n")) == "12 not supported" && Verdict(Acting("void F(A? a) \{\n    send a?.Add(1) within 1s\n}\nF(null)\n")) == "12 not supported")

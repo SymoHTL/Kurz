@@ -2194,6 +2194,16 @@ Stmt | Fail OtherStatement(Cursor c) {
         return ParsePointerWrite(c)
     }
 
+    if OpensVouch(c) {
+        if IsSign(PeekAt(c, 2), "=") || (IsSign(PeekAt(c, 2), "(") && IsSign(PeekAt(c, 3), ")")) {
+            // a declaration first, of a variable or of a function
+            return Unsupported(t.Line, "a type whose name starts with a small letter")
+        }
+
+        // U58: a call that waits as a statement
+        return CalledStatement(ParseExpr(c), t.Line)
+    }
+
     if !IsName(t) {
         return Unexpected(t)
     }
@@ -2433,7 +2443,7 @@ Stmt | Fail CalledStatement(Expr x, int line) {
     }
 
     typed = call.Callee.Contains("<") && !Has(["List", "Map", "SizeOf", "Ptr", "Allocate"], Stem(call.Callee))
-    if !call.Callee.StartsWith(".") && !typed && call.Callee != "within " && !IsAttempt(call.Callee) {
+    if !call.Callee.StartsWith(".") && !typed && call.Callee != "within " && call.Callee != "vouch " && !IsAttempt(call.Callee) {
         return Unsupported(line, "a statement that goes on after a call and ends in no call")
     }
 
@@ -3170,6 +3180,10 @@ Expr | Fail ParseUnary(Cursor c) {
         }
 
         return Unary(t.Line, t.Text, operand)
+    }
+
+    if OpensVouch(c) {
+        return ParseVouch(c)
     }
 
     return ParsePrimary(c)

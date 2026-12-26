@@ -1,0 +1,92 @@
+// ---- `vouch` before a call that waits (U58) -----------------------------------------------------------------------------------
+
+// U58: whether the word `vouch` at the cursor stands before a call: a name, `this` or `spawn` follows it on its line, as no name of an
+// expression is followed; else it is a name, `vouch(3)` a call and `vouch + 1` a sum.
+bool OpensVouch(Cursor c) {
+    after = PeekAt(c, 1)
+    return IsWord(Peek(c), "vouch") && (IsName(after) || IsWord(after, "this") || IsWord(after, "spawn"))
+}
+
+// U58: the word and the value after it with its members, its clause and its postfix `else`, as the C# parser's `ParseUnary` reads them: a call,
+// the last of a chain, read as the call of `vouch ` with it; before anything else the word is `syntax`.
+Expr | Fail ParseVouch(Cursor c) {
+    word = Take(c)
+    x = ParsePrimary(c)
+    match x {
+        Call k => {
+            if Vouchable(k) {
+                return Call(word.Line, "vouch ", [k])
+            }
+        }
+        Rescue r => {
+            if Vouchable(r.Target) {
+                return r with { Target = Call(word.Line, "vouch ", [r.Target]) }
+            }
+        }
+        else => {}
+    }
+
+    return Fail(word.Line, "syntax", "`vouch` stands before a call of an actor's method through a reference, `vouch c.Size()` (U58)")
+}
+
+bool Vouchable(Call k) => k.Callee == "within " || (TakesClause(k) && !k.Callee.StartsWith("spawn ") && !k.Callee.StartsWith("on ") && !IsAttempt(k.Callee))
+
+// U58: a call with the word: one of an actor's method through a reference takes the word as its last argument, after its clause (MessageCall),
+// and before any other the word is `syntax`, once the call's own error, which stands first, is given.
+Value | Fail VouchCall(Emit e, Call c) {
+    given = CallIn(c.Args[0])
+    mut call = given
+    mut bounds = List<Expr>()
+    if given.Callee == "within " {
+        bounds.Add(given.Args[1])
+        call = CallIn(given.Args[0])
+    }
+
+    if InChain(call) {
+        return Unsupported(c.Line, "`vouch` before a call in a chain of `?.` (U58, N5)")
+    }
+
+    if call.Callee.StartsWith(".") && call.Args.Count > 0 && !NamesFolder(e, NameOf(call.Args[0]), call.Line) {
+        if NamesPerNode(e, call.Args[0]) {
+            EmitCall(e, given)
+            return Fail(c.Line, "syntax", "`vouch` stands before a call through the name of a `per node` actor, which reaches its one actor, always the same instance, and no other to vouch for (U58, U51)")
+        }
+
+        target = ArgumentType(e, call.Args[0])
+        if target == NoType() {
+            return Unsupported(c.Line, "`vouch` before a call on a value whose type is not known before it is read")
+        }
+
+        if IsReference(target) && !IsOwnState(e, call.Args[0]) {
+            mut args = call.Args
+            if bounds.Count > 0 {
+                args = Claused(args, bounds[0])
+            }
+
+            args.Add(Call(c.Line, "vouch ", List<Expr>()))
+            return MemberCall(e, Call(call.Line, call.Callee, args))
+        }
+    }
+
+    EmitCall(e, given)
+    return Fail(c.Line, "syntax", "`vouch` stands before a call of an actor's method through a reference, which waits, and this call is none (U58, U4)")
+}
+
+// U58: the word of a waiting call as the last argument of its message, which MessageCall takes off.
+bool IsVouched(Expr x) => match x {
+    Call k => k.Callee == "vouch " && k.Args.Count == 0
+    else => false
+}
+
+// U58, U6: `send vouch c.Add(1)`, `syntax` once the errors of the message without the word are given, before a result the `send` would drop and
+// the clause after the call.
+Value | Fail SentVouch(Emit e, Call c, Call vouched) {
+    wrong = Fail(vouched.Line, "syntax", "`vouch` stands before a call that waits, and a `send` waits for nothing (U58, U6)")
+    SendCall(e, Call(c.Line, "send", vouched.Args)) else {
+        Fail x => {
+            return x.Id == "send-result" || x.Id == "syntax" ? wrong : x
+        }
+    }
+
+    return wrong
+}

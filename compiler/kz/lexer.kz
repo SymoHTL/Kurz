@@ -202,7 +202,6 @@ bool IsRefused(string word) => match word {
     "mock" => true
     "advance" => true
     "as" => true
-    "vouch" => true
     "retry" => true
     "every" => true
     "keyword" => true
@@ -217,7 +216,6 @@ bool IsFormWord(string word) => match word {
     "mock" => true
     "advance" => true
     "as" => true
-    "vouch" => true
     "keyword" => true
     else => false
 }

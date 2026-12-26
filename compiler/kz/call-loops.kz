@@ -15,7 +15,7 @@ CallGraph NoGraph() => CallGraph("", false, false, List<string>(), "", Map<strin
 data Passage(string From, string To, List<string> Given, Type Held, bool Runs)
 
 // What a unit does with an actor, by its kind: a call that waits (0), a `send` (1), a `spawn` (2), the start of a `per node` actor by a
-// message to its name (3), or a write of a field of an actor (4), whose `To` is the field; `Origin` is where the receiver or the value comes
+// message to its name (3), a write of a field of an actor (4), whose `To` is the field, or a call that waits after `vouch` (5); `Origin` is where the receiver or the value comes
 // from, and `Given` where each argument does, by the parameters of the method or of the constructor.
 data Hail(string From, int Kind, string Actor, string To, int Line, string Origin, List<string> Given)
 
@@ -304,8 +304,8 @@ void Hailed(Emit e, int kind, string owner, string to, int line, string origin, 
     }
 }
 
-// U56: a call of a method through a reference, or a `send` of one (MessageCall). In a chain of `?.` the receiver is what the chain reached.
-void | Fail HailsMethod(Emit e, Call m, Function f, List<Expr> args, bool sent) {
+// U56, U58: a call of a method through a reference, a `send` of one or a call after `vouch`, by its kind (MessageCall). In a chain of `?.` the receiver is what the chain reached.
+void | Fail HailsMethod(Emit e, Call m, Function f, List<Expr> args, int kind) {
     graph = e.Graph
     mut origin = "other"
     if !graph.Chained && m.Args.Count > 0 {
@@ -313,7 +313,7 @@ void | Fail HailsMethod(Emit e, Call m, Function f, List<Expr> args, bool sent) 
     }
 
     graph.Chained = false
-    Hailed(e, sent ? 1 : 0, OwnerOf(f), UnitOf(f), m.Line, origin, Handing(e, f, args, 1, m.Line))
+    Hailed(e, kind, OwnerOf(f), UnitOf(f), m.Line, origin, Handing(e, f, args, 1, m.Line))
 }
 
 // T49 (c) of U57: a write of a field of an actor: a list literal puts each of its items into the list, an empty list and `null` hold no
@@ -721,7 +721,7 @@ bool FilledBack(List<Post> posts, List<Hail> hails, Map<string, int> discovered,
     mut callers = 0
     for i in 0..<hails.Count {
         h = hails[i]
-        if h.To != unit || !discovered.ContainsKey(h.From) || (spawned && h.Kind != 2) || (!spawned && h.Kind > 1) {
+        if h.To != unit || !discovered.ContainsKey(h.From) || (spawned && h.Kind != 2) || (!spawned && h.Kind > 1 && h.Kind != 5) {
             continue
         }
 
@@ -788,13 +788,13 @@ bool CalledBack(Post p, Map<string, int> marks, string origin) {
     return origin != "other" && marks.ContainsKey(After(origin, 2))
 }
 
-// U56, U57: the edges out of each point: a call that waits, but one on a callback, a `spawn`, and the start of a `per node` actor.
+// U56 to U58: the edges out of each point: a call that waits, but one on a callback or after `vouch`, a `spawn`, and the start of a `per node` actor.
 List<Hop> HopsOf(List<Post> posts, List<Hail> hails, Map<string, int> marks) {
     mut hops = List<Hop>()
     for from in 0..<posts.Count {
         for i in posts[from].Met {
             h = hails[i]
-            if h.Kind == 1 || h.Kind == 4 || (h.Kind != 2 && EachBack(posts[from], marks, i, 0)) {
+            if h.Kind == 1 || h.Kind > 3 || (h.Kind != 2 && EachBack(posts[from], marks, i, 0)) {
                 continue
             }
 
