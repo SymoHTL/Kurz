@@ -168,8 +168,8 @@ void | Fail NoneInternal(Map<string, int> hidden, List<Token> tokens) {
 
 // U28, U30: whether the program holds a block of `on crash`, whose crash is a `Crashed` of the library.
 bool DecidesCrash(List<Token> program) {
-    for i in 2..<program.Count {
-        if IsSign(program[i], "(") && IsWord(program[i - 1], "crash") && IsWord(program[i - 2], "on") {
+    for i in 0..<program.Count {
+        if i > 1 && IsSign(program[i], "(") && IsWord(program[i - 1], "crash") && IsWord(program[i - 2], "on") {
             return true
         }
     }

@@ -5,8 +5,8 @@ bool IsAttempt(string callee) => callee.StartsWith("attempt ")
 
 // U46: whether the program holds an `attempt { ... }`, whose crash is a `Crashed` of the library.
 bool NamesAttempt(List<Token> program) {
-    for i in 1..<program.Count {
-        if IsSign(program[i], "\{") && IsWord(program[i - 1], "attempt") {
+    for i in 0..<program.Count {
+        if i > 0 && IsSign(program[i], "\{") && IsWord(program[i - 1], "attempt") {
             return true
         }
     }
