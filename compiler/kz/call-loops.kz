@@ -1,0 +1,1006 @@
+// ---- the loops of calls that wait between actor types (U55 to U57) ------------------------------------------------------------
+
+// U56: what the code of a program with actors runs, noted while the emitter reads it, as the C# checker's walk of the throw sets reads it
+// (`ThrowSets.ActorsCode`): `At` is the unit of code read, a function, a lambda, a construction, the top-level code or a helper of the module, "" where
+// none is; `Inside` whether it is a lambda, in which nothing is the actor's;
+// `Chained` whether the call read stands in a chain of `?.`; `Given` where each argument of the call written comes from (OriginOf); `Last`
+// the unit of the lambda read last; and `Origins` where each immutable variable of the unit comes from, by its line and its name.
+class CallGraph(mut string At, mut bool Inside, mut bool Chained, mut List<string> Given, mut string Last, mut Map<string, string> Origins, mut List<Passage> Passages, mut List<Hail> Hails, mut List<LambdaUnit> Lambdas, mut List<string> Tests, mut Map<string, int> Noted)
+
+CallGraph NoGraph() => CallGraph("", false, false, List<string>(), "", Map<string, string>(), List<Passage>(), List<Hail>(), List<LambdaUnit>(), List<string>(), Map<string, int>())
+
+// A unit that runs another, `Given` the origins of the arguments by the callee's parameters, none where the call passes none the loops
+// follow. A call of a function value names no unit in `To` but the type of the value, `Held`, which each lambda of that type runs for; a
+// lambda made and not called there does not run (`Runs`).
+data Passage(string From, string To, List<string> Given, Type Held, bool Runs)
+
+// What a unit does with an actor, by its kind: a call that waits (0), a `send` (1), a `spawn` (2), the start of a `per node` actor by a
+// message to its name (3), or a write of a field of an actor (4), whose `To` is the field; `Origin` is where the receiver or the value comes
+// from, and `Given` where each argument does, by the parameters of the method or of the constructor.
+data Hail(string From, int Kind, string Actor, string To, int Line, string Origin, List<string> Given)
+
+// A lambda's unit and the type of its value.
+data LambdaUnit(string Unit, Type Type)
+
+// A point of the graph of U56: the construction of an actor (`Makes`) or a method of it, by its unit; the place of its type among the
+// actors; the count of its parameters; the places among the hails of those its code reaches, in the order of their lines; and the origins of
+// each receiver, value and argument of them in its own terms, by the hail and the parameter.
+class Post(string Unit, string Actor, int Type, bool Makes, int Slots, mut List<int> Met, mut Map<string, List<string>> Origins)
+
+// An edge of the graph of U56, from a point to a point, by the hail that makes it.
+data Hop(int From, int To, int Hail, bool Wait)
+
+// A hail that a unit's code reaches, with one origin of its receiver or its value (0) or of the argument for a parameter.
+data Arrival(int Hail, int Slot, string Origin)
+
+// What a unit's code reaches, each arrival once.
+class Attained(mut List<Arrival> Met, mut Map<string, int> Has)
+
+// The unit whose code is read, "" where no loop is read of it.
+string UnitHere(Emit e) {
+    if !e.CountAt.ContainsKey("actors") || e.Drafting != "" {
+        return ""
+    }
+
+    if (e.CountAt["in function"] ?? 0) == -2 {
+        return ""
+    }
+
+    return e.Graph.At
+}
+
+// The unit of a function: the construction of a type, with the values of the fields of its body, or the function itself.
+string UnitOf(Function f) {
+    if IsPrimary(f) || f.Id.EndsWith("=") {
+        return "{OwnerOf(f)}.new own"
+    }
+
+    return "{f.Id}@{f.Line}"
+}
+
+// What a unit is, as the text of `call-loop` names where a call stands, as the C# checker's `NameOf` does: a method of a `data` type by
+// its name alone, and a copy of a generic function by the function's.
+string UnitSaid(Emit e, string unit) {
+    mut name = unit.Split("@")[0]
+    if unit == "top" {
+        return "the top-level code"
+    }
+
+    if unit.StartsWith("lambda ") {
+        return "a lambda"
+    }
+
+    if name.EndsWith(".new own") {
+        return "the construction of `{name.Split(".")[0]}`"
+    }
+
+    if name.Contains(".new ") {
+        return "a constructor of `{name.Split(".")[0]}`"
+    }
+
+    if !name.Contains(".") {
+        return "`{name.Split("<")[0]}`"
+    }
+
+    owner = name.Split(".")[0]
+    if e.RecordAt.ContainsKey(owner) && !TheRecord(e, owner).Class {
+        name = After(name, owner.Bytes.Count + 1)
+    }
+
+    return "`{name}`"
+}
+
+// The code read is that of the module's helper of the key, a unit of its own, since the text of a `data` value runs the `Text()` of the type
+// its block holds, and a copy of one the initial values of its fields (KinBody). One that names methods for a call to pick one of (FaceBody,
+// ViaBody, TableBody, PickBody) is none: a call through it runs them (Targets).
+void EntersHelper(Emit e, string key) {
+    if key.StartsWith("face.") || key.StartsWith("via.") || key.StartsWith("table.") || key.StartsWith("pick.") {
+        Enters(e, "")
+    } else {
+        Enters(e, "helper {key}")
+    }
+}
+
+// The code read is that of the unit.
+void Enters(Emit e, string unit) {
+    graph = e.Graph
+    graph.At = unit
+    graph.Inside = false
+    graph.Origins = Map<string, string>()
+}
+
+// The code read is that of the function: each parameter without `mut` comes from the argument for it (U57).
+void EntersFunction(Emit e, Function f) {
+    Enters(e, UnitOf(f))
+    graph = e.Graph
+    if e.InTest {
+        graph.Tests.Add(graph.At)
+    }
+
+    if IsConstructor(f) || f.Id.EndsWith("=") {
+        return
+    }
+
+    for k in 0..<f.Params.Count {
+        p = f.Params[k]
+        if !p.Mut && p.Id != "this" {
+            graph.Origins["{p.Line} {p.Id}"] = "p{k}"
+        }
+    }
+}
+
+// U57: the value of a field of an actor's body is a write of the field, read once `this` is in sight.
+void StoresFirst(Emit e, Function f) {
+    if e.Initializing < 0 || !IsActor(e, e.Class) {
+        return
+    }
+
+    field = TheRecord(e, e.Class).Fields[e.Initializing]
+    match f.Body.Items[0] {
+        Return r => FieldStored(e, "{e.Class}.{field.Id}", field.Type, r.Value)
+        else => return
+    }
+}
+
+// U57: where a reference comes from, as the C# checker's `OriginOf` reads it: `this`, the actor's own; `n:X`, the one actor of a `per node`
+// type by its name; `p2`, the unit's parameter of that place; `f:X.F`, the field of the actor, and `i:X.F`, an item of the list it holds;
+// anything else, a value in a lambda among it, `other`.
+string OriginOf(Emit e, Expr x) {
+    if NamesPerNode(e, x) {
+        return "n:{NameOf(x)}"
+    }
+
+    if e.Graph.Inside {
+        return "other"
+    }
+
+    if IsOwnState(e, x) {
+        return "this"
+    }
+
+    held = FieldHeld(e, x)
+    if held != "" {
+        return "f:{held}"
+    }
+
+    mut origin = "other"
+    match x {
+        Name n => {
+            at = Find(e, n.Id)
+            if at >= 0 {
+                origin = e.Graph.Origins["{e.Vars[at].Line} {n.Id}"] ?? "other"
+            }
+        }
+        Call c => {
+            if c.Callee == "[]" {
+                origin = ItemOrigin(e, OriginOf(e, c.Args[0]))
+            } else if c.Callee == "move " || c.Callee == "copy " {
+                origin = OriginOf(e, c.Args[0])
+            }
+        }
+        Unary u => {
+            if u.Op == "mut" {
+                origin = OriginOf(e, u.Operand)
+            }
+        }
+        else => origin = "other"
+    }
+
+    return origin
+}
+
+// U57: where an item of a list comes from: of the one a field of the actor holds the field, of another nothing the loops follow.
+string ItemOrigin(Emit e, string list) {
+    if !list.StartsWith("f:") {
+        return "other"
+    }
+
+    held = After(list, 2).Split(".")
+    r = TheRecord(e, held[0])
+    if !IsList(r.Fields[FieldIndex(r, held[1])].Type) {
+        return "other"
+    }
+
+    return "i:{After(list, 2)}"
+}
+
+// U57: the field of the actor whose code is read that the expression names, by its name alone or through `this`, as `X.F`, "" for none.
+string FieldHeld(Emit e, Expr x) {
+    if !IsActor(e, e.Class) {
+        return ""
+    }
+
+    mut id = ""
+    match x {
+        Name n => {
+            if InReach(e, n.Id) >= 0 {
+                id = n.Id
+            }
+        }
+        Member m => {
+            if IsOwnState(e, m.Target) && FieldIndex(TheRecord(e, e.Class), m.Id) >= 0 {
+                id = m.Id
+            }
+        }
+        else => id = ""
+    }
+
+    if id == "" {
+        return ""
+    }
+
+    return "{e.Class}.{id}"
+}
+
+// U57: where each argument of a call comes from, by the parameter it is for, after the first `skip`, `other` for one the call leaves out.
+List<string> | Fail Handing(Emit e, Function f, List<Expr> args, int skip, int line) {
+    mut given = List<string>()
+    if UnitHere(e) == "" {
+        return given
+    }
+
+    for p in f.Params {
+        given.Add("other")
+    }
+
+    found = Matched(line, args, f.Params, skip)
+    for k in 0..<args.Count {
+        given[found.Places[k]] = OriginOf(e, found.Args[k])
+    }
+
+    return given
+}
+
+// The code read runs the unit, or a function value of the type where the unit is "".
+void Follow(Emit e, string to, List<string> given, Type held, bool runs) {
+    from = UnitHere(e)
+    if from == "" {
+        return
+    }
+
+    graph = e.Graph
+    key = "{from}\n{to}\n{string.Join(" ", given)}\n{TypeName(held)}\n{runs}"
+    if !graph.Noted.ContainsKey(key) {
+        graph.Noted[key] = 1
+        graph.Passages.Add(Passage(from, to, given, held, runs))
+    }
+}
+
+// The code read names the function, which it calls (Symbol). What runs a message or a `spawn`'s constructor is the actor's own code, which
+// the caller's loops hold by the hail alone, and a constructor's arguments are none the loops follow.
+void FollowsFunction(Emit e, Function f) {
+    if MakesActor(e, f) {
+        return
+    }
+
+    mut given = e.Graph.Given
+    if IsConstructor(f) {
+        given = List<string>()
+    }
+
+    Follow(e, UnitOf(f), given, NoType(), true)
+}
+
+// X8, X12: a member of a list runs the function given to it: the lambda written there, read last, or each lambda of the value's type.
+void FollowsValue(Emit e, Expr given, Type type) {
+    if Arity(given) >= 0 {
+        Follow(e, e.Graph.Last, List<string>(), NoType(), true)
+    } else {
+        Follow(e, "", List<string>(), type, true)
+    }
+}
+
+void Hailed(Emit e, int kind, string owner, string to, int line, string origin, List<string> given) {
+    from = UnitHere(e)
+    if from == "" {
+        return
+    }
+
+    graph = e.Graph
+    key = "{from}\n{kind} {to}\n{line} {origin} {string.Join(" ", given)}"
+    if !graph.Noted.ContainsKey(key) {
+        graph.Noted[key] = 1
+        graph.Hails.Add(Hail(from, kind, owner, to, line, origin, given))
+    }
+}
+
+// U56: a call of a method through a reference, or a `send` of one (MessageCall). In a chain of `?.` the receiver is what the chain reached.
+void | Fail HailsMethod(Emit e, Call m, Function f, List<Expr> args, bool sent) {
+    graph = e.Graph
+    mut origin = "other"
+    if !graph.Chained && m.Args.Count > 0 {
+        origin = OriginOf(e, m.Args[0])
+    }
+
+    graph.Chained = false
+    Hailed(e, sent ? 1 : 0, OwnerOf(f), UnitOf(f), m.Line, origin, Handing(e, f, args, 1, m.Line))
+}
+
+// T49 (c) of U57: a write of a field of an actor: a list literal puts each of its items into the list, an empty list and `null` hold no
+// reference, and any other list is `other`.
+void FieldStored(Emit e, string held, Type type, Expr x) {
+    if IsNull(x) {
+        return
+    }
+
+    if !IsList(type) {
+        Hailed(e, 4, "", held, LineOf(x), OriginOf(e, x), List<string>())
+        return
+    }
+
+    mut empty = false
+    match x {
+        Call c => {
+            empty = c.Callee.StartsWith("List<") && c.Args.Count == 0
+            if c.Callee == "[" {
+                for item in c.Args {
+                    Hailed(e, 4, "", held, LineOf(item), OriginOf(e, item), List<string>())
+                }
+
+                empty = true
+            }
+        }
+        else => empty = false
+    }
+
+    if !empty {
+        Hailed(e, 4, "", held, LineOf(x), "other", List<string>())
+    }
+}
+
+// U57: a change of the list, or of the value, that a field of the actor holds, by an item of the origin.
+void ItemStored(Emit e, Expr list, string origin, int line) {
+    held = FieldHeld(e, list)
+    if held != "" {
+        Hailed(e, 4, "", held, line, origin, List<string>())
+    }
+}
+
+// U57: an immutable variable holds what its declaration gives it.
+void Originates(Emit e, string id, int line, string origin) {
+    graph = e.Graph
+    if origin != "other" {
+        graph.Origins["{line} {id}"] = origin
+    }
+}
+
+// ---- the graph read ------------------------------------------------------------------------------------------------------------
+
+// U56: `call-loop`, once every unit is read, at the first call that waits on a loop.
+void | Fail WaitLoops(Emit e) {
+    mut waits = false
+    for h in e.Graph.Hails {
+        waits = waits || h.Kind == 0
+    }
+
+    if !waits {
+        return
+    }
+
+    found = LoopFound(e)
+    if found.Id != "" {
+        return found
+    }
+}
+
+// The error of the first loop, with no id where there is none.
+Fail LoopFound(Emit e) {
+    mut hails = e.Graph.Hails
+    passages = Spelled(e, mut hails)
+    mut discovered = Map<string, int>()
+    posts = PostsOf(e)
+    mut starts = ["top"]
+    starts.AddRange(e.Graph.Tests)
+    for f in e.Functions {
+        if f.Pub && !IsTemplate(f) && !IsConstructor(f) && (!IsActor(e, OwnerOf(f)) || !f.Id.Contains(".") || IsStatic(f)) {
+            starts.Add(UnitOf(f))
+        }
+    }
+
+    for p in posts {
+        starts.Add(p.Unit)
+    }
+
+    RunsFrom(passages, starts, false, mut discovered)
+    reached = ReachOf(passages, hails, discovered)
+    for p in posts {
+        Arrived(p, reached, hails)
+    }
+
+    // U57, T74 (b): the code of the actors' messages, and what the top-level code, the tests and the `pub` functions no message runs reach
+    mut inside = Map<string, int>()
+    mut own = List<string>()
+    for p in posts {
+        if p.Makes || !StaticUnit(e, p.Unit) {
+            own.Add(p.Unit)
+        }
+    }
+
+    RunsFrom(passages, own, true, mut inside)
+    mut outside = Map<int, int>()
+    for unit in starts {
+        if !inside.ContainsKey(unit) {
+            reach = reached[unit]
+            if reach != null {
+                for a in reach.Met {
+                    outside[a.Hail] = 1
+                }
+            }
+        }
+    }
+
+    marks = Callbacks(e, posts, passages, hails, discovered, outside)
+    return LoopError(e, posts, HopsOf(posts, hails, marks), hails)
+}
+
+bool StaticUnit(Emit e, string unit) {
+    at = FindFunction(e, unit.Split("@")[0])
+    return at >= 0 && IsStatic(e.Functions[at])
+}
+
+// The passages with each unit named: the block of `on crash` of an actor's declaration is code of each unit that spawns the actor (U32); a
+// call of a method runs each override of it and each method that implements it (K6, K7); a call of a function value each lambda of its type
+// (F11).
+List<Passage> Spelled(Emit e, mut List<Hail> hails) {
+    mut plain = List<Passage>()
+    mut known = Map<string, int>()
+    for p in e.Graph.Passages {
+        plain.Add(p)
+    }
+
+    mut at = 0
+    while at < plain.Count {
+        p = plain[at]
+        at = at + 1
+        if p.To.StartsWith("crash ") && !known.ContainsKey("{p.From}\n{p.To}") {
+            known["{p.From}\n{p.To}"] = 1
+            for q in e.Graph.Passages {
+                if q.From == p.To {
+                    plain.Add(q with { From = p.From })
+                }
+            }
+
+            for h in e.Graph.Hails {
+                if h.From == p.To {
+                    hails.Add(h with { From = p.From })
+                }
+            }
+        }
+    }
+
+    mut spelled = List<Passage>()
+    for p in plain {
+        if p.To == "" {
+            for l in e.Graph.Lambdas {
+                if FitsCall(e, l.Type, p.Held) {
+                    spelled.Add(p with { To = l.Unit })
+                }
+            }
+        } else {
+            for unit in Targets(e, p.To) {
+                spelled.Add(p with { To = unit })
+            }
+        }
+    }
+
+    return spelled
+}
+
+// F11: whether a call of a function value of the type `call` can run a lambda of the type.
+bool FitsCall(Emit e, Type lambda, Type call) {
+    mut held = call
+    if IsNullable(e, call) {
+        held = NonNull(e, call)
+    }
+
+    return lambda == held || Assignable(e, lambda, held)
+}
+
+// K6, K7, D16: the units a call of the function runs: itself, and of a method each of the same name in a type below its own.
+List<string> Targets(Emit e, string unit) {
+    mut units = [unit]
+    at = FindFunction(e, unit.Split("@")[0])
+    if at < 0 || !unit.Contains(".") || unit.Contains(".new ") || IsStatic(e.Functions[at]) {
+        return units
+    }
+
+    owner = OwnerOf(e.Functions[at])
+    name = MemberName(e.Functions[at])
+    if !e.RecordAt.ContainsKey(owner) || IsActor(e, owner) {
+        return units
+    }
+
+    for r in e.Records {
+        if e.Opaque.ContainsKey(r.Id) || !Inherits(e, RecordType(r.Id), RecordType(owner)) {
+            continue
+        }
+
+        mut found = FindFunction(e, "{r.Id}.{name}")
+        if IsFace(e, owner) && r.Class && !r.Kin.Face {
+            found = Reached(e, r.Id, name)
+        }
+
+        if found >= 0 && !units.Contains(UnitOf(e.Functions[found])) {
+            units.Add(UnitOf(e.Functions[found]))
+        }
+    }
+
+    return units
+}
+
+// The units the ones of `from` reach, over the passages that run what they name where `runs` holds, else over all.
+void RunsFrom(List<Passage> passages, List<string> from, bool runs, mut Map<string, int> met) {
+    for unit in from {
+        met[unit] = 1
+    }
+
+    mut grows = true
+    while grows {
+        grows = false
+        for p in passages {
+            if met.ContainsKey(p.From) && !met.ContainsKey(p.To) && (p.Runs || !runs) {
+                met[p.To] = 1
+                grows = true
+            }
+        }
+    }
+}
+
+// What each unit's code reaches: its own hails, then those of each unit it runs, with each origin passed through the call (U57), as long as
+// one grows.
+Map<string, Attained> ReachOf(List<Passage> passages, List<Hail> hails, Map<string, int> discovered) {
+    mut reached = Map<string, Attained>()
+    for unit, one in discovered {
+        reached[unit] = Attained(List<Arrival>(), Map<string, int>())
+    }
+
+    for i in 0..<hails.Count {
+        h = hails[i]
+        own = reached[h.From]
+        if own != null {
+            Arrives(own, Arrival(i, 0, h.Origin))
+            for k in 0..<h.Given.Count {
+                if k > 0 {
+                    Arrives(own, Arrival(i, k, h.Given[k]))
+                }
+            }
+        }
+    }
+
+    mut grows = true
+    while grows {
+        grows = false
+        for at in 0..<passages.Count {
+            p = passages[passages.Count - 1 - at]
+            caller = reached[p.From]
+            callee = reached[p.To]
+            if p.Runs && caller != null && callee != null {
+                count = callee.Met.Count
+                for i in 0..<count {
+                    a = callee.Met[i]
+                    if Arrives(caller, Arrival(a.Hail, a.Slot, HandedOn(a.Origin, p.Given))) {
+                        grows = true
+                    }
+                }
+            }
+        }
+    }
+
+    return reached
+}
+
+bool Arrives(Attained reach, Arrival a) {
+    key = "{a.Hail} {a.Slot} {a.Origin}"
+    if reach.Has.ContainsKey(key) {
+        return false
+    }
+
+    reach.Has[key] = 1
+    reach.Met.Add(a)
+    return true
+}
+
+// U57: an origin of the unit that runs in the terms of the one that calls it: a parameter takes its argument's, and any other stays.
+string HandedOn(string origin, List<string> given) {
+    if !origin.StartsWith("p") {
+        return origin
+    }
+
+    slot = NodeOf(After(origin, 1))
+    if slot < given.Count {
+        return given[slot]
+    }
+
+    return "other"
+}
+
+// The points of the graph, each actor's construction first, then its methods, in the order they are declared.
+List<Post> PostsOf(Emit e) {
+    mut posts = List<Post>()
+    mut type = 0
+    for r in e.Records {
+        if !r.Kin.Actor {
+            continue
+        }
+
+        posts.Add(Post("{r.Id}.new own", r.Id, type, true, 0, List<int>(), Map<string, List<string>>()))
+        for f in e.Functions {
+            if OwnerOf(f) == r.Id && f.Id.Contains(".") && !IsConstructor(f) && !f.Id.EndsWith("=") {
+                posts.Add(Post(UnitOf(f), r.Id, type, false, f.Params.Count, List<int>(), Map<string, List<string>>()))
+            }
+        }
+
+        type = type + 1
+    }
+
+    return posts
+}
+
+// What the code of a point reaches, by the lines of the hails.
+void Arrived(Post p, Map<string, Attained> reached, List<Hail> hails) {
+    reach = reached[p.Unit]
+    if reach == null {
+        return
+    }
+
+    for a in reach.Met {
+        key = "{a.Hail} {a.Slot}"
+        mut origins = p.Origins[key] ?? List<string>()
+        origins.Add(a.Origin)
+        p.Origins[key] = origins
+        if a.Slot == 0 && !p.Met.Contains(a.Hail) {
+            mut at = p.Met.Count
+            while at > 0 && hails[p.Met[at - 1]].Line > hails[a.Hail].Line {
+                at = at - 1
+            }
+
+            p.Met.Insert(at, a.Hail)
+        }
+    }
+}
+
+// U57: the parameters of the actors' methods (`unit p2`) and the fields of the actors (`X.F`) that hold a callback, a reference that reaches
+// the caller that waits: the least fixed point the C# checker's `Callbacks` reads. A parameter is one where every call of the method waits,
+// stands in code the messages of actors alone run and gives it a callback, or where only the actor's own code calls the method; a field one
+// that every write gives a callback, and one of the constructor's where every `spawn` does too.
+Map<string, int> Callbacks(Emit e, List<Post> posts, List<Passage> passages, List<Hail> hails, Map<string, int> discovered, Map<int, int> outside) {
+    mut direct = Map<string, int>()
+    for p in passages {
+        if p.Runs && discovered.ContainsKey(p.From) {
+            direct[p.To] = 1
+        }
+    }
+
+    mut marks = Map<string, int>()
+    mut grows = true
+    while grows {
+        grows = false
+        for p in posts {
+            for k in 0..<p.Slots {
+                key = "{p.Unit} p{k}"
+                if k > 0 && !marks.ContainsKey(key) && FilledBack(posts, hails, discovered, outside, marks, p.Unit, k, false, direct.ContainsKey(p.Unit)) {
+                    marks[key] = 1
+                    grows = true
+                }
+            }
+        }
+
+        for r in e.Records {
+            if !r.Kin.Actor {
+                continue
+            }
+
+            maker = e.Functions[PrimaryOf(e, r.Id)]
+            for f in r.Fields {
+                key = "{r.Id}.{f.Id}"
+                if marks.ContainsKey(key) {
+                    continue
+                }
+
+                mut slot = -1
+                for k in 1..<maker.Params.Count {
+                    if maker.Params[k].Id == f.Id {
+                        slot = k
+                    }
+                }
+
+                if (f.Body || FilledBack(posts, hails, discovered, outside, marks, "{r.Id}.new own", slot, true, false)) && WrittenBack(posts, hails, discovered, marks, key) {
+                    marks[key] = 1
+                    grows = true
+                }
+            }
+        }
+    }
+
+    return marks
+}
+
+// U57: whether every call of the method, or every `spawn` of the actor, gives the parameter a callback; `alone` is the answer where there is
+// none.
+bool FilledBack(List<Post> posts, List<Hail> hails, Map<string, int> discovered, Map<int, int> outside, Map<string, int> marks, string unit, int slot, bool spawned, bool alone) {
+    mut callers = 0
+    for i in 0..<hails.Count {
+        h = hails[i]
+        if h.To != unit || !discovered.ContainsKey(h.From) || (spawned && h.Kind != 2) || (!spawned && h.Kind > 1) {
+            continue
+        }
+
+        callers = callers + 1
+        if h.Kind == 1 || outside.ContainsKey(i) || !AllBack(posts, marks, i, slot) {
+            return false
+        }
+    }
+
+    return callers > 0 || alone
+}
+
+// U57: whether every write of the field stands in code an actor's code reaches, and gives it a callback in the terms of each.
+bool WrittenBack(List<Post> posts, List<Hail> hails, Map<string, int> discovered, Map<string, int> marks, string field) {
+    for i in 0..<hails.Count {
+        if hails[i].Kind == 4 && hails[i].To == field && discovered.ContainsKey(hails[i].From) && !AllBack(posts, marks, i, 0) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// Whether a point reaches the hail, and each that does gives a callback there.
+bool AllBack(List<Post> posts, Map<string, int> marks, int hail, int slot) {
+    mut any = false
+    for p in posts {
+        if p.Met.Contains(hail) {
+            any = true
+            if !EachBack(p, marks, hail, slot) {
+                return false
+            }
+        }
+    }
+
+    return any
+}
+
+bool EachBack(Post p, Map<string, int> marks, int hail, int slot) {
+    origins = p.Origins["{hail} {slot}"] ?? List<string>()
+    for origin in origins {
+        if !CalledBack(p, marks, origin) {
+            return false
+        }
+    }
+
+    return origins.Count > 0
+}
+
+// U57, U55: whether a reference of the origin, in the terms of the point, reaches the caller that waits.
+bool CalledBack(Post p, Map<string, int> marks, string origin) {
+    if origin == "this" {
+        return true
+    }
+
+    if origin.StartsWith("n:") {
+        return !p.Makes && After(origin, 2) == p.Actor
+    }
+
+    if origin.StartsWith("p") {
+        return marks.ContainsKey("{p.Unit} {origin}")
+    }
+
+    return origin != "other" && marks.ContainsKey(After(origin, 2))
+}
+
+// U56, U57: the edges out of each point: a call that waits, but one on a callback, a `spawn`, and the start of a `per node` actor.
+List<Hop> HopsOf(List<Post> posts, List<Hail> hails, Map<string, int> marks) {
+    mut hops = List<Hop>()
+    for from in 0..<posts.Count {
+        for i in posts[from].Met {
+            h = hails[i]
+            if h.Kind == 1 || h.Kind == 4 || (h.Kind != 2 && EachBack(posts[from], marks, i, 0)) {
+                continue
+            }
+
+            for to in 0..<posts.Count {
+                if posts[to].Unit == h.To {
+                    hops.Add(Hop(from, to, i, h.Kind == 0))
+                }
+            }
+        }
+    }
+
+    return hops
+}
+
+// ---- the loops of the graph -------------------------------------------------------------------------------------------------------------
+
+// The fewest hops from the point to each, -1 where it reaches none; `back` where the hops are walked backwards.
+List<int> Distances(List<Hop> hops, int count, int from, bool back) {
+    mut far = List<int>()
+    for i in 0..<count {
+        far.Add(-1)
+    }
+
+    far[from] = 0
+    mut queue = [from]
+    mut at = 0
+    while at < queue.Count {
+        here = queue[at]
+        at = at + 1
+        for h in hops {
+            mut start = h.From
+            mut end = h.To
+            if back {
+                start = h.To
+                end = h.From
+            }
+
+            if start == here && far[end] < 0 {
+                far[end] = far[here] + 1
+                queue.Add(end)
+            }
+        }
+    }
+
+    return far
+}
+
+// U56, T52 (a): `call-loop` at the first call that waits on a loop, naming the shortest loop through it: a path from a point that ends in a
+// call that waits on a method of the point's type.
+Fail LoopError(Emit e, List<Post> posts, List<Hop> hops, List<Hail> hails) {
+    mut first = -1
+    mut best = List<Hop>()
+    for i in 0..<hops.Count {
+        if hops[i].Wait && (first < 0 || hails[hops[i].Hail].Line < hails[hops[first].Hail].Line) {
+            found = Shortest(posts, hops, hops[i])
+            if found.Count > 0 {
+                first = i
+                best = found
+            }
+        }
+    }
+
+    if first < 0 {
+        return Fail(0, "", "")
+    }
+
+    mut said = List<string>()
+    for h in best {
+        said.Add(HopSaid(e, posts, hails, h))
+    }
+
+    return Fail(hails[hops[first].Hail].Line, "call-loop", LoopSaid(e, posts, best, string.Join(", and ", said)))
+}
+
+// The loop of the fewest hops through the hop, none where it is on no loop: of each type the point that reaches the hop in the fewest, the
+// first declared, then the way from the hop to the first call that waits on a method of the type, the first type where two are as long, as
+// the C# checker's `Shortest` finds it.
+List<Hop> Shortest(List<Post> posts, List<Hop> hops, Hop hop) {
+    before = Distances(hops, posts.Count, hop.From, true)
+    after = Distances(hops, posts.Count, hop.To, false)
+    mut length = -1
+    mut start = -1
+    mut closing = -1
+    mut type = 0
+    while type <= posts[posts.Count - 1].Type {
+        mut from = -1
+        for p in 0..<posts.Count {
+            if posts[p].Type == type && before[p] >= 0 && (from < 0 || before[p] < before[from]) {
+                from = p
+            }
+        }
+
+        mut end = -1
+        mut whole = -1
+        if from >= 0 && hop.Wait && posts[hop.To].Type == type {
+            whole = before[from] + 1
+        } else if from >= 0 {
+            end = Closing(posts, hops, hop.To, type)
+            if end >= 0 {
+                whole = before[from] + 2 + after[hops[end].From]
+            }
+        }
+
+        if whole >= 0 && (length < 0 || whole < length) {
+            length = whole
+            start = from
+            closing = end
+        }
+
+        type = type + 1
+    }
+
+    if length < 0 {
+        return List<Hop>()
+    }
+
+    mut path = Way(posts, hops, start, hop.From)
+    path.Add(hop)
+    if closing >= 0 {
+        path.AddRange(Way(posts, hops, hop.To, hops[closing].From))
+        path.Add(hops[closing])
+    }
+
+    return path
+}
+
+// The first call that waits on a method of the type that a walk of the hops from the point meets, the nearest points first, -1 for none.
+int Closing(List<Post> posts, List<Hop> hops, int from, int type) {
+    for point in Walked(posts, hops, from).Order {
+        for i in 0..<hops.Count {
+            if hops[i].From == point && hops[i].Wait && posts[hops[i].To].Type == type {
+                return i
+            }
+        }
+    }
+
+    return -1
+}
+
+// A walk of the hops from a point, the nearest first: the points in the order it meets them, and the hop it met each by, -1 for none.
+data Walk(List<int> Order, List<int> Came)
+
+Walk Walked(List<Post> posts, List<Hop> hops, int from) {
+    mut came = List<int>()
+    for p in posts {
+        came.Add(-1)
+    }
+
+    mut order = [from]
+    mut at = 0
+    while at < order.Count {
+        here = order[at]
+        at = at + 1
+        for i in 0..<hops.Count {
+            if hops[i].From == here && !order.Contains(hops[i].To) {
+                came[hops[i].To] = i
+                order.Add(hops[i].To)
+            }
+        }
+    }
+
+    return Walk(order, came)
+}
+
+// The hops of the walk from one point to another.
+List<Hop> Way(List<Post> posts, List<Hop> hops, int from, int to) {
+    came = Walked(posts, hops, from).Came
+    mut way = List<Hop>()
+    mut at = to
+    while at != from {
+        way.Insert(0, hops[came[at]])
+        at = hops[came[at]].From
+    }
+
+    return way
+}
+
+// A hop as the text of `call-loop` names it, with its line and the unit the call stands in where that is not the point's own.
+string HopSaid(Emit e, List<Post> posts, List<Hail> hails, Hop hop) {
+    h = hails[hop.Hail]
+    entry = UnitSaid(e, posts[hop.From].Unit)
+    mut said = "{entry} spawns `{h.Actor}`"
+    if h.Kind == 0 {
+        said = "{entry} waits on {UnitSaid(e, h.To)}"
+    } else if h.Kind == 3 {
+        said = "{entry} starts `{h.Actor}` by a message to its name"
+    }
+
+    mut through = ""
+    if h.From != posts[hop.From].Unit {
+        through = ", in {UnitSaid(e, h.From)}"
+    }
+
+    return "{said} ({Lined(e.Files, h.Line)}{through})"
+}
+
+// U56: the hops of a loop, then what two chains in it do, then what to change.
+string LoopSaid(Emit e, List<Post> posts, List<Hop> hops, string said) {
+    one = posts[hops[0].To].Actor
+    if hops.Count == 1 && posts[hops[0].From].Type == posts[hops[0].To].Type {
+        if PerNode(e, one) {
+            return "{said}, a call of the one `{one}`, which waits on itself; make the call a `send` where no result is needed, or change the code so that its calls do not come back (U56, U51)"
+        }
+
+        return "{said}, a call of another `{one}`: two chains that enter two `{one}`s at once wait on each other; make the call a `send` where no result is needed, or change the code so that its calls do not come back, and put `vouch` before it only where it reaches another `{one}` than the one that waits (U56, U58)"
+    }
+
+    return "{said}: two chains that enter this loop at once wait on each other; make a call of it a `send` where no result is needed, or change the code so that its calls do not come back, and put `vouch` before a call only where it reaches another actor than the one that waits (U56, U58)"
+}

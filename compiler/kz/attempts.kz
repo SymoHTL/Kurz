@@ -233,6 +233,7 @@ void | Fail FieldsTaken(Emit e, List<string> names, int line) {
         }
 
         held = Evaluate(e, Name(line, f.Id), NoType())
+        Originates(e, f.Id, line, OriginOf(e, Name(line, f.Id)))
         slot = Declared(e, f.Id, f.Type, false, 1, line)
         Line(e, "  store {Ir(f.Type)} {held.Ir}, ptr {slot}")
     }

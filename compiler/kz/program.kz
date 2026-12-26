@@ -158,7 +158,8 @@ class Emit(
     mut List<Passes> Passed,
     mut List<string> Forming,
     mut List<string> Moved,
-    Naming Names)
+    Naming Names,
+    CallGraph Graph)
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -590,7 +591,7 @@ int FirstNode(Runtime rt) {
 
 // The emitter at the start of a reading of the program.
 Emit Started(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed, Map<string, int> uses) {
-    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), List<Loop>(), Gift(NoType(), ""), 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), List<string>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false), uses, Map<string, int>(), false, program.Generics, Map<string, int>(), Map<string, int>(), Map<string, string>(), List<Copy>(), Map<string, int>(), "", List<Passes>(), List<string>(), List<string>(), NoNames(program.Namings))
+    e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), List<Loop>(), Gift(NoType(), ""), 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), List<string>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false), uses, Map<string, int>(), false, program.Generics, Map<string, int>(), Map<string, int>(), Map<string, string>(), List<Copy>(), Map<string, int>(), "", List<Passes>(), List<string>(), List<string>(), NoNames(program.Namings), NoGraph())
     if program.Moves {
         e.CountAt["moves"] = 1 // U12: what a `move` ends is kept (HasMoves)
     }
@@ -781,6 +782,7 @@ Bytes | Fail Generated(Emit e, Program program) {
     EmitTemplates(e)
     main = Subprogram(e, "main", "kz.main", 1)
     StatesInSight(e)
+    Enters(e, "top")
     Push(e)
     if program.Args {
         Arguments(e)
@@ -870,7 +872,7 @@ Bytes | Fail Generated(Emit e, Program program) {
     FunctionRings(e)
     e.CountAt["in function"] = -1
     CountHelpers(e)
-    Loops(e)
+    WaitLoops(e)
     RetryAsks(e)
     for type in e.Counts {
         if SplitsRelease(e, type) {

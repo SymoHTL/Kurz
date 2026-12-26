@@ -99,6 +99,7 @@ Stage | Fail ChainStage(Emit e, Call c, Type item) {
 
         Type want = FunctionNamed([TypeName(item)], "bool")
         f = Given(e, c.Args[1], want)
+        FollowsValue(e, c.Args[1], f.Type)
         if f.Type != want {
             return Fail(LineOf(c.Args[1]), "type-mismatch", "{Article(f.Type)} where {Article(want)} is required (T1)")
         }

@@ -877,7 +877,11 @@ Value | Fail Called(Emit e, Call c, Function f, List<Expr> args, string first) {
         parts.Add(placed[k])
     }
 
-    return CalledWith(e, c, f, first, parts)
+    graph = e.Graph
+    graph.Given = Handing(e, f, args, skip, c.Line)
+    called = CalledWith(e, c, f, first, parts)
+    graph.Given = List<string>()
+    return called
 }
 
 // D11, F12: the arguments of a call at `line`, in the order written, then the default of each parameter the call leaves out, read outside

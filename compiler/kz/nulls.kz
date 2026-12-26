@@ -763,6 +763,8 @@ Link | Fail ChainCall(Emit e, Call c, bool keep) {
     Line(e, "  br i1 {none}, label %{stop}, label %{go}")
     Open(e, go)
     Enter(e)
+    graph = e.Graph
+    graph.Chained = IsReference(from)
     made = MemberCallOn(e, Call(c.Line, ".{id}", c.Args), Payload(e, whole, from))
     return ChainMade(e, c, made, keep, stop, done)
 }

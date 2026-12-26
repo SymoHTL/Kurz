@@ -433,6 +433,7 @@ string Declared(Emit e, string id, Type type, bool isMut, int kind, int line) {
 // trace shows by its name; an actor's constructor has none such, so that no trace shows it (MakesActor).
 string Symbol(Emit e, Function f) {
     Runs(e, "calls", f.Line, f.Line)
+    FollowsFunction(e, f)
     if IsFolders(f) {
         return FolderSymbol(e, f)
     }

@@ -146,7 +146,9 @@ void CountHelpers(Emit e) {
             CountBody(e, "release", type)
             i = i + 1
         } else {
+            EntersHelper(e, e.Others[k])
             OtherBody(e, e.Others[k])
+            Enters(e, "")
             k = k + 1
         }
     }
@@ -537,6 +539,7 @@ string WalkName(int walk) => match walk {
 // type's name, which holds no `.`, in the map of the counts' types.
 string OtherHelper(Emit e, string kind, Type type) {
     key = "{kind}.{TypeName(type)}"
+    Follow(e, "helper {key}", List<string>(), NoType(), true)
     if !e.CountAt.ContainsKey(key) {
         e.CountAt[key] = e.Others.Count
         e.Others.Add(key)

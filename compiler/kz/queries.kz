@@ -58,6 +58,7 @@ Value | Fail EmitRead(Emit e, Call m, Queried q, Type item) {
 
     Type want = FunctionNamed([TypeName(item)], TypeName(gives))
     f = Given(e, m.Args[1], want)
+    FollowsValue(e, m.Args[1], f.Type)
     if f.Type != want {
         mut error = "type-mismatch"
         if id == "Any" && !q.View {
@@ -130,6 +131,7 @@ Value | Fail ItemFunction(Emit e, Call m, Type item, string name, string rule) {
         else => f = Evaluate(e, m.Args[1], NoType())
     }
 
+    FollowsValue(e, m.Args[1], f.Type)
     if IsFunction(f.Type) {
         parts = PartTypes(e, f.Type)
         if parts.Count == 2 && parts[0] == item && parts[1] != VoidType() {
@@ -311,6 +313,7 @@ Value | Fail EmitAggregate(Emit e, Call m, Queried q, Type item) {
 
         Type want = FunctionNamed([TypeName(item), TypeName(item)], TypeName(item))
         f = Given(e, m.Args[1], want)
+        FollowsValue(e, m.Args[1], f.Type)
         if f.Type != want {
             return Fail(LineOf(m.Args[1]), "type-mismatch", "{Article(f.Type)} where {Article(want)} is required (T1)")
         }
@@ -337,6 +340,7 @@ Value | Fail EmitAggregate(Emit e, Call m, Queried q, Type item) {
 
     Type want = FunctionNamed([TypeName(seed.Type), TypeName(item)], TypeName(seed.Type))
     f = Given(e, m.Args[2], want)
+    FollowsValue(e, m.Args[2], f.Type)
     if f.Type != want {
         return Fail(LineOf(m.Args[2]), "type-mismatch", "`Aggregate` takes a function of {Article(seed.Type)}, the seed's type, and {Article(item)} that gives {Article(seed.Type)}, where {Article(f.Type)} stands (X12, F11)")
     }

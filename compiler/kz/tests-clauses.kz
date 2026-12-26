@@ -71,8 +71,8 @@ test "a clause but stack, per node and a policy is not read (U1, U51)" {
     }
 }
 
-test "a call that waits on the start of a per node actor that waits on it is not read (U52, U56)" {
-    check(Verdict("actor Cache per node \{\n    int size = Measured()\n\n    pub int Size() => size\n}\nint Measured() \{\n    return Cache.Size() + 1\n}\nprint(Cache.Size())\n") == "7 not supported")
+test "a call that waits on the start of a per node actor that waits on it is an error (U52, U56)" {
+    check(Verdict("actor Cache per node \{\n    int size = Measured()\n\n    pub int Size() => size\n}\nint Measured() \{\n    return Cache.Size() + 1\n}\nprint(Cache.Size())\n") == "7 call-loop")
     check(Verdict("actor Cache per node \{\n    int size = Measured()\n\n    pub int Size() => size\n}\nint Measured() => 1\nprint(Cache.Size())\n") == "ok true")
     check(Verdict(Tallied(" per node", "actor User \{\n    pub int Use() => Tally.Get()\n}\nu = spawn User()\nprint(u.Use())\n")) == "ok true")
 }

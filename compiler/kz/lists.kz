@@ -891,6 +891,7 @@ Value | Fail ItemWrite(Emit e, Call c) {
     PlaceKnown(e, c.Args[0], c.Line)
     item = ItemType(e, ListTypeOf(e, c.Args[0]))
     value = Owned(e, Given(e, c.Args[2], item))
+    ItemStored(e, c.Args[0], OriginOf(e, c.Args[2]), c.Line)
     given = Coerce(e, value, item, c.Line)
     at = Index(e, c.Args[1], c.Line)
     position = Position(e, at)
@@ -1105,6 +1106,7 @@ Value | Fail EmitListCall(Emit e, Call m) {
     if id == "Add" {
         // M9, M7: the item first, counted for the list, then the list the variable holds as the item left it
         value = Owned(e, Handed(e, Given(e, m.Args[1], item)))
+        ItemStored(e, m.Args[0], OriginOf(e, m.Args[1]), m.Line)
         given = Coerce(e, value, item, m.Line)
         slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
         Pushed(e, slot, item, given.Ir)
@@ -1115,6 +1117,7 @@ Value | Fail EmitListCall(Emit e, Call m) {
         // X9: the items of the other list, which the statement holds while they are added, each counted for the list, so that a list
         // added to itself is copied before it grows
         other = Coerce(e, Handed(e, Given(e, m.Args[1], ItemList(item))), ItemList(item), m.Line)
+        ItemStored(e, m.Args[0], "other", m.Line)
         slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
         if !IsLiteral(other.Ir) && !IsHeld(e, other.Ir) {
             Retained(e, other)
@@ -1164,6 +1167,7 @@ Value | Fail EmitListCall(Emit e, Call m) {
     mut value = Value(item, "", false)
     if id == "Insert" {
         held = Owned(e, Handed(e, Given(e, m.Args[2], item)))
+        ItemStored(e, m.Args[0], OriginOf(e, m.Args[2]), m.Line)
         value = Coerce(e, held, item, m.Line)
     }
 
@@ -1411,6 +1415,7 @@ void | Fail EmitForOver(Emit e, For f, Value list) {
     Into(e, f.Label, 0, done, again)
     round = Rounds(e, f.Line)
     Push(e)
+    Originates(e, f.Id, f.Line, ItemOrigin(e, OriginOf(e, f.From)))
     slot = Declared(e, f.Id, ReadType(e, item), false, 2, f.Line)
     wide = Temp(e)
     at = Temp(e)
