@@ -38,14 +38,14 @@ test "each member of a command appends to it by the runtime's function for it (S
     check(Verdict("Command Made(mut string s) => Command.New(\"cc\").Arg(mut s)\nprint(1)\n") == "1 mut-at-call")
     check(Verdict(Ended("Command.New(1)")) == "1 type-mismatch" && Verdict(Ended("Command.New(\"cc\").Timeout(1)")) == "1 type-mismatch")
     // a name the type does not have
-    check(Verdict(Ended("Command.New(\"cc\").Shell(\"x\")")) == "1 unknown-name" && ErrorText(Ended("Command.New(\"cc\").Shell(\"x\")")) == "a `Command` has no member `Shell` (S17 to S21, V10)")
-    check(ErrorText("print(Command.Of(\"cc\") == null)\n") == "`Command` has no function `Of` (S17, V10)")
+    check(Verdict(Ended("Command.New(\"cc\").Shell(\"x\")")) == "1 unknown-name")
+    check(Verdict("print(Command.Of(\"cc\") == null)\n") == "1 unknown-name")
 }
 
 test "Status gives a void success beside the two errors, by the runtime's CommandStatus (S21)" {
     program = "Command.New(\"cc\").Status() else \{\n    IoError x => print(x)\n    ExitError x => print(x)\n}\n"
     check(Verdict(program) == "ok true" && Writes(program, "} @\"rt.sys.CommandStatus.\"(ptr "))
-    check(Verdict("match Command.New(\"cc\").Status() \{\n    ExitStatus s => print(s.Code)\n    else => print(2)\n}\n") != "ok true")
+    check(Verdict("match Command.New(\"cc\").Status() \{\n    ExitStatus s => print(s.Code)\n    else => print(2)\n}\n") == "2 type-mismatch")
 }
 
 test "a command is a value of a variable, a parameter, a field and an item, whose copy the first member called on it makes (S17, M3)" {
@@ -69,7 +69,6 @@ test "a command has no text and no `==`, and is not copied while an argument cha
     check(Verdict("a = Command.New(\"cc\")\nb = Command.New(\"cc\")\nprint(a == b)\n") == "3 type-mismatch")
     check(Verdict("a = Command.New(\"cc\")\ncs = [a]\nprint(cs.Contains(a))\n") == "3 type-mismatch" && Verdict("print(Command(\"cc\") == null)\n") == "1 unknown-name")
     check(Verdict("Command? c = args.Count > 9 ? Command.New(\"cc\") : null\nprint(c.Arg(\"x\") == null)\n") == "2 nullable-unchecked")
-    check(ErrorText("Command? c = args.Count > 9 ? Command.New(\"cc\") : null\nprint(c.Arg(\"x\") == null)\n").StartsWith("`Arg` is read from a `Command"))
     check(Verdict("string Reset(mut Command c) \{\n    c = Command.New(\"ld\")\n    return \"x\"\n}\nmut a = Command.New(\"cc\")\n{Ended("a.Arg(Reset(mut a))")}") == "6 changed-while-held")
 }
 

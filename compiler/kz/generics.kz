@@ -712,7 +712,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
             }
 
             for k in 0..<c.Args.Count {
-                if fixed == NoType() && IsNull(Unmarked(c.Args[k])) {
+                if fixed == NoType() && IsNull(Unmarked(c.Args[k])) && NamesType(TypeName(f.Params[places[k]].Type), t) {
                     return Unsupported(c.Line, "a type parameter of a generic function that no argument but `null` gives (T27, N6)")
                 }
             }

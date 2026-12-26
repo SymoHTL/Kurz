@@ -198,7 +198,7 @@ void | Fail KinShowable(Emit e, Type type, int line) {
 
         for f in FieldsOf(e, k) {
             if Textless(e, f.Type) && k != type {
-                return Unsupported(line, "the text of a value of a type from which one derives that holds a file, a socket or a command")
+                return Unsupported(line, "the text of a value of a type from which one derives that holds a file, a socket, a command or a child process")
             }
 
             if Textless(e, f.Type) {
