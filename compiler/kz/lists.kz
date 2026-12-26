@@ -416,8 +416,12 @@ Value | Fail EmitListForm(Emit e, Call c) {
     }
 
     if c.Callee == "[]=" {
-        if PropertyOf(e, c.Args[0]) >= 0 {
+        if PropertyOf(e, c.Args[0]) >= 0 || OfBytes(e, c.Args[0]) {
             return PropertyWrite(e, c)
+        }
+
+        if IsBuilderPlace(e, c.Args[0]) {
+            return Unsupported(c.Line, "a write of an item into a `TextBuilder` (X15)")
         }
 
         if IsMapPlace(e, c.Args[0]) {
@@ -445,6 +449,10 @@ Value | Fail EmitListForm(Emit e, Call c) {
 
     if IsPointer(list.Type) && c.Callee == "[]" {
         return ReadElement(e, c, list)
+    }
+
+    if list.Type == BuilderType() {
+        return Fail(c.Line, "string-index", "a `TextBuilder` is indexed through `.Bytes` or `.Chars` (T15, X15)")
     }
 
     if !IsList(list.Type) {
@@ -615,7 +623,7 @@ Value | Fail ListPart(Emit e, Call c, Value list) {
     return Value(list.Type, part, false)
 }
 
-// The slot of the list or the map a change goes through: a `mut` local variable that holds one, or a `mut` field of an instance a path of
+// The slot of the list, the map or the builder (X15) a change goes through: a `mut` local variable that holds one, or a `mut` field of an instance a path of
 // fields reaches (FieldListPlace, K1); through another variable the error
 // given (`mut-required` for a member, M5, M7; `assign-immutable` for a write of an item, D4, M4), at the line, its words naming the
 // list or the map. A path through a `weak` reference, a list no variable holds, and a variable declared before an arm of `else` inside an
@@ -676,7 +684,7 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
 
     v = e.Vars[at]
     v.Read = true
-    if !IsList(v.Type) && !IsMap(v.Type) {
+    if !IsList(v.Type) && !IsMap(v.Type) && v.Type != BuilderType() {
         return Unsupported(line, "a change of an item of a value that is no list or map")
     }
 
@@ -693,6 +701,8 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
         mut held = "list"
         if IsMap(v.Type) {
             held = "map"
+        } else if v.Type == BuilderType() {
+            held = "builder"
         }
 
         return Fail(line, id, "`{name}` was declared without `mut`, and the call changes its {held} (M5, M7)")
@@ -703,7 +713,7 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
         return Unsupported(line, ArmAssigns())
     }
 
-    NothingHeld(e, Altered(name, name, line))
+    NothingHeld(e, Altered(name, name, line, v.Type == BuilderType()))
     return v.Slot
 }
 
@@ -726,7 +736,7 @@ Type PathEnd(Emit e, Expr x) {
         type = Present(e, FieldType(e, type, ids[k]))
     }
 
-    if !IsList(type) && !IsMap(type) {
+    if !IsList(type) && !IsMap(type) && type != BuilderType() {
         return NoType()
     }
 
@@ -810,7 +820,7 @@ Route | Fail ListRoute(Emit e, Expr target, string id, int line) {
         return Unsupported(line, ArmAssigns())
     }
 
-    NothingHeld(e, Altered(name, path, line))
+    NothingHeld(e, Altered(name, path, line, Present(e, type) == BuilderType()))
     return Route(v.Slot, owners, indexes)
 }
 
@@ -920,7 +930,36 @@ Value | Fail ItemWrite(Emit e, Call c) {
     return Value(VoidType(), "", false)
 }
 
-// K7, M5: a write of an item or an entry into the list or the map a property gives, which no place holds, `mut-required`; an error of
+// K2, K7: whether a field of an instance stands on the path an expression names.
+bool PastInstance(Emit e, Expr x) {
+    mut past = false
+    match x {
+        Name n => past = Find(e, n.Id) < 0
+        Member m => past = IsClass(e, ArgumentType(e, m.Target)) || PastInstance(e, m.Target)
+        else => past = false
+    }
+
+    return past
+}
+
+// T15, X15: whether an expression is the `Bytes` of a string or of a text builder, a list no place holds; one of a text that a field of an
+// instance holds is not read, as the C# checker does not read a change there (K2).
+bool OfBytes(Emit e, Expr x) {
+    mut from = NoType()
+    match x {
+        Member m => {
+            if m.Id == "Bytes" && !PastInstance(e, m.Target) {
+                from = ArgumentType(e, m.Target)
+            }
+        }
+        else => from = NoType()
+    }
+
+    return from == StringType() || from == BuilderType()
+}
+
+// K7, M5: a write of an item or an entry into the list or the map a property gives, which no place holds, `mut-required`, and one into the
+// `Bytes` of a string or a text builder `assign-immutable` (M4); an error of
 // its value, its position or its key too, which the C# checker gives beside it, is not read.
 Value | Fail PropertyWrite(Emit e, Call c) {
     held = Evaluate(e, c.Args[0], NoType())
@@ -948,6 +987,10 @@ Value | Fail PropertyWrite(Emit e, Call c) {
 
     if second {
         return Unsupported(c.Line, "a write of an item into a property's value whose value or position is an error too")
+    }
+
+    if OfBytes(e, c.Args[0]) {
+        return Fail(c.Line, "assign-immutable", "`Bytes` is no field of a data value and cannot be assigned (M4)")
     }
 
     return Fail(c.Line, "mut-required", "an item is written into the value a property gives, which no change reaches: only a value reachable through a `mut` variable changes (M5, K7)")
@@ -996,7 +1039,7 @@ string FieldOwner(Emit e, Expr x, bool map) {
     }
 
     type = Present(e, TheRecord(e, owner).Fields[at].Type)
-    if (map && !IsMap(type)) || (!map && !IsList(type)) {
+    if (map && !IsMap(type)) || (!map && !IsList(type) && type != BuilderType()) {
         return ""
     }
 
@@ -1050,7 +1093,7 @@ string | Fail FieldListPlace(Emit e, string owner, Expr target, string id, int l
     }
 
     if !r.Fields[at].Mut {
-        return Fail(line, "mut-required", "`{r.Fields[at].Id}` is a field without `mut`, and its list is changed here (M4, M5, K1)")
+        return Fail(line, "mut-required", "`{r.Fields[at].Id}` is a field without `mut`, and what it holds is changed here (M4, M5, K1)")
     }
 
     if MayBeNull(e, target) {
@@ -1081,6 +1124,33 @@ string Root(Expr x) {
     }
 
     return name
+}
+
+// M9, M3: the list at the place without items: a block other values hold is let go of and the place holds none; one it alone holds lets go of
+// its items and keeps its room, as the C# emitter's `clear` helper does.
+void ListCleared(Emit e, string slot, Type item) {
+    block = Temp(e)
+    shared = Temp(e)
+    drop = Label(e)
+    own = Label(e)
+    done = Label(e)
+    Line(e, "  {block} = load ptr, ptr {slot}")
+    Line(e, "  {shared} = call i1 {Fn(e, "std.ListShared.")}(ptr {block})")
+    Line(e, "  br i1 {shared}, label %{drop}, label %{own}")
+    Open(e, drop)
+    Released(e, Value(ItemList(item), block, false))
+    Line(e, "  store ptr null, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, own)
+    if Counted(e, item) {
+        each = Items(e, block, item)
+        Released(e, Value(item, each.Item, false))
+        NextItem(e, each)
+    }
+
+    Line(e, "  call void {Fn(e, "std.ListClear.")}(ptr {block})")
+    Line(e, "  br label %{done}")
+    Open(e, done)
 }
 
 // M9, M5, X9, X11: a call of a member of a list held by a variable: `Add`, `AddRange`, `Insert`, `RemoveAt` and `Clear` change the
@@ -1132,31 +1202,7 @@ Value | Fail EmitListCall(Emit e, Call m) {
     }
 
     if id == "Clear" {
-        // M9, M3: a block other values hold is let go of and the list holds none; one it alone holds lets go of its items and keeps
-        // its room, as the C# emitter's `clear` helper does
-        slot = ListPlace(e, m.Args[0], "mut-required", m.Line)
-        block = Temp(e)
-        shared = Temp(e)
-        drop = Label(e)
-        own = Label(e)
-        done = Label(e)
-        Line(e, "  {block} = load ptr, ptr {slot}")
-        Line(e, "  {shared} = call i1 {Fn(e, "std.ListShared.")}(ptr {block})")
-        Line(e, "  br i1 {shared}, label %{drop}, label %{own}")
-        Open(e, drop)
-        Released(e, Value(ItemList(item), block, false))
-        Line(e, "  store ptr null, ptr {slot}")
-        Line(e, "  br label %{done}")
-        Open(e, own)
-        if Counted(e, item) {
-            each = Items(e, block, item)
-            Released(e, Value(item, each.Item, false))
-            NextItem(e, each)
-        }
-
-        Line(e, "  call void {Fn(e, "std.ListClear.")}(ptr {block})")
-        Line(e, "  br label %{done}")
-        Open(e, done)
+        ListCleared(e, ListPlace(e, m.Args[0], "mut-required", m.Line), item)
         return Value(VoidType(), "", false)
     }
 
@@ -1447,10 +1493,39 @@ void | Fail EmitForOver(Emit e, For f, Value list) {
     Open(e, done)
 }
 
+// A4, X6: the text of each item of the list put into the buffer, laid out as the items of a list of strings are; whether the texts were made,
+// each with a count that is let go of after its use (TextsLetGo).
+bool TextsMade(Emit e, Value list, string buffer) {
+    item = ItemType(e, list.Type)
+    each = Items(e, list.Ir, item)
+    shown = ShowOf(e, Value(item, each.Item, false))
+    Line(e, "  store %kz.str {shown.Ir}, ptr {Got(e, "getelementptr %kz.str, ptr {buffer}, i64 {each.Index}")}")
+    NextItem(e, each)
+    return shown.Made
+}
+
+// Each of the `count` strings of a buffer let go of.
+void TextsLetGo(Emit e, string buffer, string count) {
+    at = NewSlot(e, "i64")
+    check = Label(e)
+    body = Label(e)
+    done = Label(e)
+    Line(e, "  store i64 0, ptr {at}")
+    Line(e, "  br label %{check}")
+    Open(e, check)
+    i = Got(e, "load i64, ptr {at}")
+    Line(e, "  br i1 {Got(e, "icmp slt i64 {i}, {count}")}, label %{body}, label %{done}")
+    Open(e, body)
+    text = Got(e, "load %kz.str, ptr {Got(e, "getelementptr %kz.str, ptr {buffer}, i64 {i}")}")
+    Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {text})")
+    Line(e, "  store i64 {Got(e, "add i64 {i}, 1")}, ptr {at}")
+    Line(e, "  br label %{check}")
+    Open(e, done)
+}
+
 // A4: the text of a list, its items' texts between `[` and `]` with `, ` between them, which the runtime's `ListText` joins from a
 // buffer of the items' texts, as the C# emitter's `ListText` makes it; `[]` without items.
 Shown ListText(Emit e, Value v) {
-    item = ItemType(e, v.Type)
     e.Slots = e.Slots + 1
     slot = "%v{e.Slots}"
     Alloca(e, "  {slot} = alloca %kz.str\n")
@@ -1471,41 +1546,12 @@ Shown ListText(Emit e, Value v) {
     Line(e, "  {wide} = sext i32 {count} to i64")
     Line(e, "  {bytes} = mul i64 {wide}, 16")
     Line(e, "  {buffer} = call ptr {Fn(e, "rt.common.Allocate.")}(i64 {bytes})")
-    each = Items(e, v.Ir, item)
-    shown = ShowOf(e, Value(item, each.Item, false))
-    place = Temp(e)
-    Line(e, "  {place} = getelementptr %kz.str, ptr {buffer}, i64 {each.Index}")
-    Line(e, "  store %kz.str {shown.Ir}, ptr {place}")
-    NextItem(e, each)
+    made = TextsMade(e, v, buffer)
     text = Temp(e)
     Line(e, "  {text} = call %kz.str {Fn(e, "rt.common.ListText.")}(ptr {buffer}, i64 {wide})")
-    if shown.Made {
+    if made {
         // the items' texts, which the joined text holds no count of
-        e.Slots = e.Slots + 1
-        at = "%v{e.Slots}"
-        Alloca(e, "  {at} = alloca i64\n")
-        Line(e, "  store i64 0, ptr {at}")
-        check = Label(e)
-        body = Label(e)
-        free = Label(e)
-        i = Temp(e)
-        more = Temp(e)
-        p = Temp(e)
-        t = Temp(e)
-        n = Temp(e)
-        Line(e, "  br label %{check}")
-        Open(e, check)
-        Line(e, "  {i} = load i64, ptr {at}")
-        Line(e, "  {more} = icmp slt i64 {i}, {wide}")
-        Line(e, "  br i1 {more}, label %{body}, label %{free}")
-        Open(e, body)
-        Line(e, "  {p} = getelementptr %kz.str, ptr {buffer}, i64 {i}")
-        Line(e, "  {t} = load %kz.str, ptr {p}")
-        Line(e, "  call void {Callee(e, e.Rt.Release)}(%kz.str {t})")
-        Line(e, "  {n} = add i64 {i}, 1")
-        Line(e, "  store i64 {n}, ptr {at}")
-        Line(e, "  br label %{check}")
-        Open(e, free)
+        TextsLetGo(e, buffer, wide)
     }
 
     Line(e, "  call void {Fn(e, "std.Free.")}(ptr {buffer}, i64 {bytes})")
@@ -1678,27 +1724,47 @@ Value | Fail StringCall(Emit e, Call m) {
     return Value(result, r, false)
 }
 
-// X6: `string.Join(separator, texts)` of a string or a `char` (NeedleOf) and a list of strings, the strings with the separator between two of them, joined by
-// the standard library's `Join`, as the C# emitter's `EmitStringJoin` joins a list of strings: the new string, or the empty string
-// where it has no bytes (Made). The separator and the list are borrowed for the call; a block the system refuses, or one past the
-// largest `int`, is the library's `asked`, which ends the program (M9, T15). Other arguments are not read.
+// X6: `string.Join(separator, values)` of a string or a `char` (NeedleOf) and a list, the texts of its items (A4) with the separator between two
+// of them, joined by the standard library's `Join`, as the C# emitter's `EmitStringJoin` joins them. Arguments of other types are
+// `argument-mismatch` (F13).
 Value | Fail JoinCall(Emit e, Call m) {
-    if m.Args.Count != 3 {
-        return Unsupported(m.Line, "`string.Join` of other than two arguments")
+    given = BuilderGiven(e, m, 1)
+    if given.Count != 2 || !IsNeedle(given[0].Type) || !IsList(given[1].Type) {
+        return NoForm(e, given, m.Line, "`string.Join` takes a `string` or a `char` and a list (X6, F13)")
     }
 
-    separator = Evaluate(e, m.Args[1], StringType())
-    list = Evaluate(e, m.Args[2], NoType())
-    if (separator.Type != StringType() && separator.Type != CharType()) || list.Type != TextsType() {
-        return Unsupported(m.Line, "`string.Join` of other than a `string` or a `char` and a list of strings")
-    }
+    return JoinText(e, given[0], given[1], m.Line)
+}
 
+// X6, X15: the joined text, a new string, or the empty string where it has no bytes (MadeText). A list of strings is its own texts, and the
+// texts of the items of another type are made into a buffer, as a list's own text makes them (TextsMade), and let go of after the join. The
+// separator and the list are borrowed for the call; a block the system refuses, or one past the largest `int`, is the library's `asked`,
+// which ends the program (M9, T15).
+Value | Fail JoinText(Emit e, Value separator, Value list, int line) {
+    item = ItemType(e, list.Type)
     count = Got(e, "sext i32 {ListCount(e, list.Ir)} to i64")
     made = NewSlot(e, "i64")
     asked = Asked(e)
-    texts = ItemsOf(e, list.Ir)
+    mut texts = ItemsOf(e, list.Ir)
+    mut size = ""
+    mut owned = false
+    if item != StringType() {
+        Showable(e, item, line)
+        size = Got(e, "mul i64 {count}, 16")
+        texts = Got(e, "call ptr {Fn(e, "rt.common.Allocate.")}(i64 {size})")
+        owned = TextsMade(e, list, texts)
+    }
+
     between = NeedleOf(e, separator)
     joined = Got(e, "call ptr {Fn(e, "std.Join.")}(ptr {texts}, i64 {count}, ptr {between.Bytes}, i64 {between.Count}, ptr {made}, ptr {asked})")
+    if owned {
+        TextsLetGo(e, texts, count)
+    }
+
+    if size != "" {
+        Line(e, "  call void {Fn(e, "std.Free.")}(ptr {texts}, i64 {size})")
+    }
+
     Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
     return MadeText(e, joined, Got(e, "load i64, ptr {made}"), Value(NoType(), "", false))
 }

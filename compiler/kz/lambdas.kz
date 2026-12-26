@@ -794,7 +794,7 @@ Value | Fail MemberCall(Emit e, Call c) {
     root = e.Vars[at]
     for i in 0..<e.Takes.Count {
         if e.Takes[i] == root.Slot {
-            if i < taken || (!IsList(root.Type) && !IsMap(root.Type) && end == NoType()) {
+            if i < taken || (!IsList(root.Type) && !IsMap(root.Type) && root.Type != BuilderType() && end == NoType()) {
                 return Unsupported(c.Line, "a change of a variable that a lambda in the same expression reads (M7, F15)")
             }
 
@@ -809,6 +809,10 @@ Value | Fail MemberCall(Emit e, Call c) {
 // map that changes it, or a `mut` method of a `data` value.
 bool ChangesTarget(Emit e, Call c, Type held) {
     name = c.Callee
+    if held == BuilderType() {
+        return IsBuilderChange(After(name, 1))
+    }
+
     if name == ".Add" || name == ".AddRange" || name == ".Insert" || name == ".RemoveAt" || name == ".Remove" || name == ".Clear" || name == ".Reverse" || (IsList(held) && IsSort(After(name, 1))) {
         return true
     }

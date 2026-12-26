@@ -263,12 +263,12 @@ void CrossInto(Emit e, Type type) {
             Line(e, "  store %kz.str {Got(e, "call %kz.str {OtherHelper(e, "cross.text", type)}(%kz.str {v.Ir})")}, ptr %a0")
             Line(e, "  br label %{done}")
         } else {
-            // a list and a map with no block are the address 0
+            // a list, a map and a builder with no block are the address 0
             Line(e, "  store ptr {v.Ir}, ptr %a0")
             some = Label(e)
             Line(e, "  br i1 {Got(e, "icmp eq ptr {v.Ir}, null")}, label %{done}, label %{some}")
             Open(e, some)
-            Line(e, "  store ptr {Got(e, "call ptr {OtherHelper(e, "cross.block", type)}(ptr {v.Ir})")}, ptr %a0")
+            Line(e, "  store ptr {Got(e, "call ptr {OtherHelper(e, "cross.block", LaidOut(type))}(ptr {v.Ir})")}, ptr %a0")
             Line(e, "  br label %{done}")
         }
     }

@@ -29,8 +29,8 @@ test "an escape of one character, four digits after u and eight after U writes t
     check(Verdict("print(\"\\u00E\")\n") == "1 unknown-escape")
 }
 
-test "string.Join of a string is not supported" {
-    check(Verdict("print(string.Join(\",\", \"a\"))\n") == "1 not supported")
+test "string.Join of a string is argument-mismatch (X6, F13)" {
+    check(Verdict("print(string.Join(\",\", \"a\"))\n") == "1 argument-mismatch")
 }
 
 test "a hole that holds no expression, more than one or a bracket that closes none is syntax" {

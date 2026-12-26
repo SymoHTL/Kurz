@@ -207,8 +207,8 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         return ListOf(TypeName(item))
     }
 
-    if IsHandleWord(name) || name == "Command" || name == "ChildProcess" {
-        // S5, S17, S19: a file, a socket, a command or a child
+    if IsHandleWord(name) || Has(["Command", "ChildProcess", "TextBuilder"], name) {
+        // S5, S17, S19, X15: a file, a socket, a command, a child or a text builder
         return Prim(name)
     }
 
@@ -568,6 +568,10 @@ void | Fail Keyed(Emit e, Type key, int line) {
         return Unsupported(line, "`void` as a map's key")
     }
 
+    if key == BuilderType() {
+        return Fail(line, "mutable-key", "a `TextBuilder` is made to change in place, and a map holds its key by its hash: key the map by the text `ToString()` gives (K12, X15)")
+    }
+
     if IsClass(e, key) {
         r = TheRecord(e, TypeName(key))
         for id in r.Clause {
@@ -585,7 +589,7 @@ void | Fail Keyed(Emit e, Type key, int line) {
     }
 
     if kind == 2 {
-        return Unsupported(line, "a map whose keys are or hold a raw pointer, a `weak` reference, a view of a word, a vector, or an instance of a class whose `equal by` names a `mut` field")
+        return Unsupported(line, "a map whose keys are or hold a raw pointer, a `weak` reference, or hold a `TextBuilder`, a view of a word, a vector, or an instance of a class whose `equal by` names a `mut` field")
     }
 }
 
@@ -874,6 +878,7 @@ string PrimIr(string name) => match name {
     "TcpListener" => "ptr"
     "TcpStream" => "ptr"
     "Command" => "ptr"
+    "TextBuilder" => "ptr"
     "ChildProcess" => "ptr"
     else => "void"
 }
@@ -1187,6 +1192,7 @@ Size Sized(Emit e, Type type) {
             "TcpListener" => Size(8, 8)
             "TcpStream" => Size(8, 8)
             "Command" => Size(8, 8)
+            "TextBuilder" => Size(8, 8)
             "ChildProcess" => Size(8, 8)
             else => Size(0, 1)
         }

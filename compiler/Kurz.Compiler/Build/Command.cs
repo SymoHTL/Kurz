@@ -738,6 +738,8 @@ public static partial class Command
     /// a number read from a string (X7), <c>std.ParseInteger.</c>, <c>parse.double</c> and <c>parse.float</c>; and
     /// a file or a directory removed, renamed, asked for, made and listed, and a file's lines at once (S7, S8, S15, S29),
     /// <c>rt.sys.DeleteFile.</c>, <c>rt.sys.ListDirectory.</c> and <c>std.FileReadAllLines.</c> among them; and
+    /// a text builder (X15), its room, a text written a number of times or replaced within a part, and the end of a negative count,
+    /// <c>std.ListRoom.</c>, <c>std.BytesRoom.</c>, <c>std.CopyRepeated.</c>, <c>std.ReplaceWithin.</c> and <c>rt.common.NegativeCount.</c>; and
     /// an actor made, called, sent a message and shown (U2, U4, U6, U10), its heap, its record, its messages and their replies, the copies that
     /// cross to it and the settings read at the start of a program with one, <c>rt.common.ActorNew.</c>, <c>rt.common.Enqueue.</c>,
     /// <c>rt.common.CopyPush.</c>, <c>rt.common.LogFilter.</c> and their siblings; the one actor of a <c>per node</c> type, found or started at a
@@ -778,6 +780,7 @@ public static partial class Command
         + "match TcpStream.Connect(s, 1s) {\n    TcpStream g => print(0)\n    IoError x => print(x.Code)\n}\n"
         + "print(Hex.Encode(Sha256.Hash(b)))\n"
         + "print(string.Join(s, ys))\n"
+        + "mut built = TextBuilder(n)\nbuilt.Append('x', n)\nbuilt.Replace(s, s, 0, n)\nprint(built.EnsureCapacity(n))\nprint(built)\n"
         + "print(u.Split(s))\n"
         + "print(u.Replace(s, t))\n"
         + "c = 'x'\nprint(c)\nprint(u.Trim(c))\nprint(u.ToLowerAscii())\n"

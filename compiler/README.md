@@ -1053,7 +1053,10 @@ whose text is the words of its kind (X7); `Environment.Args()`, a new list of th
 `Environment.Exit(code)`, after which no path goes on (S23), and `Environment.Sleep(time)` (S28), any other name of `Environment` `unknown-name` (V10); `Sha256.Hash` and `Hex.Encode`
 of bytes (H1, H2), and `Hex.Decode` of a string, the bytes or the case `HexError`, whose text is the words of its kind and the position (H7); `Hint.BlackBox(value)`,
 the value itself, its type the argument's own, `[]` and a lambda `cannot-infer` and `null` `type-mismatch`, written as the C# compiler writes it, any other name of `Hint` `unknown-name` (F18); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
-that is not UTF-8 (T15); `string.Join` of a string or a `char` and a list of strings (X6); and a string's `Split` of a string or a `char` and `Replace` of
+that is not UTF-8 (T15); `string.Join` of a string or a `char` and a list, the texts of its items joined (X6, A4); a `TextBuilder` (X15), made of nothing, of a
+text or of a capacity, a value a variable, a field, a parameter, an item, an entry and a case hold, laid out as a `Bytes`: `Append`, `AppendLine`, `AppendJoin`, `Insert`,
+`Remove`, `Replace`, `Clear` and `EnsureCapacity` through a `mut` place, `ToString`, whole or a part, `Bytes` and `Capacity`, read and assigned, its text where a value's text stands, and `==`; a member called on
+a call with a `void` success `unknown-name` (V10), and a write of an item into the `Bytes` of a string or of a builder `assign-immutable` and a change of them `mut-required` (M4, M5); and a string's `Split` of a string or a `char` and `Replace` of
 two strings, of a `char` and a string or of two `char`s (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a `Command`,
 `Command.New(program)`, a value a variable, a field, a parameter and an item hold (S17): its members `Arg`, `Args`, `Dir`, `Env`, `EnvRemove`,
 `EnvClear`, `Stdin`, `Stdout`, `Stderr`, `Input` of bytes or of a string and `Timeout`, each a command with one more part, appended to the
@@ -1136,7 +1139,7 @@ a union with generic parameters, one that holds itself through lists alone, with
 reads since issue 823, a file whose unions have more than one error among
 them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
-among its cases, a string's `Chars` as a list and a conversion to a `char`, which the C# compiler does not read either, `string.Join` of other than a string or a `char` and a list of strings, a case of a union whose number is past 255, a list's
+among its cases, a string's `Chars` as a list and a conversion to a `char`, which the C# compiler does not read either, a loop over the `Chars` of a string or of a `TextBuilder`, a `TextBuilder` as a case of a named union or inside a map's key, one changed as an item of a list, its `Capacity` assigned through an instance, one that may be `null` where no form of a call takes it, a case of a union whose number is past 255, a list's
 `IndexOf` of a run of items and of a list of commands, a command as a case of a named union, a member a command does not have in a file that holds a second error, a member that changes a list or a map after `?.` or in a chain, of an item, of an entry, of a field a method of a
 `data` type names alone or on a path through one of them, on a path through a call's value or through a `weak` reference, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map
 on the chain's path or the variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)`

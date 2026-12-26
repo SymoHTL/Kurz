@@ -662,7 +662,7 @@ Link | Fail ChainLink(Emit e, Expr x) {
             return Unsupported(line, "`?[` on a map (N5, M9)")
         }
 
-        if from == StringType() {
+        if from == StringType() || from == BuilderType() {
             return Fail(line, "string-index", "a string is indexed through `.Bytes` or `.Chars` (T15)")
         }
 
@@ -861,7 +861,7 @@ Link | Fail MutChainCall(Emit e, Call c, string id, Type from) {
         else => placeless = false
     }
 
-    if placeless || PropertyOf(e, c.Args[0]) >= 0 {
+    if placeless || PropertyOf(e, c.Args[0]) >= 0 || OfBytes(e, c.Args[0]) {
         return Fail(c.Line, "mut-required", "`{id}` changes the {kind} it is called on, and only a value reachable through a `mut` variable changes (M5)")
     }
 
@@ -902,6 +902,10 @@ List<Question> Questions(Expr x) {
 // N5, M5: whether the member `id` changes the list or the map a path ends at, a variable's, a field's of an instance or one a path of
 // fields of `data` values reaches: a place ListPlace finds.
 bool ChangesPlace(Emit e, Expr plain, string id) {
+    if IsBuilderPlace(e, plain) {
+        return IsBuilderChange(id)
+    }
+
     end = PathEnd(e, plain)
     if IsChange(id) && (IsList(end) || ListOwner(e, plain) != "") {
         return true
@@ -1222,7 +1226,8 @@ Route | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> p
 // (A16); and a file read whole (S6), the path as C reads it
 // and given back, the function the C# emitter writes for the read, the kind and the number of its failure, and the end of a call a
 // deadline cut (S1); the SHA-256 of bytes and their hexadecimal digits (H1, H2); the strings of a list joined (X6);
-// a string split (X5); a part of a string replaced (X5); a command made, its arguments and its input appended and its child run, its
+// a string split (X5); a part of a string replaced (X5); a text builder's room, its text written a number of times and replaced within a part, and the end of a
+// program that gave it a negative count (X15); a command made, its arguments and its input appended and its child run, its
 // output, its status or its failure given (S17, S18); a file created or emptied, written and closed (S6); a handle's count, its calls in flight, its
 // close and its reader's lock, the calls of the system on it, and the list of the handles of a heap (S3 to S5, S9, S24, S27); the lines of a
 // file and of standard input, its bytes to the end and its heap (S16, S22); a number read from a string (X7); a file or a directory removed,
@@ -1299,6 +1304,11 @@ List<string> Wanted() {
     keys.Add("std.Join.")
     keys.Add("std.Split.")
     keys.Add("std.Replace.")
+    keys.Add("std.ReplaceWithin.")
+    keys.Add("std.ListRoom.")
+    keys.Add("std.BytesRoom.")
+    keys.Add("std.CopyRepeated.")
+    keys.Add("rt.common.NegativeCount.")
     keys.Add("rt.common.CommandNew.")
     keys.Add("rt.common.CommandArgs.")
     keys.Add("rt.common.CommandInput.")

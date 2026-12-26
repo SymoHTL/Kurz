@@ -523,7 +523,7 @@ public sealed partial class RunTests(Toolchain toolchain) : IClassFixture<Toolch
     /// a capacity line"; assumed: the words of the line), and of a negative count of a member of issue 39, comment 7674963409, read as
     /// a negative capacity is, with the name C# gives the parameter (assumed: the reading and the name).
     /// </summary>
-    private static readonly Dictionary<string, string> CapacityLines = new(StringComparer.Ordinal)
+    internal static readonly Dictionary<string, string> CapacityLines = new(StringComparer.Ordinal)
     {
         ["strings/text-builder-negative-capacity.kz"] = "capacity -1 is negative",
         ["strings/text-builder-append-repeat-negative.kz"] = "repeatCount -1 is negative",

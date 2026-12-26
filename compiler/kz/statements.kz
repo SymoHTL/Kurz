@@ -33,6 +33,11 @@ data Shown(string Ir, bool Made)
 // is; a value of an enum by its name (EnumText); a `data` value by the name of its type and its fields (RecordText), one that holds a
 // value of its own type by a function of the module (`text`, OtherHelper), as the C# emitter's `DerivedText` writes it.
 Shown ShowOf(Emit e, Value v) {
+    if v.Type == BuilderType() {
+        // X15: the text a builder holds, which shares its block
+        return Shown(BuilderText(e, v.Ir), true)
+    }
+
     if IsList(v.Type) {
         return ListText(e, v)
     }
@@ -616,6 +621,10 @@ void | Fail EmitSetField(Emit e, SetField s) {
             }
 
             return Fail(s.Line, "unknown-name", "{Article(type)} has no member `{id}` (V10)")
+        }
+
+        if type == BuilderType() {
+            return BuilderSet(e, s, v, owners, indexes)
         }
 
         if owner == "" {
