@@ -168,7 +168,16 @@ string KindText(Emit e, Type held) {
 // is not `pub string Text()`, and a field whose text holds one a `Text()` gives, are not read.
 void | Fail KinShowable(Emit e, Type type, int line) {
     mut runs = false
+    // the type's own error stands before what is not read of a type below it, whichever is declared first
+    mut shown = List<Type>()
+    shown.Add(type)
     for k in Kinds(e, type) {
+        if k != type {
+            shown.Add(k)
+        }
+    }
+
+    for k in shown {
         if DataText(e, k) {
             f = e.Functions[FindFunction(e, "{TypeName(k)}.Text")]
             if f.Params.Count != 1 || f.Type != StringType() {
@@ -468,7 +477,8 @@ void | Fail DataMethodsAbove(Emit e, string id, mut Map<string, int> done) {
     }
 
     for name in names {
-        if !e.FunctionAt.ContainsKey("{id}.{name}") && FieldIndex(r, name) < 0 {
+        // F9: a private field of a base's body, which the type does not see, hides no method declared below it
+        if !e.FunctionAt.ContainsKey("{id}.{name}") && FieldIndex(r with { Fields = r.Kin.Own }, name) < 0 {
             e.FunctionAt["{id}.{name}"] = FindFunction(e, "{r.Kin.Base}.{name}")
         }
     }

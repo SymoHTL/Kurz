@@ -130,7 +130,7 @@ string InternalName(List<Token> tokens, int at) {
 // F9: whether a method or a property of the library that is `internal` is named from a line of the program, where it is out of sight.
 bool InternalTo(Emit e, Function f, int line) => InStd(e.Files, f.Line) && !InStd(e.Files, line) && TheRecord(e, OwnerOf(f)).Kin.Inner.Contains(f.Line)
 
-// F9: a field of the library that is `internal`, whose name the program writes after a `.`: the C# checker tells whose member it is, and this
+// F9: a field of the library that is `internal`, whose name the program writes after a `.` or a `?.`, in a string's hole too: the C# checker tells whose member it is, and this
 // compiler does not read the program.
 void | Fail Internals(List<Token> library, List<Token> program) {
     mut hidden = Map<string, int>()
@@ -140,9 +140,20 @@ void | Fail Internals(List<Token> library, List<Token> program) {
         }
     }
 
-    for i in 1..<program.Count {
-        t = program[i]
-        if IsSign(program[i - 1], ".") && hidden.ContainsKey(t.Text) {
+    NoneInternal(hidden, program)
+}
+
+void | Fail NoneInternal(Map<string, int> hidden, List<Token> tokens) {
+    for i in 0..<tokens.Count {
+        t = tokens[i]
+        if t.Kind == Tk.Template {
+            quoted = LexString(t.Text.Bytes, 0, t.Line)
+            for p in quoted.Parts {
+                if p.Hole {
+                    NoneInternal(hidden, Lex(p.Text, p.Line))
+                }
+            }
+        } else if i > 0 && (IsSign(tokens[i - 1], ".") || IsSign(tokens[i - 1], "?.")) && hidden.ContainsKey(t.Text) {
             return Unsupported(t.Line, "the name `{t.Text}` after a `.`, which is `internal` in a type of `std/`")
         }
     }
@@ -224,7 +235,7 @@ Map<string, int> StdFields(List<Token> tokens, StdPart p) {
             deep = deep - 1
         } else if deep == 1 && i > p.From && t.Kind == Tk.Word && (IsSign(tokens[i + 1], "=") || Ends(tokens[i + 1])) {
             before = tokens[i - 1]
-            if before.Kind == Tk.Word || IsSign(before, ">") || IsSign(before, "?") || IsSign(before, "*") {
+            if (before.Kind == Tk.Word && before.Text != "return" && before.Text != "throw") || IsSign(before, ">") || IsSign(before, "?") || IsSign(before, "*") {
                 fields[t.Text] = 1
             }
         }

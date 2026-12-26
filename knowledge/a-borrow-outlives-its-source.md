@@ -146,7 +146,7 @@ checks of the same test block hold. Outside such an arm stage 1 went on building
 expression read: `print(xs.Contains(xs.RemoveAt(0)))`, which the C# compiler refuses with
 `changed-while-held`, printed `false` and `[2, 3]`, and with `ys = xs` before it `true`, `[2, 3]` and
 `[1, 2, 3]`, one call with two answers by whether another value holds the list; no block is freed there,
-since `RemoveAt` frees none. Pull request 868 refused the form the reading of the round of pull request
+since `RemoveAt` frees none. Pull request 868 (2026-12-17) refused the form the reading of the round of pull request
 861 named, an argument of a member's call whose target is the list, and left `Two(xs, xs.RemoveAt(0))`
 and the other positions open (issue 844). Since 2026-12-25 stage 1 walks the statement's expression as
 the C# checker does and finds `changed-while-held` for a `mut` argument and for a member that changes a

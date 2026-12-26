@@ -63,6 +63,6 @@ test "an arm of an else names what its call takes as mut (M7, O5)" {
 test "a method takes a mut argument beside a value copied out of it, and not one it borrows (M7, R1)" {
     pen = "class Pen(string Name) \{\n    pub int Set(int at, mut List<int> all) \{\n        all.Clear()\n        return at\n    }\n    pub int Turn(mut Pen other) \{\n        other = Pen(\"b\")\n        return Name.Bytes.Count\n    }\n    pub int Run() \{\n        mut ys = [1, 2]\n        a = Set(ys[1], mut ys)\n        return a + ys.Count\n    }\n}\nint Cut(string s, mut List<string> all) \{\n    all.Clear()\n    return s.Bytes.Count\n}\nmut p = Pen(\"a\")\nmut q = Pen(\"c\")\nmut xs = [1, 2]\nmut ss = [\"a\"]\n"
     check(Verdict("{pen}n = p.Set(xs[0] + xs.Count, mut xs)\nm = p.Turn(mut q)\nprint(n + m + p.Run())\nss.Add(q.Name)\n") == "ok true")
-    check(ErrorText("{pen}n = p.Turn(mut p)\nprint(n + xs.Count + ss.Count)\nprint(q.Name)\n").StartsWith("`p` is still in use while the call that takes `mut p` runs, and a `Pen` is not copied"))
-    check(ErrorText("{pen}n = Cut(ss[0], mut ss)\nprint(n + xs.Count)\nprint(q.Name)\nprint(p.Name)\n").StartsWith("an item of `ss` is still in use while the call that takes `mut ss` runs, and a `string` is not copied"))
+    check(Verdict("{pen}n = p.Turn(mut p)\nprint(n + xs.Count + ss.Count)\nprint(q.Name)\n") == "24 changed-while-held")
+    check(Verdict("{pen}n = Cut(ss[0], mut ss)\nprint(n + xs.Count)\nprint(q.Name)\nprint(p.Name)\n") == "24 changed-while-held")
 }

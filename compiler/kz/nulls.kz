@@ -716,12 +716,12 @@ Link | Fail ChainLink(Emit e, Expr x) {
 // 7130490403); a `void` call gives no value and stands as a statement (O10). The call ran, for what the flow knows of a path a call can
 // change (N9). The receiver is the link's case, borrowed as the target of any member's call is: a link after the first holds a count of
 // its own (ChainLink), a field of an instance is read with a count of its own to the statement's end (InstanceField), and no argument
-// changes the variable the chain starts at: stage 1 refuses an assignment in an arm of `else` inside an expression (ArmAssigns), reads
-// no change of a list or a map by a member through a nullable variable or path, which it says `not supported` to as a change of a
-// list or a map that no variable holds (MemberCallOn), and says `not supported` to an argument that changes that variable,
+// changes the variable the chain starts at: stage 1 refuses an assignment in an arm of `else` inside an expression (ArmAssigns), and
+// says `not supported` to an argument that changes that variable (MayHold),
 // `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)` and `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`,
 // which the C# checker refuses as `changed-while-held` (M7, MayHold), and of a map one whose call's target is a list a field of
-// the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker reads. A member that changes a list or a map is MutChainCall's. A result of an unnamed
+// the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker reads. A member that changes a list or a map is ChainChange's on a variable or a path of fields, and
+// MutChainCall's on any other. A result of an unnamed
 // union of outcomes is kept whole, `null` added among its cases, where `keep` holds, as the subject of `match` keeps it (O4, EmitMatch);
 // another result of a union is not read.
 Link | Fail ChainCall(Emit e, Call c, bool keep) {

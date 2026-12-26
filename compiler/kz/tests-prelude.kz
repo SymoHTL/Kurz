@@ -23,8 +23,10 @@ test "a program takes the types of the library it names and what those name, and
     // a name in a hole, and none after a `.`
     check(Takes(library, "print(\"\{UriKind.Host}\")\n") == "UriKind")
     check(Takes(library, "print(x.Uri)\n") == "")
-    // a type of the library that is none of the prelude, and no type at all
+    // no type at all, and a type of the library that is none of the prelude
     check(Takes(library, "print(1)\n") == "")
+    check(Takes("pub class Regex \{\n    pub int Port => 1\n}\n", "u = Regex()\n") == "")
+    // state of the library, a call of the system and a name the program declares too
     check(Takes(library, "d = HttpDate()\n") == "a type of `std/` that reaches state of the library, `kept`")
     check(Takes(library, "c = HttpClient()\n") == "a type of `std/` that calls a function of the system, in `HttpClient`")
     check(Takes(library, "u = Uri()\nint UriPort(int n) => n\n") == "the name `UriPort`, which is one of `std/`'s own too, in a program that uses its types")
@@ -35,6 +37,12 @@ test "a program takes the types of the library it names and what those name, and
     inner = "pub class Uri \{\n    internal mut int port = 1\n    pub int Port => port\n}\n"
     check(Takes(inner, "u = Uri()\nprint(u.Port)\n") == "Uri")
     check(Takes(inner, "u = Uri()\nprint(u.port)\n") == "the name `port` after a `.`, which is `internal` in a type of `std/`")
+    check(Takes(inner, "u = Uri()\nprint(\"\{u.port}\")\n") == "the name `port` after a `.`, which is `internal` in a type of `std/`")
+    check(Takes(inner, "u = Uri()\nprint(\"\{\"\{u.port}\"}\")\n") == "the name `port` after a `.`, which is `internal` in a type of `std/`")
+    check(Takes(inner, "Uri? u = Uri()\nprint(u?.port)\n") == "the name `port` after a `.`, which is `internal` in a type of `std/`")
+    check(Takes(inner, "u = Uri()\nport = 1\nprint(\"\{port}\{u.Port}\")\n") == "Uri")
+    // a function of the library that returns a name the library declares takes that declaration, which is no field of its
+    check(Takes("pub class Uri \{\n    pub int Port => Least()\n}\nint Least() \{\n    return least\n}\nint least = 5\n", "u = Uri()\n") == "Uri Least least")
     // the same name where the program takes no type of the library
     check(Takes(library, "int UriPort(int n) => n\n") == "")
 }
@@ -81,12 +89,13 @@ string StdUngranted(string text, string library) {
 
 test "the names of the library's source are none of the program's, and an error in it is this compiler's own (W1, F16, V5)" {
     library = "pub class Uri \{\n    mut int port = 7\n    pub int Port => UriPort(port)\n    int Hidden() => 1\n}\nint UriPort(int n) \{\n    i = n + 1\n    return i\n}\nkeyword later\n"
-    // the library's function declares a name that the program's top-level code holds, and a class of the program's has a member of its name
+    // the library's function declares a name that the program's top-level code holds, and a class of the library's a field with the name
+    // of a variable there
     check(StdVerdict("i = 1\nn = 2\nport = 3\nu = Uri()\nprint(\"\{i}\{n}\{port}\{u.Port}\")\n", library, "define internal i32 @\"f.UriPort.") == "ok")
     // what the program does not name leaves no trace in the module
     check(StdVerdict("i = 1\nprint(i)\n", library, "UriPort") == "not in the module: UriPort")
     check(StdVerdict("u = Uri()\nprint(u.Hidden())\n", library, "").StartsWith("a.kz 2 not-visible: "))
-    check(StdVerdict("Uri Same<Uri>(Uri a) => a\nprint(Same(2))\n", library, "").StartsWith("a.kz 1 "))
+    check(StdVerdict("Uri Same<Uri>(Uri a) => a\nprint(Same(2))\n", library, "").StartsWith("a.kz 1 redeclared: "))
     // F9: a method, a `static` one and a property that are `internal`, seen by another type of the library and by no line of the program
     inner = "pub class Uri \{\n    internal int Deep() => 1\n    internal static int Made() => 2\n    internal int Wide => 3\n    pub int Port => 4\n}\npub class Url \{\n    pub int Sum(Uri u) => u.Deep() + Uri.Made() + u.Wide\n    pub int Deep() => 5\n}\n"
     check(StdVerdict("u = Uri()\nr = Url()\nprint(r.Sum(u) + r.Deep() + u.Port)\n", inner, "") == "ok")

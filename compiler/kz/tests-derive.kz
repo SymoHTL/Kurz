@@ -53,6 +53,10 @@ test "a call branches on the type held only where a type below the receiver's ov
     check(Writes("{program}A a = B(1, 2)\nprint(a.F())\n", "call i32 @\"stage1.pick.F.A\"("))
     check(!Writes("{program}A a = B(1, 2)\nprint(a.G())\n", "stage1.pick."))
     check(!Writes("{program}B b = C(1, 2, 3)\nprint(b.F())\n", "stage1.pick."))
+    // a private field of a base's body two types up hides no method declared between them, called on the type or through a branch
+    hidden = "data A(int X) \{\n    string n = \"a\"\n}\ndata B(int Y) : A \{\n    pub virtual int n() => 5\n}\ndata C(int Z) : B \{\n    pub override int n() => 6\n}\ndata D(int W) : B\n"
+    check(Writes("{hidden}int Read(B b) => b.n()\nprint(Read(D(1, 2, 3)) + Read(C(1, 2, 3)))\n", "call i32 @\"stage1.pick.n.B\"("))
+    check(Verdict("{hidden}print(D(1, 2, 3).n())\n") == "ok true")
 }
 
 test "a private member of the base is out of the sight of the type that derives (F9, D16)" {
@@ -116,4 +120,6 @@ test "a value of a type of a relation has a text where each type it may hold has
     check(Verdict(program.Replace("TEXT", "pub int Text() => 1")) == "6 not supported")
     check(Verdict("data A(int X)\ndata B(File F) : A\nA a = A(1)\nprint(a)\n") == "4 not supported")
     check(Verdict("data A(File F)\ndata B(int Y) : A\nvoid | IoError F(A a) \{\n    print(a)\n}\nprint(1)\n") == "4 no-text")
+    // the same where the type below it is declared first
+    check(Verdict("data B(int Y) : A\ndata A(File F)\nvoid | IoError F(A a) \{\n    print(a)\n}\nprint(1)\n") == "4 no-text")
 }

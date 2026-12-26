@@ -454,7 +454,7 @@ Gate: review rule "rules for sessions".
   each of stage 1 that rests on its refusal a check in its test blocks of the refusal (`ArmAssigns`, `NothingHeld`), and
   a refusal counts every form that changes a place. A change outside such an arm, `Two(xs, xs.RemoveAt(0))` among them, is
   `changed-while-held` in stage 1 too, from a walk of the statement's expression of its own (`NothingHeld` in
-  `compiler/kz/held.kz`), where it built the list's (issue 844). Gate: `compiler-tests`
+  `compiler/kz/held.kz`), and `not supported` where that walk does not read the expression, where it built the list's (issue 844). Gate: `compiler-tests`
   (`ListTests.No_block_is_read_or_written_after_it_is_freed`, and `CheckerTests` for the changes
   the walk counts, `SelfHostTests.Stage_1_s_own_tests_pass_under_kurz_test` for stage 1's refusal and
   its fenced programs) for the shapes those tests hold; a borrowing construct no program reaches, and a
