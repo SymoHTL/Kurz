@@ -8,7 +8,7 @@ test "a value of an interface is the pair of an address and its class's table fo
     check(Writes(program, "%\"stage1.d.Shape\" = type %stage1.obj\n"))
     check(Writes(program, "%\"stage1.d.Dot\" = type ptr\n"))
     // the method itself, which takes the address, stands in the table
-    check(Writes(program, "@\"stage1.face.Shape.Dot\" = internal constant [3 x ptr] [ptr @\"stage1.last.Dot\", ptr @\"stage1.equal.Dot\", ptr @\"f.Dot.Area."))
+    check(Writes(program, "@\"stage1.face.Shape.Dot\" = internal constant [4 x ptr] [ptr @\"stage1.last.Dot\", ptr @\"stage1.equal.Dot\", ptr null, ptr @\"f.Dot.Area."))
     // a method of an interface has no body in the module
     check(!Writes(program, "define internal i32 @\"f.Shape.Area"))
 }
@@ -80,7 +80,6 @@ test "a body in an interface is `syntax`, arguments after one too, and what stag
     check(Verdict("interface A \{ }\nclass C(int M)\nclass B(int N) : A, C\nprint(1)\n") == "3 not supported")
     check(Verdict("interface A \{ }\nprint(A())\n") == "2 not supported")
     check(Verdict("interface A \{ }\nclass B(weak A? Of)\nprint(1)\n") == "2 not supported")
-    check(Verdict("interface A \{ }\nm = Map<A, int>()\nprint(m.Count)\n") == "2 not supported")
     // no declaration starts with it: a name (L12)
     check(Verdict("closed = 3\nprint(closed)\n") == "ok true")
     // `interface` is no name, in a block either

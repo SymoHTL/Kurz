@@ -153,6 +153,13 @@ Shown ShowOf(Emit e, Value v) {
         return Shown(text, true)
     }
 
+    if TypeName(v.Type) == "ExitError" {
+        // S18: what ended the child and the program, by a function of the module (ExitText)
+        text = Temp(e)
+        Line(e, "  {text} = call %kz.str {OtherHelper(e, "exit.text", v.Type)}({Ir(v.Type)} {v.Ir})")
+        return Shown(text, true)
+    }
+
     if TypeName(v.Type) == "ParseError" {
         // X7: the words of its kind, by a function of the module (ParseErrorText)
         text = Temp(e)
@@ -502,7 +509,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
     }
 
     mut stored = v.Type
-    if !EmitAppend(e, a.Value, a.Id, v) {
+    if !EmitAppend(e, a.Value, a.Id, v) && !CommandInPlace(e, a.Value, a.Id, v) {
         value = Owned(e, Given(e, a.Value, v.Type))
         given = Coerce(e, value, v.Type, a.Line)
         StoreOver(e, given, v.Slot)

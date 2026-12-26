@@ -617,16 +617,16 @@ string Dispatched(Emit e, Function f, string self) {
     }
 
     table = Got(e, "extractvalue %stage1.obj {self}, 1")
-    return Got(e, "load ptr, ptr {Got(e, "getelementptr ptr, ptr {table}, i64 {slot + 2}")}")
+    return Got(e, "load ptr, ptr {Got(e, "getelementptr ptr, ptr {table}, i64 {slot + 3}")}")
 }
 
 // K6: the table of a class: the function that ends an instance (`last`), the one that compares two (`same`), null where the class compares
-// by identity (K4) or holds what `==` does not take, whose comparison is an error of the program, then its virtual methods and its tables
-// for its interfaces (Virtuals). The
+// by identity (K4) or holds what `==` does not take, whose comparison is an error of the program, the one that hashes one as a map's key
+// (`hashes`, Hashing), then its virtual methods and its tables for its interfaces (Virtuals). The
 // address of a table stands for its class, so no other constant may share it.
 void TableBody(Emit e, Type type) {
     id = TypeName(type)
-    mut parts = ["ptr {OtherHelper(e, "last", type)}", "ptr {Comparison(e, type)}"]
+    mut parts = ["ptr {OtherHelper(e, "last", type)}", "ptr {Comparison(e, type)}", "ptr {Hashing(e, type)}"]
     for name in Virtuals(e, id) {
         if name.StartsWith(": ") {
             parts.Add("ptr {FaceTable(e, type, After(name, 2))}")
@@ -650,6 +650,21 @@ string Comparison(Emit e, Type type) {
     }
 
     return OtherHelper(e, "equal", type)
+}
+
+// K13, M9: the function a table holds to hash an instance of the class as a map's key, given the map's block and its address; `null` in a
+// program with no map whose key can carry a table (KeyKind), and for a class that is no key.
+string Hashing(Emit e, Type type) {
+    if !e.CountAt.ContainsKey("hashed") {
+        return "null"
+    }
+
+    e.Seen = Map<string, int>()
+    if KeyKind(e, type) > 0 {
+        return "null"
+    }
+
+    return OtherHelper(e, "hashes", type)
 }
 
 // R1, K6: the count of an instance a pair names, raised or lowered as BlockCount does it: the last one ends the instance as its class does,

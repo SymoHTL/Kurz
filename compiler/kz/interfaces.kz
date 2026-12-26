@@ -260,7 +260,7 @@ string Faced(Emit e, Value v, string face) {
     }
 
     table = Got(e, "extractvalue {Ir(v.Type)} {v.Ir}, 1")
-    found = Got(e, "load ptr, ptr {Got(e, "getelementptr ptr, ptr {table}, i64 {at + 2}")}")
+    found = Got(e, "load ptr, ptr {Got(e, "getelementptr ptr, ptr {table}, i64 {at + 3}")}")
     return Joined(e, Placement(e, v.Type, v.Ir), found)
 }
 
@@ -274,13 +274,13 @@ string Receiver(Emit e, Type type, string self) {
     return "{ThisIr(e, type)} {self}"
 }
 
-// K6: the table of a class for an interface, `face.Shape.Dot`: the end of an instance and its comparison as in the class's own (TableBody),
-// so that a count and `==` read either alike, then the method for each of the interface, in its order: the method itself, whose `this` is
+// K6: the table of a class for an interface, `face.Shape.Dot`: the end of an instance, its comparison and its hash as in the class's own
+// (TableBody), so that a count, `==` and a map read either alike, then the method for each of the interface, in its order: the method itself, whose `this` is
 // the address, or for a class in a chain, whose methods take the pair, a function that makes it (ViaBody).
 void FaceBody(Emit e, string key) {
     names = key.Split(".")
     type = RecordType(names[2])
-    mut parts = ["ptr {OtherHelper(e, "last", type)}", "ptr {Comparison(e, type)}"]
+    mut parts = ["ptr {OtherHelper(e, "last", type)}", "ptr {Comparison(e, type)}", "ptr {Hashing(e, type)}"]
     for name in Virtuals(e, names[1]) {
         if Related(e, names[2]) {
             parts.Add("ptr {OtherHelper(e, "via.{name}", type)}")

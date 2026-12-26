@@ -1,0 +1,80 @@
+// Tests of a command, a program the program runs (commands.kz).
+
+// a program that ends the command with `Output()` and prints what it gave
+string Ended(string command) => "match {command}.Output() \{\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x)\n    ExitError x => print(x.Program)\n}\n"
+
+test "Command.New with Args and Input, which Output ends, runs a program by the runtime's functions and gives its union (S17, S18)" {
+    program = Ended("Command.New(\"cc\").Args([\"-v\"]).Input(\"x\".Bytes)")
+    check(Verdict(program) == "ok true")
+    check(Verdict(program.Replace("print(x.Program)", "print(x.Output)")) == "ok true")
+    check(Writes(program, " = call ptr @\"rt.common.CommandNew.\"(%kz.str "))
+    check(Writes(program, "  call void @\"rt.common.CommandArgs.\"(ptr "))
+    check(Writes(program, "  call void @\"rt.common.CommandInput.\"(ptr "))
+    check(Writes(program, " = call \{ i8, [6 x i64] } @\"rt.sys.CommandOutput.\"(ptr "))
+    check(Writes(program, " = zext i8 ") && Writes(program, "  call void @\"rt.common.WaitCut.\"(i64 "))
+    // the command, a list of strings, let go of where no other list of strings is
+    bare = "match Command.New(\"cc\").Output() \{\n    ProcessOutput o => print(o.Status.Code)\n    else => print(2)\n}\n"
+    check(Verdict(bare) == "ok true" && Writes(bare, "  call void @\"stage1.release.List<string>\"(ptr "))
+    check(Verdict("match Command.New(\"cc\").Output(1) \{\n    ProcessOutput o => print(1)\n    else => print(2)\n}\n") == "1 argument-mismatch")
+    // K7: a class's own method named `Command` is called by its name alone, no program run, and a `static` field of the name is no function
+    own = "class Runner \{\n    int n = 1\n\n    Runner Command(string name) \{\n        print(\"own \{name}\")\n        return this\n    }\n\n    int Output() => n\n\n    pub int Go() => Command(\"echo\").Output()\n}\n\nprint(Runner().Go())\n"
+    check(Verdict(own) == "ok true")
+    check(Writes(own, " = call %\"stage1.d.Runner\" @\"f.Runner.Command.") && !Writes(own, "CommandNew"))
+    check(Verdict("class Runner \{\n    static string Command = \"x\"\n\n    pub static int Go() \{\n        r = Command(\"echo\").Output()\n        print(r)\n        return 1\n    }\n}\n\nprint(Runner.Go())\n") == "5 type-mismatch")
+}
+
+test "each member of a command appends to it by the runtime's function for it (S17, S19, S20)" {
+    check(Writes(Ended("Command.New(\"cc\").Arg(\"x\").Dir(\"d\").Env(\"N\", \"v\").EnvRemove(\"M\").EnvClear()"), "  call void @\"rt.common.CommandAdd.\"(ptr "))
+    check(Writes(Ended("Command.New(\"cc\").Stdout(Stdio.Null)"), ", i32 1, i32 "))
+    check(Writes(Ended("Command.New(\"cc\").Stderr(Stdio.Null)"), ", i32 2, i32 "))
+    check(Writes(Ended("Command.New(\"cc\").Stdin(Stdio.Null)"), "  call void @\"rt.common.CommandStream.\"(ptr "))
+    check(Writes(Ended("Command.New(\"cc\").Input(\"text\")"), "  call void @\"rt.common.CommandInputText.\"(ptr "))
+    check(Writes(Ended("Command.New(\"cc\").Timeout(2s)"), ", i64 2000000000)"))
+    // F13, D11: arguments by name, in the order written
+    check(Verdict(Ended("Command.New(program: \"cc\").Env(value: \"v\", name: \"N\")")) == "ok true")
+    check(Verdict(Ended("Command.New(\"cc\").Arg(1)")) == "1 type-mismatch" && Verdict(Ended("Command.New(\"cc\").Arg()")) == "1 argument-mismatch")
+    check(Verdict(Ended("Command.New(\"cc\").Input(1)")) == "1 argument-mismatch" && Verdict(Ended("Command.New(\"cc\").Input()")) == "1 argument-mismatch")
+    check(Verdict(Ended("Command.New(\"cc\").Input(null)")) == "1 type-mismatch" && Verdict(Ended("Command.New(\"cc\").Input(text: \"x\")")) == "ok true" && Verdict(Ended("Command.New(\"cc\").Input(bytes: \"x\")")) == "1 argument-mismatch")
+    check(Verdict("Command Made(mut string s) => Command.New(\"cc\").Arg(mut s)\nprint(1)\n") == "1 mut-at-call")
+    check(Verdict(Ended("Command.New(1)")) == "1 type-mismatch" && Verdict(Ended("Command.New(\"cc\").Timeout(1)")) == "1 type-mismatch")
+    // a name the type does not have
+    check(Verdict(Ended("Command.New(\"cc\").Shell(\"x\")")) == "1 unknown-name" && ErrorText(Ended("Command.New(\"cc\").Shell(\"x\")")) == "a `Command` has no member `Shell` (S17 to S21, V10)")
+    check(ErrorText("print(Command.Of(\"cc\") == null)\n") == "`Command` has no function `Of` (S17, V10)")
+}
+
+test "Status gives a void success beside the two errors, by the runtime's CommandStatus (S21)" {
+    program = "Command.New(\"cc\").Status() else \{\n    IoError x => print(x)\n    ExitError x => print(x)\n}\n"
+    check(Verdict(program) == "ok true" && Writes(program, "} @\"rt.sys.CommandStatus.\"(ptr "))
+    check(Verdict("match Command.New(\"cc\").Status() \{\n    ExitStatus s => print(s.Code)\n    else => print(2)\n}\n") != "ok true")
+}
+
+test "a command is a value of a variable, a parameter, a field and an item, whose copy the first member called on it makes (S17, M3)" {
+    check(Verdict("c = Command.New(\"cc\")\nd = c.Arg(\"x\")\n{Ended("c")}{Ended("d")}") == "ok true")
+    held = "c = Command.New(\"cc\")\nmut d = c.Arg(\"x\")\nd = d.Arg(\"y\")\nmatch d.Output() \{\n    IoError => print(1)\n    else => print(2)\n}\n"
+    check(Verdict(held) == "ok true" && WritesWithin(held, "define internal void @kz.main()", "  call void @\"std.ListRetain.\"(ptr "))
+    check(Verdict("Command With(Command c, string x) => c.Arg(x)\n{Ended("With(Command.New(\"cc\"), \"x\")")}") == "ok true")
+    check(Verdict("class Runner(Command C)\nr = Runner(Command.New(\"cc\"))\n{Ended("r.C.Arg(\"x\")")}") == "ok true")
+    check(Verdict("mut cs = [Command.New(\"cc\")]\ncs.Add(Command.New(\"ld\"))\nfor c in cs \{\n    {Ended("c")}}\n") == "ok true")
+    // R1: the variable takes the command's one count, which the statement does not let go of
+    made = "c = Command.New(\"cc\")\n{Ended("c")}"
+    check(Writes(made, "  store ptr %t1, ptr %v1\n") && !Writes(made, "  store ptr %t1, ptr %v1\n  call void @\"stage1.release.List<string>\"(ptr %t1)\n"))
+    // a chain on the variable it is assigned to appends to the variable itself
+    chain = held.Replace("c.Arg(\"x\")", "Command.New(\"ld\").Arg(\"x\")").Replace("c = Command.New(\"cc\")\n", "")
+    check(Verdict(chain) == "ok true" && !WritesWithin(chain, "define internal void @kz.main()", "  call void @\"std.ListRetain.\"(ptr "))
+    check(Verdict("c = Command.New(\"cc\")\nc = c.Arg(\"x\")\nprint(1)\n") == "2 assign-immutable")
+}
+
+test "a command has no text and no `==`, and is not copied while an argument changes its variable (A4, M9, M7)" {
+    check(Verdict("print(Command.New(\"cc\"))\n") == "1 no-text" && Verdict("data H(Command C)\nprint(H(Command.New(\"cc\")))\n") == "2 no-text")
+    check(Verdict("a = Command.New(\"cc\")\nb = Command.New(\"cc\")\nprint(a == b)\n") == "3 type-mismatch")
+    check(Verdict("a = Command.New(\"cc\")\ncs = [a]\nprint(cs.Contains(a))\n") == "3 type-mismatch" && Verdict("print(Command(\"cc\") == null)\n") == "1 unknown-name")
+    check(Verdict("Command? c = args.Count > 9 ? Command.New(\"cc\") : null\nprint(c.Arg(\"x\") == null)\n") == "2 nullable-unchecked")
+    check(ErrorText("Command? c = args.Count > 9 ? Command.New(\"cc\") : null\nprint(c.Arg(\"x\") == null)\n").StartsWith("`Arg` is read from a `Command"))
+    check(Verdict("string Reset(mut Command c) \{\n    c = Command.New(\"ld\")\n    return \"x\"\n}\nmut a = Command.New(\"cc\")\n{Ended("a.Arg(Reset(mut a))")}") == "6 changed-while-held")
+}
+
+test "the text of an ExitError is what ended the child and the program, by a function of the module (S18)" {
+    program = Ended("Command.New(\"cc\")").Replace("print(x.Program)", "print(x)")
+    check(Verdict(program) == "ok true" && Writes(program, "define internal %kz.str @\"stage1.exit.text.ExitError\"("))
+    check(Writes(program, "c\"exit status \"") && Writes(program, "c\"signal \""))
+}

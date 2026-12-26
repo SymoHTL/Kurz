@@ -135,6 +135,11 @@ Step StepOf(Emit e, Expr x) {
                 f = r.Fields[FieldIndex(r, Bare(m.Id))]
                 step = Step(f.Type, before.Changeable || (r.Class && f.Mut), before.Weak)
             }
+
+            if before.Type == ChildType() && IsStream(m.Id) {
+                // S19: a child's end of a pipe, which no call changes
+                step = Step(FileType(), before.Changeable, before.Weak)
+            }
         }
         else => step = Step(NoType(), false, false)
     }
@@ -1266,7 +1271,16 @@ List<string> Wanted() {
     keys.Add("rt.common.CommandNew.")
     keys.Add("rt.common.CommandArgs.")
     keys.Add("rt.common.CommandInput.")
+    keys.Add("rt.common.CommandInputText.")
+    keys.Add("rt.common.CommandAdd.")
+    keys.Add("rt.common.CommandStream.")
+    keys.Add("rt.common.CommandTimeout.")
     keys.Add("rt.sys.CommandOutput.")
+    keys.Add("rt.sys.CommandStatus.")
+    for name in ["rt.sys.CommandSpawn.", "rt.sys.SpawnFailure.", "rt.sys.ChildWait.", "rt.sys.ChildWaitWithOutput.", "rt.sys.ChildKill.", "try.reader", "release.ChildProcess"] {
+        keys.Add(name)
+    }
+
     keys.Add("rt.sys.OpenFile.")
     keys.Add("rt.sys.WriteFile.")
     keys.Add("rt.sys.CloseFile.")

@@ -95,7 +95,7 @@ string KindName(Emit e, Type type) {
         }
     }
 
-    if IsClass(e, type) || IsHandle(type) {
+    if IsClass(e, type) || IsResource(type) {
         return "Class"
     }
 
@@ -108,6 +108,9 @@ string KindName(Emit e, Type type) {
 
 // T33: whether a name is a type parameter whose type the copy being written binds.
 bool IsBound(Emit e, string id) => e.Drafting == "" && id != "" && IsUpper(id.Bytes[0]) && e.Bound.ContainsKey(id) && ConstantType(e, id) == ""
+
+// T33, T19: whether a member is `T.Kind` where a function's body is checked on its text for the kinds of one copy (DraftOfReader).
+bool IsDraftKind(Emit e, Member m) => m.Id == "Kind" && e.Bound.ContainsKey("{Root(m.Target)}.Kind")
 
 // T33: whether a name is the variable of a loop over `T.Fields` around the code.
 bool IsFieldName(Emit e, string id) => e.Bound.ContainsKey("{id}.Name")
@@ -123,7 +126,7 @@ bool Lowers(Emit e, Expr x) {
 
     mut found = false
     match x {
-        Member m => found = (m.Id == "Name" && IsFieldName(e, Root(m.Target))) || (m.Id == "Kind" && IsBound(e, Root(m.Target)))
+        Member m => found = (m.Id == "Name" && IsFieldName(e, Root(m.Target))) || (m.Id == "Kind" && IsBound(e, Root(m.Target))) || IsDraftKind(e, m)
         Call c => found = IsFieldGet(e, c)
         Name n => found = e.EnumAt.ContainsKey(ConstantType(e, n.Id))
         else => found = false
@@ -145,6 +148,8 @@ Expr Lowered(Emit e, Expr x) {
             root = Root(m.Target)
             if m.Id == "Name" && IsFieldName(e, root) {
                 read = Str(m.Line, e.Bound["{root}.Name"] ?? "")
+            } else if IsDraftKind(e, m) {
+                read = Member(m.Line, Name(m.Line, "TypeKind"), e.Bound["{root}.Kind"] ?? "")
             } else if m.Id == "Kind" && IsBound(e, root) {
                 kind = KindName(e, KeyType(e, e.Bound[root] ?? ""))
                 if kind != "" {
@@ -198,7 +203,7 @@ void | Fail FieldRead(Emit e, Expr x) {
             }
         }
         Call c => {
-            if c.Callee.StartsWith(".") && c.Args.Count > 0 && IsBound(e, Root(c.Args[0])) {
+            if c.Callee.StartsWith(".") && !IsMake(e, c) && c.Args.Count > 0 && IsBound(e, Root(c.Args[0])) {
                 return Unsupported(c.Line, "a call of `{After(c.Callee, 1)}` of a type parameter (T33)")
             }
 
@@ -224,7 +229,7 @@ string AloneText(string id) => "`{id}` stands in `{id}.Name`, `{id}.Type` and `{
 // T33: the arm of a `match` on `T.Kind` the copy takes, the one of its kind or `else`; none is `kind-not-read` at the call outside every
 // copy that made the copy.
 MatchArm | Fail KindArm(Emit e, string name, int line, List<MatchArm> arms) {
-    kind = KindName(e, KeyType(e, e.Bound[name] ?? ""))
+    kind = e.Bound["{name}.Kind"] ?? KindName(e, KeyType(e, e.Bound[name] ?? ""))
     kinds = TheEnum(e, "TypeKind")
     mut seen = List<string>()
     mut taken = -1
@@ -359,9 +364,7 @@ void | Fail EmitFields(Emit e, For f, string name) {
     outer = e.Bound
     for field in TheRecord(e, bound).Fields {
         if !field.Body || field.Pub {
-            e.Bound["{f.Id}.Type"] = TypeName(field.Type)
-            e.Bound["{f.Id}.Name"] = field.Id
-            e.Bound["{f.Id}.Of"] = bound
+            OfField(e, f.Id, bound, field)
             Into(e, f.Label, 3, "", "")
             Push(e)
             EmitBlock(e, f.Body, "", "")
@@ -370,4 +373,66 @@ void | Fail EmitFields(Emit e, For f, string name) {
             e.Bound = outer
         }
     }
+}
+
+// T33: whether a call is `T.Make(...)` of a type parameter whose type the copy being written binds.
+bool IsMake(Emit e, Call c) => c.Callee == ".Make" && c.Args.Count > 0 && IsBound(e, Root(c.Args[0]))
+
+// T33: `T.Make(f => ...)`, a value of the `data` type the copy binds, as a call of its primary constructor with the lambda's body as the
+// argument of each field, in their order, `f` the field there (Filled); of a type without fields its one value (D8).
+Value | Fail EmitMake(Emit e, Call c) {
+    name = Root(c.Args[0])
+    mut lambda = Lambda(c.Line, List<Param>(), false, List<Stmt>())
+    if c.Args.Count == 2 {
+        match c.Args[1] {
+            Lambda l => lambda = l
+            else => lambda = lambda
+        }
+    }
+
+    if lambda.Params.Count != 1 || lambda.Params[0].Mut || lambda.Params[0].Type != NoType() {
+        return Fail(c.Line, "syntax", "`{name}.Make` takes one lambda of one parameter with no type, `{name}.Make(f => ...)` (T33)")
+    }
+
+    if lambda.Braced {
+        return Unsupported(lambda.Line, "a block as the body of the lambda `{name}.Make` takes (T33)")
+    }
+
+    bound = e.Bound[name] ?? ""
+    if IsFace(e, bound) {
+        return Unsupported(c.Line, "`{name}.Make` where `{name}` is an interface (T33)")
+    }
+
+    if KindName(e, KeyType(e, bound)) != "Data" {
+        return NotRead(e, name, "and `{name}.Make` makes a value of a `data` type alone")
+    }
+
+    r = TheRecord(e, bound)
+    f = lambda.Params[0].Id
+    Fresh(e, f, lambda.Line)
+    if r.Fields.Count == 0 {
+        return Load(e, Name(c.Line, r.Id))
+    }
+
+    mut Expr body = Truth(c.Line, false)
+    match lambda.Body[0] {
+        Return s => body = s.Value
+        else => return Unsupported(lambda.Line, "this body of the lambda `{name}.Make` takes (T33)")
+    }
+
+    mut args = List<Expr>()
+    for x in r.Fields {
+        if !x.Body {
+            args.Add(body)
+        }
+    }
+
+    return Filled(e, Call(c.Line, r.Id, args), r, "", f)
+}
+
+// T33: binds the names of one field, read as `f.Type`, `f.Name` and `f.Get(value)` in the code around.
+void OfField(Emit e, string f, string of, Field x) {
+    e.Bound["{f}.Type"] = TypeName(x.Type)
+    e.Bound["{f}.Name"] = x.Id
+    e.Bound["{f}.Of"] = of
 }

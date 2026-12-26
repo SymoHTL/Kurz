@@ -4,7 +4,7 @@
 // (IsBlock), a `data` value with a field that holds one, a union with a case that holds one; a function (F15), whose block holds the variables
 // it took. A literal string holds none, which the count of its bytes says at run time (T15).
 bool Counted(Emit e, Type type) {
-    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) || IsFunction(type) || IsHandle(type) {
+    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) || IsFunction(type) || IsResource(type) {
         return true
     }
 
@@ -50,7 +50,7 @@ void Retained(Emit e, Value v) {
         return
     }
 
-    if IsList(v.Type) {
+    if IsList(v.Type) || v.Type == CommandType() {
         Line(e, "  call void {Fn(e, "std.ListRetain.")}(ptr {v.Ir})")
         return
     }
@@ -60,8 +60,8 @@ void Retained(Emit e, Value v) {
         return
     }
 
-    if IsHandle(v.Type) {
-        // S5: the functions the C# emitter writes for every kind of handle
+    if IsHandle(v.Type) || v.Type == ChildType() {
+        // S5, S19: the functions the C# emitter writes for every kind of handle, whose block holds its count where a child's does
         Line(e, "  call void {Fn(e, "retain.File")}(ptr {v.Ir})")
         return
     }
@@ -89,6 +89,17 @@ void Released(Emit e, Value v) {
 
     if IsHandle(v.Type) {
         Line(e, "  call void {Fn(e, "release.File")}(ptr {v.Ir})")
+        return
+    }
+
+    if v.Type == ChildType() {
+        Line(e, "  call void {Fn(e, "release.ChildProcess")}(ptr {v.Ir})")
+        return
+    }
+
+    if v.Type == CommandType() {
+        // S17: the block of a list of strings
+        Released(e, Value(TextsType(), v.Ir, false))
         return
     }
 
@@ -559,7 +570,7 @@ void OtherBody(Emit e, string key) {
         return
     }
 
-    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "text", "io.text", "parse.text", "variable.text", "hex.text", "copy", "own", "drop", "bodies", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "hashes", "text", "io.text", "parse.text", "variable.text", "hex.text", "exit.text", "copy", "own", "drop", "bodies", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -642,6 +653,12 @@ void KindBody(Emit e, string kind, Type type) {
         return
     }
 
+    if kind == "hashes" {
+        InstanceHash(e, type)
+        Close(e, "define internal i64 {name}(ptr %a0, ptr %a1) \{")
+        return
+    }
+
     if kind == "text" {
         // A3: the name of its type and its fields, as the C# emitter's `DerivedText` writes it
         shown = RecordText(e, TheRecord(e, TypeName(type)), "%a0")
@@ -652,6 +669,12 @@ void KindBody(Emit e, string kind, Type type) {
 
     if kind == "io.text" {
         IoErrorText(e)
+        Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
+        return
+    }
+
+    if kind == "exit.text" {
+        ExitText(e)
         Close(e, "define internal %kz.str {name}({Ir(type)} %a0) \{")
         return
     }

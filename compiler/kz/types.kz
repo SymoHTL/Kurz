@@ -100,7 +100,7 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
     }
 
     if name.StartsWith("Map<") {
-        // M9: a map of keys of one word or strings, whose values are of any type but `void`; a value that is a `weak` reference, a raw
+        // M9: a map of keys of a type `==` takes (Keyed), whose values are of any type but `void`; a value that is a `weak` reference, a raw
         // pointer or an unnamed union other than `T?` of one type is not read
         halves = MapParts(name)
         key = Resolve(e, WordType(halves[0]), line, false)
@@ -113,14 +113,16 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
             return Unsupported(line, "a map of `void` values")
         }
 
-        mut named = ""
+        mut ready = true
         match key {
-            DataOf d => named = d.Name
-            else => named = ""
+            DataOf => ready = e.Fielded
+            ListOf => ready = e.Fielded
+            UnionOf => ready = e.Fielded
+            else => ready = true
         }
 
-        // a class whose fields have no type here is read once every class has its fields (HeldKeys)
-        if named == "" || !TheRecord(e, named).Class || e.Blocks.ContainsKey(named) {
+        // a key whose fields may have no type here is read once every type has its fields (HeldKeys)
+        if ready {
             Keyed(e, key, line)
         }
 
@@ -205,8 +207,8 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
         return ListOf(TypeName(item))
     }
 
-    if IsHandleWord(name) {
-        // S5: a file or a socket
+    if IsHandleWord(name) || name == "Command" || name == "ChildProcess" {
+        // S5, S17, S19: a file, a socket, a command or a child
         return Prim(name)
     }
 
@@ -558,9 +560,14 @@ Type WordType(string name) {
 }
 
 // M9, K12: a key type a map does not take, as the C# checker's `MapOf` judges it: a class whose `equal by` names a `mut` field is
-// `mutable-key`, a map, or a class one of whose fields that count is one, `type-mismatch`, and another type KeyKind does not read is not
+// `mutable-key`, a type `==` does not take, or one that holds such a type, `type-mismatch`, and another type KeyKind does not read is not
 // read.
 void | Fail Keyed(Emit e, Type key, int line) {
+    if key == VoidType() {
+        // T17: the C# checker says `void-type-argument`
+        return Unsupported(line, "`void` as a map's key")
+    }
+
     if IsClass(e, key) {
         r = TheRecord(e, TypeName(key))
         for id in r.Clause {
@@ -573,63 +580,90 @@ void | Fail Keyed(Emit e, Type key, int line) {
     e.Seen = Map<string, int>()
     kind = KeyKind(e, key)
     if kind == 1 {
-        // T18: a key is compared with `==`, which a map, a file and a socket do not take
-        return Fail(line, "type-mismatch", "a map's key is compared with `==`, which a map, a file and a socket do not take (M9, T18)")
+        // T18: a key is compared with `==`, which these do not take
+        return Fail(line, "type-mismatch", "a map's key is compared with `==`, which a map, a function, a file, a socket, a command and a child do not take (M9, T18)")
     }
 
     if kind == 2 {
-        return Unsupported(line, "a map whose keys are of another type than an `int`, a `long`, a `byte`, a `bool`, a time of 64 bits, a value of an enum, a `string` or a class of such fields")
+        return Unsupported(line, "a map whose keys are or hold a raw pointer, a `weak` reference, a view of a word, a vector, or an instance of a class whose `equal by` names a `mut` field")
     }
 }
 
-// M9, K4, K5: whether a map of this compiler takes keys of the type, whose hash is the hash of the key's one word or of a string's bytes
-// (KeyHash), 0: an `int`, a `long`, a `byte`, a `bool`, a `char`, a time of 64 bits, a value of an enum, a `string`, and an instance of a class, hashed by its address where it
-// compares by identity and else by its fields that count, each of such a type (FieldsThatCount), each class read once (`Seen`); 1 for a
-// map, a file or a socket, which take no `==`; 2 for another type, and for a class held in a key whose `equal by` names a `mut` field, which section 14
-// leaves open (K12).
+// M9, D3, K4, K5, K13: whether a map takes keys of the type, as the C# checker's `KeyOf` walks it: 0 for a number, a `bool`, a `char`, a
+// `string`, a time and a value of an enum, and for a list, a union, a `data` value and an instance where every part `==` compares is such
+// a type, of an instance its fields that count (FieldsThatCount), and of a type others derive from or implement those of each of them,
+// whose value a key can be; each type read once (`Seen`); 1 for a type `==` does not take; 2 for another type, and for a class held in a
+// key whose `equal by` names a `mut` field, which section 14 leaves open (K12). A key that reaches a type whose value carries a table
+// has the tables of the program hold a hash (`hashed`, Hashing).
 int KeyKind(Emit e, Type type) {
-    if type == IntType() || type == LongType() || type == ByteType() || type == BoolType() || type == CharType() || type == StringType() || (IsTime(TypeName(type)) && !IsWideTime(type)) {
-        return 0
-    }
-
-    if IsMap(type) || IsHandle(type) {
+    if IsMap(type) || IsResource(type) || IsFunction(type) || type == VoidType() {
         return 1
     }
 
-    if Fat(e, type) || e.Opaque.ContainsKey(TypeName(type)) {
-        return 2
-    }
+    mut held = List<Type>()
+    match type {
+        Prim => {
+            if IsInteger(type) || IsReal(type) || IsTime(TypeName(type)) || type == BoolType() || type == CharType() || type == StringType() || type == NullType() {
+                return 0
+            }
 
-    if IsClass(e, type) {
-        r = TheRecord(e, TypeName(type))
-        if e.Seen.ContainsKey(r.Id) {
-            return 0
+            return 2
         }
+        EnumOf => return 0
+        CFunOf => return 1
+        ListOf l => held = One(ItemOf(e, l))
+        UnionOf u => {
+            if e.Seen.ContainsKey(u.Key) {
+                return 0
+            }
 
-        e.Seen[r.Id] = 1
-        for id in r.Clause {
-            if r.Fields[FieldIndex(r, id)].Mut {
+            e.Seen[u.Key] = 1
+            held = CasesOf(e, type)
+        }
+        DataOf d => {
+            if e.Opaque.ContainsKey(d.Name) {
                 return 2
             }
-        }
 
-        for i in FieldsThatCount(e, r) {
-            kind = KeyKind(e, r.Fields[i].Type)
-            if kind > 0 {
-                return kind
+            if e.Seen.ContainsKey(d.Name) {
+                return 0
+            }
+
+            e.Seen[d.Name] = 1
+            r = TheRecord(e, d.Name)
+            for id in r.Clause {
+                if r.Fields[FieldIndex(r, id)].Mut {
+                    return 2
+                }
+            }
+
+            for i in FieldsThatCount(e, r) {
+                held.Add(r.Fields[i].Type)
+            }
+
+            if Fat(e, type) {
+                e.CountAt["hashed"] = 1
+            }
+
+            if Extended(e, d.Name) {
+                for x in e.Records {
+                    if Beneath(x, d.Name) {
+                        held.Add(RecordType(x.Id))
+                    }
+                }
             }
         }
-
-        return 0
+        else => return 2
     }
 
-    mut kind = 2
-    match type {
-        EnumOf => kind = 0
-        else => kind = 2
+    for t in held {
+        kind = KeyKind(e, t)
+        if kind > 0 {
+            return kind
+        }
     }
 
-    return kind
+    return 0
 }
 
 // K12, M9: the keys of the maps a type names, read where every class has its fields (Keyed).
@@ -838,6 +872,8 @@ string PrimIr(string name) => match name {
     "File" => "ptr"
     "TcpListener" => "ptr"
     "TcpStream" => "ptr"
+    "Command" => "ptr"
+    "ChildProcess" => "ptr"
     else => "void"
 }
 
@@ -1148,6 +1184,8 @@ Size Sized(Emit e, Type type) {
             "File" => Size(8, 8)
             "TcpListener" => Size(8, 8)
             "TcpStream" => Size(8, 8)
+            "Command" => Size(8, 8)
+            "ChildProcess" => Size(8, 8)
             else => Size(0, 1)
         }
         EnumOf => size = Size(4, 4)

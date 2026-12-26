@@ -1,0 +1,60 @@
+test "a map's key is a number of every type, a time of 128 bits by its 16 bytes and a double by the bits every equal one shares (M9)" {
+    check(Verdict("mut a = Map<uint, int>()\na[1] = 1\nmut b = Map<ulong, int>()\nb[1] = 1\nmut c = Map<short, int>()\nc[1] = 1\nmut d = Map<sbyte, int>()\nd[1] = 1\nmut f = Map<float, int>()\nf[1.5] = 1\nprint(a.Count + b.Count + c.Count + d.Count + f.Count)\n") == "ok true")
+    real = "mut m = Map<double, int>()\nm[0.5] = 1\nprint(m.Count)\n"
+    check(Writes(real, "%\"stage1.e.Map<double, int>\" = type \{ double, i32 }"))
+    check(Writes(real, ", i64 9221120237041090560, i64 %"))
+    check(Writes(real, " = fcmp oeq double %a1, 0.0"))
+    check(Writes("mut m = Map<float, int>()\nm[0.5] = 1\nprint(m.Count)\n", " = fpext float %a1 to double"))
+    wide = "mut m = Map<longduration, int>()\nlongduration d = 1ms\nm[d] = 1\nprint(m.Count)\n"
+    check(Writes(wide, "%\"stage1.e.Map<longduration, int>\" = type \{ i64, i128, i32 }"))
+    check(Writes(wide, ", i64 16)"))
+    check(Writes("mut m = Map<short, int>()\nm[1] = 1\nprint(m.Count)\n", " = sext i16 %a1 to i64"))
+    check(Writes("mut m = Map<uint, int>()\nm[1] = 1\nprint(m.Count)\n", " = zext i32 %a1 to i64"))
+}
+
+test "a map's key is a data value, a list, a union and a nullable value, hashed by its parts, whose hash the entry keeps (D3, D15, N10)" {
+    point = "data P(int X, string S)\nmut m = Map<P, int>()\nm[P(1, \"a\")] = 1\nprint(m[P(1, \"a\")] ?? 0)\n"
+    check(Verdict(point) == "ok true")
+    check(Writes(point, "%\"stage1.e.Map<P, int>\" = type \{ i64, %\"stage1.d.P\", i32 }"))
+    check(Writes(point, "define internal i64 @\"stage1.hash.P\"(ptr %a0, %\"stage1.d.P\" %a1) "))
+    list = "mut m = Map<List<int>, int>()\nm[[1, 2]] = 1\nprint(m[[1, 2]] ?? 0)\n"
+    check(Verdict(list) == "ok true")
+    check(Writes(list, " = call i64 @\"stage1.hash.List<int>\"(ptr "))
+    choice = "union U(int, string)\nmut m = Map<U, int>()\nU u = 1\nm[u] = 1\nprint(m[u] ?? 0)\n"
+    check(Verdict(choice) == "ok true")
+    check(Writes(choice, " = call i64 @\"stage1.hash.U\"(ptr "))
+    check(Verdict("mut m = Map<int?, int>()\nm[null] = 1\nm[2] = 2\nprint(m[null] ?? 0)\n") == "ok true")
+    check(Verdict("data N(int V, N? Rest)\nmut m = Map<N, int>()\nm[N(1, null)] = 1\nprint(m.Count)\n") == "ok true")
+    kin = "data B(int X)\ndata D(int Y) : B\nmut m = Map<B, int>()\nm[D(1, 2)] = 1\nm[B(1)] = 2\nprint(m.Count)\n"
+    check(Verdict(kin) == "ok true")
+    check(WritesWithin(kin, "define internal i64 @\"stage1.hash.B\"(", " = zext i32 %t"))
+}
+
+test "a map's key of an interface or of a class another derives from is hashed by the function its table holds (K13)" {
+    shapes = "interface Shape \{\n    int Area()\n}\nclass Dot(int N) : Shape \{\n    pub int Area() => N\n}\n"
+    held = "{shapes}mut m = Map<Shape, int>()\nShape s = Dot(1)\nm[s] = 1\nprint(m.Count)\n"
+    check(Verdict(held) == "ok true")
+    check(WritesWithin(held, "define internal i64 @\"stage1.hash.Shape\"(", ", i64 2"))
+    check(Writes(held, ", ptr @\"stage1.hashes.Dot\""))
+    check(WritesWithin(held, "define internal i64 @\"stage1.hashes.Dot\"(", "@\"std.HashEnd.\"("))
+    // a program with no such key has no hash in its tables
+    check(Writes("{shapes}Shape s = Dot(1)\nprint(s.Area())\n", ", ptr null, ptr @"))
+    check(!Writes("{shapes}Shape s = Dot(1)\nprint(s.Area())\n", "stage1.hashes."))
+    named = "class A(mut int N)\nclass B(int M) : A(1)\nmut m = Map<A, int>()\nA a = B(2)\nm[a] = 1\nprint(m.Count)\n"
+    check(Verdict(named) == "ok true")
+    check(Writes(named, "%\"stage1.e.Map<A, int>\" = type \{ %\"stage1.d.A\", i32 }"))
+}
+
+test "a key that holds what == does not take is type-mismatch at the line of the map's type, wherever its type is declared (T18)" {
+    check(Verdict("m = Map<List<Map<int, int>>, int>()\nprint(m.Count)\n") == "1 type-mismatch")
+    check(Verdict("data P(Map<int, int> M)\nm = Map<P, int>()\nprint(m.Count)\n") == "2 type-mismatch")
+    check(Verdict("m = Map<(int) => int, int>()\nprint(m.Count)\n") == "1 type-mismatch")
+    check(Verdict("m = Map<File, int>()\nprint(m.Count)\n") == "1 type-mismatch" && Verdict("m = Map<TcpStream, int>()\nprint(m.Count)\n") == "1 type-mismatch" && Verdict("m = Map<TcpListener, int>()\nprint(m.Count)\n") == "1 type-mismatch")
+    check(Verdict("m = Map<void, int>()\nprint(m.Count)\n") == "1 not supported" && Verdict("data D(Map<void, int> M)\nprint(1)\n") == "1 not supported")
+    check(Verdict("m = Map<Command, int>()\nprint(m.Count)\n") == "1 type-mismatch")
+    check(Verdict("data A(Map<P, int> M)\ndata P(Map<int, int> N)\nprint(1)\n") == "1 type-mismatch")
+    check(Verdict("data A(Map<List<P>, int> M)\ndata P(int N)\nprint(A(Map<List<P>, int>()).M.Count)\n") == "ok true")
+    check(Verdict("data B(int X)\ndata D(Map<int, int> Y) : B\nm = Map<B, int>()\nprint(m.Count)\n") == "3 type-mismatch")
+    check(Verdict("interface Shape \{\n    int Area()\n}\nclass Dot(Map<int, int> N) : Shape \{\n    pub int Area() => N.Count\n}\nm = Map<Shape, int>()\nprint(m.Count)\n") == "7 type-mismatch")
+    check(Verdict("class T(mut string N) equal by N\nm = Map<List<T>, int>()\nprint(m.Count)\n") == "2 not supported")
+}

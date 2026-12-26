@@ -392,6 +392,7 @@ Value | Fail EmitListForm(Emit e, Call c) {
         return ListItem(e, c, list)
     }
 
+    Unwritten(e, list.Type)
     return ListPart(e, c, list)
 }
 
@@ -1199,6 +1200,14 @@ Value | Fail ListRead(Emit e, Call m, Value list) {
 
     if IsHandle(ItemType(e, list.Type)) {
         return Fail(m.Line, "type-mismatch", "`Contains` compares its items with `==`, which a file and a socket do not take (X10, S5)")
+    }
+
+    if ItemType(e, list.Type) == CommandType() {
+        return Fail(m.Line, "type-mismatch", "`Contains` compares its items with `==`, which a `Command` does not take (X14, X9)")
+    }
+
+    if ItemType(e, list.Type) == ChildType() {
+        return Fail(m.Line, "type-mismatch", "`Contains` compares its items with `==`, which a `ChildProcess` does not take (X14, S19)")
     }
 
     if ComparesMap(e, list.Type) {

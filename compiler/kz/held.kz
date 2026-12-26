@@ -367,7 +367,7 @@ bool TakesCopy(Emit e, Type type, List<string> met) {
         return true
     }
 
-    if type == NullType() || IsClass(e, type) || IsHandle(type) || IsWeak(type) || IsList(type) || IsMap(type) {
+    if type == NullType() || IsClass(e, type) || IsResource(type) || IsWeak(type) || IsList(type) || IsMap(type) {
         return false
     }
 

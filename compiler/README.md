@@ -417,8 +417,11 @@ types the number the runtime's unions hold (section 2, issue 763; the line, its 
 *(assumed)*). Each function stage 1 writes carries the probe of the stack that the runtime's `define` of
 `rt.common.Print.` carries, `"probe-stack"="inline-asm"` on Linux and none on Windows, as the emitter gives every
 function of a module the same one: on Windows LLVM reads the attribute's value as the name of the function that probes a
-frame larger than a page. The harness also runs a command, `Command.New(s).Args(ys).Input(b).Output()`, so that the module holds
-`rt.common.CommandNew.`, `rt.common.CommandArgs.`, `rt.common.CommandInput.` and `rt.sys.CommandOutput.`, and writes a file,
+frame larger than a page. The harness also runs a command, with every member of a `Command` that has a function of its own and with
+`Output()` and `Status()`, so that the module holds `rt.common.CommandNew.`, `rt.common.CommandAdd.`, `rt.common.CommandArgs.`,
+`rt.common.CommandInput.`, `rt.common.CommandInputText.`, `rt.common.CommandStream.`, `rt.common.CommandTimeout.`, `rt.sys.CommandOutput.` and
+`rt.sys.CommandStatus.`, and spawns one, kills the child and waits for it both ways (S19), so that it holds `rt.sys.CommandSpawn.`,
+`rt.sys.SpawnFailure.`, `rt.sys.ChildKill.`, `rt.sys.ChildWait.`, `rt.sys.ChildWaitWithOutput.`, `try.reader` and `release.ChildProcess`, and writes a file,
 `File.WriteAll(s, b)`, so that it holds `rt.sys.OpenFile.`, `rt.sys.WriteFile.`, `rt.sys.WriteHandle.` on Windows, where
 kernel32's `WriteFile` takes that name (R16), and `rt.sys.CloseFile.`, and uses a file, a listener and a stream as values, so that it holds the
 functions of a handle's count, `retain.File` and `release.File`, of its calls in flight, `enter.handle`, `leave.handle`, `close.handle` and
@@ -809,7 +812,10 @@ passes a function its own type parameter inside another type. It reads the limit
 of a function and of a `data` type: a value of the type parameter has the methods of its limits, and stands where a limit, or a type above it, is
 required, each copy calls the method of the type it is made for, and an interface whose one method is `string Text()` is met by every type
 that has a text (A10). The errors are `limit-not-interface`, `type-mismatch` for a type argument that does not meet a limit and for an operator on a value
-of a type parameter, `syntax` for a limit named twice, and `ambiguous-call` for a method without parameters that two limits declare (F13). It reads
+of a type parameter, `syntax` for a limit named twice, and `ambiguous-call` for a method without parameters that two limits declare (F13). A function that
+reads its type (T33), or passes its type parameter to one that does, may have a limit and call a function that has one: its text is checked against the limits at the
+first copy for each kind of type argument, `type-mismatch` for a limit its own type parameter does not name and `unknown-name` for a member no limit declares. It reads
+`T.Make(f => ...)` (T33), the value of the `data` type a copy binds, whose lambda's body is read once for each field of the constructor. It reads
 the type of a function (F11), a lambda (F7), its body an expression or a block, its parameters typed by the type around it or written, its
 result the one that type gives or its body's first value, and a call of the function a variable holds. A lambda takes the variables of the
 code around it that it reads, by value, `this` among them (F15), and what was known not to be `null` there is known in it (N3). The errors are
@@ -910,10 +916,13 @@ method of a name in a class with no base, no interface and no class derived from
 `pub` or all private, of which a call picks one as of functions of one name (F12, F13). It reads a type parameter of a function that
 holds a constant of an integer type of 32 bits or more, a `bool`, a `char` or an enum, with its default, a call that gives it a literal, a
 value of the enum or a constant of its own copy, and the constant's value folded where an operator takes it (T35); and `const assert`, whose condition and
-text it knows from literals, enum values, the constants, `T.Kind` and `f.Name` of a copy and operators on them (T37). It reads `Map<K, V>` (M9) of keys of an
-integer type, a `bool`, a value of an enum, a `string` or an instance of a class, which the map finds by its address where its class
-compares by identity and else by its fields that count, each of a key's type (K4, K5), `mutable-key` for a class whose `equal
-by` names a `mut` field, at the line that names the map's type (K12), and of values of every type it reads but an unnamed union and
+text it knows from literals, enum values, the constants, `T.Kind` and `f.Name` of a copy and operators on them (T37). It reads `Map<K, V>` (M9) of keys of every
+type `==` takes: a number, a `bool`, a `char`, a `string`, a time, a value of an enum, a list, a union and a value that may be `null`,
+a `data` value, with the number of its type where another derives from it (D3, D15), and an instance, which the map finds by its address
+where its class compares by identity and else by its fields that count (K4, K5), one of an interface and of a class with derived ones by
+the class it was made of (K13); two `double` keys are one where C#'s `Equals` finds them equal, so NaN is found and `0.0` and `-0.0` are
+one key (section 4). It gives `type-mismatch` for a key that is or holds what `==` does not take (T18), `mutable-key` for a class whose
+`equal by` names a `mut` field, at the line that names the map's type (K12), and reads maps of values of every type it reads but an unnamed union and
 a `weak` reference: its construction, the read of a key, a value of the nullable type `V?`, its write through a `mut` variable and a
 `mut` field of an instance, `ContainsKey`, `Count`, `Remove`, which gives the entry's value or `null`, and `Clear`, a `for` of two names over
 it in the order of its entries (C6, M10) and its text, as a variable's value, a field of a `data` value and of a class, a
@@ -1041,10 +1050,13 @@ whose text is the words of its kind (X7); `Environment.Args()`, a new list of th
 of bytes (H1, H2), and `Hex.Decode` of a string, the bytes or the case `HexError`, whose text is the words of its kind and the position (H7); `Hint.BlackBox(value)`,
 the value itself, its type the argument's own, `[]` and a lambda `cannot-infer` and `null` `type-mismatch`, written as the C# compiler writes it, any other name of `Hint` `unknown-name` (F18); `string.FromUtf8`, the string or the case `InvalidUtf8` with the count of the bytes before the first sequence
 that is not UTF-8 (T15); `string.Join` of a string or a `char` and a list of strings (X6); and a string's `Split` of a string or a `char` and `Replace` of
-two strings, of a `char` and a string or of two `char`s (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a command made and run
-in one chain, `Command.New(program)`, with `Args` of a list of strings and `Input` of bytes after it, in any number and order,
-which `Output()` ends, the union of `ProcessOutput`, `IoError` and `ExitError` the runtime gives (S17, S18), with
-`argument-mismatch` for an argument of `Output`; `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `Stdio`, `ProcessOutput` and `ExitError`
+two strings, of a `char` and a string or of two `char`s (X5), each with `argument-mismatch` for another count of arguments, as the C# checker reads them; and a `Command`,
+`Command.New(program)`, a value a variable, a field, a parameter and an item hold (S17): its members `Arg`, `Args`, `Dir`, `Env`, `EnvRemove`,
+`EnvClear`, `Stdin`, `Stdout`, `Stderr`, `Input` of bytes or of a string and `Timeout`, each a command with one more part, appended to the
+block in place where no other value holds it, else to a copy (S19, S20, M3); `Output()` and `Status()`, the unions of the success, `IoError` and
+`ExitError` the runtime gives (S18, S21); the text of an `ExitError`; and `Spawn()`, a `ChildProcess` or the `IoError` of the start, a value its
+holders share, with its `Id`, its `Stdin`, `Stdout` and `Stderr`, each a `File` or `null`, and `Wait()`, `WaitWithOutput()` and `Kill()` (S19). A command has no text (`no-text`), takes no `==` and no `<`, and is not
+copied while an argument changes its variable (M7); `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `Stdio`, `ProcessOutput` and `ExitError`
 are declared as the C# checker declares the types every file sees, after the file's own. It reads the line `; types:` of the
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
@@ -1058,9 +1070,10 @@ parameters, a type as the default of a type parameter, a type parameter that hol
 starts with a small letter or is that of a type of the file, and one of a `data` type (T35), a constant type parameter before a `.`, a floating-point
 value or an order of strings in a `const assert`, a function named `assert`, or of a type named `const` (T37, L18), `Crosses`, a generic type and a class after another limit as a limit (T19), a value of a type parameter where its limit is required and a type meets that limit by its text alone (A10), a field or a property of
 a class limit, a method with parameters that two limits declare, a call of a name with more than one function whose argument's type names a type parameter with
-a limit, `weak` before a type parameter, `T.Make`, a loop over `T.Fields` that a `break` or a `continue` names or whose body does not reach its end, one over the fields of an interface, a type
-parameter named in a hole but in `T.Kind` (T33), a limit of a function that reads its type or calls one that does, and one of a function
-that a function that reads its type names (T19, T33), one with the name of
+a limit, `weak` before a type parameter, a block as the body of the lambda `T.Make` takes and `T.Make` where the copy binds an interface, a loop over `T.Fields` that a `break` or a `continue` names or whose body does not reach its end, one over the fields of an interface, a type
+parameter named in a hole but in `T.Kind` (T33), in a function that reads its type, or passes its type parameter to one that does, and has a limit or calls a function that has one,
+an error of its text that is neither an unmet limit nor a member no limit declares, either of those two after a call of a member of a list or a map of the type parameter or a part of a list of it, a constant
+type parameter, and `T.Fields` and `T.Make` of the type parameter with the limit (T19, T33), a type parameter that no argument but `null` gives (T27, N6), one with the name of
 a type of the file, a generic function or `data` type in a folder a program uses, a generic function or type beside another declaration of its name, a list literal given
 to a parameter that is neither a type parameter nor a list of one, a list literal or another argument whose type this compiler does not find before it
 reads it, where a call takes a type argument from it, a generic `data` type with a body, without fields or
@@ -1088,12 +1101,12 @@ no function of the file taking none and giving a value, or that is overloaded, `
 with a field named twice and with a value on a line after its field's name, of a class with a base or with classes derived
 from it `prot`, a field in the body and a `static` member, a method with the name of one of a base and other
 parameters, an override whose `mut` parameters are not those of the method it overrides, a field named as a method of a base, a field of the base listed again with another `mut` or passed on to a base with a constructor in its body, a `weak`
-reference to a class with derived classes and one as a map's key, a reference cycle of any class in a program that holds a class with a base, `this` and a method of the instance in
+reference to a class with derived classes, a reference cycle of any class in a program that holds a class with a base, `this` and a method of the instance in
 a constructor of a class with derived classes, a call by its name alone of a private method of a base that is a function of the file too, and a thrown instance whose type or class in the program has a `Text` that is not `string Text()` or inherits a private one, of an
-interface a base, `impl`, a modifier, a member that is no method, two methods of one name, a method named `Equals` or `GetHashCode`, a call of its name, a `weak` reference to one, one
-as a map's key and a reference cycle in a file that has one, an interface named twice after `:` and a base class after one, `closed` before `data`, a class
-with empty parentheses, `equal by` on a `data` type, a map's key of a class whose fields that count hold a class whose `equal by`
-names a `mut` field or a type that is no key's, `==`, `Contains` and `IndexOf` on values that hold a `weak` reference, `equal by`
+interface a base, `impl`, a modifier, a member that is no method, two methods of one name, a method named `Equals` or `GetHashCode`, a call of its name, a `weak` reference to one
+and a reference cycle in a file that has one, an interface named twice after `:` and a base class after one, `closed` before `data`, a class
+with empty parentheses, `equal by` on a `data` type, a map's key that holds a class whose `equal by`
+names a `mut` field, a raw pointer or a view of a word, `==`, `Contains` and `IndexOf` on values that hold a `weak` reference, `equal by`
 that names a field that holds one, a map with one as its key or its value, `weak` before a union with a class among its cases and
 one as a case of a union, and a change of a list or a map on a path through a field that is `weak`, none of which the C# compiler
 reads either, a list literal with a `null` beside a `weak` variable, `[x, null]`, where no type of the list is written, which the C#
@@ -1114,8 +1127,7 @@ a union with generic parameters, one that holds itself through lists alone, with
 reads since issue 823, a file whose unions have more than one error among
 them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
-among its cases, a string's `Chars` as a list and a conversion to a `char`, which the C# compiler does not read either, `string.Join` of other than a string or a `char` and a list of strings, a `Command` other than one chain that
-`Output()` ends, `Input` of a string, the text of an `ExitError` (S18), a case of a union whose number is past 255, a list's
+among its cases, a string's `Chars` as a list and a conversion to a `char`, which the C# compiler does not read either, `string.Join` of other than a string or a `char` and a list of strings, a case of a union whose number is past 255, a list's
 `IndexOf` of a run of items, a member that changes a list or a map after `?.` or in a chain, of an item, of an entry, of a field a method of a
 `data` type names alone or on a path through one of them, through a call's value or through a `weak` reference, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map
 on the chain's path or the variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)`
@@ -1127,11 +1139,11 @@ in the C# compiler's words, which the C# compiler does not read either, a value 
 compiler reads from the chain's nullable value,
 what the flow shows where it rests on a condition of literals other than `true` and `false`, which the C# checker folds, or on a
 way whose end this compiler does not know to be reached, an error in a loop with something known before it, whose head the C#
-checker reads again from less, `null` where no type stands or where a type holds `null` in another form, a map of keys of another type or of
+checker reads again from less, `null` where no type stands or where a type holds `null` in another form, a map of
 values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a word that means something in one form alone, `cache` or `mock`, as
 a name before a `.`, a `(` or a `{` (L12), a map's other members, a `for` of one name over a map,
 whose value is an `Entry<K, V>`, an `else` after a chain of `?.`, a constructor or a member of a `data` type marked `internal`, which the C# compiler does not
-read either, a second value with no number, on another line, of an enum that numbers some of its values, a comparison of a time value and a value of another type, a map of keys of a `longduration` or a `longtimestamp`, a
+read either, a second value with no number, on another line, of an enum that numbers some of its values, a comparison of a time value and a value of another type, a
 pointer to a `data` value, a union or a value of an enum, `&` before a field, an item or what a pointer points to, the text of a value that holds a pointer and `==`, `Contains` and
 `IndexOf` on one, a pointer as a map's value or a case of a named union, state outside a function of a `data` type,
 the address of one and a variable named as one, a variable named as a C function, a
@@ -1154,7 +1166,7 @@ constant takes code to write, a nullable value and a union's among them, or of a
 members, a change
 of a list or a map that no variable holds and no path of fields of `data` values from a variable ends at, one a field named alone in a method of a `data` type holds and one on a path through a field of an instance among them, one on a path from a `static mut` variable, a write of an item or an entry on a path through a value that may be `null`, which the C# compiler does not read either, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,
-a `match` on one and a literal arm over a case of one, a map of keys of one and the format of one in a hole but for a `byte`'s,
+a `match` on one and a literal arm over a case of one and the format of one in a hole but for a `byte`'s,
 a `match` on a floating-point value, a number literal
 with the suffix `m`, a literal arm with a suffix or of a real literal, an enum's number and a literal arm past a `long`, a
 conversion to an integer of an operation of real constants, which the C# checker folds, a call of a name with more than one function whose argument is a call whose result is an unnamed union, which a parameter may
@@ -1180,12 +1192,14 @@ whole the system's `OpenFile`, `WriteFile`, `WriteHandle` on Windows, and `Close
 a join, a split and a replace the standard library's `Sha256Hash`, `HexEncode`, `Join`, `Split` and `Replace` (H1, H2, X5, X6).
 Of a command it calls the runtime's `CommandNew`, `CommandArgs` and `CommandInput`, the system's `CommandOutput`, whose union holds
 the tags the line `; types:` names, and the runtime's `WaitCut`; the kind of an `IoError` that union holds, an `i8` where the C#
-emitter lays it out, it widens in place to its own `i32` (S17, S18).
+emitter lays it out, it widens in place to its own `i32` (S17, S18). Of a child it calls the system's `CommandSpawn`, `SpawnFailure`,
+`ChildWait`, `ChildWaitWithOutput` and `ChildKill`, and `try.reader` and `release.ChildProcess`, the functions the C# emitter writes, and
+lays its block out as that emitter does (S19).
 Of a map it calls the functions of the standard library the C# emitter calls, `MapNew`, `MapKeys`, `MapHash`, `MapFastHash`,
 `MapRoom`, `MapControl`, `MapSlots`, `MapLongLookup`, `MapRehashMark`, `MapRehashPlace`, `MapEmpty`, `MapAdded`, `MapTripped`,
 `MapSwitched`, `MapGrow`, `MapGrown`, `MapCount`, `MapRetain`, `MapRelease`, `MapFree`, `MapShared`, `MapCopy`, `MapErase`,
-`MapClear` and `MapWalk`, of a key of a class that compares by its fields `HashStart`, `HashWord` and `HashEnd`, SipHash-1-3 over the
-words of the fields that count, in a function of the module, `stage1.hash.` with the name of the class (K5), the runtime's `RandomFailed` and `ListText`, and `llvm.cttz.i64`, and writes the functions the C#
+`MapClear` and `MapWalk`, of a key that is a `data` value, a list, a union or an instance that compares by its fields `HashStart`, `HashWord` and `HashEnd`,
+SipHash-1-3 over the hashes of its parts, in a function of the module, `stage1.hash.` with the name of the type (K5), the runtime's `RandomFailed` and `ListText`, and `llvm.cttz.i64`, and writes the functions the C#
 emitter writes for each type of map as functions of the module, `stage1.map.find.` and the like with the name of the type: the
 probe of a key by groups of eight slots, its far form past 65 groups, the rehash, the read, the write, the move onto SipHash-1-3,
 the growth of a block of keys that are no string, `Remove`, `ContainsKey`, `Clear` and the text, as `Emitter.Maps.cs` writes
@@ -1220,7 +1234,8 @@ whose case it reads by a comparison with that address, as the C# emitter's `Layo
 2026-10-30, "Rust's niche"). An instance of a class another class derives from is a pair, `%stage1.obj`, an array of the address of its block
 and of the table of the class it was made of, as Rust's `Rc<dyn Trait>` and the C# emitter's pair, and its `null` the pair of two
 zeros; one of a class none derives from stays the address alone. The table, `@"stage1.table.Id"`, holds the function that ends an
-instance, the one that compares two, `null` where the class compares by identity, and the `virtual` methods, the base's first; it has
+instance, the one that compares two, `null` where the class compares by identity, the one that hashes one as a map's key, `null` in a
+program with no such key, and the `virtual` methods, the base's first; it has
 not the six leading words of the C# emitter's *(assumed: the table's form, which no other module reads)*. The construction of a class with a base
 is a function of its own, `f.Id` with the line of the class, where the C# emitter writes it at each use, so that a crash inside an argument of the
 base names one place more, the class, under the same first line *(assumed)*. A method of a class with

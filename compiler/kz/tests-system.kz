@@ -247,31 +247,6 @@ test "the line `; types:` gives each type it names the runtime's number, whereve
     }
 }
 
-test "Command.New with Args and Input, which Output ends, runs a program by the runtime's functions and gives its union (S17, S18)" {
-    program = "match Command.New(\"cc\").Args([\"-v\"]).Input(\"x\".Bytes).Output() \{\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x)\n    ExitError x => print(x.Program)\n}\n"
-    check(Verdict(program) == "ok true")
-    check(Verdict(program.Replace("print(x.Program)", "print(x)")) == "4 not supported")
-    check(Verdict(program.Replace("print(x.Program)", "print(x.Output)")) == "ok true")
-    check(Writes(program, " = call ptr @\"rt.common.CommandNew.\"(%kz.str "))
-    check(Writes(program, "  call void @\"rt.common.CommandArgs.\"(ptr "))
-    check(Writes(program, "  call void @\"rt.common.CommandInput.\"(ptr "))
-    check(Writes(program, " = call \{ i8, [6 x i64] } @\"rt.sys.CommandOutput.\"(ptr "))
-    check(Writes(program, " = zext i8 ") && Writes(program, "  call void @\"rt.common.WaitCut.\"(i64 "))
-    // the command, a list of strings, let go of where no other list of strings is
-    bare = "match Command.New(\"cc\").Output() \{\n    ProcessOutput o => print(o.Status.Code)\n    else => print(2)\n}\n"
-    check(Verdict(bare) == "ok true" && Writes(bare, "  call void @\"stage1.release.List<string>\"(ptr "))
-    // a command held by a variable, and a chain that another member ends, are not read
-    check(Verdict("c = Command.New(\"cc\")\nmatch c.Output() \{\n    ProcessOutput o => print(1)\n    else => print(2)\n}\n") == "1 not supported")
-    check(ErrorText("c = Command.New(\"cc\")\nmatch c.Output() \{\n    ProcessOutput o => print(1)\n    else => print(2)\n}\n") == Chainless())
-    check(Verdict("match Command.New(\"cc\").Args([\"-v\"]).Status() \{\n    ExitStatus s => print(s.Code)\n    else => print(2)\n}\n") == "1 not supported")
-    check(Verdict("match Command.New(\"cc\").Output(1) \{\n    ProcessOutput o => print(1)\n    else => print(2)\n}\n") == "1 argument-mismatch")
-    // K7: a class's own method named `Command` is called by its name alone, no program run, and a `static` field of the name is no function
-    own = "class Runner \{\n    int n = 1\n\n    Runner Command(string name) \{\n        print(\"own \{name}\")\n        return this\n    }\n\n    int Output() => n\n\n    pub int Go() => Command(\"echo\").Output()\n}\n\nprint(Runner().Go())\n"
-    check(Verdict(own) == "ok true")
-    check(Writes(own, " = call %\"stage1.d.Runner\" @\"f.Runner.Command.") && !Writes(own, "CommandNew"))
-    check(Verdict("class Runner \{\n    static string Command = \"x\"\n\n    pub static int Go() \{\n        r = Command(\"echo\").Output()\n        print(r)\n        return 1\n    }\n}\n\nprint(Runner.Go())\n") == "5 type-mismatch")
-}
-
 test "File.WriteAll creates or empties a file and writes its bytes, or gives the case IoError (S4, S6)" {
     program = "match File.WriteAll(\"a\", \"x\".Bytes) \{\n    IoError x => print(x)\n    else => print(0)\n}\n"
     check(Verdict(program) == "ok true")

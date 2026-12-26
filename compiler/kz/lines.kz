@@ -317,10 +317,19 @@ void RestKept(Emit e, string handle, string block) {
     Line(e, "  br i1 {Got(e, "or i1 {none}, {Got(e, "icmp slt i64 {room}, {count}")}")}, label %{small}, label %{fits}")
     Open(e, small)
     grown = Got(e, "select i1 {Got(e, "icmp sgt i64 {count}, {ReaderBytes()}")}, i64 {count}, i64 {ReaderBytes()}")
-    made = Got(e, "call ptr {Fn(e, "rt.common.StdinAllocate.")}(i64 {grown})")
+    // S22: standard input's buffer stands in a heap of its own, which outlives the code that fills it first (issue 771); a pipe's in the
+    // heap of the code that runs
+    mut maker = "rt.common.Allocate."
+    mut freer = "std.Free."
+    if handle == StdinName() {
+        maker = "rt.common.StdinAllocate."
+        freer = "rt.common.StdinFree."
+    }
+
+    made = Got(e, "call ptr {Fn(e, maker)}(i64 {grown})")
     Line(e, "  br i1 {none}, label %{stored}, label %{free}")
     Open(e, free)
-    Line(e, "  call void {Fn(e, "rt.common.StdinFree.")}(ptr {buffer}, i64 {room})")
+    Line(e, "  call void {Fn(e, freer)}(ptr {buffer}, i64 {room})")
     Line(e, "  br label %{stored}")
     Open(e, stored)
     Line(e, "  store ptr {made}, ptr {slot}")

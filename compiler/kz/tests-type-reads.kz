@@ -44,21 +44,88 @@ test "a function that reads its type is checked in its copies, and one that no c
     check(Verdict("{wrong}print(1)\n") == "ok true")
 }
 
-test "a chain of copies whose type grows, and a limit of a function that reads its type, are not read (T19, T33, T34)" {
+test "a chain of copies whose type grows is not read, and a function that reads its type may have a limit or call one that has (T19, T33, T34)" {
     grows = "data P(int X, int Y)\ndata Pair<A, B>(A First, B Second)\nvoid Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        if n > 0 \{\n            Deep(Pair<f.Type, T>(f.Get(x), x), n - 1)\n        }\n    }\n}\n"
     check(Verdict("{grows}Deep(P(1, 2), 3)\n") == "10 not supported")
     limited = "interface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n    pub int M() => 2\n}\nvoid K<T : I>(T value) \{\n    print(T.Kind)\n}\n"
-    check(Verdict("{limited}K(C())\n") == "8 not supported")
+    check(Verdict("{limited}K(C())\n") == "ok true")
     calls = "interface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n}\nint L<T : I>(T value) => value.N()\nvoid K<T>(T value) \{\n    print(\"\{T.Kind} \{L(value)}\")\n}\n"
-    check(Verdict("{calls}K(C())\n") == "8 not supported")
+    check(Verdict("{calls}K(C())\n") == "9 type-mismatch")
     passes = "void R<T>(T value) \{\n    print(T.Kind)\n}\ninterface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n}\nvoid K<T : I>(T value) \{\n    R(value)\n}\n"
-    check(Verdict("{passes}K(C())\n") == "10 not supported")
+    check(Verdict("{passes}K(C())\n") == "ok true")
 }
 
 test "what stage 1 does not read of a type in generic code is said so (T33, T34)" {
     check(Verdict(InFields("if f.Name == \"A\" \{\n            continue\n        }\n\n        print(1)")) == "5 not supported")
     check(Verdict(InFields("return")) == "3 not supported")
-    check(Verdict("data P(int A)\nT F<T>(T x) => T.Make(f => f.Get(x))\nprint(F(P(1)))\n") == "2 not supported")
     check(Verdict("interface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n}\nvoid K<T>(T value) \{\n    print(T.Kind)\n}\nI i = C()\nK(i)\n") == "8 not supported")
     check(Verdict("data Box<T>(T Item)\nvoid Deep<T>(T x, int n) \{\n    print(T.Kind)\n    if n > 0 \{\n        Deep(Box(x), n - 1)\n    }\n}\nDeep(1, 2)\n") == "8 not supported")
+}
+
+string WithShapes(string rest) => "interface Shape \{\n    int Area()\n}\nclass Square(int Side) : Shape \{\n    pub int Area() => Side * Side\n    pub int Edge() => Side\n}\nint AreaOf<T: Shape>(T item) => item.Area()\n{rest}"
+
+test "a function that reads its type meets a limit by its own limits, and reaches the members they declare alone (T19, T33)" {
+    call = "print(K(Square(3)))\n"
+    check(Verdict(WithShapes("int K<T: Shape>(T item) \{\n    print(T.Kind)\n    return AreaOf(item) + item.Area()\n}\n{call}")) == "ok true")
+    check(Verdict(WithShapes("int K<T>(T item) \{\n    print(T.Kind)\n    return AreaOf(item)\n}\n{call}")) == "11 type-mismatch")
+    check(Verdict(WithShapes("int K<T>(List<T> items) \{\n    print(T.Kind)\n    return AreaOf(items[0])\n}\nprint(K([Square(3)]))\n")) == "11 type-mismatch")
+    check(Verdict(WithShapes("int K<T: Shape>(T item) \{\n    print(T.Kind)\n    return item.Edge()\n}\n{call}")) == "11 unknown-name")
+    check(Verdict(WithShapes("int K<T>(T item) \{\n    print(T.Kind)\n    return AreaOf(item)\n}\nprint(AreaOf(Square(3)))\n")) == "ok true")
+    passes = "int R<T>(T item) \{\n    print(T.Kind)\n    return 1\n}\n"
+    check(Verdict(WithShapes("{passes}int K<T: Shape>(T item) => R(item) + AreaOf(item)\n{call}")) == "ok true")
+    check(Verdict(WithShapes("{passes}int K<T>(T item) => R(item) + AreaOf(item)\n{call}")) == "13 type-mismatch")
+}
+
+test "a match on the kind is checked against a limit in the arm a copy takes, and in no other (T19, T33)" {
+    kinds = WithShapes("int K<T>(T item) => match T.Kind \{\n    TypeKind.Class => AreaOf(item)\n    else => 0\n}\n")
+    check(Verdict("{kinds}print(K(3))\n") == "ok true")
+    check(Verdict("{kinds}print(K(3))\nprint(K(Square(3)))\n") == "10 type-mismatch")
+    check(Verdict(WithShapes("int K<T: Shape>(T item) => match T.Kind \{\n    TypeKind.Int => 1\n}\nprint(K(Square(3)))\n")) == "12 kind-not-read")
+}
+
+test "a limit after a member's result or a part of a list of the type parameter is not read, nor are the fields of a type with a limit (T19, T33)" {
+    check(Verdict(WithShapes("int K<T>(List<T> items) \{\n    print(T.Kind)\n    kept = items.Where(x => true)\n    return AreaOf(kept[0])\n}\nprint(K([Square(3)]))\n")) == "12 not supported")
+    check(Verdict(WithShapes("int K<T>(List<T> items) \{\n    print(T.Kind)\n    kept = items[0..<1]\n    return AreaOf(kept[0])\n}\nprint(K([Square(3)]))\n")) == "12 not supported")
+    check(Verdict(WithShapes("int K<T>(List<T> items) \{\n    print(T.Kind)\n    return items.Where(x => AreaOf(x) > 1).Count\n}\nprint(K([Square(3)]))\n")) == "11 not supported")
+    named = "interface Named \{\n    string Text()\n}\ndata P(int X)\n"
+    check(Verdict("{named}void K<T: Named>(T item) \{\n    print(item.Text())\n    for f in T.Fields \{\n        print(f.Name)\n    }\n}\nK(P(1))\n") == "7 not supported")
+    check(Verdict("{named}T K<T: Named>(T item) \{\n    print(item.Text())\n    return T.Make(f => f.Get(item))\n}\nprint(K(P(1)))\n") == "7 not supported")
+}
+
+test "`T.Make` makes a value of the type of the copy, its lambda read once for each field of the constructor (T33)" {
+    pair = "data P(int A, string B)\nint Next(int n) => n + 1\n"
+    copies = "{pair}T Copy<T>(T x) => T.Make(f => f.Get(x))\n"
+    check(Verdict("{copies}print(Copy(P(1, \"b\")))\n") == "ok true")
+    check(Verdict("data P(int A, int B)\nT Zero<T>() => T.Make(f => 0)\nprint(Zero<P>())\n") == "ok true")
+    check(Verdict("{pair}T Zero<T>() => T.Make(f => 0)\nprint(Zero<P>())\n") == "3 type-mismatch")
+    check(Verdict("data E\nT Zero<T>() => T.Make(f => 0)\nprint(Zero<E>())\n") == "ok true")
+    check(Verdict("class C(int A)\nT Zero<T>() => T.Make(f => 0)\nprint(Zero<C>().A)\n") == "3 kind-not-read")
+    for form in ["0", "", "(f, g) => 0", "(int f) => 0"] {
+        check(Verdict("data P(int A)\nT Zero<T>() => T.Make({form})\nprint(Zero<P>())\n") == "2 syntax")
+    }
+
+    check(Verdict("data P(int A)\nT Zero<T>(int f) => T.Make(f => f)\nprint(Zero<P>(1))\n") == "2 redeclared")
+    check(Verdict("data P(int A)\nT Zero<T>() => T.Make(f => \{\n    return 0\n})\nprint(Zero<P>())\n") == "2 not supported")
+    check(Verdict("data P(int A)\nT Zero<T>() => T.Make(0)\nprint(1)\n") == "ok true")
+}
+
+test "`null` gives no type parameter a type and a lambda none, and the other arguments of the call do (T27, N6, F15)" {
+    two = "int K<T>(T? item, T other) \{\n    print(T.Kind)\n    return 1\n}\n"
+    check(Verdict("{two}print(K(null, 5))\n") == "ok true")
+    check(Verdict("int K<T>(T? item) => 1\nprint(K(null))\n") == "2 not supported")
+    map = "V Map2<U, V>(U v, (U) => V f) => f(v)\n"
+    check(Verdict("{map}print(Map2<int, string>(4, x => \"\{x}\"))\n") == "ok true")
+    check(Verdict("{map}print(Map2(4, x => \"\{x}\"))\n") == "2 cannot-infer")
+    check(Verdict("int Apply<U>(U v, (U) => int f) => f(v)\nprint(Apply(4, x => x + 1))\n") == "ok true")
+}
+
+test "an argument gives a type parameter the type of a `??`, a `with`, an entry of a map, a field after `?.`, a value of an enum and of flags (T27)" {
+    same = "T Same<T>(T a) => a\ndata P(int X, int Y)\n"
+    check(Verdict("{same}int F(int? a, int b) => Same(a ?? b)\nprint(F(null, 4))\n") == "ok true")
+    check(Verdict("{same}string F(int? a, int b) => Same(a ?? b)\nprint(F(null, 4))\n") == "3 type-mismatch")
+    check(Verdict("{same}p = P(1, 2)\nprint(Same(p with \{ X = 9 }))\n") == "ok true")
+    check(Verdict("{same}int? F(Map<string, int> m) => Same(m[\"a\"])\nprint(F(Map<string, int>()))\n") == "ok true")
+    check(Verdict("{same}int? F(P? p) => Same(p?.X)\nprint(F(null))\n") == "ok true")
+    check(Verdict("{same}enum C \{ Red, Green }\nprint(Same(C.Red))\n") == "ok true")
+    check(Verdict("{same}flags A \{ Read, Write }\nprint(Same(A.Read | A.Write))\n") == "ok true")
 }

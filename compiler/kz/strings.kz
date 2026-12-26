@@ -444,12 +444,12 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return Quieted(e, HashCall(e, m, named))
     }
 
-    if m.Callee == ".Output" && IsCommandChain(m.Args[0]) && InReach(e, "Command") < 0 {
-        return CommandCall(e, m)
+    if named == "Command" {
+        return CommandMade(e, m)
     }
 
-    if named == "Command" {
-        return Unsupported(m.Line, Chainless())
+    if named == "ChildProcess" {
+        return Fail(m.Line, "unknown-name", NoFunctions())
     }
 
     if MutMethod(e, PlaceType(e, m.Args[0]), After(m.Callee, 1)) {
@@ -531,6 +531,14 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
         return HandleCall(e, m, target)
     }
 
+    if target.Type == CommandType() {
+        return CommandCall(e, m, target)
+    }
+
+    if target.Type == ChildType() {
+        return ChildCall(e, m, target)
+    }
+
     called = CalledField(e, m, target.Type)
     if called >= 0 {
         return FieldCalled(e, m, target, called)
@@ -593,6 +601,10 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
 
     if IsFlags(e, target.Type) && m.Callee == ".Has" {
         return Quieted(e, FlagsHas(e, m, target))
+    }
+
+    if IsNullable(e, target.Type) && IsResource(NonNull(e, target.Type)) {
+        return Fail(m.Line, "nullable-unchecked", "`{After(m.Callee, 1)}` is read from {Article(target.Type)} without a check (N2)")
     }
 
     if target.Type != StringType() {

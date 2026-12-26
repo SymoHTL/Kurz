@@ -66,8 +66,21 @@ Value | Fail CallOf(Emit e, Call c) {
         return Quieted(e, call.Value)
     }
 
+    if IsMake(e, c) {
+        return EmitMake(e, c)
+    }
+
     if c.Callee.StartsWith(".") {
-        return MemberCall(e, c)
+        if e.Drafting != "" && c.Args.Count > 0 {
+            target = WeighedType(e, c.Args[0])
+            if IsList(target) || IsMap(target) {
+                Unwritten(e, target) // the lambdas it takes read its items
+            }
+        }
+
+        value = MemberCall(e, c)
+        Unwritten(e, value.Type)
+        return value
     }
 
     if c.Callee == "duration" {
@@ -231,6 +244,15 @@ Value | Fail CallOf(Emit e, Call c) {
         }
 
         return Called(e, c, CopyFor(e, c), c.Args, "")
+    }
+
+    if c.Callee == "Command" && at < 0 {
+        // S17: a command is made by `Command.New`
+        return Fail(c.Line, "unknown-name", "no `Command` is visible here (V10)")
+    }
+
+    if c.Callee == "ChildProcess" && at < 0 {
+        return Fail(c.Line, "unknown-name", NoFunctions())
     }
 
     if at < 0 {
@@ -471,6 +493,14 @@ Type WeighedType(Emit e, Expr written) {
                 return ReadType(e, e.Statics[held].Type)
             }
 
+            if m.Id.StartsWith("?") {
+                return LinkType(e, m)
+            }
+
+            if owner != "" && e.EnumAt.ContainsKey(owner) && Find(e, owner) < 0 {
+                return KeyType(e, owner) // D12, D13: a value of the enum
+            }
+
             target = ArgumentType(e, m.Target)
             if m.Id == "Pointer" && target == StringType() {
                 return PtrOf("byte")
@@ -545,6 +575,37 @@ Type WeighedType(Emit e, Expr written) {
                 type = LongType()
             } else if IsTime(TypeName(l)) && IsTime(TypeName(r)) {
                 type = TimeSum(b.Op, l, r) // T31, T36
+            } else if (b.Op == "|" || b.Op == "&" || b.Op == "^") && l == r && IsFlags(e, l) {
+                type = l // D13
+            } else if b.Op == "??" {
+                // N4: the left side's type without `null`, where the right side is of that type
+                whole = WeighedType(e, b.Left)
+                if IsNullable(e, whole) && NonNull(e, whole) == r {
+                    type = r
+                }
+            }
+        }
+        Rescue r => {
+            // O5: the success of the call before the `else`
+            type = CallGives(e, r.Target)
+            if IsUnnamed(e, type) && !IsNullable(e, type) {
+                type = CasesOf(e, type)[0]
+            }
+        }
+        MatchExpr m => {
+            // C9: the type every arm's value has, where each arm is a value alone
+            for i in 0..<m.Arms.Count {
+                arm = m.Arms[i]
+                mut given = NoType()
+                if !arm.Braced && arm.Bind == "" {
+                    given = ArgumentType(e, arm.Result)
+                }
+
+                if i > 0 && given != type {
+                    return NoType()
+                }
+
+                type = given
             }
         }
         Either c => {
@@ -563,6 +624,34 @@ Type WeighedType(Emit e, Expr written) {
     return type
 }
 
+// N5: the type of a field after `?.`, `b?.Item`, one that may be `null`; none where no `data` type or class has the field.
+Type LinkType(Emit e, Member m) {
+    whole = WeighedType(e, m.Target)
+    if InChain(m.Target) || !IsNullable(e, whole) {
+        return NoType()
+    }
+
+    mut type = NoType()
+    match NonNull(e, whole) {
+        DataOf d => {
+            if e.RecordAt.ContainsKey(d.Name) {
+                r = TheRecord(e, d.Name)
+                at = FieldIndex(r, After(m.Id, 1))
+                if at >= 0 {
+                    type = ReadType(e, r.Fields[at].Type)
+                }
+            }
+        }
+        else => type = NoType()
+    }
+
+    if type == NoType() || IsNullable(e, type) {
+        return type
+    }
+
+    return Nullable(e, type)
+}
+
 // F13: the result of a call as an argument (ArgumentType): a duration's (UnitLiteral), a conversion's (T10), `SizeOf<T>()`'s, a `data`
 // type's constructor's, a C function's (R16), and a function's of the file, or a method's of the type around the call, that is the one
 // of its name and gives no unnamed union.
@@ -577,12 +666,20 @@ Type CallType(Emit e, Call c) {
 
 // The type of a call as CallType gives it, a nullable type or an unnamed union included, which a type argument is read from (T27).
 Type CallGives(Emit e, Call c) {
+    if IsMake(e, c) {
+        return KeyType(e, e.Bound[Root(c.Args[0])] ?? "")
+    }
+
     if CallsVariable(e, c) {
         return ResultOf(e, c)
     }
 
     if c.Callee == "duration" {
         return DurationType()
+    }
+
+    if IsWith(c.Callee) {
+        return ArgumentType(e, c.Args[0]) // D5
     }
 
     if IsIntegerWord(c.Callee) || IsRealWord(c.Callee) {
@@ -617,6 +714,12 @@ Type CallGives(Emit e, Call c) {
 
         if IsList(target) {
             return ReadType(e, ItemType(e, target))
+        }
+
+        if IsMap(target) {
+            // M9: the value of the key, or `null`
+            held = ValueOfMap(e, target)
+            return IsNullable(e, held) ? held : Nullable(e, held)
         }
 
         return NoType()
@@ -848,7 +951,8 @@ Value | Fail EmitRecord(Emit e, Call c) {
 
 // D2, K14: the values of the primary constructor's fields and of the body's, in a value of their own, or in the block of the instance
 // `into` where a constructor calls the primary one (Chain).
-Value | Fail Filled(Emit e, Call c, Record r, string into) {
+// T33: of `T.Make` each argument is the body of its lambda, in which `pass` is the field the argument is for (EmitMake).
+Value | Fail Filled(Emit e, Call c, Record r, string into, string pass = "") {
     // D16: an argument for each field of the primary constructor, which stand before the fields of the body
     found = Matched(c.Line, c.Args, SlotsOf(r), 0)
     type = RecordType(r.Id)
@@ -875,7 +979,13 @@ Value | Fail Filled(Emit e, Call c, Record r, string into) {
             e.Class = ""
         }
 
+        outer = e.Bound
+        if pass != "" {
+            OfField(e, pass, r.Id, f)
+        }
+
         value = Given(e, found.Args[k], f.Type)
+        e.Bound = outer
         e.Class = owner
         if Counted(e, value.Type) && !IsLiteral(value.Ir) && !IsHeld(e, value.Ir) {
             Retained(e, value)

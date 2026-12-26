@@ -68,7 +68,7 @@ test "two instances are equal where their classes are one and its fields that co
     check(Verdict(program) == "ok true")
     check(Writes(program, "ptr @\"stage1.equal.B\""))
     // a class that compares by identity holds no comparison
-    check(Writes("class A(mut string N)\nclass B(int M) : A\nbool Same(A a, A b) => a == b\nprint(Same(B(\"x\", 1), A(\"x\")))\n", "@\"stage1.table.B\" = internal constant [2 x ptr] [ptr @\"stage1.last.B\", ptr null]\n"))
+    check(Writes("class A(mut string N)\nclass B(int M) : A\nbool Same(A a, A b) => a == b\nprint(Same(B(\"x\", 1), A(\"x\")))\n", "@\"stage1.table.B\" = internal constant [3 x ptr] [ptr @\"stage1.last.B\", ptr null, ptr null]\n"))
     // one beside one of its base, and never two of sibling classes
     check(Verdict("class A(string N)\nclass B(int M) : A\nprint(B(\"x\", 1) == A(\"x\"))\nprint(A(\"x\") != B(\"x\", 1))\n") == "ok true")
     check(Verdict("class A(string N)\nclass B(int M) : A\nclass C(int K) : A\nprint(B(\"x\", 1) == C(\"x\", 1))\n") == "4 type-mismatch")
