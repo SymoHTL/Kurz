@@ -84,6 +84,11 @@ string EqualOf(Emit e, Type type, string left, string right, bool ieee) {
         return ListEqual(e, type, left, right, ieee)
     }
 
+    if IsReference(type) {
+        // U10: two references are equal where they name one actor, by its number
+        return Got(e, "icmp eq i64 {Got(e, "extractvalue %kz.actor {left}, 1")}, {Got(e, "extractvalue %kz.actor {right}, 1")}")
+    }
+
     mut record = ""
     match type {
         DataOf d => record = d.Name

@@ -738,6 +738,10 @@ public static partial class Command
     /// a number read from a string (X7), <c>std.ParseInteger.</c>, <c>parse.double</c> and <c>parse.float</c>; and
     /// a file or a directory removed, renamed, asked for, made and listed, and a file's lines at once (S7, S8, S15, S29),
     /// <c>rt.sys.DeleteFile.</c>, <c>rt.sys.ListDirectory.</c> and <c>std.FileReadAllLines.</c> among them; and
+    /// an actor made, called, sent a message and shown (U2, U4, U6, U10), its heap, its record, its messages and their replies, the copies that
+    /// cross to it and the settings read at the start of a program with one, <c>rt.common.ActorNew.</c>, <c>rt.common.Enqueue.</c>,
+    /// <c>rt.common.CopyPush.</c>, <c>rt.common.LogFilter.</c> and their siblings; and a block of <c>within</c> (U38, U40), its deadline set and
+    /// put back and a bound of zero or less refused, <c>rt.common.BlockEnter.</c>, <c>rt.common.BlockExit.</c> and <c>rt.common.InvalidBound.</c>; and
     /// the end of a <c>throw</c> (O6), <c>rt.common.Throw.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(ulong(n))\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
@@ -787,6 +791,10 @@ public static partial class Command
         + "match Command.New(s).Spawn() {\n    ChildProcess p => {\n        p.Kill() else { IoError x => print(x.Code) }\n"
         + "        p.Wait() else {\n            IoError x => print(x.Code)\n            ExitError x => print(x.Program)\n        }\n"
         + "        match p.WaitWithOutput() {\n            ProcessOutput o => print(o.Status.Code)\n            IoError x => print(x.Code)\n            ExitError x => print(x.Program)\n        }\n    }\n    IoError x => print(x.Code)\n}\n"
+        + "class RuntimeIrNode(int N, mut weak RuntimeIrNode? Up)\n"
+        + "actor RuntimeIrActor(string S) {\n    pub void Give(List<string> texts, Map<string, int> counts) {\n        print(S)\n    }\n\n    pub List<string> Take() => [S]\n\n    pub int Keep(RuntimeIrNode node) => node.N\n}\n"
+        + "cell = spawn RuntimeIrActor(s)\ncell.Give(ys, m)\nsend cell.Give(ys, m)\nprint(cell.Take())\nprint(cell.Keep(copy RuntimeIrNode(n, null)))\nprint(cell)\n"
+        + "within i.Elapsed {\n    print(n)\n}\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n"
         + "if args.Count < n {\n    throw s\n}\n";
 
@@ -1004,7 +1012,8 @@ public static partial class Command
     /// <c>internal</c>, so that the other module links to it by its name, which carries the line of its declaration. Every
     /// other function and global keeps its linkage, so that the optimiser of a release build drops and inlines them inside the object as a
     /// build does, but for <c>@kz.cpu</c>, the word of the CPU's features (R18), which the test of an intrinsic's class in a program of the
-    /// compiler written in Kurz loads, the one global of the runtime such a program names.
+    /// compiler written in Kurz loads, and <c>@kz.log.lowest</c>, the lowest level the runtime logs (U24), which the start of such a program
+    /// with an actor stores: the two globals of the runtime such a program names.
     /// </summary>
     internal static string Linkable(string ir, int start, int stop, string newline)
     {
@@ -1016,7 +1025,9 @@ public static partial class Command
         called.UnionWith(definitions.Keys.Where(d => Emitter.LibraryCalls.Any(n => d.StartsWith($"\"rt.sys.{n}.", StringComparison.Ordinal))));
         // a helper it hands to a function of the runtime, as the wait for a child's output takes the one that tries a reader's lock (S19)
         called.UnionWith(Handed().Matches(ir[start..stop]).Select(m => m.Groups["name"].Value).Where(n => IsHelper(n) && definitions.ContainsKey(n)));
-        var helpers = new Queue<string>(called.Where(IsHelper));
+        // and the functions of a message and of a restart, which the runtime calls through a table (U4, U22), and those that fill a copy that
+        // crosses, which its work list holds (U12), so that no call names them: they are walked and keep their linkage
+        var helpers = new Queue<string>(called.Where(IsHelper).Concat(definitions.Keys.Where(d => d.StartsWith("\"message.", StringComparison.Ordinal) || d.StartsWith("\"actor.restart.", StringComparison.Ordinal) || d.StartsWith("\"fill.", StringComparison.Ordinal))));
         while (helpers.TryDequeue(out var helper))
         {
             if (definitions.TryGetValue(helper, out var at))
@@ -1032,7 +1043,8 @@ public static partial class Command
         }
 
         var rest = (ir[..start] + "declare void @kz.main()" + newline + ir[stop..])
-            .Replace(newline + "@kz.cpu = internal global ", newline + "@kz.cpu = global ", StringComparison.Ordinal);
+            .Replace(newline + "@kz.cpu = internal global ", newline + "@kz.cpu = global ", StringComparison.Ordinal)
+            .Replace(newline + "@kz.log.lowest = internal global ", newline + "@kz.log.lowest = global ", StringComparison.Ordinal);
         return InternalDefinition().Replace(rest, m => called.Contains(m.Groups["name"].Value) ? "define " + m.Groups["rest"].Value : m.Value);
     }
 

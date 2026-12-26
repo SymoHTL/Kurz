@@ -215,6 +215,10 @@ string KeyWord(Emit e, string value, Type type) {
         return value
     }
 
+    if IsReference(type) {
+        return Got(e, "extractvalue %kz.actor {value}, 1") // U10
+    }
+
     if Fat(e, type) {
         return Got(e, "ptrtoint ptr {Placement(e, type, value)} to i64")
     }

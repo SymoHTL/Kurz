@@ -175,6 +175,9 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
         } else if IsWord(t, "interface") {
             r = ParseFace(c, mut functions, false)
             records.Add(r)
+        } else if IsWord(t, "actor") {
+            r = ParseActor(c, mut functions, mut statics)
+            records.Add(r)
         } else if IsWord(t, "data") && IsCapital(PeekAt(c, 1)) && IsSign(PeekAt(c, 2), "<") {
             spans.Add(c.Pos)
             g = ParseGenericData(c)
@@ -248,7 +251,7 @@ bool StartsPublic(Cursor c) {
 
     next = PeekAt(c, 1)
     n = TypeLength(c, 1)
-    return IsWord(next, "class") || IsWord(next, "interface") || StartsClosed(c, 1) || IsWord(next, "data") || IsWord(next, "enum") || IsWord(next, "flags") || IsWord(next, "naked") || (IsWord(next, "union") && IsCapital(PeekAt(c, 2))) || (IsWord(next, "extern") && PeekAt(c, 2).Kind == Tk.Text && !IsSign(PeekAt(c, 3), "\{") && !IsWord(PeekAt(c, 3), "in")) || (n > 0 && PeekAt(c, 1 + n).Kind == Tk.Word && (IsSign(PeekAt(c, n + 2), "(") || IsSign(PeekAt(c, n + 2), "<")))
+    return IsWord(next, "class") || IsWord(next, "interface") || IsWord(next, "actor") || StartsClosed(c, 1) || IsWord(next, "data") || IsWord(next, "enum") || IsWord(next, "flags") || IsWord(next, "naked") || (IsWord(next, "union") && IsCapital(PeekAt(c, 2))) || (IsWord(next, "extern") && PeekAt(c, 2).Kind == Tk.Text && !IsSign(PeekAt(c, 3), "\{") && !IsWord(PeekAt(c, 3), "in")) || (n > 0 && PeekAt(c, 1 + n).Kind == Tk.Word && (IsSign(PeekAt(c, n + 2), "(") || IsSign(PeekAt(c, n + 2), "<")))
 }
 
 // F10: a line `use shop/orders`, the names of a path with `/` between them, any other token there `syntax` and a core word
@@ -1132,7 +1135,7 @@ void | Fail DataBody(Cursor c, string type, bool based, mut List<Field> fields, 
                 mut parameters = List<Param>()
                 parameters.Add(Param(f.Line, Named(type), "this", isMut))
                 parameters.AddRange(f.Params)
-                methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false))
+                methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false, f.Bound))
             } else if isPub && (IsWord(marked, "virtual") || IsWord(marked, "override")) {
                 return Unsupported(marked.Line, "`{marked.Text}` before a field of the body of a `data` type (D16, F9)")
             } else if n > 0 && IsName(PeekAt(c, n)) && (PeekAt(c, n + 1).Kind == Tk.Newline || IsSign(PeekAt(c, n + 1), "}") || IsSign(PeekAt(c, n + 1), "=")) {
@@ -1197,7 +1200,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
 
     mut open = IsSign(Peek(c), "(")
     listed = open
-    if !open && !IsSign(Peek(c), "\{") && !Ends(Peek(c)) && !IsWord(Peek(c), "equal") && !IsSign(Peek(c), ":") {
+    if !open && !IsSign(Peek(c), "\{") && !Ends(Peek(c)) && !IsWord(Peek(c), "equal") && !IsSign(Peek(c), ":") && word.Text != "actor" {
         return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the name of a class")
     }
 
@@ -1282,6 +1285,11 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
         }
     }
 
+    mut policy = List<Expr>()
+    if word.Text == "actor" {
+        policy = ParseActorPolicy(c)
+    }
+
     clause = ParseClause(c)
     mut virtuals = List<string>()
     mut overrides = List<string>()
@@ -1290,7 +1298,7 @@ Record | Fail ParseClass(Cursor c, mut List<Function> methods, mut List<Static> 
         ClassBody(c, name.Text, mut fields, mut methods, mut statics, mut virtuals, mut overrides, mut inner)
     }
 
-    return Record(word.Line, name.Text, fields, true, clause, Heir(above.Text, above.Line, listed, given, passed, List<Field>(), virtuals, overrides, faces, false, false, inner))
+    return Record(word.Line, name.Text, fields, true, clause, Heir(above.Text, above.Line, listed, given, passed, List<Field>(), virtuals, overrides, faces, false, false, inner, policy))
 }
 
 // K8, K15: `equal by` after a class's head, the names of the fields its equality and its hash read, one or more with a comma between,
@@ -1435,7 +1443,7 @@ void | Fail ClassBody(Cursor c, string type, mut List<Field> fields, mut List<Fu
                     overrides.Add(f.Id)
                 }
 
-                methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false))
+                methods.Add(Function(f.Line, f.Type, "{type}.{f.Id}", parameters, f.Body, isPub, false, f.Bound))
             } else if n > 0 && IsName(id) && IsSign(after, "=>") {
                 if isStatic || IsWord(Peek(c), "void") {
                     // K7, O10: the C# checker says `not supported` to both too
@@ -1845,12 +1853,13 @@ Function | Fail ParseFunction(Cursor c) {
 // A function from its parameters on (ParseFunction), a generic one's after its type parameters (ParseGeneric).
 Function | Fail FunctionOf(Cursor c, Token typeToken, Type result, Token name) {
     parameters = ParseParameters(c)
+    bound = ParseDeclaredBound(c)
     t = Peek(c)
     mut items = List<Stmt>()
     if IsSign(t, "\{") {
         Take(c)
         body = ParseBlockBody(c)
-        return Function(typeToken.Line, result, name.Text, parameters, body, false, false)
+        return Function(typeToken.Line, result, name.Text, parameters, body, false, false, bound)
     }
 
     if IsSign(t, "=>") {
@@ -1867,7 +1876,7 @@ Function | Fail FunctionOf(Cursor c, Token typeToken, Type result, Token name) {
             }
         }
 
-        return Function(typeToken.Line, result, name.Text, parameters, Block(items), false, false)
+        return Function(typeToken.Line, result, name.Text, parameters, Block(items), false, false, bound)
     }
 
     if Ends(t) {
@@ -1954,6 +1963,15 @@ Stmt | Fail OtherStatement(Cursor c) {
         return Unsupported(t.Line, "the word `{word}`")
     }
 
+    if word == "send" && PeekAt(c, 1).Kind == Tk.Word {
+        return ParseSend(c)
+    }
+
+    if word == "spawn" && IsCapital(PeekAt(c, 1)) {
+        // U2: a `spawn` before a call of a method
+        return CalledStatement(ParseExpr(c), t.Line)
+    }
+
     if StartsCBlock(c) {
         // R16: a block of C functions stands at the top level of a file alone (ParseProgram)
         ParseCBlock(c)
@@ -1967,6 +1985,10 @@ Stmt | Fail OtherStatement(Cursor c) {
 
     if word == "use" {
         return ParseUse(c)
+    }
+
+    if word == "within" && OpensDeadline(c) {
+        return ParseDeadline(c)
     }
 
     if word == "raw" {
@@ -2133,7 +2155,7 @@ Stmt | Fail OtherStatement(Cursor c) {
             return ChainStatement(Postfix(c, call, false), t.Line)
         }
 
-        if IsSign(Peek(c), ".") {
+        if IsSign(Peek(c), ".") || IsWord(Peek(c), "within") {
             return MemberStatement(c, call, t.Line)
         }
 
@@ -2251,7 +2273,7 @@ Stmt | Fail ParsePath(Cursor c) {
             args.Add(target)
             args.AddRange(ParseArguments(c))
             call = Call(field.Line, ".{field.Text}", args)
-            if IsSign(Peek(c), ".") {
+            if IsSign(Peek(c), ".") || IsWord(Peek(c), "within") {
                 return MemberStatement(c, call, root.Line)
             }
 
@@ -2336,8 +2358,12 @@ Stmt | Fail CalledStatement(Expr x, int line) {
         return ChainStatement(call, line)
     }
 
+    if call.Callee.StartsWith("spawn ") || call.Callee.StartsWith("on ") {
+        return Fail(line, "syntax", "a statement is a declaration, an assignment, a call or a statement form; the reference a `spawn` gives is none (F5, E4)")
+    }
+
     typed = call.Callee.Contains("<") && !Has(["List", "Map", "SizeOf", "Ptr", "Allocate"], Stem(call.Callee))
-    if !call.Callee.StartsWith(".") && !typed {
+    if !call.Callee.StartsWith(".") && !typed && call.Callee != "within " {
         return Unsupported(line, "a statement that goes on after a call and ends in no call")
     }
 
@@ -2762,6 +2788,13 @@ List<Expr> | Fail ParseArguments(Cursor c) {
     return arguments
 }
 
+// U12: whether `copy` at the cursor is the word before an argument: what starts an expression follows it, and no sign that also goes on from
+// a name, `[`, `-`, `*` or `&`, nor `with`; else it is a name.
+bool OpensCopy(Cursor c) {
+    after = PeekAt(c, 1 + NewlinesAt(c, 1))
+    return IsWord(Peek(c), "copy") && (after.Kind == Tk.Number || after.Kind == Tk.Unit || after.Kind == Tk.Text || after.Kind == Tk.Char || after.Kind == Tk.Template || (after.Kind == Tk.Word && after.Text != "with") || IsSign(after, "(") || IsSign(after, "!") || IsSign(after, "~"))
+}
+
 List<Expr> | Fail ArgumentsRead(Cursor c) {
     Take(c)
     mut arguments = List<Expr>()
@@ -2772,6 +2805,7 @@ List<Expr> | Fail ArgumentsRead(Cursor c) {
     }
 
     mut open = true
+    mut copies = 0
     while open {
         SkipNewlines(c)
         start = Peek(c)
@@ -2791,6 +2825,13 @@ List<Expr> | Fail ArgumentsRead(Cursor c) {
             word = Take(c)
             operand = ParseExpr(c)
             argument = Unary(word.Line, "mut", operand)
+        } else if OpensCopy(c) {
+            // U12: `copy` before an argument, read as the call `copy ` of it, or `copy more` where one stands before it in the call
+            word = Take(c)
+            SkipNewlines(c)
+            operand = ParseExpr(c)
+            argument = Call(word.Line, copies == 0 ? "copy " : "copy more", [operand])
+            copies = copies + 1
         } else {
             argument = ParseExpr(c)
         }
@@ -3039,7 +3080,13 @@ Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
     mut x = first
     // whether `x` is still the value in the parentheses, the atom alone: a link read after it, `(p)?.Xs`, stands in no parentheses
     mut wrapped = parenthesized
-    while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) || IsWord(Peek(c), "with") || (IsWord(Peek(c), "else") && CallsMember(x)) {
+    while IsSign(Peek(c), ".") || IsSign(Peek(c), "?.") || IsSign(Peek(c), "[") || (IsSign(Peek(c), "?") && IsSign(PeekAt(c, 1), "[")) || IsWord(Peek(c), "with") || (IsWord(Peek(c), "within") && !wrapped && TakesClause(x)) || (IsWord(Peek(c), "else") && CallsMember(x)) {
+        if IsWord(Peek(c), "within") {
+            // U41: the clause of a call, before a postfix `else`
+            x = ParseClause(c, x)
+            continue
+        }
+
         if IsWord(Peek(c), "else") {
             // O5: the postfix `else` of a call of a member, `file.Read(4kb) else { ... }`
             if InChain(x) {
@@ -3112,9 +3159,9 @@ Expr | Fail Postfix(Cursor c, Expr first, bool parenthesized) {
     return x
 }
 
-// O5: whether a value is a call of a member, which takes a postfix `else` (Postfix).
+// O5, U41: whether a value is a call of a member or one with a clause, which takes a postfix `else` (Postfix).
 bool CallsMember(Expr x) => match x {
-    Call k => k.Callee.StartsWith(".") || k.Callee.StartsWith("?.")
+    Call k => k.Callee.StartsWith(".") || k.Callee.StartsWith("?.") || k.Callee == "within "
     else => false
 }
 
@@ -3300,6 +3347,10 @@ Expr | Fail ParseAtom(Cursor c) {
     }
 
     t = Take(c)
+    if IsWord(t, "spawn") && IsCapital(Peek(c)) {
+        return ParseSpawn(c, t.Line)
+    }
+
     if IsWord(t, "Ptr") || IsWord(t, "SizeOf") {
         return ParseTypeCall(c, t)
     }

@@ -1,0 +1,100 @@
+// ---- deadlines (U36 to U45) -----------------------------------------------------------------------------------------------------------
+
+test "a block of within sets its deadline at its entry and the one before it at every way out (U38)" {
+    program = Acting("c = spawn A(1)\nwithin 2s \{\n    print(c.Get())\n}\n")
+    check(Verdict(program) == "ok true")
+    check(Writes(program, " = call i64 @\"rt.common.BlockEnter.\"(i64 2000000000)") && Writes(program, "  call void @\"rt.common.BlockExit.\"(i64 %"))
+    // the end of the block, and a `return`, a `break` and a `continue` out of it
+    ways = "int F(int n) \{\n    while true \{\n        within 1s \{\n            if n == 1 \{\n                return 1\n            }\n\n            if n == 2 \{\n                break\n            }\n\n            continue\n        }\n    }\n\n    return n\n}\nprint(F(1))\n"
+    check(Verdict(ways) == "ok true")
+    check(Verdict("void F() \{\n    within 1s \{\n        return\n    }\n}\nF()\n") == "ok true")
+    // N3, F3: the end of a block that returns is reached by no path
+    check(Verdict("int F() \{\n    within 1s \{\n        return 1\n    }\n}\nprint(F())\n") == "ok true")
+    check(!Writes("print(1)\n", "@\"rt.common.BlockEnter.\"("))
+}
+
+test "the deadline is set again after what the block's statement holds is let go of (U38, R1)" {
+    program = "string Name() => \"\{1}x\"\nduration D(string s) => 1s\nwithin D(Name()) \{\n    print(1)\n}\n"
+    check(Verdict(program) == "ok true")
+    check(!WritesWithin(program, "  call void @\"rt.common.BlockExit.\"(i64 ", "  call void @release("))
+    check(WritesWithin(program, " = call i64 @\"rt.common.BlockEnter.\"(i64 ", "  call void @release("))
+}
+
+test "within is a word where a bound and a block follow it, and a name elsewhere (U40)" {
+    check(Verdict("within = 3\nprint(within + 1)\n") == "ok true" && Verdict("mut int within = 3\nwithin = 4\nprint(within)\n") == "ok true")
+    check(Verdict("void within(int n) \{\n    print(n)\n}\nwithin(3)\n") == "ok true")
+    check(Verdict("mut within = [1]\nwithin.Add(2)\nwithin[0] = 3\nprint(within)\n") == "ok true")
+    check(Verdict("within 1s\n\{\n    print(1)\n}\n") == "1 braces-required" && Verdict("within 2s -\n    1s\n\n\{\n    print(1)\n}\n") == "2 braces-required")
+    check(Verdict("within 1s\n") == "1 not supported")
+}
+
+test "the bound of a block is a positive duration (U40)" {
+    check(Verdict("within 0s \{\n    print(1)\n}\n") == "1 bound-not-positive" && Verdict("within -1s \{\n    print(1)\n}\n") == "1 bound-not-positive")
+    check(Verdict("within 1s - 1s \{\n    print(1)\n}\n") == "1 bound-not-positive" && Verdict("print(0)\nwithin 3s -\n    1s -\n    2s \{\n    print(1)\n}\n") == "2 bound-not-positive")
+    check(Verdict("within 2 \{\n    print(1)\n}\n") == "1 type-mismatch" && Verdict("void F(duration? d) \{\n    within d \{\n        print(1)\n    }\n}\nF(1s)\n") == "2 nullable-unchecked")
+    check(Verdict("void N() \{\n}\nwithin N() \{\n    print(1)\n}\n") == "3 syntax")
+    // a bound the program computes is tested where it is read, a constant is not
+    check(Writes("one = 2s - 1s\nwithin one \{\n    print(1)\n}\n", "  call void @\"rt.common.InvalidBound.\"(i64 "))
+    check(!Writes("within 1s \{\n    print(1)\n}\n", "@\"rt.common.InvalidBound.\"(i64 "))
+}
+
+test "a clause bounds the call it stands on, and the declaration's the calls that have none (U39)" {
+    check(Verdict(Acting("c = spawn A(1)\nprint(c.Get() within 2s)\nc.Add(1) within 1s\n")) == "ok true")
+    check(Writes(Acting("c = spawn A(1)\nprint(c.Get() within 2s)\n"), ", i1 true, i64 2000000000, ") && !Writes(Acting("c = spawn A(1)\nprint(c.Get())\n"), ", i1 true, i64 "))
+    // U41: the operand is a unary expression, before an operator
+    check(Verdict(Acting("c = spawn A(1)\nprint(c.Get() within 1s * 2)\nprint(c.Get() within (1s + 1s) + 2)\n")) == "ok true")
+    declared = "actor S \{\n    pub int Get() within 3s => 1\n\n    pub void Run() within 4s \{\n        print(1)\n    }\n}\ns = spawn S()\n"
+    check(Writes("{declared}print(s.Get())\n", ", i1 true, i64 3000000000, ") && Writes("{declared}s.Run()\n", ", i1 true, i64 4000000000, "))
+    check(Writes("{declared}print(s.Get() within 1s)\n", ", i1 true, i64 1000000000, ") && !Writes("{declared}print(s.Get() within 1s)\n", ", i1 true, i64 3000000000, "))
+    // U6: a `send` waits for nothing, and its message has no bound
+    check(Verdict("{declared}send s.Run()\n") == "ok true" && !Writes("{declared}send s.Run()\n", ", i1 true, i64 "))
+}
+
+test "a clause stands before a postfix else (U41, O5)" {
+    failing = "data Bad(int N)\nactor S \{\n    pub int | Bad Get(int n) \{\n        if n == 0 \{\n            return Bad(1)\n        }\n\n        return n\n    }\n\n    pub void | Bad Put() \{\n        return Bad(2)\n    }\n}\ns = spawn S()\n"
+    check(Verdict("{failing}print(s.Get(0) within 1s else \{ Bad b => b.N })\n") == "ok true")
+    check(Verdict("{failing}s.Put() within 1s else \{ Bad b => print(b.N) }\n") == "ok true")
+}
+
+test "an argument a clause's bound can free takes a count of its own before it (U39, M7)" {
+    holds = "class H(mut string S)\nactor S \{\n    pub int Get(string text) => text.Bytes.Count\n}\nduration Swap(H held) \{\n    held.S = \"\{1}y\"\n    return 1s\n}\ns = spawn S()\nh = H(\"\{1}x\")\n"
+    check(Verdict("{holds}print(s.Get(h.S) within Swap(h))\n") == "ok true")
+    // a field takes its count where it is read, a variable before a bound that runs a call alone
+    reads = "actor S \{\n    pub int Get(string text) => text.Bytes.Count\n}\nduration Pause() => 1s\ns = spawn S()\nt = \"\{1}x\"\n"
+    check(WritesWithin("{reads}print(s.Get(t) within Pause())\n", "define internal void @kz.main()", "  call void @\"retain.string\"(") && !WritesWithin("{reads}print(s.Get(t) within 1s)\n", "define internal void @kz.main()", "  call void @\"retain.string\"("))
+    check(Verdict(Acting("duration Next(mut int n) => 1s\nc = spawn A(1)\nmut int n = 1\nprint(c.Get() within Next(mut n))\n")) == "14 not supported")
+}
+
+test "a clause's bound is a positive duration, read after the message's own errors (U41)" {
+    check(Verdict(Acting("c = spawn A(1)\nprint(c.Get() within 0ms)\n")) == "12 bound-not-positive" && Verdict(Acting("c = spawn A(1)\nprint(c.Get() within 2)\n")) == "12 type-mismatch")
+    check(Verdict(Acting("c = spawn A(1)\nprint(c.Get() within (2s -\n    1s -\n    1s))\n")) == "12 bound-not-positive")
+    check(Verdict(Acting("c = spawn A(1)\nprint(c.Missing() within 2)\n")) == "12 unknown-name" && Verdict(Acting("c = spawn A(1)\nprint(c.Inner() within 2)\n")) == "12 not-visible")
+}
+
+test "a clause stands on a call of an actor's method that waits alone (U41)" {
+    check(Verdict(Acting("c = spawn A(1)\nsend c.Add(1) within 2s\n")) == "12 syntax" && ErrorText(Acting("c = spawn A(1)\nsend c.Add(1) within 2s\n")) == "`within` bounds a call that waits, and a `send` waits for nothing (U41, U6)")
+    check(Verdict(Acting("c = spawn A(1)\nsend c.Get() within 2s\n")) == "12 send-result")
+    check(Verdict("int Twice(int x) => x * 2\nprint(Twice(2) within 2s)\n") == "2 syntax" && Verdict("void F(int x) \{\n    print(x)\n}\nF(2) within 2s\n") == "4 syntax")
+    check(Verdict("class C(int N) \{\n    pub int Get() => N\n}\nc = C(1)\nprint(c.Get() within 2s)\n") == "5 syntax")
+    // the error of the call itself stands first
+    check(Verdict("int Twice(int x) => x * 2\nprint(Twice() within 2s)\n") == "2 argument-mismatch")
+    check(Verdict("actor S \{\n    int One() => 1\n\n    pub int Two() => One() within 1s\n}\ns = spawn S()\nprint(s.Two())\n") == "4 syntax")
+    check(Verdict("actor S \{\n    pub void One() \{\n        print(1)\n    }\n\n    pub void Two() \{\n        send One() within 1s\n    }\n}\ns = spawn S()\ns.Two()\n") == "7 syntax")
+    // N5: a chain is not read
+    check(Verdict(Acting("void F(A? a) \{\n    a?.Add(1) within 1s\n}\nF(null)\n")) == "12 not supported" && Verdict(Acting("void F(A? a) \{\n    send a?.Add(1) within 1s\n}\nF(null)\n")) == "12 not supported")
+}
+
+test "a declaration's clause is a positive literal on a pub method of an actor (U41)" {
+    check(Verdict("actor S \{\n    int Get() within 2s => 1\n\n    pub int Two() => Get()\n}\ns = spawn S()\nprint(s.Two())\n") == "2 syntax")
+    check(Verdict("int Get() within 2s => 1\nprint(Get())\n") == "1 syntax" && Verdict("class C(int N) \{\n    pub int Get() within 2s => N\n}\nprint(C(1).Get())\n") == "2 syntax")
+    check(Verdict("data D(int N) \{\n    pub int Get() within 2s => N\n}\nprint(D(1).Get())\n") == "2 syntax")
+    check(Verdict("T Same<T>(T x) within 2s => x\nprint(Same(1))\n") == "1 syntax")
+    check(Verdict("actor S \{\n    pub int Get() within 1s + 1s => 1\n}\ns = spawn S()\nprint(s.Get())\n") == "2 syntax")
+    check(Verdict("actor S \{\n    pub int Get() within x => 1\n}\ns = spawn S()\nprint(s.Get())\n") == "2 syntax")
+    check(Verdict("actor S \{\n    pub int Get() within 2 => 1\n}\ns = spawn S()\nprint(s.Get())\n") == "2 type-mismatch" && Verdict("actor S \{\n    pub int Get() within -1s => 1\n}\ns = spawn S()\nprint(s.Get())\n") == "2 bound-not-positive")
+}
+
+test "a block of within stands in a keyword's template and a lambda (J1, F7)" {
+    check(Verdict("keyword hurry <block body> \{\n    within 1s \{\n        body\n    }\n}\nhurry \{\n    print(1)\n}\n") == "ok true")
+    check(Verdict("void Run(() => void f) \{\n    f()\n}\nRun(() => \{\n    within 1s \{\n        print(1)\n    }\n})\n") == "ok true")
+}

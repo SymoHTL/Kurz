@@ -1,0 +1,194 @@
+// ---- the policy of an actor's crash (U25 to U27) ----------------------------------------------------------------------------------------
+
+// U25, U26: the words of a policy, the `on` at the cursor: a call named by `on ` and its word, whose arguments are the `spawn` it stands
+// after, or `false` after an actor's name, then the values of `after`, `max` and `in`, each `false` where it is not written.
+Call | Fail ParsePolicy(Cursor c, Expr spawned) {
+    line = Take(c).Line
+    Take(c)
+    word = Peek(c)
+    if IsSign(word, "(") {
+        return Unsupported(line, "the block of `on crash`, which decides what follows a crash (U28)")
+    }
+
+    if !IsWord(word, "restart") && !IsWord(word, "stop") && !IsWord(word, "escalate") {
+        return Fail(word.Line, "syntax", "after `on crash` stands `restart`, `stop`, `escalate` or a block (U25)")
+    }
+
+    Take(c)
+    mut Expr first = Truth(line, false)
+    mut Expr most = Truth(line, false)
+    mut Expr window = Truth(line, false)
+    mut seen = List<string>()
+    while word.Text == "restart" && (IsWord(Peek(c), "after") || IsWord(Peek(c), "max")) {
+        knob = Take(c)
+        if seen.Contains(knob.Text) {
+            return Fail(knob.Line, "syntax", "the word `{knob.Text}` stands once after `on crash restart` (U26)")
+        }
+
+        seen.Add(knob.Text)
+        if knob.Text == "after" {
+            first = PolicyValue(c, "a duration stands after `after`, `after 1ms` (U26)")
+        } else {
+            most = PolicyValue(c, "a count stands after `max`, `max 10 in 1min` (U26)")
+            if !IsWord(Peek(c), "in") {
+                return Fail(Peek(c).Line, "syntax", "`in` and a duration stand after the count of `max`, `max 10 in 1min` (U26)")
+            }
+
+            Take(c)
+            window = PolicyValue(c, "a duration stands after `in`, `max 10 in 1min` (U26)")
+        }
+    }
+
+    return Call(line, "on {word.Text}", [spawned, first, most, window])
+}
+
+// U26: the number literal a word of a policy takes, with a `-` before it where one stands, and nothing after it that belongs to it.
+Expr | Fail PolicyValue(Cursor c, string wanted) {
+    first = Peek(c)
+    negative = IsSign(first, "-")
+    digits = negative ? PeekAt(c, 1) : first
+    if digits.Kind != Tk.Number && digits.Kind != Tk.Unit {
+        return Fail(digits.Line, "syntax", wanted)
+    }
+
+    if negative {
+        Take(c)
+    }
+
+    Take(c)
+    if digits.Kind == Tk.Unit {
+        return UnitLiteral(digits, negative)
+    }
+
+    return NumberOf(digits, negative)
+}
+
+// U1, U27: the policy after an actor's name, none or one; another clause there is not read.
+List<Expr> | Fail ParseActorPolicy(Cursor c) {
+    mut policy = List<Expr>()
+    while !IsSign(Peek(c), "\{") && !Ends(Peek(c)) && !IsWord(Peek(c), "equal") {
+        if !IsWord(Peek(c), "on") || !IsWord(PeekAt(c, 1), "crash") {
+            return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the name of an actor")
+        }
+
+        if policy.Count > 0 {
+            return Fail(Peek(c).Line, "syntax", "one policy `on crash` stands after an actor's name (U27)")
+        }
+
+        policy.Add(ParsePolicy(c, Truth(Peek(c).Line, false)))
+    }
+
+    return policy
+}
+
+// The call an expression is, or one with no name where it is none.
+Call CallIn(Expr x) {
+    mut call = Call(LineOf(x), "", List<Expr>())
+    match x {
+        Call k => call = k
+        else => call = Call(LineOf(x), "", List<Expr>())
+    }
+
+    return call
+}
+
+// U25, U27: the policy of a `spawn` of the actor: the one written after it, else the type's, else `restart` alone.
+Call PolicyOf(Emit e, string id, Call written) {
+    if written.Callee != "" {
+        return written
+    }
+
+    held = TheRecord(e, id).Kin.Policy
+    if held.Count > 0 {
+        return CallIn(held[0])
+    }
+
+    Expr none = Truth(written.Line, false)
+    return Call(written.Line, "on restart", [none, none, none, none])
+}
+
+// Whether a word of a policy has a value, which `false` stands for where it is not written.
+bool IsWritten(Expr x) {
+    mut written = true
+    match x {
+        Truth => written = false
+        else => written = true
+    }
+
+    return written
+}
+
+// U26: the values of a policy: `after` a duration above 0 and at most 30 s, `max` an `int` of at least 1 and `in` a duration above 0.
+void | Fail CheckPolicy(Emit e, Call policy) {
+    if IsWritten(policy.Args[1]) {
+        CheckPause(e, policy.Args[1], "the first pause after `after`", 30000000000)
+    }
+
+    if IsWritten(policy.Args[2]) {
+        most = policy.Args[2]
+        line = LineOf(most)
+        mut whole = false
+        match most {
+            Num n => whole = n.Digits == ""
+            else => whole = false
+        }
+
+        if !whole {
+            return Fail(line, "type-mismatch", "the count after `max` is an `int`, `max 10 in 1min` (U26)")
+        }
+
+        v = Evaluate(e, most, IntType())
+        if v.Type != IntType() {
+            return Unsupported(line, "a count after `max` of another type than `int`")
+        }
+
+        if v.Ir == "0" || v.Ir.StartsWith("-") {
+            return Fail(line, "type-mismatch", "the count after `max` is at least 1: `on crash stop` ends the actor at its first crash (U26)")
+        }
+
+        CheckPause(e, policy.Args[3], "the window after `in`", 0)
+    }
+}
+
+// U26: a duration of a policy, above 0 and at most `most` nanoseconds, or with no bound where that is 0.
+void | Fail CheckPause(Emit e, Expr x, string what, long most) {
+    line = LineOf(x)
+    if CallIn(x).Callee != "duration" {
+        return Fail(line, "type-mismatch", "{what} is a duration, a number with a unit of time, `1s` (U26, L14)")
+    }
+
+    v = Evaluate(e, x, DurationType())
+    if v.Ir == "0" || v.Ir.StartsWith("-") || (most > 0 && Digits(v.Ir) > most) {
+        if most == 0 {
+            return Fail(line, "type-mismatch", "{what} is a duration above 0 (U26)")
+        }
+
+        return Fail(line, "type-mismatch", "{what} is a duration above 0 and at most 30 s, the cap of the growing pause (U26)")
+    }
+}
+
+// U26: the block of a policy's values, in the heap of the code that ran the `spawn`, or "" where it writes none: the first pause, 100 ms
+// where `after` gives none, the count and the window of `max`, 0 where no limit holds, the runtime's ring of the times of the crashes, and
+// the place of the `spawn`, which `restart-limit` names. It is laid out as the C# emitter's `Knobs`.
+string | Fail PolicyBlock(Emit e, Call policy, string heap, int line) {
+    if !IsWritten(policy.Args[1]) && !IsWritten(policy.Args[2]) {
+        return ""
+    }
+
+    mut first = "100000000"
+    if IsWritten(policy.Args[1]) {
+        first = Evaluate(e, policy.Args[1], DurationType()).Ir
+    }
+
+    mut most = "0"
+    mut window = "0"
+    if IsWritten(policy.Args[2]) {
+        most = Evaluate(e, policy.Args[2], IntType()).Ir
+        window = Evaluate(e, policy.Args[3], DurationType()).Ir
+    }
+
+    ir = "\{ i64, i64, i64, ptr, i64, i64, i64, %kz.str, i64, i64 }"
+    block = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr {heap}, i64 {StructSize(e, ir)})")
+    Line(e, "  store {ir} \{ i64 {first}, i64 {most}, i64 {window}, ptr null, i64 0, i64 0, i64 0, %kz.str {FileAt(e, line)}, i64 {OwnLine(e.Files, line)}, i64 0 }, ptr {block}")
+    return block
+}

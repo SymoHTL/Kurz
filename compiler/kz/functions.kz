@@ -1,6 +1,7 @@
 void | Fail EmitFunction(Emit e, Function f) {
     debug = Subprogram(e, TraceName(e, f), "f.{TraceName(e, f)}.{f.Line}", f.Line)
     e.InFunction = true
+    e.CountAt["in function"] = f.Line // U13
     e.Class = ""
     e.Initializing = -1
     if f.Id.Contains(".") {
@@ -327,6 +328,7 @@ int StatementFlow(Stmt s) {
         Break => flow = 1
         Continue => flow = 1
         RawBlock r => flow = Flow(r.Body)
+        Deadline d => flow = Flow(d.Body)
         Expansion x => flow = Flow(x.Body)
         If x => flow = Branches(x.Condition, Flow(x.Then), Flow(x.Else))
         While w => {
@@ -419,6 +421,7 @@ int Breaks(Block b, string label, bool inner) {
                 }
             }
             RawBlock r => f = Breaks(r.Body, label, inner)
+            Deadline d => f = Max(Breaks(d.Body, label, inner), HeldBreaks(d.Bound, label, inner))
             Expansion x => f = Breaks(x.Body, label, inner)
             If x => {
                 f = Max(Breaks(x.Then, label, inner), Breaks(x.Else, label, inner))
@@ -712,6 +715,7 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
         }
         Throw t => EmitThrow(e, t)
         RawBlock r => EmitRaw(e, r, exit, again)
+        Deadline d => EmitDeadline(e, d, exit, again)
         Expansion x => {
             ReadsNoVariable(e, x)
             types = e.Bound
@@ -741,7 +745,7 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
 
 // M7: the expression a statement evaluates, in which NothingHeld looks for what is held while a call changes a variable: a call that is
 // the statement, with its postfix `else` where it has one, the value it prints, declares a variable with, assigns, beside the variable
-// it assigns, or returns, and the condition of an `if` or a `while`. The value a statement gives a field, the header of a `for`, the subject of a `match` and what a `throw`
+// it assigns, or returns, the condition of an `if` or a `while`, and the bound of a `within`. The value a statement gives a field, the header of a `for`, the subject of a `match` and what a `throw`
 // throws stand after a mark, `<-`, so that a change in them is held to M7 (NothingHeld) and nothing else reads them as the statement's
 // own; a literal, which names nothing, where the statement is another.
 Expr StatedBy(Stmt s) {
@@ -754,6 +758,7 @@ Expr StatedBy(Stmt s) {
         Return r => stated = r.Value
         If x => stated = x.Condition
         While w => stated = w.Condition
+        Deadline d => stated = d.Bound
         Break b => stated = b.Value
         Gives g => stated = g.Value
         Handle h => stated = h.Value

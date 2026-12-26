@@ -473,7 +473,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return Quieted(e, EmitMapCall(e, m))
     }
 
-    target = Evaluate(e, m.Args[0], NoType())
+    target = OwnerRead(e, m.Args[0])
     return MemberCallOn(e, m, target)
 }
 
@@ -537,6 +537,15 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
 
     if target.Type == ChildType() {
         return ChildCall(e, m, target)
+    }
+
+    if IsReference(target.Type) {
+        mut given = List<Expr>()
+        for k in 1..<m.Args.Count {
+            given.Add(m.Args[k])
+        }
+
+        return MessageCall(e, m, target, given, false, "")
     }
 
     called = CalledField(e, m, target.Type)

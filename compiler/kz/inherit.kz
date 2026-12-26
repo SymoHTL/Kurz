@@ -5,7 +5,7 @@
 // the block and of the table of the class the instance was made of (Paired), as Rust lays out `Rc<dyn Trait>` and the C# emitter's
 // `Layout.Fat` does; a value of a class no other derives from is the address alone, since its type says what the instance is.
 
-Heir NoKin() => Heir("", 0, false, false, List<Expr>(), List<Field>(), List<string>(), List<string>(), List<Upper>(), false, false, List<int>())
+Heir NoKin() => Heir("", 0, false, false, List<Expr>(), List<Field>(), List<string>(), List<string>(), List<Upper>(), false, false, List<int>(), List<Expr>())
 
 // K6: whether the class has a base or a class derived from it, so that its methods take the pair as `this`.
 bool Related(Emit e, string id) => e.Derived.ContainsKey(id) || (TheRecord(e, id).Class && TheRecord(e, id).Kin.Base != "")
@@ -57,6 +57,7 @@ string TopOf(Emit e, string id) {
 // supported` to too, are not read. R3: the block of every class of a chain holds a weak count where a `weak` reference can point at one
 // of them (CountsWeak), since the code of the base reads the fields of each.
 void | Fail Lineages(Emit e) {
+    ActorBases(e)
     DataBases(e)
     for r in e.Records {
         if r.Kin.Face {
@@ -301,6 +302,10 @@ void | Fail InheritMethods(Emit e) {
 
     for i in 0..<count {
         r = e.Records[i]
+        if r.Kin.Actor {
+            e.Functions.Add(ActorMaker(r))
+        }
+
         if r.Class && r.Kin.Base != "" && (r.Kin.Listed || Makers(e, r.Id) == 0) {
             if !r.Kin.Listed && !TakesNothing(e, TheRecord(e, r.Kin.Base)) {
                 return NothingFits(r.Kin.Line, r.Id, r.Kin.Base)

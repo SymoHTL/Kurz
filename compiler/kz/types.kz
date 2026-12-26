@@ -173,7 +173,7 @@ Type | Fail Resolve(Emit e, Type written, int line, bool result) {
     }
 
     if e.RecordAt.ContainsKey(name) {
-        return RecordType(name)
+        return OfRecord(e, name)
     }
 
     if e.EnumAt.ContainsKey(name) {
@@ -449,7 +449,7 @@ Type KeyType(Emit e, string key) {
     }
 
     if e.RecordAt.ContainsKey(key) {
-        return RecordType(key)
+        return OfRecord(e, key)
     }
 
     if e.EnumAt.ContainsKey(key) {
@@ -610,6 +610,7 @@ int KeyKind(Emit e, Type type) {
             return 2
         }
         EnumOf => return 0
+        ActorOf => return 0 // U2: by its actor's number
         CFunOf => return 1
         ListOf l => held = One(ItemOf(e, l))
         UnionOf u => {
@@ -899,6 +900,7 @@ string Ir(Type type) {
         AtomOf => ir = "ptr"
         VectorOf => ir = VectorIr(type)
         FunOf => ir = "%kz.fn"
+        ActorOf => ir = "%kz.actor"
         Named => ir = "void"
     }
 
@@ -1227,6 +1229,7 @@ Size Sized(Emit e, Type type) {
         AtomOf => size = Size(8, 8)
         VectorOf v => size = Size(v.Bits / 8, v.Bits / 8)
         FunOf => size = Size(16, 8)
+        ActorOf => size = Size(16, 8)
         Named => size = Size(0, 1)
     }
 

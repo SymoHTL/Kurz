@@ -774,7 +774,21 @@ bool Starts(Bytes source, int at, string word, List<Token> tokens) {
         return rest.StartsWith(" class ") || rest.StartsWith(" interface ")
     }
 
-    if word != "interface" || at + 1 >= source.Count || source[at] != 32 || !IsUpper(source[at + 1]) {
+    if at + 1 >= source.Count || source[at] != 32 {
+        return false
+    }
+
+    if word == "spawn" {
+        // U2: `spawn` before the name of a type
+        return IsUpper(source[at + 1])
+    }
+
+    if word == "send" {
+        // U6: `send` before a name, where a statement starts
+        return IsLetter(source[at + 1]) && (tokens.Count == 0 || tokens[tokens.Count - 1].Kind == Tk.Newline || IsSign(tokens[tokens.Count - 1], "\{") || IsSign(tokens[tokens.Count - 1], "=>"))
+    }
+
+    if (word != "interface" && word != "actor") || !IsUpper(source[at + 1]) {
         return false
     }
 

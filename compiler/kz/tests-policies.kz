@@ -1,0 +1,51 @@
+// ---- the policy of an actor's crash (U25 to U27) ---------------------------------------------------------------------------------------
+
+// A program whose actor `A` has the words after its name and is spawned with the words after its arguments, both on known lines.
+string Policed(string type, string spawned) => "actor A(string s) {type}\{\n    pub string Get() => s\n}\na = spawn A(\"x\"){spawned}\nprint(a.Get())\n"
+
+test "a policy stands after a spawn's arguments and after an actor's name (U25, U27)" {
+    for words in ["on crash restart", "on crash stop", "on crash escalate", "on crash restart after 1ms", "on crash restart max 10 in 1min", "on crash restart max 2 in 5s after 30s"] {
+        check(Verdict(Policed("", " {words}")) == "ok true")
+        check(Verdict(Policed("{words} ", "")) == "ok true")
+    }
+
+    check(Verdict("actor A \{\n    pub int One() => 1\n}\nxs = [spawn A() on crash stop, spawn A()]\nprint((spawn A() on crash stop).One())\nprint(xs.Count)\n") == "ok true")
+}
+
+test "restart keeps the arguments and its values, escalate an empty block, stop none (U22, U25, U26)" {
+    restarts = Policed("", "")
+    check(Writes(restarts, "@\"stage1.actor.restart.A\"") && !Writes(restarts, "%kz.str, i64, i64 }"))
+    stops = Policed("", " on crash stop")
+    check(!Writes(stops, "@\"stage1.actor.restart.A\"") && Writes(stops, "i64 2097152, ptr null, ptr "))
+    escalates = Policed("", " on crash escalate")
+    check(!Writes(escalates, "@\"stage1.actor.restart.A\"") && !Writes(escalates, "i64 2097152, ptr null, ptr "))
+    valued = Policed("", " on crash restart after 1ms max 10 in 1min")
+    check(Writes(valued, "\{ i64 1000000, i64 10, i64 60000000000, ptr null, i64 0, i64 0, i64 0, %kz.str ") && Writes(valued, ", i64 4, i64 0 }, ptr "))
+    check(Writes(Policed("", " on crash restart max 3 in 1s"), "\{ i64 100000000, i64 3, i64 1000000000, "))
+}
+
+test "a policy at the spawn stands in the place of the type's, its values with it (U27)" {
+    check(Writes(Policed("on crash stop ", ""), "i64 2097152, ptr null, ptr "))
+    check(!Writes(Policed("on crash stop ", " on crash restart"), "i64 2097152, ptr null, ptr "))
+    check(!Writes(Policed("on crash restart after 1ms ", " on crash restart"), "\{ i64 1000000, i64 0, "))
+    check(Writes(Policed("on crash restart after 1ms ", ""), "\{ i64 1000000, i64 0, "))
+}
+
+test "the words of a policy that are no policy are syntax (U25 to U27, E4)" {
+    for words in ["on crash", "on crash again", "on crash restart after", "on crash restart after x", "on crash restart max 3", "on crash restart max 3 in", "on crash restart after 1ms after 2ms", "on crash restart max 1 in 1s max 2 in 1s", "on crash stop after 1ms", "on crash stop on crash stop"] {
+        check(Verdict(Policed("", " {words}")) == "4 syntax")
+    }
+
+    check(Verdict(Policed("on crash stop on crash stop ", "")) == "1 syntax" && Verdict(Policed("on crash again ", "")) == "1 syntax")
+    check(Verdict(Acting("spawn A(1) on crash stop\n")) == "11 syntax")
+}
+
+test "a value of a policy is a duration or an int within its bound (U26)" {
+    for words in ["after 0ms", "after 5", "after -1s", "after 31s", "max 0 in 1s", "max -1 in 1s", "max 1.5 in 1s", "max 1s in 1s", "max 1 in 0s", "max 1 in 5"] {
+        check(Verdict(Policed("", " on crash restart {words}")) == "4 type-mismatch")
+        check(Verdict(Policed("on crash restart {words} ", "")) == "1 type-mismatch")
+    }
+
+    check(Verdict(Policed("", " on crash restart after 30s max 1 in 400min")) == "ok true")
+    check(Verdict(Policed("", " on crash restart after 0.5ns")) == "4 inexact-literal")
+}

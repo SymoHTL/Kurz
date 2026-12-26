@@ -44,6 +44,10 @@ Shown ShowOf(Emit e, Value v) {
         return Shown(text, true)
     }
 
+    if IsReference(v.Type) {
+        return Shown(ReferenceText(e, v).Ir, true)
+    }
+
     if v.Type == ULongType() {
         // T3: a `ulong` by the runtime's `TextOfULong`, which reads its 64 bits without a sign
         text = Temp(e)
@@ -581,6 +585,10 @@ void | Fail EmitSetField(Emit e, SetField s) {
         return FieldWrite(e, s.Line, v.Type, v.Slot, s.Path, s.Value)
     }
 
+    if IsReference(v.Type) {
+        return Fail(s.Line, "not-visible", "`{s.Path[0]}` of the actor `{TypeName(v.Type)}` is no one's outside it (U8)")
+    }
+
     self = s.Root == "this"
     fixed = !v.Mut
     mut type = v.Type
@@ -986,6 +994,10 @@ Value | Fail Kept(Emit e, Expr x, Type want) {
         Call c => {
             if c.Callee == "[" || c.Callee == "duration" {
                 return Evaluate(e, x, want)
+            }
+
+            if c.Callee.StartsWith("copy ") {
+                return CopiedApart(e, c, want)
             }
 
             whole = EmitCall(e, c)

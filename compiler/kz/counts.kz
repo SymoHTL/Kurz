@@ -78,6 +78,12 @@ void Released(Emit e, Value v) {
         return
     }
 
+    if v.Type == DeadlineType() {
+        // U38: the deadline a block of `within` replaced, set again at every way out of it (EmitDeadline)
+        Line(e, "  call void {Fn(e, "rt.common.BlockExit.")}(i64 {v.Ir})")
+        return
+    }
+
     if !Counted(e, v.Type) || IsLiteral(v.Ir) {
         return
     }
@@ -537,6 +543,26 @@ string OtherHelper(Emit e, string kind, Type type) {
 void OtherBody(Emit e, string key) {
     if key.StartsWith("intrinsic.") {
         IntrinsicBody(e, key)
+        return
+    }
+
+    if key.StartsWith("cross.") {
+        CrossBody(e, key)
+        return
+    }
+
+    if key.StartsWith("message.") {
+        e.CountAt["in function"] = -2 // U13: what runs a message is no call of the code that sends it
+        MessageBody(e, key)
+        e.CountAt["in function"] = -1
+        return
+    }
+
+    if key.StartsWith("actor.restart.") {
+        e.CountAt["in function"] = -2
+        RestartBody(e, After(key, 14))
+        e.CountAt["in function"] = -1
+        Close(e, "define internal void @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
         return
     }
 

@@ -1068,6 +1068,30 @@ bool Calls(Expr x) {
     return found
 }
 
+// K7: whether an expression runs code of the program, or may: it holds a call (Calls), or reads a property, whose body runs, or a member of a
+// value whose type is not known before it is read.
+bool RunsCode(Emit e, Expr x) => Calls(x) || ReadsProperty(e, x)
+
+bool ReadsProperty(Emit e, Expr x) {
+    mut found = PropertyOf(e, x) >= 0
+    match x {
+        Call c => {
+            for a in c.Args {
+                if !found && ReadsProperty(e, a) {
+                    found = true
+                }
+            }
+        }
+        Unary u => found = ReadsProperty(e, u.Operand)
+        Binary b => found = ReadsProperty(e, b.Left) || ReadsProperty(e, b.Right)
+        Member m => found = found || ArgumentType(e, m.Target) == NoType() || ReadsProperty(e, m.Target)
+        Either c => found = ReadsProperty(e, c.Condition) || ReadsProperty(e, c.Then) || ReadsProperty(e, c.Else)
+        else => found = found
+    }
+
+    return found
+}
+
 // The Mentions of a hole's expression, parsed again as the emitter parses it (`ParseHole`), as HoleBreaks reads one.
 bool HoleMentions(Part p, string id) {
     hole = ParseHole(p) else {
@@ -1201,7 +1225,9 @@ Route | Fail MutArgument(Emit e, Expr operand, int line, Param p, List<string> p
 // close and its reader's lock, the calls of the system on it, and the list of the handles of a heap (S3 to S5, S9, S24, S27); the lines of a
 // file and of standard input, its bytes to the end and its heap (S16, S22); a number read from a string (X7); a file or a directory removed,
 // renamed, asked for, made and listed, and a file's lines at once (S7, S8, S15, S29); a variable of the environment and a sleep (S14, S28), and
-// the bytes of hexadecimal digits (H7); the end of a `throw` (O6).
+// the bytes of hexadecimal digits (H7); the end of a `throw` (O6);
+// an actor's heap, record and constructor, a message, its queueing, its reply and its result, the text of a reference, the copies that cross
+// between actors and the settings read at the start of a program with an actor (U2 to U24).
 List<string> Wanted() {
     mut keys = List<string>()
     keys.Add("retain.string")
@@ -1297,5 +1323,13 @@ List<string> Wanted() {
 
     keys.Add("rt.common.RandomFailed.")
     keys.Add("rt.common.Throw.")
+    for name in ["LogFilter", "ThreadsRead", "ActorHeapNew", "AllocateIn", "ActorNew", "Building", "ActorBuilt", "Rebuilt", "ActorHeap", "Enqueue", "ReplyWaiter", "Wait", "ReplyTaken", "Replied", "ResultHeap", "ResultOwn", "ActorText", "CopyOpen", "CopyUse", "CopyLeft", "CopyNext", "CopyAfterNext", "CopyWhole", "CopyEvery", "CopyBytes", "CopyFind", "CopyKeep", "CopyPush", "CopyWeak", "BlockEnter", "BlockExit", "InvalidBound"] {
+        keys.Add("rt.common.{name}.")
+    }
+
+    for name in ["HeapCurrent", "HeapUse", "HeapFree"] {
+        keys.Add("std.{name}.")
+    }
+
     return keys
 }
