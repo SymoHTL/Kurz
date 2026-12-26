@@ -110,6 +110,11 @@ Runtime | Fail ReadRuntime(Bytes text) {
     mut declared = List<string>()
     mut calls = Map<string, string>()
     wanted = Wanted()
+    mut asked = Map<string, int>()
+    for key in wanted {
+        asked[key] = 1
+    }
+
     mut callees = Map<string, string>()
     mut types = Map<string, string>()
     mut flagIds = List<int>()
@@ -168,8 +173,8 @@ Runtime | Fail ReadRuntime(Bytes text) {
                 takeOver = callee
             } else {
                 called = false
-                for key in wanted {
-                    if !calls.ContainsKey(key) && Names(key, name) {
+                for key in KeysOf(name) {
+                    if asked.ContainsKey(key) && !calls.ContainsKey(key) {
                         calls[key] = callee
                         called = true
                     }

@@ -113,31 +113,96 @@ test "an assignment of a counted place declared before an arm of else inside an 
     check(Verdict("{find}mut s = \"old\{n}\"\nless = s < (Find(2) else \{\n    NotFound => \{\n        print(\"arm\")\n        Same(\"zzz\")\n    }\n})\ns = \"new\{n}\"\nprint(s)\nprint(less)\n") == "ok true")
 }
 
-test "an argument of a member's call that changes the list or the map its target's variable holds is not supported at the call" {
-    // M7, HeldChange: the C# checker refuses each with `changed-while-held`; an argument, a call's argument in it and a hole
-    check(Verdict("mut xs = [1, 2, 3]\nprint(xs.Contains(xs.RemoveAt(0)))\nprint(xs)\n") == "2 not supported")
-    check(Verdict("int Id(int n) => n\nmut xs = [1, 2, 3]\nprint(xs.Contains(Id(xs.RemoveAt(0))))\nprint(xs)\n") == "3 not supported")
-    check(Verdict("mut xs = [\"a\", \"b\"]\nprint(xs.Contains(\"\{xs.RemoveAt(0)}\"))\nprint(xs)\n") == "2 not supported")
-    check(Verdict("mut xs = [1, 2, 3]\nxs.Add(xs.RemoveAt(0))\nprint(xs)\n") == "2 not supported")
-    check(Verdict("mut m = Map<int, int>()\nm[1] = 1\nprint(m.ContainsKey(m.Remove(1) ?? 0))\nprint(m.Count)\n") == "3 not supported")
-    // in a chain the variable starts at: an argument of a call in it and an index after `?[` (ChainChangesHeld)
+test "a change of a value the expression around it holds is changed-while-held (M7)" {
+    // the list or the map a member's target names: an argument, a call's argument in it and a hole
+    check(Verdict("mut xs = [1, 2, 3]\nprint(xs.Contains(xs.RemoveAt(0)))\nprint(xs)\n") == "2 changed-while-held")
+    check(Verdict("int Id(int n) => n\nmut xs = [1, 2, 3]\nprint(xs.Contains(Id(xs.RemoveAt(0))))\nprint(xs)\n") == "3 changed-while-held")
+    check(Verdict("mut xs = [\"a\", \"b\"]\nprint(xs.Contains(\"\{xs.RemoveAt(0)}\"))\nprint(xs)\n") == "2 changed-while-held")
+    check(Verdict("mut xs = [1, 2, 3]\nxs.Add(xs.RemoveAt(0))\nprint(xs)\n") == "2 changed-while-held")
+    check(Verdict("mut m = Map<int, int>()\nm[1] = 1\nprint(m.ContainsKey(m.Remove(1) ?? 0))\nprint(m.Count)\n") == "3 changed-while-held")
+    // another argument of the call, before and after the change, a lambda, an item and either side of `??`, of a conditional and of an arm
+    two = "int Two(List<int> a, int b) => a.Count + b\nint Drop(mut List<int> a) => a.RemoveAt(0)\nmut p = [1, 2]\n"
+    check(Verdict("{two}print(Two(p, p.RemoveAt(0)))\n") == "4 changed-while-held")
+    check(Verdict("{two}List<int>? None() => null\nprint(Two(None() ?? p, Drop(mut p)))\n") == "5 changed-while-held")
+    check(Verdict("{two}print(Two(p.Count > 1 ? p : [3], Drop(mut p)))\n") == "4 changed-while-held")
+    check(Verdict("{two}print(Two(match p.Count \{\n    2 => p\n    else => [3]\n}, Drop(mut p)))\n") == "7 changed-while-held")
+    check(Verdict("int Cut(mut List<string> all, string s) \{\n    all.Clear()\n    return s.Bytes.Count\n}\nmut p = [\"a\"]\nprint(Cut(mut p, p[0]))\n") == "6 changed-while-held")
+    // the subject of a `match`, the header of a `for`, a field's value and what a `throw` throws
+    check(Verdict("{two}match Two(p, p.RemoveAt(0)) \{\n    2 => print(1)\n    else => print(2)\n}\n") == "4 changed-while-held")
+    check(Verdict("{two}for i in 0..<Two(p, p.RemoveAt(0)) \{\n    print(i)\n}\n") == "4 changed-while-held")
+    check(Verdict("class C(mut int N)\n{two}c = C(1)\nc.N = Two(p, p.RemoveAt(0))\nprint(c.N)\n") == "6 changed-while-held")
+    check(Verdict("{two}if p.Count > 0 \{\n    throw \"\{Two(p, p.RemoveAt(0))}\"\n}\n") == "5 changed-while-held")
+    // the error names what is held, the change and the type
+    check(ErrorText("{two}print(Two(p, p.RemoveAt(0)))\n") == "`p` is still in use while `RemoveAt` changes `p`, and a `List<int>` is not copied: copy it into a variable of its own on a line before (M7)")
+    check(ErrorText("int Cut(string s, mut List<string> all) => s.Bytes.Count\nmut p = [\"a\"]\nprint(Cut(p[0], mut p))\n") == "an item of `p` is still in use while the call that takes `mut p` runs, and a `string` is not copied: copy it into a variable of its own on a line before (M7)")
+    // a variable without `mut` gives the change's own error
+    check(Verdict("xs = [1, 2, 3]\nprint(xs.Contains(xs.RemoveAt(0)))\n") == "2 mut-required")
+}
+
+test "a change of a value the expression around it copied, made anew or reads after it is read (M7)" {
+    two = "int Two(List<int> a, int b) => a.Count + b\nint Drop(mut List<int> a) => a.RemoveAt(0)\nmut p = [1, 2]\n"
+    check(Verdict("{two}print(p[0] + Drop(mut p))\n") == "ok true")
+    check(Verdict("{two}print(\"\{p} \{Drop(mut p)} \{p}\")\n") == "ok true")
+    check(Verdict("{two}print([Drop(mut p), p.Count, p[0]])\n") == "ok true")
+    check(Verdict("{two}mut q = [3]\nprint(Two(p, Drop(mut q)) + Drop(mut p))\n") == "ok true")
+    check(Verdict("data P(int N) \{\n    pub int Plus(int k) => N + k\n}\nmut xs = [P(1), P(2)]\nprint(xs[0].Plus(xs.RemoveAt(0).N))\nprint(xs.Count)\n") == "ok true")
+    check(Verdict("data P(int N, string S) \{\n    pub int Plus(int k) => N + k\n}\nmut xs = [P(1, \"a\"), P(2, \"b\")]\nprint(xs[0].Plus(xs.RemoveAt(0).N))\nprint(xs.Count)\n") == "5 changed-while-held")
+    // a union and an enum of plain values, and a value whose derived type holds a string
+    check(Verdict("bool Turn(mut int | bool it) \{\n    it = true\n    return true\n}\nstring Show(int | bool a, bool b) => \"\{a} \{b}\"\nmut int | bool c = 4\nprint(Show(c, Turn(mut c)))\n") == "ok true")
+    check(Verdict("bool Turn(mut int | string it) \{\n    it = 1\n    return true\n}\nstring Show(int | string a, bool b) => \"\{a} \{b}\"\nmut int | string c = 4\nprint(Show(c, Turn(mut c)))\n") == "7 changed-while-held")
+    // a value that may be `null` is not copied, alone or in a `data` value, but one a test shows not null is (N3)
+    turn = "int Turn(mut int? it) \{\n    it = 5\n    return 5\n}\n"
+    check(Verdict("{turn}mut int? c = null\nprint(c == Turn(mut c))\n") == "6 changed-while-held")
+    check(Verdict("{turn}mut int? c = 4\nprint(c == Turn(mut c))\n") == "ok true")
+    check(Verdict("data N(int? A)\n{turn}bool Same(N a, int b) => a.A == b\nmut n = N(3)\nprint(Same(n, Turn(mut n.A)))\n") == "8 changed-while-held")
+    // the value a statement writes into the place the change reaches is found before the place
+    check(Verdict("mut xs = [1, 2, 3]\nxs[0] = xs.RemoveAt(2)\nxs[xs.RemoveAt(1) - 2] = xs[0]\nprint(xs)\n") == "ok true")
+    check(Verdict("mut xs = [1, 2, 3]\nprint(xs.Contains(xs.Count))\nx = xs.RemoveAt(0)\nprint(xs.Contains(x))\n") == "ok true")
+    check(Verdict("mut xs = [1, 2, 3]\nmut ys = [1, 2, 3]\nprint(xs.Contains(ys.RemoveAt(0)))\nprint(ys)\n") == "ok true")
+}
+
+test "a change of what a chain starts from is not supported, and one of another value is read (M7, N5)" {
     check(Verdict("class Bag(mut List<int> Items)\nmut List<Bag?> bs = [Bag([1, 2]), Bag([3])]\nprint(bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0) ?? false)\n") == "3 not supported")
     check(Verdict("mut List<List<int>?> ls = [[1, 2], [3]]\nprint(ls[0]?[ls.RemoveAt(1)?.Count ?? 0] ?? 0)\n") == "2 not supported")
-    // a method of a `data` value read from an item of the list, which the C# checker reads, as it copies the value (D16)
-    check(Verdict("data P(int N) \{\n    pub int Plus(int k) => N + k\n}\nmut xs = [P(1), P(2)]\nprint(xs[0].Plus(xs.RemoveAt(0).N))\nprint(xs.Count)\n") == "5 not supported")
-    check(Verdict("data P(int N) \{\n    pub int Plus(int k) => N + k\n}\nmut xs = [P(1), P(2)]\nmut ys = [P(3)]\nprint(xs[0].Plus(ys.RemoveAt(0).N))\n") == "ok true")
-    // another variable's list, a read that changes nothing and a change in a statement of its own are read; a variable without `mut`
-    // keeps the C# checker's `mut-required` of the change
-    check(Verdict("mut xs = [1, 2, 3]\nmut ys = [1, 2, 3]\nprint(xs.Contains(ys.RemoveAt(0)))\nprint(ys)\n") == "ok true")
     check(Verdict("class Bag(mut List<int> Items)\nmut List<Bag?> bs = [Bag([1, 2])]\nmut ms = [2]\nprint(bs[0]?.Items.Contains(ms.RemoveAt(0)) ?? false)\n") == "ok true")
     check(Verdict("mut List<List<int>?> ls = [[1, 2], [3]]\nmut ms = [5]\nprint(ls[0]?[ms.RemoveAt(0) - 4] ?? 0)\n") == "ok true")
     // a chain that starts at an entry of a map: a method of the entry's class, which the C# checker refuses, and a list a field of the
-    // entry holds, which it reads and stage 1 refuses as well
+    // entry holds, which it reads
     check(Verdict("class Bag(mut List<int> Items) \{\n    pub bool Has(int n) => Items.Contains(n)\n}\nmut m = Map<string, Bag?>()\nm[\"a\"] = Bag([1, 2])\nprint(m[\"a\"]?.Has(m.Remove(\"a\")?.Items.Count ?? 0) ?? false)\n") == "6 not supported")
     check(Verdict("class Bag(mut List<int> Items)\nmut m = Map<string, Bag?>()\nm[\"a\"] = Bag([1, 2])\nprint(m[\"a\"]?.Items.Contains(m.Remove(\"a\")?.Items.Count ?? 0) ?? false)\n") == "4 not supported")
     check(Verdict("class Bag(mut List<int> Items)\nmut m = Map<string, Bag?>()\nm[\"a\"] = Bag([1, 2])\nmut n = Map<string, int>()\nprint(m[\"a\"]?.Items.Contains(n.Remove(\"b\") ?? 2) ?? false)\n") == "ok true")
-    check(Verdict("mut xs = [1, 2, 3]\nprint(xs.Contains(xs.Count))\nx = xs.RemoveAt(0)\nprint(xs.Contains(x))\n") == "ok true")
-    check(Verdict("xs = [1, 2, 3]\nprint(xs.Contains(xs.RemoveAt(0)))\n") == "2 mut-required")
+}
+
+test "a path of fields stands after `mut`, and two of one value where neither is a part of the other (M7)" {
+    set = "data In(int A, int B)\ndata P(In I, List<string> L, List<string> M, P? Rest)\nvoid One(mut int a) \{\n    a = 1\n}\nvoid Two(mut int a, mut int b) \{\n    a = 1\n    b = 2\n}\nvoid Add(mut List<string> to) \{\n    to.Add(\"x\")\n}\nvoid Whole(mut P a, mut int b) \{\n    b = 3\n}\nmut p = P(In(1, 2), [\"a\"], [\"b\"], null)\n"
+    check(Verdict("{set}One(mut p.I.A)\nAdd(mut p.L)\nTwo(mut p.I.A, mut p.I.B)\nprint(p)\n") == "ok true")
+    check(Verdict("{set}Two(mut p.I.A, mut p.I.A)\nprint(p)\n") == "17 mut-at-call")
+    check(Verdict("{set}Whole(mut p, mut p.I.A)\nprint(p)\n") == "17 mut-at-call")
+    check(Verdict("{set}q = p\nOne(mut q.I.A)\nprint(q)\n") == "18 mut-required")
+    check(Verdict("{set}One(mut p.L.Count)\nprint(p)\n") == "17 mut-at-call")
+    check(Verdict("{set}Add(mut p.I.A)\nprint(p)\n") == "17 type-mismatch")
+    // a block another value may hold is copied where it is held twice, and a plain value changes in its place
+    check(Writes("{set}One(mut p.I.A)\nprint(p)\n", " @\"stage1.own.") && !Writes("data In(int A, int B)\nvoid One(mut int a) \{\n    a = 1\n}\nmut p = In(1, 2)\nOne(mut p.A)\nprint(p)\n", " @\"stage1.own."))
+    // a path held while it, a part of it or the value it is in changes, and another path of the value
+    held = "{set}int Drop(mut List<string> a) \{\n    a.Clear()\n    return 1\n}\nint Seen(List<string> a, int b) => a.Count + b\n"
+    check(Verdict("{held}print(Seen(p.L, Drop(mut p.L)))\n") == "22 changed-while-held")
+    check(Verdict("{held}print(Seen(p.L, Drop(mut p.M)))\n") == "ok true")
+    check(ErrorText("{held}print(Seen(p.L, Drop(mut p.L)))\n").StartsWith("`p.L` is still in use while the call that takes `mut p.L` runs, and a `List<string>` is not copied"))
+    // through an instance and through a value that may be `null`
+    check(Verdict("data In(int A)\nclass C(mut In I)\nvoid One(mut int a) \{\n    a = 1\n}\nc = C(In(1))\nOne(mut c.I.A)\nprint(c.I)\n") == "7 not supported")
+    check(Verdict("{set}if p.Rest != null \{\n    One(mut p.Rest.I.A)\n}\nprint(p)\n") == "18 not supported")
+    // a test of the path holds no more once the call has it
+    check(Verdict("data N(int? A)\nvoid Clear(mut int? it) \{\n    it = null\n}\nint Plus(int a) => a + 1\nmut n = N(3)\nif n.A != null \{\n    print(Plus(n.A))\n    Clear(mut n.A)\n}\nprint(n)\n") == "ok true")
+    check(Verdict("data N(int? A)\nvoid Clear(mut int? it) \{\n    it = null\n}\nint Plus(int a) => a + 1\nmut n = N(3)\nif n.A != null \{\n    Clear(mut n.A)\n    print(Plus(n.A))\n}\nprint(n)\n") == "9 not supported")
+    // a comparison shows nothing of a path its own call changed after it was read, and shows one it changed before
+    clear = "int Clear(mut int? it) \{\n    it = null\n    return 4\n}\nint Plus(int a) => a + 1\nmut int? c = 4\nmut int? d = 4\n"
+    check(Verdict("{clear}if c == Clear(mut c) \{\n    int q = c\n    print(q + (d ?? 0))\n}\n") == "9 nullable-unchecked")
+    check(Verdict("{clear}if Clear(mut c) == c \{\n    int q = c\n    print(q + (d ?? 0))\n}\n") == "ok true")
+    check(Verdict("{clear}if c == Clear(mut d) \{\n    int q = c\n    print(q + (d ?? 0))\n}\n") == "ok true")
+    // R3: a `weak` place is read as the strong value, which is no `weak` one
+    drop = "class Box(int N)\ndata Link(weak Box? To)\nvoid Drop(mut weak Box? x) \{\n    x = null\n}\nb = Box(1)\n"
+    check(Verdict("{drop}mut l = Link(b)\nDrop(mut l.To)\nprint(b.N)\n") == "8 type-mismatch")
+    check(Verdict("{drop}mut weak Box? w = b\nDrop(mut w)\nprint(b.N)\n") == "8 type-mismatch")
 }
 
 test "an error is not supported where a scan of the file finds a second, a variable named once or a function whose end is reached" {

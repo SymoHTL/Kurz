@@ -224,9 +224,10 @@ Value | Fail NewMap(Emit e, Call c) {
 // M9: the count of a map's entries, by the standard library's `MapCount`, 0 for a map without a block.
 string MapCount(Emit e, string map) => Got(e, "call i32 {Fn(e, "std.MapCount.")}(ptr {map})")
 
-// M9: whether a change of a map goes through the place: a variable that holds a map, or a field of an instance that holds one (MapOwner).
+// M9: whether a change of a map goes through the place: a variable that holds a map, a field of an instance that holds one (MapOwner), or
+// a path of fields of `data` values that ends at one (PathEnd).
 bool IsMapPlace(Emit e, Expr target) {
-    if MapOwner(e, target) != "" {
+    if MapOwner(e, target) != "" || IsMap(PathEnd(e, target)) {
         return true
     }
 
@@ -257,9 +258,7 @@ Value | Fail MapWrite(Emit e, Call c) {
     type = ListTypeOf(e, c.Args[0])
     key = KeyOfMap(e, type)
     item = ValueOfMap(e, type)
-    name = Root(c.Args[0])
-    found = Find(e, name)
-    if name != "" && found >= 0 && !e.Vars[found].Mut {
+    if ThroughFixed(e, c.Args[0]) {
         // D4, M4: the C# checker gives `assign-immutable` and reads on, so that a value or a key that is an error too gives a second
         // error, which stage 1 does not give
         mut second = false

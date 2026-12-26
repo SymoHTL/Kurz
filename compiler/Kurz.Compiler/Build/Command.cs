@@ -728,6 +728,8 @@ public static partial class Command
     /// <c>std.RunEnd.</c>; and a string's change of case in ASCII (X3), <c>std.AsciiCase.</c>, and the size of a file (S6),
     /// <c>rt.sys.FileSize.</c>; and a file and a socket as values (S2 to S5, S9, S24, S27), the functions of a handle's count, of its calls in
     /// flight, of its close and of its reader's lock, the calls of the system on it and the list of the handles of a heap (issue 799); and the
+    /// options of a socket and its bounded write that <c>std/</c> alone calls (W10, W11), <c>rt.sys.SetNoDelay.</c> and
+    /// <c>rt.sys.WriteWithin.</c>, which this program does not call (<see cref="Emitter.LibraryCalls"/>); and the
     /// lines of a file and standard input (S16, S22), <c>lines.pull</c>, <c>stdin.pull</c>, <c>read.rest</c> and the heap of standard input; and
     /// a variable of the environment, a sleep and the bytes of hexadecimal digits (S14, S28, H7), <c>rt.sys.Variable.</c>,
     /// <c>rt.common.Slept.</c> and <c>std.HexDecode.</c>; and
@@ -799,13 +801,13 @@ public static partial class Command
     /// once into that object, as Rust links a <c>std</c> it compiled once (section 2, the owner, 2026-12-13, issue 763, comment 7682210617,
     /// "Compile once, link", and for a release build as for a test build, 2026-12-14, issue 39, comment 7690979429, "Link in both, as Rust";
     /// assumed there: the spelling of the flag and of the line that names the object, and no global of the runtime made linkable): the text
-    /// is the module the object is compiled from, in which the functions the top-level code of <see cref="RuntimeHarness"/> calls, itself or through the
+    /// is the module the object is compiled from, of each function its first line alone (<see cref="WithoutBodies"/>), in which the functions the top-level code of <see cref="RuntimeHarness"/> calls, itself or through the
     /// emitter's helpers, those a program of the compiler written in Kurz calls, are defined without <c>internal</c>, so that a module of
     /// its own links to them under the same names (<see cref="Linkable"/>), and <c>kz.main</c> is declared where its definition stood, after a fifth line, <c>; object:</c>, the SHA-256
     /// of the object's bytes in 64 lowercase hexadecimal digits and the object's full path, the digest stage 1 compares with the object's
     /// bytes before each link, as rustc refuses a crate another release of it built (E0514; assumed there: the digest and its check, Q2
     /// of the reading of pull request 816's round at its default, issue 39, comment 7689935930, which the owner's answer to its Q1,
-    /// comment 7690979429, did not decide); the object is the text compiled by
+    /// comment 7690979429, did not decide); the object is the module compiled by
     /// the clang and with the options a build of this command compiles with (<see cref="Clang.Compile"/>). The first form writes the text it wrote before the second form was added, byte for byte, and a build
     /// emits the IR it emitted, its functions all <c>internal</c>.
     /// </para>
@@ -873,7 +875,7 @@ public static partial class Command
             return 1;
         }
 
-        var program = Builder.Compile(SourceText.FromString("runtime-ir", RuntimeHarness), [], Builder.CheckRuntime(target), testBuild: !release).Program
+        var program = Harness(Builder.CheckRuntime(target), testBuild: !release).Program
             ?? throw new InvalidOperationException("the compiler refused the program of runtime-ir");
         var ir = program.Ir;
         var newline = ir.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n"; // the IR ends its lines in CRLF on Windows
@@ -896,7 +898,7 @@ public static partial class Command
             }
 
             var digest = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(objectPath))); // of the bytes clang wrote
-            text = head + $"; object: {digest} {Path.GetFullPath(objectPath)}{newline}" + types + module;
+            text = head + $"; object: {digest} {Path.GetFullPath(objectPath)}{newline}" + types + WithoutBodies(module, newline);
         }
 
         try
@@ -915,6 +917,13 @@ public static partial class Command
             return 1;
         }
     }
+
+    /// <summary>
+    /// <see cref="RuntimeHarness"/> compiled as <c>kurz runtime-ir</c> compiles it, its module with the functions <c>std/</c> alone calls
+    /// (<see cref="Emitter.LibraryCalls"/>).
+    /// </summary>
+    internal static Compilation Harness(CheckedRuntime runtime, bool testBuild) =>
+        Builder.Compile(SourceText.FromString("runtime-ir", RuntimeHarness), [], runtime, testBuild, libraryCalls: true);
 
     /// <summary>
     /// The module of <see cref="RuntimeHarness"/> with the definition of <c>kz.main</c> taken out, which the compiler written in Kurz writes
@@ -945,6 +954,32 @@ public static partial class Command
         return (start, end + close.Length);
     }
 
+    /// <summary>
+    /// A module's text with the first line alone of each function it defines, up to its <c>{</c>: what the text of the second form of
+    /// <c>kurz runtime-ir</c> holds of the functions whose bodies the object holds, since the compiler written in Kurz reads that text for
+    /// every program it reads and takes nothing from a body (issue 961).
+    /// </summary>
+    internal static string WithoutBodies(string ir, string newline)
+    {
+        var text = new System.Text.StringBuilder(ir.Length / 4);
+        var close = newline + "}" + newline;
+        var from = 0;
+        while (ir.IndexOf("\ndefine ", Math.Max(from - 1, 0), StringComparison.Ordinal) is var start && start >= 0)
+        {
+            var body = ir.IndexOf('\n', start + 1) + 1;
+            var end = ir.IndexOf(close, body - newline.Length, StringComparison.Ordinal);
+            if (end < 0)
+            {
+                throw new InvalidOperationException("the module of runtime-ir holds a function without its closing brace");
+            }
+
+            text.Append(ir, from, body - from);
+            from = end + close.Length;
+        }
+
+        return text.Append(ir, from, ir.Length - from).ToString();
+    }
+
     private static int Usage1(TextWriter error)
     {
         error.Write(Usage);
@@ -955,7 +990,8 @@ public static partial class Command
     /// The module of <c>kurz runtime-ir --object</c> (section 2, the owner, 2026-12-13, "Compile once, link"): <paramref name="ir"/>, the module
     /// a build emits for <see cref="RuntimeHarness"/>, with the definition of <c>kz.main</c>, from <paramref name="start"/> to
     /// <paramref name="stop"/>, made a declaration, which the module linked to the object defines, and each function that definition calls,
-    /// and each function a helper of the emitter's that it reaches through such helpers calls (<see cref="IsHelper"/>), defined without
+    /// and each function a helper of the emitter's that it reaches through such helpers calls (<see cref="IsHelper"/>), and those of
+    /// <see cref="Emitter.LibraryCalls"/>, defined without
     /// <c>internal</c>, so that the other module links to it by its name, which carries the line of its declaration. Every
     /// other function and global keeps its linkage, so that the optimiser of a release build drops and inlines them inside the object as a
     /// build does, but for <c>@kz.cpu</c>, the word of the CPU's features (R18), which the test of an intrinsic's class in a program of the
@@ -968,6 +1004,7 @@ public static partial class Command
         // a function that kz.main reaches through a helper of the emitter's, the release of a list, its text or the room of an item
         // added, is one a program of the compiler written in Kurz calls itself: each helper reached is walked for what it calls
         var definitions = InternalDefinition().Matches(ir).ToDictionary(m => m.Groups["name"].Value, m => m.Index, StringComparer.Ordinal);
+        called.UnionWith(definitions.Keys.Where(d => Emitter.LibraryCalls.Any(n => d.StartsWith($"\"rt.sys.{n}.", StringComparison.Ordinal))));
         var helpers = new Queue<string>(called.Where(IsHelper));
         while (helpers.TryDequeue(out var helper))
         {

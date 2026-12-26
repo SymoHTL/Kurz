@@ -121,6 +121,10 @@ Value | Fail Load(Emit e, Name n) {
         // K7: a field of the instance by its name alone (`knowledge/a-name-without-a-variable-may-be-a-field.md`)
         Readable(e, n.Id, n.Line)
         self = This(e)
+        if Hidden(e, e.Class, TheRecord(e, e.Class).Fields[field]) {
+            return Fail(n.Line, "not-visible", NotVisible(e.Class, n.Id))
+        }
+
         if !IsClass(e, self.Type) {
             // D16: a field of the `data` value a method runs on, read from it as a member of a `data` value is, in a `mut` method with a
             // count of its own (Placed)
@@ -143,6 +147,10 @@ Value | Fail Load(Emit e, Name n) {
         }
 
         if e.RecordAt.ContainsKey(n.Id) && TheRecord(e, n.Id).Fields.Count == 0 && !TheRecord(e, n.Id).Class {
+            if IsKin(e, RecordType(n.Id)) {
+                return Value(RecordType(n.Id), Unit(n.Id), true)
+            }
+
             return Value(RecordType(n.Id), "zeroinitializer", true)
         }
 
@@ -219,8 +227,8 @@ Value | Fail Load(Emit e, Name n) {
 // duration, `TotalSeconds` and its siblings and `WholeNanoseconds`, any other member of a duration or a timestamp `unknown-name`;
 // `Elapsed` of an `instant` (T36), `Pointer` and `Count` of a list, `Count` of a map, `Pointer` and `Bytes` of a string are read by
 // MemberOfValue (M9, R10, X1), and a member of a value of another type is not. No count is taken of the field read, which borrows its value as a parameter and a loop's variable
-// do (R1): nothing changes the variable it is read from while the statement uses it, since stage 1 reads a `mut` argument only
-// where the statement's expression names its variable nowhere else (MutArgument), a method changes the fields of its
+// do (R1): nothing changes the variable it is read from while the statement uses it, since a change of it
+// while the expression holds what it read is `changed-while-held` (M7, NothingHeld), a method changes the fields of its
 // instance and no variable, a field of an instance being read by `InstanceField`, whose read takes a count that the statement's
 // region holds, and stage 1 refuses an assignment of that variable, and a `mut` argument of it, and a change of a list it holds,
 // in an arm of a postfix `else` inside the expression that read it (ArmAssigns, M7); a `data` value is a structure in its

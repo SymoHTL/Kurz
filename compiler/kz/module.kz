@@ -340,6 +340,10 @@ void | Fail NameAllowed(Emit e, string id, int line) {
         return Unsupported(line, "a variable named as a function")
     }
 
+    if InPrelude(id) {
+        return Fail(line, "redeclared", "`{id}` is a type of `std/` every file sees (W1, V9)")
+    }
+
     if IsUpper(id.Bytes[0]) {
         return Unsupported(line, "a variable whose name starts with a capital")
     }
@@ -371,7 +375,7 @@ void | Fail Fresh(Emit e, string id, int line) {
         return Fail(line, "redeclared", "`{id}` is declared already (V9)")
     }
 
-    if e.InFunction && e.TopNames.ContainsKey(id) {
+    if e.InFunction && e.TopNames.ContainsKey(id) && !InStd(e.Files, line) {
         return Fail(line, "redeclared", "`{id}` is a top-level variable, whose name a top-level function cannot declare (F16)")
     }
 

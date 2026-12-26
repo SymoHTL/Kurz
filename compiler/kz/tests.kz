@@ -213,7 +213,7 @@ test "an error of a program of several files stands at the line of its own file,
     check(named.StartsWith("b.kz 2 syntax: ") && named.Contains(" line 1 of a.kz"))
     check(VerdictOfAll(["print(1)\nint F(int n) => n\n", "int F(int m) => m\n"]).StartsWith("b.kz 1 duplicate-function: "))
     check(VerdictOfAll(["print(C().N)\n", "class C(int N) \{\n    C() : this(1) \{\n    }\n}\n"]).Contains(" at line 2 of b.kz has no `pub`"))
-    check(Lined([FilePart("t.kz", 1)], 7) == "line 7")
+    check(Lined([FilePart("t.kz", 1, false)], 7) == "line 7" && Lined([FilePart("t.kz", 1, false), FilePart("std.kz", 9, true)], 7) == "line 7")
     check(VerdictOfAll(["print(1)\n", "int F() \{\n    x = 1\n    return 2\n}\n"]).StartsWith("b.kz 2 unused-variable: "))
     // a second error in another file, which the C# compiler gives too (Alone)
     check(VerdictOfAll(["print(missing)\n", "int F() \{\n    return 2\n}\n"]).StartsWith("a.kz 1 unknown-name: "))

@@ -52,18 +52,17 @@ test "the bytes of a string and a sum of time values pick among the functions of
     check(Verdict("{of}print(Of(1s - t))\n") == "8 type-mismatch")
 }
 
-test "an arm of an else names what its call takes as mut, where the call is the statement's whole value (M7, O5)" {
-    more = "a `mut` argument of a call inside a larger expression that names its variable once more, or may"
+test "an arm of an else names what its call takes as mut (M7, O5)" {
     step = "data Bad(int N)\nint | Bad Step(mut int at) \{\n    at = at + 1\n    if at > 5 \{\n        return Bad(at)\n    }\n    return at\n}\nmut p = 1\n"
     check(Verdict("{step}a = Step(mut p) else \{ Bad b => p }\nprint(a + p)\n") == "ok true")
     check(Verdict("{step}p = Step(mut p) else \{ Bad b => p }\nprint(p)\n") == "ok true")
     check(Verdict("{step}int F() \{\n    mut q = 1\n    return Step(mut q) else \{ Bad b => q }\n}\np = F()\nprint(p)\n") == "ok true")
-    check(Said("{step}a = 1 + (Step(mut p) else \{ Bad b => p })\nprint(a)\n") == more)
+    check(Verdict("{step}a = 1 + (Step(mut p) else \{ Bad b => p })\nprint(a)\n") == "ok true")
 }
 
 test "a method takes a mut argument beside a value copied out of it, and not one it borrows (M7, R1)" {
     pen = "class Pen(string Name) \{\n    pub int Set(int at, mut List<int> all) \{\n        all.Clear()\n        return at\n    }\n    pub int Turn(mut Pen other) \{\n        other = Pen(\"b\")\n        return Name.Bytes.Count\n    }\n    pub int Run() \{\n        mut ys = [1, 2]\n        a = Set(ys[1], mut ys)\n        return a + ys.Count\n    }\n}\nint Cut(string s, mut List<string> all) \{\n    all.Clear()\n    return s.Bytes.Count\n}\nmut p = Pen(\"a\")\nmut q = Pen(\"c\")\nmut xs = [1, 2]\nmut ss = [\"a\"]\n"
     check(Verdict("{pen}n = p.Set(xs[0] + xs.Count, mut xs)\nm = p.Turn(mut q)\nprint(n + m + p.Run())\nss.Add(q.Name)\n") == "ok true")
-    check(Said("{pen}n = p.Turn(mut p)\nprint(n)\n") == "a `mut` argument of a call inside a larger expression that names its variable once more, or may")
-    check(Said("{pen}n = Cut(ss[0], mut ss)\nprint(n)\n") == "a `mut` argument whose variable another argument of the call names")
+    check(ErrorText("{pen}n = p.Turn(mut p)\nprint(n + xs.Count + ss.Count)\nprint(q.Name)\n").StartsWith("`p` is still in use while the call that takes `mut p` runs, and a `Pen` is not copied"))
+    check(ErrorText("{pen}n = Cut(ss[0], mut ss)\nprint(n + xs.Count)\nprint(q.Name)\nprint(p.Name)\n").StartsWith("an item of `ss` is still in use while the call that takes `mut ss` runs, and a `string` is not copied"))
 }

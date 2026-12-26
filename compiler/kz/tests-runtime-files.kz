@@ -19,7 +19,8 @@ test "a `mut` parameter of every other type is the caller's place too, and what 
 
 test "a `mut` argument is a variable of the parameter's own type (M7, T1)" {
     check(Verdict("void Set(mut int? at) \{\n    at = 1\n}\nmut n = 4\nSet(mut n)\n") == "5 type-mismatch" && Verdict("void Set(mut long at) \{\n    at = 1\n}\nmut n = 4\nSet(mut n)\n") == "5 type-mismatch")
-    check(Said("class B(int N)\nvoid Drop(mut weak B? w) \{\n    w = null\n}\nb = B(1)\nmut weak B? x = b\nDrop(mut x)\n") == "a `weak` reference as a `mut` argument or parameter (R3, M7)")
+    // R3: a `weak` place is read as the strong `B?`, which is no `weak B?`
+    check(Verdict("class B(int N)\nvoid Drop(mut weak B? w) \{\n    w = null\n}\nb = B(1)\nmut weak B? x = b\nDrop(mut x)\n") == "7 type-mismatch")
 }
 
 test "a statement may start with Ptr<T>, a write through the pointer it gives (R10, R14)" {
@@ -27,29 +28,24 @@ test "a statement may start with Ptr<T>, a write through the pointer it gives (R
     check(Verdict("void Set(byte* p) \{\n    raw \{\n        Ptr<long>(p)\n    }\n}\nprint(1)\n") == "3 not supported")
 }
 
-test "a `mut` argument stands in an expression that names its variable nowhere else (M7)" {
+test "a `mut` argument stands in an expression that names its variable before, beside and after it (M7)" {
     step = "int Step(mut int at) \{\n    at = at + 1\n    return at\n}\nint Sum(int a, int b) => a + b\nmut p = 1\nmut q = 1\n"
-    more = "a `mut` argument of a call inside a larger expression that names its variable once more, or may"
-    check(Verdict("{step}x = Sum(Step(mut p), Step(mut q))\nprint(x)\n") == "ok true")
-    check(Said("{step}x = Sum(Step(mut p), Step(mut p))\nprint(x)\n") == more)
-    check(Said("{step}x = p + Step(mut p)\nprint(x)\n") == more)
-    check(Said("{step}x = Step(mut p) + p\nprint(x)\n") == more)
-    check(Said("{step}p = 1 + Step(mut p)\nprint(p)\n") == more)
-    check(Said("{step}print(\"\{Step(mut p)}\")\n") == more)
-    check(Said("{step}for i in 0..<Step(mut p) \{\n    print(i)\n}\n") == more)
-    // an arm of an `else` in a larger expression names the variable in no statement, a write of another one, a declaration and an `if` among them
+    for said in ["Sum(Step(mut p), Step(mut q))", "Sum(Step(mut p), Step(mut p))", "p + Step(mut p)", "Step(mut p) + p"] {
+        check(Verdict("{step}x = {said}\nprint(x + q)\n") == "ok true")
+    }
+
+    check(Verdict("{step}p = 1 + Step(mut p)\nprint(p + q)\n") == "ok true")
+    check(Verdict("{step}print(\"\{Step(mut p)}\{q}\")\n") == "ok true")
+    check(Verdict("{step}for i in q..<Step(mut p) \{\n    print(i)\n}\n") == "ok true")
+    // the arms of an `else` in a larger expression name the variable, or name it nowhere
     take = "data Bad(int N)\nint Same(int n) => n\nint | Bad Take(mut int at) \{\n    at = at + 1\n    return at > 9 ? Bad(at) : at\n}\nmut p = 1\nmut q = 1\n"
-    for held in ["q = 2", "int r = q\n        print(r)", "if q > 1 \{\n            q = 3\n        } else \{\n            print(q)\n        }"] {
+    for held in ["q = 2", "int r = q\n        print(r)", "if q > 1 \{\n            q = 3\n        } else \{\n            print(q)\n        }", "p = 2", "q = p", "int r = p\n        print(r)", "if p > 1 \{\n            print(1)\n        }"] {
+        check(Verdict("{take}x = Take(mut p) else \{\n    Bad => \{\n        {held}\n        Same(0)\n    }\n}\nprint(x)\nprint(q)\n") == "ok true")
         check(Verdict("{take}x = 0 + (Take(mut p) else \{\n    Bad => \{\n        {held}\n        Same(0)\n    }\n})\nprint(x)\nprint(q)\n") == "ok true")
     }
 
-    for held in ["p = 2", "q = p", "int r = p\n        print(r)", "if q > 1 \{\n            print(1)\n        } else \{\n            print(p)\n        }", "if p > 1 \{\n            print(1)\n        }"] {
-        check(Verdict("{take}x = Take(mut p) else \{\n    Bad => \{\n        {held}\n        Same(0)\n    }\n}\nprint(x)\nprint(q)\n") == "ok true")
-        check(Said("{take}x = 0 + (Take(mut p) else \{\n    Bad => \{\n        {held}\n        Same(0)\n    }\n})\nprint(x)\nprint(q)\n") == more)
-    }
-
     // an expression of an `if` is none of its block's statements
-    check(Said("{step}if Step(mut p) > 1 \{\n    for i in 0..<Step(mut p) \{\n        print(i)\n    }\n}\n") == more)
+    check(Verdict("{step}if Step(mut p) > q \{\n    for i in 0..<Step(mut p) \{\n        print(i)\n    }\n}\n") == "ok true")
 }
 
 test "a `static mut` variable is no `mut` argument (R13)" {

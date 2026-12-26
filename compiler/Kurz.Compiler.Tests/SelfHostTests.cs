@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1163;
+    private static readonly int Floor = 1301;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -1269,6 +1269,158 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         """;
 
     /// <summary>
+    /// D6, D16, R1: a program stage 1 builds lets go once of every value of a <c>data</c> type that derives from another, and of every
+    /// string its fields and its base's hold, under the fenced allocator and behind the count, as
+    /// <see cref="A_program_stage_1_builds_lets_go_of_every_instance_of_a_derived_class_once"/> holds it for the classes: one held as its base by a
+    /// variable, by an item, a field, a case, a map's value and a value that may be <c>null</c>, copied whole by <c>with</c>, whose copy computes the
+    /// fields of the body again, and by a <c>mut</c> method that finds another holder, taken by an arm of its type, shown, compared, and the constant
+    /// of a type without fields among them; thirty rounds under the fence and three hundred behind the count, and this compiler's program of
+    /// it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_value_of_a_derived_data_type_once()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 901), ("counted", ListTests.Bytes(), 300, 9025) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(DataHeirs(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("data-heirs.kz", DataHeirs(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 9025"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-data-heirs"))));
+    }
+
+    private static string DataHeirs(int rounds) => $$"""
+        data Animal(string Name) {
+            pub virtual string Sound() => Grown("s", 18)
+            pub virtual mut void Rename(string to) {
+                Name = to
+            }
+
+            pub int Loud() => Size(Sound()) + Size(Name)
+        }
+
+        data Dog(string Bark) : Animal {
+            pub string Tag = "{Bark}{Name}"
+            pub override string Sound() => "{Bark}{Name}"
+            pub override mut void Rename(string to) {
+                Name = "{to}{to}"
+                Bark = to
+            }
+        }
+
+        data Pup(Animal? Toy, List<string> Marks) : Dog
+        data Cat : Animal
+        data Pen(Animal First, Animal? Second)
+        data Sign
+        data Stop : Sign
+        data Named(string Text) : Sign
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(string s) => s.Bytes.Count / 262144
+
+        Animal Pick(int n) {
+            if n % 3 == 0 {
+                return Dog(Grown("d", 18), Grown("b", 18))
+            }
+
+            if n % 3 == 1 {
+                return Pup(Grown("p", 18), Grown("q", 18), Cat(Grown("t", 18)), [Grown("m", 18), "n"])
+            }
+
+            return Cat(Grown("c", 18))
+        }
+
+        Animal? Maybe(int n) {
+            if n % 4 == 0 {
+                return null
+            }
+
+            return Pick(n)
+        }
+
+        Animal | string Either(int n) {
+            if n % 2 == 0 {
+                return Grown("e", 18)
+            }
+
+            return Pick(n)
+        }
+
+        Sign Shown(int n) {
+            if n % 3 == 0 {
+                return Sign
+            }
+
+            if n % 3 == 1 {
+                return Stop
+            }
+
+            return Named(Grown("i", 18))
+        }
+
+        mut round = 0
+        mut kept = 0
+        while round < {{rounds}} {
+            mut Animal a = Pick(round)
+            held = a
+            kept = kept + a.Loud()
+            a.Rename(Grown("r", 18))
+            kept = kept + a.Loud() + held.Loud()
+            a = a with { Name = Grown("w", 18) }
+            kept = kept + Size("{a}{held}")
+            mut all = [a, Pick(round + 1), held]
+            all.Add(Pick(round + 2))
+            all.RemoveAt(0)
+            all[0] = Cat(Grown("x", 18))
+            for x in all {
+                match x {
+                    Pup p => kept = kept + Size(p.Marks[0]) + (p.Toy?.Loud() ?? 0)
+                    Dog d => kept = kept + Size(d.Tag)
+                    Animal o => kept = kept + o.Loud()
+                }
+            }
+
+            p = Pen(a, Maybe(round))
+            q = p with { Second = Pick(round) }
+            kept = kept + Size(q.Second?.Name ?? "") + Size(p.Second?.Sound() ?? "")
+            match Either(round) {
+                Animal b => kept = kept + b.Loud()
+                string s => kept = kept + Size(s)
+            }
+
+            mut byName = Map<string, Animal>()
+            byName["a"] = a
+            byName["a"] = Pick(round)
+            byName["b"] = held
+            byName.Remove("b")
+            kept = kept + Size(byName["a"]?.Name ?? "")
+            if Pick(round) == Pick(round) {
+                kept = kept + 1
+            }
+
+            if Pick(round) == Pick(round + 1) {
+                kept = kept + 1000000
+            }
+
+            mut signs = [Shown(round), Shown(round + 1), Stop]
+            signs.Add(Shown(round + 2))
+            signs.RemoveAt(0)
+            kept = kept + Size("{signs}")
+            round = round + 1
+        }
+
+        print(kept)
+        """;
+
+    /// <summary>
     /// F7, F11, F15, R1: a program stage 1 builds lets go once of every block of the variables a lambda takes, and of every string, instance
     /// and function in one, under the fenced allocator and behind the count: a lambda given to a call, one a function gives back, a chain of
     /// them, one that takes <c>this</c>, one an item of a list, a map's value and a field of a <c>data</c> value hold and lose, and one that
@@ -1833,6 +1985,149 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         mut kept = 0
         while round < {{rounds}} {
             kept = kept + Pass(round)
+            round = round + 1
+        }
+
+        print(kept)
+        """;
+
+    /// <summary>
+    /// M7, M3, R1: a program stage 1 builds lets go once of every value a call that takes a place as <c>mut</c> reads, changes or leaves,
+    /// under the fenced allocator and behind the count: paths of fields from a variable and from a <c>mut</c> parameter, two and three
+    /// paths of one block that another variable or a field of an instance holds too, a path whose block an argument beside it gives
+    /// another holder, a new string made from the variable before the call changes it, an <c>else</c> whose arm reads the variable, a
+    /// <c>match</c> on a value its arm changes, and an item, an entry and a field given a value whose making changes the list, the map or the
+    /// block they stand in, and a list changed at the end of a path whose block another variable holds, or
+    /// through a value that may be <c>null</c>, after a test and after <c>?.</c>; thirty rounds under the fence and three hundred behind the count, and this compiler's program of it prints the
+    /// same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_once_of_every_value_beside_a_change_by_a_mut_argument()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 1980), ("counted", ListTests.Bytes(), 300, 19800) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Changes(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("changes.kz", Changes(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 19800"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-changes"))));
+    }
+
+    private static string Changes(int rounds) => $$"""
+        data Plain(int N, List<string> Names)
+
+        data Node(int N, List<string> Names, List<string> More, Plain In, Node? Rest)
+
+        data Bad(string Text)
+
+        class Keep(mut Node Held)
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        int Size(string s) => s.Bytes.Count / 262144
+
+        int Sizes(List<string> of) {
+            mut all = 0
+            for one in of {
+                all = all + Size(one)
+            }
+
+            return all
+        }
+
+        int Put(mut List<string> to, string one) {
+            to.Add(one)
+            return to.Count
+        }
+
+        int Both(mut List<string> left, mut List<string> right, mut int count, int more) {
+            left.Add(Grown("l", 18))
+            right[0] = Grown("r", 18)
+            count = count + more
+            return Sizes(left) + Sizes(right)
+        }
+
+        int Store(Keep to, Node one) {
+            to.Held = one
+            return 1
+        }
+
+        int Passed(mut Node it) {
+            n = Put(mut it.In.Names, Grown("p", 18)) + Put(mut it.Names, Grown("q", 18))
+            it.N = it.N + n
+            return n
+        }
+
+        string Turned(mut string it) {
+            it = Grown("t", 18)
+            return it
+        }
+
+        string | Bad Tried(mut string it, bool good) {
+            it = Grown("u", 18)
+            if good {
+                return it
+            }
+
+            return Bad(it)
+        }
+
+        int Joined(string a, string b) => Size(a) + Size(b)
+
+        mut round = 0
+        mut kept = 0
+        while round < {{rounds}} {
+            same = [Grown("a", 18)]
+            mut x = Node(1, same, same, Plain(2, same), null)
+            first = x
+            kept = kept + Both(mut x.Names, mut x.More, mut x.N, Put(mut x.In.Names, Grown("b", 18)))
+            kept = kept + Sizes(first.Names) + Sizes(x.In.Names) + x.N
+            second = x
+            k = Keep(x)
+            kept = kept + Both(mut x.Names, mut x.In.Names, mut x.In.N, Store(k, x)) + Sizes(k.Held.Names) + Sizes(second.More)
+            kept = kept + Passed(mut x) + Sizes(x.Names) + x.N + x.In.N
+            mut s = Grown("c", 18)
+            kept = kept + Joined("{s}!", Turned(mut s)) + Joined(s.Trim(), Turned(mut s)) + Joined(Turned(mut s), s)
+            kept = kept + Size(Tried(mut s, true) else { Bad b => s }) + Size(Tried(mut s, false) else { Bad b => s })
+            match s {
+                "z" => kept = kept + 1
+                else => {
+                    Turned(mut s)
+                    kept = kept + Size(s)
+                }
+            }
+
+            mut xs = [Grown("d", 18), Grown("e", 18)]
+            xs[Put(mut xs, Grown("f", 18)) - 3] = xs[1]
+            kept = kept + Sizes(xs) + Size("{xs}{xs.RemoveAt(0)}")
+            mut m = Map<string, string>()
+            m["a"] = Grown("g", 18)
+            m["b"] = m.Remove("a") ?? ""
+            k.Held = Node(Put(mut xs, m["b"] ?? ""), xs, xs, x.In, k.Held)
+            kept = kept + Sizes(k.Held.Names) + m.Count
+            after = x
+            x.In.Names.Add(Grown("v", 18))
+            x.Names.Insert(0, x.In.Names[0])
+            x.Names[0] = Grown("w", 18)
+            x.Names.Sort()
+            x.More.RemoveAt(0)
+            kept = kept + Sizes(x.In.Names) - Sizes(after.In.Names) + Sizes(x.Names) - Sizes(after.Names) + Sizes(after.More) - Sizes(x.More)
+            mut Node? maybe = x
+            maybe.Names.Add(Grown("y", 18))
+            kept = kept + Sizes(maybe.Names) - Sizes(x.Names)
+            mut Node? asked = maybe
+            asked?.Rest?.Names.Add(Grown("z", 18))
+            asked?.In.Names.Add(Grown("z", 18))
+            front = asked?.Names.RemoveAt(0) ?? ""
+            asked?.Names.Insert(0, front)
+            kept = kept + Sizes(asked?.In.Names ?? []) - Sizes(maybe.In.Names)
             round = round + 1
         }
 
@@ -2917,7 +3212,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         Directory.CreateDirectory(directory);
         try
         {
-            var harness = Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: true).Program!;
+            var harness = Command.Harness(runtime, testBuild: true).Program!;
             var newline = harness.Ir.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
             var head = string.Concat(File.ReadAllLines(stage1.TestIr).Take(4).Select(l => l + newline)) + $"; types: {string.Join(' ', harness.Types)}{newline}";
             var runtimeIr = Path.Combine(directory, "runtime.ll");
@@ -3045,7 +3340,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// Section 2 (issue 763): <c>stage1 ir</c> writes the IR of the module stage 1 makes of a program, nothing joined or linked to it,
     /// which is what <c>stage1 build</c> hands clang where the runtime's text names an object; it refuses a command line without a file,
-    /// without <c>--runtime</c>, without <c>-o</c> or with a <c>--folder</c> that has no name with its usage, and a text <c>kurz runtime-ir</c> did not write with the lines of
+    /// without <c>--runtime</c>, without <c>-o</c> or with a <c>--folder</c> that has no name or a <c>--std</c> that names no file with its usage, and a text <c>kurz runtime-ir</c> did not write with the lines of
     /// the failure, as <c>stage1 build</c> does (the command and its spelling <i>(assumed)</i>).
     /// </summary>
     [Fact]
@@ -3062,12 +3357,12 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             Assert.Contains(ir, l => l.StartsWith("define void @kz.main() ", StringComparison.Ordinal));
             Assert.Contains(ir, l => l.StartsWith("declare void @\"rt.common.Print.", StringComparison.Ordinal));
             Assert.DoesNotContain(ir, l => l.StartsWith("; build: ", StringComparison.Ordinal) || l.StartsWith("define i32 @main(", StringComparison.Ordinal));
-            string[][] lacking = [["ir", "--runtime", stage1.TestIr, "-o", output], ["ir", "program.kz", "-o", output], ["ir", "program.kz", "--runtime", stage1.TestIr], ["ir", "--folder", "=program.kz", "program.kz", "--runtime", stage1.TestIr, "-o", output]];
+            string[][] lacking = [["ir", "--runtime", stage1.TestIr, "-o", output], ["ir", "program.kz", "-o", output], ["ir", "program.kz", "--runtime", stage1.TestIr], ["ir", "--folder", "=program.kz", "program.kz", "--runtime", stage1.TestIr, "-o", output], ["ir", "program.kz", "--runtime", stage1.TestIr, "-o", output, "--std"]];
             foreach (var words in lacking)
             {
                 var (code, written, error) = Processes.Capture(stage1.Executable, words, directory, CheckLimit);
                 Assert.Equal((1, ""), (code, written));
-                Assert.Contains(Toolchain.Lines(error), l => l.EndsWith("stage1 ir [--release] [--allow <grant>]... [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>", StringComparison.Ordinal));
+                Assert.Contains(Toolchain.Lines(error), l => l.EndsWith("stage1 ir [--release] [--allow <grant>]... [--std <std.kz>] [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>", StringComparison.Ordinal));
             }
 
             File.WriteAllText(Path.Combine(directory, "other.ll"), "define void @f() {\n}\n");
@@ -3315,7 +3610,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             var differences = new string?[programs.Length];
             Parallel.For(0, programs.Length, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, i =>
             {
-                var allow = i == 0 ? [] : Allow(programs[i][0]);
+                string[] allow = i == 0 ? [] : [.. Std, .. Allow(programs[i][0])];
                 differences[i] = IrDifference(i == 0 ? Stage1.SourcePath : programs[i][0], Ir(stage1.Executable, programs[i], allow, $"stage1-{i}.ll"), Ir(stage2, programs[i], allow, $"stage2-{i}.ll"));
             });
             var failures = differences.OfType<string>().ToList();
@@ -3483,7 +3778,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         var verdicts = new Dictionary<string, Checked>(StringComparer.Ordinal);
         foreach (var chunk in cases.GroupBy(c => string.Join(' ', Allow(c)), StringComparer.Ordinal).SelectMany(g => g.Chunk(Chunk)))
         {
-            string[] words = ["check", "--runtime", stage1.TestIr, .. Allow(chunk[0]), .. chunk];
+            string[] words = ["check", "--runtime", stage1.TestIr, .. Std, .. Allow(chunk[0]), .. chunk];
             var (code, written, error) = OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64
                 ? Processes.Capture("/bin/sh", ["-c", "ulimit -s 1024 && exec \"$@\"", "sh", stage1.Executable, .. words], CorpusDirectory, CheckLimit)
                 : Processes.Capture(stage1.Executable, words, CorpusDirectory, CheckLimit);
@@ -3520,6 +3815,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
         return verdicts;
     }
+
+    /// <summary>W1: the option that hands stage 1 the source of <c>std/</c>, whose types of the prelude a case may name.</summary>
+    private static readonly string[] Std = ["--std", Path.Combine(CorpusTests.Root, "std", "std.kz")];
 
     /// <summary>R7: the grants a case's header names, each as an option <c>--allow</c> of stage 1's command, which reads no header.</summary>
     private static string[] Allow(string relativePath) =>
@@ -3593,7 +3891,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         try
         {
             var executable = Path.Combine(directory, OperatingSystem.IsWindows() ? "program.exe" : "program");
-            string[] arguments = ["build", .. release ? ["--release"] : Array.Empty<string>(), relativePath, "--runtime", release ? stage1.ReleaseIr : stage1.TestIr, .. Allow(relativePath), "-o", executable];
+            string[] arguments = ["build", .. release ? ["--release"] : Array.Empty<string>(), relativePath, "--runtime", release ? stage1.ReleaseIr : stage1.TestIr, .. Std, .. Allow(relativePath), "-o", executable];
             var (built, _, refused) = Processes.Capture(stage1.Executable, arguments, CorpusDirectory, BuildLimit);
             if (built != 0)
             {

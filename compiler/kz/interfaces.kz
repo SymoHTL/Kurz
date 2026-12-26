@@ -438,6 +438,10 @@ List<Type> Shared(Emit e, Type one, Type two) {
 // is one of it, else the path goes to `other`: its table is compared with that of each class of the program both types can hold (Shared),
 // the way the C# emitter's `FaceArm` finds an interface's, so that no table holds a word for its base.
 Value Narrowed(Emit e, Value v, Type type, string other) {
+    if IsKin(e, v.Type) {
+        return KinNarrowed(e, v, type, other)
+    }
+
     table = Got(e, "extractvalue {Ir(v.Type)} {v.Ir}, 1")
     mut holds = "false"
     mut found = "null"

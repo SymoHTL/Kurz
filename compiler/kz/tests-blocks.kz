@@ -1,0 +1,70 @@
+// A string over several lines and a raw literal (L13, L15, L20).
+
+// The parts of the literal on line 1 that the text starts with, a hole as `<LINE:SOURCE>`, with the count of its line ends and the text
+// after it; or the line and the id of its error.
+string PartsOf(string text) {
+    source = text.Bytes
+    read = LexLiteral(source, 0, 1) else {
+        Fail f => return "{f.Line} {(f.Id == "" ? "not supported" : f.Id)}"
+    }
+
+    mut shown = ""
+    for p in read.Parts {
+        part = string.FromUtf8Lossy(p.Text)
+        if p.Hole {
+            shown = "{shown}<{p.Line}:{part}>"
+        } else {
+            shown = "{shown}{part}"
+        }
+    }
+
+    return "{shown}|{read.Lines}|{Cut(source, read.End + 1, source.Count)}"
+}
+
+test "a block's text loses the indentation of its closing line, the line ends beside its quotes and no other (L13)" {
+    check(PartsOf("\"\"\"\n    a\n      b\n    \"\"\")\n") == "a\n  b|3|)\n")
+    check(PartsOf("\"\"\"\n\"\"\"") == "|1|" && PartsOf("\"\"\"\n\n\"\"\"") == "|2|")
+    check(PartsOf("\"\"\"\n  a\n \n\n  b\n  \"\"\"") == "a\n\n\nb|5|")
+    check(PartsOf("\"\"\" \t\r\n\ta \r\r\n\t\"\"\"") == "a |2|")
+    check(PartsOf("\"\"\"\na \"\"b\"\" \"\n\"\"\"") == "a \"\"b\"\" \"|2|")
+}
+
+test "a block of another shape is an error at its own line (L13, L16)" {
+    check(PartsOf("\"\"\"\n    a\n   b\n    \"\"\"") == "3 block-indentation" && PartsOf("\"\"\"\n\ta\n    b\n\t\"\"\"") == "3 block-indentation")
+    check(PartsOf("\"\"\"abc\"\"\"") == "1 syntax" && PartsOf("\"\"\"\"\n    a\n    \"\"\"\"") == "1 syntax")
+    check(PartsOf("\"\"\"") == "1 syntax" && PartsOf("\"\"\"\n") == "1 syntax" && PartsOf("\"\"\"\na\nb") == "1 syntax")
+    check(PartsOf("\"\"\"\na\nb \"\"\"\n") == "3 syntax")
+    check(PartsOf("\"\"\"\na\nb\\q\n\"\"\"") == "3 unknown-escape" && PartsOf("\"\"\"\na\\\n\"\"\"") == "2 unknown-escape")
+}
+
+test "a block's holes and escapes are those of a literal, each hole on its own line (L15, L6)" {
+    check(PartsOf("\"\"\"\n  a\{x}\n  \{y + 1}\\n\\\{z}\n  \"\"\"") == "a<2:x>\n<3:y + 1>\n\{z}|3|")
+    check(PartsOf("\"\"\"\na\n\{x\n\"\"\"") == "3 syntax" && PartsOf("\"\"\"\n\{ }\n\"\"\"") == "2 syntax")
+    check(PartsOf("\"\"\"\n\{F(\"}\")}\n\"\"\"") == "2 not supported")
+    check(Verdict("print(\"\"\"\n    a\n    \{missing}\n    \"\"\")\n") == "3 unknown-name" && Verdict("print(\"\"\"\n    a\n    \"\"\")\nprint(missing)\n") == "4 unknown-name")
+}
+
+test "a raw literal and a raw block hold their text as it is written (L20)" {
+    check(PartsOf("r\"\\d\{2}\" x") == "\\d\{2}|0| x" && PartsOf("r\"\"") == "|0|")
+    check(PartsOf("r#\"say \"hi\"\"#)") == "say \"hi\"|0|)" && PartsOf("r##\"a \"# b\"##") == "a \"# b|0|")
+    check(PartsOf("r\"\"\"\n  \{a}\\n\n  \"\"\"") == "\{a}\\n|2|")
+    check(PartsOf("r\"a\nb\"") == "1 syntax" && PartsOf("r##\"a\"#") == "1 syntax" && PartsOf("r\"\"\"a\"\"\"") == "1 syntax")
+    mut most = ""
+    for i in 0..<255 {
+        most = "{most}#"
+    }
+
+    check(PartsOf("r{most}\"a\"{most}") == "a|0|" && PartsOf("r{most}#\"a\"{most}#") == "1 syntax")
+}
+
+test "a raw literal stands in a hole, a block does not, and an r is a name elsewhere (L20, L6)" {
+    check(Verdict("print(\"\{r\"a}b\"}\")\nr = 3\nprint(r)\nr1 = r\"a\"\nprint(\"\{r}\{r1}\")\n") == "ok true")
+    check(Verdict("print(\"\{\"\"\"}\")\n") == "1 not supported")
+    check(Verdict("test r\"\\d\" \{\n    check(true)\n}\n") == "ok true" && Verdict("test \"\"\"\n    a\n    \"\"\" \{\n    check(true)\n}\n") == "1 syntax")
+    check(Verdict("raw \{\n    asm(r\"nop\")\n}\n") == "2 not supported" && Verdict("raw \{\n    asm(\"\"\"\n        nop\n        \"\"\")\n}\n") == "2 not supported")
+}
+
+test "a block without a hole stands in a keyword's template, and one with a hole is not read there (J10)" {
+    check(Verdict("keyword tell <int n> \{\n    print(r\"\"\"\n        a\n        \"\"\")\n    print(n)\n}\ntell 1\n") == "ok true")
+    check(Verdict("keyword tell <int n> \{\n    print(\"\"\"\n        \{n}\n        \"\"\")\n}\ntell 1\n") == "2 not supported")
+}

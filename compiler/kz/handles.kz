@@ -232,9 +232,9 @@ List<Expr> RestOf(Call m) {
 
 // The arguments of a member of a handle or of its type, each as the IR of a value of its parameter's type, matched with the parameters as
 // those of a function of the file are (Arranged); a `mut` parameter's is the address of the variable's place.
-List<string> | Fail HandleArguments(Emit e, Call m, List<Param> parameters, bool whole) {
+List<string> | Fail HandleArguments(Emit e, Call m, List<Param> parameters) {
     f = Function(0, VoidType(), "", parameters, Block(List<Stmt>()), true, false)
-    typed = Arranged(e, f, RestOf(m), 0, m.Line, whole)
+    typed = Arranged(e, f, RestOf(m), 0, m.Line)
     mut bare = List<string>()
     for i in 0..<typed.Count {
         mut kind = Ir(parameters[i].Type)
@@ -266,7 +266,7 @@ Value | Fail OpenCall(Emit e, Call m, string named) {
         parameters.Add(Param(m.Line, DurationType(), "timeout", false))
     }
 
-    given = HandleArguments(e, m, parameters, false)
+    given = HandleArguments(e, m, parameters)
     path = given[0]
     o = IoBegun(e, Prim(named))
     copy = PathCopied(e, o, path)
@@ -360,7 +360,7 @@ List<Param> | Fail HandleParams(Emit e, Call m, Type type) {
         return parameters
     }
 
-    if stream && Has(e.Allow, Library()) && (id == "SetNoDelay" || id == "WriteWithin") {
+    if stream && (Has(e.Allow, Library()) || InStd(e.Files, m.Line)) && (id == "SetNoDelay" || id == "WriteWithin") {
         // W10, W11: a stream's `TCP_NODELAY` and a write held to a time, which the standard library's own source alone reaches
         if id == "SetNoDelay" {
             parameters.Add(Param(m.Line, BoolType(), "on", false))
@@ -382,8 +382,8 @@ List<Param> | Fail HandleParams(Emit e, Call m, Type type) {
 // S3 to S5, S9, S24, S27: a member called on a handle, `void`, a count or a stream, or the case `IoError` with the handle's path (S1), as
 // the C# emitter's `EmitFileCall` writes it: the handle borrowed for the call, its arguments after it, a count or an offset below 0
 // `index-out-of-range`, the room for a `Read` made before the call is taken as one in flight on the handle (HandleEntered), and every
-// way out of the call ends it (HandleLeft); `whole` says whether the call is its statement whole (MutArgument).
-Value | Fail HandleCall(Emit e, Call m, Value target, bool whole) {
+// way out of the call ends it (HandleLeft).
+Value | Fail HandleCall(Emit e, Call m, Value target) {
     id = After(m.Callee, 1)
     handle = target.Ir
     socket = target.Type != FileType()
@@ -392,7 +392,7 @@ Value | Fail HandleCall(Emit e, Call m, Value target, bool whole) {
         kinds = "SocketErrorKind"
     }
 
-    given = HandleArguments(e, m, HandleParams(e, m, target.Type), whole)
+    given = HandleArguments(e, m, HandleParams(e, m, target.Type))
     mut success = VoidType()
     if id == "Read" || id == "Fill" {
         success = IntType()

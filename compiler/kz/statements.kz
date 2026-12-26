@@ -124,7 +124,7 @@ Shown ShowOf(Emit e, Value v) {
         return Shown(Constant(e, "null"), false)
     }
 
-    if DataText(e, v.Type) {
+    if DataText(e, v.Type) && !IsKin(e, v.Type) {
         // A4, D16: the text its type's `pub string Text()` gives (Showable), the value passed as the method's `this`
         text = Temp(e)
         Line(e, "  {text} = call %kz.str {Symbol(e, e.Functions[FindFunction(e, "{TypeName(v.Type)}.Text")])}({Ir(v.Type)} {v.Ir})")
@@ -463,7 +463,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
 
     if at < 0 {
         // V8: `x = e` declares where no variable of the name is in sight
-        if e.InFunction && e.TopNames.ContainsKey(a.Id) {
+        if e.InFunction && e.TopNames.ContainsKey(a.Id) && !InStd(e.Files, a.Line) {
             return Fail(a.Line, "redeclared", "`{a.Id}` is a top-level variable, whose name a top-level function cannot declare (F16)")
         }
 
@@ -679,7 +679,7 @@ void | Fail EmitSetField(Emit e, SetField s) {
 
     value = Owned(e, Given(e, s.Value, type))
     given = Coerce(e, value, type, s.Line)
-    StoreOver(e, given, WritablePath(e, v.Slot, owners, indexes).Place)
+    StoreOver(e, given, WritablePath(e, v.Slot, owners, indexes, false).Place)
     // N7, N9: after its value, the assignment ends what was known of every path a call can change, and of the path and every path
     // through it, which it makes known not null where it is nullable and the value is not (Assigned): as kind 2, which a call ends,
     // through `this` of a `mut` method or a `mut` parameter, the caller's place, and as kind 1, which no call ends, through a variable
@@ -696,30 +696,34 @@ void | Fail EmitSetField(Emit e, SetField s) {
 
 // M4, M3: the place of a path of fields from a variable's slot, as the C# emitter's `WritablePath` finds it: each plain `data` value on
 // it changes in its place, the steps through them one `getelementptr`, and a block after it was copied into the place that held it
-// (`copy`, OtherHelper), since another value may hold the same block, the place letting go of the block it held.
-Writable WritablePath(Emit e, string slot, List<Type> owners, List<int> indexes) {
+// (`copy`, OtherHelper), since another value may hold the same block, the place letting go of the block it held; `shared`, for a path
+// passed as `mut` (M7, issue 646), copies a block only where another value holds it (`own`).
+Writable WritablePath(Emit e, string slot, List<Type> owners, List<int> indexes, bool shared) {
     mut place = slot
     mut block = Value(NoType(), "", false)
     mut whole = owners[0]
     mut steps = List<string>()
     for k in 0..<owners.Count {
-        owner = owners[k]
+        owner = Present(e, owners[k])
+        if steps.Count > 0 && (IsBlock(e, owner) || IsNullable(e, owners[k])) {
+            at = Temp(e)
+            Line(e, "  {at} = getelementptr {Ir(whole)}, ptr {place}, i32 0, {string.Join(", ", steps)}")
+            place = at
+            steps = List<string>()
+        }
+
+        // N3: of a value that may be `null` and is known not to be, the room of its case
+        place = InnerPlace(e, owners[k], place)
         if IsBlock(e, owner) {
-            if steps.Count > 0 {
-                at = Temp(e)
-                Line(e, "  {at} = getelementptr {Ir(whole)}, ptr {place}, i32 0, {string.Join(", ", steps)}")
-                place = at
-                steps = List<string>()
+            mut own = ""
+            if shared {
+                own = Got(e, "call ptr {OtherHelper(e, "own", owner)}(ptr {place})")
+            } else {
+                own = Copied(e, owner, Got(e, "load ptr, ptr {place}"), place)
             }
 
-            old = Temp(e)
-            copy = Temp(e)
-            Line(e, "  {old} = load ptr, ptr {place}")
-            Line(e, "  {copy} = call ptr {OtherHelper(e, "copy", owner)}(ptr {old})")
-            Line(e, "  store ptr {copy}, ptr {place}")
-            Released(e, Value(owner, old, false))
-            block = Value(owner, copy, false)
-            place = FieldAt(e, owner, copy, indexes[k])
+            block = Value(owner, own, false)
+            place = FieldAt(e, owner, own, indexes[k])
         } else {
             if steps.Count == 0 {
                 whole = owner
@@ -736,6 +740,14 @@ Writable WritablePath(Emit e, string slot, List<Type> owners, List<int> indexes)
     }
 
     return Writable(place, block)
+}
+
+// M3: a copy of the block `old` put into the place that held it, which lets go of it.
+string Copied(Emit e, Type owner, string old, string place) {
+    copy = Got(e, "call ptr {OtherHelper(e, "copy", owner)}(ptr {old})")
+    Line(e, "  store ptr {copy}, ptr {place}")
+    Released(e, Value(owner, old, false))
+    return copy
 }
 
 // The place WritablePath found and the block it stands in, the last one it copied, of `NoType()` where the path passes none.

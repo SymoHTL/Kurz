@@ -165,6 +165,10 @@ Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
         return Fail(c.Line, "type-mismatch", "`{name}` is a property of `{owner}`, whose value is no function, and cannot be called (K7, F11)")
     }
 
+    if InternalTo(e, f, c.Line) {
+        return Fail(c.Line, "not-visible", "`{name}` of `{owner}` is `internal` to `std/` (F9)")
+    }
+
     if !f.Pub && e.Class != OwnerOf(f) {
         if !IsClass(e, type) {
             return Fail(c.Line, "not-visible", "the method `{name}` of `{owner}` has no `pub` and is called outside its type (F9, D16)")
@@ -173,7 +177,7 @@ Function | Fail MethodOf(Emit e, Call c, Type type, string name) {
         return Fail(c.Line, "not-visible", "the method `{name}` of `{owner}` has no `pub` and is called outside its class (F9)")
     }
 
-    return f
+    return Aimed(e, f, type)
 }
 
 // K7: the property an expression reads, by a name alone inside its class or as a member of an instance, by its place among the
@@ -218,7 +222,7 @@ int PropertyIn(Emit e, Type owner, string id) {
 // `ReadProperty` read it; one without `pub` is read inside its class alone (F9).
 Value | Fail ReadProperty(Emit e, int at, Value self, string id, int line) {
     f = e.Functions[at]
-    if !f.Pub && e.Class != OwnerOf(f) {
+    if (!f.Pub && e.Class != OwnerOf(f)) || InternalTo(e, f, line) {
         return Fail(line, "not-visible", NotVisible(TypeName(self.Type), id))
     }
 
@@ -396,7 +400,7 @@ Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<
 
     mut place = v.Slot
     if path.Count > 0 {
-        found = WritablePath(e, v.Slot, owners, indexes)
+        found = WritablePath(e, v.Slot, owners, indexes, false)
         place = found.Place
         if self {
             // R1: the block the place stands in, held to the end of the statement: the value of `this` may be given another while the
@@ -463,6 +467,10 @@ void | Fail Showable(Emit e, Type type, int line) {
         // N9: the text of an instance is its `Text()`, a call (Unchangeable)
         CallRan(e)
         return
+    }
+
+    if IsKin(e, type) {
+        return KinShowable(e, type, line)
     }
 
     if DataText(e, type) {
@@ -535,6 +543,8 @@ bool HoldsAddress(Emit e, Type type, bool views) {
                 for f in TheRecord(e, d.Name).Fields {
                     parts.Add(f.Type)
                 }
+
+                parts.AddRange(Heirs(e, d.Name))
             }
         }
         UnionOf u => {
@@ -577,6 +587,10 @@ bool Holding(Emit e, Type type, bool texted) {
                         found = true
                     }
                 }
+
+                for x in Heirs(e, d.Name) {
+                    found = found || Holding(e, x, texted)
+                }
             }
         }
         UnionOf u => {
@@ -601,12 +615,13 @@ bool Holding(Emit e, Type type, bool texted) {
     return found
 }
 
-// Whether a value of the type is a `data` value that holds a value of its own type, in a block or through a list (HoldsItself), whose
+// Whether a value of the type is a `data` value that holds a value of its own type, in a block or through a list (HoldsItself), or one of
+// a type of a relation (IsKin), whose
 // equality and text are functions of the module, which call themselves for the values it holds, as the C# emitter's are.
 bool Recursive(Emit e, Type type) {
     mut found = false
     match type {
-        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 1 || (e.Blocks[d.Name] ?? 0) == 2
+        DataOf d => found = (e.Blocks[d.Name] ?? 0) == 1 || (e.Blocks[d.Name] ?? 0) == 2 || (e.Blocks[d.Name] ?? 0) == 4
         else => found = false
     }
 

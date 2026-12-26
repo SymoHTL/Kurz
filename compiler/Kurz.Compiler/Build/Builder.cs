@@ -80,9 +80,10 @@ public static partial class Builder
     /// but for an <paramref name="ordered"/> build, the corpus runner's of a case marked <c>// threads: 1</c>, whose ready actors run first
     /// in, first out (Y11, chapter 0); in every other build <paramref name="seed"/> and <paramref name="ordered"/> change nothing.
     /// Where <paramref name="fineTimers"/> holds (<c>kurz build --fine-timers</c>), a program built for Windows asks the system for the
-    /// finest period of its timer at its start, and a build for another target is the build without it (section 6).
+    /// finest period of its timer at its start, and a build for another target is the build without it (section 6). Where
+    /// <paramref name="libraryCalls"/> holds, the module also holds <see cref="Emitter.LibraryCalls"/> (<c>kurz runtime-ir</c>).
     /// </summary>
-    public static Compilation Compile(SourceText source, IReadOnlyCollection<string> grants, CheckedRuntime runtime, bool testBuild, bool lines = false, Func<Cpu?>? cpu = null, bool tests = false, ulong seed = 0, bool ordered = false, bool fineTimers = false)
+    public static Compilation Compile(SourceText source, IReadOnlyCollection<string> grants, CheckedRuntime runtime, bool testBuild, bool lines = false, Func<Cpu?>? cpu = null, bool tests = false, ulong seed = 0, bool ordered = false, bool fineTimers = false, bool libraryCalls = false)
     {
         ArgumentNullException.ThrowIfNull(source);
         var diagnostics = new DiagnosticBag();
@@ -109,7 +110,7 @@ public static partial class Builder
         }
 
         return (cpu ?? (() => HostCpu))() is { } named
-            ? new Compilation(diagnostics, Emitter.Emit(tree, checker, runtime, source.Name, testBuild, diagnostics, lines, named, tests, seed, ordered, fineTimers)) { Report = CacheReport(checker.Model, source) }
+            ? new Compilation(diagnostics, Emitter.Emit(tree, checker, runtime, source.Name, testBuild, diagnostics, lines, named, tests, seed, ordered, fineTimers, libraryCalls)) { Report = CacheReport(checker.Model, source) }
             : new Compilation(diagnostics, null);
     }
 

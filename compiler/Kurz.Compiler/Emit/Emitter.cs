@@ -163,9 +163,10 @@ public sealed partial class Emitter
     /// <paramref name="cpu"/> is the CPU the build names (section 2), the target's baseline where it names none; <paramref name="tests"/>
     /// builds the program's tests in place of its top-level code, the build of <c>kurz test</c> (Y2), under the seed <paramref name="seed"/>,
     /// its ready actors first in, first out where <paramref name="ordered"/> holds (Y11); <paramref name="fineTimers"/> makes a program built
-    /// for Windows ask the system for the finest period of its timer at its start, and changes nothing for another target (section 6).
+    /// for Windows ask the system for the finest period of its timer at its start, and changes nothing for another target (section 6);
+    /// <paramref name="libraryCalls"/> keeps the functions of <see cref="LibraryCalls"/> in the module, which no program calls itself.
     /// </summary>
-    public static EmittedProgram? Emit(ProgramSyntax tree, Checker checker, CheckedRuntime runtime, string file, bool testBuild, DiagnosticBag diagnostics, bool lines = false, Cpu? cpu = null, bool tests = false, ulong seed = 0, bool ordered = false, bool fineTimers = false)
+    public static EmittedProgram? Emit(ProgramSyntax tree, Checker checker, CheckedRuntime runtime, string file, bool testBuild, DiagnosticBag diagnostics, bool lines = false, Cpu? cpu = null, bool tests = false, ulong seed = 0, bool ordered = false, bool fineTimers = false, bool libraryCalls = false)
     {
         using var timed = Timings.In(Phase.Emit); // `kurz build --timings` (section 2)
         ArgumentNullException.ThrowIfNull(tree);
@@ -198,7 +199,7 @@ public sealed partial class Emitter
             fineTimers);
         try
         {
-            return emitter.Run();
+            return emitter.Run(libraryCalls);
         }
         catch (UnsupportedException e)
         {
@@ -217,7 +218,13 @@ public sealed partial class Emitter
 
     private static UnsupportedException Unsupported(int line, string construct) => new(line, construct);
 
-    private EmittedProgram Run()
+    /// <summary>
+    /// The functions of the runtime's <c>sys</c> that a stream's <c>SetNoDelay</c> and <c>WriteWithin</c> call, which <c>std/</c> alone names
+    /// (W11, W10): the module of <c>kurz runtime-ir</c> holds them for a compiler that joins the types of <c>std/</c> a program uses to its own IR.
+    /// </summary>
+    internal static IReadOnlyList<string> LibraryCalls { get; } = ["SetNoDelay", "WriteWithin"];
+
+    private EmittedProgram Run(bool libraryCalls)
     {
         RefuseArmTests();
         foreach (var u in units)
@@ -291,6 +298,11 @@ public sealed partial class Emitter
         // section 6 (the owner, 2026-12-12, issue 775, comment 7649853468, Q6a): the finer period of the timer, asked by a build for
         // Windows alone, so that a build for another target is the build without the flag
         var fine = fineTimers && target == Target.Windows ? SysFunction("FineTimers") : null;
+        foreach (var name in libraryCalls ? LibraryCalls : [])
+        {
+            SysFunction(name); // queued as a call of it queues it
+        }
+
         var prepared = 0;
         var preparedFaces = 0;
         var facets = new HashSet<string>(StringComparer.Ordinal);

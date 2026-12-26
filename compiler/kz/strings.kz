@@ -7,12 +7,13 @@
 // texts of values alone, give the empty string, with no block, where they hold none. A hole of a call with a `void` success is
 // `syntax` at its line (O10). A hole of a string a variable or a field holds is borrowed across the holes after it, which change no
 // place: a hole stands on its line (L6), where a block holds one statement (L5) and an arm of `else` that assigns recovers no value
-// (O5), stage 1 reads a `mut` argument in no hole (Times), and it says `not supported` to an assignment of a counted place, and to a `mut` argument, and to
-// a change of a list in an arm of `else` inside an expression (ArmAssigns).
+// (O5), a `mut` argument in a hole that changes the variable of a string an earlier one holds is `changed-while-held` (M7, NothingHeld),
+// and stage 1 says `not supported` to an assignment of a counted place, and to a `mut` argument, and to a change of a list in an arm of
+// `else` inside an expression (ArmAssigns).
 Value | Fail EmitInterp(Emit e, Interp s) {
     first = s.Parts[0]
     if s.Parts.Count == 1 && first.Hole && !first.Formatted {
-        h = HoleOf(e, first, s.Line)
+        h = HoleOf(e, first)
         if h.Written.Type == StringType() {
             Retained(e, h.Written)
             return Loose(e, h.Written)
@@ -29,8 +30,8 @@ Value | Fail EmitInterp(Emit e, Interp s) {
 // L6: the value of a hole and its line, which a call with a `void` success has none of (O10).
 data HoleValue(Value Written, int Line)
 
-HoleValue | Fail HoleOf(Emit e, Part p, int line) {
-    hole = ParseHole(p, line)
+HoleValue | Fail HoleOf(Emit e, Part p) {
+    hole = ParseHole(p)
     at = LineOf(hole)
     written = Evaluate(e, hole, NoType())
     if written.Type == VoidType() {
@@ -73,7 +74,7 @@ List<Piece> | Fail Pieces(Emit e, Interp s) {
     mut pieces = List<Piece>()
     for p in s.Parts {
         if p.Hole {
-            h = HoleOf(e, p, s.Line)
+            h = HoleOf(e, p)
             pieces.Add(HolePiece(e, p, h))
         } else {
             pieces.Add(Piece(Constant(e, string.FromUtf8Lossy(p.Text)), false, false))
@@ -146,7 +147,7 @@ bool | Fail AppendParts(Emit e, Interp s, string id, Var v) {
         return false
     }
 
-    if NameOf(ParseHole(first, s.Line)) != id {
+    if NameOf(ParseHole(first)) != id {
         return false
     }
 
@@ -319,17 +320,13 @@ bool IsFormat(string format) {
 // a set of flags goes to its own reader. A member given a count of arguments that none of its forms takes, and a search, a split, a trim and a change of case
 // given an argument that none of their forms takes, are `argument-mismatch` at the call (F13, D11), and a part given a `long`
 // `narrowing-conversion` (T7). A change of case, `Substring` given a value that is no number, which the C# checker refuses as `type-mismatch` (T1), and
-// every other member are not read. Its target is borrowed while its arguments run, which change no counted place: a
-// `mut` argument stands only at a call that is its statement whole or the value that declares a variable whole (WholeCall), which an
-// argument is not, and stage 1 says `not supported` to an assignment of a counted place and to a change of a list or a map in an arm of
-// `else` inside an expression (ArmAssigns). A list's target is read before the arguments, with no count of its own: an item's read
+// every other member are not read. Its target is borrowed while its arguments run, which change no place it was read
+// from: a `mut` argument in one that does is `changed-while-held` (M7, NothingHeld), and stage 1 says `not supported` to an assignment of a
+// counted place and to a change of a list or a map in an arm of `else` inside an expression (ArmAssigns). A list's target is read before the arguments, with no count of its own: an item's read
 // counts its block (`ListItem`), a loose value its region holds, and an arm of a postfix `else` assigns no counted place and changes
 // no list or map declared before it (`ArmAssigns`, M7); a function reads no variable of its caller (F16) but through a `mut` parameter
-// (`knowledge/a-borrow-outlives-its-source.md`). Outside such an arm an argument still changes the list the target read, a
-// `RemoveAt` of it among them, which the C# checker refuses as `changed-while-held` (M7): where the argument is one of a member's
-// call whose target is that list, or a map, a `mut` variable holds, `xs.Contains(xs.RemoveAt(0))`, stage 1 says `not supported` at
-// the call (HeldChange); in another position, `Two(xs, xs.RemoveAt(0))` among them, it builds, its answer standing on whether
-// another value holds the list: an open shape (issue 844).
+// (`knowledge/a-borrow-outlives-its-source.md`). An argument that changes the list the target read, a
+// `RemoveAt` of it among them, is `changed-while-held` (M7, NothingHeld).
 // A list a field of an instance holds, as the target of `Contains` or `IndexOf` among them, is read with a count of its own that
 // the statement's region lets go of (InstanceField), so that a method of the instance that assigns the field while an argument
 // runs, `b.Xs.Contains(b.Drop())`, leaves the walk the block it read, as stage 1's fenced program of lists holds.
@@ -348,7 +345,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
     }
 
     if NamesFolder(e, named, m.Line) {
-        return FolderCall(e, m, named, whole)
+        return FolderCall(e, m, named)
     }
 
     // R18: a call of a class's intrinsic or of a function of a vector type's name
@@ -359,15 +356,6 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
 
     if NamesIntrinsics(e, named.Split("<")[0]) {
         return IntrinsicCall(e, m, named)
-    }
-
-    held = Find(e, named)
-    if named != "" && held >= 0 && e.Vars[held].Mut && (IsList(e.Vars[held].Type) || IsMap(e.Vars[held].Type)) {
-        for k in 1..<m.Args.Count {
-            if ChangesHeld(m.Args[k], named) {
-                return Unsupported(m.Line, HeldChange())
-            }
-        }
     }
 
     if named != "" && Find(e, named) < 0 && e.EnumAt.ContainsKey(named) && TheEnum(e, named).Flags && m.Callee != ".From" {
@@ -381,7 +369,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
     }
 
     if named != "" && IsClass(e, RecordType(named)) {
-        return ClassCall(e, m, named, whole)
+        return ClassCall(e, m, named)
     }
 
     if m.Callee == ".Parse" && (IsIntegerWord(named) || IsRealWord(named)) {
@@ -445,7 +433,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
     }
 
     if named == "Stdin" {
-        return StdinCall(e, m, whole)
+        return StdinCall(e, m)
     }
 
     if named == "TcpListener" || named == "TcpStream" {
@@ -473,7 +461,11 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return MutCall(e, m, whole, m.Args[0], After(m.Callee, 1), rest)
     }
 
-    if (named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type)) || ListOwner(e, m.Args[0]) != "" {
+    if (ListOwner(e, m.Args[0]) != "" || MapOwner(e, m.Args[0]) != "" || PathEnd(e, m.Args[0]) != NoType()) && MayBeNull(e, m.Args[0]) {
+        return Fail(m.Line, "nullable-unchecked", "`{After(m.Callee, 1)}` is read from {Article(StepIn(e, m.Args[0]))} without a check (N2)")
+    }
+
+    if (named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type)) || ListOwner(e, m.Args[0]) != "" || IsList(PathEnd(e, m.Args[0])) {
         return Quieted(e, EmitListCall(e, m))
     }
 
@@ -482,37 +474,7 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
     }
 
     target = Evaluate(e, m.Args[0], NoType())
-    if IsHandle(target.Type) {
-        return HandleCall(e, m, target, whole)
-    }
-
-    if whole && IsClass(e, target.Type) && CalledField(e, m, target.Type) < 0 && !Lends(m) {
-        // M7: a method of an instance as the statement whole, whose `mut` argument changes nothing the statement holds
-        mut rest = List<Expr>()
-        for k in 1..<m.Args.Count {
-            rest.Add(m.Args[k])
-        }
-
-        f = MethodFor(e, m, MethodOf(e, m, target.Type, After(m.Callee, 1)), rest, 1)
-        e.Whole = true
-        return Called(e, m, f, rest, Viewed(e, target))
-    }
-
     return MemberCallOn(e, m, target)
-}
-
-// M7: whether a call of a member passes as `mut` a variable its target is read from, `x.F(mut x)`: the target is borrowed for the call,
-// which could end what it reads.
-bool Lends(Call m) {
-    mut lends = false
-    for k in 1..<m.Args.Count {
-        operand = Unmarked(m.Args[k])
-        if MutOf(Nameless(m.Args[k]), Root(operand)) && Mentions(m.Args[0], Root(operand)) {
-            lends = true
-        }
-    }
-
-    return lends
 }
 
 // K18, W1: whether the name of a `static` field is a type's of the file or one every file sees, which the C# checker reads before a
@@ -527,7 +489,7 @@ string StaticAsType() => "a member of a name that is a `static` field's or a pro
 // K7, K19, F9: `T.M(args)`, a call of a `static` method by its class's name, `not-visible` for one without `pub` outside the class; a
 // member of an instance, a name the class does not have and a `static` field get what a read of them gives (StaticNamed), and a
 // field's value, which is no function, `type-mismatch` (F11).
-Value | Fail ClassCall(Emit e, Call m, string owner, bool whole) {
+Value | Fail ClassCall(Emit e, Call m, string owner) {
     id = After(m.Callee, 1)
     at = FindFunction(e, "{owner}.{id}")
     if at < 0 || !IsStatic(e.Functions[at]) {
@@ -536,6 +498,10 @@ Value | Fail ClassCall(Emit e, Call m, string owner, bool whole) {
     }
 
     f = e.Functions[at]
+    if InternalTo(e, f, m.Line) {
+        return Fail(m.Line, "not-visible", "`{id}` of `{owner}` is `internal` to `std/` (F9)")
+    }
+
     if !f.Pub && e.Class != owner {
         return Fail(m.Line, "not-visible", "the method `{id}` of `{owner}` has no `pub` and is called outside its class (F9)")
     }
@@ -546,7 +512,6 @@ Value | Fail ClassCall(Emit e, Call m, string owner, bool whole) {
     }
 
     picked = MethodFor(e, m, f, rest, 0)
-    e.Whole = whole
     return Called(e, m, picked, rest, "")
 }
 
@@ -563,7 +528,7 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
     }
 
     if IsHandle(target.Type) {
-        return HandleCall(e, m, target, false)
+        return HandleCall(e, m, target)
     }
 
     called = CalledField(e, m, target.Type)
@@ -581,18 +546,9 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
     }
 
     if DataMethod(e, target.Type, After(m.Callee, 1)) {
-        // D16: the method of a `data` value, the value borrowed for the call as an argument is; an argument that changes the list or
-        // the map whose `mut` variable the value is read from, `xs[0].Plus(xs.RemoveAt(0).N)`, the C# checker reads, as it copies the
-        // value, while stage 1 reads an item with no count of its own, which the change can free, and says `not supported` in
-        // HeldChange's words
-        root = ChainRoot(m.Args[0])
-        held = Find(e, root)
+        // D16: the method of a `data` value, the value borrowed for the call as an argument is
         mut rest = List<Expr>()
         for k in 1..<m.Args.Count {
-            if root != "" && held >= 0 && e.Vars[held].Mut && (IsList(e.Vars[held].Type) || IsMap(e.Vars[held].Type)) && ChangesHeld(m.Args[k], root) {
-                return Unsupported(m.Line, HeldChange())
-            }
-
             rest.Add(m.Args[k])
         }
 
@@ -619,7 +575,7 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
     change = After(m.Callee, 1)
     if ((IsList(target.Type) && IsChange(change)) || (IsMap(target.Type) && (change == "Remove" || change == "Clear"))) && PropertyOf(e, m.Args[0]) >= 0 {
         // K7, M5: a change of the value a property gives, `mut-required` after its arguments
-        link = MutChainCall(e, m, false, change, target.Type)
+        link = MutChainCall(e, m, change, target.Type)
         return link.Value
     }
 

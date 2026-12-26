@@ -23,6 +23,7 @@ int Main(List<string> words) {
     mut output = ""
     mut allow = List<string>()
     mut folders = List<string>()
+    mut library = ""
     mut at = 1
     while at < words.Count {
         word = words[at]
@@ -39,6 +40,10 @@ int Main(List<string> words) {
             // F10: a file of a folder the program uses, `sys=linux.kz`, whose functions are another module's, so that `build` takes none
             at = at + 1
             folders.Add(words[at])
+        } else if word == "--std" && library == "" && at + 1 < words.Count && !words[at + 1].Contains("=") && words[at + 1] != "" {
+            // W1: the standard library's source, whose types of the prelude the program sees
+            at = at + 1
+            library = words[at]
         } else if word == "--library" && !building && !Has(allow, Library()) {
             // W1: the files are the standard library's, checked by themselves as the C# compiler's checker of `std/` does
             allow.Add(Library())
@@ -56,6 +61,15 @@ int Main(List<string> words) {
 
     if files.Count == 0 || runtimePath == "" || (building && output == "") {
         return Usage()
+    }
+
+    if library != "" {
+        if Has(allow, Library()) {
+            return Usage()
+        }
+
+        // the last of the sources, so that the lines of the program's files are counted as without it
+        folders.Add("{Std()}={library}")
     }
 
     if building && files.Contains(output) {
@@ -111,14 +125,14 @@ int Main(List<string> words) {
         return WriteIr(files, folders, allow, runtime, output, release)
     }
 
-    return Build(files, allow, runtime, output, release)
+    return Build(files, folders, allow, runtime, output, release)
 }
 
 // R7, R16: the grants `--allow` takes, the ones the C# compiler reads: `raw`, `native` and `keywords`.
 bool IsGrant(string word) => word == "raw" || word == "native" || word == "keywords"
 
 int Usage() {
-    eprint("usage: stage1 build [--release] [--allow <grant>]... <file.kz>... --runtime <runtime.ll> -o <output>\n       stage1 ir [--release] [--allow <grant>]... [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>\n       stage1 check [--library] [--allow <grant>]... [--folder <name>=<file.kz>]... --runtime <runtime.ll> <file.kz>...\n       the files of build and ir are one program, and each file of check is one of its own")
+    eprint("usage: stage1 build [--release] [--allow <grant>]... [--std <std.kz>] <file.kz>... --runtime <runtime.ll> -o <output>\n       stage1 ir [--release] [--allow <grant>]... [--std <std.kz>] [--folder <name>=<file.kz>]... <file.kz>... --runtime <runtime.ll> -o <file.ll>\n       stage1 check [--library | --std <std.kz>] [--allow <grant>]... [--folder <name>=<file.kz>]... --runtime <runtime.ll> <file.kz>...\n       the files of build and ir are one program, and each file of check is one of its own")
     return 1
 }
 
@@ -165,7 +179,8 @@ data Source(string Path, Bytes Text, string Folder)
 
 // F10: where a file stands in the program's lines: the lines of a program's files are counted on, the first line of a file after the
 // last one of the file before it, as the C# compiler's `SourceText.FromFiles` counts them, so that a line names its file too.
-data FilePart(string Path, int First)
+// `Std` marks the standard library's source (W1), whose lines are none of the program's.
+data FilePart(string Path, int First, bool Std)
 
 // The files the command names, read, in their order, and after them the files of the folders the program uses, `name=file`, or the
 // failure of the first that cannot be read, written.
@@ -185,7 +200,7 @@ List<Source> | Fail Sources(List<string> files, List<string> folders) {
 
         if read {
             match File.ReadAll(file) {
-                Bytes text => sources.Add(Source(file, text, folder))
+                Bytes text => sources.Add(Source(SourceName(file, folder), text, folder))
                 IoError x => {
                     Failure("the source cannot be read", "{x}", "name a Kurz source file that can be read")
                     read = false
@@ -201,12 +216,25 @@ List<Source> | Fail Sources(List<string> files, List<string> folders) {
     return sources
 }
 
+// The path a source is named by in a trace: the one the command names, and the C# compiler's own for the standard library's (W1).
+string SourceName(string file, string folder) {
+    if folder == Std() {
+        return "std/std.kz"
+    }
+
+    return file
+}
+
 // Where each file stands in the program's lines.
 List<FilePart> Parts(List<Source> sources) {
     mut parts = List<FilePart>()
     mut first = 1
     for s in sources {
-        parts.Add(FilePart(s.Path, first))
+        parts.Add(FilePart(s.Path, first, s.Folder == Std()))
+        if s.Folder == Std() {
+            break // the last source, whose lines no file follows
+        }
+
         for b in s.Text {
             if b == 10 {
                 first = first + 1
@@ -234,7 +262,7 @@ int OwnLine(List<FilePart> parts, int line) => line - parts[PartAt(parts, line)]
 
 // A line as the text of a message names it, with its file in a program of several, as the C# compiler's `SourceText.Lined` does.
 string Lined(List<FilePart> parts, int line) {
-    if parts.Count == 1 {
+    if OneFile(parts) {
         return "line {line}"
     }
 
@@ -297,9 +325,9 @@ int Written(string output, Bytes ir) {
     return code
 }
 
-int Build(List<string> files, List<string> allow, Runtime runtime, string output, bool release) {
+int Build(List<string> files, List<string> folders, List<string> allow, Runtime runtime, string output, bool release) {
     mut sources = List<Source>()
-    match Sources(files, List<string>()) {
+    match Sources(files, folders) {
         List<Source> read => sources = read
         Fail => sources = List<Source>()
     }
@@ -334,16 +362,26 @@ int Build(List<string> files, List<string> allow, Runtime runtime, string output
     return code
 }
 
-// Whether the function of the runtime's IR is the one a key of Wanted names: the key itself, or a name that starts with a key that
-// ends in a dot; the write and the read of a descriptor, `rt.sys.WriteFile.` and `rt.sys.ReadFile.`, are `rt.sys.WriteHandle.` and
-// `rt.sys.ReadHandle.` in the runtime of Windows, since kernel32's `WriteFile` and `ReadFile` take those names there, as the C# emitter's
-// `SysFunction` reads them (R16).
-bool Names(string key, string name) {
-    if (key == "rt.sys.WriteFile." && name.StartsWith("rt.sys.WriteHandle.")) || (key == "rt.sys.ReadFile." && name.StartsWith("rt.sys.ReadHandle.")) {
-        return true
+// The keys of Wanted that would name a function of the runtime's IR: its name itself, and each start of the name that ends in a dot,
+// so that a function is looked up by its own few keys and not held against every key; the write and the read of a descriptor,
+// `rt.sys.WriteFile.` and `rt.sys.ReadFile.`, are `rt.sys.WriteHandle.` and `rt.sys.ReadHandle.` in the runtime of Windows, since
+// kernel32's `WriteFile` and `ReadFile` take those names there, as the C# emitter's `SysFunction` reads them (R16).
+List<string> KeysOf(string name) {
+    text = name.Bytes
+    mut keys = [name]
+    for i in 0..<text.Count {
+        if text[i] == 46 {
+            keys.Add(name.Substring(0, i + 1))
+        }
     }
 
-    return name == key || (key.EndsWith(".") && name.StartsWith(key))
+    if name.StartsWith("rt.sys.WriteHandle.") {
+        keys.Add("rt.sys.WriteFile.")
+    } else if name.StartsWith("rt.sys.ReadHandle.") {
+        keys.Add("rt.sys.ReadFile.")
+    }
+
+    return keys
 }
 
 // The note of a runtime's object that is not the one its IR names, "" where it is: the SHA-256 of the object's bytes is the one its

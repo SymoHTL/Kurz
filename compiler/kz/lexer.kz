@@ -673,6 +673,29 @@ List<Token> | Fail Lex(Bytes source, int first) {
             number = LexNumber(source, at, line)
             tokens.Add(number.Token)
             at = number.End
+        } else if (c == 34 && !AtTemplate(tokens)) || (c == 114 && AtRaw(source, at + 1)) {
+            if c == 114 && AtTemplate(tokens) {
+                return Unsupported(line, "a raw literal as a template of an `asm` (R11)")
+            }
+
+            quoted = LexLiteral(source, at, line)
+            if quoted.Holes {
+                tokens.Add(Token(Tk.Template, Cut(source, at, quoted.End + 1), line))
+            } else {
+                mut text = Bytes()
+                for part in quoted.Parts {
+                    text.AddRange(part.Text)
+                }
+
+                if heading && IsSign(tokens[tokens.Count - 1], "[") {
+                    parted.Add(string.FromUtf8Lossy(text))
+                }
+
+                tokens.Add(Token(Tk.Text, string.FromUtf8Lossy(text), line))
+            }
+
+            at = quoted.End + 1
+            line = line + quoted.Lines
         } else if IsLetter(c) {
             start = at
             while at < n && (IsLetter(source[at]) || IsDigit(source[at])) {
@@ -680,10 +703,6 @@ List<Token> | Fail Lex(Bytes source, int first) {
             }
 
             word = Cut(source, start, at)
-            if word == "r" && at < n && (source[at] == 34 || source[at] == 35) {
-                return Unsupported(line, "a raw string literal")
-            }
-
             // F9, K7, K18: `pub`, `internal`, `static`, `virtual` and `override` at the start of a statement or after another modifier (Modifies), where the parser reads
             // them before a member of a type's body alone; F10: `use` there, which the parser reads as a statement; L12: a core
             // word as the name a declaration gives after its type and before its `=`, which the parser finds `reserved-word`; K8: the
@@ -708,28 +727,10 @@ List<Token> | Fail Lex(Bytes source, int first) {
             }
 
             tokens.Add(Token(Tk.Word, word, line))
-        } else if c == 34 && AtTemplate(tokens) {
+        } else if c == 34 {
             template = LexTemplate(source, at, line)
             tokens.Add(Token(Tk.Asm, template.Text, line))
             at = template.End + 1
-        } else if c == 34 {
-            quoted = LexString(source, at, line)
-            if quoted.Holes {
-                tokens.Add(Token(Tk.Template, Cut(source, at, quoted.End + 1), line))
-            } else {
-                mut text = Bytes()
-                for part in quoted.Parts {
-                    text.AddRange(part.Text)
-                }
-
-                if heading && IsSign(tokens[tokens.Count - 1], "[") {
-                    parted.Add(string.FromUtf8Lossy(text))
-                }
-
-                tokens.Add(Token(Tk.Text, string.FromUtf8Lossy(text), line))
-            }
-
-            at = quoted.End + 1
         } else if c == 39 {
             letter = LexChar(source, at, line)
             tokens.Add(Token(Tk.Char, "{letter.Point}", line))
@@ -799,19 +800,20 @@ bool IsClauseWord(List<Token> tokens, string word) {
 }
 
 // A part of a string literal (LexString): a text, its bytes with each escape read, or a hole, the source of its expression and,
-// after the first `:` outside the brackets inside it, its format (X13).
-data Part(bool Hole, Bytes Text, bool Formatted, string Format)
+// after the first `:` outside the brackets inside it, its format (X13); and its line, which in a block is not the literal's (L13).
+data Part(bool Hole, Bytes Text, bool Formatted, string Format, int Line)
 
-// A string literal read to its closing `"`: its parts, whether one of them is a hole, and the place of that `"`.
-data Quoted(List<Part> Parts, bool Holes, int End)
+// A string literal read to its closing `"`: its parts, whether one of them is a hole, the place of the literal's last character, and the count
+// of the line ends in it, which only a block holds.
+data Quoted(List<Part> Parts, bool Holes, int End, int Lines)
 
 // The string literal whose `"` stands at `at`, read as the C# lexer reads it: a text, each escape read (Escape, L7, L16); a hole
-// from its `{` to the `}` that closes it (HoleEnd, L6); a `}` outside a hole an ordinary character (L7). A string over several
-// lines, one that does not end on its line and a byte of control in it are not read.
+// from its `{` to the `}` that closes it (HoleEnd, L6); a `}` outside a hole an ordinary character (L7); `"""` opens a block
+// (LexBlock). One that does not end on its line and a byte of control in it are not read.
 Quoted | Fail LexString(Bytes source, int at, int line) {
     n = source.Count
-    if at + 2 < n && source[at + 1] == 34 && source[at + 2] == 34 {
-        return Unsupported(line, "a string over several lines")
+    if AtQuotes(source, at, n) {
+        return LexBlock(source, at, line, false)
     }
 
     mut parts = List<Part>()
@@ -826,19 +828,12 @@ Quoted | Fail LexString(Bytes source, int at, int line) {
             i = escape.End
         } else if d == 123 {
             if text.Count > 0 {
-                parts.Add(Part(false, text, false, ""))
+                parts.Add(Part(false, text, false, "", line))
                 text = Bytes()
             }
 
             hole = HoleEnd(source, i, line)
-            mut end = hole.End
-            mut format = ""
-            if hole.Colon >= 0 {
-                end = hole.Colon
-                format = Cut(source, hole.Colon + 1, hole.End)
-            }
-
-            parts.Add(Part(true, source[i + 1..<end], hole.Colon >= 0, format))
+            parts.Add(HolePart(source, i, hole, line))
             holes = true
             i = hole.End + 1
         } else if (d < 32 && d != 10) || d == 127 {
@@ -856,10 +851,233 @@ Quoted | Fail LexString(Bytes source, int at, int line) {
     }
 
     if text.Count > 0 {
-        parts.Add(Part(false, text, false, ""))
+        parts.Add(Part(false, text, false, "", line))
     }
 
-    return Quoted(parts, holes, i)
+    return Quoted(parts, holes, i, 0)
+}
+
+// L20: whether an `r` before the place starts a raw literal: a `"` after it, or one or more `#` and a `"`.
+bool AtRaw(Bytes source, int at) {
+    mut i = at
+    while i < source.Count && source[i] == 35 {
+        i = i + 1
+    }
+
+    return i < source.Count && source[i] == 34
+}
+
+// The literal that starts at `at`: a string (LexString), or after an `r` a raw one (LexRaw).
+Quoted | Fail LexLiteral(Bytes source, int at, int line) {
+    if source[at] == 114 {
+        return LexRaw(source, at, line)
+    }
+
+    return LexString(source, at, line)
+}
+
+// L20: the raw literal whose `r` stands at `at`, `r"..."` or `r#"..."#` with at most 255 `#`, its text as it is written to the first `"`
+// with as many `#` after it, on its line; `r"""` opens a raw block (LexBlock).
+Quoted | Fail LexRaw(Bytes source, int at, int line) {
+    n = source.Count
+    mut hashes = 0
+    while source[at + 1 + hashes] == 35 {
+        hashes = hashes + 1
+    }
+
+    start = at + 2 + hashes
+    if hashes == 0 && AtQuotes(source, at + 1, n) {
+        return LexBlock(source, at + 1, line, true)
+    }
+
+    if hashes > 255 {
+        return Fail(line, "syntax", "a raw literal takes at most 255 `#` (L20)")
+    }
+
+    mut text = Bytes()
+    mut i = start
+    while i < n && source[i] != 10 {
+        if source[i] == 34 {
+            mut after = 0
+            while after < hashes && i + 1 + after < n && source[i + 1 + after] == 35 {
+                after = after + 1
+            }
+
+            if after == hashes {
+                return Quoted([Part(false, text, false, "", line)], false, i + hashes, 0)
+            }
+        }
+
+        if IsControl(source[i]) {
+            return Unsupported(line, "a byte of control in a string")
+        }
+
+        text.Add(source[i])
+        i = i + 1
+    }
+
+    return Fail(line, "syntax", "a raw literal ends on its line, with a `\"` and as many `#` as it opens with (L20)")
+}
+
+// Whether a byte of a block or a raw literal is one of control this compiler does not read: any but a tab.
+bool IsControl(byte b) => (b < 32 && b != 9) || b == 127
+
+// Whether three `"` stand at the place, before `stop`.
+bool AtQuotes(Bytes source, int at, int stop) => at + 2 < stop && source[at] == 34 && source[at + 1] == 34 && source[at + 2] == 34
+
+// The place of the first byte from `at` on, before `stop`, that is no space and no tab.
+int Inked(Bytes source, int at, int stop) {
+    mut i = at
+    while i < stop && (source[i] == 32 || source[i] == 9) {
+        i = i + 1
+    }
+
+    return i
+}
+
+// L13, L15, L20: the block whose `"""` stands at `at`, read as the C# lexer's `LexBlockString` reads it: the text starts on the line after
+// and ends before the line that starts with the closing `"""`, whose indentation each line of the text starts with
+// (`block-indentation`) but one of whitespace alone, an empty line of the text; the carriage returns at a line's end go with it; a hole
+// stands on its line, which its part names, and an escape does not reach into the line after. In a raw block, where `plain` holds, no character is special.
+Quoted | Fail LexBlock(Bytes source, int at, int line, bool plain) {
+    n = source.Count
+    mut here = at + 3
+    while here < n && (source[here] == 32 || source[here] == 9 || source[here] == 13) {
+        here = here + 1
+    }
+
+    if here < n && source[here] != 10 {
+        return Fail(line, "syntax", "`\"\"\"` opens a block at the end of a line alone (L13)")
+    }
+
+    // the lines of the text, each from its start to its end, and the closing line, which starts at `here`
+    mut starts = List<int>()
+    mut ends = List<int>()
+    mut margin = -1
+    here = here + 1
+    while margin < 0 {
+        if here >= n {
+            return Fail(line, "syntax", "the `\"\"\"` block is never closed (L13)")
+        }
+
+        mut stop = here
+        while stop < n && source[stop] != 10 {
+            stop = stop + 1
+        }
+
+        inked = Inked(source, here, stop)
+        if AtQuotes(source, inked, stop) {
+            margin = inked - here
+        } else {
+            for i in inked..<stop {
+                if AtQuotes(source, i, stop) {
+                    return Fail(line + starts.Count + 1, "syntax", "the closing `\"\"\"` stands on a line of its own (L13)")
+                }
+            }
+
+            starts.Add(here)
+            ends.Add(stop)
+            here = stop + 1
+        }
+    }
+
+    mut parts = List<Part>()
+    mut holes = false
+    mut text = Bytes()
+    for k in 0..<starts.Count {
+        own = line + k + 1
+        mut stop = ends[k]
+        while stop > starts[k] && source[stop - 1] == 13 {
+            stop = stop - 1
+        }
+
+        mut i = Inked(source, starts[k], stop)
+        if i < stop {
+            for b in 0..<margin {
+                if starts[k] + b >= stop || source[starts[k] + b] != source[here + b] {
+                    return Fail(own, "block-indentation", "a line of a `\"\"\"` block starts with the indentation of its closing line (L13)")
+                }
+            }
+
+            i = starts[k] + margin
+        }
+
+        while i < stop {
+            d = source[i]
+            if IsControl(d) {
+                return Unsupported(own, "a byte of control in a string")
+            }
+
+            if d == 92 && !plain {
+                if i + 1 >= stop {
+                    return Fail(own, "unknown-escape", "a backslash before the end of a line is no escape (L16)")
+                }
+
+                escape = Escape(source, i, own)
+                text.AddRange(Utf8Of(escape.Point))
+                i = escape.End
+            } else if d == 123 && !plain {
+                if text.Count > 0 {
+                    parts.Add(Part(false, text, false, "", own))
+                    text = Bytes()
+                }
+
+                hole = BlockHole(source, i, stop, own)
+                parts.Add(HolePart(source, i, hole, own))
+                holes = true
+                i = hole.End + 1
+            } else {
+                text.Add(d)
+                i = i + 1
+            }
+        }
+
+        if k + 1 < starts.Count {
+            text.Add(byte(10))
+        }
+    }
+
+    if text.Count > 0 {
+        parts.Add(Part(false, text, false, "", line))
+    }
+
+    return Quoted(parts, holes, here + margin + 2, starts.Count + 1)
+}
+
+// L6, L15: the hole of a block whose `{` stands at `at`, on a line that ends at `stop`. The C# lexer ends it at the `}` that matches it with
+// every brace counted, one in a literal of the hole too: where that is another `}` than the one HoleEnd finds, the hole is not read.
+HoleAt | Fail BlockHole(Bytes source, int at, int stop, int line) {
+    mut depth = 0
+    mut i = at
+    while i < stop {
+        if source[i] == 123 {
+            depth = depth + 1
+        } else if source[i] == 125 {
+            depth = depth - 1
+        }
+
+        if depth == 0 {
+            hole = HoleEnd(source, at, line)
+            if hole.End != i {
+                return Unsupported(line, "a hole of a `\"\"\"` block with a brace in a literal of its own")
+            }
+
+            return hole
+        }
+
+        i = i + 1
+    }
+
+    return Fail(line, "syntax", "a `\{` in a `\"\"\"` block opens an interpolation that a `}` on its line closes (L6)")
+}
+
+// L6, X13: the part of a hole whose `{` stands at `at`: the source of its expression, and its format after the `:` that starts one.
+Part HolePart(Bytes source, int at, HoleAt hole, int line) {
+    if hole.Colon >= 0 {
+        return Part(true, source[at + 1..<hole.Colon], true, Cut(source, hole.Colon + 1, hole.End), line)
+    }
+
+    return Part(true, source[at + 1..<hole.End], false, "", line)
 }
 
 // T21: the `char` literal whose `'` stands at `at`, read as the C# lexer's `LexChar` reads it: one code point, a plain one or an escape
@@ -1055,7 +1273,7 @@ data HoleAt(int End, int Colon)
 // `syntax`, as the C# lexer finds them, and so is a hole no `}` on its line closes where no `"` stands after its `{` on that line; a
 // `"` inside a hole opens a literal read as `LexString` reads one, so that where it is the closing `"` of the hole's own literal,
 // `"a{1"`, the hole is `not supported` (a string that does not end on its line), where the C# lexer passes over it and finds
-// `syntax` (Q10). A `char` literal inside a hole is passed over too (AfterChar); a raw literal inside one is not read.
+// `syntax` (Q10). A `char` literal inside a hole is passed over too (AfterChar), and a raw one (LexRaw); a block inside one is not read.
 HoleAt | Fail HoleEnd(Bytes source, int at, int line) {
     n = source.Count
     mut closers = Bytes()
@@ -1065,8 +1283,13 @@ HoleAt | Fail HoleEnd(Bytes source, int at, int line) {
     mut i = at + 1
     while i < n && source[i] != 10 {
         d = source[i]
-        if d == 34 {
-            inner = LexString(source, i, line)
+        bare = d == 114 && AtRaw(source, i + 1) && !IsLetter(source[i - 1]) && !IsDigit(source[i - 1])
+        if d == 34 || bare {
+            if AtQuotes(source, i, n) || (bare && AtQuotes(source, i + 1, n)) {
+                return Unsupported(line, "a string over several lines in a hole")
+            }
+
+            inner = LexLiteral(source, i, line)
             i = inner.End + 1
             blank = false
             continue
@@ -1076,10 +1299,6 @@ HoleAt | Fail HoleEnd(Bytes source, int at, int line) {
             i = AfterChar(source, i)
             blank = false
             continue
-        }
-
-        if d == 114 && i + 1 < n && (source[i + 1] == 34 || source[i + 1] == 35) && !IsLetter(source[i - 1]) && !IsDigit(source[i - 1]) {
-            return Unsupported(line, "a raw string literal")
         }
 
         if d == 123 {

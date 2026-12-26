@@ -8,15 +8,20 @@
 Heir NoKin() => Heir("", 0, false, false, List<Expr>(), List<Field>(), List<string>(), List<string>(), List<Upper>(), false, false, List<int>())
 
 // K6: whether the class has a base or a class derived from it, so that its methods take the pair as `this`.
-bool Related(Emit e, string id) => e.Derived.ContainsKey(id) || TheRecord(e, id).Kin.Base != ""
+bool Related(Emit e, string id) => e.Derived.ContainsKey(id) || (TheRecord(e, id).Class && TheRecord(e, id).Kin.Base != "")
 
 // K6: whether a value of the type is the pair of an instance's address and its class's table: one of a class another derives from,
 // or of an interface (Lineages).
 bool Fat(Emit e, Type type) => e.Derived.Count > 0 && IsData(type) && e.Derived.ContainsKey(TypeName(type))
 
 // K6: whether the class `from` derives from the class `to`, through one base or more, or implements the interface `to`.
-// T19: a type parameter derives so from its class limit, which no class of the file need derive from (Limited).
+// T19: a type parameter derives so from its class limit, which no class of the file need derive from (Limited). D6: or whether the `data`
+// type `from` derives from the `data` type `to`.
 bool Inherits(Emit e, Type from, Type to) {
+    if IsKin(e, from) && IsKin(e, to) {
+        return from != to && StandsBelow(e, TypeName(from), TypeName(to))
+    }
+
     if from == to || !IsData(from) || (!Fat(e, to) && !e.Opaque.ContainsKey(TypeName(from))) {
         return false
     }
@@ -52,6 +57,7 @@ string TopOf(Emit e, string id) {
 // supported` to too, are not read. R3: the block of every class of a chain holds a weak count where a `weak` reference can point at one
 // of them (CountsWeak), since the code of the base reads the fields of each.
 void | Fail Lineages(Emit e) {
+    DataBases(e)
     for r in e.Records {
         if r.Kin.Face {
             e.Derived[r.Id] = 2
@@ -59,7 +65,7 @@ void | Fail Lineages(Emit e) {
     }
 
     for i in 0..<e.Records.Count {
-        if e.Records[i].Kin.Base != "" {
+        if e.Records[i].Class && e.Records[i].Kin.Base != "" {
             r = Resolved(e, e.Records[i])
             e.Records[i] = r
             if r.Kin.Base != "" {
@@ -173,7 +179,7 @@ void | Fail InheritFields(Emit e) {
 // with a constructor in its body, and arguments of a class without parentheses of its own are not read.
 void | Fail FieldsAbove(Emit e, string id, mut Map<string, int> done) {
     r = TheRecord(e, id)
-    if r.Kin.Base == "" || done.ContainsKey(id) {
+    if !r.Class || r.Kin.Base == "" || done.ContainsKey(id) {
         return
     }
 
@@ -290,7 +296,7 @@ void | Fail InheritMethods(Emit e) {
 
     for i in 0..<count {
         r = e.Records[i]
-        if r.Kin.Base != "" && (r.Kin.Listed || Makers(e, r.Id) == 0) {
+        if r.Class && r.Kin.Base != "" && (r.Kin.Listed || Makers(e, r.Id) == 0) {
             if !r.Kin.Listed && !TakesNothing(e, TheRecord(e, r.Kin.Base)) {
                 return NothingFits(r.Kin.Line, r.Id, r.Kin.Base)
             }
@@ -601,6 +607,10 @@ int SlotIn(Emit e, Function f) {
 // K7: the function a call of the method on `this` runs: a virtual one's is read from the table of the instance's class, which LLVM reads
 // at compile time where the class is known; another's is the method itself.
 string Dispatched(Emit e, Function f, string self) {
+    if IsKin(e, f.Params[0].Type) {
+        return Picked(e, f)
+    }
+
     slot = SlotIn(e, f)
     if slot < 0 {
         return Symbol(e, f)

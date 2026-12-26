@@ -457,7 +457,7 @@ public sealed class CommandTests : IDisposable
         // runtime's `CommandOutput` gives among them, each number once, as the build of the harness numbers them
         Assert.StartsWith("; types: ", lines[4], StringComparison.Ordinal);
         var types = lines[4]["; types: ".Length..].Split(' ');
-        Assert.Equal(Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: !release).Program!.Types, types);
+        Assert.Equal(Command.Harness(runtime, testBuild: !release).Program!.Types, types);
         // the number after the last `=` of each word, since a function type's name holds `=>`
         var numbered = types.ToDictionary(t => t[..t.LastIndexOf('=')], t => int.Parse(t[(t.LastIndexOf('=') + 1)..], CultureInfo.InvariantCulture));
         Assert.Subset(numbered.Keys.ToHashSet(), new HashSet<string> { "ProcessOutput", "IoError", "ExitError" });
@@ -474,7 +474,7 @@ public sealed class CommandTests : IDisposable
         Assert.Equal(union.Select(c => (c, numbered[c])), tags);
         // the runtime of Windows numbers function types, `Ptr<extern"C"()=>int>` among them, whose names hold `=`: each word still
         // gives its number after its last `=`, in the order of the numbers, which stage 1 reads so on Windows (ReadRuntime)
-        var windows = Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], Builder.CheckRuntime(Target.Windows), testBuild: true).Program!.Types;
+        var windows = Command.Harness(Builder.CheckRuntime(Target.Windows), testBuild: true).Program!.Types;
         Assert.Contains(windows, t => t.Contains("=>", StringComparison.Ordinal));
         Assert.Equal(Enumerable.Range(0, windows.Count), windows.Select(t => int.Parse(t[(t.LastIndexOf('=') + 1)..], CultureInfo.InvariantCulture)));
         // a name the IR writes with a space, a map's type among a union's cases, is written without it
@@ -572,7 +572,7 @@ public sealed class CommandTests : IDisposable
         Assert.StartsWith("; types: ", lines[5], StringComparison.Ordinal);
         Assert.Equal(joined[4], lines[5]);
         var runtime = Builder.CheckRuntime(Builder.HostTarget ?? throw new InvalidOperationException("the runtime has no directory for this system"));
-        var emitted = Toolchain.Lines(Builder.Compile(SourceText.FromString("runtime-ir", Command.RuntimeHarness), [], runtime, testBuild: !release).Program!.Ir);
+        var emitted = Toolchain.Lines(Command.Harness(runtime, testBuild: !release).Program!.Ir);
         foreach (var name in new[]
         {
             "rt.common.Print.", "rt.common.TextOfLong.", "rt.common.TextOfULong.", "rt.common.Raise.", "rt.common.Same.", "rt.common.AllocateString.", "rt.common.DigitCount.", "rt.common.WriteDigits.",
@@ -586,7 +586,7 @@ public sealed class CommandTests : IDisposable
             "rt.common.CPath.", "rt.common.FreePath.", "file.read.all\"", "rt.sys.ErrorKind.", "rt.sys.ErrorCode.", "rt.common.WaitCut.",
             "retain.File\"", "release.File\"", "enter.handle\"", "leave.handle\"", "close.handle\"", "woken.socket\"", "lock.reader\"", "unlock.reader\"",
             "rt.sys.SocketErrorKind.", OperatingSystem.IsWindows() ? "rt.sys.ReadHandle." : "rt.sys.ReadFile.", "rt.sys.Seek.", "rt.sys.Listen.", "rt.sys.Accept.", "rt.sys.Connect.", "rt.sys.ConnectWithin.",
-            "rt.sys.SetTimeout.", "rt.sys.ShutdownWrite.", "rt.common.HandleListed.", "std.HandleUnlisted.", "std.BytesReserve.",
+            "rt.sys.SetTimeout.", "rt.sys.ShutdownWrite.", "rt.sys.SetNoDelay.", "rt.sys.WriteWithin.", "rt.common.HandleListed.", "std.HandleUnlisted.", "std.BytesReserve.",
             "lines.pull\"", "stdin.pull\"", "read.rest\"", "rt.common.StdinAllocate.", "rt.common.StdinFree.", "std.ParseInteger.", "parse.double\"", "parse.float\"",
             "rt.sys.DeleteFile.", "rt.sys.RenameFile.", "rt.sys.FileExists.", "rt.sys.FileModified.", "rt.sys.StatModeAt.", "rt.sys.CreateDirectories.", "rt.sys.ListDirectory.", "rt.sys.DeleteDirectory.", "std.FileReadAllLines.", "rt.sys.Variable.", "rt.common.Slept.", "std.HexDecode.",
             "std.Sha256Hash.", "std.HexEncode.", "std.Join.", "std.Split.", "std.Replace.", "std.ListHasRoomFor.", "std.ListReserve.", "std.BytesEnd.", "std.BytesAdded.", "rt.common.CommandNew.", "rt.common.CommandArgs.", "rt.common.CommandInput.", "rt.sys.CommandOutput.", "rt.sys.OpenFile.", OperatingSystem.IsWindows() ? "rt.sys.WriteHandle." : "rt.sys.WriteFile.", "rt.sys.CloseFile.",
@@ -611,12 +611,26 @@ public sealed class CommandTests : IDisposable
         Assert.Equal(words, joined.Count(l => l == "@kz.cpu = internal global i64 0"));
 
         // nothing else differs: the second form's text is the first's with the object's line, those definitions, that word and kz.main's
-        // declaration
+        // declaration, and of each function its first line alone (issue 961): stage 1 reads that text for every program, and no body of it
+        var heads = new List<string>();
+        var inside = false;
+        foreach (var line in joined)
+        {
+            if (!inside)
+            {
+                heads.Add(line);
+            }
+
+            inside = inside ? line != "}" : line.StartsWith("define ", StringComparison.Ordinal);
+        }
+
+        Assert.False(inside, "a function of the first form's text has no closing brace");
+        Assert.True(heads.Count * 2 < joined.Length, "the first form's text holds no bodies");
         Assert.Equal(1, lines.Count(l => l == "declare void @kz.main()"));
         var linkable = lines.Where((l, i) => i != 4 && l != "declare void @kz.main()").Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal)
             .Replace("@kz.cpu = global ", "@kz.cpu = internal global ", StringComparison.Ordinal));
-        Assert.Equal(joined.Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal)), linkable);
-        Assert.Equal(joined.Length, lines.Length - 2);
+        Assert.Equal(heads.Select(l => l.Replace("define internal ", "define ", StringComparison.Ordinal)), linkable);
+        Assert.Equal(heads.Count, lines.Length - 2);
         Assert.True(lines.Count(l => l.StartsWith("define internal ", StringComparison.Ordinal)) > 100, "the object made more than the functions a program calls linkable");
     }
 

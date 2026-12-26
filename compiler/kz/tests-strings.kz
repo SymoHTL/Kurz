@@ -16,8 +16,8 @@ test "an escape is read as the C# lexer reads it, a brace after a backslash and 
     check(Verdict("print(\"a\\qb\")\n") == "1 unknown-escape")
     check(Verdict("print(\"a\\xb\")\n") == "ok true")
     check(Verdict("print(\"a\\x\")\n") == "1 unknown-escape")
-    check(Verdict("print(r\"\\d\")\n") == "1 not supported")
-    check(Verdict("print(r#\"\\d\"#)\n") == "1 not supported")
+    check(Writes("print(r\"\\d\")\n", "c\"\\5Cd\""))
+    check(Verdict("print(r#\"\\d\"#)\n") == "ok true")
 }
 
 test "an escape of one character, four digits after u and eight after U writes the code point C# 12 gives it, and a surrogate is unknown-escape" {

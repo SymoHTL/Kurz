@@ -36,7 +36,7 @@ bool StartsEntry(Cursor c) {
 void | Fail ParseEntry(Cursor c, List<FilePart> parts) {
     word = Peek(c)
     k = c.Words.All[c.Words.At[word.Text] ?? 0]
-    if parts.Count > 1 {
+    if !OneFile(parts) {
         return Unsupported(word.Line, "a keyword whose uses add to a list in a program of several files")
     }
 

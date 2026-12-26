@@ -195,14 +195,14 @@ void | Fail EmitForCall(Emit e, For f, Call m) {
 
 // S22: a function of `Stdin`: `Read(mut into, max)`, as a file's (S3); `ReadLine()` and `ReadAll()`; `Lines()` stands as the collection of
 // a `for` alone, `syntax` elsewhere (S16), and any other name is `unknown-name` (V10).
-Value | Fail StdinCall(Emit e, Call m, bool whole) {
+Value | Fail StdinCall(Emit e, Call m) {
     id = After(m.Callee, 1)
     if id == "Lines" {
         return Fail(m.Line, "syntax", "`Stdin.Lines()` stands as the collection of a `for` loop alone (S16, S22)")
     }
 
     if id == "Read" {
-        return HandleCall(e, m, Value(FileType(), StdinHandle(e), false), whole)
+        return HandleCall(e, m, Value(FileType(), StdinHandle(e), false))
     }
 
     if id != "ReadLine" && id != "ReadAll" {

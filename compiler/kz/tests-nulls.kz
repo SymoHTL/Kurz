@@ -240,6 +240,31 @@ test "a?.M is null where a is and its member otherwise, xs?[i] null where the li
     check(Writes("data Box(string Text)\nBox? b = Box(\"x\")\nt = b?.Text\nprint(t != null)\n", "%\"stage1.d.Box\" %t9, 0\n  call void @\"retain.string\"(%kz.str %t10)\n"))
 }
 
+test "a member after ?. changes the list or the map in the place the chain names, tested with no count held, and what the test showed ends with the call (N5, M5, M3, M7, N9)" {
+    d = "data In(List<int> Ns, Map<string, int> M)\ndata Mid(In? I)\nmut Mid? o = Mid(In([1], Map<string, int>()))\n"
+    k = "class Box \{\n    pub mut List<int>? Ns = [1]\n    pub List<int>? Fixed = [1]\n}\nint Drop(Box from) \{\n    from.Ns = null\n    return 1\n}\nb = Box()\n"
+    // a variable, a path of data fields and a field of an instance; the value RemoveAt and Remove give, made nullable
+    check(Verdict("mut List<int>? xs = [1]\nxs?.Add(2)\nprint(xs?.RemoveAt(0) ?? 7)\nprint(xs ?? [])\n") == "ok true")
+    check(Verdict("mut Map<string, int>? m = Map<string, int>()\nm?.Clear()\nprint(m?.Remove(\"a\") ?? 7)\n") == "ok true")
+    check(Verdict("{d}o?.I?.Ns.Add(2)\no?.I?.M.Clear()\n") == "ok true")
+    check(Verdict("{k}b.Ns?.Insert(0, 2)\n") == "ok true")
+    // that no count is held where the change runs, the corpus' case mut-path-through-nullable-not-copied.kz shows by the block's address
+    // a step that may be `null` with no `?.` after it, a value with no `null`, and what no `mut` reaches
+    check(Verdict("{d}o?.I.Ns.Add(2)\n") == "4 nullable-unchecked")
+    check(Verdict("data In(List<int> Ns)\nmut o = In([1])\no?.Ns.Add(2)\n") == "3 type-mismatch")
+    check(Verdict("data In(List<int> Ns)\nIn? o = In([1])\no?.Ns.Add(2)\n") == "3 mut-required")
+    check(Verdict("{k}b.Fixed?.Add(2)\n") == "10 mut-required")
+    // what the chain showed: ended by a call among the arguments, and by the end of the statement
+    check(Verdict("{k}b.Ns?.Add(Drop(b))\n") == "10 nullable-unchecked")
+    check(Verdict("void Grow(mut List<int>? all) \{\n    all?.Add(2)\n    all.Add(3)\n}\nprint(1)\n") == "3 nullable-unchecked")
+    // M7: the value an argument beside the change holds
+    check(Verdict("int Take(List<int> a, int b) => a.Count + b\nmut List<int>? xs = [1]\nprint(Take(xs ?? [], xs?.RemoveAt(0) ?? 0))\n") == "3 changed-while-held")
+    // an entry of a map, a field a data method names alone and a call's value on the way
+    check(Verdict("mut Map<string, List<int>> m = Map<string, List<int>>()\nprint(m[\"a\"]?.RemoveAt(0) ?? 0)\n") == "2 not supported")
+    check(Verdict("data P(List<int>? Ns) \{\n    pub mut void Grow() \{\n        Ns?.Add(1)\n    }\n}\n") == "3 not supported")
+    check(Verdict("data In(List<int> Ns)\nIn? Make() => In([1])\nMake()?.Ns.Add(2)\n") == "3 not supported")
+}
+
 test "a?.M(x) is null where a is, its arguments not run, and the call of M on a's case otherwise, made nullable, and a call in a chain is read from the link before it, a void one as a statement (N5, M5, M7, N9)" {
     n = "class Note(string Name) \{\n    pub void Say(string text) \{\n        print(text)\n    }\n\n    pub int Size() => 3\n}\n"
     f = "List<int>? Make() \{\n    return [1]\n}\n"
@@ -262,17 +287,16 @@ test "a?.M(x) is null where a is, its arguments not run, and the call of M on a'
     check(Verdict("s = \"ab\"\nprint(s?.Contains(\"a\"))\n") == "2 type-mismatch")
     check(Verdict("data Failed(string Why)\nclass P(int N) \{\n    pub int | Failed Read(int n) => n\n}\nP? p = P(3)\nprint(p?.Read(1))\n") == "6 not supported")
     check(Verdict("{n}Note? a = Note(\"a\")\nx = a?.Say(\"one\")\nprint(1)\nprint(x)\n") == "9 not supported")
-    // a member that changes a list or a map: no `mut` variable reaches a call's value or a variable without `mut`, a place is not read
+    // a member that changes a list or a map: no `mut` variable reaches a call's value or a variable without `mut`
     check(Verdict("{f}Make()?.Add(2)\n") == "4 mut-required")
     check(Verdict("Map<string, int>? Make() => Map<string, int>()\nMake()?.Remove(\"a\")\n") == "2 mut-required")
     check(Verdict("List<int>? xs = [1]\nxs?.Add(2)\nprint(xs ?? [])\n") == "2 mut-required")
     check(Verdict("Map<string, int>? q = Map<string, int>()\nq?.Clear()\n") == "2 mut-required")
-    check(Verdict("mut List<int>? xs = [1]\nxs?.Add(2)\nprint(xs ?? [])\n") == "2 not supported")
     check(Verdict("string? s = \" a \"\ns?.Split(\" \").Add(\"b\")\n") == "2 mut-required")
     check(Verdict("{f}Make()?.Add(2, 3)\n") == "4 argument-mismatch")
     check(Verdict("{f}Make()?.Add(\"a\")\n") == "4 type-mismatch")
     // an argument that changes a list or a map on the chain's path, from its variable or through a field, which the C# checker refuses
-    // as `changed-while-held` (M7): no change through a nullable variable or path is read
+    // as `changed-while-held` (M7)
     check(Verdict("mut Map<string, int>? m = Map<string, int>()\nif m != null \{\n    print(m?.ContainsKey(\"\{m.Remove(\"a\")}\"))\n}\n") == "3 not supported")
     check(Verdict("data Bag(Map<string, int> M)\nmut Bag? b = Bag(Map<string, int>())\nif b != null \{\n    print(b?.M.ContainsKey(\"\{b.M.Remove(\"a\")}\"))\n}\n") == "4 not supported")
     // a test of a chain's call shows nothing of its way, and the call ends what is known of a path through a mut field where it runs
@@ -441,6 +465,6 @@ test "a mut parameter takes the place of the caller's variable, and mut stands b
     check(Verdict("void Fill(mut List<int> xs) \{\n    xs.Add(1)\n}\nFill(mut [1])\n") == "4 mut-at-call")
     check(Verdict("int Fill(mut List<int> xs) \{\n    xs.Add(1)\n    return 1\n}\nmut n = List<int>()\nprint(Fill(mut n))\n") == "ok true")
     check(Verdict("void Fill(mut List<int> xs, int k) \{\n    xs.Add(k)\n}\nmut n = List<int>()\nFill(mut n, n.Count)\nprint(n.Count)\n") == "ok true")
-    check(Verdict("void Fill(mut List<int> xs, List<int> k) \{\n    xs.AddRange(k)\n}\nmut n = List<int>()\nFill(mut n, n)\nprint(n.Count)\n") == "5 not supported")
+    check(Verdict("void Fill(mut List<int> xs, List<int> k) \{\n    xs.AddRange(k)\n}\nmut n = List<int>()\nFill(mut n, n)\nprint(n.Count)\n") == "5 changed-while-held")
     check(Verdict("void Fill(mut int? n) \{\n    print(n)\n}\n") == "ok true")
 }

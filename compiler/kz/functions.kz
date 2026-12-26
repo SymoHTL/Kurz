@@ -169,7 +169,7 @@ void | Fail Construction(Emit e, Function f) {
     }
 
     self = This(e)
-    BodyFields(e, r, self.Ir, f.Line)
+    BodyFields(e, r, self.Ir, f.Line, false)
 }
 
 // K14: after the block of a constructor that calls no other: a field without a value of its own that a path to an end of it, or to a
@@ -498,7 +498,7 @@ int HeldBreaks(Expr x, string label, bool inner) {
         Interp s => {
             for p in s.Parts {
                 if p.Hole {
-                    found = Max(found, HoleBreaks(p, s.Line, label, inner))
+                    found = Max(found, HoleBreaks(p, label, inner))
                 }
             }
         }
@@ -510,8 +510,8 @@ int HeldBreaks(Expr x, string label, bool inner) {
 
 // O5, L6: the `HeldBreaks` of a hole's expression, parsed again as the emitter parses it (`ParseHole`); `ParseTemplate` parsed every
 // hole before, so none fails here, and one that did would give 2.
-int HoleBreaks(Part p, int line, string label, bool inner) {
-    hole = ParseHole(p, line) else {
+int HoleBreaks(Part p, string label, bool inner) {
+    hole = ParseHole(p) else {
         Fail => return 2
     }
 
@@ -631,11 +631,11 @@ void | Fail Scoped(Emit e, Block b, string exit, string again) {
     Pop(e)
 }
 
-// R7: a `raw` block, a block whose code may read and write raw memory, `raw-not-allowed` at its line without the grant `raw`; the C#
-// checker reads the block all the same, so that an error in it is a second one, which stage 1 does not give.
+// R7: a `raw` block, a block whose code may read and write raw memory, `raw-not-allowed` at its line without the grant `raw`, which
+// `std/` holds for itself (W1); the C# checker reads the block all the same, so that an error in it is a second one, which stage 1 does not give.
 void | Fail EmitRaw(Emit e, RawBlock r, string exit, string again) {
     e.Raw = e.Raw + 1
-    if !Has(e.Allow, "raw") {
+    if !Has(e.Allow, "raw") && !InStd(e.Files, r.Line) {
         Scoped(e, r.Body, exit, again) else {
             Fail => return Unsupported(r.Line, "a `raw` block without the grant `raw` that holds an error too")
         }
@@ -738,9 +738,11 @@ void | Fail StatementAlone(Emit e, Stmt s, string exit, string again) {
     Leave(e)
 }
 
-// M7: the expression a statement evaluates, among whose names MutArgument looks for the variable a `mut` argument changes: a call that is
-// the statement, with its postfix `else` where it has one, the value it prints, declares a variable with, assigns, beside the variable it assigns, or returns, and the condition of an `if`
-// or a `while`; a literal, which names nothing, where the statement is another.
+// M7: the expression a statement evaluates, in which NothingHeld looks for what is held while a call changes a variable: a call that is
+// the statement, with its postfix `else` where it has one, the value it prints, declares a variable with, assigns, beside the variable
+// it assigns, or returns, and the condition of an `if` or a `while`. The value a statement gives a field, the header of a `for`, the subject of a `match` and what a `throw`
+// throws stand after a mark, `<-`, so that a change in them is held to M7 (NothingHeld) and nothing else reads them as the statement's
+// own; a literal, which names nothing, where the statement is another.
 Expr StatedBy(Stmt s) {
     mut Expr stated = Truth(0, false)
     match s {
@@ -754,6 +756,10 @@ Expr StatedBy(Stmt s) {
         Break b => stated = b.Value
         Gives g => stated = g.Value
         Handle h => stated = h.Value
+        SetField f => stated = Binary(f.Line, "<-", Truth(0, false), f.Value)
+        For f => stated = Binary(f.Line, "<-", Truth(0, false), Binary(f.Line, "<-", f.From, f.To))
+        MatchStmt m => stated = Binary(m.Line, "<-", Truth(0, false), m.Subject)
+        Throw t => stated = Binary(t.Line, "<-", Truth(0, false), t.Value)
         else => stated = Truth(0, false)
     }
 
@@ -1040,7 +1046,7 @@ bool | Fail Looping(Emit e, Stmt s, string exit, string again) {
 }
 
 // N3: the state of the emitter before a loop, which each reading of it starts from (Looped, Restored).
-Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.Loops, e.Gift, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Takes, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced, e.Stated, e.Uses, e.Derived, e.Making, e.Generics, e.GenericAt, e.Opaque, e.Bound, e.Copies, e.CopyAt, e.Drafting, e.Passed, e.Forming)
+Emit Saved(Emit e) => Emit(e.Files, e.Release, e.Rt, e.Functions, e.Records, e.Enums, e.Aliases, e.Unions, e.UnionAt, e.Tags, e.Once, e.Reached, e.Exit, e.Again, e.Globals, e.Code, e.Allocas, e.Body, e.Used, e.Declarations, e.UsedAt, e.Vars, e.VarAt, e.FunctionAt, e.RecordAt, e.EnumAt, e.Sees, e.Outside, e.TopNames, e.Literals, e.Depth, e.Temps, e.Labels, e.Slots, e.Strings, e.InFunction, e.Returns, e.FileText, e.TrueText, e.FalseText, e.Metadata, e.Meta, e.Scope, e.Here, e.Located, e.FileMeta, e.FileNodes, e.ScopeFile, e.TypeMeta, e.Held, e.Regions, e.Loops, e.Gift, e.Kept, e.Counts, e.CountAt, e.Blocks, e.Others, e.Fielded, e.Seen, e.Takes, e.Unit, e.InTest, e.Class, e.Whole, e.Overloaded, e.Sizes, e.Known, e.Gone, e.Ended, e.Weakened, e.Ran, e.Quiet, e.TestIr, e.WhenTrue, e.WhenFalse, e.Head, e.HeadAt, e.LoopNext, e.Bare, e.Initializing, e.Statics, e.StaticAt, e.Constant, e.Reading, e.Building, e.Leaves, e.Chains, e.WeakAt, e.Allow, e.Raw, e.States, e.StateVars, e.C, e.CAt, e.CDefaults, e.Libraries, e.AsmLine, e.AsmUsed, e.Sets, e.Outlined, e.GuardedCount, e.Traced, e.Stated, e.Uses, e.Derived, e.Making, e.Generics, e.GenericAt, e.Opaque, e.Bound, e.Copies, e.CopyAt, e.Drafting, e.Passed, e.Forming, e.Moved)
 
 // N3: the emitter put back into the state `Saved` kept, every field that a reading of a loop can change; a variable of the code before
 // the loop that the reading read stays read, as the reading that stands reads it too.
@@ -1109,6 +1115,7 @@ void Restored(Emit e, Emit s) {
     e.Gone = s.Gone
     e.Ended = s.Ended
     e.Weakened = s.Weakened
+    e.Moved = s.Moved
     e.Ran = s.Ran
     e.Quiet = s.Quiet
     e.Sets = s.Sets

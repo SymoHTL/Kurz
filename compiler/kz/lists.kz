@@ -215,8 +215,9 @@ Value | Fail NewList(Emit e, Call c) {
 // M11: `[a, b, c]`, its items run in order, each counted and held by the statement, which hands it to the list, then one block
 // with room for all of them, as the C# emitter's `EmitListLiteral` makes it. The literal takes the list type that stands there, or
 // the one list type among the cases of a union that stands there, and each item is read under its item type, an item of another
-// type `type-mismatch`; where no list type stands, the items give it, `[]` and items of no one type `cannot-infer`. Items of
-// two integer types, a `byte` among them, and of a union beside another type are not read.
+// type `type-mismatch`; where no list type stands, the items give it, the base where `data`
+// types derive from one among them (T27, D6), `[]` and items of no one type `cannot-infer`. Items of two integer types, a
+// `byte` among them, and of a union beside another type are not read.
 Value | Fail ListLiteral(Emit e, Call c, Type want) {
     mut Type type = NoType()
     if IsList(want) {
@@ -284,13 +285,29 @@ Value | Fail ListLiteral(Emit e, Call c, Type want) {
             }
         }
 
+        // T27, D6: items of `data` types of which one is the base of the others have the base's
+        mut types = List<Type>()
         for v in values {
-            if v.Type != item {
-                if numbers || unions {
-                    return Unsupported(c.Line, "a list of items of more than one type where no list type stands")
-                }
+            types.Add(v.Type)
+        }
 
-                return Fail(c.Line, "cannot-infer", "the items of the list have no one type where no list type stands (M11, T27)")
+        for t in types {
+            if !AllAre(e, types, item) && AllAre(e, types, t) {
+                item = t
+            }
+        }
+
+        if !AllAre(e, types, item) {
+            if numbers || unions {
+                return Unsupported(c.Line, "a list of items of more than one type where no list type stands")
+            }
+
+            return Fail(c.Line, "cannot-infer", "the items of the list have no one type where no list type stands (M11, T27)")
+        }
+
+        for i in 0..<values.Count {
+            if types[i] != item {
+                values[i] = Coerce(e, values[i], item, c.Line)
             }
         }
 
@@ -561,7 +578,20 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
             else => owner = owner
         }
 
-        return FieldListPlace(e, owner, target, line)
+        return FieldListPlace(e, owner, target, id, line)
+    }
+
+    if PathEnd(e, target) != NoType() {
+        route = ListRoute(e, target, id, line)
+        mut place = route.Slot
+        mut held = e.Vars[Find(e, PathWritten(target).Split(".")[0])].Type
+        if route.Owners.Count > 0 {
+            last = route.Owners.Count - 1
+            place = WritablePath(e, route.Slot, route.Owners, route.Indexes, true).Place
+            held = TheRecord(e, TypeName(Present(e, route.Owners[last]))).Fields[route.Indexes[last]].Type
+        }
+
+        return InnerPlace(e, held, place)
     }
 
     mut name = ""
@@ -609,14 +639,167 @@ string | Fail ListPlace(Emit e, Expr target, string id, int line) {
         return Unsupported(line, ArmAssigns())
     }
 
+    NothingHeld(e, Altered(name, name, line))
     return v.Slot
+}
+
+// M4, M5, N3: the type of the list or the map a path of fields of `data` values from a variable in sight ends at, or a variable whose type
+// may be `null` holds, without its `null`; `NoType()` for another expression, a path through an instance or a `weak` reference among them.
+// Whether each value on the way that may be `null` is known not to be is ListRoute's question.
+Type PathEnd(Emit e, Expr x) {
+    ids = PathWritten(x).Split(".")
+    at = Find(e, ids[0])
+    if at < 0 || ids[0] == "this" || (ids.Count < 2 && !IsNullable(e, e.Vars[at].Type)) {
+        return NoType()
+    }
+
+    mut type = Present(e, e.Vars[at].Type)
+    for k in 1..<ids.Count {
+        if IsWeak(type) || IsClass(e, type) {
+            return NoType()
+        }
+
+        type = Present(e, FieldType(e, type, ids[k]))
+    }
+
+    if !IsList(type) && !IsMap(type) {
+        return NoType()
+    }
+
+    return type
+}
+
+// M4, M5, D16: the way to the list or the map a path ends at (PathEnd), for a change of it: from a `mut` variable alone, the error given
+// through another as ListPlace gives it, and past no field of the body without `mut`. A value on the way that may be `null` is known not to
+// be (N3), after the arguments as before them (N9), else the change is `nullable-unchecked`; a write of an item past one is `not supported`,
+// as in the C# checker, which reads one at the end alone. It writes no line, so that a write of an item asks it before its value is read
+// too (PlaceKnown).
+Route | Fail ListRoute(Emit e, Expr target, string id, int line) {
+    path = PathWritten(target)
+    ids = path.Split(".")
+    name = ids[0]
+    v = e.Vars[Find(e, name)]
+    v.Read = true
+    mut type = v.Type
+    mut owners = List<Type>()
+    mut indexes = List<int>()
+    mut once = ""
+    mut reached = v.Slot
+    mut past = false
+    for k in 1..<ids.Count {
+        if IsNullable(e, type) && !e.Known.ContainsKey(reached) {
+            return Fail(line, "nullable-unchecked", "`{ids[k]}` is read from {Article(type)} without a check (N2)")
+        }
+
+        past = past || IsNullable(e, type)
+        holder = TypeName(Present(e, type))
+        r = TheRecord(e, holder)
+        i = FieldIndex(r, ids[k])
+        if Hidden(e, holder, r.Fields[i]) {
+            return Fail(line, "not-visible", NotVisible(holder, ids[k]))
+        }
+
+        if once == "" && r.Fields[i].Body && !r.Fields[i].Mut {
+            once = ids[k]
+        }
+
+        owners.Add(type)
+        indexes.Add(i)
+        type = r.Fields[i].Type
+        reached = "{reached}.{ids[k]}"
+    }
+
+    if IsNullable(e, type) && !e.Known.ContainsKey(reached) {
+        return Fail(line, "nullable-unchecked", ChangedUnchecked(e, type, id))
+    }
+
+    if IsTaken(v) {
+        return TakenChange(line, name, "change it")
+    }
+
+    if !v.Mut && id == "assign-immutable" {
+        return Fail(line, id, "`{name}` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+    }
+
+    if !v.Mut {
+        return Fail(line, id, "`{name}` was declared without `mut`, and the call changes `{path}` (M5)")
+    }
+
+    if once != "" && id == "assign-immutable" {
+        return Fail(line, id, "`{once}` is a field of the body without `mut`, which its initializer alone gives (D16)")
+    }
+
+    if once != "" {
+        return Fail(line, id, "`{once}` is a field of the body without `mut`, which its initializer alone gives (M5, D16)")
+    }
+
+    if past && id == "assign-immutable" {
+        return Unsupported(line, "an assignment into a path through a nullable variable or field")
+    }
+
+    if IsState(v) {
+        return Unsupported(line, "a change of a list or a map on a path from a `static mut` variable (R13)")
+    }
+
+    // M7: as of a variable's own list (ListPlace)
+    if v.Depth < e.Kept {
+        return Unsupported(line, ArmAssigns())
+    }
+
+    NothingHeld(e, Altered(name, path, line))
+    return Route(v.Slot, owners, indexes)
+}
+
+// N2: what is said of a change of a list or a map of the type `type`, which may be `null` and is not known not to be: a write of an item
+// or an entry where `id` is `assign-immutable` (ListPlace), else a call of a member.
+string ChangedUnchecked(Emit e, Type type, string id) {
+    if id != "assign-immutable" {
+        return "a member that changes it is called on {Article(type)} without a check (N2)"
+    }
+
+    if IsMap(Present(e, type)) {
+        return "an entry is written into {Article(type)} without a check (N2)"
+    }
+
+    return "an item is written into {Article(type)} without a check (N2)"
+}
+
+// N3: whether the place a path names holds a value that may be `null` and that nothing showed not to be; false for another expression.
+bool MayBeNull(Emit e, Expr x) => IsNullable(e, StepIn(e, x)) && !e.Known.ContainsKey(PathOf(e, x))
+
+// The type a variable or a field at the end of a path was declared with, its `null` with it, `NoType()` for another expression.
+Type StepIn(Emit e, Expr x) {
+    mut type = NoType()
+    match x {
+        Name n => {
+            at = Find(e, n.Id)
+            if at >= 0 {
+                type = e.Vars[at].Type
+            } else if InReach(e, n.Id) >= 0 {
+                type = TheRecord(e, e.Class).Fields[InReach(e, n.Id)].Type
+            }
+        }
+        Member m => type = FieldType(e, StepOf(e, m.Target).Type, m.Id)
+        else => type = NoType()
+    }
+
+    return type
+}
+
+// D4, M4: whether a write of an item or an entry goes through a variable without `mut`, its own list or map or one a path from it ends at.
+bool ThroughFixed(Emit e, Expr target) {
+    name = PathWritten(target).Split(".")[0]
+    at = Find(e, name)
+    return name != "" && at >= 0 && !e.Vars[at].Mut && (Root(target) != "" || PathEnd(e, target) != NoType())
 }
 
 // D4, M4: what refuses a write of an item or an entry before its value is read: a place that is none, or a variable without `mut`
 // (ListPlace), and a path of fields that may be `null` (N3), whose place a call in the value can change: the C# checker reads a change by
 // a member there and no write of an item.
 void | Fail PlaceKnown(Emit e, Expr target, int line) {
-    if ListOwner(e, target) == "" && MapOwner(e, target) == "" {
+    if PathEnd(e, target) != NoType() {
+        ListRoute(e, target, "assign-immutable", line)
+    } else if ListOwner(e, target) == "" && MapOwner(e, target) == "" {
         ListPlace(e, target, "assign-immutable", line)
     } else if PlaceType(e, target) == NoType() {
         return Unsupported(line, "an assignment into a path through a nullable variable or field")
@@ -627,13 +810,11 @@ void | Fail PlaceKnown(Emit e, Expr target, int line) {
 // them; a position outside the items raises `index-out-of-range` (T14), a block other values hold is copied first (M3), and the item
 // takes the value over and lets go of the one it held after it holds the new one.
 Value | Fail ItemWrite(Emit e, Call c) {
-    name = Root(c.Args[0])
-    found = Find(e, name)
-    if name != "" && found >= 0 && IsList(e.Vars[found].Type) && !e.Vars[found].Mut {
+    if ThroughFixed(e, c.Args[0]) && IsList(ListTypeOf(e, c.Args[0])) {
         // D4, M4: the C# checker gives `assign-immutable` and reads on, so that a value or a position that is an error too gives a
         // second error, which stage 1 does not give
         mut second = false
-        match WrittenItem(e, c, ItemType(e, e.Vars[found].Type)) {
+        match WrittenItem(e, c, ItemType(e, ListTypeOf(e, c.Args[0]))) {
             Value => second = false
             Fail => second = true
         }
@@ -749,7 +930,7 @@ string FieldOwner(Emit e, Expr x, bool map) {
         return ""
     }
 
-    type = TheRecord(e, owner).Fields[at].Type
+    type = Present(e, TheRecord(e, owner).Fields[at].Type)
     if (map && !IsMap(type)) || (!map && !IsList(type)) {
         return ""
     }
@@ -769,7 +950,7 @@ string ListField(Expr x) {
     return name
 }
 
-// The type of the list a change goes through, a variable's or a field's of an instance (ListOwner).
+// The type of the list or the map a change goes through, a variable's, a field's of an instance (ListOwner) or a path's (PathEnd).
 Type ListTypeOf(Emit e, Expr target) {
     mut owner = ListOwner(e, target)
     if owner == "" {
@@ -778,7 +959,11 @@ Type ListTypeOf(Emit e, Expr target) {
 
     if owner != "" {
         r = TheRecord(e, owner)
-        return r.Fields[FieldIndex(r, ListField(target))].Type
+        return Present(e, r.Fields[FieldIndex(r, ListField(target))].Type)
+    }
+
+    if PathEnd(e, target) != NoType() {
+        return PathEnd(e, target)
     }
 
     return e.Vars[Find(e, Root(target))].Type
@@ -787,7 +972,7 @@ Type ListTypeOf(Emit e, Expr target) {
 // K1, K7, M4, M5: the place of the list a field of an instance holds, for a change through any reference to the instance (K1), a
 // field marked `mut` alone, through another `mut-required`, for a member and for a write of an item, as the C# checker reads them:
 // the instance read from its variable, or `this` inside a method.
-string | Fail FieldListPlace(Emit e, string owner, Expr target, int line) {
+string | Fail FieldListPlace(Emit e, string owner, Expr target, string id, int line) {
     r = TheRecord(e, owner)
     at = FieldIndex(r, ListField(target))
     if Hidden(e, owner, r.Fields[at]) {
@@ -803,6 +988,11 @@ string | Fail FieldListPlace(Emit e, string owner, Expr target, int line) {
         return Fail(line, "mut-required", "`{r.Fields[at].Id}` is a field without `mut`, and its list is changed here (M4, M5, K1)")
     }
 
+    if MayBeNull(e, target) {
+        // N9: also where a call among the arguments ended what was known of the field
+        return Fail(line, "nullable-unchecked", ChangedUnchecked(e, r.Fields[at].Type, id))
+    }
+
     mut self = Value(RecordType(owner), "", false)
     match target {
         Member m => self = Evaluate(e, m.Target, NoType())
@@ -814,7 +1004,7 @@ string | Fail FieldListPlace(Emit e, string owner, Expr target, int line) {
         return Fail(line, "nullable-unchecked", "`{r.Fields[at].Id}` is read from {Article(self.Type)} without a check (N2)")
     }
 
-    return FieldAt(e, RecordType(owner), Placement(e, RecordType(owner), self.Ir), at)
+    return InnerPlace(e, r.Fields[at].Type, FieldAt(e, RecordType(owner), Placement(e, RecordType(owner), self.Ir), at))
 }
 
 // The name a place starts at, the empty string for another expression.
