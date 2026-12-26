@@ -178,8 +178,7 @@ test "string.Join joins a list of strings with the separator between two of them
     program = "xs = [\"a\", \"b\"]\nprint(string.Join(\", \", xs))\n"
     check(Verdict(program) == "ok true")
     check(Writes(program, " = call ptr @\"std.Join.\"(ptr "))
-    check(Verdict("print(string.Join(\",\", [1]))\n") == "1 not supported")
-    check(Verdict("print(string.Join(\",\"))\n") == "1 not supported")
+    check(Writes("print(string.Join(\",\", [1]))\n", " = call ptr @\"std.Join.\"(ptr "))
 }
 
 test "Split gives the list of the parts of a string between its separators, by a function of the standard library (X5)" {

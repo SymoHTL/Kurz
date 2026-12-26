@@ -397,6 +397,10 @@ void | Fail Fresh(Emit e, string id, int line) {
         return Unsupported(line, "a variable named as state outside a function")
     }
 
+    if Find(e, id) >= 0 && IsNaming(e.Vars[Find(e, id)]) {
+        return Fail(line, "redeclared", "`{id}` is declared by the use of a keyword at line {OwnLine(e.Files, e.Vars[Find(e, id)].Line)}, and no variable takes its name (J17, F16)")
+    }
+
     if Find(e, id) >= 0 {
         if e.Vars[Find(e, id)].Depth < e.Depth {
             HeldUnread(e, id, line)
@@ -429,6 +433,7 @@ string Declared(Emit e, string id, Type type, bool isMut, int kind, int line) {
 // trace shows by its name; an actor's constructor has none such, so that no trace shows it (MakesActor).
 string Symbol(Emit e, Function f) {
     Runs(e, "calls", f.Line, f.Line)
+    FollowsFunction(e, f)
     if IsFolders(f) {
         return FolderSymbol(e, f)
     }

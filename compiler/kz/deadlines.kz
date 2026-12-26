@@ -132,7 +132,7 @@ Value | Fail ClauseCall(Emit e, Call c) {
             return Unsupported(c.Line, "a clause `within` after a call on a value whose type is not known before it is read")
         }
 
-        if IsReference(target) {
+        if IsReference(target) && !IsOwnState(e, call.Args[0]) {
             return MemberCall(e, Call(call.Line, call.Callee, Claused(call.Args, bound)))
         }
     }

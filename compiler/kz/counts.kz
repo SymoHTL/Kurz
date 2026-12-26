@@ -4,7 +4,7 @@
 // (IsBlock), a `data` value with a field that holds one, a union with a case that holds one; a function (F15), whose block holds the variables
 // it took. A literal string holds none, which the count of its bytes says at run time (T15).
 bool Counted(Emit e, Type type) {
-    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) || IsFunction(type) || IsResource(type) {
+    if type == StringType() || IsList(type) || IsMap(type) || IsBlock(e, type) || IsWeak(type) || IsFunction(type) || IsResource(type) || type == BuilderType() {
         return true
     }
 
@@ -50,7 +50,7 @@ void Retained(Emit e, Value v) {
         return
     }
 
-    if IsList(v.Type) || v.Type == CommandType() {
+    if IsList(v.Type) || v.Type == CommandType() || v.Type == BuilderType() {
         Line(e, "  call void {Fn(e, "std.ListRetain.")}(ptr {v.Ir})")
         return
     }
@@ -115,6 +115,12 @@ void Released(Emit e, Value v) {
         return
     }
 
+    if v.Type == BuilderType() {
+        // X15: the block of a list of bytes
+        Released(e, Value(BytesType(), v.Ir, false))
+        return
+    }
+
     Line(e, "  call void {CountHelper(e, "release", v.Type)}({Ir(v.Type)} {v.Ir})")
 }
 
@@ -146,7 +152,9 @@ void CountHelpers(Emit e) {
             CountBody(e, "release", type)
             i = i + 1
         } else {
+            EntersHelper(e, e.Others[k])
             OtherBody(e, e.Others[k])
+            Enters(e, "")
             k = k + 1
         }
     }
@@ -537,6 +545,7 @@ string WalkName(int walk) => match walk {
 // type's name, which holds no `.`, in the map of the counts' types.
 string OtherHelper(Emit e, string kind, Type type) {
     key = "{kind}.{TypeName(type)}"
+    Follow(e, "helper {key}", List<string>(), NoType(), true)
     if !e.CountAt.ContainsKey(key) {
         e.CountAt[key] = e.Others.Count
         e.Others.Add(key)
@@ -652,7 +661,7 @@ void OtherBody(Emit e, string key) {
         return
     }
 
-    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "equal", "hash", "hashes", "text", "io.text", "parse.text", "variable.text", "hex.text", "exit.text", "copy", "own", "drop", "bodies", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
+    for kind in ["release.ends", "release.listed", "table", "last", "less", "same", "upgrade", "append.room", "builder.room", "equal", "hash", "hashes", "text", "io.text", "parse.text", "variable.text", "hex.text", "exit.text", "copy", "own", "drop", "bodies", "map.find", "map.far", "map.rehash", "map.get", "map.set", "map.switch", "map.grow", "map.remove", "map.contains", "map.clear", "map.text"] {
         if key.StartsWith("{kind}.") {
             type = KeyType(e, key.Substring(kind.Bytes.Count + 1, key.Bytes.Count - kind.Bytes.Count - 1))
             KindBody(e, kind, type)
@@ -720,6 +729,12 @@ void KindBody(Emit e, string kind, Type type) {
     if kind == "append.room" {
         AppendRoomBody(e)
         Close(e, "define internal ptr {name}(ptr %a0, i64 %a1) \{")
+        return
+    }
+
+    if kind == "builder.room" {
+        BuilderRoomBody(e)
+        Close(e, "define internal void {name}(ptr %a0, i64 %a1) \{")
         return
     }
 

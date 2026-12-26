@@ -97,7 +97,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 1729;
+    private static readonly int Floor = 1825;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm three less, as the job <c>compiler-arm</c> counted: two cases test a class of Arm's and
@@ -3070,6 +3070,132 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         """;
 
     /// <summary>
+    /// X15, X6, R1, M3: a program stage 1 builds lets go once of every block its text builders took: of one that another variable, a field, an
+    /// item, an entry, a case or a string shares and a change copies first, of one a change gives another block, by growing, by
+    /// <c>Capacity</c>, by <c>Replace</c> and by <c>Clear</c>, of the texts <c>string.Join</c> and <c>AppendJoin</c> make of items that
+    /// are no strings, and of a builder that a value that may be <c>null</c> holds; thirty rounds of short texts under the fence and
+    /// three hundred of texts of 64 KiB or more behind the count, and this compiler's program of it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_every_block_its_text_builders_took_once()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("fenced", ListTests.Fenced, 30, 2454654), ("counted", ListTests.Bytes(), 300, 1411167860) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Builders(rounds), name, runtime));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("builders.kz", Builders(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 1411167860"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-builders"))));
+    }
+
+    private static string Builders(int rounds) => $$"""
+        data Page(string Title, TextBuilder Text)
+
+        class Book(string Name) {
+            pub mut TextBuilder Body = TextBuilder()
+
+            pub void Write(string line) {
+                Body.AppendLine(line)
+                Body.Insert(0, "{Name}:")
+            }
+        }
+
+        data Tag(string Id) {
+            pub string Text() => "<{Id}{Id}>"
+        }
+
+        string Grown(string seed, int times) {
+            mut s = seed
+            for i in 0..<times {
+                s = "{s}{s}"
+            }
+
+            return s
+        }
+
+        TextBuilder | int Pick(string word, int round) {
+            if round % 3 == 0 {
+                return round
+            }
+
+            mut made = TextBuilder(word)
+            made.Append(made)
+            return made
+        }
+
+        long Filled(mut TextBuilder to, string word) {
+            to.Append(Tag(word))
+            to.Append(to.ToString())
+            return to.Bytes.Count
+        }
+
+        doublings = {{rounds}} > 100 ? 15 : 4
+        mut sum = 0L
+        for turn in 0..<{{rounds}} {
+            seed = "w{turn}"
+            text = Grown(seed, doublings)
+            mut tb = TextBuilder(text)
+            held = tb
+            shared = tb.ToString()
+            tb.Append(text)
+            tb.Append('ü', 40000)
+            tb.AppendLine(turn)
+            tb.AppendJoin(text, [turn, turn + 1])
+            tb.AppendJoin(", ", [text, shared])
+            tb.AppendJoin(", ", [Tag(text), Tag(seed)])
+            tb.Insert(1, text)
+            tb.Insert(0, "ab", 30)
+            mut few = TextBuilder("{seed}-{seed}")
+            few.Replace(seed, text)
+            sum = sum + few.Bytes.Count
+            tb.Replace("ab", "", 0, 60)
+            tb.Remove(0, 5)
+            part = tb.ToString(1, 20)
+            sum = sum + held.Bytes.Count + shared.Bytes.Count + part.Bytes.Count + tb.Bytes.Count
+            sum = sum + Filled(mut few, text)
+            mut second = few
+            second.Capacity = second.Bytes.Count + 100
+            sum = sum + (second.EnsureCapacity(400000) > 0 ? 1 : 0)
+            second.Clear()
+            second.Append(tb.ToString(1, 9))
+            tb.Clear()
+            tb.Replace("a", "b")
+            sum = sum + second.Bytes.Count + tb.Bytes.Count
+            mut gone = second
+            gone.Replace(second.ToString(), "")
+            sum = sum + gone.Bytes.Count
+            mut page = Page(text, TextBuilder(text))
+            kept = page
+            page.Text.Append(Tag(text))
+            page.Text.Capacity = 900000
+            sum = sum + page.Text.Bytes.Count + kept.Text.Bytes.Count + "{page}".Bytes.Count
+            book = Book(text)
+            book.Write(text)
+            book.Write(part)
+            sum = sum + book.Body.Bytes.Count
+            mut all = [TextBuilder(text), book.Body, TextBuilder()]
+            all.Add(tb)
+            all[0] = second
+            sum = sum + string.Join(seed, all).Bytes.Count + string.Join('-', [Tag(text), Tag(seed)]).Bytes.Count
+            mut shelf = Map<string, TextBuilder>()
+            shelf[seed] = book.Body
+            shelf[seed] = TextBuilder(shared)
+            sum = sum + (shelf[seed] ?? TextBuilder(text)).Bytes.Count
+            match Pick(text, turn) {
+                TextBuilder made => sum = sum + made.Bytes.Count
+                int none => sum = sum + none
+            }
+
+            mut TextBuilder? may = turn % 2 == 0 ? null : TextBuilder(text)
+            sum = sum + (may?.ToString() ?? "none").Bytes.Count
+            may = TextBuilder(part)
+            sum = sum + (may == TextBuilder(part) ? 1 : 0)
+        }
+
+        print(sum)
+        """;
+
+    /// <summary>
     /// K6, K7, K21, C4, O5, R1: a program stage 1 builds lets go once of every instance held as an interface, and of every string its fields
     /// hold, under the fenced allocator and behind the count, as <see cref="A_program_stage_1_builds_lets_go_of_every_instance_of_a_derived_class_once"/>
     /// holds it for one held as its base: of a class with no base, of one with derived classes and of a derived one, held by a variable,
@@ -4856,8 +4982,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// Stage 1's <c>check</c> of the cases, a chunk of paths of one set of grants (<see cref="Allow"/>) at a time, in the corpus directory, so that its lines name a case by its path
     /// there; a case it writes no line for reads clean. A check that ends otherwise than with 0 and no line or 1 and a line for each case it
     /// stopped at, a line in neither form and a line of a case it was not given are failures, and the chunk's cases get no verdict.
-    /// On x86-64 Linux it runs under a stack limit of 1 MiB, the main thread's stack on Windows, so that a recursion that overflows it there is
-    /// red here too (issue 958).
+    /// On x86-64 Linux it runs under a stack limit of 832 KiB, so that a recursion that overflows the main thread's stack on Windows, 1 MiB,
+    /// is red here too (issue 958): the same code takes more there. A build that needed 836 KiB here passed on Windows, one that needed 1004
+    /// overflowed.
     /// </summary>
     private Dictionary<string, Checked> Check(IReadOnlyList<string> cases, List<string?> failures)
     {
@@ -4866,7 +4993,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         {
             string[] words = ["check", "--runtime", stage1.TestIr, .. Std, .. Allow(chunk[0]), .. chunk];
             var (code, written, error) = OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64
-                ? Processes.Capture("/bin/sh", ["-c", "ulimit -s 1024 && exec \"$@\"", "sh", stage1.Executable, .. words], CorpusDirectory, CheckLimit)
+                ? Processes.Capture("/bin/sh", ["-c", "ulimit -s 832 && exec \"$@\"", "sh", stage1.Executable, .. words], CorpusDirectory, CheckLimit)
                 : Processes.Capture(stage1.Executable, words, CorpusDirectory, CheckLimit);
             var lines = Toolchain.Lines(error);
             var found = new Dictionary<string, Checked>(StringComparer.Ordinal);
@@ -4935,7 +5062,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <c>not-char-boundary</c> that line ending in a colon with the line of the cut's position after it, whose number the header does not name
     /// (X10, as <see cref="RunTests"/> holds it), and for <c>thrown</c>, for <c>invalid-input</c> and for a <c>deadlock</c> that names its loop
     /// that line ending in a colon with the thrown value's, the bound's or the loop's text after it, which the header does not name (O6, U40,
-    /// U63, as <see cref="RunTests"/> holds it).
+    /// U63, as <see cref="RunTests"/> holds it); a <c>deadlock</c> that more than one call kept out closes has the count of the calls at its
+    /// place before the colon and the further places after it (U22, <see cref="RunTests.KeptOut"/>), and an <c>index-out-of-range</c> of a
+    /// <c>TextBuilder</c>'s negative count that count on the line after it (X15, <see cref="RunTests.CapacityLines"/>).
     /// </summary>
     private static List<string> RunVerdict(string relativePath, CaseHeader header) =>
     [
@@ -4943,6 +5072,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         .. header.OutputLines.Select(l => "out: " + l),
         .. header.Expectation != Expectation.Throws ? Array.Empty<string>()
             : header.ErrorId == ErrorIds.NotCharBoundary ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}:", Cut]
+            : RunTests.KeptOut.TryGetValue(relativePath, out var kept) ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}{kept.Calls}:", .. kept.Under.Length > 0 ? [UnderText] : Array.Empty<string>()]
+            : RunTests.CapacityLines.TryGetValue(relativePath, out var negative) ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}:", "err: " + negative]
             : header.ErrorId is ErrorIds.Thrown or ErrorIds.InvalidInput || RunTests.NamesALoop(header) ? [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}:", UnderText]
             : [$"err: error: {header.ErrorId} at {relativePath}:{header.ErrorLine}"],
     ];
@@ -4954,8 +5085,8 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     private const string UnderText = "err: <the text under the error line>";
 
     /// <summary>
-    /// The index of a run's error line of a thrown value (O6), a bound of zero or less (U40) or a loop of waits (U63), the line its text
-    /// follows, or -1 where the run has none.
+    /// The index of a run's error line of a thrown value (O6), a bound of zero or less (U40), a loop of waits (U63) or more than one call kept
+    /// out (U22), the line its text follows, or -1 where the run has none.
     /// </summary>
     private static int TextAt(List<string> run) => run.FindIndex(l => Regex.IsMatch(l, $"^err: error: ({ErrorIds.Thrown}|{ErrorIds.InvalidInput}|deadlock) at .*:$"));
 

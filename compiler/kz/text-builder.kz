@@ -1,0 +1,528 @@
+// ---- the text builder (X15) -----------------------------------------------------------------------------------------------
+
+// X15: a `TextBuilder` is a value laid out as the list of its UTF-8 bytes: the address of a block, null for one that never took any, which a
+// variable, a field or an item holds with a count, and which a change copies first where another value holds it (M3).
+Type BuilderType() => Prim("TextBuilder")
+
+// The type whose block a value of the type holds: a builder's is a list's of bytes.
+Type LaidOut(Type type) => type == BuilderType() ? BytesType() : type
+
+// X15, M5: the members that change the builder they are called on.
+bool IsBuilderChange(string id) => Has(["Append", "AppendLine", "AppendJoin", "Insert", "Remove", "Replace", "Clear", "EnsureCapacity"], id)
+
+// X15, M4, M5: whether an expression names a place that holds a builder: a variable, a field of an instance, or one a path of fields of
+// `data` values from a variable reaches (ListPlace).
+bool IsBuilderPlace(Emit e, Expr x) {
+    at = Find(e, Root(x))
+    if at >= 0 && e.Vars[at].Type == BuilderType() {
+        return true
+    }
+
+    return PathEnd(e, x) == BuilderType() || (ListOwner(e, x) != "" && ListTypeOf(e, x) == BuilderType())
+}
+
+// X15: `TextBuilder()`, a builder with no block; `TextBuilder(value)`, which holds the block of the text as `s.Bytes` does (StringBytes); and
+// `TextBuilder(capacity)`, a block with room for that many bytes, none for 0, a negative one refused (NotNegative), as the C# emitter's
+// `EmitTextBuilderNew` makes them.
+Value | Fail BuilderNew(Emit e, Call c) {
+    given = BuilderGiven(e, c, 0)
+    if given.Count == 0 {
+        return Value(BuilderType(), "null", false)
+    }
+
+    if given.Count == 1 && given[0].Type == StringType() {
+        return Value(BuilderType(), StringBytes(e, given[0].Ir), false)
+    }
+
+    if given.Count != 1 || !IsIndex(given[0].Type) {
+        return NoForm(e, given, c.Line, "`TextBuilder` takes nothing, a `string` or an `int` (X15, F13)")
+    }
+
+    capacity = AsInt(e, given[0])
+    NotNegative(e, capacity, "capacity", c.Line)
+    slot = NewSlot(e, "ptr")
+    some = Label(e)
+    done = Label(e)
+    Line(e, "  store ptr null, ptr {slot}")
+    Line(e, "  br i1 {Got(e, "icmp sgt i32 {capacity}, 0")}, label %{some}, label %{done}")
+    Open(e, some)
+    asked = Asked(e)
+    items = Got(e, "call ptr {Fn(e, "std.ListAllocate.")}(i64 {Got(e, "sext i32 {capacity} to i64")}, i64 1, ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {items}, null"), asked)
+    Line(e, "  store ptr {Got(e, "call ptr {Fn(e, "std.ListTakeOver.")}(ptr {items}, i64 0)")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(BuilderType(), Got(e, "load ptr, ptr {slot}"), false)
+}
+
+// The arguments of a call after its first `skip`, made in the order written, borrowed for the call as any member's are: a
+// text the builder gave holds the block with a count of its own, so `tb.Append(tb.ToString())` appends the text the builder held. `null` is
+// `type-mismatch` (N6), and a call with a `void` success is `syntax` at its line (O10).
+List<Value> | Fail BuilderGiven(Emit e, Call c, int skip) {
+    mut given = List<Value>()
+    for k in 0..<c.Args.Count {
+        if k >= skip {
+            if IsNull(c.Args[k]) {
+                return Fail(LineOf(c.Args[k]), "type-mismatch", "`null` as an argument whose type is not nullable (N6)")
+            }
+
+            x = Evaluate(e, c.Args[k], NoType())
+            if x.Type == VoidType() {
+                return Fail(LineOf(c.Args[k]), "syntax", "a call with a `void` success used as a value (E4, O10)")
+            }
+
+            given.Add(Handed(e, x))
+        }
+    }
+
+    return given
+}
+
+// F13: arguments that fit no form of the call are `argument-mismatch`; one that may be `null` is not read, since the C# checker may name it
+// first (N2).
+Fail NoForm(Emit e, List<Value> given, int line, string text) {
+    for v in given {
+        if IsNullable(e, v.Type) {
+            return Unsupported(line, "an argument that may be `null` where no form of the call takes it")
+        }
+    }
+
+    return Fail(line, "argument-mismatch", text)
+}
+
+// T8: whether a value of the type stands where an `int` does.
+bool IsIndex(Type type) => type == IntType() || (IsInteger(type) && Widens(type, IntType()))
+
+string AsInt(Emit e, Value v) => v.Type == IntType() ? v.Ir : Widen(e, v, IntType()).Ir
+
+string AsLong(Emit e, Value v) => Got(e, "sext i32 {AsInt(e, v)} to i64")
+
+bool IsNeedle(Type type) => type == StringType() || type == CharType()
+
+// X15, F13: whether the arguments fit a form of the member.
+bool FitsForm(string id, List<Value> given) {
+    n = given.Count
+    if id == "AppendLine" {
+        return n < 2
+    }
+
+    if n == 0 {
+        return id == "ToString"
+    }
+
+    first = given[0].Type
+    if n == 1 {
+        return id == "Append"
+    }
+
+    second = given[1].Type
+    if id == "Append" {
+        return n == 2 && first == CharType() && IsIndex(second)
+    }
+
+    if id == "AppendJoin" {
+        return n == 2 && IsNeedle(first) && IsList(second)
+    }
+
+    if id == "ToString" {
+        return n == 2 && IsIndex(first) && IsIndex(second)
+    }
+
+    if id == "Insert" {
+        return IsIndex(first) && (n == 2 || (n == 3 && second == StringType() && IsIndex(given[2].Type)))
+    }
+
+    if n == 2 {
+        return IsNeedle(first) && (second == first || (first == CharType() && second == StringType()))
+    }
+
+    return n == 4 && IsNeedle(first) && second == first && IsIndex(given[2].Type) && IsIndex(given[3].Type)
+}
+
+// X15: a call of a member of a builder, of the one at the place the call's first argument names, or, where that is no place, of the value
+// `read`. The arguments and the texts they show are made first, then the builder its place holds (M4, M7), as the C# emitter's
+// `EmitBuilderAppend` and its siblings make them; a change of a value that no place holds is `mut-required` (M5).
+Value | Fail BuilderCall(Emit e, Call m, Value read) {
+    id = After(m.Callee, 1)
+    if id == "ToString" {
+        return BuilderPart(e, m, read)
+    }
+
+    if !IsBuilderChange(id) {
+        return Fail(m.Line, "unknown-name", "a `TextBuilder` has no member `{id}` (X15, V10)")
+    }
+
+    if id == "Remove" || id == "Clear" || id == "EnsureCapacity" {
+        return BuilderCut(e, m, id, read)
+    }
+
+    given = BuilderGiven(e, m, 1)
+    if !FitsForm(id, given) {
+        return NoForm(e, given, m.Line, "the call fits none of the forms of `{id}` (X15, F13)")
+    }
+
+    if id == "Replace" {
+        BuilderReplace(e, m, given, read)
+    } else if id == "Insert" {
+        BuilderInsert(e, m, given, read)
+    } else if id == "Append" && given.Count == 2 {
+        // X15: a `char` written a number of times
+        count = AsInt(e, given[1])
+        NotNegative(e, count, "repeatCount", m.Line)
+        what = NeedleOf(e, given[0])
+        times = Got(e, "sext i32 {count} to i64")
+        total = Got(e, "mul i64 {what.Count}, {times}")
+        block = BuilderRoom(e, BuilderSlot(e, m, read), total)
+        end = Got(e, "call ptr {Fn(e, "std.BytesEnd.")}(ptr {block})")
+        Line(e, "  call void {Fn(e, "std.CopyRepeated.")}(ptr {end}, ptr {what.Bytes}, i64 {what.Count}, i64 {times})")
+        Line(e, "  call void {Fn(e, "std.BytesAdded.")}(ptr {block}, i64 {total})")
+    } else {
+        mut pieces = List<Piece>()
+        if id == "AppendJoin" {
+            joined = Loose(e, JoinText(e, given[0], given[1], m.Line))
+            pieces.Add(Piece(joined.Ir, false, false))
+        } else if given.Count > 0 {
+            pieces.Add(BuilderPiece(e, given[0], LineOf(m.Args[1])))
+        }
+
+        if id == "AppendLine" {
+            pieces.Add(Piece(Constant(e, "\n"), false, false))
+        }
+
+        slot = BuilderSlot(e, m, read)
+        measured = MeasurePieces(e, pieces)
+        block = BuilderRoom(e, slot, measured.Total)
+        WritePieces(e, Got(e, "call ptr {Fn(e, "std.BytesEnd.")}(ptr {block})"), pieces, measured)
+        Line(e, "  call void {Fn(e, "std.BytesAdded.")}(ptr {block}, i64 {measured.Total})")
+    }
+
+    return Value(VoidType(), "", false)
+}
+
+// X15: the text of a value a builder takes, as an interpolation's hole without a format writes it (HolePiece).
+Piece | Fail BuilderPiece(Emit e, Value v, int line) => HolePiece(e, Part(true, Bytes(), false, "", line), HoleValue(v, line))
+
+// M4, M5: the place of the builder a call changes.
+string | Fail BuilderSlot(Emit e, Call m, Value read) {
+    if read.Ir == "" {
+        return ListPlace(e, m.Args[0], "mut-required", m.Line)
+    }
+
+    mut made = false
+    match m.Args[0] {
+        Call c => made = !c.Callee.StartsWith("[") && !c.Callee.StartsWith("?") && !InChain(m.Args[0])
+        else => made = false
+    }
+
+    if made {
+        return Fail(m.Line, "mut-required", "`{After(m.Callee, 1)}` changes the builder it is called on, and only a value reachable through a `mut` variable changes (M5)")
+    }
+
+    return Unsupported(m.Line, "a change of a `TextBuilder` that no variable and no field holds")
+}
+
+// X15, M3: the block of the builder at the place, with room for `more` bytes and held by no other value (BuilderRoomBody).
+string BuilderRoom(Emit e, string slot, string more) {
+    Line(e, "  call void {OtherHelper(e, "builder.room", BytesType())}(ptr {slot}, i64 {more})")
+    return Got(e, "load ptr, ptr {slot}")
+}
+
+// X15, M9: room for `%a1` bytes more in the builder at the place `%a0`, and a block no other value holds for a write of none: its own block
+// where it has the room and no other value holds it, else a copy or a larger block by `std/`'s `ListReserve`; a write of no bytes into a
+// builder with no block takes none, as the C# emitter's `BuilderRoom` has it.
+void BuilderRoomBody(Emit e) {
+    check = Label(e)
+    reserve = Label(e)
+    enough = Label(e)
+    block = Got(e, "load ptr, ptr %a0")
+    Line(e, "  br i1 {Got(e, "call i1 {Fn(e, "std.ListHasRoomFor.")}(ptr {block}, i64 %a1)")}, label %{enough}, label %{check}")
+    Open(e, check)
+    none = Got(e, "icmp eq ptr {block}, null")
+    Line(e, "  br i1 {Got(e, "and i1 {none}, {Got(e, "icmp eq i64 %a1, 0")}")}, label %{enough}, label %{reserve}")
+    Open(e, reserve)
+    asked = Asked(e)
+    grown = Got(e, "call ptr {Fn(e, "std.ListReserve.")}(ptr {block}, i64 %a1, i64 1, ptr {asked})")
+    Refused(e, Got(e, "icmp eq ptr {grown}, null"), asked)
+    Line(e, "  store ptr {grown}, ptr %a0")
+    Line(e, "  br label %{enough}")
+    Open(e, enough)
+    Line(e, "  ret void")
+}
+
+// X15, X2: `tb.Insert(index, value)` and `tb.Insert(index, text, count)`, the bytes from the position on moved after what is written there.
+// The count is read before the position, each before the builder is copied or grows, as the C# emitter's `EmitBuilderInsertRepeated` reads
+// them.
+void | Fail BuilderInsert(Emit e, Call m, List<Value> given, Value read) {
+    mut pieces = List<Piece>()
+    mut times = ""
+    if given.Count == 3 {
+        count = AsInt(e, given[2])
+        NotNegative(e, count, "count", m.Line)
+        times = Got(e, "sext i32 {count} to i64")
+    } else {
+        pieces.Add(BuilderPiece(e, given[1], LineOf(m.Args[2])))
+    }
+
+    at = AsLong(e, given[0])
+    slot = BuilderSlot(e, m, read)
+    old = Got(e, "load ptr, ptr {slot}")
+    CutStands(e, ItemsOf(e, old), BytesCount(e, old), at, "0", m.Line)
+    measured = MeasurePieces(e, pieces)
+    mut total = measured.Total
+    mut what = Sought("", "")
+    if times != "" {
+        what = NeedleOf(e, given[1])
+        total = Got(e, "mul i64 {what.Count}, {times}")
+    }
+
+    block = BuilderRoom(e, slot, total)
+    from = Got(e, "getelementptr i8, ptr {ItemsOf(e, block)}, i64 {at}")
+    tail = Got(e, "sub i64 {BytesCount(e, block)}, {at}")
+    BytesMoved(e, Got(e, "getelementptr i8, ptr {from}, i64 {total}"), from, tail)
+    if times != "" {
+        Line(e, "  call void {Fn(e, "std.CopyRepeated.")}(ptr {from}, ptr {what.Bytes}, i64 {what.Count}, i64 {times})")
+    } else {
+        WritePieces(e, from, pieces, measured)
+    }
+
+    Line(e, "  call void {Fn(e, "std.BytesAdded.")}(ptr {block}, i64 {total})")
+}
+
+string BytesCount(Emit e, string block) => Got(e, "sext i32 {ListCount(e, block)} to i64")
+
+// Bytes moved to a place that may overlap theirs.
+void BytesMoved(Emit e, string to, string from, string count) {
+    Use(e, "llvm.memmove.p0.p0.i64", "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)")
+    Line(e, "  call void @llvm.memmove.p0.p0.i64(ptr {to}, ptr {from}, i64 {count}, i1 false)")
+}
+
+// X15: `tb.Remove(startIndex, length)`, the bytes after the part moved back, nothing copied for a part of no bytes; `tb.Clear()`, which lets
+// go of a block other values hold and else keeps its room (M9); and `tb.EnsureCapacity(capacity)`, which gives the room after it. Each has
+// one form, whose arguments are read as its parameters take them (T1, T7).
+Value | Fail BuilderCut(Emit e, Call m, string id, Value read) {
+    mut wanted = 1
+    if id == "Remove" {
+        wanted = 2
+    } else if id == "Clear" {
+        wanted = 0
+    }
+
+    if m.Args.Count - 1 != wanted {
+        return Fail(m.Line, "argument-mismatch", "`{id}` is given another count of arguments than it takes (X15, D11)")
+    }
+
+    mut given = List<string>()
+    for k in 1..<m.Args.Count {
+        x = Evaluate(e, m.Args[k], IntType())
+        if x.Type == VoidType() {
+            return Fail(LineOf(m.Args[k]), "syntax", "a call with a `void` success used as a value (E4, O10)")
+        }
+
+        number = Coerce(e, x, IntType(), LineOf(m.Args[k]))
+        given.Add(number.Ir)
+    }
+
+    if id == "EnsureCapacity" {
+        NotNegative(e, given[0], "capacity", m.Line)
+        slot = BuilderSlot(e, m, read)
+        grow = Label(e)
+        done = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp slt i32 {BuilderHas(e, Got(e, "load ptr, ptr {slot}"))}, {given[0]}")}, label %{grow}, label %{done}")
+        Open(e, grow)
+        RoomSet(e, slot, given[0])
+        Line(e, "  br label %{done}")
+        Open(e, done)
+        return Value(IntType(), BuilderHas(e, Got(e, "load ptr, ptr {slot}")), false)
+    }
+
+    if id == "Clear" {
+        slot = BuilderSlot(e, m, read)
+        ListCleared(e, slot, ByteType())
+        return Value(VoidType(), "", false)
+    }
+
+    start = Got(e, "sext i32 {given[0]} to i64")
+    length = Got(e, "sext i32 {given[1]} to i64")
+    slot = BuilderSlot(e, m, read)
+    old = Got(e, "load ptr, ptr {slot}")
+    count = BytesCount(e, old)
+    CutStands(e, ItemsOf(e, old), count, start, length, m.Line)
+    some = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {length}, 0")}, label %{done}, label %{some}")
+    Open(e, some)
+    block = BuilderRoom(e, slot, "0")
+    at = Got(e, "getelementptr i8, ptr {ItemsOf(e, block)}, i64 {start}")
+    tail = Got(e, "sub i64 {Got(e, "sub i64 {count}, {start}")}, {length}")
+    BytesMoved(e, at, Got(e, "getelementptr i8, ptr {at}, i64 {length}"), tail)
+    Line(e, "  call void {Fn(e, "std.BytesAdded.")}(ptr {block}, i64 {Got(e, "sub i64 0, {length}")})")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(VoidType(), "", false)
+}
+
+// X15: `tb.Capacity`, the count of bytes the block has room for.
+string BuilderHas(Emit e, string block) => Got(e, "call i32 {Fn(e, "std.ListRoom.")}(ptr {block})")
+
+// X15: the builder at the place given a block with room for `capacity` bytes, an `i32` no less than the bytes it holds, by the standard
+// library's `BytesRoom`, as the C# emitter's `SetRoom` gives it.
+void RoomSet(Emit e, string slot, string capacity) {
+    asked = Asked(e)
+    room = Got(e, "sext i32 {capacity} to i64")
+    block = Got(e, "call ptr {Fn(e, "std.BytesRoom.")}(ptr {Got(e, "load ptr, ptr {slot}")}, i64 {room}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    Line(e, "  store ptr {block}, ptr {slot}")
+}
+
+// X15, X5: `tb.Replace(old, new)` in the forms of a string's, and with a start and a count the occurrences that stand whole within that
+// part, which is checked as `Substring`'s is (X2): the builder takes the block `std/` makes and lets go of its own, and keeps its own where
+// nothing is found, a count of -1.
+void | Fail BuilderReplace(Emit e, Call m, List<Value> given, Value read) {
+    old = NeedleOf(e, given[0])
+    other = NeedleOf(e, given[1])
+    slot = BuilderSlot(e, m, read)
+    block = Got(e, "load ptr, ptr {slot}")
+    items = ItemsOf(e, block)
+    n = BytesCount(e, block)
+    made = NewSlot(e, "i64")
+    asked = Asked(e)
+    mut name = "std.Replace."
+    mut part = ""
+    if given.Count == 4 {
+        start = AsLong(e, given[2])
+        length = AsLong(e, given[3])
+        CutStands(e, items, n, start, length, m.Line)
+        name = "std.ReplaceWithin."
+        part = "i64 {start}, i64 {length}, "
+    }
+
+    result = Got(e, "call ptr {Fn(e, name)}(ptr {items}, i64 {n}, {part}ptr {old.Bytes}, i64 {old.Count}, ptr {other.Bytes}, i64 {other.Count}, ptr {made}, ptr {asked})")
+    Refused(e, Got(e, "icmp ne i64 {Got(e, "load i64, ptr {asked}")}, 0"), asked)
+    count = Got(e, "load i64, ptr {made}")
+    changed = Label(e)
+    none = Label(e)
+    some = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {count}, -1")}, label %{done}, label %{changed}")
+    Open(e, changed)
+    Released(e, Value(BytesType(), block, false))
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {count}, 0")}, label %{none}, label %{some}")
+    Open(e, none)
+    Line(e, "  store ptr null, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, some)
+    Line(e, "  store ptr {Got(e, "call ptr {Fn(e, "std.ListTakeOver.")}(ptr {result}, i64 {count})")}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+// X15: `tb.ToString()`, a string that shares the builder's block, held once more (BuilderText), and `tb.ToString(startIndex, length)`, the
+// part of it `Substring` gives, with its errors (X2). An argument that changes the builder is `changed-while-held` (M7, NothingHeld).
+Value | Fail BuilderPart(Emit e, Call m, Value read) {
+    mut target = read
+    if read.Ir == "" {
+        target = Evaluate(e, m.Args[0], NoType())
+    }
+
+    given = BuilderGiven(e, m, 1)
+    if !FitsForm("ToString", given) {
+        return NoForm(e, given, m.Line, "the call fits none of the forms of `ToString` (X15, F13)")
+    }
+
+    text = Value(StringType(), BuilderText(e, target.Ir), false)
+    if given.Count == 0 {
+        return text
+    }
+
+    return CutOf(e, Loose(e, text), Value(IntType(), AsInt(e, given[0]), false), Value(IntType(), AsInt(e, given[1]), false), m.Line)
+}
+
+// X15, T15: the text of the bytes of a builder's block, which shares the block and holds it once more, with no check, since a builder holds
+// UTF-8 alone; the empty string of a block with no bytes, which holds none.
+string BuilderText(Emit e, string block) {
+    slot = NewSlot(e, "%kz.str")
+    some = Label(e)
+    done = Label(e)
+    Line(e, "  store %kz.str {Constant(e, "")}, ptr {slot}")
+    count = BytesCount(e, block)
+    Line(e, "  br i1 {Got(e, "icmp eq i64 {count}, 0")}, label %{done}, label %{some}")
+    Open(e, some)
+    pointer = Got(e, "insertvalue %kz.str undef, ptr {Got(e, "call ptr {Fn(e, "std.ListString.")}(ptr {block})")}, 0")
+    text = Got(e, "insertvalue %kz.str {pointer}, i64 {Got(e, "or i64 {count}, -9223372036854775808")}, 1")
+    Line(e, "  store %kz.str {text}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Got(e, "load %kz.str, ptr {slot}")
+}
+
+// X15: a member of a builder that is read: `Bytes`, its block as a list, held once more, `Capacity`, and `Chars`, which a loop alone walks.
+Value | Fail BuilderMember(Emit e, Member m, Value target) {
+    if m.Id == "Bytes" {
+        bytes = Value(BytesType(), target.Ir, false)
+        Retained(e, bytes)
+        return Loose(e, bytes)
+    }
+
+    if m.Id == "Capacity" {
+        return Value(IntType(), BuilderHas(e, target.Ir), false)
+    }
+
+    if m.Id == "Chars" {
+        return Unsupported(m.Line, "`Chars` of a `TextBuilder`")
+    }
+
+    return Fail(m.Line, "unknown-name", "a `TextBuilder` has no member `{m.Id}` (V10)")
+}
+
+// X15, M4: `tb.Capacity = n`, the one member of a builder assigned, on the path `s` names from the variable `v`: the value first, a negative
+// one refused, then the builder its place holds, `index-out-of-range` for a capacity under the count of its bytes, before the block changes.
+void | Fail BuilderSet(Emit e, SetField s, Var v, List<Type> owners, List<int> indexes) {
+    id = s.Path[owners.Count]
+    if !v.Mut && (id == "Capacity" || id == "Bytes" || id == "Chars") {
+        return Fail(s.Line, "assign-immutable", "`{s.Root}` was declared without `mut`: nothing reachable through it changes (D4, M4)")
+    }
+
+    if !v.Mut || owners.Count + 1 != s.Path.Count {
+        return Unsupported(s.Line, "an assignment to a member of a `TextBuilder` that is no `Capacity` of a `mut` one")
+    }
+
+    if id == "Bytes" || id == "Chars" {
+        return Fail(s.Line, "assign-immutable", "`{id}` is no field of a data value and cannot be assigned (M4)")
+    }
+
+    if id != "Capacity" {
+        return Fail(s.Line, "unknown-name", "a `TextBuilder` has no member `{id}` (V10)")
+    }
+
+    if IsTaken(v) {
+        return TakenChange(e, s.Line, s.Root, "change it")
+    }
+
+    if v.Depth < e.Kept {
+        return Unsupported(s.Line, ArmAssigns())
+    }
+
+    given = Coerce(e, Given(e, s.Value, IntType()), IntType(), s.Line)
+    NotNegative(e, given.Ir, "capacity", s.Line)
+    mut slot = v.Slot
+    if owners.Count > 0 {
+        slot = WritablePath(e, v.Slot, owners, indexes, true).Place
+    }
+
+    Outside(e, Got(e, "icmp slt i32 {given.Ir}, {ListCount(e, Got(e, "load ptr, ptr {slot}"))}"), "index-out-of-range", s.Line)
+    RoomSet(e, slot, given.Ir)
+    Unchangeable(e)
+}
+
+// X15: the end of the program where the `i32` is negative, `index-out-of-range` at the line with the name and the value on the line under
+// it, by the runtime's `NegativeCount`, as the C# emitter's `NotNegative` writes it.
+void NotNegative(Emit e, string value, string name, int line) {
+    fine = Label(e)
+    negative = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sge i32 {value}, 0")}, label %{fine}, label %{negative}")
+    Open(e, negative)
+    wide = Got(e, "sext i32 {value} to i64")
+    Line(e, "  call void {Fn(e, "rt.common.NegativeCount.")}(%kz.str {Constant(e, name)}, i64 {wide}, {Site(e, line)})")
+    Line(e, "  unreachable")
+    Open(e, fine)
+}

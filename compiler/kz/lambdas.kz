@@ -510,9 +510,26 @@ Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type 
 
     e.Returns = returns
     around = e.CountAt["in function"] ?? 0
+    graph = e.Graph
+    unit = graph.At
+    inside = graph.Inside
+    origins = graph.Origins
+    if node == LambdaNode() {
+        Follow(e, "lambda {number}", List<string>(), NoType(), false)
+        Enters(e, "lambda {number}")
+        graph.Inside = true
+    }
+
     e.CountAt["in function"] = node
     LambdaBody(e, l, expected)
     e.CountAt["in function"] = around
+    if node == LambdaNode() {
+        graph.At = unit
+        graph.Inside = inside
+        graph.Origins = origins
+        graph.Last = "lambda {number}"
+    }
+
     result = e.Returns
 
     mut reached = Map<string, int>()
@@ -566,6 +583,11 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
     }
 
     type = FunctionNamed(names, TypeName(coded.Result))
+    if !l.Decides {
+        graph = e.Graph
+        graph.Lambdas.Add(LambdaUnit("lambda {number}", type))
+    }
+
     if taken.Count == 0 {
         plain = "\{ ptr @\"{key}\", ptr null }"
         e.CountAt["lambda {plain}"] = 0
@@ -647,7 +669,7 @@ Waits Aside(Emit e) {
 
         places[v.Id] = inner.Count
         from.Add(i)
-        if IsState(v) {
+        if IsState(v) || IsNaming(v) {
             inner.Add(v)
         } else {
             e.Slots = e.Slots + 1
@@ -772,7 +794,7 @@ Value | Fail MemberCall(Emit e, Call c) {
     root = e.Vars[at]
     for i in 0..<e.Takes.Count {
         if e.Takes[i] == root.Slot {
-            if i < taken || (!IsList(root.Type) && !IsMap(root.Type) && end == NoType()) {
+            if i < taken || (!IsList(root.Type) && !IsMap(root.Type) && root.Type != BuilderType() && end == NoType()) {
                 return Unsupported(c.Line, "a change of a variable that a lambda in the same expression reads (M7, F15)")
             }
 
@@ -787,6 +809,10 @@ Value | Fail MemberCall(Emit e, Call c) {
 // map that changes it, or a `mut` method of a `data` value.
 bool ChangesTarget(Emit e, Call c, Type held) {
     name = c.Callee
+    if held == BuilderType() {
+        return IsBuilderChange(After(name, 1))
+    }
+
     if name == ".Add" || name == ".AddRange" || name == ".Insert" || name == ".RemoveAt" || name == ".Remove" || name == ".Clear" || name == ".Reverse" || (IsList(held) && IsSort(After(name, 1))) {
         return true
     }
@@ -1103,6 +1129,7 @@ Value | Fail CallValue(Emit e, Call c) {
 Value | Fail Invoked(Emit e, int line, Value f, List<Expr> args) {
     Runs(e, "asks", 0, line) // J14
     Runs(e, "calls", LambdaNode(), line) // U56
+    Follow(e, "", List<string>(), f.Type, true)
     if IsNullable(e, f.Type) && IsFunction(NonNull(e, f.Type)) {
         return Fail(line, "nullable-unchecked", "{Article(f.Type)} is called without a check (N2)")
     }

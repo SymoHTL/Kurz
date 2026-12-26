@@ -233,6 +233,7 @@ void | Fail FieldsTaken(Emit e, List<string> names, int line) {
         }
 
         held = Evaluate(e, Name(line, f.Id), NoType())
+        Originates(e, f.Id, line, OriginOf(e, Name(line, f.Id)))
         slot = Declared(e, f.Id, f.Type, false, 1, line)
         Line(e, "  store {Ir(f.Type)} {held.Ir}, ptr {slot}")
     }
@@ -270,7 +271,7 @@ List<string> | Fail AttemptMoves(Emit e, List<string> names, bool copies) {
             return Unsupported(line, "`move` in the body of a `retry` of a variable that a block or a lambda around it took (J14, U47)")
         }
 
-        if (v.Kind == 2 && !copies) || IsWeak(v.Type) || IsState(v) {
+        if (v.Kind == 2 && !copies) || IsWeak(v.Type) || IsState(v) || IsNaming(v) {
             return Unsupported(line, "`move` in the block of an `attempt` of the variable of a loop, whose list holds the instance too, of a `weak` variable or of state outside a function (U47, U12)")
         }
 

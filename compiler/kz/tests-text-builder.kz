@@ -1,0 +1,127 @@
+// The checks of text-builder.kz: the forms of a text builder's members, what changes one, and the errors of each, as the C# checker reads them.
+
+// The verdict of a program that makes the builder `tb` and then has the lines.
+string Building(string after) => Verdict("mut tb = TextBuilder(\"abc\")\n{after}\nprint(tb)\n")
+
+test "a text builder is made of nothing, of a text or of a capacity (X15)" {
+    for made in ["", "\"abc\"", "\"a\{1}\"", "0", "12", "byte(3)"] {
+        check(Verdict("tb = TextBuilder({made})\nprint(tb)\n") == "ok true")
+    }
+
+    for made in ["5L", "1, 2", "'c'", "true", "[1]"] {
+        check(Verdict("tb = TextBuilder({made})\nprint(tb)\n") == "1 argument-mismatch")
+    }
+
+    check(Verdict("tb = TextBuilder(null)\nprint(tb)\n") == "1 type-mismatch")
+    check(Verdict("string? s = args.Count > 5 ? null : \"a\"\ntb = TextBuilder(s)\nprint(tb)\n") == "2 not supported")
+}
+
+test "each form of the members that change a text builder is read (X15)" {
+    for call in ["Append(\"x\")", "Append('x')", "Append(1)", "Append([1.5])", "Append(tb)", "Append(tb.ToString())", "Append('x', 3)", "AppendLine()", "AppendLine(true)", "AppendJoin(\", \", [1, 2])", "AppendJoin('-', [\"a\"])", "Insert(0, \"x\")", "Insert(1, 'x')", "Insert(1, 5)", "Insert(0, \"ab\", 3)", "Remove(0, 1)", "Replace(\"a\", \"b\")", "Replace('a', 'b')", "Replace('a', \"bc\")", "Replace(\"a\", \"b\", 0, 2)", "Replace('a', 'b', 0, 2)", "Clear()", "EnsureCapacity(9)"] {
+        check(Building("tb.{call}") == "ok true")
+    }
+
+    check(Building("print(tb.EnsureCapacity(9) + tb.Capacity + tb.Bytes.Count + tb.Bytes[0])\nprint(tb.ToString(0, 2))\ntb.Capacity = 20") == "ok true")
+}
+
+test "a call that fits no form of a member is argument-mismatch, and `null` is type-mismatch (X15, F13, D11, N6)" {
+    for call in ["Append()", "Append('x', 2L)", "Append(\"x\", 2)", "Append(1, 2, 3)", "AppendLine(1, 2)", "AppendJoin(\", \")", "AppendJoin(1, [2])", "AppendJoin(\", \", 2)", "Insert(\"x\")", "Insert(1L, \"x\")", "Insert(0, 'x', 2)", "Insert(0, \"x\", 2L)", "Replace(\"a\")", "Replace(\"a\", 'b')", "Replace(\"a\", \"b\", 1)", "Replace('a', \"b\", 0, 1)", "Replace(\"a\", \"b\", 0, 1L)", "ToString(1)", "ToString(1L, 1)", "Remove(0)", "Clear(1)", "EnsureCapacity()"] {
+        check(Building("tb.{call}") == "2 argument-mismatch")
+    }
+
+    check(Building("tb.Append(null)") == "2 type-mismatch")
+    check(Building("tb.Remove(0L, 1)") == "2 narrowing-conversion")
+    check(Building("tb.EnsureCapacity(\"a\")") == "2 type-mismatch")
+}
+
+test "a member a text builder does not have is unknown-name, and nothing follows a change (X15, V10)" {
+    check(Building("tb.Prepend(\"x\")") == "2 unknown-name")
+    check(Building("print(tb.Length)") == "2 unknown-name")
+    check(Building("tb.Length = 1") == "2 unknown-name")
+    check(Building("tb.Append(\"a\").Append(\"b\")") == "2 unknown-name")
+    check(Verdict("mut xs = [1]\nxs.Add(2).Add(3)\nprint(xs)\n") == "2 unknown-name")
+}
+
+test "only a `mut` place changes a text builder (M4, M5, K1)" {
+    fixed = "tb = TextBuilder(\"abc\")\n"
+    for call in ["Append(\"x\")", "AppendLine()", "Insert(0, \"x\")", "Remove(0, 1)", "Replace(\"a\", \"b\")", "Clear()", "EnsureCapacity(9)"] {
+        check(Verdict("{fixed}tb.{call}\nprint(tb)\n") == "2 mut-required")
+    }
+
+    check(Verdict("{fixed}tb.Capacity = 9\nprint(tb)\n") == "2 assign-immutable")
+    // the error of the arguments comes first
+    check(Verdict("{fixed}tb.Append()\nprint(tb)\n") == "2 argument-mismatch")
+    check(Verdict("TextBuilder Make() => TextBuilder(\"a\")\nMake().Append(\"b\")\nprint(Make())\n") == "2 mut-required")
+    note = "class Note(TextBuilder Body, mut TextBuilder Free)\nn = Note(TextBuilder(), TextBuilder())\n"
+    check(Verdict("{note}n.Free.Append(\"b\")\nprint(n.Body)\n") == "ok true")
+    check(Verdict("{note}n.Body.Append(\"b\")\nprint(n.Free)\n") == "3 mut-required")
+}
+
+test "the bytes of a text are no place to change (M4, T15, X15)" {
+    for text in ["TextBuilder(\"abc\")", "\"abc\""] {
+        check(Verdict("mut t = {text}\nt.Bytes[0] = 1\nprint(t)\n") == "2 assign-immutable")
+        check(Verdict("mut t = {text}\nt.Bytes.Add(1)\nprint(t)\n") == "2 mut-required")
+        check(Verdict("mut t = {text}\nt.Bytes.Clear()\nprint(t)\n") == "2 mut-required")
+    }
+
+    check(Building("print(tb[0])") == "2 string-index")
+    check(Building("print(tb[0..<1])") == "2 string-index")
+    check(Building("tb.Bytes = [1]") == "2 assign-immutable")
+    check(Verdict("data B(List<int> Bytes)\nmut b = B([1])\nb.Bytes.Add(2)\nb.Bytes[0] = 5\nprint(b)\n") == "ok true")
+}
+
+test "the capacity of a text builder takes an `int` (X15, T1, T7)" {
+    check(Building("tb.Capacity = 9L") == "2 narrowing-conversion")
+    check(Building("tb.Capacity = \"a\"") == "2 type-mismatch")
+}
+
+test "a text builder a call holds does not change before the call has read it (M7)" {
+    check(Building("print(tb.ToString(0, tb.EnsureCapacity(9)))") == "2 changed-while-held")
+    check(Verdict("int F(TextBuilder a, int n) => a.Bytes.Count + n\nmut tb = TextBuilder(\"abc\")\nprint(F(tb, tb.EnsureCapacity(9)))\n") == "3 changed-while-held")
+    check(Verdict("int F(TextBuilder a, int n) => a.Bytes.Count + n\nmut tb = TextBuilder(\"abc\")\nprint(F(tb, tb.Capacity))\ntb.Clear()\n") == "ok true")
+}
+
+test "two text builders are equal by their texts, no order holds them, and neither is a key (T18, K12, X15)" {
+    pair = "a = TextBuilder(\"a\")\nb = TextBuilder(\"b\")\n"
+    check(Verdict("{pair}print(a == b || a != b)\n") == "ok true")
+    check(Verdict("{pair}print(a < b)\n") == "3 type-mismatch")
+    check(Verdict("{pair}print(a == \"a\")\nprint(b)\n") == "3 type-mismatch")
+    check(Verdict("m = Map<TextBuilder, int>()\nprint(m.Count)\n") == "1 mutable-key")
+    check(Verdict("m = Map<List<TextBuilder>, int>()\nprint(m.Count)\n") == "1 not supported")
+}
+
+test "a text builder that may be null is read after a check (N2)" {
+    may = "mut TextBuilder? tb = args.Count > 5 ? null : TextBuilder(\"a\")\n"
+    for read in ["print(tb.ToString())", "tb.Append(\"b\")", "print(tb.Bytes)"] {
+        check(Verdict("{may}{read}\n") == "2 nullable-unchecked")
+    }
+
+    check(Verdict("{may}if tb != null \{\n    tb.Append(\"b\")\n}\nprint(tb?.ToString() ?? \"none\")\n") == "ok true")
+}
+
+test "the name of the text builder is one every file sees (V9, X15)" {
+    check(VerdictSeeing("TextBuilder", "data TextBuilder(int X)\nprint(1)\n") == "1 redeclared")
+}
+
+test "`string.Join` joins the texts of every list whose items have one (X6, A4, F13)" {
+    for list in ["[1, 2]", "[1.5]", "[true]", "['a']", "[\"a\"]", "[[1], [2]]", "[TextBuilder(\"a\")]"] {
+        check(Verdict("print(string.Join(\", \", {list}))\nprint(string.Join('-', {list}))\n") == "ok true")
+    }
+
+    for given in ["1, [1]", "\", \", 1", "\", \"", "\", \", [1], 2"] {
+        check(Verdict("print(string.Join({given}))\n") == "1 argument-mismatch")
+    }
+
+    check(Verdict("print(string.Join(\", \", []))\n") == "1 cannot-infer")
+    check(Verdict("print(string.Join(\", \", null))\n") == "1 type-mismatch")
+    check(Verdict("class P(int X) \{\n    string Text() => \"\{X}\"\n}\n\nprint(string.Join(\", \", [P(1)]))\n") == "5 not-visible")
+}
+
+test "what stage 1 does not read of a text builder is said so (X15)" {
+    check(Building("for c in tb.Chars \{\n    print(c)\n}") == "2 not supported")
+    check(Building("tb[0] = 1") == "2 not supported")
+    check(Verdict("mut xs = [TextBuilder()]\nxs[0].Append(\"b\")\nprint(xs)\n") == "2 not supported")
+    check(Verdict("class Note(mut TextBuilder Body)\nn = Note(TextBuilder())\nn.Body.Capacity = 5\nprint(n.Body)\n") == "3 not supported")
+    check(Verdict("class Note(string Body)\nn = Note(\"a\")\nn.Body.Bytes.Clear()\nprint(n.Body)\n") == "3 not supported")
+    check(Verdict("tb = TextBuilder<int>()\nprint(tb)\n") == "1 not supported")
+}

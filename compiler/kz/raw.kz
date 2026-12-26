@@ -30,7 +30,7 @@ Value | Fail AddressOf(Emit e, Unary u) {
         else => at = -1
     }
 
-    if at < 0 || IsState(e.Vars[at]) {
+    if at < 0 || IsState(e.Vars[at]) || IsNaming(e.Vars[at]) {
         return Unsupported(u.Line, "the address of another place than a variable of a function (R10)")
     }
 

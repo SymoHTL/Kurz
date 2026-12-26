@@ -119,6 +119,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     mut own = List<int>()
     mut bare = List<int>()
     mut generics = List<Generic>()
+    mut namings = List<Expansion>()
     FindKeywords(c)
     SkipNewlines(c)
     while Peek(c).Kind != Tk.End {
@@ -218,8 +219,24 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
             args = args || names
         } else {
             start = c.Pos
+            MarksTop(c)
             s = ParseStatement(c)
-            items.Add(s)
+            mut runs = true
+            match s {
+                Expansion x => {
+                    if x.Top {
+                        // J17: a use that declares names, whose code is none of the top-level code
+                        namings.Add(x)
+                        runs = false
+                    }
+                }
+                else => runs = true
+            }
+
+            if runs {
+                items.Add(s)
+            }
+
             if IsSign(Peek(c), ":") {
                 return AfterStatement(Peek(c))
             }
@@ -240,7 +257,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     ReadNames(c)
     whole = TakeEntries(c, items)
     moves = NamesMove(c)
-    return Program(functions, records, enums, unions, Block(whole), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics, moves, NamesAttempt(c.Tokens), c.Words.Splits)
+    return Program(functions, records, enums, unions, Block(whole), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics, namings, moves, NamesAttempt(c.Tokens), c.Words.Splits)
 }
 
 // K21: whether `closed` stands `ahead` tokens on before a class or an interface; another `closed` is a name (L12).
@@ -1919,22 +1936,28 @@ Stmt CallStatement(Call call) {
 
 // A statement of a block (F3) or of the top-level code (F5): a use of a keyword, or any other (OtherStatement). The 64 uses that J8 lets stand
 // inside one another nest through here on the main thread's stack, 1 MiB on Windows, so the function that reads the rest, whose frame is
-// large, is not on their path.
+// large, is not on their path, and this one holds no token and one use alone.
 Stmt | Fail ParseStatement(Cursor c) {
-    t = Peek(c)
-    if t.Kind == Tk.Word && !c.Fills.ContainsKey(t.Text) && c.Words.At.ContainsKey(t.Text) {
-        return FillKeyword(c, c.Words.All[c.Words.At[t.Text] ?? 0], false)
-    }
-
-    if StartsStd(c) {
-        return FillKeyword(c, StdWord(c), false)
-    }
-
-    if IsStdWord(t) {
-        return NoStdUse(t)
+    if StartsFileWord(c) || StartsStd(c) {
+        return FillKeyword(c, WordUsed(c), false)
     }
 
     return OtherStatement(c)
+}
+
+// Whether a use of a keyword that the file declares starts at the cursor.
+bool StartsFileWord(Cursor c) {
+    t = Peek(c)
+    return t.Kind == Tk.Word && !c.Fills.ContainsKey(t.Text) && c.Words.At.ContainsKey(t.Text)
+}
+
+// The keyword whose use starts at the cursor: the file's own, or else the library's.
+Keyword WordUsed(Cursor c) {
+    if StartsFileWord(c) {
+        return c.Words.All[c.Words.At[Peek(c).Text] ?? 0]
+    }
+
+    return StdWord(c)
 }
 
 // A statement that is no use of a keyword: `if` (ParseIf); `while`, its condition and its block (C5); `for`
@@ -1943,6 +1966,10 @@ Stmt | Fail ParseStatement(Cursor c) {
 // and a call of a function of the file, `name(arguments)` (F1), which may stand before its declaration (F6).
 Stmt | Fail OtherStatement(Cursor c) {
     t = Peek(c)
+    if IsStdWord(t) {
+        return NoStdUse(t)
+    }
+
     if IsSign(t, ";") {
         return Fail(t.Line, "semicolon", "a `;` starts a statement (L5)")
     }
@@ -1966,7 +1993,7 @@ Stmt | Fail OtherStatement(Cursor c) {
     if c.Fills.ContainsKey(t.Text) {
         // J4: a block slot of the template being read, where the use's block stands
         Take(c)
-        return Expansion(t.Line, c.Given[c.Fills[t.Text] ?? 0], List<string>(), false, List<string>(), 0)
+        return Expansion(t.Line, c.Given[c.Fills[t.Text] ?? 0], List<string>(), false, List<string>(), 0, List<string>(), false)
     }
 
     if StartsKeyword(c.Tokens, c.Pos) {
@@ -2175,6 +2202,16 @@ Stmt | Fail OtherStatement(Cursor c) {
     if word == "Ptr" && IsSign(after, "<") {
         // R10, R14: `Ptr<T>(p)[i] = value`
         return ParsePointerWrite(c)
+    }
+
+    if OpensVouch(c) {
+        if IsSign(PeekAt(c, 2), "=") || (IsSign(PeekAt(c, 2), "(") && IsSign(PeekAt(c, 3), ")")) {
+            // a declaration first, of a variable or of a function
+            return Unsupported(t.Line, "a type whose name starts with a small letter")
+        }
+
+        // U58: a call that waits as a statement
+        return CalledStatement(ParseExpr(c), t.Line)
     }
 
     if !IsName(t) {
@@ -2416,7 +2453,7 @@ Stmt | Fail CalledStatement(Expr x, int line) {
     }
 
     typed = call.Callee.Contains("<") && !Has(["List", "Map", "SizeOf", "Ptr", "Allocate"], Stem(call.Callee))
-    if !call.Callee.StartsWith(".") && !typed && call.Callee != "within " && !IsAttempt(call.Callee) {
+    if !call.Callee.StartsWith(".") && !typed && call.Callee != "within " && call.Callee != "vouch " && !IsAttempt(call.Callee) {
         return Unsupported(line, "a statement that goes on after a call and ends in no call")
     }
 
@@ -3153,6 +3190,10 @@ Expr | Fail ParseUnary(Cursor c) {
         }
 
         return Unary(t.Line, t.Text, operand)
+    }
+
+    if OpensVouch(c) {
+        return ParseVouch(c)
     }
 
     return ParsePrimary(c)

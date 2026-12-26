@@ -467,6 +467,10 @@ Value | Fail MovedApart(Emit e, Call c, Type want) {
     at = Find(e, NameOf(x))
     named = NameOf(x) != "" && at >= 0
     text = NameOf(x) != "" ? NameOf(x) : PathWritten(x)
+    if named && IsNaming(e.Vars[at]) {
+        return Fail(c.Line, "move-reachable", "`{text}` is declared by the use of a keyword at line {OwnLine(e.Files, e.Vars[at].Line)}, an immutable value of the top level, which `move` cannot end (J17, U12)")
+    }
+
     if named && (e.Vars[at].Kind == 2 || IsWeak(e.Vars[at].Type) || IsState(e.Vars[at])) {
         return Unsupported(c.Line, "`move` of the variable of a loop, which takes its list, of a `weak` variable or of state outside a function (U12)")
     }

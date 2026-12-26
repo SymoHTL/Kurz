@@ -71,7 +71,7 @@ Expr | Fail ParseValuedUse(Cursor c, Keyword k) {
     items = filled.Body.Items
     if items.Count > 0 {
         match items[items.Count - 1] {
-            Gives g => return KeywordValue(line, Expansion(line, Block(Front(items)), filled.Free, filled.Reads, filled.Types, filled.Given), g.Value, Fresh(c.Words, "use"))
+            Gives g => return KeywordValue(line, Expansion(line, Block(Front(items)), filled.Free, filled.Reads, filled.Types, filled.Given, filled.Names, false), g.Value, Fresh(c.Words, "use"))
             else => return Fail(line, "keyword-place", "`{k.Word}` cannot stand as an expression: its template ends in no expression (J11)")
         }
     }
@@ -228,6 +228,7 @@ Value | Fail EmitValued(Emit e, KeywordValue v, Type want) {
 }
 
 Value | Fail ValueOfUse(Emit e, KeywordValue v, Type want) {
+    NamesFree(e, v.Use)
     ReadsNoVariable(e, v.Use)
     if Flow(v.Use.Body) != 0 {
         return Unsupported(v.Line, "a use of a keyword as an expression whose statements may end before its value (F3)")

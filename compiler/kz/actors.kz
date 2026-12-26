@@ -528,6 +528,7 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
     f = e.Functions[PrimaryOf(e, id)]
     values = Handovers(e, f, c.Args, false, c.Line)
     CrossingArguments(e, f, c.Args, values, id, "", c.Line)
+    Hailed(e, 2, id, UnitOf(f), c.Line, "other", Handing(e, f, c.Args, 1, c.Line))
     policy = PolicyOf(e, id, written)
     CheckPolicy(e, policy)
     blocked = policy.Callee == "on block"
@@ -706,10 +707,15 @@ string MessageField(Emit e, string ir, string message, int at) => Got(e, "getele
 // U4, U6: a call of a method through a reference, or a `send` of one: its arguments read, copied into the heap of the message, which the
 // runtime makes with nothing run between that and its queueing, so that no crash leaves it, then queued; a call waits for the reply, and
 // takes a result that holds a block out of the heap it came in where that is one of its own. The bound of the call's clause stands after the
-// arguments (Claused).
+// arguments (Claused), and the word `vouch` after both (VouchCall).
 Value | Fail MessageCall(Emit e, Call m, Value target, List<Expr> handed, bool sent, string written) {
     mut args = handed
     mut clause = List<Expr>()
+    vouched = args.Count > 0 && IsVouched(args[args.Count - 1])
+    if vouched {
+        args.RemoveAt(args.Count - 1)
+    }
+
     if args.Count > 0 && IsClause(args[args.Count - 1]) {
         clause.Add(CallIn(args[args.Count - 1]).Args[0])
         args.RemoveAt(args.Count - 1)
@@ -729,14 +735,15 @@ Value | Fail MessageCall(Emit e, Call m, Value target, List<Expr> handed, bool s
         }
     }
 
+    HailsMethod(e, m, f, args, sent ? 1 : (vouched ? 5 : 0))
     mut bound = ""
     Runs(e, "asks", f.Line, m.Line)
+    CallsNamed(e, f, m.Line)
     if sent {
         if clause.Count > 0 {
             return SentClause(clause[0])
         }
     } else {
-        Runs(e, "waits", f.Line, m.Line)
         bound = MessageBound(e, f, clause, values, m.Line)
     }
 
@@ -853,6 +860,10 @@ Value | Fail SendCall(Emit e, Call c) {
         else => return NoCallSent(c.Line)
     }
 
+    if call.Callee == "vouch " {
+        return SentVouch(e, c, call)
+    }
+
     // U41: a clause after the call of a `send`, `syntax` once the message's own errors are given
     mut clause = List<Expr>()
     if call.Callee == "within " {
@@ -893,6 +904,7 @@ Value | Fail SendCall(Emit e, Call c) {
             return SentClause(clause[0])
         }
 
+        Hailed(e, 1, e.Class, UnitOf(f), call.Line, "this", Handing(e, f, args, 1, call.Line))
         return Messaged(e, f, ReferenceTo(e, self.Type, self.Ir).Ir, values, true, "", call.Line)
     }
 
@@ -964,6 +976,8 @@ Value | Fail ChainSend(Emit e, Call call, int line) {
     Enter(e)
     mut args = call.Args
     args.RemoveAt(0)
+    graph = e.Graph
+    graph.Chained = true
     sent = MessageCall(e, Call(call.Line, ".{id}", call.Args), Payload(e, whole, from), args, true, id)
     link = ChainMade(e, call, sent, false, stop, done)
     // N9: the chain counted its call, which is not counted a second time (EmitCall)
@@ -1278,73 +1292,14 @@ Fail Earlier(Fail first, Fail other) {
     return first
 }
 
-// ---- calls that wait on one another (U56) ---------------------------------------------------------------------------------------------
+// ---- what the code of a function runs (U13, U30) ----------------------------------------------------------------------------------------
 
-// U56: a call written in the function being emitted, of the function on the line: `calls`, run in it, or `waits`, a message it waits for,
-// at the line of the call. Functions are told apart by their lines, so that two on one line count as one; the helpers of the module are the
+// U13, J14, U46: what the function being emitted runs, by how it does: `calls`, the function on the line; `asks`, a message; `attempts`, the
+// block of an `attempt`; at the line of the call. Functions are told apart by their lines, so that two on one line count as one; the helpers of the module are the
 // function -1, which every other calls, and the bodies of the lambdas are one (LambdaNode).
 void Runs(Emit e, string how, int to, int line) {
     if e.CountAt.ContainsKey("actors") {
         e.CountAt["{how} {e.CountAt["in function"] ?? 0} {to}"] = line
-    }
-}
-
-// U56: a call through a reference waits, and an actor that waits runs no other message, so that calls that wait on one another in a loop
-// would wait without end, which the C# checker finds as `call-loop`; here a call on a type of actor that code one of its own functions
-// reaches can wait for is not read, whichever actor it names.
-void | Fail Loops(Emit e) {
-    mut from = List<int>()
-    mut to = List<int>()
-    mut line = List<int>()
-    for key, at in e.CountAt {
-        if key.StartsWith("calls ") || key.StartsWith("waits ") || key.StartsWith("attempts ") {
-            parts = key.Split(" ")
-            from.Add(NodeOf(parts[1]))
-            to.Add(NodeOf(parts[2]))
-            line.Add(key.StartsWith("waits ") ? at : 0)
-        }
-    }
-
-    mut worst = 0
-    for r in e.Records {
-        if !r.Kin.Actor {
-            continue
-        }
-
-        mut entered = Map<int, int>()
-        mut own = Map<int, int>()
-        for f in e.Functions {
-            if OwnerOf(f) == r.Id && f.Id.Contains(".") {
-                entered[f.Line] = 1
-                own[f.Line] = 1
-            }
-        }
-
-        if PerNode(e, r.Id) {
-            entered[e.Functions[PrimaryOf(e, r.Id)].Line] = 1 // U52: a message to its name waits for its start
-        }
-
-        entered[-1] = 1
-        mut grows = true
-        while grows {
-            grows = false
-            for i in 0..<from.Count {
-                if entered.ContainsKey(from[i]) && !entered.ContainsKey(to[i]) {
-                    entered[to[i]] = 1
-                    grows = true
-                }
-            }
-        }
-
-        for i in 0..<from.Count {
-            if line[i] > 0 && own.ContainsKey(to[i]) && entered.ContainsKey(from[i]) && (worst == 0 || line[i] < worst) {
-                worst = line[i]
-            }
-        }
-    }
-
-    if worst > 0 {
-        return Unsupported(worst, "a call that waits on an actor of a type whose own code can reach the call (U56)")
     }
 }
 

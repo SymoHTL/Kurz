@@ -1,0 +1,101 @@
+// The checks of call-loops.kz: which programs hold a loop of calls that wait, at which line, and the text that names the loop, each as the C#
+// checker gives them.
+
+// A type `A` whose method calls `B`'s with `given`, and `B`, whose fields are `fields` and whose method `Go` has the parameters and the body.
+string Calling(string spawned, string given, string fields, string parameters, string body) =>
+    "actor A \{\n    pub int Go() \{\n        b = spawn B({spawned})\n        return b.Go({given})\n    }\n\n    pub int End() => 2\n}\nactor B{fields} \{\n    pub int Go({parameters}) \{\n{body}\n    }\n}\ntop = spawn A()\nprint(top.Go())\n"
+
+// The same with members of `B`, whose method takes `this` where it has a parameter.
+string Holding(string members, string parameters, string body) =>
+    "actor A \{\n    pub int Go() \{\n        b = spawn B(this)\n        return b.Go({(parameters == "" ? "" : "this")})\n    }\n\n    pub int End() => 2\n}\nactor B(A a) \{\n{members}\n    pub int Go({parameters}) \{\n{body}\n    }\n}\ntop = spawn A()\nprint(top.Go())\n"
+
+// An actor `P` whose method `Ask` has the body, beside `One`, which returns a number; the code after it.
+string Asking(string before, string parameters, string body, string given) =>
+    "{before}actor P(int n) \{\n    pub int Ask({parameters}) \{\n{body}\n    }\n\n    pub int One() => n\n}\ntop = spawn P(1)\nprint(top.Ask({given}))\n"
+
+test "a call that waits on itself through another actor of its type is a loop (U56)" {
+    check(Verdict(Asking("", "P other", "        return other.One()", "spawn P(2)")) == "3 call-loop")
+    check(Verdict(Asking("", "P other", "        send other.One()\n        return 1", "spawn P(2)")) == "3 send-result")
+    check(ErrorText(Asking("", "P other", "        return other.One()", "spawn P(2)")) == "`P.Ask` waits on `P.One` (line 3), a call of another `P`: two chains that enter two `P`s at once wait on each other; make the call a `send` where no result is needed, or change the code so that its calls do not come back, and put `vouch` before it only where it reaches another `P` than the one that waits (U56, U58)")
+    // a call of its own object comes back, as does one through a variable that holds it, but not through one that can change
+    check(Verdict(Asking("", "", "        return this.One()", "")) == "ok true")
+    check(Verdict(Asking("", "", "        me = this\n        return me.One()", "")) == "ok true")
+    check(Verdict(Asking("", "", "        mut me = this\n        me = this\n        return me.One()", "")) == "5 call-loop")
+}
+
+test "a loop is found through a function, a lambda, a constructor, a method of a type and a member of a list (U56)" {
+    check(ErrorText(Asking("int F(P p) => p.One()\n", "P other", "        return F(other)", "spawn P(2)")).StartsWith("`P.Ask` waits on `P.One` (line 1, in `F`), a call of another `P`"))
+    check(ErrorText(Asking("int F<T>(T v, P p) => p.One()\n", "P other", "        return F(3, other)", "spawn P(2)")).StartsWith("`P.Ask` waits on `P.One` (line 1, in `F`), "))
+    check(ErrorText(Asking("data D(P A) \{\n    pub int Two() => A.One()\n}\n", "P other", "        return D(other).Two()", "spawn P(2)")).StartsWith("`P.Ask` waits on `P.One` (line 2, in `Two`), "))
+    check(ErrorText(Asking("class R(int Kept) \{\n    pub R(P p) : this(p.One()) \{\n    }\n}\n", "P other", "        return R(other).Kept", "spawn P(2)")).StartsWith("`P.Ask` waits on `P.One` (line 2, in a constructor of `R`), "))
+    check(ErrorText(Asking("data D(P A) \{\n    pub int Two = Told(A)\n}\nint Told(P p) => p.One()\n", "P other", "        return D(other).Two", "spawn P(2)")).StartsWith("`P.Ask` waits on `P.One` (line 4, in `Told`), "))
+    check(ErrorText(Asking("", "P other", "        (P) => int f = p => p.One()\n        return f(other)", "spawn P(2)")).StartsWith("`P.Ask` waits on `P.One` (line 3, in a lambda), "))
+    // the control: a lambda that waits for nothing
+    check(Verdict(Asking("", "P other", "        (P) => int f = p => 1\n        return f(other)", "spawn P(2)")) == "ok true")
+    for body in ["all.ForEach(p => print(p.One()))\n        return 1", "return all.Where(p => p.One() > 1).Count", "return all.Select(p => p.One()).Count", "return all.OrderBy(p => p.One()).Count", "return all.Aggregate(0, (sum, p) => sum + p.One())", "return all.Parallel().Select(p => p.One()).ToList().Count"] {
+        check(Verdict(Asking("", "List<P> all", "        {body}", "[spawn P(2)]")) == "3 call-loop")
+    }
+
+    // a function value given to the member runs each lambda of its type
+    check(Verdict(Asking("", "List<P> all", "        (P) => int f = p => p.One()\n        return all.Select(f).Count", "[spawn P(2)]")) == "3 call-loop")
+}
+
+test "a call through a table runs each method it can pick (U56, K6, K7, D6)" {
+    base = "class Base \{\n    pub virtual int Go(P p) => 1\n}\nclass Sub : Base \{\n    pub override int Go(P p) => p.One()\n}\n"
+    check(Verdict(Asking(base, "P other", "        Base b = Sub()\n        return b.Go(other)", "spawn P(2)")) == "5 call-loop")
+    face = "interface Job \{\n    int Do(P p)\n}\nclass Work(int N) : Job \{\n    pub int Do(P p) => p.One() + N\n}\n"
+    check(Verdict(Asking(face, "P other", "        Job j = Work(1)\n        return j.Do(other)", "spawn P(2)")) == "5 call-loop")
+    // the text of a value runs the `Text()` of the type its block holds, here one below its own
+    shapes = "data Shape(int Side)\ndata Square(P Edge) : Shape \{\n    pub string Text() => \"\{Edge.One()}\"\n}\ndata Bar(int Edge) : Shape\n"
+    check(ErrorText(Asking(shapes, "", "        Shape s = Square(1, this)\n        print(\"\{s}\")\n        return 1", "")).StartsWith("`P.Ask` waits on `P.One` (line 3, in `Text`), "))
+    check(Verdict(Asking(shapes, "", "        s = Bar(1, 2)\n        print(\"\{s}\")\n        return 1", "")) == "ok true")
+    // and a copy with a changed field computes the fields of the body again
+    copied = "data Shape(int Side)\ndata Square(P Edge) : Shape \{\n    pub int Two = Told(Edge)\n}\nint Told(P p) => p.One()\n"
+    check(Verdict(Asking(copied, "", "        s = Shape(1)\n        t = s with \{ Side = 2 }\n        return t.Side", "")) == "5 call-loop")
+    check(Verdict(Asking(copied, "", "        s = Shape(1)\n        return s.Side", "")) == "ok true")
+}
+
+test "a callback handed from call to call is no loop, and one that may be another actor is (U57)" {
+    check(Verdict(Calling("", "this", "", "A a", "        return a.End()")) == "ok true")
+    check(Verdict(Calling("", "spawn A()", "", "A a", "        return a.End()")) == "4 call-loop")
+    // through a function, by name, and not past `?.`
+    check(Verdict("int F(int k, A a, int m = 2) => a.End() + k + m\n{Calling("", "this", "", "A a", "        return F(a: a, k: 1)")}") == "ok true")
+    check(Verdict(Calling("", "this", "", "A? a", "        return a?.End() ?? 0")) == "4 call-loop")
+    // in a lambda nothing is the caller
+    check(Verdict(Calling("", "this", "", "A a", "        () => int f = () => a.End()\n        return f()")) == "4 call-loop")
+    // one caller that gives another actor, and code no actor runs, take it back
+    check(Verdict("{Calling("", "this", "", "A a", "        return a.End()")}c = spawn B()\nprint(c.Go(top))\n") == "4 call-loop")
+}
+
+test "a field holds a callback where every write gives it one (U57)" {
+    check(Verdict(Calling("this", "", "(A a)", "", "        return a.End()")) == "ok true")
+    check(Verdict("{Calling("this", "", "(A a)", "", "        return a.End()")}c = spawn B(top)\nprint(c.Go())\n") == "4 call-loop")
+    check(Verdict(Holding("    A held = a\n", "", "        return held.End()")) == "ok true")
+    check(Verdict(Holding("    mut A held = a\n", "", "        held = a\n        return held.End()")) == "ok true")
+    check(Verdict(Holding("    mut A held = a\n", "", "        held = spawn A()\n        return held.End()")) == "4 call-loop")
+    // a list by each of its items
+    check(Verdict(Holding("    mut List<A> held = [a]\n", "A other", "        held.Add(a)\n        held[0] = other\n        held = [a, other]\n        held = List<A>()\n        held.Insert(0, a)\n        mut sum = held[0].End()\n        for h in held \{\n            sum = sum + h.End()\n        }\n\n        return sum")) == "ok true")
+    for write in ["held.Add(spawn A())", "held[0] = spawn A()", "held = [a, spawn A()]", "held.Insert(0, spawn A())", "held.AddRange([a])"] {
+        check(Verdict(Holding("    mut List<A> held = [a]\n", "", "        {write}\n        return held[0].End()")) == "4 call-loop")
+    }
+
+    // M7: a field after `mut` is not read, whose change through the parameter would be a write of anything
+    check(Verdict("void Mix(mut List<A> into, A one) \{\n    into.Add(one)\n}\n{Holding("    mut List<A> held = []\n", "", "        Mix(mut held, a)\n        return held[0].End()")}").EndsWith("not supported"))
+}
+
+test "a loop of more calls names each, the shortest one through the first (U56)" {
+    three = "actor A \{\n    pub int Go(B b, C c, A a) => b.Go(c, a)\n    pub int End() => 2\n}\nactor B \{\n    pub int Go(C c, A a) => c.Go(a)\n}\nactor C \{\n    pub int Go(A a) => a.End()\n}\ntop = spawn A()\nprint(top.Go(spawn B(), spawn C(), spawn A()))\n"
+    check(Verdict(three) == "2 call-loop")
+    check(ErrorText(three) == "`A.Go` waits on `B.Go` (line 2), and `B.Go` waits on `C.Go` (line 6), and `C.Go` waits on `A.End` (line 9): two chains that enter this loop at once wait on each other; make a call of it a `send` where no result is needed, or change the code so that its calls do not come back, and put `vouch` before a call only where it reaches another actor than the one that waits (U56, U58)")
+    // a `send` of the loop waits for nothing
+    check(Verdict("actor A \{\n    pub void Go(B b) \{\n        send b.Go(this)\n    }\n\n    pub int End() => 2\n}\nactor B \{\n    pub void Go(A a) \{\n        print(a.End())\n    }\n}\ntop = spawn A()\ntop.Go(spawn B())\n") == "ok true")
+    // the construction of an actor is a point of its own
+    check(ErrorText("actor A(int n) \{\n    pub int Go() \{\n        child = spawn A(n - 1)\n        return child.Go()\n    }\n}\ntop = spawn A(3)\nprint(top.Go())\n").StartsWith("`A.Go` waits on `A.Go` (line 4), a call of another `A`"))
+}
+
+test "the start of a per node actor by a message is a call of its construction (U52, U56)" {
+    started = "actor Cache per node \{\n    int size = Told()\n\n    pub int Size() => size\n}\nint Told() => Cache.Size()\nprint(Cache.Size())\n"
+    check(Verdict(started) == "6 call-loop")
+    check(ErrorText(started).StartsWith("the construction of `Cache` waits on `Cache.Size` (line 6, in `Told`), a call of the one `Cache`, which waits on itself; make the call"))
+    check(Verdict("actor Cache per node \{\n    pub int Size() => 1\n    pub int Two() => Cache.Size()\n}\nprint(Cache.Two())\n") == "ok true")
+}

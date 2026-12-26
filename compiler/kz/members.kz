@@ -73,6 +73,10 @@ void | Fail FieldWrite(Emit e, int line, Type type, string slot, List<string> pa
     }
 
     value = Owned(e, Given(e, x, f.Type))
+    if IsActor(e, r.Id) {
+        FieldStored(e, "{r.Id}.{f.Id}", f.Type, x)
+    }
+
     first = building && e.Known.ContainsKey("-{f.Id}")
     if building && !first && !f.Mut {
         if e.Loops.Count > 0 && !e.Known.ContainsKey("+{f.Id}") {

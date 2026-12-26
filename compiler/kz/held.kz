@@ -3,7 +3,7 @@
 data HeldRead(string Path, Type Type, string Text, bool Sure)
 
 // M7: a change of a variable or of a path of fields from it within an expression: the variable, the path and the line.
-data Altered(string Id, string Path, int Line)
+data Altered(string Id, string Path, int Line, bool Builder = false)
 
 // M7 (the owner, 2026-10-24 and 2026-10-25): within one expression, a read of what a call takes as `mut`, an argument after `mut` or the
 // list or the map a member changes, of a value that holds it or of one it holds, whose value the expression still holds when that call
@@ -85,7 +85,7 @@ string AlteredBy(Call c, Altered change) {
             member = After(c.Callee, 2)
         }
 
-        if IsChange(member) || IsSort(member) || member == "Remove" {
+        if IsChange(member) || IsSort(member) || member == "Remove" || (change.Builder && IsBuilderChange(member)) {
             return "`{member}` changes `{change.Path}`"
         }
     }
@@ -375,7 +375,7 @@ bool TakesCopy(Emit e, Type type, List<string> met) {
         return true
     }
 
-    if type == NullType() || IsClass(e, type) || IsResource(type) || IsWeak(type) || IsList(type) || IsMap(type) {
+    if type == NullType() || IsClass(e, type) || IsResource(type) || IsWeak(type) || IsList(type) || IsMap(type) || type == BuilderType() {
         return false
     }
 

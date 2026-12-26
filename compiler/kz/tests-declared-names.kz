@@ -1,0 +1,140 @@
+// ---- the names a keyword's use declares at the top level (J17) ---------------------------------------------------------------------
+
+// What `stage1 check` says of a program after the declaration of `table`, which declares its name slot, on the lines 1 to 4.
+string Tabled(string text) => Verdict("{TableText()}{text}")
+
+string TableText() => "keyword table <name n> from <int start> \{\n    int n = start\n}\n\n"
+
+// What it says of one after a function that a constant does not give the value of, on the lines 1 and 2, and `table`.
+string TabledByCode(string text) => Verdict("int Compute() => 5\n\n{TableText()}{text}")
+
+test "a use at the top level declares the names of its template's name slots (J17)" {
+    // read in the top-level code before the use, in a function, a lambda, a loop and by a use after it, and a field of a class hides it (K7)
+    check(Tabled("print(users)\ntable users from 1\ntable more from users + 1\nint F() => users + more\nf = () => users\nprint(F() + f())\n") == "ok true")
+    check(Tabled("table users from 1\nclass C \{\n    pub int users = 9\n    pub int F() => users\n}\nprint(C().F())\n") == "ok true")
+    // two names, one with no slot that the code around the use does not see, and a name declared without a type
+    check(Verdict("keyword pair <name a> <name b> \{\n    base = 10\n    a = base + 1\n    b = a + 1\n}\npair x y\nprint(x + y)\n") == "ok true")
+    check(Verdict("keyword pair <name a> \{\n    base = 10\n    a = base + 1\n}\n\npair x\n\nvoid F() \{\n    print(base)\n}\n\nF()\n") == "9 unknown-name")
+    // each type a declared name has
+    check(Verdict("enum E \{\n    A,\n    B\n}\nkeyword k <name n> \{\n    n = E.B\n}\nk e\nprint(e)\n") == "ok true")
+    check(Verdict("keyword k <name n> <type K> <K x> \{\n    K n = x\n}\nk a 'c'\nk b 2.5\nk c 3s\nk d \"s\"\nk e true\nprint(\"\{a}\{b}\{c}\{d}\{e}\")\n") == "ok true")
+    // a template with a block slot, whose use in a function is a block
+    check(Verdict("keyword k <name c> <block body> \{\n    c = 1\n    body\n}\nk y \{\n    print(y)\n}\nvoid F() \{\n    k z \{\n        print(z)\n    }\n}\nF()\nprint(y)\n") == "ok true")
+}
+
+test "a name a constant gives is a constant of the module, and code makes another once before the top-level code (J17)" {
+    fixed = "{TableText()}table users from 2\ntable more from users * 3\nprint(more)\n"
+    check(Writes(fixed, "@\"stage1.name.more\" = internal constant i32 6") && !Writes(fixed, "stage1.made."))
+    made = "int Compute() => 5\n\n{TableText()}table users from Compute()\nvoid F() \{\n    print(users)\n}\nF()\nprint(users)\n"
+    check(Writes(made, "@\"stage1.name.users\" = internal global i32 zeroinitializer") && Writes(made, "store atomic i8 1, ptr @\"stage1.made.users\" release"))
+    // a function tests that the name was made, and the top-level code, which runs after every making, does not
+    check(Writes(made, "load atomic i8, ptr @\"stage1.made.users\" acquire") && !WritesWithin(made, "define internal void @kz.main()", "load atomic i8"))
+    // a statement beside the declarations is code too, and the name keeps its constant
+    beside = "keyword k <name n> \{\n    n = 7\n    print(1)\n}\nk users\nprint(users)\n"
+    check(Writes(beside, "@\"stage1.name.users\" = internal constant i32 7") && !Writes(beside, "stage1.made."))
+}
+
+test "a default, a `static` field, state and a cache read a declared name's constant (J17, F12, K18, R13, J16)" {
+    check(Tabled("table four from 4\nint F(int v = four) => v\nclass C \{\n    pub static int Size = four + 1\n}\nprint(F() + C.Size)\n") == "ok true")
+    check(Tabled("table four from 4\nstatic mut int total = four\nraw \{\n    print(total)\n}\n") == "ok true")
+    check(Tabled("table four from 4\ndata P(int X = four)\ncache c<int, int> for 5min max four\nprint(cached c[1] \{ P().X })\n") == "ok true")
+    check(TabledByCode("table four from Compute()\ncache c<int, int> for 5min max four\nprint(cached c[1] \{ 2 })\n") == "ok true")
+    // one that code makes holds no value there
+    check(TabledByCode("table four from Compute()\n\nint F(int v = four) => v\n\nprint(F())\n") == "9 not supported")
+    check(TabledByCode("table four from Compute()\n\nclass Club \{\n    pub static int Size = four\n}\n\nprint(Club.Size)\n") == "10 not supported")
+    check(TabledByCode("table four from Compute()\n\nstatic mut int total = four\nraw \{\n    print(total)\n}\n") == "9 not supported")
+}
+
+test "a use that declares a name stands at the top level (J17)" {
+    check(Tabled("void F() \{\n    table users from 1\n}\n\nF()\n") == "6 keyword-place")
+    check(Tabled("if args.Count == 0 \{\n    table users from 1\n}\n") == "6 keyword-place")
+    check(Tabled("keyword outer \{\n    if true \{\n        table users from 1\n    }\n}\n") == "7 keyword-place")
+    check(Tabled("keyword outer \{\n    table users from 1\n}\n") == "6 not supported")
+    // in the block of another use too
+    check(Tabled("keyword k <block b> \{\n    b\n}\nk \{\n    table users from 1\n}\n") == "9 keyword-place")
+}
+
+test "a declared name that something else takes is refused at the use, and a variable of its name where it stands (J17, V9, F16)" {
+    check(Tabled("int users() => 1\n\ntable users from 2\nprint(users())\n") == "7 redeclared")
+    check(Tabled("table users from 1\ntable users from 2\nprint(users)\n") == "6 redeclared")
+    check(Tabled("table users from 1\nint users = 2\nprint(users)\n") == "5 redeclared")
+    check(Tabled("data Users(int X)\n\ntable Users from 1\n") == "7 redeclared")
+    check(Tabled("actor Users \{\n    pub int Get() => 1\n}\n\ntable Users from 1\n") == "9 redeclared")
+    check(Tabled("static mut int users = 1\ntable users from 1\nprint(1)\n") == "6 redeclared")
+    check(Tabled("table args from 1\n") == "5 redeclared")
+    check(Tabled("table users from 1\ncache users<int, int> for 5min\nprint(users)\n") == "6 redeclared")
+    check(Tabled("table users from 1\n\nint F() \{\n    int users = 3\n    return users\n}\n\nprint(F())\n") == "8 redeclared")
+    check(Tabled("table users from 1\n\nint F(int users) => users\n\nprint(F(2))\n") == "7 redeclared")
+    check(Tabled("table users from 1\n\nf = (int users) => users + 1\nprint(f(1))\n") == "7 redeclared")
+    // a use that stays a block declares a variable of its own
+    check(Verdict("keyword k <name c> <block b> \{\n    c = 1\n    b\n}\nk y \{\n    print(y)\n}\nvoid F() \{\n    k y \{\n        print(y)\n    }\n}\nF()\n") == "9 redeclared")
+    // a name that starts with a capital
+    check(Tabled("table Users from 1\nprint(Users)\n") == "5 not supported")
+}
+
+test "nothing changes a declared name (J17, V8, M7, U12)" {
+    check(Tabled("table users from 1\nusers = 2\nprint(users)\n") == "6 assign-immutable")
+    check(Tabled("table users from 1\n\nvoid F() \{\n    users = 3\n}\n\nF()\n") == "8 assign-immutable")
+    check(Tabled("table users from 1\n\nvoid Bump(mut int x) \{\n    x = x + 1\n}\n\nBump(mut users)\n") == "11 mut-required")
+    label = "keyword label <name n> <string text> \{\n    n = text\n}\n\nlabel greeting \"hi\"\n\nvoid Take(move string s) \{\n    print(s)\n}\n\n"
+    check(Verdict("{label}Take(move greeting)\n") == "11 move-reachable" && Verdict("{label}Take(move \"\{greeting}\")\n") == "ok true")
+}
+
+test "a declared name holds a number, a truth value, a character, a string, a time or a value of an enum (J17, K18)" {
+    check(Verdict("class Box \{\n    pub int V = 1\n}\n\nkeyword boxed <name n> \{\n    n = Box()\n}\n\nboxed users\nprint(users.V)\n") == "9 static-state")
+    check(Verdict("keyword lam <name n> \{\n    (int) => int n = (int k) => k\n}\n\nlam users\nprint(users(1))\n") == "5 static-state")
+    check(Verdict("keyword many <name n> \{\n    n = [1, 2]\n}\n\nmany users\nprint(users.Count)\n") == "5 not supported")
+    shape = "interface Shape \{\n    int Area()\n}\n\n"
+    check(Verdict("{shape}class Sq : Shape \{\n    pub int Area() => 4\n}\n\nkeyword shaped <name n> \{\n    Shape n = Sq()\n}\n\nshaped users\nprint(users.Area())\n") == "13 static-state")
+    check(Verdict("class Box \{\n    pub int V = 1\n}\n\nkeyword hold <name n> <type K> <K x> \{\n    K n = x\n}\n\nhold users Box()\nprint(users.V)\n") == "9 static-state")
+    check(Verdict("keyword label <name n> <string text> \{\n    n = text\n    print(\"made\")\n}\n\nlabel greeting \"hi\"\nprint(greeting)\n") == "6 not supported")
+    check(Verdict("string Hi() => \"hi\"\nkeyword label <name n> \{\n    n = Hi()\n}\n\nlabel greeting\nprint(greeting)\n") == "6 not supported")
+}
+
+test "an error of a value that a constant gives stands after those of the templates (J17, T6, T7)" {
+    check(Verdict("keyword k <name n> \{\n    byte n = 300\n}\n\nk users\nprint(users)\n") == "2 constant-overflow")
+    check(Verdict("keyword k <name n> <int v> \{\n    byte n = v\n}\n\nk users 30\nprint(users)\n") == "2 narrowing-conversion")
+    check(Tabled("table small from 2147483647\ntable big from small + 1\nprint(big)\n") == "6 constant-overflow")
+}
+
+test "the code of a use reads no variable of the top-level code and no name made after it (J17)" {
+    check(Tabled("x = 3\ntable users from x\nprint(users)\nprint(x)\n") == "6 unknown-name")
+    block = "keyword table <name n> <block body> \{\n    n = 1\n    body\n}\n\nx = 3\ntable users \{\n"
+    check(Verdict("{block}    print(x)\n}\nprint(users)\nprint(x)\n") == "7 unknown-name")
+    check(Verdict("{block}    print(args.Count)\n}\nprint(users)\nprint(x)\n") == "7 unknown-name")
+    check(Verdict("{block}    c = 1\n    if c > 0 \{\n        x = 2\n        print(x)\n    } else \{\n        print(x)\n    }\n}\nprint(users)\nprint(x)\n") == "7 unknown-name")
+    check(Verdict("{block}    for x in [1] \{\n        print(x)\n    }\n    print(x)\n}\nprint(users)\nprint(x)\n") == "7 unknown-name")
+    // a variable of the use's own code is its own
+    check(Verdict("{block}    for x in [1, 2] \{\n        print(x)\n    }\n}\nprint(users)\nprint(x)\n") == "ok true")
+    check(Tabled("table users from admins\ntable admins from 1\nprint(users)\n") == "5 unknown-name")
+    check(Tabled("table users from users + 1\nprint(users)\n") == "5 unknown-name")
+    // a template reads none of them (J7)
+    check(Tabled("keyword show \{\n    print(users)\n}\n\ntable users from 4\n\nvoid F() \{\n    show\n}\n\nF()\n") == "6 unknown-name")
+}
+
+test "a call in the code of a use is followed to a read of a name not made there (J17)" {
+    two = "int Two() => 2\n\nprint(a + b)\n"
+    check(Verdict("int Peek() => b\n\n{TableText()}table a from Peek()\ntable b from Two()\n\n{two}") == "7 unknown-name")
+    check(Verdict("int Deep() => b\n\nint Peek() => Deep()\n\n{TableText()}table a from Peek()\ntable b from Two()\n\n{two}") == "9 unknown-name")
+    // one made before it, and one a constant gives after it
+    check(Verdict("int Peek() => b\n\n{TableText()}table b from Two()\ntable a from Peek()\n\n{two}") == "ok true")
+    check(Verdict("int Peek() => b\n\n{TableText()}table a from Peek()\ntable b from 2\n\n{two}") == "ok true")
+    // the read stands in a lambda, or the call is a message to an actor or of generic code; an interface's method, a property, a constructor and
+    // a call through a value are not followed, and their reads test the name
+    late = "{TableText()}table a from Peek()\ntable b from Two()\n\n{two}"
+    check(Verdict("int Peek() \{\n    f = () => b\n    return f()\n}\n\n{late}") == "10 unknown-name")
+    check(Verdict("T Same<T>(T x) \{\n    print(b)\n    return x\n}\n\nint Peek() => Same(4)\n\n{late}") == "12 unknown-name")
+    check(Verdict("actor H \{\n    pub int Get() => b\n}\n\nint Peek() \{\n    h = spawn H()\n    return h.Get()\n}\n\n{late}") == "14 unknown-name")
+    check(Verdict("class Box \{\n    pub int V = 0\n    pub int Get() => b\n}\n\nint Peek() => Box().Get()\n\n{late}") == "12 unknown-name")
+    check(Verdict("class Box \{\n    pub int V = 0\n    pub int Area => b\n}\n\nint Peek() => Box().Area\n\n{late}") == "ok true")
+    check(Verdict("class Box \{\n    pub int V\n\n    pub Box(int x) \{\n        V = x + b\n    }\n}\n\nint Peek() => Box(1).V\n\n{late}") == "ok true")
+    check(Verdict("interface Shape \{\n    int Area()\n}\n\nclass Sq : Shape \{\n    pub int Area() => b\n}\n\nint Of(Shape s) => s.Area()\n\nint Peek() => Of(Sq())\n\n{late}") == "ok true")
+    check(Verdict("int Show() => y\n\nint Two() => 2\n\nkeyword k <name c> <block body> \{\n    c = Two()\n    body\n}\n\nk y \{\n    print(Show())\n}\nprint(y)\n") == "10 unknown-name")
+}
+
+test "a template that declares a name slot with `mut`, in an optional part, in a group or beside `into` (J17, J2, J12)" {
+    check(Verdict("keyword table <name n> from <int start> \{\n    mut int n = start\n}\n\ntable users from 1\nprint(users)\n") == "2 syntax")
+    check(Verdict("keyword table <int start> [named <name n>] \{\n    int n = start\n}\n\ntable 1 named users\nprint(users)\n") == "1 syntax")
+    check(Verdict("keyword user <int id> named <name n> into users \{\n    n = id\n    id\n}\n\nList<int> users\nuser 1 named one\nprint(users.Count)\n") == "1 not supported")
+    check(Verdict("keyword table <name n> [seed <int s>] \{\n    [seed = s\n    n = seed]\n}\n\ntable users seed 1\nprint(users)\n") == "1 not supported")
+}

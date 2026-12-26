@@ -116,6 +116,10 @@ void | Fail CheckClauses(Emit e, Record r) {
 Value | Fail PerReference(Emit e, string id, int line) {
     At(e, line)
     Runs(e, "calls", e.Functions[PrimaryOf(e, id)].Line, line)
+    if e.Class != id || e.Graph.Inside {
+        Hailed(e, 3, id, UnitOf(e.Functions[PrimaryOf(e, id)]), line, "n:{id}", List<string>())
+    }
+
     if !e.CountAt.ContainsKey("per.globals.{id}") {
         e.CountAt["per.globals.{id}"] = 0
         Global(e, "@\"stage1.per.cell.{id}\" = internal global \{ i32, i64, i64 } zeroinitializer, align 8\n")

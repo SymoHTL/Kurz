@@ -1,6 +1,6 @@
 ---
 name: a-large-function-on-a-recursive-path-costs-its-whole-frame-at-each-level
-description: The compiler written in Kurz read 64 keywords inside one another with 4240 KiB of stack, most of it the frames of functions whose other branches needed it, and overflowed the 1 MiB main stack of Windows while every Linux run passed on 8 MiB (run 51746056765, pull request 957); the functions on the path were split from the branches off it, and the Linux suite checks the corpus under a limit of 1 MiB
+description: The compiler written in Kurz read 64 keywords inside one another with 4240 KiB of stack, most of it the frames of functions whose other branches needed it, and overflowed the 1 MiB main stack of Windows while every Linux run passed on 8 MiB (run 51746056765, pull request 957); the functions on the path were split from the branches off it, and the Linux suite checks the corpus under a limit of 832 KiB, since the same code takes more on Windows: under a limit of 1 MiB a build that needed 1004 KiB passed on Linux and overflowed there (run 51923468076, pull request 974)
 metadata:
   type: feedback
 ---
@@ -23,8 +23,15 @@ recurses, and what the other branches need moves into functions of their own, `O
 from `objdump -d`, a function's pushes and what it takes off the stack pointer, and the need by halving
 `ulimit -s`.
 
-What finds it on Linux: `SelfHostTests` runs the check of the corpus under `ulimit -s 1024` on x86-64.
-Before the split that limit failed this one case of the corpus and no other.
+What finds it on Linux: `SelfHostTests` runs the check of the corpus under `ulimit -s 832` on x86-64. The
+limit was 1024 at first, the size of Windows' stack, and before the split it failed this one case of the
+corpus and no other. It was too wide: with pull request 974 the case needed 1004 KiB, passed on Linux and
+overflowed on Windows (run 51923468076, 2026-12-26), where the same code takes more. A build that needed
+836 KiB on Linux had passed there. How much Windows takes was not measured.
+
+`ParseStatement` was still the largest frame on the path, 4888 bytes: it held the token it looked at and a
+result for each of its four returns. With the two tests in functions of their own and one call that fills
+a use it takes 2328, and the case needs 764 KiB.
 
 What was open on 2026-12-25: a program that nests another construct as deep, 64 `if` statements or 64
 pairs of parentheses, overflows 1 MiB (issue 958).

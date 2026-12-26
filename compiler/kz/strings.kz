@@ -478,6 +478,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return Fail(m.Line, "nullable-unchecked", "`{After(m.Callee, 1)}` is read from {Article(StepIn(e, m.Args[0]))} without a check (N2)")
     }
 
+    if IsBuilderPlace(e, m.Args[0]) {
+        return Quieted(e, BuilderCall(e, m, Value(NoType(), "", false)))
+    }
+
     if (named != "" && Find(e, named) >= 0 && IsList(e.Vars[Find(e, named)].Type)) || ListOwner(e, m.Args[0]) != "" || IsList(PathEnd(e, m.Args[0])) {
         return Quieted(e, EmitListCall(e, m))
     }
@@ -544,6 +548,10 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
         return HandleCall(e, m, target)
     }
 
+    if target.Type == BuilderType() {
+        return Quieted(e, BuilderCall(e, m, target))
+    }
+
     if target.Type == CommandType() {
         return CommandCall(e, m, target)
     }
@@ -603,8 +611,8 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
     }
 
     change = After(m.Callee, 1)
-    if ((IsList(target.Type) && IsChange(change)) || (IsMap(target.Type) && (change == "Remove" || change == "Clear"))) && PropertyOf(e, m.Args[0]) >= 0 {
-        // K7, M5: a change of the value a property gives, `mut-required` after its arguments
+    if ((IsList(target.Type) && IsChange(change)) || (IsMap(target.Type) && (change == "Remove" || change == "Clear"))) && (PropertyOf(e, m.Args[0]) >= 0 || OfBytes(e, m.Args[0])) {
+        // K7, M5: a change of the value a property gives, or of the `Bytes` of a text, `mut-required` after its arguments
         link = MutChainCall(e, m, change, target.Type)
         return link.Value
     }
@@ -627,6 +635,10 @@ Value | Fail MemberCallOn(Emit e, Call m, Value target) {
 
     if IsNullable(e, target.Type) && IsResource(NonNull(e, target.Type)) {
         return Fail(m.Line, "nullable-unchecked", "`{After(m.Callee, 1)}` is read from {Article(target.Type)} without a check (N2)")
+    }
+
+    if target.Type == VoidType() {
+        return Fail(m.Line, "unknown-name", "a `void` has no member `{After(m.Callee, 1)}` (V10)")
     }
 
     if target.Type != StringType() {
@@ -887,6 +899,14 @@ Value CutOf(Emit e, Value text, Value start, Value length, int line) {
     count = Widen(e, length, LongType())
     bytes = TextBytes(e, text)
     n = TextCount(e, text)
+    CutStands(e, bytes, n, from.Ir, count.Ir, line)
+    t = Temp(e)
+    Line(e, "  {t} = call %kz.str {Fn(e, "piece.string")}(%kz.str {text.Ir}, i64 {from.Ir}, i64 {count.Ir})")
+    return Value(StringType(), t, false)
+}
+
+// X2, X15: the end of the program where the `length` bytes from the one at `start` do not stand whole within the `n` bytes (CutOf).
+void CutStands(Emit e, string bytes, string n, string start, string length, int line) {
     cut = Temp(e)
     stands = Temp(e)
     far = Temp(e)
@@ -894,7 +914,7 @@ Value CutOf(Emit e, Value text, Value start, Value length, int line) {
     refused = Label(e)
     outside = Label(e)
     inside = Label(e)
-    Line(e, "  {cut} = call i64 {Fn(e, "std.SubstringCut.")}(ptr {bytes}, i64 {n}, i64 {from.Ir}, i64 {count.Ir})")
+    Line(e, "  {cut} = call i64 {Fn(e, "std.SubstringCut.")}(ptr {bytes}, i64 {n}, i64 {start}, i64 {length})")
     Line(e, "  {stands} = icmp eq i64 {cut}, -1")
     Line(e, "  br i1 {stands}, label %{whole}, label %{refused}")
     Open(e, refused)
@@ -906,9 +926,6 @@ Value CutOf(Emit e, Value text, Value start, Value length, int line) {
     Line(e, "  call void {Fn(e, "rt.common.NotCharBoundary.")}(i64 {cut}, {Site(e, line)})")
     Line(e, "  unreachable")
     Open(e, whole)
-    t = Temp(e)
-    Line(e, "  {t} = call %kz.str {Fn(e, "piece.string")}(%kz.str {text.Ir}, i64 {from.Ir}, i64 {count.Ir})")
-    return Value(StringType(), t, false)
 }
 
 // X4: `Trim`, `TrimStart` and `TrimEnd` of a `char`, the part of the string without the repeats of its UTF-8 bytes at both ends, the start or

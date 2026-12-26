@@ -78,7 +78,7 @@ test "a word of one form alone is a name where a name stands (L12)" {
     // T37: `assert` means something in `const assert(` alone, so that an operator after it reads a variable of that name
     check(Verdict("int assert = 3\nprint(assert - 1)\nprint(assert -1)\n") == "ok true")
     // a member or a call of such a name is not read
-    check(Verdict("vouch = [1]\nprint(vouch.Count)\n") == "2 not supported" && Verdict("int mock(int n) => n\nprint(mock(1))\n") == "2 not supported")
+    check(Verdict("mock = [1]\nprint(mock.Count)\n") == "2 not supported" && Verdict("int mock(int n) => n\nprint(mock(1))\n") == "2 not supported")
 }
 
 test "a statement goes on after a call, and starts with a type and its arguments (R19)" {

@@ -15,7 +15,7 @@ Value | Fail Order(Emit e, string op, Value left, Value right, int line) {
         return Compare(e, op, left, right, CharType())
     }
 
-    if IsResource(left.Type) {
+    if IsResource(left.Type) || left.Type == BuilderType() {
         return Fail(line, "type-mismatch", "`{op}` takes no {Written(left.Type)} and {Written(right.Type)} (T18, S5)")
     }
 
@@ -80,8 +80,9 @@ string EqualOf(Emit e, Type type, string left, string right, bool ieee) {
         return UnionEqual(e, type, left, right, ieee)
     }
 
-    if IsList(type) {
-        return ListEqual(e, type, left, right, ieee)
+    if IsList(type) || type == BuilderType() {
+        // X15: two builders are equal where their texts are
+        return ListEqual(e, LaidOut(type), left, right, ieee)
     }
 
     if IsReference(type) {
