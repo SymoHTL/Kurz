@@ -71,7 +71,8 @@ test "a wrong call on a handle is the C# checker's error (V10, M7, D11, O9)" {
     check(Verdict(OnFile("h.Close()")) == "2 unlisted-case")
 }
 
-test "a count or an offset below 0 ends the program before the call takes the handle (S3, S24, S27)" {
+test "a count or an offset below 0 ends the program (S3, S24, S27)" {
+    check(Writes(OnFile("h.Consume(-1){Ending()}"), "index-out-of-range") && Writes(OnFile(Filled("h.Read(mut into, -1) else \{ IoError x => 0 }")), "index-out-of-range"))
     check(Writes(OnFile("h.Seek(-1){Ending()}"), "index-out-of-range") && !Writes(OnFile(Closed()), "index-out-of-range"))
 }
 

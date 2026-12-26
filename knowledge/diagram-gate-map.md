@@ -150,7 +150,8 @@ flowchart TD
         at the error line's place; SelfHostTests, red where stage 1 of the compiler written in Kurz (compiler/kz/)
         gives a corpus case it reads another verdict than this compiler's or the header's, or a case that throws another
         thrown value's text than this compiler's program of the build the header names, reads fewer cases than its
-        one floor, held on every system, fails its own test blocks, takes more than 1 MiB of stack to check a case on x86-64 Linux, or builds a program whose run under the fenced allocator or
+        one floor, held on every system, fails its own test blocks, does not read `std/std.kz` up to its `retry` as the library with the
+        system files of a target, takes more than 1 MiB of stack to check a case on x86-64 Linux, or builds a program whose run under the fenced allocator or
         behind the count of 64 mebibytes prints other lines than this compiler's program of it
         (`A_program_stage_1_builds_lets_go_of_every_string_it_made_once` and
         `A_program_stage_1_builds_lets_go_of_every_list_it_made_once`), or where stage 2, which stage 1 builds of its own source,

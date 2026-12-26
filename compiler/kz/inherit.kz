@@ -176,7 +176,8 @@ void | Fail InheritFields(Emit e) {
 // K11, K16, K17: a field the class lists with the name of a field of the base is that field, passed on to it: `base-field-clash` where its
 // type differs, where the short form does not list it at the base's place, and where the base receives something else for it; the short
 // form after a base with no primary constructor is `no-primary-constructor` (K16). One with `mut` unlike the base's, one passed to a base
-// with a constructor in its body, and arguments of a class without parentheses of its own are not read.
+// with a constructor in its body, arguments of a class without parentheses of its own, and `equal by` under a base with fields and no
+// clause (K13) are not read.
 void | Fail FieldsAbove(Emit e, string id, mut Map<string, int> done) {
     r = TheRecord(e, id)
     if !r.Class || r.Kin.Base == "" || done.ContainsKey(id) {
@@ -224,6 +225,10 @@ void | Fail FieldsAbove(Emit e, string id, mut Map<string, int> done) {
         if r.Kin.Given && !PassedOn(r, taken, f.Id) {
             return Fail(f.Line, "base-field-clash", "`{f.Id}` has the name and the type of the field of the base `{b.Id}`, and the base receives something else for it, so the field would hold another value than the parameter (K11, K17)")
         }
+    }
+
+    if b.Clause.Count == 0 && b.Fields.Count > 0 && r.Clause.Count > 0 {
+        return Unsupported(r.Line, "`equal by` on a class whose base has fields and no clause, where K13 does not say whether the base's fields count")
     }
 
     mut clause = b.Clause

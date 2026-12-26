@@ -40,6 +40,9 @@ test "arguments that are no literals give a type parameter one type, and the lit
     check(Verdict("T? Last<T>(List<T> xs, Map<string, T> m) => m[\"a\"]\nprint(Last([1], Map<string, int>()))\n") == "ok true")
     check(Verdict("int Size<T>(List<T> a, Map<string, T> m) => a.Count\nprint(Size(List<long>(), Map<string, int>()))\n") == "2 cannot-infer")
     check(Verdict("{First()}print(First(5))\n") == "2 cannot-infer")
+    // a `null` for a parameter that names no type parameter gives none
+    check(Verdict("int F<T>(string? name) => 1\nprint(F(null))\n") == "2 cannot-infer")
+    check(Verdict("int F<T>(T? x) => 1\nprint(F(null))\n") == "2 not supported")
 }
 
 test "a type parameter in a union takes the cases the union does not name, and of a call its success alone (O4, T27)" {

@@ -251,7 +251,12 @@ bool NamesMember(Emit e, Expr x) {
         Unary u => found = NamesMember(e, u.Operand)
         Binary b => found = NamesMember(e, b.Left) || NamesMember(e, b.Right)
         Member m => found = NamesMember(e, m.Target)
-        Call c => found = IsMember(e, c.Callee)
+        Call c => {
+            found = IsMember(e, c.Callee)
+            for a in c.Args {
+                found = found || NamesMember(e, a)
+            }
+        }
         else => found = false
     }
 

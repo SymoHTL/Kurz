@@ -468,8 +468,8 @@ int Breaks(Block b, string label, bool inner) {
 
 // O5: the largest `Breaks` of the blocks of the arms of a postfix `else` inside an expression, and of their values, so that a `break`
 // of such an arm counts as one the loop around the call takes, reached (1) as one in an `if` of a condition read when the program
-// runs is; a call's arguments, an operand, a member's target, a valued `match`'s subject and values and a string's holes are walked,
-// 0 for the rest.
+// runs is; a call's arguments, an operand, a member's target, a conditional's condition and sides, the body of a `loop` that gives a
+// value, a valued `match`'s subject and values and a string's holes are walked, 0 for the rest.
 int HeldBreaks(Expr x, string label, bool inner) {
     mut found = 0
     match x {
@@ -538,7 +538,8 @@ int Max(int a, int b) {
 }
 
 // Whether an expression's value depends on a variable or a call, and so is no constant the C# checker folds: a name that starts
-// with a lowercase letter, a call, a `match`, a conditional.
+// with a lowercase letter, a call, a `match`, a postfix `else`, a lambda, a conditional, a `loop` or a keyword's use that gives a value,
+// a test of a class of instructions.
 bool Dynamic(Expr x) {
     mut dynamic = false
     match x {

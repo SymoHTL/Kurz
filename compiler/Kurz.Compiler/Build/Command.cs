@@ -736,6 +736,8 @@ public static partial class Command
     /// a variable of the environment, a sleep and the bytes of hexadecimal digits (S14, S28, H7), <c>rt.sys.Variable.</c>,
     /// <c>rt.common.Slept.</c> and <c>std.HexDecode.</c>; and
     /// a number read from a string (X7), <c>std.ParseInteger.</c>, <c>parse.double</c> and <c>parse.float</c>; and
+    /// a file or a directory removed, renamed, asked for, made and listed, and a file's lines at once (S7, S8, S15, S29),
+    /// <c>rt.sys.DeleteFile.</c>, <c>rt.sys.ListDirectory.</c> and <c>std.FileReadAllLines.</c> among them; and
     /// the end of a <c>throw</c> (O6), <c>rt.common.Throw.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(ulong(n))\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
@@ -814,7 +816,7 @@ public static partial class Command
     /// bytes before each link, as rustc refuses a crate another release of it built (E0514; assumed there: the digest and its check, Q2
     /// of the reading of pull request 816's round at its default, issue 39, comment 7689935930, which the owner's answer to its Q1,
     /// comment 7690979429, did not decide); the object is the module compiled by
-    /// the clang and with the options a build of this command compiles with (<see cref="Clang.Compile"/>). The first form writes the text it wrote before the second form was added, byte for byte, and a build
+    /// the clang and with the options a build of this command compiles with (<see cref="Clang.Compile"/>). The first form writes every function whole and <c>internal</c>, those of <see cref="Emitter.LibraryCalls"/> among them, and a build
     /// emits the IR it emitted, its functions all <c>internal</c>.
     /// </para>
     /// Exit code 0; 1 with the failure written where no clang of the pinned major is found, where an output is a directory or the object's

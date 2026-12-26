@@ -72,7 +72,7 @@ int Main(List<string> words) {
         folders.Add("{Std()}={library}")
     }
 
-    if building && files.Contains(output) {
+    if building && (files.Contains(output) || output == library) {
         mut made = "executable"
         if words[0] == "ir" {
             made = "IR"

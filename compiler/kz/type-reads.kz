@@ -301,7 +301,7 @@ bool GrownOften(Emit e, Generic g, Map<string, string> bound, int parent) {
             copy = e.Copies[at]
             if copy.Of.Id.StartsWith("{g.Of.Id}<") {
                 held = copy.Bound[name] ?? ""
-                if held != type && type.Contains(held) {
+                if held != type && HoldsName(type, held) {
                     grown = grown + 1
                     type = held
                 }
@@ -311,6 +311,26 @@ bool GrownOften(Emit e, Generic g, Map<string, string> bound, int parent) {
         }
 
         if grown > 3 {
+            return true
+        }
+    }
+
+    return false
+}
+
+// Whether a type's name has the other in it as a whole, with no letter, no digit and no `_` beside it; the other may be of several words,
+// `Pair<int, P>`, which NamesType does not find.
+bool HoldsName(string type, string held) {
+    if held == "" {
+        return false
+    }
+
+    parts = type.Split(held)
+    for i in 1..<parts.Count {
+        left = parts[i - 1].Bytes
+        right = parts[i].Bytes
+        starts = left.Count == 0 || !(IsLetter(left[left.Count - 1]) || IsDigit(left[left.Count - 1]))
+        if starts && (right.Count == 0 || !(IsLetter(right[0]) || IsDigit(right[0]))) {
             return true
         }
     }
@@ -356,7 +376,7 @@ void | Fail EmitFields(Emit e, For f, string name) {
         return NotRead(e, name, "and `{name}.Fields` walks the fields of a `data` type alone")
     }
 
-    Fresh(e, f.Id, f.Line)
+    FreshInside(e, f.Id, f.Line)
     if Flow(f.Body) != 0 {
         return Unsupported(f.Line, "a loop over `{name}.Fields` whose body does not reach its end (T33)")
     }

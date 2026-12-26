@@ -73,7 +73,7 @@ test "a folder's types are its own, and a function that names one is refused whe
 test "a number is copied out of its variable before a call that changes it, and a string or a list is not (M7)" {
     step = "int Step(mut int at, int more) \{\n    at = at + more\n    return at\n}\nint Cut(mut string s, string more) \{\n    s = more\n    return 1\n}\nmut n = 1\nmut t = \"a\"\n"
     check(Verdict("{step}Step(mut n, n + 2)\nprint(\"\{n}\{t}\")\n") == "ok true")
-    check(ErrorText("{step}Cut(mut t, t)\nprint(\"\{n}\{t}\")\n").StartsWith("`t` is still in use while the call that takes `mut t` runs, and a `string` is not copied"))
+    check(Verdict("{step}Cut(mut t, t)\nprint(\"\{n}\{t}\")\n") == "11 changed-while-held")
 }
 
 test "`null` fits each parameter of a call of a name with more than one function, and one of them is picked (F13, N6)" {

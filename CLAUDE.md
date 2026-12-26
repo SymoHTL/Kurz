@@ -454,7 +454,7 @@ Gate: review rule "rules for sessions".
   each of stage 1 that rests on its refusal a check in its test blocks of the refusal (`ArmAssigns`, `NothingHeld`), and
   a refusal counts every form that changes a place. A change outside such an arm, `Two(xs, xs.RemoveAt(0))` among them, is
   `changed-while-held` in stage 1 too, from a walk of the statement's expression of its own (`NothingHeld` in
-  `compiler/kz/held.kz`), where it built the list's (issue 844). Gate: `compiler-tests`
+  `compiler/kz/held.kz`), and `not supported` where that walk does not read the expression, where it built the list's (issue 844). Gate: `compiler-tests`
   (`ListTests.No_block_is_read_or_written_after_it_is_freed`, and `CheckerTests` for the changes
   the walk counts, `SelfHostTests.Stage_1_s_own_tests_pass_under_kurz_test` for stage 1's refusal and
   its fenced programs) for the shapes those tests hold; a borrowing construct no program reaches, and a
@@ -571,13 +571,13 @@ Gate: review rule "rules for sessions".
 
 - **A function that the compiler written in Kurz recurses through keeps only what every level needs.** A test build's
   frame holds the locals of every branch, so a large function on a recursive path takes all of them at each level. The
-  64 uses of keywords that J8 lets stand inside one another took 28 KB a level, and `corpus/keywords/depth-chain.kz`
+  64 uses of keywords that J8 lets stand inside one another took 4240 KiB, and `corpus/keywords/depth-chain.kz`
   overflowed the 1 MiB main stack of Windows with pull request 957, while Linux, with 8 MiB, passed (run 51746056765,
   2026-12-25;
   [knowledge/a-large-function-on-a-recursive-path-costs-its-whole-frame-at-each-level.md](knowledge/a-large-function-on-a-recursive-path-costs-its-whole-frame-at-each-level.md)).
   Gate: `compiler-tests` (`SelfHostTests.Every_case_stage_1_reads_gets_the_verdict_of_this_compiler_and_of_its_header`,
-  whose check runs under a stack limit of 1 MiB on x86-64 Linux) for the nesting the corpus holds; deeper nesting:
-  HAZARD (#958).
+  whose check runs under a stack limit of 1 MiB on x86-64 Linux) for the nesting the corpus holds; nesting of
+  another construct, 64 `if` or 64 pairs of parentheses among it: HAZARD (#958).
 
 ### A public repository
 

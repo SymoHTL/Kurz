@@ -24,6 +24,7 @@ test "a constant of another type, a type and a constant in the other's place are
     check(Verdict(Takes("int", "print(N)", "F<3000000000>()")) == "5 constant-overflow")
     check(Verdict(Takes("int", "print(N)", "F()")) == "5 cannot-infer")
     check(Verdict(Takes("int", "print(N)", "F<1, 2>()")) == "5 syntax")
+    check(ErrorText(Takes("long", "print(N)", "F<-9223372036854775808>()")).Contains("the smallest `long`"))
     check(Verdict("void F<T>(T x) \{\n    print(1)\n}\nF<4>(4)\n") == "4 type-mismatch")
 }
 
@@ -64,6 +65,8 @@ test "a `const assert` holds or stops the build at its line, or at the call outs
     check(ErrorText("{kind}F(\"a\")\n").Contains("string is no int"))
     // nothing of it is in the module
     check(!Writes("const assert(true, \"nowhere\")\nprint(1)\n", "nowhere"))
+    // the type's name stands in the text of the `const assert` alone
+    check(ErrorText("void F<T>(T x) \{\n    const assert((1 + 1) * 2 > 0, \"a\")\n    print(\"\{T}\")\n}\nF(1)\n") == "a type parameter named in a hole of a string")
 }
 
 test "a `const assert` on a variable, with a call, or without its text is an error, and its words are names elsewhere (T37)" {

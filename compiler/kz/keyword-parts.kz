@@ -394,6 +394,10 @@ void | Fail EmitTemplates(Emit e) {
     }
 
     DraftTemplates(e, mut drafted, 0)
+    // F16: the top-level code, which is emitted after the templates, is in no function, so that its variables are its own
+    e.InFunction = false
+    e.Class = ""
+    e.Returns = VoidType()
 }
 
 // J7: a template that reads a name slot is read whole at a use alone, so a set of its parts that no use of the file writes is not read.
@@ -410,22 +414,20 @@ void | Fail ReadNames(Cursor c) {
 // J6: a detached block holds no `return`, and no `break` or `continue` that leaves it: `keyword-jump` at its line.
 void | Fail StaysInside(Cursor c, int from) {
     mut around = List<int>() // for each open brace: a loop's (1), the body of a lambda or an arm (2), another (0)
-    mut head = 0
+    mut bodies = Map<int, int>()
     for i in from..<c.Pos {
         t = c.Tokens[i]
-        if t.Kind == Tk.Newline {
-            head = 0
-        } else if IsSign(t, "\{") {
+        if IsSign(t, "\{") {
+            mut kind = bodies[i] ?? 0
             if i > from && IsSign(c.Tokens[i - 1], "=>") {
-                head = 2
+                kind = 2
             }
 
-            around.Add(head)
-            head = 0
+            around.Add(kind)
         } else if IsSign(t, "}") && around.Count > 0 {
             around.RemoveAt(around.Count - 1)
         } else if IsWord(t, "for") || IsWord(t, "while") || IsWord(t, "loop") {
-            head = 1
+            bodies[LoopBody(c.Tokens, i)] = 1
         } else if t.Kind == Tk.Word && c.Words.At.ContainsKey(t.Text) {
             return Unsupported(t.Line, "a use of a keyword in a detached block")
         } else if IsWord(t, "return") || IsWord(t, "break") || IsWord(t, "continue") {

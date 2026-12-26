@@ -24,7 +24,8 @@ Value | Fail CommandMade(Emit e, Call m) {
     return Value(CommandType(), Got(e, "call ptr {Fn(e, "rt.common.CommandNew.")}(%kz.str {given[0].Ir})"), false)
 }
 
-// F13, D11: the values of a member's arguments, each of its parameter's type, evaluated in the order written and borrowed for the call.
+// F13, D11: the values of a member's arguments, each of its parameter's type, evaluated in the order written and borrowed for the call: a
+// field of an instance is read with a count of its own (InstanceField), and a variable another argument changes is `changed-while-held` (M7).
 List<Value> | Fail CommandGiven(Emit e, Call m, List<Param> parameters) {
     found = Matched(m.Line, RestOf(m), parameters, 0)
     mut given = List<Value>()
@@ -94,7 +95,7 @@ List<Value> | Fail InputGiven(Emit e, Call m) {
             wanted = StringType()
         }
 
-        Unmutated(Nameless(m.Args[1]), "bytes")
+        Unmutated(Nameless(m.Args[1]), name == "text" ? "text" : "bytes")
         value = Given(e, Nameless(m.Args[1]), wanted)
         if value.Type == NullType() || (value.Type == BytesType() && (name == "" || name == "bytes")) {
             given.Add(Coerce(e, value, BytesType(), m.Line))

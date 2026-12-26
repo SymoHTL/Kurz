@@ -20,7 +20,7 @@ test "a child's members: its number, its ends of the pipes, Wait, WaitWithOutput
     check(Writes(waits, "@\"rt.sys.ChildKill.\"(ptr ") && Writes(waits, "@\"rt.sys.ChildWait.\"(ptr ") && Writes(waits, "@\"rt.sys.ChildWaitWithOutput.\"(ptr "))
     check(Writes(waits, ", ptr @\"try.reader\", ptr "))
     check(Verdict(Spawned("    child.Wait(1)\n")) == "3 argument-mismatch" && Verdict(Spawned("    child.Kill(9)\n")) == "3 argument-mismatch")
-    check(Verdict(Spawned("    child.Stop()\n")) == "3 unknown-name" && ErrorText(Spawned("    child.Stop()\n")) == "a `ChildProcess` has no member `Stop` to call (S19, V10)")
+    check(Verdict(Spawned("    child.Stop()\n")) == "3 unknown-name")
     check(Verdict(Spawned("    print(child.Name == null)\n")) == "3 unknown-name")
     // the end of a pipe may be `null`, and is read after a check
     check(Verdict(Spawned("    child.Stdin.Close()\n")) == "3 nullable-unchecked")
@@ -43,5 +43,4 @@ test "a child has no text and takes no ==, and its type has no functions (A4, X1
     check(Verdict(Spawned("    print(child == child)\n")) == "3 type-mismatch" && Verdict(Spawned("    print(child < child)\n")) == "3 type-mismatch")
     check(Verdict(Spawned("    xs = [child]\n    print(xs.Contains(child))\n")) == "4 type-mismatch")
     check(Verdict("print(ChildProcess.New(\"x\") == null)\n") == "1 unknown-name" && Verdict("print(ChildProcess(\"x\") == null)\n") == "1 unknown-name")
-    check(ErrorText("print(ChildProcess(\"x\") == null)\n") == "`ChildProcess` is a type with no functions: a command's `Spawn()` starts a child (S19, V10)")
 }

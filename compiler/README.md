@@ -572,11 +572,11 @@ spelling)*.
 with no declaration (W1): `HttpKind`, `HttpError`, `HttpHeaders`, `HttpRate`, `HttpLimits`, `HttpRequest`, `HttpBody`, `HttpResponse`,
 `HttpWriter`, `HttpServer`, `HttpDate`, `HttpQuery`, `HttpClientOptions`, `HttpResponseMessage`, `HttpClient`, `Uri`, `UriError`, `UriKind` and
 `Url`. Stage 1 reads of that file the declarations the program names, and those they name, and compiles them with the program, where the
-C# compiler compiles them into the runtime's module; no other part of the file is checked or emitted. A member there without `pub` or
-marked `internal` is `not-visible` to the program (F9), and a type, a type parameter or a variable of the program with one of those names is
+C# compiler compiles them into the runtime's module; no other part of the file is checked or emitted. A member there without `pub`, or a method or a property
+marked `internal`, is `not-visible` to the program (F9), and a type, a type parameter or a variable of the program with one of those names is
 `redeclared` (V9). A frame of a trace names `std/std.kz` and its line, as in the C# compiler. `not supported` are the other types of the prelude,
 `Regex`, `Match`, `RegexError`, `RegexKind`, `RuntimeError`, `RuntimeKind` and `Crashed`; a word of the program that is the name of a function or a type
-of the library that a type it names reaches; a name after a `.` that is an `internal` field's there; an error the check finds on a line of the library; and,
+of the library that a type it names reaches; a type of the library that reaches state of the library or calls a function of the system; a name after a `.` or a `?.` that is an `internal` field's there; an error the check finds on a line of the library; and,
 without the option, each name of the list *(assumed: the option and its spelling, and that a caller names the file, as `--library` does)*.
 
 The files `build` and `ir` are given are one program (F10), read in the order given, which the caller makes the order of their paths, the one `kurz build`
@@ -716,8 +716,8 @@ expression slots with nothing between, a group that names no one part or that no
 word declared twice `keyword-redefined` (J9), a use that does not match `keyword-no-match` (J3), a name of the template that a variable or a member around the use
 takes `unknown-name` there (J7), and a declaration without the grant `keywords` `keyword-grant` (J10). It reads lists (M9, M11): `List<T>` and `Bytes`, a
 `List<byte>`, of every type it reads, lists among them, made by `List<T>()` and `Bytes()` and by a literal `[a, b]`, which takes
-the list type that stands there or the one list type among the cases of a union there, and else the type of its items, `[]` and
-items of no one type `cannot-infer` (T27), but items of more than one type that are all integers, a `byte` among them, or among
+the list type that stands there or the one list type among the cases of a union there, and else the type of its items, which an
+item that is `[]` takes from the others, `[]` alone and items of no one type `cannot-infer` (T27), but items of more than one type that are all integers, a `byte` among them, or among
 which a union stands, which it says `not supported` to, a `..` before an item `syntax` and an item past a `byte` `constant-overflow`; a list's
 `Count`, its item `xs[i]` and its part `xs[a..<b]` and `xs[a..b]`, at positions of an `int`, a `long` or a `byte`, whose position
 outside the items raises `index-out-of-range` and whose end before its start `reversed-range-at-run-time`, or `reversed-range`
@@ -786,7 +786,7 @@ constructor without arguments run first where none is written (K14); `==` of two
 made both and that class finds them equal (K13), with the base's `equal by` and the class's own after it (K15); and the text of the
 instance's own class (A9). Its errors are `hides-member`, `override-without-virtual`, `override-return-type`, `base-field-clash` (K11,
 K16, K17), `no-primary-constructor` (K16), `argument-mismatch` where the base has no constructor without arguments (K14), and for a
-private method or constructor of a base `not-visible` (F9). A member marked `internal` is seen in its folder, so everywhere in a program, by a derived
+private method or constructor of a base `not-visible` (F9). A member marked `internal` is seen in its folder, so everywhere in a program of one folder, by a derived
 class too, and `pub` beside it is `syntax`; it implements no method of an interface (`interface-method-private`, K7), and a `Text()` so marked is
 `not-visible` to `print` and to a hole (F9, A9). It reads an interface with the signatures of its
 methods (K7), a class that names one or more after `:`, after its base where it has one, each method of theirs its own or an inherited
@@ -921,7 +921,7 @@ type `==` takes: a number, a `bool`, a `char`, a `string`, a time, a value of an
 a `data` value, with the number of its type where another derives from it (D3, D15), and an instance, which the map finds by its address
 where its class compares by identity and else by its fields that count (K4, K5), one of an interface and of a class with derived ones by
 the class it was made of (K13); two `double` keys are one where C#'s `Equals` finds them equal, so NaN is found and `0.0` and `-0.0` are
-one key (section 4). It gives `type-mismatch` for a key that is or holds what `==` does not take (T18), `mutable-key` for a class whose
+one key (section 4). It gives `type-mismatch` for a key that is or holds what `==` does not take (T18), `mutable-key` for a key that is itself a class whose
 `equal by` names a `mut` field, at the line that names the map's type (K12), and reads maps of values of every type it reads but an unnamed union and
 a `weak` reference: its construction, the read of a key, a value of the nullable type `V?`, its write through a `mut` variable and a
 `mut` field of an instance, `ContainsKey`, `Count`, `Remove`, which gives the entry's value or `null`, and `Clear`, a `for` of two names over
@@ -957,9 +957,9 @@ where it is, in a hole with a format too (A4, X13); a string's `IndexOf` and a l
 `null` where none is found, and `argument-mismatch` for an integer the items' type does not take (X1, X9, N1, F14); a nullable
 value under an
 operator, as a condition, an index, the target of a member, the collection of a `for` and where the type it makes nullable
-stands, which is `nullable-unchecked` at that line (N2); and a `mut` parameter of every type,
+stands, which is `nullable-unchecked` at that line (N2); and a `mut` parameter of every type but a `weak` reference,
 passed by a `mut` variable or a path of fields of `data` values from one marked `mut`, `line = base + Step(mut at)` and
-`Two(mut p.In.A, mut p.In.B)`, in every expression, where the change of a variable whose value the expression around it holds, by a
+`Two(mut p.In.A, mut p.In.B)`, in each expression of a statement it walks whole, where the change of a variable whose value the expression around it holds, by a
 `mut` argument or by a member that changes a list or a map, is `changed-while-held`, but for a value it copies, made anew or reads after
 the call (M7); a `static mut` variable after `mut` is `not supported`. In that subset it finds
 `syntax`, `semicolon`, `braces-required`, `redeclared`, `unknown-name`, `assign-immutable`, `type-mismatch`,
@@ -1055,22 +1055,22 @@ two strings, of a `char` and a string or of two `char`s (X5), each with `argumen
 `EnvClear`, `Stdin`, `Stdout`, `Stderr`, `Input` of bytes or of a string and `Timeout`, each a command with one more part, appended to the
 block in place where no other value holds it, else to a copy (S19, S20, M3); `Output()` and `Status()`, the unions of the success, `IoError` and
 `ExitError` the runtime gives (S18, S21); the text of an `ExitError`; and `Spawn()`, a `ChildProcess` or the `IoError` of the start, a value its
-holders share, with its `Id`, its `Stdin`, `Stdout` and `Stderr`, each a `File` or `null`, and `Wait()`, `WaitWithOutput()` and `Kill()` (S19). A command has no text (`no-text`), takes no `==` and no `<`, and is not
-copied while an argument changes its variable (M7); `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `Stdio`, `ProcessOutput` and `ExitError`
+holders share, with its `Id`, its `Stdin`, `Stdout` and `Stderr`, each a `File` or `null`, and `Wait()`, `WaitWithOutput()` and `Kill()` (S19). A command has no text (`no-text`), takes no `==` and no `<`
+(`type-mismatch`), and an argument that changes the variable whose command the call holds is `changed-while-held` (M7); `InvalidUtf8`, `IoKind`, `IoError`, `ExitStatus`, `Stdio`, `ProcessOutput` and `ExitError`
 are declared as the C# checker declares the types every file sees, after the file's own. It reads the line `; types:` of the
 runtime's IR wherever it stands and gives each type it names that number as its tag, and every other type the first number from
 the count of those it numbered on that neither the line nor an earlier type holds; it refuses a text without that line, and one
 that names a type without its number, with a message that names the line. To every other
 construct and every other error, a base of a `data` type that is generic, a class or a type of the standard library, arguments after
 a base, a field in the body of a `data` type without parentheses, a method with the name of one of a base and other parameters, and
-the text of a value whose type a type derives from that holds a file, a socket or a value with a `Text()`, or declares a `Text()` without `pub` (D6, D16, A9), among them, a default value that is an operation on values of an enum or of `flags`, a list literal or a case of a union or of a nullable type
-other than `null`, one that names a generic function or type, one of a `mut` parameter, one of a parameter whose type names a type parameter, one of a `static` method that names a member of its class, one that names a type in a folder a program uses,
+the text of a value whose type a type derives from that holds a file, a socket, a command, a child process or a value with a `Text()`, or declares a `Text()` without `pub` (D6, D16, A9), among them, a default value that is an operation on values of an enum or of `flags`, a list literal, a literal that is a case of a union or a value
+other than `null` for a nullable type, one that names a generic function or type, one of a `mut` parameter, one of a parameter whose type names a type parameter, one of a `static` method that names a member of its class, one that names a type in a folder a program uses,
 one on a field that the short form passes to the base (K16), an argument by name in a call of a member of the standard library or of a function value, or after the base of a class, of generics a class, a method, a union and an interface with type
 parameters, a type as the default of a type parameter, a type parameter that holds a constant of an integer type of fewer than 32 bits, whose name
-starts with a small letter or is that of a type of the file, and one of a `data` type (T35), a constant type parameter before a `.`, a floating-point
+starts with a small letter or is that of a type of the file, and one of a `data` type (T35), a constant type argument that is a floating-point literal, the smallest `long` or a literal past the range of a `long` (T35), a name declared again inside the scope of a variable that nothing read before (V5, V9), a constant type parameter before a `.`, a floating-point
 value or an order of strings in a `const assert`, a function named `assert`, or of a type named `const` (T37, L18), `Crosses`, a generic type and a class after another limit as a limit (T19), a value of a type parameter where its limit is required and a type meets that limit by its text alone (A10), a field or a property of
 a class limit, a method with parameters that two limits declare, a call of a name with more than one function whose argument's type names a type parameter with
-a limit, `weak` before a type parameter, a block as the body of the lambda `T.Make` takes and `T.Make` where the copy binds an interface, a loop over `T.Fields` that a `break` or a `continue` names or whose body does not reach its end, one over the fields of an interface, a type
+a limit, `weak` before a type parameter, `f.Get(value)` before `??` or a postfix `else`, as a statement or of a value whose type is not found before it is read, an arm of a `match` on `T.Kind` that names no value of `TypeKind`, an `else` there with a name or before another arm, a block as the body of the lambda `T.Make` takes and `T.Make` where the copy binds an interface, a loop over `T.Fields` that a `break` or a `continue` names or whose body does not reach its end, one over the fields of an interface, a type
 parameter named in a hole but in `T.Kind` (T33), in a function that reads its type, or passes its type parameter to one that does, and has a limit or calls a function that has one,
 an error of its text that is neither an unmet limit nor a member no limit declares, either of those two after a call of a member of a list or a map of the type parameter or a part of a list of it, a constant
 type parameter, and `T.Fields` and `T.Make` of the type parameter with the limit (T19, T33), a type parameter that no argument but `null` gives (T27, N6), one with the name of
@@ -1105,7 +1105,7 @@ reference to a class with derived classes, a reference cycle of any class in a p
 a constructor of a class with derived classes, a call by its name alone of a private method of a base that is a function of the file too, and a thrown instance whose type or class in the program has a `Text` that is not `string Text()` or inherits a private one, of an
 interface a base, `impl`, a modifier, a member that is no method, two methods of one name, a method named `Equals` or `GetHashCode`, a call of its name, a `weak` reference to one
 and a reference cycle in a file that has one, an interface named twice after `:` and a base class after one, `closed` before `data`, a class
-with empty parentheses, `equal by` on a `data` type, a map's key that holds a class whose `equal by`
+with empty parentheses, `equal by` on a `data` type and on a class whose base has fields and no clause (K13), a map's key that holds, and is not itself, a class whose `equal by`
 names a `mut` field, a raw pointer or a view of a word, `==`, `Contains` and `IndexOf` on values that hold a `weak` reference, `equal by`
 that names a field that holds one, a map with one as its key or its value, `weak` before a union with a class among its cases and
 one as a case of a union, and a change of a list or a map on a path through a field that is `weak`, none of which the C# compiler
@@ -1128,8 +1128,8 @@ reads since issue 823, a file whose unions have more than one error among
 them, a union as the type of an arm, an arm over a value's
 fields, an arm of a value after a postfix `else`, a valued `match` with two or more block arms, a union with more than one error
 among its cases, a string's `Chars` as a list and a conversion to a `char`, which the C# compiler does not read either, `string.Join` of other than a string or a `char` and a list of strings, a case of a union whose number is past 255, a list's
-`IndexOf` of a run of items, a member that changes a list or a map after `?.` or in a chain, of an item, of an entry, of a field a method of a
-`data` type names alone or on a path through one of them, through a call's value or through a `weak` reference, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map
+`IndexOf` of a run of items and of a list of commands, a command as a case of a named union, a member a command does not have in a file that holds a second error, a member that changes a list or a map after `?.` or in a chain, of an item, of an entry, of a field a method of a
+`data` type names alone or on a path through one of them, on a path through a call's value or through a `weak` reference, an argument of a call after `?.` or in a chain, or an index after `?[`, that changes a list or a map
 on the chain's path or the variable the chain starts at, `bs[0]?.Items.Contains(bs.RemoveAt(0)?.Items.Count ?? 0)`
 and `m["a"]?.Has(m.Remove("a")?.Items.Count ?? 0)`, which the C# checker refuses as `changed-while-held` (M7), and of a map one
 whose call's target is a list a field of the entry holds, `m["a"]?.Items.Contains(m.Remove("a")?.Items.Count ?? 0)`, which the C#
@@ -1140,7 +1140,7 @@ compiler reads from the chain's nullable value,
 what the flow shows where it rests on a condition of literals other than `true` and `false`, which the C# checker folds, or on a
 way whose end this compiler does not know to be reached, an error in a loop with something known before it, whose head the C#
 checker reads again from less, `null` where no type stands or where a type holds `null` in another form, a map of
-values of an unnamed union, a map as a case of a named union, a nullable type as a case of a union, a word that means something in one form alone, `cache` or `mock`, as
+values of an unnamed union, one whose key is `void` or is or holds a vector, a map as a case of a named union, a nullable type as a case of a union, a word that means something in one form alone, `cache` or `mock`, as
 a name before a `.`, a `(` or a `{` (L12), a map's other members, a `for` of one name over a map,
 whose value is an `Entry<K, V>`, an `else` after a chain of `?.`, a constructor or a member of a `data` type marked `internal`, which the C# compiler does not
 read either, a second value with no number, on another line, of an enum that numbers some of its values, a comparison of a time value and a value of another type, a
@@ -1159,10 +1159,10 @@ count that is an operation of real constants,
 a count with a fraction of a unit of time of more than 18 digits, a second method of one name in a `data` type, in an interface or in a class with a base, an interface or a derived class,
 one named `Text` and one beside another that is `static` or `pub` where it is not, an argument of a call of a name with more than one
 function whose type it does not find before it reads it, a path of fields as a `mut` argument that goes through an instance, a value that may be `null` or a
-`weak` reference, that starts at `this` or that is a field named alone, a change of a variable whose value the expression around it holds as a copy that
+`weak` reference, that starts at `this` or that is a field named alone, a `mut` argument in a statement whose expression it does not walk whole, one in the value of an arm of a postfix `else` inside an expression among them, a change of a variable whose value the expression around it holds as a copy that
 counts what it holds, a function's or, in generic code, any, which the C# compiler reads, or gives as the value of a block arm, of a
 `loop` or of a keyword's use, a `weak` reference as a `mut` argument or parameter, `null` as an argument that leaves more than one function of a name to fit, of a keyword a type slot with a limit, in an optional part or named with no capital, a type slot's name before `.` or `(` or in a hole of a string, a value whose type stage 1 does not find before it reads it in a slot whose type names a type slot, a repeated part, an optional part inside another, more than eight optional parts that change what the template reads, a quoted literal, the quoted token `>>`, `into` in a program of several files, or that ends no pattern or stands in one with a type slot or a name slot its template reads, an entry whose
-constant takes code to write, a nullable value and a union's among them, or of a generic type or function, of a `data` type with fields in its body or laid out as a block, a use as an expression after another part of its statement was read, in a header, a hole of a string, the slot of another use or a function's `=>`, with a `break` or a `continue` in its block, with statements that may end before its value, with a value that can hold a function, or of a template that ends in another keyword's use, a use of a keyword in a detached block, a jump in an arm or a lambda in one and a `break` or a `continue` there with a label or a value, a template that reads a name slot before it declares it, one that declares a name slot at its outermost level but for one with `mut` or of an optional part beside a block slot, or assigns one it does not declare or calls a member of it, a label in one with the name of a variable it declares or of a slot that is no expression slot, a slot's or a template's name in a hole that holds a string, a `char` or a `:`, a `break` or a `continue` in a block the template runs in a loop, a keyword's word where no statement starts, a plain block slot in an arm, a lambda or an `attempt` of a template, a template that declares the name of an expression slot, a slot named with a capital or a word of a statement or with a limit, a name a template leaves free that may be a variable or a member's, and a declaration without the grant beside another or beside an error, and the keywords of `std/`, `ToLower` and `ToUpper`, a bare `throw` as an arm of a `match` used as a value, `Substring` given a value that is no number, a list's other
+constant takes code to write, a nullable value and a union's among them, or of a generic type or function, of a `data` type with fields in its body or laid out as a block, a use as an expression after another part of its statement was read, in a header, a hole of a string, the slot of another use or a function's `=>`, with a `break` or a `continue` in its block, with statements that may end before its value, with a value that can hold a function, or of a template that ends in another keyword's use, a use of a keyword in a detached block, a jump in an arm or a lambda in one and a `break` or a `continue` there with a label or a value, a template that reads a name slot before it declares it, one that declares a name slot at its outermost level but for one with `mut` or of an optional part beside a block slot, or without a type or `mut`, or assigns one it does not declare or calls a member of it, a label in one with the name of a variable it declares or of a slot that is no expression slot, a slot's or a template's name in a hole that holds a string, a `char` or a `:`, a `break` or a `continue` in a block the template runs in a loop, a keyword's word where neither a statement nor an expression starts, or after a `<` or a `>` where its pattern is empty or a `(` follows, a plain block slot in an arm, a lambda or an `attempt` of a template, a template that declares the name of an expression slot, a slot but a type slot named with a capital, one named with a word of a statement or with a limit, a name a template leaves free that may be a variable or a member's, and a declaration without the grant beside another or beside an error, and the keywords of `std/`, `ToLower` and `ToUpper`, a bare `throw` as an arm of a `match` used as a value, `Substring` given a value that is no number, a list's other
 members, a change
 of a list or a map that no variable holds and no path of fields of `data` values from a variable ends at, one a field named alone in a method of a `data` type holds and one on a path through a field of an instance among them, one on a path from a `static mut` variable, a write of an item or an entry on a path through a value that may be `null`, which the C# compiler does not read either, `<`, `<=`, `>` and `>=` and a `match` on a list, a list where no list type stands whose items are
 of more than one type and all integers, or among which a union stands, a range of an integer other than an `int` and a `long`,
@@ -1190,8 +1190,9 @@ Of a file read whole it calls the runtime's `CPath` and `FreePath`, the system's
 `WaitCut` and `file.read.all`, the function the C# emitter writes for the read, which the runtime's IR holds, and of a file written
 whole the system's `OpenFile`, `WriteFile`, `WriteHandle` on Windows, and `CloseFile` (S1, S6); of a hash,
 a join, a split and a replace the standard library's `Sha256Hash`, `HexEncode`, `Join`, `Split` and `Replace` (H1, H2, X5, X6).
-Of a command it calls the runtime's `CommandNew`, `CommandArgs` and `CommandInput`, the system's `CommandOutput`, whose union holds
-the tags the line `; types:` names, and the runtime's `WaitCut`; the kind of an `IoError` that union holds, an `i8` where the C#
+Of a command it calls the runtime's `CommandNew`, `CommandAdd`, `CommandArgs`, `CommandInput`, `CommandInputText`, `CommandStream` and
+`CommandTimeout`, the system's `CommandOutput` and `CommandStatus`, whose unions hold
+the tags the line `; types:` names, and the runtime's `WaitCut`; the kind of an `IoError` such a union holds, an `i8` where the C#
 emitter lays it out, it widens in place to its own `i32` (S17, S18). Of a child it calls the system's `CommandSpawn`, `SpawnFailure`,
 `ChildWait`, `ChildWaitWithOutput` and `ChildKill`, and `try.reader` and `release.ChildProcess`, the functions the C# emitter writes, and
 lays its block out as that emitter does (S19).

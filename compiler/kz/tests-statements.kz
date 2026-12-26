@@ -1,3 +1,16 @@
+test "a name declared again inside the scope of a variable nothing read is not read (V5, V9)" {
+    // the C# checker gives `unused-variable` first, at the variable's line
+    check(Verdict("n = 5\nfor n in 1..2 \{\n    print(n)\n}\n") == "2 not supported")
+    check(Verdict("n = 5\nfor n in [1] \{\n    print(n)\n}\n") == "2 not supported")
+    check(Verdict("n = 5\ng = (int n) => n\nprint(g(1))\n") == "2 not supported")
+    check(Verdict("n = 5\nfor i in 1..2 \{\n    int n = i\n    print(n)\n}\n") == "3 not supported")
+    check(Verdict("union U(int, string)\nn = 5\nU u = 4\nmatch u \{\n    int n => print(n)\n    string s => print(s)\n}\n") == "5 not supported")
+    // a read before it, a parameter and the scope of the variable itself leave `redeclared` alone
+    check(Verdict("n = 5\nprint(n)\nfor n in 1..2 \{\n    print(n)\n}\n") == "3 redeclared")
+    check(Verdict("void F(int n) \{\n    for n in 1..2 \{\n        print(n)\n    }\n}\nF(1)\n") == "2 redeclared")
+    check(Verdict("n = 5\nint n = 6\nprint(n)\n") == "2 redeclared")
+}
+
 test "a data type and an enum named as a name every file sees are redeclared at their lines" {
     check(VerdictSeeing("Invalid List", "print(1)\ndata Invalid\n") == "2 redeclared")
     check(VerdictSeeing("Invalid List", "print(1)\n\nenum List \{ A, B }\n") == "3 redeclared")

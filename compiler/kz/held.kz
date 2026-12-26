@@ -94,7 +94,9 @@ string AlteredBy(Call c, Altered change) {
 }
 
 // M7: how the error names the change where an expression makes it while it runs, the innermost first, or the empty string: a lambda's body
-// runs when it is called, and the statements of an arm's block are read on their own.
+// runs when it is called, and the statements of an arm's block are read on their own, where a change of a value the expression holds is
+// `not supported` (ArmAssigns). A call of a `mut` method inside an expression, and a `mut` argument in the value of such an arm, are
+// `not supported` too, so that neither stands here.
 string Altering(Expr x, Altered change) {
     for part in InnerParts(x) {
         inner = Altering(part, change)

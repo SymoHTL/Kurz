@@ -2188,9 +2188,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// under the fenced allocator and behind the count: paths of fields from a variable and from a <c>mut</c> parameter, two and three
     /// paths of one block that another variable or a field of an instance holds too, a path whose block an argument beside it gives
     /// another holder, a new string made from the variable before the call changes it, an <c>else</c> whose arm reads the variable, a
-    /// <c>match</c> on a value its arm changes, and an item, an entry and a field given a value whose making changes the list, the map or the
-    /// block they stand in, and a list changed at the end of a path whose block another variable holds, or
-    /// through a value that may be <c>null</c>, after a test and after <c>?.</c>; thirty rounds under the fence and three hundred behind the count, and this compiler's program of it prints the
+    /// <c>match</c> on a value its arm changes, an item of a list whose position changes the list, an entry given a value whose making changes the
+    /// map and a field given a value that reads the field, and a list changed at the end of a path whose block another variable holds, or
+    /// through a value that may be <c>null</c>, after an assignment that shows it is not and after <c>?.</c>; thirty rounds under the fence and three hundred behind the count, and this compiler's program of it prints the
     /// same line.
     /// </summary>
     [Fact]
@@ -3833,6 +3833,11 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             Assert.Equal(1, overCode);
             Assert.Equal("error: the IR would be written over its source", Toolchain.Lines(over)[0]);
             Assert.Equal("print(1)\n", File.ReadAllText(Path.Combine(directory, "program.kz")));
+            File.WriteAllText(Path.Combine(directory, "library.kz"), "pub class Uri\n");
+            var (libraryCode, _, library) = Processes.Capture(stage1.Executable, ["ir", "program.kz", "--std", "library.kz", "--runtime", stage1.TestIr, "-o", "library.kz"], directory, CheckLimit);
+            Assert.Equal(1, libraryCode);
+            Assert.Equal("error: the IR would be written over its source", Toolchain.Lines(library)[0]);
+            Assert.Equal("pub class Uri\n", File.ReadAllText(Path.Combine(directory, "library.kz")));
         }
         finally
         {
@@ -3943,7 +3948,7 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// W1 (issue 763): stage 1 checks <c>std/std.kz</c> as the standard library, <c>--library</c>, with the files of each target as its
     /// folder <c>sys</c>, up to the heading of its <c>retry</c>, whose template and that of <c>every</c> after it stage 1 does not read; the
-    /// control is the same text checked as a program, which names a type of the library beside its own. It is read with the runtime text of
+    /// control is the same text checked as a program, which declares a generic function of the library beside its own. It is read with the runtime text of
     /// this machine and with that text as a machine of 64-bit Arm has it, whose assembler has no Intel syntax, by which stage 1 tells Arm.
     /// </summary>
     [Fact]
@@ -3972,7 +3977,9 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
                     string[] words = ["--allow", "raw", "--allow", "native", "--allow", "keywords", "--folder", $"sys={Runtime(system, $"{system}.kz")}", "--folder", $"sys={Runtime(system, processor, $"{processor}.kz")}", "--runtime", runtime, head];
                     var (code, written, error) = Processes.Capture(stage1.Executable, ["check", "--library", .. words], CorpusDirectory, CheckLimit);
                     Assert.True((code, written, error) == (0, "", ""), $"stage 1 does not read the standard library for {system} on {processor}: exit {code}, {written}{error}");
-                    Assert.Equal(1, Processes.Capture(stage1.Executable, ["check", .. words], CorpusDirectory, CheckLimit).Item1);
+                    var (refused, _, reason) = Processes.Capture(stage1.Executable, ["check", .. words], CorpusDirectory, CheckLimit);
+                    Assert.Equal(1, refused);
+                    Assert.Contains(": not supported: a generic function or type beside another declaration of its name", reason, StringComparison.Ordinal);
                 }
             }
 

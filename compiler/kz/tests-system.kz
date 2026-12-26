@@ -257,6 +257,8 @@ test "File.WriteAll creates or empties a file and writes its bytes, or gives the
     check(Writes(program, " = insertvalue %\"stage1.d.IoError\" undef, i32 36, 0\n"))
     check(Verdict("match File.WriteAll(\"a\") \{\n    IoError x => print(x)\n    else => print(0)\n}\n") == "1 argument-mismatch")
     check(Verdict("match File.WriteAll(\"a\", \"x\") \{\n    IoError x => print(x)\n    else => print(0)\n}\n") == "1 not supported")
+    check(Verdict(program.Replace("\"a\"", "1")) == "1 type-mismatch")
+    check(Verdict("string? s = args.Count > 5 ? \"a\" : null\n{program.Replace("\"a\"", "s")}") == "2 nullable-unchecked")
     // the runtime of Windows names the write of a descriptor `WriteHandle`, which stage 1 calls there
     match ReadRuntime(TestRuntime("List").Replace("@\"rt.sys.WriteFile.12\"", "@\"rt.sys.WriteHandle.12\"").Bytes) {
         Runtime r => check((r.Calls["rt.sys.WriteFile."] ?? "") == "@\"rt.sys.WriteHandle.12\"" && WritesOn(program, r, " = call i64 @\"rt.sys.WriteHandle.12\"(i32 "))

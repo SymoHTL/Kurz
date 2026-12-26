@@ -17,6 +17,12 @@ test "a list is made, changed through a mut variable, read by its count, an item
 test "a literal takes the list type that stands there, else its items give it, and where neither does it is cannot-infer" {
     check(Verdict("x = []\nprint(x)\n") == "1 cannot-infer")
     check(Verdict("x = [1, \"a\"]\nprint(x)\n") == "1 cannot-infer")
+    // an item that is `[]`, or a list of such alone, takes the type the other items give
+    check(Verdict("x = [[1, 2], []]\nprint(x)\ny = [[], [1]]\nprint(y)\nz = [[[]], [[\"a\"]], []]\nprint(z)\n") == "ok true")
+    check(Verdict("x = [[]]\nprint(x)\n") == "1 cannot-infer" && Verdict("x = [\n    [\n        [],\n    ],\n    [],\n]\nprint(x)\n") == "3 cannot-infer")
+    check(Verdict("x = [\n    1,\n    [],\n]\nprint(x)\n") == "3 cannot-infer" && Verdict("x = [\n    [],\n    [1],\n    [[]],\n]\nprint(x)\n") == "4 cannot-infer")
+    check(Verdict("x = [\n    [],\n    [1],\n    [\"a\"],\n]\nprint(x)\n") == "1 cannot-infer" && Verdict("x = [\n    1,\n    [],\n    \"a\",\n]\nprint(x)\n") == "3 cannot-infer")
+    check(Verdict("x = [\n    [],\n    nope,\n]\nprint(x)\n") == "2 cannot-infer" && Verdict("x = [\n    nope,\n    [],\n]\nprint(x)\n") == "2 unknown-name")
     check(Verdict("List<int> xs = []\nprint(xs)\n") == "ok true")
     check(Verdict("union U(int, List<int>)\nU u = [1]\nprint(u)\n") == "ok true")
     check(Verdict("List<int> xs = [\"a\"]\nprint(xs)\n") == "1 type-mismatch")

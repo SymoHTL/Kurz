@@ -74,6 +74,11 @@ test "two instances are equal where their classes are one and its fields that co
     check(Verdict("class A(string N)\nclass B(int M) : A\nclass C(int K) : A\nprint(B(\"x\", 1) == C(\"x\", 1))\n") == "4 type-mismatch")
     check(Verdict("class A(string N)\nclass B(Map<string, int> M) : A\nbool Same(A a, A b) => a == b\nprint(1)\n") == "3 type-mismatch")
     check(Verdict("class A(string N) equal by N\nclass B(int M) : A equal by Q\nprint(1)\n") == "2 equal-by-unknown")
+    // under a base with fields and no clause, whose fields K13 leaves open, and not under one without fields or with a clause
+    check(Verdict("class A(mut string N)\nclass B(int M) : A equal by M\nprint(B(\"x\", 1) == B(\"y\", 1))\n") == "2 not supported")
+    check(Verdict("class A(int N)\nclass B(int M) : A equal by M\nprint(B(1, 1) == B(2, 1))\n") == "2 not supported")
+    check(Verdict("class A(string N) equal by N\nclass B(int M) : A equal by M\nprint(B(\"x\", 1) == B(\"y\", 1))\n") == "ok true")
+    check(Verdict("class A \{\n    pub int One() => 1\n}\nclass B(int M) : A() equal by M\nprint(B(1) == B(1))\n") == "ok true")
 }
 
 test "a release of a class no program makes an instance of has the lists it works off (R1)" {

@@ -32,6 +32,11 @@ test "a method two limits declare is picked by neither (F13, T19)" {
     check(Verdict("{TwoOf("", "")}int F<T: A + B>(T x) => 1\nprint(1)\n") == "ok true")
     check(Verdict("{TwoOf("int n", "int n")}int F<T: A + B>(T x) => x.M(1)\nprint(1)\n") == "7 not supported")
     check(Verdict("{TwoOf("int n", "string n")}int F<T: A + B>(T x) => x.M(1)\nprint(1)\n") == "7 not supported")
+    // three limits, two of which declare the method alike: the third's stays in the way, in each order
+    for limits in ["A + B + C", "A + C + B"] {
+        check(Verdict("{TwoOf("", "int n")}interface C \{\n    int M()\n}\nint F<T: {limits}>(T x) => x.M(1)\nprint(1)\n") == "10 not supported")
+    }
+
     // a method of the class that nothing outside it sees gives way to the interface's
     check(Verdict("interface A \{\n    int M()\n}\nclass K \{\n    int M() => 1\n    pub int N() => M()\n}\nint F<T: K + A>(T x) => x.M()\nprint(1)\n") == "ok true")
 }

@@ -191,7 +191,7 @@ Module | Fail Linkable(List<Source> sources, bool release, List<string> allow, R
     return made
 }
 
-// The module as Linkable gives it, with the keywords of each file put in `read`.
+// The module as Linkable gives it, with the keywords of each file put in `keywords`.
 Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Runtime rt, List<Keywords> keywords) {
     parts = Parts(sources)
     mut folders = List<string>()
@@ -320,6 +320,10 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
     }
     if lacking > 1 {
         return Unsupported(lackingLine, "more than one `keyword` without the grant `keywords`")
+    }
+
+    if lacking == 1 && starts.Count > 1 {
+        return Unsupported(lackingLine, "a `keyword` without the grant `keywords` in a program that holds an error too")
     }
 
     if lacking == 1 {

@@ -26,6 +26,8 @@ internal sealed class Layout(IrModule module)
     private readonly List<DataSymbol> blocks = [];
     private readonly HashSet<string> defined = new(StringComparer.Ordinal);
     private readonly List<KurzType> walking = [];
+    private readonly HashSet<KurzType> walked = [];
+    private readonly HashSet<KurzType> laidOut = [];
 
     /// <summary>
     /// The data types of the module, read before any is laid out: those in a relation of inheritance and those that reach
@@ -141,19 +143,23 @@ internal sealed class Layout(IrModule module)
     /// <summary>
     /// The <c>not supported</c> of the part of the type the emitter does not lay out, or null where it lays out all of it: what
     /// <see cref="Lower.Supported"/> takes, data whose fields it lays out, unless the type is generic and a block, unions of such
-    /// cases, lists of such items and function types over such types. A type met again inside itself is read once.
+    /// cases, lists of such items and function types over such types. A walk reads each type once, and one that refuses nothing keeps
+    /// every type it read, since what they hold it read too: the emitter asks for the type of most expressions, and the classes of a
+    /// large program hold one another (issue 966).
     /// </summary>
     public string? Refusal(KurzType type)
     {
-        if (walking.Any(t => Types.Same(t, type)))
+        if (laidOut.Contains(type) || walked.Contains(type) || walking.Any(t => Types.Same(t, type)))
         {
             return null;
         }
 
+        var outermost = walking.Count == 0;
+        walked.Add(type);
         walking.Add(type);
         try
         {
-            return type switch
+            var refusal = type switch
             {
                 DataType d when d.Symbol.IsGeneric && related.Contains(d.Symbol) => $"a generic data type in a relation of inheritance, `{d}` (D6, T19)",
                 DataType d when d.Symbol.IsGeneric && recursive.Contains(d.Symbol) => $"a generic data type that holds a value of its own type, `{d}` (D1, T19)",
@@ -167,10 +173,20 @@ internal sealed class Layout(IrModule module)
                 FunctionType f => f.Parameters.Append(f.Result).Where(t => t is not VoidType).Select(Refusal).FirstOrDefault(r => r is not null),
                 _ => Lower.Supported(type) ? null : Lower.Refusal(type),
             };
+            if (outermost && refusal is null)
+            {
+                laidOut.UnionWith(walked);
+            }
+
+            return refusal;
         }
         finally
         {
             walking.RemoveAt(walking.Count - 1);
+            if (outermost)
+            {
+                walked.Clear();
+            }
         }
     }
 

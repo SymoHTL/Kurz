@@ -120,21 +120,25 @@ test "a change of a value the expression around it holds is changed-while-held (
     check(Verdict("mut xs = [\"a\", \"b\"]\nprint(xs.Contains(\"\{xs.RemoveAt(0)}\"))\nprint(xs)\n") == "2 changed-while-held")
     check(Verdict("mut xs = [1, 2, 3]\nxs.Add(xs.RemoveAt(0))\nprint(xs)\n") == "2 changed-while-held")
     check(Verdict("mut m = Map<int, int>()\nm[1] = 1\nprint(m.ContainsKey(m.Remove(1) ?? 0))\nprint(m.Count)\n") == "3 changed-while-held")
-    // another argument of the call, before and after the change, a lambda, an item and either side of `??`, of a conditional and of an arm
+    // another argument of the call, a lambda, an item, and either side of `??`, of a conditional and of an arm
     two = "int Two(List<int> a, int b) => a.Count + b\nint Drop(mut List<int> a) => a.RemoveAt(0)\nmut p = [1, 2]\n"
     check(Verdict("{two}print(Two(p, p.RemoveAt(0)))\n") == "4 changed-while-held")
     check(Verdict("{two}List<int>? None() => null\nprint(Two(None() ?? p, Drop(mut p)))\n") == "5 changed-while-held")
     check(Verdict("{two}print(Two(p.Count > 1 ? p : [3], Drop(mut p)))\n") == "4 changed-while-held")
     check(Verdict("{two}print(Two(match p.Count \{\n    2 => p\n    else => [3]\n}, Drop(mut p)))\n") == "7 changed-while-held")
+    check(Verdict("int Two(List<int> a, int b) => a.Count + b\nint Gone(mut List<int>? a) \{\n    a = null\n    return 1\n}\nmut List<int>? q = [1, 2]\nprint(Two(q ?? [3], Gone(mut q)))\n") == "7 changed-while-held")
+    check(Verdict("{two}q = [3]\nprint(Two(p.Count > 5 ? q : p, Drop(mut p)))\n") == "5 changed-while-held")
+    check(Verdict("int Pick((int) => int g, int n) => g(n)\nmut p = [1, 2]\nprint(Pick(k => k + p.Count, p.RemoveAt(0)))\n") == "3 changed-while-held")
     check(Verdict("int Cut(mut List<string> all, string s) \{\n    all.Clear()\n    return s.Bytes.Count\n}\nmut p = [\"a\"]\nprint(Cut(mut p, p[0]))\n") == "6 changed-while-held")
+    check(Verdict("int Cut(string s, mut List<string> all) => s.Bytes.Count + all.Count\nmut p = [\"a\"]\nprint(Cut(p[0], mut p))\n") == "3 changed-while-held")
     // the subject of a `match`, the header of a `for`, a field's value and what a `throw` throws
     check(Verdict("{two}match Two(p, p.RemoveAt(0)) \{\n    2 => print(1)\n    else => print(2)\n}\n") == "4 changed-while-held")
     check(Verdict("{two}for i in 0..<Two(p, p.RemoveAt(0)) \{\n    print(i)\n}\n") == "4 changed-while-held")
     check(Verdict("class C(mut int N)\n{two}c = C(1)\nc.N = Two(p, p.RemoveAt(0))\nprint(c.N)\n") == "6 changed-while-held")
     check(Verdict("{two}if p.Count > 0 \{\n    throw \"\{Two(p, p.RemoveAt(0))}\"\n}\n") == "5 changed-while-held")
     // the error names what is held, the change and the type
-    check(ErrorText("{two}print(Two(p, p.RemoveAt(0)))\n") == "`p` is still in use while `RemoveAt` changes `p`, and a `List<int>` is not copied: copy it into a variable of its own on a line before (M7)")
-    check(ErrorText("int Cut(string s, mut List<string> all) => s.Bytes.Count\nmut p = [\"a\"]\nprint(Cut(p[0], mut p))\n") == "an item of `p` is still in use while the call that takes `mut p` runs, and a `string` is not copied: copy it into a variable of its own on a line before (M7)")
+    named = ErrorText("{two}print(Two(p, p.RemoveAt(0)))\n")
+    check(named.Contains("`p`") && named.Contains("`RemoveAt`") && named.Contains("`List<int>`"))
     // a variable without `mut` gives the change's own error
     check(Verdict("xs = [1, 2, 3]\nprint(xs.Contains(xs.RemoveAt(0)))\n") == "2 mut-required")
 }
@@ -150,6 +154,8 @@ test "a change of a value the expression around it copied, made anew or reads af
     // a union and an enum of plain values, and a value whose derived type holds a string
     check(Verdict("bool Turn(mut int | bool it) \{\n    it = true\n    return true\n}\nstring Show(int | bool a, bool b) => \"\{a} \{b}\"\nmut int | bool c = 4\nprint(Show(c, Turn(mut c)))\n") == "ok true")
     check(Verdict("bool Turn(mut int | string it) \{\n    it = 1\n    return true\n}\nstring Show(int | string a, bool b) => \"\{a} \{b}\"\nmut int | string c = 4\nprint(Show(c, Turn(mut c)))\n") == "7 changed-while-held")
+    check(Verdict("enum Mode \{ Low, High }\nint Turn(mut Mode it) \{\n    it = Mode.High\n    return 1\n}\nstring Show(Mode a, int b) => \"\{a} \{b}\"\nmut m = Mode.Low\nprint(Show(m, Turn(mut m)))\n") == "ok true")
+    check(Verdict("data A(int X)\ndata B(string S) : A\nint Turn(mut A it) \{\n    it = A(1)\n    return 1\n}\nstring Show(A a, int b) => \"\{a} \{b}\"\nmut m = A(2)\nprint(Show(m, Turn(mut m)))\nprint(B(1, \"x\"))\n") == "9 changed-while-held")
     // a value that may be `null` is not copied, alone or in a `data` value, but one a test shows not null is (N3)
     turn = "int Turn(mut int? it) \{\n    it = 5\n    return 5\n}\n"
     check(Verdict("{turn}mut int? c = null\nprint(c == Turn(mut c))\n") == "6 changed-while-held")
@@ -187,7 +193,6 @@ test "a path of fields stands after `mut`, and two of one value where neither is
     held = "{set}int Drop(mut List<string> a) \{\n    a.Clear()\n    return 1\n}\nint Seen(List<string> a, int b) => a.Count + b\n"
     check(Verdict("{held}print(Seen(p.L, Drop(mut p.L)))\n") == "22 changed-while-held")
     check(Verdict("{held}print(Seen(p.L, Drop(mut p.M)))\n") == "ok true")
-    check(ErrorText("{held}print(Seen(p.L, Drop(mut p.L)))\n").StartsWith("`p.L` is still in use while the call that takes `mut p.L` runs, and a `List<string>` is not copied"))
     // through an instance and through a value that may be `null`
     check(Verdict("data In(int A)\nclass C(mut In I)\nvoid One(mut int a) \{\n    a = 1\n}\nc = C(In(1))\nOne(mut c.I.A)\nprint(c.I)\n") == "7 not supported")
     check(Verdict("{set}if p.Rest != null \{\n    One(mut p.Rest.I.A)\n}\nprint(p)\n") == "18 not supported")

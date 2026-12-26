@@ -125,7 +125,7 @@ Generic | Fail ParseGeneric(Cursor c) {
 
     f = FunctionOf(c, typeToken, result, name)
     mut reads = constants.Count > 0
-    mut asserted = false
+    mut asserted = 0 // the open groups at the token within a `const assert(`, and one more, else 0
     mut words = List<string>()
     for i in start..<c.Pos {
         t = c.Tokens[i]
@@ -135,7 +135,7 @@ Generic | Fail ParseGeneric(Cursor c) {
 
         if IsWord(t, "const") && IsWord(c.Tokens[i + 1], "assert") {
             reads = true
-            asserted = true
+            asserted = 1
         }
 
         if ReadsType(c.Tokens, i, types) {
@@ -150,7 +150,7 @@ Generic | Fail ParseGeneric(Cursor c) {
             for k in 0..<held.Count {
                 if Has(types, held[k]) {
                     // T37: the text of a `const assert` names the type
-                    if !asserted && (k + 1 == held.Count || held[k + 1] != "Kind") {
+                    if asserted == 0 && (k + 1 == held.Count || held[k + 1] != "Kind") {
                         return Unsupported(t.Line, "a type parameter named in a hole of a string")
                     }
 
@@ -159,7 +159,11 @@ Generic | Fail ParseGeneric(Cursor c) {
             }
         }
 
-        asserted = asserted && t.Kind != Tk.Template
+        if asserted > 0 && IsSign(t, "(") {
+            asserted = asserted + 1
+        } else if asserted > 0 && IsSign(t, ")") {
+            asserted = asserted > 2 ? asserted - 1 : 0
+        }
     }
 
     return Generic(f, names, false, limits, reads, words, constants)
@@ -397,7 +401,7 @@ Function | Fail CopyFor(Emit e, Call c) {
             depth = ThisCopy(e).Depth + 1
         }
 
-        if depth > 64 {
+        if depth >= 64 {
             return Unsupported(line, "a chain of more than 64 copies of generic functions (T34)")
         }
 
@@ -708,7 +712,7 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g) {
             }
 
             for k in 0..<c.Args.Count {
-                if fixed == NoType() && IsNull(Unmarked(c.Args[k])) {
+                if fixed == NoType() && IsNull(Unmarked(c.Args[k])) && NamesType(TypeName(f.Params[places[k]].Type), t) {
                     return Unsupported(c.Line, "a type parameter of a generic function that no argument but `null` gives (T27, N6)")
                 }
             }

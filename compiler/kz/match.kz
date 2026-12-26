@@ -261,7 +261,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
                 given = Recase(e, v, left, UnionType(e, left), false)
             }
 
-            Fresh(e, arm.Bind, arm.Line)
+            FreshInside(e, arm.Bind, arm.Line)
             place = Declared(e, arm.Bind, given.Type, false, 3, arm.Line)
             Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {place}")
             Retained(e, given)
@@ -559,7 +559,7 @@ Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, bool stat
                 given = Recase(e, v, left, UnionType(e, left), false)
             }
 
-            Fresh(e, arm.Bind, arm.Line)
+            FreshInside(e, arm.Bind, arm.Line)
             place = Declared(e, arm.Bind, given.Type, false, 3, arm.Line)
             Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {place}")
         } else if arm.Kind == 0 && bound != VoidType() {

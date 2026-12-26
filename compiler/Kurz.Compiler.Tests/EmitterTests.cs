@@ -31,6 +31,20 @@ public sealed class EmitterTests(Toolchain toolchain) : IClassFixture<Toolchain>
     private (int Code, IReadOnlyList<string> Output, string Error) BuildAndRun(string text, string name, params string[] grants) =>
         Toolchain.Run(toolchain.Build(Emit(text, grants), name));
 
+    /// <summary>
+    /// Issue 966: the emitter reads each type once to say whether it lays it out. The walk of 40 classes that each hold two fields of
+    /// the one after them took each path through them, 2 to the 40th.
+    /// </summary>
+    [Fact]
+    public async Task The_types_that_classes_reach_through_one_another_are_read_once()
+    {
+        const int count = 40;
+        var classes = string.Concat(Enumerable.Range(0, count).Select(i => $"class C{i}(C{i + 1}? Left, C{i + 1}? Right)\n"));
+        var program = classes + $"class C{count}(int N)\na = C0(null, null)\nprint(a.Left == null)\n";
+        var emitted = await Task.Run(() => Emit(program)).WaitAsync(TimeSpan.FromMinutes(1));
+        Assert.Equal(["true"], Toolchain.Run(toolchain.Build(emitted, "classes-in-classes")).Output);
+    }
+
     private static void Ran((int Code, IReadOnlyList<string> Output, string Error) run, int code, string[] lines, string error)
     {
         Assert.Equal(lines, run.Output);

@@ -44,7 +44,22 @@ test "a function that reads its type is checked in its copies, and one that no c
     check(Verdict("{wrong}print(1)\n") == "ok true")
 }
 
+// A chain of `n` copies, each called by the one before.
+string Copied64(int n) {
+    mut text = "void G0<T>(T x) \{\n    print(T.Kind)\n}\n"
+    for i in 1..<n {
+        text = "{text}void G{i}<T>(T x) \{\n    print(T.Kind)\n    G{i - 1}(x)\n}\n"
+    }
+
+    return "{text}G{n - 1}(1)\n"
+}
+
 test "a chain of copies whose type grows is not read, and a function that reads its type may have a limit or call one that has (T19, T33, T34)" {
+    check(Verdict(Copied64(64)) == "ok true" && Verdict(Copied64(65)).EndsWith(" not supported"))
+    // a type whose name starts another's holds nothing of it
+    named = "data ABCDEF(int V)\ndata ABCDE(ABCDEF V)\ndata ABCD(ABCDE V)\ndata ABC(ABCD V)\ndata AB(ABC V)\ndata A(AB V)\n"
+    walk = "void Walk<T>(T value) \{\n    match T.Kind \{\n        TypeKind.Data => \{\n            for f in T.Fields \{\n                v = f.Get(value)\n                Walk(v)\n            }\n        }\n        else => print(value)\n    }\n}\n"
+    check(Verdict("{named}{walk}Walk(A(AB(ABC(ABCD(ABCDE(ABCDEF(1)))))))\n") == "ok true")
     grows = "data P(int X, int Y)\ndata Pair<A, B>(A First, B Second)\nvoid Deep<T>(T x, int n) \{\n    for f in T.Fields \{\n        if n > 0 \{\n            Deep(Pair<f.Type, T>(f.Get(x), x), n - 1)\n        }\n    }\n}\n"
     check(Verdict("{grows}Deep(P(1, 2), 3)\n") == "10 not supported")
     limited = "interface I \{\n    int N()\n}\nclass C : I \{\n    pub int N() => 1\n    pub int M() => 2\n}\nvoid K<T : I>(T value) \{\n    print(T.Kind)\n}\n"

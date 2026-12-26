@@ -20,6 +20,15 @@ test "a side of literals or of `null` takes the type of the other side, whicheve
     check(Verdict("n = 3\ns = n > 2 ? null : null\nprint(s)\n") == "2 type-mismatch")
 }
 
+test "a conditional picks a function of more than one by the type its sides widen to, a real literal beside an integer among them (T40, F13)" {
+    two = "void F(int a) \{\n    print(a)\n}\nvoid F(double a) \{\n    print(a)\n}\nc = args.Count == 0\ni = 3\n"
+    for call in ["F(c ? i : 0.5)", "F(c ? 0.5 : i)"] {
+        check(Writes("{two}{call}\n", "call void @\"f.F.4\"(double "))
+    }
+
+    check(Writes("{two}F(c ? i : 1)\n", "call void @\"f.F.1\"(i32 "))
+}
+
 test "each side holds what the condition shows on its branch, and after it holds what both keep (T40, N3)" {
     find = "string? Find(int n) => n > 0 ? \"a\{n}\" : null\nv = Find(1)\n"
     check(Verdict("{find}print(v != null ? v.Bytes.Count : 0)\n") == "ok true")

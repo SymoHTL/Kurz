@@ -364,6 +364,21 @@ void | Fail NameAllowed(Emit e, string id, int line) {
     }
 }
 
+// V5, V9: a name declared again inside the scope of the variable that holds it, which nothing read before: the C# checker says that the
+// variable is never read, at its line, before it says `redeclared`, where no read of it follows, which is not known here.
+void | Fail HeldUnread(Emit e, string id, int line) {
+    at = Find(e, id)
+    if at >= 0 && !e.Vars[at].Read && (e.Vars[at].Kind == 0 || IsTaken(e.Vars[at])) {
+        return Unsupported(line, "the name of a variable that nothing read before, declared again inside its scope (V5, V9)")
+    }
+}
+
+// V9: Fresh, of the variable of a loop, a parameter of a lambda or the name of an arm, which stands inside the scope around it.
+void | Fail FreshInside(Emit e, string id, int line) {
+    HeldUnread(e, id, line)
+    Fresh(e, id, line)
+}
+
 // V9, F16, C6: a declaration of a name that a variable in sight holds, or, in a function, that a variable of the outermost level
 // of the top-level code holds, is `redeclared`.
 void | Fail Fresh(Emit e, string id, int line) {
@@ -372,6 +387,10 @@ void | Fail Fresh(Emit e, string id, int line) {
     }
 
     if Find(e, id) >= 0 {
+        if e.Vars[Find(e, id)].Depth < e.Depth {
+            HeldUnread(e, id, line)
+        }
+
         return Fail(line, "redeclared", "`{id}` is declared already (V9)")
     }
 
