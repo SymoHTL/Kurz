@@ -1,0 +1,87 @@
+// ---- the block `parallel` (Z1 to Z8, Z15) ------------------------------------------------------------------------------------------------
+
+// The verdict on a program whose block `parallel` the text holds: the file, the line and the id, or `ok`.
+string AtOnce(string text) => StdVerdict(text, CrashLibrary(), "").Split(":")[0]
+
+test "the statements of a parallel block declare variables that stand after it (Z1, Z2)" {
+    check(AtOnce("parallel \{\n    a = 1\n    b = 2\n}\nprint(a + b)\n") == "ok")
+    check(AtOnce("parallel \{\n}\nprint(1)\n") == "ok")
+    check(AtOnce("parallel = 3\nprint(parallel)\n") == "ok")
+    check(AtOnce("int F(int x) \{\n    parallel \{\n        a = x\n        parallel \{\n            b = x + 1\n            c = x + 2\n        }\n    }\n    return a + b + c\n}\nprint(F(1))\n") == "ok")
+    check(AtOnce("n = 3\nparallel \{\n    if n > 1 \{\n        a = 1\n        print(a)\n    }\n    a = 2\n}\nprint(a)\n") == "ok")
+    check(AtOnce("parallel \{\n    if true \{\n        a = 1\n        print(a)\n    }\n    b = 2\n}\nprint(a + b)\n") == "a.kz 8 unknown-name")
+    // the block's flow ends where one statement's does
+    check(AtOnce("int F(int x) \{\n    parallel \{\n        a = x\n        throw \"no\"\n    }\n    return a\n}\nprint(F(1))\n") != "a.kz 1 missing-return")
+}
+
+test "a statement of a parallel block runs in a function of its own that a child calls (Z1)" {
+    used = "n = 1\nparallel \{\n    a = n\n    b = 2\n}\nprint(a + b)\n"
+    check(StdVerdict(used, CrashLibrary(), "call \{ ptr, ptr }") != "ok")
+    check(StdVerdict(used, CrashLibrary(), "@\"rt.common.ParallelQueued.\"(") == "ok")
+    check(StdVerdict(used, CrashLibrary(), "call i32 @\"rt.common.ParallelWaited.\"(") == "ok")
+    check(StdVerdict(used, CrashLibrary(), "@\"stage1.parallel.run.") == "ok")
+    // the threads are asked for where two statements run at once
+    check(StdVerdict(used, CrashLibrary(), "rt.common.ThreadsRead.") == "ok")
+    check(StdVerdict("n = 1\nparallel \{\n    a = n\n}\nprint(a)\n", CrashLibrary(), "call void @\"rt.common.ThreadsRead.\"") != "ok")
+}
+
+test "a statement reads no variable another statement assigns (Z3)" {
+    check(AtOnce("parallel \{\n    b = a + 1\n    a = 2\n}\nprint(a + b)\n") == "a.kz 2 sibling-read")
+    check(AtOnce("n = 3\nparallel \{\n    a = 1\n    if n > 1 \{\n        print(a)\n    }\n}\nprint(a)\n") == "a.kz 5 sibling-read")
+    check(AtOnce("int Apply(() => int f) => f()\n\nparallel \{\n    a = 1\n    b = Apply(() => a)\n}\nprint(a + b)\n") == "a.kz 5 sibling-read")
+    check(AtOnce("parallel \{\n    a = 1\n    parallel \{\n        b = 2\n        c = a\n    }\n}\nprint(b + c)\n") == "a.kz 5 sibling-read")
+    check(AtOnce("n = 3\nparallel \{\n    if n > 1 \{\n        a = 1\n        print(a)\n    } else \{\n        print(a)\n    }\n    a = 2\n}\nprint(a)\n") == "a.kz 7 sibling-read")
+}
+
+test "a statement assigns no variable of another place (Z4)" {
+    check(AtOnce("mut n = 0\nparallel \{\n    n = 1\n    m = 2\n}\nprint(n + m)\n") == "a.kz 3 capture-assign")
+    check(AtOnce("parallel \{\n    mut a = 1\n    b = 2\n    a = 3\n}\nprint(a + b)\n") == "a.kz 4 capture-assign")
+    check(AtOnce("void Bump(mut int x) \{\n    x = x + 1\n}\n\nmut n = 0\nparallel \{\n    Bump(mut n)\n    m = 1\n}\nprint(n + m)\n") == "a.kz 7 capture-assign")
+    check(AtOnce("mut xs = [1]\nparallel \{\n    xs.Add(2)\n    m = 1\n}\nprint(xs.Count + m)\n") == "a.kz 3 capture-assign")
+    check(AtOnce("parallel \{\n    for i in [1, 2] \{\n        mut x = i\n        x = x + 1\n        print(x)\n    }\n    y = 3\n}\nprint(y)\n") == "ok")
+    // a lambda in a statement names F11's words
+    check(StdVerdict("parallel \{\n    if true \{\n        mut k = 1\n        f = () => \{\n            k = 2\n        }\n        f()\n        print(k)\n    }\n}\n", CrashLibrary(), "").Contains("a lambda reads `k`"))
+}
+
+test "what a statement takes crosses into its heap (Z5)" {
+    box = "class Box(mut int N)\nclass Point(int X)\n\nint Get(Box x) => x.N\nint Took(move Box x) => x.N\n\n"
+    check(AtOnce("{box}b = Box(1)\np = Point(2)\nn = 3\nparallel \{\n    v = Get(copy b) + p.X + n\n    w = 1\n}\nprint(v + w)\n") == "ok")
+    check(AtOnce("{box}b = Box(1)\nparallel \{\n    v = Get(copy b)\n    w = b.N\n}\nprint(v + w)\n") == "a.kz 10 capture-needs-word")
+    check(AtOnce("{box}b = Box(1)\nparallel \{\n    v = Took(move b)\n    w = 1\n}\nprint(v + w)\n") == "ok")
+    check(AtOnce("{box}b = Box(1)\nparallel \{\n    v = Took(move b)\n    w = 1\n}\nprint(v + w + b.N)\n") == "a.kz 12 used-after-move")
+    check(AtOnce("{box}b = Box(1)\nparallel \{\n    v = Get(copy b)\n    w = Took(move b)\n}\nprint(v + w)\n") == "a.kz 9 used-after-move")
+    check(AtOnce("{box}b = Box(1)\nparallel \{\n    v = Took(move b)\n    w = Get(copy b)\n}\nprint(v + w)\n") == "a.kz 10 used-after-move")
+}
+
+test "each statement starts from what is known before the block, and what each shows holds after it (N2, Z1)" {
+    found = "int? Found(int n) => n > 5 ? null : n\nvoid Go(int n) \{\n    got = Found(n)\n"
+    check(AtOnce("{found}    parallel \{\n        if got == null \{\n            throw \"none\"\n        }\n        b = got + 1\n    }\n    print(b)\n}\nGo(1)\n") == "a.kz 8 nullable-unchecked")
+    check(AtOnce("{found}    parallel \{\n        if got == null \{\n            throw \"none\"\n        }\n        b = 1\n    }\n    print(got + b)\n}\nGo(1)\n") == "ok")
+    check(AtOnce("{found}    if got == null \{\n        return\n    }\n    parallel \{\n        a = got + 1\n        b = got + 2\n    }\n    print(a + b)\n}\nGo(1)\n") == "ok")
+    check(AtOnce("{found}    parallel \{\n        a = got ?? 1\n        b = 1\n    }\n    print(got + a + b)\n}\nGo(1)\n") == "a.kz 8 nullable-unchecked")
+}
+
+test "a loop of a statement tests the deadline that bounds the block at each turn (Z15)" {
+    looped = "n = 3\nparallel \{\n    for i in 0..<n \{\n        print(i)\n    }\n}\n"
+    check(StdVerdict(looped, CrashLibrary(), ".bounded\"(ptr %env, ptr %out, ptr %stop)") == "ok")
+    check(StdVerdict(looped, CrashLibrary(), "load atomic i64, ptr %stop monotonic, align 8") == "ok")
+    // one with no loop is written once
+    check(StdVerdict("n = 3\nparallel \{\n    print(n)\n}\n", CrashLibrary(), ".bounded\"(") != "ok")
+    // and no turn is left in the text
+    check(StdVerdict(looped, CrashLibrary(), "  ;turn ") != "ok")
+    for round in ["while n > 0 \{\n        print(n)\n    }", "for i in 1..n \{\n        print(i)\n    }", "for x in [1, 2] \{\n        print(x)\n    }", "for k, v in m \{\n        print(\"\{k}\{v}\")\n    }"] {
+        text = "n = 3\nmut m = Map<string, int>()\nm[\"a\"] = n\nparallel \{\n    {round}\n}\nprint(m.Count)\n"
+        check(StdVerdict(text, CrashLibrary(), "call void @\"rt.common.ParallelTurn.\"(") == "ok")
+    }
+}
+
+test "where this compiler does not read a parallel block (Z1, Z5)" {
+    check(AtOnce("int F(int n) \{\n    parallel \{\n        return n\n    }\n    return 1\n}\nprint(F(1))\n") == "a.kz 3 not supported")
+    check(AtOnce("for i in 0..<3 \{\n    parallel \{\n        break\n    }\n}\n") == "a.kz 3 not supported")
+    check(AtOnce("for i in 0..<3 \{\n    parallel \{\n        continue\n    }\n}\n") == "a.kz 3 not supported")
+    // a jump of the statement's own loop, and a `return` of a lambda in it, stay there
+    check(AtOnce("parallel \{\n    for i in 0..<3 \{\n        if i == 1 \{\n            continue\n        }\n        break\n    }\n    f = () => \{\n        return 4\n    }\n}\nprint(f())\n") == "ok")
+    check(AtOnce("class P(int A) \{\n    pub int Sum() \{\n        parallel \{\n            x = A\n            y = 1\n        }\n        return x + y\n    }\n}\nprint(P(1).Sum())\n") == "a.kz 4 not supported")
+    check(AtOnce("keyword both <block body> \{\n    parallel \{\n        body\n    }\n}\nboth \{ print(1) }\n") == "a.kz 2 not supported")
+    check(AtOnce("void F<T>(T v) \{\n    parallel \{\n        a = 1\n    }\n    print(a)\n}\nF(1)\n") == "a.kz 2 not supported")
+}

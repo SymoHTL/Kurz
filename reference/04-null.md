@@ -230,6 +230,57 @@ f = Pick(true)
 print(f(4))
 ```
 
+Case: [parallel/known-beside.kz](../corpus/parallel/known-beside.kz)
+```kurz
+class Name(string Text)
+
+Name? Found(int n) {
+    if n > 5 {
+        return null
+    }
+
+    return Name("a")
+}
+
+// the statements run at once, so the check of the first one says nothing in the second
+void Go(int n) {
+    got = Found(n)
+    parallel {
+        if got == null {
+            throw "none"
+        }
+
+        print(got.Text)
+    }
+}
+
+Go(9)
+```
+
+Case: [keywords/cached-known-after.kz](../corpus/keywords/cached-known-after.kz)
+```kurz
+class Name(string Text)
+
+cache lengths<int, int> for 5min
+
+Name? Found(int n) => n > 5 ? null : Name("a")
+
+// a hit runs no body, so what a check in the body shows says nothing after the use
+int Length(int n) {
+    got = Found(n)
+    length = cached lengths[1] {
+        if got == null {
+            throw "none"
+        }
+        got.Text.Bytes.Count
+    }
+    return length + got.Text.Bytes.Count
+}
+
+print(Length(1))
+print(Length(9))
+```
+
 ### N3 (decided, §4) What a check is
 
 What counts as a check follows the flow of the code, as the nullable analysis of C# does: what

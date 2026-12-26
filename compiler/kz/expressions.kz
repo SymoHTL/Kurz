@@ -101,6 +101,10 @@ Value | Fail Load(Emit e, Name n) {
         return Placed(e, This(e))
     }
 
+    if at < 0 && CacheAt(e, n.Id) >= 0 {
+        return Fail(n.Line, "syntax", "`{n.Id}` is a cache, and no value stands here: its entry is read by `cached {n.Id}[key] \{ ... }`, and `{n.Id}.Remove(key)` and `{n.Id}.Clear()` drop entries (J16, E4)")
+    }
+
     if at < 0 && StaticHere(e, n.Id) >= 0 {
         // K7, K18: a `static` field of the class, by its name alone
         return StaticRead(e, StaticHere(e, n.Id))

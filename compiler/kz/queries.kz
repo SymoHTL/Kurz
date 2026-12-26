@@ -7,28 +7,36 @@ bool IsQuery(string id) => id == "Where" || id == "Select" || id == "ForEach" ||
 // gives is called once for each item, in order, over the list as it was read, which a function of the module for the query and its types
 // holds once more while it walks it and calls that function (QueryBody). `Any()` and `Sum` are written where they stand, `Sum` so that its `overflow` names the
 // call's line. A query that is given a function runs code of the program (N9).
-Value | Fail EmitQuery(Emit e, Call m, Value list) {
+Value | Fail EmitQuery(Emit e, Call m, Value list) => EmitRead(e, m, Queried(list, List<Stage>(), false), ItemType(e, list.Type))
+
+// The query of a list or of a parallel view (Z9), whose items are of the type `item`.
+Value | Fail EmitRead(Emit e, Call m, Queried q, Type item) {
     id = After(m.Callee, 1)
-    item = ItemType(e, list.Type)
+    mut list = q.List
     count = m.Args.Count - 1
-    if count == 0 && id == "Any" {
+    if count == 0 && id == "Any" && !q.View {
         return Value(BoolType(), Got(e, "icmp sgt i32 {ListCount(e, list.Ir)}, 0"), false)
     }
 
-    if count > 0 {
+    if count > 0 && !q.View {
         Borrowed(e, m, list)
     }
 
+    if count > 0 {
+        // U56, J14: the query runs the function it is given, whose code can hold a call that waits
+        Runs(e, "calls", LambdaNode(), m.Line)
+    }
+
     if id == "Sum" {
-        return EmitSum(e, m, list, item)
+        return EmitSum(e, m, q, item)
     }
 
     if id == "Min" || id == "Max" {
-        return EmitExtreme(e, m, list, item)
+        return EmitExtreme(e, m, q, item)
     }
 
     if id == "Aggregate" {
-        return EmitAggregate(e, m, list, item)
+        return EmitAggregate(e, m, q, item)
     }
 
     if id == "Select" {
@@ -52,11 +60,16 @@ Value | Fail EmitQuery(Emit e, Call m, Value list) {
     f = Given(e, m.Args[1], want)
     if f.Type != want {
         mut error = "type-mismatch"
-        if id == "Any" {
+        if id == "Any" && !q.View {
             error = "argument-mismatch"
         }
 
         return Fail(LineOf(m.Args[1]), error, "{Article(f.Type)} where {Article(want)} is required (T1)")
+    }
+
+    if q.View {
+        BodyTakes(e, m.Args[1], [item])
+        list = ItemsRead(e, q)
     }
 
     Unchangeable(e)
@@ -110,6 +123,7 @@ Value | Fail ItemFunction(Emit e, Call m, Type item, string name, string rule) {
         return Fail(m.Line, "argument-mismatch", "`{id}` takes one argument, `{name}`, a function of one item, {Article(item)} ({rule}, D11, F11)")
     }
 
+    Runs(e, "calls", LambdaNode(), m.Line) // U56
     mut f = Value(NoType(), "", false)
     match m.Args[1] {
         Lambda l => f = Loose(e, GivenLambda(e, l, [item]))
@@ -135,25 +149,39 @@ Type ResultPart(Emit e, Type type) {
 // X12, T2: `Sum()` and `Sum(selector)`, the items or what the selector gives added in order from 0 of their type, which the sum keeps:
 // `overflow` in a test build where it leaves the type and wrapping in any other (T4, T5), a `float` sum added as a `double`, as the C#
 // emitter's `EmitListSum` adds them.
-Value | Fail EmitSum(Emit e, Call m, Value list, Type item) {
+Value | Fail EmitSum(Emit e, Call m, Queried q, Type item) {
     mut type = item
     mut f = Value(NoType(), "", false)
-    mut what = "`Sum` adds the items of {Article(list.Type)}"
+    mut what = "`Sum` adds the items of {Article(ItemList(item))}"
     if m.Args.Count > 1 {
         f = ItemFunction(e, m, item, "selector", "X12")
         type = ResultPart(e, f.Type)
         what = "`Sum` adds the values its selector gives"
+        if q.View {
+            BodyGives(e, m, type)
+        }
     }
 
     if !IsInteger(type) && !IsReal(type) {
         return Fail(m.Line, "type-mismatch", "{what}, and {Article(type)} is no number: `Sum` takes a selector that gives one (X12, T2)")
     }
 
+    if q.View && IsNarrow(type) {
+        return Unsupported(m.Line, "`Sum` of {Article(type)} on a parallel view (Z9)")
+    }
+
+    if q.View && f.Ir != "" {
+        BodyTakes(e, m.Args[1], [item])
+    }
+
+    list = ItemsRead(e, q)
     mut adds = type
     mut zero = "0"
     if IsReal(type) {
-        adds = DoubleType()
         zero = "0.0"
+        if !q.View {
+            adds = DoubleType() // Z9: a view adds a `float` as `+` does
+        }
     }
 
     sum = NewSlot(e, Ir(adds))
@@ -170,14 +198,14 @@ Value | Fail EmitSum(Emit e, Call m, Value list, Type item) {
         value = Value(type, FunctionCall(e, f.Ir, type, ["{Ir(item)} {each.Item}"]), false)
     }
 
-    if type == FloatType() {
+    if type == FloatType() && !q.View {
         value = Value(adds, Got(e, "fpext float {value.Ir} to double"), false)
     }
 
     before = Value(adds, Got(e, "load {Ir(adds)}, ptr {sum}"), false)
     mut added = ""
     if IsReal(adds) {
-        added = Got(e, "fadd double {before.Ir}, {value.Ir}")
+        added = Got(e, "fadd {Ir(adds)} {before.Ir}, {value.Ir}")
     } else {
         total = Arithmetic(e, "add", before, value, adds, m.Line)
         added = total.Ir
@@ -190,7 +218,7 @@ Value | Fail EmitSum(Emit e, Call m, Value list, Type item) {
     }
 
     total = Got(e, "load {Ir(adds)}, ptr {sum}")
-    if type == FloatType() {
+    if type == FloatType() && !q.View {
         return Value(type, Got(e, "fptrunc double {total} to float"), false)
     }
 
@@ -235,15 +263,18 @@ void | Fail Sortable(Emit e, Type type, int line, string what) {
 
 // X12, N1: `Min()` and `Max()`, the least and the greatest item, or of what a selector gives, `null` for an empty list, so that a
 // nullable value is none they order; of equal ones the first.
-Value | Fail EmitExtreme(Emit e, Call m, Value list, Type item) {
+Value | Fail EmitExtreme(Emit e, Call m, Queried q, Type item) {
     id = After(m.Callee, 1)
     mut type = item
     mut f = Value(NoType(), "", false)
-    mut what = "`{id}` orders the items of {Article(list.Type)}"
+    mut what = "`{id}` orders the items of {Article(ItemList(item))}"
     if m.Args.Count > 1 {
         f = ItemFunction(e, m, item, "selector", "X12")
         type = ResultPart(e, f.Type)
         what = "`{id}` orders the values its selector gives"
+        if q.View {
+            BodyGives(e, m, type)
+        }
     }
 
     if IsNullable(e, type) {
@@ -251,6 +282,11 @@ Value | Fail EmitExtreme(Emit e, Call m, Value list, Type item) {
     }
 
     Sortable(e, type, m.Line, what)
+    if q.View && f.Ir != "" {
+        BodyTakes(e, m.Args[1], [item])
+    }
+
+    list = ItemsRead(e, q)
     result = Nullable(e, type)
     mut kind = "min"
     if id == "Max" {
@@ -267,7 +303,7 @@ Value | Fail EmitExtreme(Emit e, Call m, Value list, Type item) {
 
 // X12: `Aggregate(func)`, the items folded from the first, `null` for an empty list, and `Aggregate(seed, func)`, folded from the seed,
 // whose type the value so far and the result take, as the C# checker's `CheckAggregate` reads the two forms.
-Value | Fail EmitAggregate(Emit e, Call m, Value list, Type item) {
+Value | Fail EmitAggregate(Emit e, Call m, Queried q, Type item) {
     if m.Args.Count != 3 {
         if m.Args.Count != 2 {
             return Fail(m.Line, "argument-mismatch", "`Aggregate` takes `func`, or `seed` and then `func` (X12, D11)")
@@ -280,9 +316,14 @@ Value | Fail EmitAggregate(Emit e, Call m, Value list, Type item) {
         }
 
         if IsNullable(e, item) {
-            return Fail(m.Line, "type-mismatch", "`Aggregate` with no seed folds the items of {Article(list.Type)}: the result is null for an empty list, so an item that may be null is none it folds, as for `Min` and `Max`, and `Aggregate(seed, func)` folds one (X12, N1)")
+            return Fail(m.Line, "type-mismatch", "`Aggregate` with no seed folds the items of {Article(ItemList(item))}: the result is null for an empty list, so an item that may be null is none it folds, as for `Min` and `Max`, and `Aggregate(seed, func)` folds one (X12, N1)")
         }
 
+        if q.View {
+            BodyTakes(e, m.Args[1], [item, item])
+        }
+
+        list = ItemsRead(e, q)
         Unchangeable(e)
         result = Nullable(e, item)
         return Value(result, Got(e, "call {Ir(result)} {Query(e, "aggregate", item, item)}(ptr {list.Ir}, %kz.fn {f.Ir})"), false)
@@ -300,6 +341,11 @@ Value | Fail EmitAggregate(Emit e, Call m, Value list, Type item) {
         return Fail(LineOf(m.Args[2]), "type-mismatch", "`Aggregate` takes a function of {Article(seed.Type)}, the seed's type, and {Article(item)} that gives {Article(seed.Type)}, where {Article(f.Type)} stands (X12, F11)")
     }
 
+    if q.View {
+        BodyTakes(e, m.Args[2], [seed.Type, item])
+    }
+
+    list = ItemsRead(e, q)
     Unchangeable(e)
     ir = Ir(seed.Type)
     return Value(seed.Type, Got(e, "call {ir} {Query(e, "fold", item, seed.Type)}(ptr {list.Ir}, {ir} {seed.Ir}, %kz.fn {f.Ir})"), false)

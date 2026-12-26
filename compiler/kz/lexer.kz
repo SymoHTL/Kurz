@@ -205,8 +205,6 @@ bool IsRefused(string word) => match word {
     "vouch" => true
     "retry" => true
     "every" => true
-    "cache" => true
-    "cached" => true
     "keyword" => true
     else => false
 }
@@ -220,8 +218,6 @@ bool IsFormWord(string word) => match word {
     "advance" => true
     "as" => true
     "vouch" => true
-    "cache" => true
-    "cached" => true
     "keyword" => true
     else => false
 }
@@ -295,6 +291,30 @@ bool KeyedAfter(Bytes source, int from) {
     }
 
     return false
+}
+
+// J14, J15: whether `retry` or `every`, which ends before `at`, may start a use there: no type and no `.` stands before it, and an expression or a `\{` may after
+// it on its line, which StartsStd reads.
+bool MayRetry(Bytes source, int at, List<Token> tokens) {
+    if tokens.Count > 0 && IsWord(tokens[tokens.Count - 1], "keyword") {
+        return true // J9: a declaration of it, the library's or a refused one
+    }
+
+    if tokens.Count > 0 && (IsSign(tokens[tokens.Count - 1], ".") || (tokens[tokens.Count - 1].Kind == Tk.Word && !IsWord(tokens[tokens.Count - 1], "return"))) {
+        return false
+    }
+
+    mut next = at
+    while next < source.Count && source[next] == 32 {
+        next = next + 1
+    }
+
+    if next >= source.Count {
+        return false
+    }
+
+    b = source[next]
+    return IsLetter(b) || IsDigit(b) || b == 34 || b == 123 || b == 40 || b == 45 || b == 39
 }
 
 // Whether a `=` that is no `==` stands at a position, after spaces and tabs.
@@ -711,7 +731,8 @@ List<Token> | Fail Lex(Bytes source, int first) {
             named = IsReserved(word) && tokens.Count > 0 && tokens[tokens.Count - 1].Kind == Tk.Word && IsType(tokens[tokens.Count - 1].Text) && Assigns(source, at)
             // J1, J2: `keyword` first on its line, and `as`, a fixed word of a pattern and of its uses
             keys = word == "keyword" && (tokens.Count == 0 || tokens[tokens.Count - 1].Kind == Tk.Newline)
-            keyed = keyed || keys
+            tries = (word == "retry" || word == "every") && MayRetry(source, at, tokens)
+            keyed = keyed || keys || tries
             if keys {
                 heading = true
                 parted = List<string>()
@@ -723,7 +744,7 @@ List<Token> | Fail Lex(Bytes source, int first) {
                 }
             }
 
-            if IsRefused(word) && !keys && !(word == "as" && (keyed || KeyedAfter(source, at))) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "internal" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !Starts(source, at, word, tokens) && !(IsFormWord(word) && IsNamed(source, at, tokens)) && !StartsConstant(source, at, word, tokens) {
+            if IsRefused(word) && !keys && !tries && !(word == "as" && (keyed || KeyedAfter(source, at))) && !named && !(depth > 0 && AtOperand(tokens, tokens.Count)) && !IsClauseWord(tokens, word) && !((word == "pub" || word == "internal" || word == "static" || word == "use" || word == "virtual" || word == "override") && (tokens.Count == 0 || Modifies(tokens[tokens.Count - 1]))) && !Starts(source, at, word, tokens) && !(IsFormWord(word) && IsNamed(source, at, tokens)) && !StartsConstant(source, at, word, tokens) {
                 return Unsupported(line, "the word `{word}`")
             }
 

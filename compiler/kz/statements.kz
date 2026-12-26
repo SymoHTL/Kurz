@@ -489,6 +489,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
 
         slot = Declared(e, a.Id, value.Type, false, 0, a.Line)
         Line(e, "  store {Ir(value.Type)} {value.Ir}, ptr {slot}")
+        ShowsLambda(e, a.Value, value.Ir, a.Id, a.Line)
         return
     }
 
@@ -501,7 +502,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
     }
 
     if IsTaken(v) {
-        return TakenChange(a.Line, a.Id, "assign it")
+        return TakenChange(e, a.Line, a.Id, "assign it")
     }
 
     if !v.Mut {
@@ -670,7 +671,7 @@ void | Fail EmitSetField(Emit e, SetField s) {
     }
 
     if IsTaken(v) {
-        return TakenChange(s.Line, s.Root, "change it")
+        return TakenChange(e, s.Line, s.Root, "change it")
     }
 
     if fixed && self {
@@ -785,12 +786,21 @@ void | Fail EmitDeclare(Emit e, Declare d) {
     }
 
     slot = Declared(e, d.Id, given.Type, d.Mut, 0, d.Line)
+    ShowsLambda(e, d.Value, given.Ir, d.Id, d.Line)
     Line(e, "  store {Ir(given.Type)} {given.Ir}, ptr {slot}")
     // N7: a declaration of a nullable type given a value whose type has no `null` is known not null, as the C# checker reads it
     Assigned(e, slot, given.Type, value.Type, 1)
 }
 
 void | Fail EmitReturn(Emit e, Return r) {
+    if LeavesCached(e, false, "") {
+        return CachedJump("return", r.Line)
+    }
+
+    if InStatement(e) {
+        return LeavesStatement(r.Line)
+    }
+
     if r.Valued && IsDecision(r.Value) {
         EmitDecision(e, After(CallIn(r.Value).Callee, 7))
         return
@@ -1140,6 +1150,10 @@ void | Fail EmitFor(Emit e, For f) {
     LoopEnded(e, round, round, round, 0, Flow(f.Body), f.Line)
     Line(e, "  br label %{again}")
     Open(e, again)
+    if !f.Inclusive {
+        Turn(e, f.Line)
+    }
+
     reached = Temp(e)
     Line(e, "  {reached} = load {t}, ptr {counter}")
     if f.Inclusive {
@@ -1151,6 +1165,10 @@ void | Fail EmitFor(Emit e, For f) {
     }
 
     Open(e, count)
+    if f.Inclusive {
+        Turn(e, f.Line)
+    }
+
     stepped = Temp(e)
     Line(e, "  {stepped} = add {t} {reached}, 1")
     Line(e, "  store {t} {stepped}, ptr {counter}")

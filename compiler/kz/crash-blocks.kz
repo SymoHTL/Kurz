@@ -442,6 +442,7 @@ List<string> | Fail ReasonOf(Emit e, string id, int line) {
 Map<string, int> ThrownBy(Emit e, string id, bool sure) {
     mut shared = Map<int, int>()
     shared[-1] = 1
+    shared[LambdaNode()] = 1
     for g in e.Generics {
         shared[g.Of.Line] = 1
     }
@@ -456,6 +457,7 @@ Map<string, int> ThrownBy(Emit e, string id, bool sure) {
 
     if !sure {
         entered[-1] = 1
+        entered[LambdaNode()] = 1
     }
 
     mut grows = true

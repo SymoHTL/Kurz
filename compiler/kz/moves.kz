@@ -319,7 +319,7 @@ void | Fail Unended(Emit e, Var v, int line) {
         return Fail(line, "used-after-move", "`{v.Id}` is used after `move {text}` at line {at}{through}; `copy` in place of `move` keeps `{v.Id}`, or `{v.Id}` is assigned again before this use (U12)")
     }
 
-    if IsTaken(v) && JoinsRegion(e, v.Type) && !InAttempt(e) {
+    if IsTaken(v) && JoinsRegion(e, v.Type) && !InAttempt(e) && !InStatement(e) {
         return Unsupported(line, "a lambda that holds a value of a region `move` ends, in a program with `move` (U12)")
     }
 }

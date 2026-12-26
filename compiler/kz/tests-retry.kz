@@ -1,0 +1,76 @@
+// ---- `retry` (J14) -----------------------------------------------------------------------------------------------------------------------
+
+// The library's part a crash reads and its `retry`, as `std/` declares it.
+string RetryLibrary() => "{CrashLibrary()}\nkeyword retry <int times> [as <name n>] <detached block body> else <detached block fallback> \{\n    RetryCount(times)\n    mut int n = 1\n    loop \{\n        if n >= times \{\n            break attempt \{\n                body\n            } else \{\n                Crashed => fallback\n            }\n        }\n\n        break attempt \{\n            body\n        } else \{\n            Crashed => \{\n                n = n + 1\n                continue\n            }\n        }\n    }\n}\n\nvoid RetryCount(int times) \{\n}\n"
+
+// The first line of the verdict on a program with that library: the file, the line and the id, or `ok`.
+string Retrying(string text) => StdVerdict(text, RetryLibrary(), "").Split(":")[0]
+
+test "a use of retry is a value or a statement, whose runs its name counts (J14)" {
+    work = "int Work(int k) \{\n    if k < 2 \{\n        throw \"no\"\n    }\n\n    return k\n}\n"
+    check(Retrying("{work}x = retry 3 as k \{ Work(k) } else \{ 0 }\nprint(x)\n") == "ok")
+    check(Retrying("{work}x = retry 3 \{\n    Work(3)\n} else \{\n    y = Work(4)\n    y + 1\n}\nprint(x)\n") == "ok")
+    check(Retrying("{work}int F(int most) \{\n    return retry most as k \{ Work(k) } else \{ most }\n}\nprint(F(2))\n") == "ok")
+    check(Retrying("retry 2 as k \{\n    print(k)\n} else \{\n    print(\"none\")\n}\n") == "ok")
+    // the names of the template are none of the program's
+    check(Retrying("n = 5\ntimes = 6\nx = retry 2 as k \{ n * times + k } else \{ n }\nprint(x)\n") == "ok")
+    check(Retrying("int RetryCount(int times) => times\nx = retry 2 \{ RetryCount(5) } else \{ 0 }\nprint(x)\n") == "ok")
+    check(Retrying("n = 5\nprint(n)\nx = retry 2 as n \{ n } else \{ 0 }\nprint(x)\n") == "a.kz 3 redeclared")
+}
+
+test "the count of a retry is held to 1 at the use as the program runs (J14)" {
+    check(StdVerdict("\nretry 0 \{ print(1) } else \{ print(2) }\n", RetryLibrary(), "retry-count") == "ok")
+    check(StdVerdict("\nprint(1)\n", RetryLibrary(), "retry-count") != "ok")
+    check(Retrying("x = retry \"two\" \{ 4 } else \{ 0 }\nprint(x)\n") == "a.kz 1 type-mismatch")
+}
+
+test "a use of retry that its pattern does not match, or whose blocks do not fit (J3, J6, J14)" {
+    check(Retrying("x = retry 2 \{\n    1\n}\nprint(x)\n") == "a.kz 3 keyword-no-match")
+    check(Retrying("x = retry 2\n\{\n    1\n} else \{ 0 }\nprint(x)\n") == "a.kz 1 braces-required")
+    check(Retrying("x = retry 2 \{\n    5\n} else \{\n    \"five\"\n}\nprint(x)\n") == "a.kz 4 type-mismatch")
+    check(Retrying("x = retry 2 \{\n    print(1)\n} else \{\n    5\n}\nprint(x)\n") == "a.kz 1 syntax")
+    check(Retrying("int F() \{\n    x = retry 2 \{\n        return 1\n    } else \{ 0 }\n    return x\n}\nprint(F())\n") == "a.kz 3 keyword-jump")
+    check(Retrying("for i in 1..3 \{\n    retry 2 \{\n        throw \"x\"\n    } else \{\n        print(i)\n        continue\n    }\n}\n") == "a.kz 6 keyword-jump")
+}
+
+test "each run of a retry takes a copy of what its body writes move before, and the variable stays (J14, U47)" {
+    cart = "class Cart(mut int Items)\nint Take(move Cart c) => c.Items\na = Cart(1)\n"
+    check(Retrying("{cart}n = retry 2 \{ Take(move a) } else \{ 0 }\nprint(n + a.Items)\n") == "ok")
+    check(Retrying("{cart}n = retry 2 \{ Take(move a) } else \{ a.Items }\nprint(n)\n") == "ok")
+    check(Retrying("class Cart(mut int Items)\na = Cart(1)\nn = retry 2 \{ a.Items } else \{ 0 }\nprint(n)\n") == "a.kz 3 capture-needs-word")
+    check(Retrying("{cart}n = retry 2 \{\n    m = Take(move a)\n    print(m + a.Items)\n} else \{ print(0) }\nprint(n)\n") != "ok")
+    check(Retrying("{cart}for c in [Cart(1), Cart(2)] \{\n    n = retry 2 \{ Take(move c) } else \{ 0 }\n    print(n + c.Items)\n}\nprint(a.Items)\n") == "ok")
+    check(Retrying("{cart}n = attempt \{\n    m = retry 2 \{ Take(move a) } else \{ 0 }\n    return m\n} else \{ Crashed => 0 }\nprint(n)\n") == "a.kz 5 not supported")
+}
+
+test "a message or a call of a function value that the body of a retry can run is not supported (J14)" {
+    asking = "actor A(int start) \{\n    pub int Ask() => start\n}\n\na = spawn A(4)\n"
+    check(Retrying("{asking}x = retry 2 \{ 1 } else \{ 0 }\nprint(x + a.Ask())\n") == "ok")
+    check(Retrying("{asking}x = retry 2 \{ a.Ask() } else \{ 0 }\nprint(x)\n") == "a.kz 6 not supported")
+    check(Retrying("{asking}x = retry 2 \{ 1 } else \{ a.Ask() }\nprint(x)\n") == "ok")
+    // through a function, at any depth
+    through = "{asking}int Go(A to) => Far(to)\nint Far(A to) => to.Ask()\n"
+    check(Retrying("{through}x = retry 2 \{ Go(a) } else \{ 0 }\nprint(x)\n") == "a.kz 8 not supported")
+    check(Retrying("{through}x = retry 2 \{ 1 } else \{ 0 }\nprint(x + Go(a))\n") == "ok")
+    check(Retrying("int Twice(() => int f) => f() * 2\nx = retry 2 \{ Twice(() => 4) } else \{ 0 }\nprint(x)\n") == "a.kz 2 not supported")
+    // in a function a query of the body runs
+    check(Retrying("{asking}x = retry 2 \{ [1].Any(n => a.Ask() > n) } else \{ false }\nprint(x)\n") == "a.kz 6 not supported")
+    check(Retrying("{asking}x = retry 2 \{ [1].Where(n => a.Ask() > n).Count } else \{ 0 }\nprint(x)\n") == "a.kz 6 not supported")
+    check(Retrying("{asking}x = retry 2 \{ [1].Any(n => n > 0) } else \{ false }\nprint(\"\{x} \{a.Ask()}\")\n") == "ok")
+}
+
+test "retry is not read where no use of it starts, nor without the library's source (J9, J14)" {
+    check(Retrying("x = retry 2 \{ 1 } else \{ 0 }\nretry 1 \{ print(x) } else \{ print(0) }\n") == "ok")
+    check(Retrying("x = retry 2 \{\n    y = retry 2 \{ 1 } else \{ 0 }\n    print(y)\n} else \{ print(0) }\n") == "a.kz 2 not supported")
+    check(Retrying("print(\"\{retry 2 \{ 4 } else \{ 5 }}\")\n") == "a.kz 1 not supported")
+    check(Retrying("keyword twice <int n> \{\n    retry n \{ print(1) } else \{ print(2) }\n}\n\ntwice 2\n") == "a.kz 2 not supported")
+    check(Verdict("x = retry 2 \{ 1 } else \{ 0 }\nprint(x)\n") == "1 not supported")
+    check(StdVerdict("x = retry 2 \{ 1 } else \{ 0 }\nprint(x)\n", CrashLibrary(), "").Split(":")[0] == "a.kz 1 not supported")
+}
+
+test "a detached block of a keyword stands as an arm of its template, and an arm's type is no name of it (J6, J7, C4)" {
+    check(Verdict("data Cat(int Lives)\ndata Dog(int Age)\nunion Pet(Cat, Dog)\nkeyword told <Pet pet> \{\n    match pet \{\n        Cat => print(\"cat\")\n        Dog => print(\"dog\")\n    }\n}\nPet p = Cat(9)\ntold p\n") == "ok true")
+    // not `syntax`: the C# compiler reads it
+    check(Verdict("keyword guarded <detached block body> or <detached block other> \{\n    attempt \{ body } else \{\n        Crashed => other\n    }\n}\nguarded \{ print(1) } or \{ print(2) }\n") == "2 not supported")
+    check(Verdict("keyword bad <block body> \{\n    f = () => body\n    f()\n}\nbad \{ print(1) }\n") == "1 syntax")
+}

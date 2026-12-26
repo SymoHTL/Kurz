@@ -98,7 +98,32 @@ test "what crosses into an actor is copied, and what does not is named (U9, U12)
     check(Verdict("class Box(int Value)\nactor A(int s) \{\n    pub int Put(Box b) => b.Value + s\n}\nprint((spawn A(1)).Put(Box(2)))\n") == "ok true")
     check(Verdict("actor A(int s) \{\n    pub int Put(int* p) => s\n}\nmut n = 1\nprint((spawn A(1)).Put(Ptr<int>(&n)))\n") == "5 pointer-crosses")
     check(Verdict("actor A(int s) \{\n    pub void Fill(mut List<int> xs) \{\n        xs.Add(s)\n    }\n}\nmut ys = [1]\na = spawn A(1)\na.Fill(mut ys)\nprint(ys)\n") == "8 mut-in-message")
-    check(Verdict("actor A(int s) \{\n    pub int Put((int) => int f) => f(s)\n}\nprint((spawn A(1)).Put(x => x))\n") == "4 not supported")
+}
+
+test "a lambda the sending code shows crosses with a copy of what it takes (U12)" {
+    runner = "class Rate(int Per)\nclass Tally(mut int Count)\nactor A(int s) \{\n    pub int Put((int) => int f) => f(s)\n}\na = spawn A(1)\n"
+    check(Verdict("{runner}print(a.Put(x => x))\n") == "ok true")
+    held = "{runner}r = Rate(3)\nf = (int x) => x * r.Per\nprint(a.Put(f))\nsend a.Put(f)\n"
+    taking = "{runner}r = Rate(3)\nprint(a.Put(x => x * r.Per))\n"
+    check(Verdict(taking) == "ok true")
+    check(Verdict(held) == "10 send-result")
+    // what the lambda takes is copied, and one that takes nothing makes no copy
+    check(Writes(taking, "  call void @\"stage1.cross.into.Rate\"(ptr "))
+    check(!Writes("{runner}print(a.Put(x => x))\n", "@\"stage1.cross.into.Rate\""))
+    // a variable that is `mut`, a parameter and a variable given another's value show no lambda
+    check(Verdict("{runner}mut f = (int x) => x\nprint(a.Put(f))\nf = (int x) => x + 1\n") == "8 send-needs-word")
+    check(Verdict("{runner}int Through(A to, (int) => int g) => to.Put(g)\nprint(Through(a, x => x))\n") == "7 send-needs-word")
+    check(Verdict("{runner}f = (int x) => x\ng = f\nprint(a.Put(g))\n") == "9 send-needs-word")
+    // no word makes what the lambda takes cross
+    check(Verdict("{runner}t = Tally(1)\nprint(a.Put(x => x + t.Count))\n") == "8 send-needs-word")
+    check(Verdict("{runner}mut n = 1\np = Ptr<int>(&n)\nprint(a.Put(x => p == null ? x : 2))\n") == "9 pointer-crosses")
+    // the first arguments of an actor cross as a message's do
+    check(Verdict("actor H(() => string text) \{\n    pub string Show() => text()\n}\nw = \"x\"\nprint((spawn H(() => w)).Show())\n") == "ok true")
+    // not read: a word before it, one that takes the actor's state, one in generic code, one a lambda takes
+    check(Verdict("{runner}f = (int x) => x\nprint(a.Put(copy f))\n") == "8 not supported")
+    check(Verdict("{runner}actor B(int n) \{\n    pub int Ask(A to) => to.Put(x => x + n)\n}\nprint((spawn B(1)).Ask(a))\n") == "8 not supported")
+    check(Verdict("{runner}int Give<T>(A to, List<T> held) => to.Put(x => x + held.Count)\nprint(Give(a, [1]))\n") == "7 not supported")
+    check(Verdict("{runner}f = (int x) => x\ng = () => a.Put(f)\nprint(g())\n") == "8 not supported")
 }
 
 test "an instance crosses as a copy, with `copy` before it where a field is `mut` (U12)" {
@@ -158,6 +183,14 @@ test "a call that could wait on itself in a loop is not read (U56)" {
     check(Verdict("actor P(int n) \{\n    pub int Ask(P other) => other.Ask(other) + n\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "2 not supported")
     // through a function, and through an actor of another type
     check(Verdict("actor P(int n) \{\n    pub int Ask(P other) => F(other) + n\n}\nint F(P p) => p.Ask(p)\nq = spawn P(1)\nprint(q.Ask(q))\n") == "4 not supported")
+    // in a function a query runs, written there or held by a variable; the top-level code waits in one as anywhere
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n    pub bool Ask(P other) => [1].Any(x => other.One() > x)\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "3 not supported")
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n    pub bool Ask(P other) => [1].All(x => other.One() > x)\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "3 not supported")
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n    pub int Ask(P other) => [1].Where(x => other.One() > x).Count\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "3 not supported")
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n    pub int Ask(P other) => [1].Aggregate(0, (x, y) => other.One() + x + y)\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "3 not supported")
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n    pub bool Ask(P other) \{\n        f = (int x) => other.One() > x\n        return [1].Any(f)\n    }\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "4 not supported")
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n    pub bool Ask() => [1].Any(x => n > x)\n}\np = spawn P(1)\nprint(p.Ask())\n") == "ok true")
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n}\np = spawn P(1)\nprint([1].Any(x => p.One() > x))\n") == "ok true")
     // a send waits for nothing, and code no actor runs waits for each
     check(Verdict("actor P(int n) \{\n    pub void Tell(P other) \{\n        send other.Tell(this)\n    }\n\n    pub int One() => n\n}\nint F(P p) => p.One()\nq = spawn P(1)\nprint(F(q))\n") == "ok true")
 }

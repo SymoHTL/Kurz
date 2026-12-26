@@ -78,6 +78,12 @@ void Released(Emit e, Value v) {
         return
     }
 
+    if v.Type == FillType() {
+        // J16: a case the body of a `cached` use passes on fails its fill (EmitCached)
+        Line(e, "  call void {Fn(e, "rt.common.CacheAbandoned.")}(ptr {Got(e, "load ptr, ptr {v.Ir}")})")
+        return
+    }
+
     if v.Type == DeadlineType() {
         // U38: the deadline a block of `within` replaced, set again at every way out of it (EmitDeadline)
         Line(e, "  call void {Fn(e, "rt.common.BlockExit.")}(i64 {v.Ir})")
@@ -551,6 +557,11 @@ void OtherBody(Emit e, string key) {
         return
     }
 
+    if key.StartsWith("cache.") {
+        CacheBody(e, key)
+        return
+    }
+
     if key.StartsWith("message.") {
         e.CountAt["in function"] = -2 // U13: what runs a message is no call of the code that sends it
         MessageBody(e, key)
@@ -594,6 +605,13 @@ void OtherBody(Emit e, string key) {
     if key.StartsWith("attempt.") {
         e.CountAt["in function"] = -2
         AttemptBody(e, key)
+        e.CountAt["in function"] = -1
+        return
+    }
+
+    if key.StartsWith("parallel.") {
+        e.CountAt["in function"] = -2
+        StatementBody(e, key)
         e.CountAt["in function"] = -1
         return
     }

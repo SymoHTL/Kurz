@@ -313,7 +313,13 @@ List<HeldRead> HeldIn(Emit e, Expr x, string id) {
             }
         }
         Call c => {
-            if c.Callee.StartsWith("as ") || (c.Callee == "[]" && ArgumentType(e, c.Args[0]) == NoType()) {
+            if OpensView(e, x) {
+                // Z9: a read of a view holds the list it is made of, and what its bodies take
+                held = HeldIn(e, c.Args[0], id)
+                for k in 1..<c.Args.Count {
+                    held.AddRange(HeldIn(e, c.Args[k], id))
+                }
+            } else if c.Callee.StartsWith("as ") || (c.Callee == "[]" && ArgumentType(e, c.Args[0]) == NoType()) {
                 held = MayHold(x, id)
             } else if c.Callee == "[]" && IsList(ArgumentType(e, c.Args[0])) {
                 for h in HeldIn(e, c.Args[0], id) {

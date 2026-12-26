@@ -255,7 +255,9 @@ public sealed partial class Checker
             }
         }).Statements(c.Body.Statements);
 
+        var known = frame.Known;
         CheckCachedBody(c, cache.Value);
+        frame.Known = known.Intersect(frame.Known); // N3: a hit runs no body, so what a check in it shows says nothing after the use (issue 964)
         if (!Types.IsError(cache.Value) && HoldsCollection(cache.Value, []))
         {
             lints[c] = Diagnostic.Warning(LintIds.CacheCopies, c.Line,

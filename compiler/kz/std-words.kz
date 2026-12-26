@@ -1,0 +1,259 @@
+// ---- the keywords of `std/` (J14) ---------------------------------------------------------------------------------------------------------
+
+// J14, J15: the words of the library's keywords, each by the place it has among those of a file (Fixed).
+List<string> LibraryWords() => ["retry", "every"]
+
+string StdKey(string word) => "std {word}"
+
+// J14: the count check that the template of `retry` calls, a function of the library no file names, under a name no token of a file has.
+string RetryCheck() => "std/RetryCount"
+
+// The first place of the bytes `part` in the text from `from` on, -1 where they stand nowhere.
+int PlaceOf(Bytes text, Bytes part, int from) {
+    for i in from..<text.Count {
+        if text[i] != part[0] || i + part.Count > text.Count {
+            continue
+        }
+
+        mut same = true
+        for k in 1..<part.Count {
+            same = same && text[i + k] == part[k]
+        }
+
+        if same {
+            return i
+        }
+    }
+
+    return -1
+}
+
+// The library's declaration that starts at the place, up to the `}` that starts a line.
+Bytes DeclarationAt(Bytes text, int from) {
+    mut kept = Bytes()
+    for i in from..<text.Count {
+        kept.Add(text[i])
+        if text[i] == 125 && text[i - 1] == 10 {
+            break
+        }
+    }
+
+    kept.Add(10)
+    return kept
+}
+
+bool NamesWord(List<Token> program, string word) {
+    for t in program {
+        if IsWord(t, word) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// J14, J15: takes the keywords of the library's source, where the program has it, among those of a file that names them: the template of each is
+// read as that of a keyword the file declares, but is no declaration of the file's, and an error in it none of the program's.
+void | Fail TakeWords(Keywords words, List<Token> program, List<Source> sources, int line) {
+    last = sources[sources.Count - 1]
+    if last.Folder != Std() {
+        return
+    }
+
+    for word in LibraryWords() {
+        if NamesWord(program, word) {
+            TakeWord(words, last.Text, word, line)
+        }
+    }
+}
+
+void | Fail TakeWord(Keywords words, Bytes library, string word, int line) {
+    place = PlaceOf(library, "\nkeyword {word} ".Bytes, 0)
+    if place < 0 {
+        return
+    }
+
+    c = FileReader(Lex(DeclarationAt(library, place + 1), line), line, words)
+    for i in 0..<c.Tokens.Count {
+        if !StartsKeyword(c.Tokens, i) || c.Tokens[i + 1].Text != word {
+            continue
+        }
+
+        at = words.All.Count
+        FindKeyword(c, i, true)
+        k = words.All[at]
+        if k.Wrong.Line == 0 {
+            WordRead(words, k) else {
+                Fail f => k.Wrong = f
+            }
+        }
+
+        if k.Wrong.Line != 0 {
+            return Unsupported(line, "the `{word}` of this `std/`: {k.Wrong.Text}")
+        }
+
+        words.Fixed[StdKey(word)] = at
+        return
+    }
+}
+
+void | Fail WordRead(Keywords words, Keyword k) {
+    FindGroups(k)
+    LearnTemplate(words, k, Grouped(k, List<int>()))
+    k.State = 2
+    k.Free = List<string>() // J14: what the template names is the library's, whatever the file around a use calls its own
+}
+
+// J9, J14, J15: whether a use of a keyword of the library starts at the cursor, before a `{` or an expression on its line; a use in a template of the
+// file, in a hole of a string and in a file without the library's source is not read, and the word stands as a name nowhere.
+bool StartsStd(Cursor c) {
+    if !IsStdWord(Peek(c)) || c.Deep > 0 || !c.Words.Fixed.ContainsKey(StdKey(Peek(c).Text)) {
+        return false
+    }
+
+    after = PeekAt(c, 1)
+    return IsSign(after, "\{") || (!Ends(after) && MayStart(after))
+}
+
+bool IsStdWord(Token t) => t.Kind == Tk.Word && Has(LibraryWords(), t.Text)
+
+Fail NoStdUse(Token t) => Unsupported(t.Line, "`{t.Text}` in a template of the file, in a hole of a string, in a file without the library's source, or where no use of it starts (J14, J15)")
+
+Keyword StdWord(Cursor c) => c.Words.All[c.Words.Fixed[StdKey(Peek(c).Text)] ?? 0]
+
+// Whether the template at the cursor is one of the library's, whose slots stand for the blocks of a use as SlotBlock gives them.
+bool InStdTemplate(Cursor c) => c.Fills.ContainsKey(Std())
+
+// Whether the slot stands as an arm of the template.
+bool StandsAsArm(Keyword k, string slot) {
+    for i in 1..<k.Body.Count {
+        if IsWord(k.Body[i], slot) && IsSign(k.Body[i - 1], "=>") {
+            return true
+        }
+    }
+
+    return false
+}
+
+// J4, J14: the block of a use that the template of a keyword of the library runs in an `attempt`, the one it holds, or as an arm: read as
+// the block of either is, the first with the names it holds, which AttemptMade reads.
+Block | Fail SlotBlock(Cursor c, bool arm) {
+    open = Peek(c)
+    if !IsSign(open, "\{") {
+        return ParseBlockAfter(c, c.Last)
+    }
+
+    if arm {
+        Take(c)
+        return ParseArmBlock(c)
+    }
+
+    mut items = List<Stmt>()
+    items.Add(Gives(open.Line, Call(open.Line, "slot", AttemptParts(c, open.Line)), false))
+    return Block(items)
+}
+
+// J4, J14: an `attempt` of the library's template around the slot of a block, the `{` at the cursor: each run of it takes a copy of what the
+// block writes `move` before (U47), which its third argument says.
+Call | Fail SlotAttempt(Cursor c, int line) {
+    Take(c)
+    SkipNewlines(c)
+    word = Take(c)
+    SkipNewlines(c)
+    close = Take(c)
+    if !c.Fills.ContainsKey(word.Text) || !IsSign(close, "}") {
+        return Unsupported(line, "an `attempt` in a template of `std/` around more than the block of a use (J14)")
+    }
+
+    words = c.Words
+    words.Count = words.Count + 1
+    block = c.Given[c.Fills[word.Text] ?? 0]
+    mut given = List<Expr>()
+    match block.Items[0] {
+        Gives g => given = SlotParts(g.Value)
+        else => given = List<Expr>()
+    }
+
+    given.Add(Truth(line, true))
+    return Call(line, "attempt u{words.Count}", given)
+}
+
+List<Expr> SlotParts(Expr held) {
+    mut parts = List<Expr>()
+    match held {
+        Call k => parts = k.Args
+        else => parts = List<Expr>()
+    }
+
+    return parts
+}
+
+// J14: `retry-count` at the use, as the program runs, for a count under 1.
+Value | Fail RetryCounted(Emit e, Call c) {
+    count = Evaluate(e, c.Args[0], IntType())
+    At(e, c.Line)
+    under = Label(e)
+    counted = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sge i32 {count.Ir}, 1")}, label %{counted}, label %{under}")
+    Open(e, under)
+    Raise(e, "retry-count", c.Line)
+    Open(e, counted)
+    return Value(VoidType(), "", false)
+}
+
+// J14: a message to an actor, or a call of a function value, that the body of a `retry` can run, itself or through what it calls, is not read, as
+// the C# checker does not (`RefuseRetryMessages`); so is a function that a member takes, whose code any function value can be here.
+void | Fail RetryAsks(Emit e) {
+    mut worst = 0
+    for told, one in e.CountAt {
+        if !told.StartsWith("retries ") {
+            continue
+        }
+
+        node = NodeOf(After(told, 8))
+        for key, at in e.CountAt {
+            parts = key.Split(" ")
+            if parts.Count != 3 || NodeOf(parts[1]) != node || (worst > 0 && at >= worst) {
+                continue
+            }
+
+            if parts[0] == "asks" {
+                worst = at
+            } else if (parts[0] == "calls" || parts[0] == "attempts") && (worst == 0 || one < worst) && Asks(e, NodeOf(parts[2])) {
+                worst = one
+            }
+        }
+    }
+
+    if worst > 0 {
+        return Unsupported(worst, "a message to an actor or a call of a function value in the block of `retry`, or in what it calls (J14)")
+    }
+}
+
+// Whether the code of the number, or code it calls, sends a message or calls a function value.
+bool Asks(Emit e, int start) {
+    mut met = Map<int, int>()
+    met[start] = 1
+    mut grows = true
+    while grows {
+        grows = false
+        for key, at in e.CountAt {
+            parts = key.Split(" ")
+            if parts.Count != 3 || !met.ContainsKey(NodeOf(parts[1])) {
+                continue
+            }
+
+            if parts[0] == "asks" {
+                return true
+            }
+
+            to = NodeOf(parts[2])
+            if (parts[0] == "calls" || parts[0] == "attempts") && !met.ContainsKey(to) {
+                met[to] = 1
+                grows = true
+            }
+        }
+    }
+
+    return false
+}

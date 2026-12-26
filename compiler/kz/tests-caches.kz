@@ -1,0 +1,81 @@
+// ---- `cache` and `cached` (J16) ------------------------------------------------------------------------------------------------
+
+// The verdict on a program that declares the cache `c` from numbers to numbers on its first line.
+string Caching(string text) => Verdict("cache c<int, int> for 5min\n{text}")
+
+test "a cache's declaration, its uses and its members (J16)" {
+    check(Caching("print(cached c[1] \{ 2 })\nprint(c.Remove(1))\nc.Clear()\n") == "ok true")
+    check(Verdict("duration Life() => 5min\ncache c<string, List<int>> for Life() idle 1min max 2 + 3\nprint(cached c[\"a\"] \{ [1] })\n") == "ok true")
+    check(Caching("int F(int n) \{\n    return cached c[n] \{\n        mut m = n\n        m = m + 1\n        m\n    }\n}\ncached c[1] \{ 2 }\nprint(F(1) + cached c[2] \{ 3 })\n") == "ok true")
+    // inside the parentheses and the brackets of a header it is the form
+    check(Caching("if (cached c[1] \{ 2 }) == 2 \{\n    print(1)\n}\nfor n in [cached c[1] \{ 3 }] \{\n    print(n)\n}\n") == "ok true")
+    // each word names a variable elsewhere
+    check(Verdict("cache = [1]\ncached = cache.Count + 1\nprint(cached)\n") == "ok true")
+}
+
+test "a declaration's time to live, idle time and bound (J16)" {
+    check(Verdict("cache c<int, int>\nprint(1)\n") == "1 syntax")
+    check(Verdict("cache c<int, int> for 5\nprint(1)\n") == "1 type-mismatch" && Verdict("cache c<int, int> for null\nprint(1)\n") == "1 type-mismatch")
+    check(Verdict("cache c<int, int> for 0s\nprint(1)\n") == "1 cache-duration" && Verdict("cache c<int, int> for 1s idle 0s\nprint(1)\n") == "1 cache-duration")
+    check(Verdict("cache c<int, int> for 1s max 0\nprint(1)\n") == "1 cache-bound" && Verdict("cache c<int, int> for 1s max \"a\"\nprint(1)\n") == "1 type-mismatch")
+    check(Verdict("n = 5min\ncache c<int, int> for n\nprint(n)\n") == "2 unknown-name")
+    computed = "int Most() => 3\ncache c<int, int> for 1s max Most()\nprint(cached c[1] \{ 2 })\n"
+    check(Writes(computed, "CacheRefused") && !Writes("cache c<int, int> for 1s max 3\nprint(cached c[1] \{ 2 })\n", "call void @\"rt.common.CacheRefused"))
+}
+
+test "the types of a cache's keys and values (J16, U12, M9)" {
+    for type in ["void", "File", "Command", "() => int", "List<File>"] {
+        check(Verdict("cache c<int, {type}> for 5min\nprint(1)\n") == "1 cache-value-type")
+    }
+
+    check(Verdict("cache c<File, int> for 5min\nprint(1)\n") == "1 type-mismatch")
+    check(Verdict("class Box(mut int N)\ncache c<int, Box> for 5min\nb = cached c[1] \{ Box(2) }\nprint(b.N)\n") == "ok true")
+    check(Verdict("class Owner(string Name)\ncache c<weak Owner?, int> for 5min\nprint(1)\n") == "2 not supported")
+    check(Verdict("cache c<int, int | string> for 5min\nprint(1)\n") == "1 not supported")
+}
+
+test "a name a cache takes, and one that takes a cache's (J16, V9, F16)" {
+    check(Caching("c = 3\nprint(c)\n") == "1 redeclared" && Caching("parallel \{\n    c = 3\n    d = 4\n}\nprint(d)\n") == "1 redeclared")
+    check(Caching("cache c<int, int> for 5min\nprint(1)\n") == "2 redeclared")
+    check(Caching("int c() => 1\nprint(c())\n") == "1 redeclared" && Verdict("cache Box<int, int> for 5min\nprint(1)\n") == "1 not supported")
+    check(Caching("int F(int c) => c\nprint(F(1))\n") == "2 redeclared" && Caching("int F() \{\n    c = 3\n    return c\n}\nprint(F())\n") == "3 redeclared")
+    check(Verdict("int F() \{\n    cache c<int, int> for 5min\n    return 1\n}\nprint(F())\n") == "2 syntax")
+}
+
+test "a use that names no cache, and a cache's name elsewhere (J16)" {
+    check(Verdict("print(cached c[1] \{ 2 })\n") == "1 unknown-name" && Verdict("m = Map<int, int>()\nprint(cached m[1] \{ 2 })\n") == "2 cached-not-a-cache")
+    // K7: a member of the class hides the cache of its name
+    check(Caching("class A(int X) \{\n    pub int c() => X\n    pub int D() => cached c[1] \{ 2 }\n}\nprint(A(1).D())\n") == "4 cached-not-a-cache")
+    check(Caching("print(c)\n") == "2 syntax" && Caching("print(c.Count)\n") == "2 syntax" && Caching("c.Drop()\n") == "2 unknown-name")
+    for call in ["c.Remove()", "c.Remove(1, 2)", "c.Remove(key: 1)", "c.Clear(1)"] {
+        check(Caching("{call}\n") == "2 argument-mismatch")
+    }
+
+    check(Caching("print(c.Remove(\"a\"))\n") == "2 type-mismatch" && Caching("print(cached c[\"a\"] \{ 2 })\n") == "2 type-mismatch")
+}
+
+test "the body of a use and its value (J16)" {
+    for body in ["", "throw \"x\"", "print(2)", "n = 1"] {
+        check(Caching("print(cached c[1] \{ {body} })\n") == "2 syntax")
+    }
+
+    check(Caching("print(cached c[1])\n") == "2 syntax" && Caching("print(cached c[1] \{ \"a\" })\n") == "2 type-mismatch")
+    for jump in ["return 1", "break", "continue"] {
+        check(Caching("int F(int n) \{\n    for i in 0..<n \{\n        print(cached c[i] \{\n            if i > 1 \{\n                {jump}\n            }\n\n            7\n        })\n    }\n\n    return 1\n}\nprint(F(3))\n") == "6 cached-jump")
+    }
+
+    // a loop and a lambda inside the body have jumps of their own
+    check(Caching("print(cached c[1] \{\n    mut n = 0\n    for i in 0..9 \{\n        if i > 3 \{\n            break\n        }\n\n        n = n + i\n    }\n    f = (int x) => \{\n        return x + 1\n    }\n    f(n)\n})\n") == "ok true")
+}
+
+test "a check in the body of a use says nothing after it (N3, J16, issue 964)" {
+    found = "int? Found(int n) => n > 5 ? null : n\nx = Found(1)\n"
+    test = "    if x == null \{\n        throw \"none\"\n    }\n\n"
+    check(Caching("{found}v = cached c[1] \{\n{test}    x\n}\nprint(v)\nprint(x + 1)\n") == "12 nullable-unchecked")
+    check(Caching("{found}if x != null \{\n    v = cached c[1] \{ x + 1 }\n    print(v + x)\n}\n") == "ok true")
+}
+
+test "a case the body passes on fails its fill (J16, O3)" {
+    program = "data Missing\ncache c<int, int> for 5min\nint | Missing Load(int n) \{\n    if n > 1 \{\n        return n\n    }\n\n    return Missing\n}\nint | Missing Get(int n) => cached c[n] \{ Load(n) }\nprint(Get(1) else \{ Missing => 0 })\n"
+    check(Verdict(program) == "ok true" && Writes(program, "CacheAbandoned"))
+}

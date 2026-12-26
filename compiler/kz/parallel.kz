@@ -1,0 +1,1038 @@
+// ---- the block `parallel { ... }` (Z1 to Z8, Z15) ----------------------------------------------------------------------------------------
+
+// Z1: whether the word `parallel` at the cursor, where a statement starts, opens a block, whose `{` stands on its line; else it is a name.
+bool OpensParallel(Cursor c) => IsWord(Peek(c), "parallel") && IsSign(PeekAt(c, 1), "\{")
+
+// Z1: `parallel { ... }`, each of its statements with the names its tokens hold (NamesWritten) and those it declares at its own level (Z2).
+Stmt | Fail ParseTogether(Cursor c) {
+    word = Take(c)
+    if c.Deep > 0 {
+        return Unsupported(word.Line, "a `parallel` block in the template of a keyword (J4)")
+    }
+
+    Take(c)
+    mut items = List<Stmt>()
+    mut names = List<List<string>>()
+    mut declares = List<List<string>>()
+    mut open = true
+    while open {
+        SkipNewlines(c)
+        t = Peek(c)
+        if IsSign(t, "}") {
+            Take(c)
+            open = false
+        } else if t.Kind == Tk.End {
+            return Unsupported(t.Line, "a block that does not end")
+        } else {
+            from = c.Pos
+            s = ParseStatement(c)
+            items.Add(s)
+            mut named = List<string>()
+            NamesWritten(c.Tokens, from, c.Pos, mut named)
+            names.Add(named)
+            declares.Add(DeclaredBy(s))
+            u = Peek(c)
+            if IsSign(u, ";") {
+                return Fail(u.Line, "semicolon", "a `;` ends the statement (L5)")
+            }
+
+            if !Ends(u) && !IsSign(u, "}") {
+                return AfterStatement(u)
+            }
+        }
+    }
+
+    words = c.Words
+    words.Splits = words.Splits || items.Count > 1
+    return Together(word.Line, items, names, declares)
+}
+
+// Z2: the names a statement of the block gives a value at its own level, a `parallel` block in it among that level.
+List<string> DeclaredBy(Stmt s) {
+    mut names = List<string>()
+    match s {
+        Assign a => names.Add(a.Id)
+        Declare d => names.Add(d.Id)
+        Together t => {
+            for inner in t.Declares {
+                for id in inner {
+                    names.Add(id)
+                }
+            }
+        }
+        else => {
+        }
+    }
+
+    return names
+}
+
+// F3: the flow after the block: its end is reached where the end of each statement is, since each starts with the block.
+int TogetherFlow(Together t) {
+    mut flow = 0
+    for s in t.Items {
+        f = StatementFlow(s)
+        if f == 1 {
+            return 1
+        }
+
+        flow = Max(flow, f)
+    }
+
+    return flow
+}
+
+// Whether the code read stands in a statement of a `parallel` block itself, and not in a lambda or the block of an `attempt` inside it.
+bool InStatement(Emit e) => (e.CountAt["statement"] ?? 0) == 1
+
+// Z1: a jump that would leave the statement.
+Fail LeavesStatement(int line) => Unsupported(line, "a `return`, `break` or `continue` that leaves a statement of a `parallel` block (Z1)")
+
+// Z3: a read of a variable another statement of the block assigns.
+Fail SiblingRead(int line, string id) => Fail(line, "sibling-read", "a statement of a `parallel` block reads `{id}`, which another statement of the block assigns, while the statements run at once: read it after the block (Z3)")
+
+// The line of the first place among the names written (NamesWritten) that names the variable, 0 with none.
+int FirstNamed(List<string> names, string id) {
+    for n in names {
+        if NameWritten(n) == id {
+            return NodeOf(n.Split(" ")[0])
+        }
+    }
+
+    return 0
+}
+
+// Z3: the error of a statement whose reading failed with `f`. A name a statement after it declares is no variable there (`after`), so that a
+// read of it is `sibling-read` and no `unknown-name`; and a read of what a statement before it declared (`before`) that stands before the
+// failure is the first error. An error beside such a read on one line is one of two, and is not read.
+Fail SiblingError(Fail f, List<string> names, List<string> before, List<string> after) {
+    if f.Id == "" {
+        return f
+    }
+
+    for id in after {
+        if f.Text.Contains("`{id}`") && FirstNamed(names, id) > 0 {
+            if f.Id == "unknown-name" {
+                return SiblingRead(f.Line, id)
+            }
+
+            return Unsupported(f.Line, "an error in a statement of a `parallel` block that names what another statement declares (Z3)")
+        }
+    }
+
+    for id in before {
+        first = FirstNamed(names, id)
+        if first > 0 && first < f.Line {
+            return SiblingRead(first, id)
+        }
+
+        mut beside = 0
+        for n in names {
+            if NameWritten(n) == id && NodeOf(n.Split(" ")[0]) == f.Line {
+                beside = beside + 1
+            }
+        }
+
+        if beside > 1 || (beside == 1 && f.Id != "capture-assign") {
+            return Unsupported(f.Line, "an error on the line of a name that another statement of the `parallel` block declares (Z3)")
+        }
+    }
+
+    return f
+}
+
+// The code of a statement of a `parallel` block, and the code around it put back: the name of its function, the number of its environment's
+// type, whether a loop of it tests the deadline (Turn), the places among the variables in sight of those it takes, that state, the
+// variables it declares, and what is known not to be null where it ends.
+class Apart(string Key, int Number, bool Turns, List<int> Taken, Waits Around, List<Var> Made, Map<string, int> Shown)
+
+// Z1: a statement of the block read as a function of its own, as the C# emitter's `EmitParallelStatement` writes it: `%env` holds what it takes,
+// `%out` takes the mark that it ran to its end and the values it declares, and its result is that of the function around the block, an error
+// case of which it leaves with (Z6). Its calls and throws count under the function around it (Runs). Z15: where a loop of it has a turn
+// (Turn), it is written twice from one text, without a test and, as `.bounded`, with the test of the flag `%stop` at each turn.
+Apart | Fail StatementCode(Emit e, Stmt item, List<string> names, List<string> before, List<string> after, List<string> moved, Type result) {
+    line = StatementLine(item)
+    depth = e.Depth
+    inFunction = e.InFunction
+    gone = e.Gone
+    flag = e.CountAt["statement"] ?? 0
+    cached = e.CountAt["cached loops"] ?? 0
+    outer = Aside(e)
+    e.InFunction = inFunction
+    e.Gone = gone
+    e.Depth = depth - 1 // Z2: the block is no scope, so that a name of the top-level code's outermost level is one here too (F16)
+    e.CountAt["statement"] = 1
+    e.CountAt["cached loops"] = 0
+    e.GuardedCount = e.GuardedCount + 1
+    number = e.GuardedCount
+    name = "{e.Traced}.parallel"
+    key = "f.{name}.{OwnLine(e.Files, line)}.{number}"
+    start = e.Metadata.Bytes.Count
+    debug = Subprogram(e, name, key, line)
+    scope = e.Scope
+    Push(e)
+    for id in moved {
+        BindRegion(e, e.Vars[Find(e, id)], List<string>(), line) // Z5: the statement holds alone what it takes with `move`
+    }
+
+    EmitStatement(e, item, "", "") else {
+        Fail f => return SiblingError(f, names, before, after)
+    }
+    SiblingsUnread(outer, names, before)
+
+    mut slots = Map<string, string>()
+    for i in 0..<outer.Inner.Count {
+        inner = outer.Inner[i]
+        slots[inner.Slot] = outer.Vars[outer.From[i]].Slot
+    }
+
+    mut made = List<Var>()
+    for v in e.Vars {
+        if v.Live && v.Id != "" && v.Depth == e.Depth {
+            if IsVector(v.Type) {
+                return Unsupported(v.Line, "a statement of a `parallel` block that declares a variable of a vector type (R18)")
+            }
+
+            made.Add(v)
+            slots[v.Slot] = v.Slot
+        }
+    }
+
+    mut shown = Map<string, int>()
+    for k, kind in e.Known {
+        root = k.Split(".")[0]
+        slot = slots[root] ?? ""
+        if slot != "" && !CallEnds(kind) {
+            shown["{slot}{After(k, root.Bytes.Count)}"] = kind
+        }
+    }
+
+    values = ValuesIr(made)
+    for j in 0..<made.Count {
+        v = made[j]
+        held = Got(e, "load {Ir(v.Type)}, ptr {v.Slot}")
+        Line(e, "  store {Ir(v.Type)} {held}, ptr {Got(e, "getelementptr {values}, ptr %out, i32 0, i32 {j + 1}")}")
+        v.Live = false
+        e.VarAt.Remove(v.Id)
+    }
+
+    Pop(e)
+    Line(e, "  store i1 true, ptr %out")
+    if result == VoidType() {
+        Line(e, "  ret void")
+    } else {
+        Line(e, "  ret {Ir(result)} zeroinitializer")
+    }
+
+    mut reached = Map<string, int>()
+    for id in Captured("{e.Allocas}{e.Body}") {
+        reached[id] = 1
+    }
+
+    mut taken = List<int>()
+    mut places = ""
+    for i in 0..<outer.Inner.Count {
+        inner = outer.Inner[i]
+        if inner.Read {
+            source = outer.Vars[outer.From[i]]
+            source.Read = true
+        }
+
+        if IsTaken(inner) && reached.ContainsKey(inner.Slot) {
+            if IsVector(inner.Type) {
+                return Unsupported(line, "a statement of a `parallel` block that takes a variable of a vector type (R18)")
+            }
+
+            if before.Contains(inner.Id) {
+                return Unsupported(line, "a statement of a `parallel` block that takes what another statement declares in a way this compiler does not name (Z3)")
+            }
+
+            places = "{places}  {inner.Slot} = getelementptr %\"stage1.env.{number}\", ptr %env, i32 0, i32 {taken.Count}\n"
+            taken.Add(i)
+        }
+    }
+
+    allocas = "{places}{e.Allocas}"
+    body = e.Body
+    turns = body.Contains("  ;turn ")
+    e.Allocas = allocas
+    if turns {
+        e.Body = TurnsLeft(body)
+    }
+
+    Close(e, "define internal {Ir(result)} @\"{key}\"(ptr %env, ptr %out) uwtable{e.Rt.Probe}{debug} \{")
+    if turns {
+        nodes = NodesAgain(e, start, scope, key)
+        mut own = ""
+        if scope >= 0 {
+            own = " !dbg {nodes["!{scope}"] ?? ""}"
+        }
+
+        e.Allocas = allocas
+        e.Body = TurnsTested(body, nodes)
+        Close(e, "define internal {Ir(result)} @\"{key}.bounded\"(ptr %env, ptr %out, ptr %stop) uwtable{e.Rt.Probe}{own} \{")
+    }
+
+    e.CountAt["statement"] = flag
+    e.CountAt["cached loops"] = cached
+    Back(e, outer)
+    return Apart(key, number, turns, taken, outer, made, shown)
+}
+
+// Z3: a statement that ran through the reading and read a variable a statement before it declares, at the first place that names one.
+void | Fail SiblingsUnread(Waits outer, List<string> names, List<string> before) {
+    mut line = 0
+    mut name = ""
+    for v in outer.Inner {
+        if v.Read && before.Contains(v.Id) {
+            at = FirstNamed(names, v.Id)
+            if at == 0 {
+                return Unsupported(v.Line, "a read of `{v.Id}` in another statement of its `parallel` block that this compiler finds no name of (Z3)")
+            }
+
+            if line == 0 || at < line {
+                line = at
+                name = v.Id
+            }
+        }
+    }
+
+    if line > 0 {
+        return SiblingRead(line, name)
+    }
+}
+
+// Z2: the values of a statement, the mark that it ran to its end and those it declares.
+string ValuesIr(List<Var> made) {
+    mut parts = ["i1"]
+    for v in made {
+        parts.Add(Ir(v.Type))
+    }
+
+    return "\{ {string.Join(", ", parts)} }"
+}
+
+// ---- the two copies of a statement's code (Z15) ------------------------------------------------------------------------------------------
+
+// Z15: a turn of a loop at the line, where the code of a statement stops once the deadline of the `within` block that bounds it passed: a
+// line that the copy without a test leaves out (TurnsLeft) and the other holds behind a load of the statement's flag (TurnsTested); nothing in
+// other code.
+void Turn(Emit e, int line) {
+    if InStatement(e) && e.Outlined == 0 {
+        At(e, line)
+        Line(e, "  ;turn call void {Fn(e, "rt.common.ParallelTurn.")}({Site(e, line)})")
+    }
+}
+
+// Z15: the label a turn of a loop goes back to its head by, a `continue` among them: in the code of a statement a block of its own (Turned),
+// else the head.
+string TurnLabel(Emit e, string head) => InStatement(e) && e.Outlined == 0 ? Label(e) : head
+
+// Z15: the block of TurnLabel, where it is not the head, which the caller goes on from.
+void Turned(Emit e, string turn, string head, int line) {
+    if turn != head {
+        Line(e, "  br label %{turn}")
+        Open(e, turn)
+        Turn(e, line)
+    }
+}
+
+// The text of a statement's code without its turns.
+string TurnsLeft(string body) {
+    mut out = ""
+    for line in body.Split("\n") {
+        if line != "" && !line.StartsWith("  ;turn ") {
+            out = "{out}{line}\n"
+        }
+    }
+
+    return out
+}
+
+// Z15: the text of a statement's code with the test at each turn, an atomic load, since the timer's thread writes the flag, and the call that
+// raises `call-timeout` behind it; the line tables' places are those of the second copy (`nodes`).
+string TurnsTested(string body, Map<string, string> nodes) {
+    mut out = ""
+    mut n = 0
+    for line in body.Split("\n") {
+        if line == "" {
+            continue
+        }
+
+        mut text = line
+        parts = line.Split(", !dbg ")
+        if parts.Count == 2 {
+            node = nodes[parts[1]] ?? parts[1]
+            text = "{parts[0]}, !dbg {node}"
+        }
+
+        if line.StartsWith("  ;turn ") {
+            n = n + 1
+            out = "{out}  %stop.{n} = load atomic i64, ptr %stop monotonic, align 8\n  %stopped.{n} = icmp ne i64 %stop.{n}, 0\n  br i1 %stopped.{n}, label %turn.{n}, label %on.{n}\nturn.{n}:\n  {After(text, 8)}\n  br label %on.{n}\non.{n}:\n"
+        } else {
+            out = "{out}{text}\n"
+        }
+    }
+
+    return out
+}
+
+// In a test build, the nodes of the line tables of a statement's code made again for its second copy, whose function is another: each node
+// written since `start` that stands in the scope of the first, with the one that takes its place.
+Map<string, string> NodesAgain(Emit e, int start, int scope, string key) {
+    mut nodes = Map<string, string>()
+    if scope < 0 {
+        return nodes
+    }
+
+    for line in After(e.Metadata, start).Split("\n") {
+        id = line.Split(" ")[0]
+        if id == "" {
+            continue
+        }
+
+        node = After(line, id.Bytes.Count + 3)
+        if id == "!{scope}" {
+            nodes[id] = "!{Metadata(e, node.Replace("linkageName: \"{key}\"", "linkageName: \"{key}.bounded\""))}"
+        } else if node.StartsWith("!DILexicalBlockFile(scope: !{scope},") {
+            own = nodes["!{scope}"] ?? ""
+            nodes[id] = "!{Metadata(e, node.Replace("(scope: !{scope},", "(scope: {own},"))}"
+        } else if node.StartsWith("!DILocation(") {
+            tail = node.Split("scope: ")[1]
+            of = tail.Substring(0, tail.Bytes.Count - 1)
+            own = nodes[of] ?? ""
+            if own != "" {
+                nodes[id] = "!{Metadata(e, node.Replace("scope: {of})", "scope: {own})"))}"
+            }
+        }
+    }
+
+    return nodes
+}
+
+// ---- what a statement takes (Z5) ---------------------------------------------------------------------------------------------------------
+
+// Z5: a statement that names a member of the type around the block by its name alone, or runs `check`, is not read.
+void | Fail Nameable(Emit e, List<string> names) {
+    for n in names {
+        id = NameWritten(n)
+        line = NodeOf(n.Split(" ")[0])
+        if Find(e, id) < 0 && IsMember(e, id) {
+            return Unsupported(line, "a statement of a `parallel` block that names `{id}`, a member of `{e.Class}` (Z5)")
+        }
+
+        if Find(e, id) >= 0 && IsState(e.Vars[Find(e, id)]) {
+            return Unsupported(line, "a statement of a `parallel` block that names state outside a function (Z5, R13)")
+        }
+    }
+}
+
+// Z5: the variables from around the block that a statement takes with `move`, each held to what an earlier `move` ended.
+List<string> | Fail StatementMoves(Emit e, List<string> names) {
+    mut moved = List<string>()
+    for n in names {
+        id = NameWritten(n)
+        at = Find(e, id)
+        if !n.EndsWith("?{id}") || at < 0 || moved.Contains(id) {
+            continue
+        }
+
+        v = e.Vars[at]
+        if v.Kind == 2 || IsWeak(v.Type) {
+            return Unsupported(NodeOf(n.Split(" ")[0]), "`move` in a statement of a `parallel` block of the variable of a loop, whose list holds the instance too, or of a `weak` variable (Z5, U12)")
+        }
+
+        for m in names {
+            if NameWritten(m) == id {
+                Unended(e, v, NodeOf(m.Split(" ")[0]))
+            }
+        }
+
+        moved.Add(id)
+    }
+
+    return moved
+}
+
+// Z5, U12: the variables a statement takes held to what crosses into its heap, in the order they are first read, an error before what is not read.
+void | Fail StatementTakes(Emit e, Apart part, List<string> names, int line) {
+    mut limit = Fail(0, "", "")
+    mut seen = Map<string, int>()
+    for n in names {
+        id = NameWritten(n)
+        for i in part.Taken {
+            v = part.Around.Inner[i]
+            if v.Id != id || seen.ContainsKey(id) {
+                continue
+            }
+
+            seen[id] = 1
+            wrong = Untakable(e, v, names)
+            if wrong.Id != "" {
+                return wrong
+            }
+
+            if limit.Line == 0 {
+                limit = wrong
+            }
+        }
+    }
+
+    if limit.Line != 0 {
+        return limit
+    }
+
+    if seen.Count < part.Taken.Count {
+        return Unsupported(line, "a statement of a `parallel` block that names `this`, or takes a variable this compiler finds no name of (Z5)")
+    }
+}
+
+// Z5: what keeps the variable from the statement, an error of line 0 where it crosses.
+Fail Untakable(Emit e, Var v, List<string> names) {
+    first = FirstNamed(names, v.Id)
+    mut bare = 0
+    for n in names {
+        if NameWritten(n) == v.Id && !n.EndsWith("?{v.Id}") && !n.EndsWith("!{v.Id}") && bare == 0 {
+            bare = NodeOf(n.Split(" ")[0])
+        }
+    }
+
+    mut walked = Map<string, int>()
+    mut found = List<string>()
+    Crossing(e, v.Type, mut walked, mut found)
+    for kind in ["pointer", "word", "never", "limit"] {
+        for part in found {
+            if !part.StartsWith(kind) || (kind == "word" && bare == 0) {
+                continue
+            }
+
+            if kind == "word" {
+                return Fail(bare, "capture-needs-word", "a statement of a `parallel` block takes `{v.Id}`, which reaches an instance of{After(part, 4)}, only with `copy` before it, for a deep copy, or with `move` before it, which hands it the instance and ends the variable at the block (Z5, U12)")
+            }
+
+            if kind == "pointer" {
+                return Unsupported(first, "a statement of a `parallel` block that takes `{v.Id}`, which reaches a pointer or a view (Z5, U12)")
+            }
+
+            return Unsupported(first, "`{v.Id}`, with{After(part, kind.Bytes.Count)} in it, taken by a statement of a `parallel` block (Z5, U12)")
+        }
+    }
+
+    return Fail(0, "", "")
+}
+
+// Z5: a variable a statement takes with `move` is its own alone, so that a read of it in a statement before it, which runs beside it, is
+// `used-after-move`; one after it is a read of what a `move` ended (Unended).
+void | Fail TakenAlone(Together t, List<Launched> started, List<string> moved, List<string> names) {
+    for id in moved {
+        mut at = 0
+        for n in names {
+            if at == 0 && n.EndsWith(" ?{id}") {
+                at = NodeOf(n.Split(" ")[0])
+            }
+        }
+
+        for k in 0..<started.Count {
+            s = started[k]
+            if s.Took.Contains(id) && !s.Moved.Contains(id) {
+                return Fail(FirstNamed(t.Names[k], id), "used-after-move", "`{id}` is used in a statement of a `parallel` block, and `move {id}` at line {at} hands it to another statement, which alone takes it; `copy` in place of that `move` keeps `{id}` (Z5, U12)")
+            }
+        }
+    }
+}
+
+// ---- the block run (Z1, Z6, Z7) ----------------------------------------------------------------------------------------------------------
+
+// A statement once queued: the two words of its child's reference, its reply in the frame, the IR types of the reply and of its values, its message, its heap, its line, the names of
+// the variables it took and of those it took with `move`, and the variables it declares, in the code around the block.
+class Launched(string Child, string Reply, string Answer, string Values, string Message, string Heap, int Line, List<string> Took, List<string> Moved, mut List<Var> Made)
+
+// Z1: the message of a statement, a message's seven words (MessageIr), what the statement takes, in its heap, and that heap.
+string StatementIr() => "\{ ptr, ptr, ptr, i64, i64, i64, i64, ptr, ptr }"
+
+// Z1, Z6, Z15: the reply of a statement: an `attempt`'s to the message of the crash (AttemptReply), the reply of the statement after it, the
+// statement's message, the mark that the block's deadline stopped it, which the runtime reads and writes at bytes 96, 104 and 112, the
+// error case it left with, a byte where the function around the block gives none, and its values.
+string StatementReply(Type result, string values) => "\{ i32, ptr, i64, ptr, ptr, i64, ptr, i64, i64, ptr, ptr, ptr, ptr, ptr, i64, {(result == VoidType() ? "i8" : Ir(result))}, {values} }"
+
+// Z1 to Z7: the block, as the C# emitter's `EmitParallel` writes it: each statement's child made, what it takes copied into a heap of its
+// own, and its message queued, before the first wait; then each waited for in the order they are written. Where one did not end, the first
+// in that order raises its crash (Z7); else the code takes over their heaps, the error case of the first that gave one leaves the function (Z6),
+// and what each declared stands in variables of the code (Z2). What a statement takes with `move` is copied too, and its variable emptied.
+void | Fail EmitTogether(Emit e, Together t) {
+    if t.Items.Count == 0 {
+        return
+    }
+
+    if e.Drafting != "" || e.Bound.Count > 0 {
+        return Unsupported(t.Line, "a `parallel` block in generic code (Z1)")
+    }
+
+    if e.Outlined > 0 || NewGuards(e).Count > 0 || e.Raw > 0 || e.Building || e.Making || e.Initializing >= 0 {
+        return Unsupported(t.Line, "a `parallel` block in a `raw` block, in code a test of a class of instructions guards, in a constructor or in the value of a field (Z1)")
+    }
+
+    mut result = VoidType()
+    if e.InFunction && e.Returns != NoType() && IsUnnamed(e, e.Returns) && !IsNullable(e, e.Returns) {
+        result = e.Returns // Z6: the function's error cases leave through the block
+    }
+
+    if !e.CountAt.ContainsKey("parallel name") {
+        e.CountAt["parallel name"] = 1
+        Global(e, "@\"stage1.parallel.name\" = private unnamed_addr constant %kz.str {Constant(e, "parallel")}\n")
+    }
+
+    At(e, t.Line)
+    now = Got(e, "call i64 {Fn(e, "rt.common.ParallelNow.")}()")
+    stop = Got(e, "call i64 {Fn(e, "rt.common.ParallelDeadline.")}()")
+    bounded = Got(e, "icmp ne i64 {stop}, 0")
+    ran = e.Ran
+    mut before = List<string>()
+    mut shown = Map<string, int>()
+    mut started = List<Launched>()
+    for i in 0..<t.Items.Count {
+        names = t.Names[i]
+        line = StatementLine(t.Items[i])
+        Nameable(e, names)
+        moved = StatementMoves(e, names)
+        part = StatementCode(e, t.Items[i], names, before, DeclaredAfter(e, t, i), moved, result)
+        At(e, t.Line)
+        StatementTakes(e, part, names, line)
+        TakenAlone(t, started, moved, names)
+        AttemptEnds(e, names, moved)
+        s = StatementQueued(e, part, moved, result, stop, line)
+        if i > 0 {
+            last = started[i - 1]
+            // the reply after the one before it, which a fall of the code that waits on that one takes off its message too
+            Line(e, "  store ptr {s.Reply}, ptr {MessageField(e, last.Answer, last.Reply, 12)}")
+        }
+
+        StatementSent(e, s, t.Line, bounded, now)
+        mut slots = Map<string, string>()
+        for v in part.Made {
+            slot = Declared(e, v.Id, v.Type, v.Mut, 0, v.Line)
+            slots[v.Slot] = slot
+            own = e.Vars[e.Vars.Count - 1]
+            own.Read = v.Read
+            s.Made.Add(own)
+            before.Add(v.Id)
+            if HasMoves(e) {
+                BindRegion(e, own, List<string>(), v.Line)
+            }
+        }
+
+        for k, kind in part.Shown {
+            root = k.Split(".")[0]
+            shown["{slots[root] ?? root}{After(k, root.Bytes.Count)}"] = kind
+        }
+
+        started.Add(s)
+    }
+
+    for s in started {
+        for v in s.Made {
+            v.Live = false // nothing stands in its place before the statement's value does
+        }
+    }
+
+    into = StatementsWaited(e, started, t.Line, stop, bounded)
+    for s in started {
+        Line(e, "  call void {Fn(e, "std.HeapTake.")}(ptr {into}, ptr {s.Heap})")
+    }
+
+    StatementsLeft(e, started, result)
+    for s in started {
+        values = MessageField(e, s.Answer, s.Reply, 16)
+        for j in 0..<s.Made.Count {
+            v = s.Made[j]
+            held = Got(e, "load {Ir(v.Type)}, ptr {Got(e, "getelementptr {s.Values}, ptr {values}, i32 0, i32 {j + 1}")}")
+            Line(e, "  store {Ir(v.Type)} {held}, ptr {v.Slot}")
+            v.Live = true
+        }
+    }
+
+    if e.Ran > ran {
+        Unchangeable(e) // N9: a call of a statement ran
+    }
+
+    for k, kind in shown {
+        e.Known[k] = kind // N3: every statement ran to its end, so that what each shows there holds
+    }
+}
+
+// Z3: the names the statements after the one at `i` declare and it does not, none of which names a variable or a function here.
+List<string> DeclaredAfter(Emit e, Together t, int i) {
+    mut after = List<string>()
+    first = i + 1
+    for k in first..<t.Items.Count {
+        for id in t.Declares[k] {
+            if !t.Declares[i].Contains(id) && !after.Contains(id) && Find(e, id) < 0 && FindFunction(e, id) < 0 {
+                after.Add(id)
+            }
+        }
+    }
+
+    return after
+}
+
+// Z1, Z5: a statement's child and its heap, what it takes copied into that heap, its message in the child's heap and its reply in the frame.
+Launched | Fail StatementQueued(Emit e, Apart part, List<string> moved, Type result, string stop, int line) {
+    mut types = List<Type>()
+    mut values = List<Value>()
+    mut took = List<string>()
+    mut kinds = ""
+    for i in part.Taken {
+        v = part.Around.Vars[part.Around.From[i]]
+        types.Add(v.Type)
+        values.Add(Value(v.Type, Got(e, "load {Ir(v.Type)}, ptr {v.Slot}"), false))
+        took.Add(v.Id)
+        kinds = "{kinds}\n{TypeName(v.Type)}"
+    }
+
+    mut given = List<string>()
+    for type in types {
+        given.Add(Ir(type))
+    }
+
+    env = "%\"stage1.env.{part.Number}\""
+    Global(e, "{env} = type \{ {string.Join(", ", given)} }\n")
+    heap = Got(e, "call ptr {Fn(e, "rt.common.ParallelHeapNew.")}()")
+    child = Got(e, "call ptr {Fn(e, "rt.common.ParallelNew.")}(ptr @\"stage1.parallel.name\", i64 {stop})")
+    words = ReferenceWords(e, ReferenceTo(e, NoType(), child).Ir)
+    ir = StatementIr()
+    childHeap = Got(e, "load ptr, ptr {Got(e, "getelementptr i8, ptr {child}, i64 -64")}")
+    message = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr {childHeap}, i64 {StructSize(e, ir)})")
+    mut block = "null"
+    if types.Count > 0 {
+        count = CountedAmong(e, types)
+        mut session = ""
+        if count > 0 {
+            session = Session(e, heap, count)
+        }
+
+        crossed = CrossedAll(e, values, session)
+        block = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr {heap}, i64 {StructSize(e, env)})")
+        for k in 0..<types.Count {
+            Line(e, "  store {Ir(types[k])} {crossed[k].Ir}, ptr {MessageField(e, env, block, k)}")
+            v = part.Around.Vars[part.Around.From[part.Taken[k]]]
+            if moved.Contains(v.Id) {
+                Emptied(e, v, values[k], line)
+            }
+        }
+    }
+
+    mut declared = ""
+    for v in part.Made {
+        declared = "{declared}\n{TypeName(v.Type)}"
+    }
+
+    run = StatementHelper(e, "parallel.run.{part.Number}\n{part.Key}\n{(part.Turns ? 1 : 0)}\n{TypeName(result)}\n{part.Made.Count}{declared}{kinds}")
+    Global(e, "@\"stage1.parallel.table.{part.Number}\" = private unnamed_addr constant [3 x ptr] [ptr {run}, ptr {StatementHelper(e, "parallel.copy")}, ptr {StatementHelper(e, "parallel.drop")}]\n")
+    Line(e, "  store ptr @\"stage1.parallel.table.{part.Number}\", ptr {MessageField(e, ir, message, 1)}")
+    Line(e, "  store ptr null, ptr {MessageField(e, ir, message, 6)}")
+    Line(e, "  store ptr {block}, ptr {MessageField(e, ir, message, 7)}")
+    Line(e, "  store ptr {heap}, ptr {MessageField(e, ir, message, 8)}")
+    held = ValuesIr(part.Made)
+    answer = StatementReply(result, held)
+    reply = NewSlot(e, answer)
+    Line(e, "  store i32 0, ptr {reply}")
+    Line(e, "  store ptr {Got(e, "call ptr {Fn(e, "std.HeapCurrent.")}()")}, ptr {MessageField(e, answer, reply, 10)}")
+    Line(e, "  store ptr null, ptr {MessageField(e, answer, reply, 11)}")
+    Line(e, "  store ptr null, ptr {MessageField(e, answer, reply, 12)}")
+    Line(e, "  store ptr {message}, ptr {MessageField(e, answer, reply, 13)}")
+    Line(e, "  store i64 0, ptr {MessageField(e, answer, reply, 14)}")
+    Line(e, "  call void {Fn(e, "rt.common.ReplyWaiter.")}(ptr {reply})")
+    Line(e, "  store ptr {reply}, ptr {MessageField(e, ir, message, 2)}")
+    return Launched(words, reply, answer, held, message, heap, line, took, moved, List<Var>())
+}
+
+// Z1, Z15: the statement's message queued with the one clock the block read; a deadline that passed raises at the block's line, and where
+// none bounds the block the statement's names a refusal.
+void StatementSent(Emit e, Launched s, int block, string bounded, string now) {
+    file = FileAt(e, block)
+    own = FileAt(e, s.Line)
+    mut named = file
+    if own != file {
+        named = Got(e, "select i1 {bounded}, %kz.str {file}, %kz.str {own}")
+    }
+
+    line = Got(e, "select i1 {bounded}, i32 {OwnLine(e.Files, block)}, i32 {OwnLine(e.Files, s.Line)}")
+    Line(e, "  call void {Fn(e, "rt.common.ParallelQueued.")}({s.Child}, ptr {s.Message}, %kz.str {named}, i32 {line}, i64 {now})")
+}
+
+// Z1, Z7, Z15: each statement waited for at its line, and the heap the code runs in, where every one ended. Where one did not, the heap of each
+// that ended is taken over and every other freed, and the first in the written order raises: its crash, or at the block's line the deadline
+// that stopped it, a child that is gone, or a message its deadline dropped.
+string StatementsWaited(Emit e, List<Launched> started, int block, string stop, string bounded) {
+    mut kinds = List<string>()
+    for s in started {
+        At(e, s.Line)
+        kinds.Add(Got(e, "call i32 {Fn(e, "rt.common.ParallelWaited.")}(ptr {s.Reply}, ptr {s.Message}, {Site(e, s.Line)})"))
+    }
+
+    At(e, block)
+    into = Got(e, "call ptr {Fn(e, "std.HeapCurrent.")}()")
+    mut failed = "false"
+    for kind in kinds {
+        other = Got(e, "icmp ne i32 {kind}, 1")
+        failed = Got(e, "or i1 {failed}, {other}")
+    }
+
+    fell = Label(e)
+    ran = Label(e)
+    Line(e, "  br i1 {failed}, label %{fell}, label %{ran}")
+    Open(e, fell)
+    for i in 0..<started.Count {
+        took = Label(e)
+        freed = Label(e)
+        done = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp eq i32 {kinds[i]}, 1")}, label %{took}, label %{freed}")
+        Open(e, took)
+        Line(e, "  call void {Fn(e, "std.HeapTake.")}(ptr {into}, ptr {started[i].Heap})")
+        Line(e, "  br label %{done}")
+        Open(e, freed)
+        Line(e, "  call void {Fn(e, "std.HeapFree.")}(ptr {started[i].Heap})")
+        Line(e, "  br label %{done}")
+        Open(e, done)
+    }
+
+    for i in 0..<started.Count {
+        s = started[i]
+        raise = Label(e)
+        on = Label(e)
+        crashed = Label(e)
+        ended = Label(e)
+        At(e, s.Line)
+        Line(e, "  br i1 {Got(e, "icmp eq i32 {kinds[i]}, 1")}, label %{on}, label %{raise}")
+        Open(e, raise)
+        Line(e, "  br i1 {Got(e, "icmp eq i32 {kinds[i]}, 2")}, label %{crashed}, label %{ended}")
+        Open(e, crashed)
+        crash = Got(e, "load ptr, ptr {MessageField(e, s.Answer, s.Reply, 11)}")
+        mark = Got(e, "load i64, ptr {MessageField(e, s.Answer, s.Reply, 14)}")
+        stopped = Label(e)
+        own = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp ne i64 {mark}, 0")}, label %{stopped}, label %{own}")
+        Open(e, stopped)
+        Line(e, "  call void {Fn(e, "rt.common.PendingLeft.")}(ptr {crash})")
+        PastDeadline(e, stop, block)
+        At(e, s.Line)
+        Open(e, own)
+        Line(e, "  call void {Fn(e, "rt.common.ParallelCrashed.")}(ptr {crash})")
+        Line(e, "  unreachable")
+        Open(e, ended)
+        lost = Label(e)
+        late = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp eq i32 {kinds[i]}, 3")}, label %{lost}, label %{late}")
+        Open(e, lost)
+        Raise(e, "actor-gone", s.Line)
+        Open(e, late)
+        dropped = Label(e)
+        unbounded = Label(e)
+        Line(e, "  br i1 {bounded}, label %{dropped}, label %{unbounded}")
+        Open(e, dropped)
+        PastDeadline(e, stop, block)
+        At(e, s.Line)
+        Open(e, unbounded)
+        Raise(e, "call-timeout", s.Line)
+        Open(e, on)
+    }
+
+    Line(e, "  unreachable")
+    At(e, block)
+    Open(e, ran)
+    return into
+}
+
+// Z15: `call-timeout` at the block's line, where the deadline of the block stopped a statement.
+void PastDeadline(Emit e, string stop, int line) {
+    At(e, line)
+    Line(e, "  call void {Fn(e, "rt.common.TimedOut.")}(i64 {stop}, {Site(e, line)})")
+    Line(e, "  unreachable")
+}
+
+// Z6: the error case of the first statement in the written order that gave one leaves the function around the block, once the values of every
+// other statement that ran to its end, and the error cases of those after it, are let go of.
+void StatementsLeft(Emit e, List<Launched> started, Type result) {
+    if result == VoidType() {
+        return
+    }
+
+    mut ends = List<string>()
+    for s in started {
+        ends.Add(Got(e, "load i1, ptr {MessageField(e, s.Answer, s.Reply, 16)}"))
+    }
+
+    line = e.Here
+    for i in 0..<started.Count {
+        s = started[i]
+        leave = Label(e)
+        on = Label(e)
+        Line(e, "  br i1 {ends[i]}, label %{on}, label %{leave}")
+        Open(e, leave)
+        At(e, s.Line)
+        for k in 0..<started.Count {
+            if k != i {
+                StatementLetGo(e, started[k], ends[k], result, k > i)
+            }
+        }
+
+        gave = Got(e, "load {Ir(result)}, ptr {MessageField(e, s.Answer, s.Reply, 15)}")
+        Leaving(e, 0, 0)
+        Returned(e, "{Ir(result)} {gave}")
+        At(e, line)
+        Open(e, on)
+    }
+}
+
+// Z6: what a statement gave, let go of: where it ran to its end the values it declared, else, where it is asked for, its error case.
+void StatementLetGo(Emit e, Launched s, string ended, Type result, bool failing) {
+    values = Label(e)
+    left = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {ended}, label %{values}, label %{left}")
+    Open(e, values)
+    held = MessageField(e, s.Answer, s.Reply, 16)
+    for j in 0..<s.Made.Count {
+        type = s.Made[j].Type
+        if Counted(e, type) {
+            Released(e, Value(type, Got(e, "load {Ir(type)}, ptr {Got(e, "getelementptr {s.Values}, ptr {held}, i32 0, i32 {j + 1}")}"), false))
+        }
+    }
+
+    Line(e, "  br label %{done}")
+    Open(e, left)
+    if failing && Counted(e, result) {
+        Released(e, Value(result, Got(e, "load {Ir(result)}, ptr {MessageField(e, s.Answer, s.Reply, 15)}"), false))
+    }
+
+    Line(e, "  br label %{done}")
+    Open(e, done)
+}
+
+// ---- the functions of a statement's message ----------------------------------------------------------------------------------------------
+
+// A function of a statement's message by its key: `parallel.copy`, `parallel.drop`, and for each statement `parallel.run.` and its number, whose
+// key holds, each on a line of its own, the name of its code, whether that has a second copy, its result, the count of the values it
+// declares, their types and those of what it takes.
+string StatementHelper(Emit e, string key) {
+    if !e.CountAt.ContainsKey(key) {
+        e.CountAt[key] = e.Others.Count
+        e.Others.Add(key)
+    }
+
+    return "@\"stage1.{key.Split("\n")[0]}\""
+}
+
+// The body of a function of StatementHelper. `parallel.copy` makes the message again in the heap `%a1`, its words as they are, since what the
+// statement takes stands in the statement's heap; `parallel.drop` frees one unrun, and nothing of that heap, which the code around the block
+// frees (Z1); `parallel.run.` runs the statement (StatementRun).
+void StatementBody(Emit e, string key) {
+    ir = StatementIr()
+    if key == "parallel.copy" {
+        into = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr %a1, i64 {StructSize(e, ir)})")
+        Line(e, "  store {ir} {Got(e, "load {ir}, ptr %a0")}, ptr {into}")
+        Line(e, "  store ptr null, ptr {into}")
+        Line(e, "  ret ptr {into}")
+        Close(e, "define internal ptr @\"stage1.parallel.copy\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if key == "parallel.drop" {
+        Line(e, "  call void {Fn(e, "std.Free.")}(ptr %a0, i64 {StructSize(e, ir)})")
+        Line(e, "  ret void")
+        Close(e, "define internal void @\"stage1.parallel.drop\"(ptr %a0) \{")
+        return
+    }
+
+    StatementRun(e, key.Split("\n"))
+    Close(e, "define internal void @\"stage1.{key.Split("\n")[0]}\"(ptr %a0, ptr %a1) \{")
+}
+
+// Z1: the statement run on the message `%a1` in the child of the state `%a0`: its code called in the statement's heap, the copy with the test where
+// a deadline gives the statement a flag (Z15), what it took let go of, the children of the child ended (U13), and the case it left with
+// and its values given to the reply as they are, since the code around the block takes over their heap; where that code fell, the heap freed.
+void StatementRun(Emit e, List<string> parts) {
+    ir = StatementIr()
+    code = parts[1]
+    result = KeyType(e, parts[3])
+    count = NodeOf(parts[4])
+    mut held = ["i1"]
+    mut types = List<Type>()
+    for i in 5..<parts.Count {
+        if i < 5 + count {
+            held.Add(Ir(KeyType(e, parts[i])))
+        } else {
+            types.Add(KeyType(e, parts[i]))
+        }
+    }
+
+    values = "\{ {string.Join(", ", held)} }"
+    env = "%\"stage1.env.{After(parts[0], 13)}\""
+    block = Got(e, "load ptr, ptr {MessageField(e, ir, "%a1", 7)}")
+    heap = Got(e, "load ptr, ptr {MessageField(e, ir, "%a1", 8)}")
+    out = NewSlot(e, values)
+    mut outcome = ""
+    if result != VoidType() {
+        outcome = NewSlot(e, Ir(result))
+    }
+
+    Line(e, "  store i1 false, ptr {out}")
+    before = Got(e, "call ptr {Fn(e, "std.HeapUse.")}(ptr {heap})")
+    if parts[2] == "1" {
+        stop = Got(e, "call ptr {Fn(e, "rt.common.StatementFlag.")}()")
+        tested = Label(e)
+        free = Label(e)
+        ran = Label(e)
+        Line(e, "  br i1 {Got(e, "icmp ne ptr {stop}, null")}, label %{tested}, label %{free}")
+        Open(e, tested)
+        StatementCalled(e, result, "@\"{code}.bounded\"(ptr {block}, ptr {out}, ptr {stop})", outcome)
+        Line(e, "  br label %{ran}")
+        Open(e, free)
+        StatementCalled(e, result, "@\"{code}\"(ptr {block}, ptr {out})", outcome)
+        Line(e, "  br label %{ran}")
+        Open(e, ran)
+    } else {
+        StatementCalled(e, result, "@\"{code}\"(ptr {block}, ptr {out})", outcome)
+    }
+
+    for k in 0..<types.Count {
+        if Counted(e, types[k]) {
+            Released(e, Value(types[k], Got(e, "load {Ir(types[k])}, ptr {MessageField(e, env, block, k)}"), false))
+        }
+    }
+
+    if types.Count > 0 {
+        Line(e, "  call void {Fn(e, "std.Free.")}(ptr {block}, i64 {StructSize(e, env)})")
+    }
+
+    Got(e, "call ptr {Fn(e, "std.HeapUse.")}(ptr {before})")
+    Line(e, "  call void {Fn(e, "rt.common.ChildrenEnded.")}(ptr %a0)")
+    reply = Got(e, "call ptr {Fn(e, "rt.common.ReplyTaken.")}(ptr %a1)")
+    answered = Label(e)
+    dropped = Label(e)
+    joined = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ne ptr {reply}, null")}, label %{answered}, label %{dropped}")
+    Open(e, dropped)
+    Line(e, "  call void {Fn(e, "std.HeapFree.")}(ptr {heap})")
+    Line(e, "  br label %{joined}")
+    Open(e, answered)
+    answer = StatementReply(result, values)
+    if result != VoidType() {
+        Line(e, "  store {Ir(result)} {Got(e, "load {Ir(result)}, ptr {outcome}")}, ptr {MessageField(e, answer, reply, 15)}")
+    }
+
+    Line(e, "  store {values} {Got(e, "load {values}, ptr {out}")}, ptr {MessageField(e, answer, reply, 16)}")
+    Line(e, "  call void {Fn(e, "rt.common.Replied.")}(ptr {reply})")
+    Line(e, "  br label %{joined}")
+    Open(e, joined)
+    Line(e, "  ret void")
+}
+
+// The statement's code called, the case it left with kept.
+void StatementCalled(Emit e, Type result, string call, string outcome) {
+    if result == VoidType() {
+        Line(e, "  call void {call}")
+    } else {
+        Line(e, "  store {Ir(result)} {Got(e, "call {Ir(result)} {call}")}, ptr {outcome}")
+    }
+}

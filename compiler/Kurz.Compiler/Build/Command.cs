@@ -741,12 +741,17 @@ public static partial class Command
     /// an actor made, called, sent a message and shown (U2, U4, U6, U10), its heap, its record, its messages and their replies, the copies that
     /// cross to it and the settings read at the start of a program with one, <c>rt.common.ActorNew.</c>, <c>rt.common.Enqueue.</c>,
     /// <c>rt.common.CopyPush.</c>, <c>rt.common.LogFilter.</c> and their siblings; the one actor of a <c>per node</c> type, found or started at a
-    /// message to its name (U51, U52), <c>rt.common.PerFind.</c>, <c>rt.common.PerStarted.</c> and <c>rt.common.PerBuilt.</c>; a block of
+    /// message to its name (U51, U52), <c>rt.common.PerFind.</c>, <c>rt.common.PerStarted.</c> and <c>rt.common.PerBuilt.</c>; the heap
+    /// of the root's jobs, which a use of <c>every</c> takes (J15), <c>rt.common.JobSideHeap.</c>; a block of
     /// <c>on crash</c> (U28 to U30), the thrown value kept, the decision and the texts of the crash, <c>rt.common.Thrown.</c>,
     /// <c>rt.common.Decide.</c>, <c>rt.common.TextAt.</c> and <c>rt.common.ChainText.</c>; the block of an <c>attempt</c> (U46), its child made, its reply read
     /// and the end of its children and of the message of its crash, <c>rt.common.AttemptNew.</c>, <c>rt.common.Attempted.</c>,
-    /// <c>rt.common.ChildrenEnded.</c> and <c>rt.common.PendingLeft.</c>; and a block of <c>within</c> (U38, U40), its deadline set and
+    /// <c>rt.common.ChildrenEnded.</c> and <c>rt.common.PendingLeft.</c>; the block <c>parallel</c> (Z1), its clock and its deadline read, a
+    /// statement's heap and child made, its message queued and waited for, its crash raised, and the test of its flag at a turn of a loop (Z15),
+    /// <c>rt.common.ParallelNow.</c> to <c>rt.common.TimedOut.</c>, and <c>std.HeapTake.</c>; and a block of <c>within</c> (U38, U40), its deadline set and
     /// put back and a bound of zero or less refused, <c>rt.common.BlockEnter.</c>, <c>rt.common.BlockExit.</c> and <c>rt.common.InvalidBound.</c>; and
+    /// a cache (J16), its opening, a use of it, a fill whose body passes on a case, its entries dropped and a time or a bound of zero or
+    /// less refused, <c>rt.common.CacheMade.</c> and its siblings; and
     /// the end of a <c>throw</c> (O6), <c>rt.common.Throw.</c>.
     /// </summary>
     internal const string RuntimeHarness = "n = 1\ns = \"x\"\nprint(n / n)\nprint(ulong(n))\nprint(s == s)\nprint(\"{n}{s}\")\nt = \"{n}{s}\"\nu = t\n"
@@ -804,6 +809,12 @@ public static partial class Command
         + "within i.Elapsed {\n    print(n)\n}\n"
         + "guarded = spawn RuntimeIrActor(s) on crash (e) {\n    print(e.Chain)\n    restart\n}\nprint(guarded.Take())\n"
         + "tried = attempt { n } else {\n    Crashed => 0\n}\nprint(tried)\n"
+        + "every 1h {\n    print(n)\n}\n"
+        + "parallel {\n    sum = n + n\n    for turn in 0..<n {\n        print(turn)\n    }\n}\nprint(sum)\n"
+        + "duration RuntimeIrLife() => 1h\n\nint RuntimeIrBound() => 9\n\ncache runtimeIrCache<string, long> for RuntimeIrLife() max RuntimeIrBound()\n"
+        + "long | IoError RuntimeIrRead(() => long | IoError read) => read()\n"
+        + "print(cached runtimeIrCache[s] { n })\nprint(runtimeIrCache.Remove(s))\nruntimeIrCache.Clear()\n"
+        + "print(RuntimeIrRead(() => cached runtimeIrCache[s] { File.Size(s) }) else { IoError x => x.Code })\n"
         + "if args.Count > n {\n    eprint(s)\n    return n\n}\n"
         + "if args.Count < n {\n    throw s\n}\n";
 
@@ -1036,10 +1047,11 @@ public static partial class Command
         called.UnionWith(Handed().Matches(ir[start..stop]).Select(m => m.Groups["name"].Value).Where(n => IsHelper(n) && definitions.ContainsKey(n)));
         // and the functions of a message and of a restart, which the runtime calls through a table (U4, U22), and those that fill a copy that
         // crosses, which its work list holds (U12), the function that runs a block of `on crash` and the one that copies a thrown value (U30),
-        // the functions of the message of an `attempt` (U46), and a lambda of the program, as the block is one (U29), so that no call names them: they are walked and keep their linkage
+        // the functions of the message of an `attempt` (U46) and of a statement of a `parallel` block, with that statement's own (Z1), and a lambda of the program, as the block is one (U29), so that no call names them: they are walked and keep their linkage
         var helpers = new Queue<string>(called.Where(IsHelper).Concat(definitions.Keys.Where(d => d.StartsWith("\"message.", StringComparison.Ordinal) || d.StartsWith("\"actor.restart.", StringComparison.Ordinal) || d.StartsWith("\"fill.", StringComparison.Ordinal)
             || d.StartsWith("\"actor.block.", StringComparison.Ordinal) || d.StartsWith("\"thrown.copy.", StringComparison.Ordinal) || d.StartsWith("\"attempt.", StringComparison.Ordinal)
-            || (d.StartsWith("\"f.", StringComparison.Ordinal) && d.Contains(".lambda.", StringComparison.Ordinal)))));
+            || d.StartsWith("\"parallel.", StringComparison.Ordinal)
+            || (d.StartsWith("\"f.", StringComparison.Ordinal) && (d.Contains(".lambda.", StringComparison.Ordinal) || d.Contains(".parallel.", StringComparison.Ordinal))))));
         while (helpers.TryDequeue(out var helper))
         {
             if (definitions.TryGetValue(helper, out var at))

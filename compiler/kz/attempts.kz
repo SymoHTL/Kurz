@@ -3,10 +3,10 @@
 // U46: whether a call is the block of an `attempt` (ParseAttempt).
 bool IsAttempt(string callee) => callee.StartsWith("attempt ")
 
-// U46: whether the program holds an `attempt { ... }`, whose crash is a `Crashed` of the library.
+// U46: whether the program holds an `attempt { ... }`, whose crash is a `Crashed` of the library, or a `retry`, whose template holds two (J14).
 bool NamesAttempt(List<Token> program) {
     for i in 0..<program.Count {
-        if i > 0 && IsSign(program[i], "\{") && IsWord(program[i - 1], "attempt") {
+        if i > 0 && (IsWord(program[i - 1], "retry") || (IsSign(program[i], "\{") && IsWord(program[i - 1], "attempt"))) {
             return true
         }
     }
@@ -15,12 +15,22 @@ bool NamesAttempt(List<Token> program) {
 }
 
 // U46: `attempt { ... }`, the `{` at the cursor: a call whose name holds the place of the block among the file's tokens, so that no two on one
-// line have one name, and whose arguments are the block as a lambda of no parameter, and the names written in it (NamesWritten).
+// line have one name, and whose arguments are the block as a lambda of no parameter, and the names written in it (AttemptParts).
 Call | Fail ParseAttempt(Cursor c, int line) {
+    if InStdTemplate(c) {
+        return SlotAttempt(c, line)
+    }
+
     if c.Deep > 0 {
         return Unsupported(line, "an `attempt` in the template of a keyword (J4)")
     }
 
+    from = c.Pos
+    return Call(line, "attempt {from}", AttemptParts(c, line))
+}
+
+// The block of an `attempt`, the `\{` at the cursor, as a lambda, and the names written in it (NamesWritten).
+List<Expr> | Fail AttemptParts(Cursor c, int line) {
     from = c.Pos
     Take(c)
     alone = c.NoLambda
@@ -38,7 +48,10 @@ Call | Fail ParseAttempt(Cursor c, int line) {
     c.Deciding = around
     mut named = List<string>()
     NamesWritten(c.Tokens, from, c.Pos, mut named)
-    return Call(line, "attempt {from}", [body, Str(line, string.Join("\n", named))])
+    mut parts = List<Expr>()
+    parts.Add(body)
+    parts.Add(Str(line, string.Join("\n", named)))
+    return parts
 }
 
 // U48: the block of an `attempt` after its `{`: one that is an expression alone gives its value, as the body of a lambda after `=>` does; any
@@ -153,20 +166,30 @@ Value | Fail AttemptCall(Emit e, Call c) {
     }
 
     match c.Args[0] {
-        Lambda l => return AttemptMade(e, l, names, AttemptId(c), c.Line)
+        Lambda l => return AttemptMade(e, l, names, AttemptId(c), c.Line, c.Args.Count > 2)
         else => return Unsupported(c.Line, "an `attempt` with no block")
     }
 }
 
-Value | Fail AttemptMade(Emit e, Lambda l, List<string> names, string id, int line) {
+// The value of an `attempt`; where it runs the body of a `retry` (`copies`), what the block takes with `move` is a copy for each run, and the
+// variable stays (J14, U47).
+Value | Fail AttemptMade(Emit e, Lambda l, List<string> names, string id, int line, bool copies) {
     node = AttemptNode(e)
     e.CountAt["attempt at {id}"] = line
     e.CountAt["node {id}"] = node
     Runs(e, "attempts", node, line)
+    if copies {
+        e.CountAt["retries {node}"] = line
+    }
+
     Push(e)
-    moved = AttemptMoves(e, names)
+    mut moved = AttemptMoves(e, names, copies)
     FieldsTaken(e, names, line)
     coded = LambdaCode(e, l, NoType(), List<Type>(), NoType(), 7, node, moved)
+    if copies {
+        moved = List<string>()
+    }
+
     e.CountAt["attempt last"] = line
     taken = AttemptTakes(e, coded, names, line)
     result = coded.Result
@@ -219,7 +242,7 @@ void | Fail FieldsTaken(Emit e, List<string> names, int line) {
 bool InAttempt(Emit e) => (e.CountAt["in function"] ?? 0) < -1000000
 
 // U47: the variables from around the block that it takes with `move`, a block of an `attempt` inside it among those that name one.
-List<string> | Fail AttemptMoves(Emit e, List<string> names) {
+List<string> | Fail AttemptMoves(Emit e, List<string> names, bool copies) {
     mut moved = List<string>()
     for n in names {
         id = NameWritten(n)
@@ -243,7 +266,11 @@ List<string> | Fail AttemptMoves(Emit e, List<string> names) {
         }
 
         v = e.Vars[at]
-        if v.Kind == 2 || IsWeak(v.Type) || IsState(v) {
+        if copies && v.Kind == 6 {
+            return Unsupported(line, "`move` in the body of a `retry` of a variable that a block or a lambda around it took (J14, U47)")
+        }
+
+        if (v.Kind == 2 && !copies) || IsWeak(v.Type) || IsState(v) {
             return Unsupported(line, "`move` in the block of an `attempt` of the variable of a loop, whose list holds the instance too, of a `weak` variable or of state outside a function (U47, U12)")
         }
 

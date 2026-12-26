@@ -362,7 +362,7 @@ Value | Fail MutCall(Emit e, Call c, bool whole, Expr target, string name, List<
     if !v.Mut {
         Called(e, c, f, args, "undef")
         if IsTaken(v) {
-            return TakenChange(c.Line, root, "change it")
+            return TakenChange(e, c.Line, root, "change it")
         }
 
         if self {

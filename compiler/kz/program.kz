@@ -238,7 +238,7 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
                 continue
             }
 
-            taken = StdReached(Lex(StdText(source), first), seen, first)
+            taken = StdReached(Lex(LibraryText(source, seen), first), seen, first)
             mut own = Map<string, int>()
             library = ParseProgram(FileReader(taken, first, keywords[i]), mut own, parts)
             FolderTypes(library, mut uses)
@@ -255,6 +255,7 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
         if sources[i].Folder != "" {
             // F10: a file of a folder the program uses, read whole and seen as its functions alone (FolderFunctions)
             mut others = Map<string, int>()
+            TakeWords(keywords[i], tokens, sources, first)
             read = ParseProgram(FileReader(tokens, first, keywords[i]), mut others, parts)
             if read.Generics.Count > 0 {
                 return Unsupported(read.Generics[0].Of.Line, "a generic function or `data` type in a folder a program uses")
@@ -267,6 +268,7 @@ Module | Fail Linked(List<Source> sources, bool release, List<string> allow, Run
             continue
         }
 
+        TakeWords(keywords[i], tokens, sources, first)
         program = ParseProgram(FileReader(tokens, first, keywords[i]), mut named, parts)
         seen.AddRange(tokens)
         if Has(allow, Library()) {
@@ -364,7 +366,7 @@ Program JoinedProgram(Program a, Program b) {
     bare.AddRange(b.C.Naked)
     mut generics = a.Generics
     generics.AddRange(b.Generics)
-    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare), generics, a.Moves || b.Moves, a.Attempts || b.Attempts)
+    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare), generics, a.Moves || b.Moves, a.Attempts || b.Attempts, a.Splits || b.Splits)
 }
 
 // F5, F10: the top-level code of a program stands in one file, where it starts, and the first statement of a second file that holds
@@ -781,7 +783,11 @@ Bytes | Fail Generated(Emit e, Program program) {
 
     if acts {
         ActorStart(e)
+    } else if program.Splits {
+        ThreadsStart(e)
     }
+
+    CachesOpened(e, program.Main)
 
     EmitBlock(e, program.Main, "", "")
     Pop(e)
@@ -853,6 +859,7 @@ Bytes | Fail Generated(Emit e, Program program) {
     e.CountAt["in function"] = -1
     CountHelpers(e)
     Loops(e)
+    RetryAsks(e)
     for type in e.Counts {
         if SplitsRelease(e, type) {
             return Unsupported(1, "a list or a map whose items hold both a file or a socket and an instance or a function, whose release closes the handles first (R1)")

@@ -307,16 +307,54 @@ Expr | Fail ParseLambda(Cursor c) {
 
     Take(c)
     SkipNewlines(c)
+    from = c.Pos
+    mut named = List<string>()
     if IsSign(Peek(c), "\{") {
         Take(c)
         body = ParseBlockBody(c)
-        return Lambda(line, parameters, true, body.Items)
+        BodyNames(c.Tokens, from, c.Pos, mut named)
+        return Lambda(line, parameters, true, body.Items, Names: string.Join("\n", named))
     }
 
     value = ParseExpr(c)
     mut items = List<Stmt>()
     items.Add(Return(line, true, value))
-    return Lambda(line, parameters, false, items)
+    BodyNames(c.Tokens, from, c.Pos, mut named)
+    return Lambda(line, parameters, false, items, Names: string.Join("\n", named))
+}
+
+// Z12: the names a lambda's body holds (NamesWritten), and `this` where it stands there, in a hole of a string too.
+void | Fail BodyNames(List<Token> tokens, int from, int to, mut List<string> named) {
+    NamesWritten(tokens, from, to, mut named)
+    line = ThisNamed(tokens, from, to)
+    if line > 0 {
+        named.Add("{line} this")
+    }
+}
+
+// The line of the first `this` among the tokens, 0 with none.
+int | Fail ThisNamed(List<Token> tokens, int from, int to) {
+    for i in from..<to {
+        t = tokens[i]
+        if IsWord(t, "this") {
+            return t.Line
+        }
+
+        if t.Kind == Tk.Template {
+            quoted = LexString(t.Text.Bytes, 0, t.Line)
+            for p in quoted.Parts {
+                if p.Hole {
+                    inner = Lex(p.Text, p.Line)
+                    line = ThisNamed(inner, 0, inner.Count)
+                    if line > 0 {
+                        return line
+                    }
+                }
+            }
+        }
+    }
+
+    return 0
 }
 
 // ---- lambdas (F7, F11, F15) ----------------------------------------------------------------------------------------------------
@@ -324,8 +362,15 @@ Expr | Fail ParseLambda(Cursor c) {
 // F15: whether a variable is one the lambda being emitted takes from the code around it.
 bool IsTaken(Var v) => v.Kind == 6
 
-// F11: a change, by the words `change`, of a variable a lambda takes, whose own value the lambda holds.
-Fail TakenChange(int line, string id, string change) => Fail(line, "capture-assign", "a lambda reads `{id}` and cannot {change} (F11)")
+// F11, Z4: a change, by the words `change`, of a variable a lambda takes, whose own value the lambda holds, or of one from outside a statement of
+// a `parallel` block.
+Fail TakenChange(Emit e, int line, string id, string change) {
+    if InStatement(e) {
+        return Fail(line, "capture-assign", "a statement of a `parallel` block cannot {change.Replace(" it", " `{id}`")}, which is declared before the block or by another of its statements, since the statements run at once: give the statement a variable of its own, or change `{id}` after the block (Z4, F11)")
+    }
+
+    return Fail(line, "capture-assign", "a lambda reads `{id}` and cannot {change} (F11)")
+}
 
 // F7, F11: the types a lambda's parameters have: those of the function type `expected`, NoType where nothing around it gives one, which the
 // written ones are held to, else the written ones, which it needs then (`cannot-infer`).
@@ -411,6 +456,7 @@ void | Fail Placeable(Emit e, Lambda l) {
 // checker's `CheckExpression` reads one with the types its call gives.
 Value | Fail GivenLambda(Emit e, Lambda l, List<Type> given) {
     Placeable(e, l)
+    Runs(e, "asks", 0, l.Line) // J14
     for i in 0..<given.Count {
         p = l.Params[i]
         if p.Type != NoType() {
@@ -438,6 +484,10 @@ Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type 
     }
 
     outer = Aside(e)
+    statement = e.CountAt["statement"] ?? 0
+    e.CountAt["statement"] = 0 // Z1, Z15: a jump and a loop here are the lambda's own
+    cached = e.CountAt["cached loops"] ?? 0
+    e.CountAt["cached loops"] = 0 // J16
     e.GuardedCount = e.GuardedCount + 1
     number = e.GuardedCount
     name = "{e.Traced}.lambda"
@@ -493,6 +543,8 @@ Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type 
     allocas = e.Allocas
     e.Allocas = "{places}{allocas}"
     Close(e, "define internal {Ir(result)} @\"{key}\"({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{debug} \{")
+    e.CountAt["statement"] = statement
+    e.CountAt["cached loops"] = cached
     Back(e, outer)
     At(e, l.Line)
     return Coded(key, result, taken, outer, number)
@@ -502,7 +554,7 @@ Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type 
 // where its body gives it.
 Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type returns) {
     // U13: called by whichever code holds the lambda, where a block of `on crash` is the code around it (U32)
-    coded = LambdaCode(e, l, expected, types, returns, 2, l.Decides ? (e.CountAt["in function"] ?? 0) : -1, List<string>())
+    coded = LambdaCode(e, l, expected, types, returns, 2, l.Decides ? (e.CountAt["in function"] ?? 0) : LambdaNode(), List<string>())
     outer = coded.Around
     taken = coded.Taken
     number = coded.Number
@@ -515,7 +567,9 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
 
     type = FunctionNamed(names, TypeName(coded.Result))
     if taken.Count == 0 {
-        return Value(type, "\{ ptr @\"{key}\", ptr null }", false)
+        plain = "\{ ptr @\"{key}\", ptr null }"
+        e.CountAt["lambda {plain}"] = 0
+        return Value(type, plain, false)
     }
 
     mut fields = ""
@@ -532,6 +586,10 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
             return Unsupported(l.Line, "a lambda that takes a variable that holds a file or a socket (F15, S5)")
         }
 
+        if ActorState(e, outer.Inner[i].Type) {
+            e.CountAt["lambda state {number}"] = 1
+        }
+
         fields = "{fields}, {Ir(outer.Inner[i].Type)}"
         drop = "{drop}\n{TypeName(outer.Inner[i].Type)}"
         holds.Add(TypeName(outer.Inner[i].Type))
@@ -541,6 +599,7 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
 
     Global(e, "{env} = type \{ i64, ptr{fields} }\n")
     e.CountAt[drop] = e.Others.Count
+    e.CountAt["lambda parts {number}"] = e.Others.Count
     e.Others.Add(drop)
     end = Got(e, "getelementptr {env}, ptr null, i32 1")
     size = Got(e, "ptrtoint ptr {end} to i64")
@@ -563,7 +622,9 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
         }
     }
 
-    return Value(type, Got(e, "insertvalue %kz.fn \{ ptr @\"{key}\", ptr null }, ptr {block}, 1"), false)
+    made = Got(e, "insertvalue %kz.fn \{ ptr @\"{key}\", ptr null }, ptr {block}, 1")
+    e.CountAt["lambda {made}"] = number
+    return Value(type, made, false)
 }
 
 // The state of the function around a lambda, which waits while the lambda's code is written: `Inner` holds what the lambda has in sight, and
@@ -1040,6 +1101,8 @@ Value | Fail CallValue(Emit e, Call c) {
 // F7, F11: a call of the function `f` with the arguments `args`; a value that may be `null` is `nullable-unchecked`, another that is no function
 // `type-mismatch`.
 Value | Fail Invoked(Emit e, int line, Value f, List<Expr> args) {
+    Runs(e, "asks", 0, line) // J14
+    Runs(e, "calls", LambdaNode(), line) // U56
     if IsNullable(e, f.Type) && IsFunction(NonNull(e, f.Type)) {
         return Fail(line, "nullable-unchecked", "{Article(f.Type)} is called without a check (N2)")
     }

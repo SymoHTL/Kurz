@@ -156,6 +156,9 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
             bare.Add(f.Line)
             functions.Add(f)
             spans.Add(c.Pos)
+        } else if OpensCache(c) {
+            state = ParseCache(c)
+            states.Add(state)
         } else if StartsState(c) {
             state = ParseState(c)
             states.Add(state)
@@ -237,7 +240,7 @@ Program | Fail ParseProgram(Cursor c, mut Map<string, int> named, List<FilePart>
     ReadNames(c)
     whole = TakeEntries(c, items)
     moves = NamesMove(c)
-    return Program(functions, records, enums, unions, Block(whole), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics, moves, NamesAttempt(c.Tokens))
+    return Program(functions, records, enums, unions, Block(whole), tests, args, spans, statics, states, CBlocks(blocks, declared, own, bare), generics, moves, NamesAttempt(c.Tokens), c.Words.Splits)
 }
 
 // K21: whether `closed` stands `ahead` tokens on before a class or an interface; another `closed` is a name (L12).
@@ -1923,6 +1926,14 @@ Stmt | Fail ParseStatement(Cursor c) {
         return FillKeyword(c, c.Words.All[c.Words.At[t.Text] ?? 0], false)
     }
 
+    if StartsStd(c) {
+        return FillKeyword(c, StdWord(c), false)
+    }
+
+    if IsStdWord(t) {
+        return NoStdUse(t)
+    }
+
     return OtherStatement(c)
 }
 
@@ -2006,8 +2017,17 @@ Stmt | Fail OtherStatement(Cursor c) {
         return ParseDecision(c)
     }
 
+    if OpensCache(c) {
+        ParseCache(c)
+        return Fail(t.Line, "syntax", "a `cache` declaration stands at the top level of a file alone (J16)")
+    }
+
     if word == "within" && OpensDeadline(c) {
         return ParseDeadline(c)
+    }
+
+    if OpensParallel(c) {
+        return ParseTogether(c)
     }
 
     if word == "raw" {
@@ -2132,6 +2152,11 @@ Stmt | Fail OtherStatement(Cursor c) {
     }
 
     after = PeekAt(c, 1)
+    if OpensCached(c) {
+        // J16: a use as a statement, for its fill
+        return CalledStatement(ParseExpr(c), t.Line)
+    }
+
     if word == "attempt" && IsSign(after, "\{") {
         // U46: `attempt \{ ... }` with its `else` or none, a call as a statement
         return CalledStatement(ParseExpr(c), t.Line)
@@ -2678,6 +2703,12 @@ MatchArm | Fail ParseArm(Cursor c, int mode) {
     }
 
     SkipNewlines(c)
+    if mode == 2 && InStdTemplate(c) && c.Fills.ContainsKey(Peek(c).Text) {
+        // J14: the block of a use as an arm of the library's template
+        slot = Take(c)
+        return MatchArm(t.Line, kind, type, value, bind, c.Given[c.Fills[slot.Text] ?? 0], Num(0, 0, "", "", ""), true)
+    }
+
     mut body = Block(List<Stmt>())
     mut Expr result = Num(0, 0, "", "", "")
     mut braced = false
@@ -2721,7 +2752,7 @@ bool StartsValue(Cursor c) {
         return true
     }
 
-    if !IsName(t) || IsType(t.Text) || IsSign(after, "=") || IsSign(after, "(") || after.Kind == Tk.Word || DeclaresFieldType(c) {
+    if !IsName(t) || IsType(t.Text) || IsSign(after, "=") || IsSign(after, "(") || after.Kind == Tk.Word || IsWord(t, "every") || DeclaresFieldType(c) {
         return false
     }
 
@@ -3335,6 +3366,8 @@ void | Fail Bounded(Token t) {
 // brackets a line's end ends nothing (L4). `..` before an item, C# 12's spread, is `syntax` (E4).
 Expr | Fail ParseList(Cursor c) {
     bracket = Take(c)
+    headers = c.Headers
+    c.Headers = 0 // U28, J16: inside brackets a word before a block is its form again
     mut items = List<Expr>()
     mut open = true
     while open {
@@ -3358,6 +3391,7 @@ Expr | Fail ParseList(Cursor c) {
         }
     }
 
+    c.Headers = headers
     return Call(bracket.Line, "[", items)
 }
 
@@ -3376,6 +3410,14 @@ Expr | Fail ParseAtom(Cursor c) {
 
     if Peek(c).Kind == Tk.Word && c.Words.At.ContainsKey(Peek(c).Text) {
         return ParseValuedUse(c, c.Words.All[c.Words.At[Peek(c).Text] ?? 0])
+    }
+
+    if IsWord(Peek(c), "retry") && StartsStd(c) && c.Pos > 0 && UseStarts(c.Tokens, c.Pos, false) {
+        return ParseValuedUse(c, StdWord(c))
+    }
+
+    if IsStdWord(Peek(c)) {
+        return NoStdUse(Peek(c))
     }
 
     if (IsWord(Peek(c), "List") || IsWord(Peek(c), "Map")) && IsSign(PeekAt(c, 1), "<") {
@@ -3480,6 +3522,10 @@ Expr | Fail ParseAtom(Cursor c) {
     if IsWord(t, "this") {
         // K7, D16: the value a method runs on, read as the name of the variable that holds it (Load)
         return Name(t.Line, "this")
+    }
+
+    if IsWord(t, "cached") && c.Headers == 0 && IsName(Peek(c)) && IsSign(PeekAt(c, 1), "[") {
+        return ParseCached(c, t.Line)
     }
 
     if IsWord(t, "attempt") && IsSign(Peek(c), "\{") && c.Headers == 0 {

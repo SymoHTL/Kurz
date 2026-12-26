@@ -91,6 +91,14 @@ Value | Fail CallOf(Emit e, Call c) {
         return AttemptCall(e, c)
     }
 
+    if c.Callee == RetryCheck() {
+        return RetryCounted(e, c)
+    }
+
+    if c.Callee == EveryCheck() {
+        return IntervalChecked(e, c)
+    }
+
     if IsMoving(c.Callee) {
         return Unsupported(c.Line, "`move` before an argument this compiler does not read by the parameter it is given to (U12)")
     }
@@ -626,6 +634,12 @@ Type WeighedType(Emit e, Expr written) {
             }
         }
         Rescue r => {
+            if IsCached(r) {
+                // J16: the type of the cache's values
+                cache = CacheAt(e, After(r.Target.Callee, 7))
+                return cache < 0 ? NoType() : ValueOfMap(e, e.StateVars[cache].Type)
+            }
+
             // O5: the success of the call before the `else`
             type = CallGives(e, r.Target)
             if IsUnnamed(e, type) && !IsNullable(e, type) {

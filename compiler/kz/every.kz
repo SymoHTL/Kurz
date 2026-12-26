@@ -1,0 +1,75 @@
+// ---- `every` (J15) ------------------------------------------------------------------------------------------------------------------------
+
+// J15: the interval check that the template of `every` calls, a function of the library no file names, under a name no token of a file has.
+string EveryCheck() => "std/EveryInterval"
+
+// J15: the words of the options that a use of `every` may write where its block was expected, which no compiler reads.
+void | Fail EveryOptions(Cursor c, int line) {
+    mut i = c.Pos
+    while !Ends(c.Tokens[i]) && !IsSign(c.Tokens[i], "\{") {
+        if Has(["after", "overlap", "catchup", "on"], c.Tokens[i].Text) && c.Tokens[i].Kind == Tk.Word {
+            return Unsupported(line, "`{c.Tokens[i].Text}` in the head of a use of `every` (J15)")
+        }
+
+        i = i + 1
+    }
+}
+
+// J15, W1: the part of the library's text a program reads its types from (StdText), and where the program uses `every` the actor its template
+// spawns after it, on the lines it has in the library.
+Bytes LibraryText(Bytes text, List<Token> program) {
+    mut kept = StdText(text)
+    if !NamesWord(program, "every") {
+        return kept
+    }
+
+    at = PlaceOf(text, "\nactor EveryJob(".Bytes, kept.Count)
+    if at < 0 {
+        return kept
+    }
+
+    for i in kept.Count..at {
+        if text[i] == 10 {
+            kept.Add(10)
+        }
+    }
+
+    kept.AddRange(DeclarationAt(text, at + 1))
+    return kept
+}
+
+// J15: `every-interval` at the use, as the program runs, for an interval of zero or less.
+Value | Fail IntervalChecked(Emit e, Call c) {
+    interval = Evaluate(e, c.Args[0], Prim("duration"))
+    At(e, c.Line)
+    under = Label(e)
+    ahead = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp sgt i64 {interval.Ir}, 0")}, label %{ahead}, label %{under}")
+    Open(e, under)
+    Raise(e, "every-interval", c.Line)
+    Open(e, ahead)
+    return Value(VoidType(), "", false)
+}
+
+// J15: whether the actor is the one of the library that a use of `every` spawns, whose supervisor is the root wherever that code runs.
+bool IsRootJob(Emit e, string id) => id == "EveryJob" && InStd(e.Files, e.Functions[PrimaryOf(e, id)].Line)
+
+// J15: whether a use of `every` in the code of the number (Runs) starts a job, as the C# checker's `StartsJobs` reads it: in the top-level code,
+// and in the block of an `attempt` that stands where one does, but for the body of a `retry`.
+bool StartsJobs(Emit e, int node) {
+    if node == 0 {
+        return true
+    }
+
+    if e.CountAt.ContainsKey("retries {node}") {
+        return false
+    }
+
+    for key, at in e.CountAt {
+        if key.StartsWith("attempts ") && key.EndsWith(" {node}") {
+            return StartsJobs(e, NodeOf(key.Split(" ")[1]))
+        }
+    }
+
+    return false
+}

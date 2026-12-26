@@ -1201,7 +1201,7 @@ Value | Fail AsmPlace(Emit e, Expr x, bool read) {
     v = e.Vars[at]
     StateRaw(e, v, line)
     if IsTaken(v) {
-        return TakenChange(line, id, "assign it")
+        return TakenChange(e, line, id, "assign it")
     }
 
     if !v.Mut {
