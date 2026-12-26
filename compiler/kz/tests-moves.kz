@@ -34,6 +34,22 @@ test "`move` ends every variable whose region its value reaches (U12, section 6)
     check(Verdict(Moving("{arms}{two}found = Find(3) else \{\n    Node n => Both(left, right)\n}\nprint(found)\nprint(Eat(move left))\nprint(right.Count)\n")) == "18 used-after-move")
 }
 
+test "a write joins the value to the place that holds it (U12)" {
+    two = "left = Node(\"a\", 1)\nright = Node(\"b\", 2)\n"
+    // an item of a list or a map, by a variable's name and by a path
+    check(Verdict(Moving("{two}mut all = [left]\nall[0] = right\nprint(Eat(move right))\nprint(all.Count)\n")) == "8 used-after-move")
+    check(Verdict(Moving("{two}mut all = Map<string, Node>()\nall[\"k\"] = right\nprint(Eat(move right))\nprint(all.Count)\nprint(left.Count)\n")) == "8 used-after-move")
+    check(Verdict(Moving("int Both(mut Node one, move Node other) => one.Count + other.Count\nmut node = Node(\"a\", 1)\nn = Both(mut node, move node)\nprint(n)\n")) == "5 not supported")
+    // a field of the instance by its name alone, and an item of one
+    shelf = "class Shelf(mut Node Top, mut List<Node> All) \{\n    pub int Put() \{\n        one = Node(\"b\", 2)\n"
+    end = "        return Eat(move one)\n    }\n}\nprint(Shelf(Node(\"a\", 1), List<Node>()).Put())\n"
+    check(Verdict(Moving("{shelf}{end}")) == "ok true")
+    check(Verdict(Moving("{shelf}        Top = one\n{end}")) == "7 move-reachable")
+    check(Verdict(Moving("{shelf}        All[0] = one\n{end}")) == "7 move-reachable")
+    // what a loop's variable joined is not known after the loop
+    check(Verdict(Moving("int Size(move List<Node> l) => l.Count\nall = [Node(\"a\", 1)]\nmut kept = List<Node>()\nfor node in all \{\n    kept.Add(node)\n}\nprint(Size(move all))\nprint(kept.Count)\n")) == "9 not supported")
+}
+
 test "`move` of what the function did not make is `move-reachable` (U12)" {
     check(Verdict(Moving("int Lend(Node lent) => Eat(move lent)\nprint(Lend(Node(\"a\", 1)))\n")) == "3 move-reachable")
     check(Verdict(Moving("int Give(move Node given) => Eat(move given)\nprint(Give(move Node(\"a\", 1)))\n")) == "ok true")

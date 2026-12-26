@@ -229,7 +229,8 @@ void BindArm(Emit e, MatchArm arm, List<string> made) {
     }
 }
 
-// U12: each call inside an expression merges the regions it joins, but a list literal, an item's read and a `with`, which are no call.
+// U12: each call inside an expression merges the regions it joins, and so does the write of an item, whose value and key join the region of
+// its list or its map; a list literal, an item's read and a `with` are no call.
 void MergeCalls(Emit e, Expr x) {
     for part in PartsAround(x) {
         MergeCalls(e, part)
@@ -237,7 +238,7 @@ void MergeCalls(Emit e, Expr x) {
 
     match x {
         Call c => {
-            if !c.Callee.StartsWith("[") && !IsWith(c.Callee) {
+            if c.Callee == "[]=" || (!c.Callee.StartsWith("[") && !IsWith(c.Callee)) {
                 Merged(e, CallRegion(e, c))
             }
         }
@@ -386,11 +387,23 @@ List<string> | Fail BeforeMoves(Emit e, Stmt s) {
     return made
 }
 
-// U12: after a statement ran: the region of the variable it gave a value, and what it moved while it changed it.
+// U12: after a statement ran: the region of the variable it gave a value, a field by its name alone among them, which stands outside the
+// function, and what it moved while it changed it.
 void | Fail AfterMoves(Emit e, Stmt s, List<string> made) {
     match s {
-        Assign a => BindNamed(e, a.Id, made, a.Line)
-        Declare d => BindNamed(e, d.Id, made, d.Line)
+        Assign a => {
+            MovedChanged(e, a.Value)
+            BindNamed(e, a.Id, made, a.Line)
+            if Find(e, a.Id) < 0 {
+                mut joined = ["0"]
+                Gathered(mut joined, made)
+                Merged(e, joined)
+            }
+        }
+        Declare d => {
+            MovedChanged(e, d.Value)
+            BindNamed(e, d.Id, made, d.Line)
+        }
         SetField f => {
             if Find(e, f.Root) >= 0 && MayBeMoved(e, e.Vars[Find(e, f.Root)].Slot) {
                 return Unsupported(f.Line, "`move` of a variable in the value of a field it holds (U12)")
@@ -489,7 +502,7 @@ List<string> | Fail RegionsEnded(Emit e, Expr x, Type type, int line, string tex
     mut ends = List<string>()
     if JoinsRegion(e, type) {
         for v in e.Vars {
-            if v.Live && v.Id != "" && RegionTags(e, v).Contains("-1") {
+            if v.Live && v.Id != "" && Reaching(e, RegionTags(e, v)).Contains("-1") {
                 return Unsupported(line, "`move` where the region of `{v.Id}` is not known (U12)")
             }
         }
