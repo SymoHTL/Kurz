@@ -1,5 +1,12 @@
 void | Fail EmitFunction(Emit e, Function f) {
-    debug = Subprogram(e, TraceName(e, f), "f.{TraceName(e, f)}.{f.Line}", f.Line)
+    mut debug = ""
+    if MakesActor(e, f) {
+        e.Traced = TraceName(e, f)
+        e.Scope = -1
+    } else {
+        debug = Subprogram(e, TraceName(e, f), "f.{TraceName(e, f)}.{f.Line}", f.Line)
+    }
+
     e.InFunction = true
     e.CountAt["in function"] = f.Line // U13
     e.Class = ""
@@ -50,7 +57,11 @@ void | Fail EmitFunction(Emit e, Function f) {
             Line(e, "  store {Ir(p.Type)} {self}, ptr {slot}")
             parameters.Add("%stage1.obj %p{k}")
         } else {
-            slot = Declared(e, p.Id, p.Type, false, 1, p.Line)
+            slot = Declared(e, p.Id, p.Type, false, ParameterKind(e, f, p), p.Line)
+            if p.Moves {
+                BindNamed(e, p.Id, List<string>(), p.Line)
+            }
+
             Line(e, "  store {Ir(p.Type)} %p{k}, ptr {slot}")
             parameters.Add("{Ir(p.Type)} %p{k}")
         }
@@ -661,7 +672,14 @@ void | Fail NeedsRaw(Emit e, int line, string what, string rule) {
 // A statement, whose end ends what its lambdas hold of the variables they read (M7, Takes).
 void | Fail EmitStatement(Emit e, Stmt s, string exit, string again) {
     taken = e.Takes.Count
-    StatementAlone(e, s, exit, again)
+    if HasMoves(e) {
+        made = BeforeMoves(e, s)
+        StatementAlone(e, s, exit, again)
+        AfterMoves(e, s, made)
+    } else {
+        StatementAlone(e, s, exit, again)
+    }
+
     Dropped(e, taken)
 }
 
@@ -880,15 +898,22 @@ Map<string, int> Both(Map<string, int> a, Map<string, int> b) {
     return both
 }
 
-// N3: the paths both sets hold, each of one kind in both (PathKind).
+// N3: the paths both sets hold, each of one kind in both (PathKind); U12: a mark of what a `move` ends, which starts with `>`, where
+// either holds it (HasMoves).
 Map<string, int> Common(Map<string, int> a, Map<string, int> b) {
-    if a.Count == 0 {
+    if a.Count == 0 && b.Count == 0 {
         return a
     }
 
     mut common = Map<string, int>()
     for k, v in a {
-        if b.ContainsKey(k) {
+        if b.ContainsKey(k) || k.StartsWith(">") {
+            common[k] = v
+        }
+    }
+
+    for k, v in b {
+        if k.StartsWith(">") {
             common[k] = v
         }
     }

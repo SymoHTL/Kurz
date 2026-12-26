@@ -42,9 +42,9 @@ test "a call through an interface runs the override that stands in the place of 
 }
 
 test "a count with a unit of size is the integer literal of its bytes, in units of 1024 (L14, L10)" {
-    check(Token(Tk.Number, "4096", 1) == SizeToken("4", "kb", 1) && Token(Tk.Number, "1572864", 1) == SizeToken("1.5", "mb", 1) && Token(Tk.Number, "536870912", 1) == SizeToken(".5", "gb", 1))
-    check(Token(Tk.Number, "1", 1) == SizeToken("0.0009765625", "kb", 1) && Token(Tk.Number, "0", 1) == SizeToken("0.0", "gb", 1) && Token(Tk.Number, "10737418240000000000", 1) == SizeToken("10000000000", "gb", 1))
-    check(Token(Tk.Unit, "inexact byte", 1) == SizeToken("1.3", "kb", 1) && Token(Tk.Unit, "inexact byte", 1) == SizeToken("0.00001", "kb", 1))
+    check(Token(Tk.Number, "4096", 1, true) == SizeToken("4", "kb", 1) && Token(Tk.Number, "1572864", 1, true) == SizeToken("1.5", "mb", 1) && Token(Tk.Number, "536870912", 1, true) == SizeToken(".5", "gb", 1))
+    check(Token(Tk.Number, "1", 1, true) == SizeToken("0.0009765625", "kb", 1) && Token(Tk.Number, "0", 1, true) == SizeToken("0.0", "gb", 1) && Token(Tk.Number, "10737418240000000000", 1, true) == SizeToken("10000000000", "gb", 1))
+    check(Token(Tk.Unit, "inexact byte", 1, true) == SizeToken("1.3", "kb", 1) && Token(Tk.Unit, "inexact byte", 1, true) == SizeToken("0.00001", "kb", 1))
     check(Verdict("byte b = 0kb\nlong x = 3gb\nprint(b)\nprint(x)\nprint(-4kb)\n") == "ok true" && Verdict("int x = 2gb\nprint(x)\n") == "1 constant-overflow")
     check(Verdict("print(1.3kb)\n") == "1 inexact-literal" && Verdict("print(1e3kb)\n") == "1 syntax" && Verdict("print(0x4kb)\n") == "1 syntax")
 }

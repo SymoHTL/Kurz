@@ -1,0 +1,175 @@
+// ---- the clauses after an actor's name (U1, U27, U51 to U54) ----------------------------------------------------------------------------
+
+// U1, U27, U51: the clauses after an actor's name in the order they are written, each a call named by its words: the policy of a crash
+// (ParsePolicy), `stack` with the literal of its bytes, and `per node`; another clause there is not read.
+List<Expr> | Fail ParseActorClauses(Cursor c) {
+    mut clauses = List<Expr>()
+    while !IsSign(Peek(c), "\{") && !Ends(Peek(c)) && !IsWord(Peek(c), "equal") {
+        word = Peek(c)
+        if IsWord(word, "stack") {
+            Take(c)
+            if HasClause(clauses, "stack") {
+                return Fail(word.Line, "syntax", "a second `stack` clause after the actor's name: one sets the size of its stack (U1)")
+            }
+
+            size = Peek(c)
+            if !size.Size {
+                return Fail(word.Line, "syntax", "the size of an actor's stack after `stack` is a literal of bytes, `stack 8mb` (U1, L14)")
+            }
+
+            clauses.Add(Call(word.Line, "stack", [PolicyValue(c, "a literal of bytes stands after `stack` (U1)")]))
+        } else if IsWord(word, "per") {
+            if !IsWord(PeekAt(c, 1), "node") || HasClause(clauses, "per node") {
+                return Unsupported(word.Line, "a clause `per` after an actor's name that is not its one `per node` (U1, U51)")
+            }
+
+            Take(c)
+            Take(c)
+            clauses.Add(Call(word.Line, "per node", List<Expr>()))
+        } else if IsWord(word, "on") && IsWord(PeekAt(c, 1), "crash") {
+            if HasClause(clauses, "on ") {
+                return Fail(word.Line, "syntax", "one policy `on crash` stands after an actor's name (U27)")
+            }
+
+            clauses.Add(ParsePolicy(c, Truth(word.Line, false)))
+        } else {
+            return Unsupported(word.Line, "{Describe(word)} after the name of an actor")
+        }
+    }
+
+    if HasClause(clauses, "on block") && Ends(Peek(c)) {
+        // the block's braces are none of the body's, which ParseActor looks for
+        return Fail(LineOf(clauses[0]), "syntax", "the body of an actor stands after the clauses of its name, in braces (U1)")
+    }
+
+    return clauses
+}
+
+// The clause of an actor whose words start so, or a call with no name where it writes none.
+Call ClauseOf(List<Expr> clauses, string words) {
+    for x in clauses {
+        if CallIn(x).Callee.StartsWith(words) {
+            return CallIn(x)
+        }
+    }
+
+    return Call(0, "", List<Expr>())
+}
+
+bool HasClause(List<Expr> clauses, string words) => ClauseOf(clauses, words).Callee != ""
+
+// U51: whether the name is an actor's declared `per node`, whose one actor per process its name reaches.
+bool PerNode(Emit e, string id) => IsActor(e, id) && HasClause(TheRecord(e, id).Kin.Clauses, "per node")
+
+// U51: whether the expression is the name of a `per node` actor, where no variable and no field of the instance around has it (K7).
+bool NamesPerNode(Emit e, Expr x) => NameOf(x) != "" && InReach(e, NameOf(x)) < 0 && PerNode(e, NameOf(x))
+
+// U1: the bytes of an actor's stack, those of its clause or 2 MiB, which the runtime rounds up to its page and raises to its floor.
+string | Fail StackSize(Emit e, string id) {
+    clause = ClauseOf(TheRecord(e, id).Kin.Clauses, "stack")
+    if clause.Callee == "" {
+        return "2097152"
+    }
+
+    return Evaluate(e, clause.Args[0], LongType()).Ir
+}
+
+// U1, U26, U51, L14: the clauses of an actor, in the C# checker's order: a parameter of a `per node` one first, whose one actor starts at
+// its first message, which gives it no argument; then the size of its stack and the values of its policy, as they are written.
+void | Fail CheckClauses(Emit e, Record r) {
+    clauses = r.Kin.Clauses
+    if HasClause(clauses, "per node") {
+        for f in r.Fields {
+            if !f.Body {
+                return Fail(f.Line, "syntax", "`{r.Id}` is declared `per node`, and its one actor starts at its first message, `{r.Id}.M(...)`, with no argument: a parameter of its constructor is text no rule gives a meaning (U51, E4)")
+            }
+        }
+
+        if r.Clause.Count > 0 {
+            return Unsupported(r.Line, "`equal by` after the clause `per node`")
+        }
+
+        if HasClause(clauses, "on block") {
+            return Unsupported(r.Line, "the block of `on crash` after the clause `per node` (U28, U54)")
+        }
+    }
+
+    for x in clauses {
+        clause = CallIn(x)
+        if clause.Callee == "stack" {
+            Evaluate(e, clause.Args[0], LongType())
+        } else if clause.Callee.StartsWith("on ") {
+            CheckPolicy(e, clause)
+            if clause.Callee == "on block" {
+                BlockMet(e, r.Id, clause.Line)
+            }
+        }
+    }
+}
+
+// ---- the one actor of a `per node` type (U51 to U54) -------------------------------------------------------------------------------------
+
+// U51, U52: the reference a message to the type's name goes to, read before the arguments: the one actor that stands, or one started on
+// the stack of the code around, whose constructor counts as a call of that code (U56). The globals of the type, made once: its cell, whose
+// words are the lock, the slot and the number of its actor (the runtime's `PerFind`), and what SpawnCall keeps in the spawner's heap, the
+// block of a restart, none for `stop`, with the settings of its policy.
+Value | Fail PerReference(Emit e, string id, int line) {
+    At(e, line)
+    Runs(e, "calls", e.Functions[PrimaryOf(e, id)].Line, line)
+    if !e.CountAt.ContainsKey("per.globals.{id}") {
+        e.CountAt["per.globals.{id}"] = 0
+        Global(e, "@\"stage1.per.cell.{id}\" = internal global \{ i32, i64, i64 } zeroinitializer, align 8\n")
+        policy = PolicyOf(e, id, Call(line, "", List<Expr>()))
+        if policy.Callee != "on stop" {
+            mut again = "null"
+            mut settings = "null"
+            if policy.Callee == "on restart" {
+                again = OtherHelper(e, "actor.restart", RecordType(id))
+                words = PolicyWords(e, policy, "zeroinitializer", 0, 1)
+                if words != "" {
+                    settings = "@\"stage1.per.settings.{id}\""
+                    Global(e, "{settings} = internal global {PolicyIr()} {words}, align 8\n")
+                }
+            }
+
+            Global(e, "@\"stage1.per.side.{id}\" = internal global {RestartIr(List<Type>())} \{ ptr {again}, ptr null, i64 0, i64 0, i64 0, ptr null, ptr {settings}, ptr null, \{  } zeroinitializer }, align 8\n")
+        }
+    }
+
+    return Value(ActorOf(id), Got(e, "call %kz.actor {OtherHelper(e, "per.start", RecordType(id))}()"), false)
+}
+
+// U52 to U54: the function PerReference calls, as the C# emitter's `PerStart`: the actor in the cell, or a new one, stored there before its
+// constructor runs, so that a message that reaches it meanwhile waits, and given to the root as its supervisor once it is built.
+void PerStartBody(Emit e, string id) {
+    f = e.Functions[PrimaryOf(e, id)]
+    cell = "@\"stage1.per.cell.{id}\""
+    mut side = "null"
+    if PolicyOf(e, id, Call(0, "", List<Expr>())).Callee != "on stop" {
+        side = "@\"stage1.per.side.{id}\""
+    }
+
+    // the literal was read where the actor is declared (CheckClauses)
+    stack = StackSize(e, id) else {
+        Fail => "2097152"
+    }
+
+    found = Got(e, "call ptr {Fn(e, "rt.common.PerFind.")}(ptr {cell})")
+    stands = Label(e)
+    starts = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ne ptr {found}, null")}, label %{stands}, label %{starts}")
+    Open(e, stands)
+    Line(e, "  ret %kz.actor {ReferenceTo(e, RecordType(id), found).Ir}")
+    Open(e, starts)
+    size = StructSize(e, BlockIr(id))
+    heap = Got(e, "call ptr {Fn(e, "rt.common.ActorHeapNew.")}(i64 {size})")
+    made = Got(e, "call ptr {Fn(e, "rt.common.ActorNew.")}(ptr {heap}, i64 {size}, i64 {stack}, ptr {side}, ptr {ActorName(e, id)})")
+    Line(e, "  call void {Fn(e, "rt.common.PerStarted.")}(ptr {cell}, ptr {made})")
+    building = Got(e, "call ptr {Fn(e, "rt.common.Building.")}(ptr {made})")
+    caller = Got(e, "call ptr {Fn(e, "std.HeapUse.")}(ptr {heap})")
+    StateMade(e, f, made, List<Value>())
+    Got(e, "call ptr {Fn(e, "rt.common.Building.")}(ptr {building})")
+    Line(e, "  call void {Fn(e, "rt.common.PerBuilt.")}(ptr {made})")
+    Got(e, "call ptr {Fn(e, "std.HeapUse.")}(ptr {caller})")
+    Line(e, "  ret %kz.actor {ReferenceTo(e, RecordType(id), made).Ir}")
+}

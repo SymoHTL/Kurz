@@ -558,11 +558,49 @@ void OtherBody(Emit e, string key) {
         return
     }
 
+    if key.StartsWith("per.start.") {
+        e.CountAt["in function"] = -2 // U56: PerReference counts the start at each message that can make it
+        PerStartBody(e, After(key, 10))
+        e.CountAt["in function"] = -1
+        Close(e, "define internal %kz.actor @\"stage1.{key}\"() \{")
+        return
+    }
+
     if key.StartsWith("actor.restart.") {
         e.CountAt["in function"] = -2
         RestartBody(e, After(key, 14))
         e.CountAt["in function"] = -1
         Close(e, "define internal void @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if key.StartsWith("actor.block.") {
+        e.CountAt["in function"] = -2
+        BlockEntry(e, KeyType(e, After(key, 12)))
+        e.CountAt["in function"] = -1
+        Close(e, "define internal void @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if key.StartsWith("attempt.crash.") {
+        e.CountAt["in function"] = -2
+        crashed = KeyType(e, After(key, 14))
+        Line(e, "  ret {Ir(crashed)} {CrashedMade(e, crashed)}")
+        e.CountAt["in function"] = -1
+        Close(e, "define internal {Ir(crashed)} @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    if key.StartsWith("attempt.") {
+        e.CountAt["in function"] = -2
+        AttemptBody(e, key)
+        e.CountAt["in function"] = -1
+        return
+    }
+
+    if key.StartsWith("thrown.copy.") {
+        ThrownCopy(e, KeyType(e, After(key, 12)))
+        Close(e, "define internal ptr @\"stage1.{key}\"(ptr %a0, ptr %a1) \{")
         return
     }
 
@@ -1112,7 +1150,11 @@ void Leaving(Emit e, int region, int depth) {
         if v.Live && v.Depth > depth && v.Kind != 1 && v.Kind != 2 && Counted(e, v.Type) {
             t = Temp(e)
             Line(e, "  {t} = load {Ir(v.Type)}, ptr {v.Slot}")
-            Released(e, Value(v.Type, t, false))
+            if MayBeMoved(e, v.Slot) {
+                ReleasedMoved(e, Value(v.Type, t, false))
+            } else {
+                Released(e, Value(v.Type, t, false))
+            }
         }
 
         k = k - 1

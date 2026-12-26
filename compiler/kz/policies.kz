@@ -1,13 +1,14 @@
-// ---- the policy of an actor's crash (U25 to U27) ----------------------------------------------------------------------------------------
+// ---- the policy of an actor's crash (U25 to U28) ----------------------------------------------------------------------------------------
 
 // U25, U26: the words of a policy, the `on` at the cursor: a call named by `on ` and its word, whose arguments are the `spawn` it stands
-// after, or `false` after an actor's name, then the values of `after`, `max` and `in`, each `false` where it is not written.
+// after, or `false` after an actor's name, then the values of `after`, `max` and `in`, each `false` where it is not written, and the block of
+// one that decides (ParseCrashBlock).
 Call | Fail ParsePolicy(Cursor c, Expr spawned) {
     line = Take(c).Line
     Take(c)
     word = Peek(c)
     if IsSign(word, "(") {
-        return Unsupported(line, "the block of `on crash`, which decides what follows a crash (U28)")
+        return ParseCrashBlock(c, spawned, line)
     }
 
     if !IsWord(word, "restart") && !IsWord(word, "stop") && !IsWord(word, "escalate") {
@@ -63,24 +64,6 @@ Expr | Fail PolicyValue(Cursor c, string wanted) {
     return NumberOf(digits, negative)
 }
 
-// U1, U27: the policy after an actor's name, none or one; another clause there is not read.
-List<Expr> | Fail ParseActorPolicy(Cursor c) {
-    mut policy = List<Expr>()
-    while !IsSign(Peek(c), "\{") && !Ends(Peek(c)) && !IsWord(Peek(c), "equal") {
-        if !IsWord(Peek(c), "on") || !IsWord(PeekAt(c, 1), "crash") {
-            return Unsupported(Peek(c).Line, "{Describe(Peek(c))} after the name of an actor")
-        }
-
-        if policy.Count > 0 {
-            return Fail(Peek(c).Line, "syntax", "one policy `on crash` stands after an actor's name (U27)")
-        }
-
-        policy.Add(ParsePolicy(c, Truth(Peek(c).Line, false)))
-    }
-
-    return policy
-}
-
 // The call an expression is, or one with no name where it is none.
 Call CallIn(Expr x) {
     mut call = Call(LineOf(x), "", List<Expr>())
@@ -98,9 +81,9 @@ Call PolicyOf(Emit e, string id, Call written) {
         return written
     }
 
-    held = TheRecord(e, id).Kin.Policy
-    if held.Count > 0 {
-        return CallIn(held[0])
+    held = ClauseOf(TheRecord(e, id).Kin.Clauses, "on ")
+    if held.Callee != "" {
+        return held
     }
 
     Expr none = Truth(written.Line, false)
@@ -171,6 +154,21 @@ void | Fail CheckPause(Emit e, Expr x, string what, long most) {
 // where `after` gives none, the count and the window of `max`, 0 where no limit holds, the runtime's ring of the times of the crashes, and
 // the place of the `spawn`, which `restart-limit` names. It is laid out as the C# emitter's `Knobs`.
 string | Fail PolicyBlock(Emit e, Call policy, string heap, int line) {
+    words = PolicyWords(e, policy, FileAt(e, line), OwnLine(e.Files, line), 0)
+    if words == "" {
+        return ""
+    }
+
+    block = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr {heap}, i64 {StructSize(e, PolicyIr())})")
+    Line(e, "  store {PolicyIr()} {words}, ptr {block}")
+    return block
+}
+
+string PolicyIr() => "\{ i64, i64, i64, ptr, i64, i64, i64, %kz.str, i64, i64 }"
+
+// The values of that block, or "" where the policy writes none; `per` is 1 for a `per node` actor's, which `restart-limit` names no
+// place of (U54).
+string | Fail PolicyWords(Emit e, Call policy, string file, int line, int per) {
     if !IsWritten(policy.Args[1]) && !IsWritten(policy.Args[2]) {
         return ""
     }
@@ -187,8 +185,5 @@ string | Fail PolicyBlock(Emit e, Call policy, string heap, int line) {
         window = Evaluate(e, policy.Args[3], DurationType()).Ir
     }
 
-    ir = "\{ i64, i64, i64, ptr, i64, i64, i64, %kz.str, i64, i64 }"
-    block = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr {heap}, i64 {StructSize(e, ir)})")
-    Line(e, "  store {ir} \{ i64 {first}, i64 {most}, i64 {window}, ptr null, i64 0, i64 0, i64 0, %kz.str {FileAt(e, line)}, i64 {OwnLine(e.Files, line)}, i64 0 }, ptr {block}")
-    return block
+    return "\{ i64 {first}, i64 {most}, i64 {window}, ptr null, i64 0, i64 0, i64 0, %kz.str {file}, i64 {line}, i64 {per} }"
 }

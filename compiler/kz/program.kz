@@ -1,7 +1,8 @@
 // ---- the checker and the emitter ------------------------------------------------------------------------------------------
 
 // A variable: a local (0), a parameter (1), a loop's variable (2), the program's `args` (3, S13), a value an arm holds with no
-// name (4, Hold) or state outside a function (5, R13), at the depth of its scope, in the slot of its function.
+// name (4, Hold), state outside a function (5, R13), what a lambda holds (6) or a parameter written `move` that owns its count (7, U12),
+// at the depth of its scope, in the slot of its function.
 class Var(string Id, Type Type, bool Mut, int Kind, int Line, int Depth, string Slot, mut bool Read, mut bool Live)
 
 // A value of the subset: its type and its IR, a constant where Fixed holds.
@@ -162,7 +163,8 @@ class Emit(
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
 // in an arm of `else`, the case it took (1), `Value`, the call's result, as it is where `Cases` is empty, else as the one case or the
 // union of the cases `Cases` names; in the arm of a `void` case nothing (2), and in an arm `else` that takes a `void` case nothing (3).
-data BareCase(int Kind, Value Value, List<Type> Cases)
+// `Named` is the arm's name, which the `throw` uses (U12), or the empty string.
+data BareCase(int Kind, Value Value, List<Type> Cases, string Named = "")
 
 // The IR of a program of one file.
 Bytes | Fail Compile(string file, Bytes source, bool release, List<string> allow, Runtime rt) => CompileAll([Source(file, source, "")], release, allow, rt)
@@ -362,7 +364,7 @@ Program JoinedProgram(Program a, Program b) {
     bare.AddRange(b.C.Naked)
     mut generics = a.Generics
     generics.AddRange(b.Generics)
-    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare), generics)
+    return Program(functions, records, enums, unions, Block(items), tests, a.Args || b.Args, List<int>(), statics, states, CBlocks(blocks, declared, own, bare), generics, a.Moves || b.Moves, a.Attempts || b.Attempts)
 }
 
 // F5, F10: the top-level code of a program stands in one file, where it starts, and the first statement of a second file that holds
@@ -576,8 +578,17 @@ int FirstNode(Runtime rt) {
     return rt.Free
 }
 
-Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed, Map<string, int> uses) {
+// The emitter at the start of a reading of the program.
+Emit Started(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed, Map<string, int> uses) {
     e = Emit(files, release, rt, program.Functions, program.Records, program.Enums, program.Unions, List<Shape>(), Map<string, int>(), Map<string, int>(), lonely, List<int>(), "", "", "", "", "", "", List<string>(), List<string>(), Map<string, int>(), List<Var>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, int>(), Map<string, string>(), 0, 0, 0, 0, 0, false, VoidType(), "", "", "", "", FirstNode(rt), -1, 0, -1, -1, Map<string, int>(), 0, -1, List<Value>(), List<int>(), List<Loop>(), Gift(NoType(), ""), 0, List<Type>(), Map<string, int>(), Map<string, int>(), List<string>(), false, Map<string, int>(), List<string>(), rt.Unit, false, "", false, Map<string, int>(), Map<string, Size>(), Map<string, int>(), 0, 0, 0, 0, false, "", Map<string, int>(), Map<string, int>(), Map<string, int>(), 0, Map<string, int>(), NoBare(), -1, program.Statics, Map<string, int>(), List<Constancy>(), List<int>(), false, List<Jump>(), Map<string, string>(), pointed, allow, 0, program.States, List<Var>(), program.C, Map<string, int>(), List<List<Value>>(), List<string>(), 0, List<string>(), List<string>(), 0, 0, "", Truth(0, false), uses, Map<string, int>(), false, program.Generics, Map<string, int>(), Map<string, int>(), Map<string, string>(), List<Copy>(), Map<string, int>(), "", List<Passes>(), List<string>(), List<string>())
+    if program.Moves {
+        e.CountAt["moves"] = 1 // U12: what a `move` ends is kept (HasMoves)
+    }
+
+    if program.Attempts {
+        e.CountAt["actors"] = 1 // U46: a block runs in an actor of its own (Runs, Threw)
+    }
+
     for name in rt.Names {
         if !uses.ContainsKey("type {name}") {
             e.Sees[name] = 1
@@ -605,11 +616,79 @@ Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, R
         }
     }
 
-    made = Generated(e, program) else {
-        Fail f => return Alone(e, f)
+    return e
+}
+
+// The module of the program. U30: one with a block of `on crash` or an `attempt` is read again with the `Reason`s the reading before found (Reasons), up to
+// three times past the first that reads its blocks, until they are the ones it was read with, as the C# checker reads it. An error the first
+// reading finds is one outside every block. One in a block can come from a `Reason` that has not settled, so that the reading is made again
+// without that block for the `Reason`s alone, and the error is the program's where they are the ones it was read with.
+Module | Fail Generate(List<FilePart> files, bool release, List<string> allow, Runtime rt, Program program, List<int> lonely, Map<string, int> pointed, Map<string, int> uses) {
+    first = Started(files, release, allow, rt, program, lonely, pointed, uses)
+    made = Generated(first, program) else {
+        Fail f => return Alone(first, f)
     }
 
-    return Module(made, e.Libraries, e.AsmLine)
+    if BlocksMet(first) == 0 && !first.CountAt.ContainsKey("attempt count") {
+        return Module(made, first.Libraries, first.AsmLine)
+    }
+
+    mut read = Reasons(first)
+    for reading in 1..4 {
+        mut e = Started(files, release, allow, rt, program, lonely, pointed, uses)
+        mut ir = Bytes()
+        mut wrong = Fail(0, "", "")
+        mut skipped = List<int>()
+        mut open = true
+        while open {
+            Prefilled(e, read, skipped)
+            match Generated(e, program) {
+                Bytes b => {
+                    ir = b
+                    open = false
+                }
+                Fail f => {
+                    // U46: one outside every block can come from what an `attempt` before it passes on, whose `Reason` has not settled
+                    at = e.CountAt["erring"] ?? e.CountAt["attempt last"] ?? 0
+                    if at == 0 && skipped.Count == 0 {
+                        return Alone(e, f)
+                    }
+
+                    if skipped.Count == 1 && f.Line == wrong.Line && f.Id == wrong.Id {
+                        return wrong
+                    }
+
+                    if at == 0 || skipped.Contains(at) {
+                        return Unsupported(f.Line, "an error in a program with one in a block of `on crash` or an `attempt` too (U30, U46)")
+                    }
+
+                    if skipped.Count == 0 {
+                        wrong = Alone(e, f)
+                    }
+
+                    skipped.Add(at)
+                    e = Started(files, release, allow, rt, program, lonely, pointed, uses)
+                }
+            }
+        }
+
+        found = Reasons(e)
+        if string.Join("\n", found) == string.Join("\n", read) {
+            if skipped.Count > 1 {
+                return Unsupported(wrong.Line, "errors in several blocks of `on crash` or uses of `attempt` (U30, U46)")
+            }
+
+            if skipped.Count == 1 {
+                return wrong
+            }
+
+            return Module(ir, e.Libraries, e.AsmLine)
+        }
+
+        read = found
+    }
+
+    return Unsupported(1, "a block of `on crash` or an `attempt` whose `Reason` grows by what the blocks of the program read (U30, U46)")
 }
 
 // The file's declarations, its top-level code and its functions, as IR text.
@@ -695,7 +774,7 @@ Bytes | Fail Generated(Emit e, Program program) {
         Arguments(e)
     }
 
-    mut acts = false
+    mut acts = program.Attempts
     for r in e.Records {
         acts = acts || r.Kin.Actor
     }
@@ -735,6 +814,10 @@ Bytes | Fail Generated(Emit e, Program program) {
     }
 
     Drafts(e)
+    if e.CountAt.ContainsKey("reading") {
+        TypeBlocks(e)
+    }
+
     KeepAsmUsed(e)
 
     // Y7: every test is checked as a function is, and a build emits none, so its text leaves the module

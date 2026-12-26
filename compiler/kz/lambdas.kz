@@ -424,9 +424,13 @@ Value | Fail GivenLambda(Emit e, Lambda l, List<Type> given) {
     return MadeLambda(e, l, NoType(), given, NoType())
 }
 
-// F7, F15: the code and the value of a lambda whose parameters have the types `types` (EmitLambda), and whose result is `returns`, NoType
-// where its body gives it.
-Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type returns) {
+// The code of a lambda or of the block of an `attempt`, and the function around it put back: the name of its function, its result, the places
+// among the variables in sight there of those it takes, in the order it holds them, that state, and the number of its environment's type.
+class Coded(string Key, Type Result, List<int> Taken, Waits Around, int Number)
+
+// F7, F15: the function a lambda or the block of an `attempt` runs, whose environment `%env` holds what it takes from the field `first` on;
+// `node` is the number its calls and throws are counted under (Runs).
+Coded | Fail LambdaCode(Emit e, Lambda l, Type expected, List<Type> types, Type returns, int first, int node, List<string> takes) {
     for i in 0..<types.Count {
         if IsVector(types[i]) || types[i] == NullType() {
             return Unsupported(l.Params[i].Line, "a parameter of a lambda of this type")
@@ -440,6 +444,10 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
     key = "f.{name}.{OwnLine(e.Files, l.Line)}.{number}"
     debug = Subprogram(e, name, key, l.Line)
     Push(e)
+    for id in takes {
+        BindRegion(e, e.Vars[Find(e, id)], List<string>(), l.Line) // U47: the block of an `attempt` holds alone what it takes with `move`
+    }
+
     mut parameters = List<string>()
     parameters.Add("ptr %env")
     for i in 0..<types.Count {
@@ -452,14 +460,10 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
 
     e.Returns = returns
     around = e.CountAt["in function"] ?? 0
-    e.CountAt["in function"] = -1 // U13: called by whichever code holds the lambda
+    e.CountAt["in function"] = node
     LambdaBody(e, l, expected)
     e.CountAt["in function"] = around
     result = e.Returns
-    mut names = List<string>()
-    for type in types {
-        names.Add(TypeName(type))
-    }
 
     mut reached = Map<string, int>()
     for id in Captured("{e.Allocas}{e.Body}") {
@@ -481,7 +485,7 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
                 return Unsupported(l.Line, "a lambda that reads a variable of a vector type (R18)")
             }
 
-            places = "{places}  {inner.Slot} = getelementptr {env}, ptr %env, i32 0, i32 {taken.Count + 2}\n"
+            places = "{places}  {inner.Slot} = getelementptr {env}, ptr %env, i32 0, i32 {taken.Count + first}\n"
             taken.Add(i)
         }
     }
@@ -491,7 +495,25 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
     Close(e, "define internal {Ir(result)} @\"{key}\"({string.Join(", ", parameters)}) uwtable{e.Rt.Probe}{debug} \{")
     Back(e, outer)
     At(e, l.Line)
-    type = FunctionNamed(names, TypeName(result))
+    return Coded(key, result, taken, outer, number)
+}
+
+// F7, F15: the code and the value of a lambda whose parameters have the types `types` (EmitLambda), and whose result is `returns`, NoType
+// where its body gives it.
+Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type returns) {
+    // U13: called by whichever code holds the lambda, where a block of `on crash` is the code around it (U32)
+    coded = LambdaCode(e, l, expected, types, returns, 2, l.Decides ? (e.CountAt["in function"] ?? 0) : -1, List<string>())
+    outer = coded.Around
+    taken = coded.Taken
+    number = coded.Number
+    key = coded.Key
+    env = "%\"stage1.env.{number}\""
+    mut names = List<string>()
+    for type in types {
+        names.Add(TypeName(type))
+    }
+
+    type = FunctionNamed(names, TypeName(coded.Result))
     if taken.Count == 0 {
         return Value(type, "\{ ptr @\"{key}\", ptr null }", false)
     }
@@ -505,7 +527,7 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
     }
 
     for i in taken {
-        if HoldsHandle(e, outer.Inner[i].Type) {
+        if HoldsHandle(e, outer.Inner[i].Type) && !ActorState(e, outer.Inner[i].Type) {
             // R1: its release closes the handles before it ends what its other variables hold, in walks TakenBody does not write
             return Unsupported(l.Line, "a lambda that takes a variable that holds a file or a socket (F15, S5)")
         }
@@ -530,7 +552,10 @@ Value | Fail MadeLambda(Emit e, Lambda l, Type expected, List<Type> types, Type 
         v = outer.Vars[outer.From[taken[k]]]
         place = Got(e, "getelementptr {env}, ptr {block}, i32 0, i32 {k + 2}")
         held = Got(e, "load {Ir(v.Type)}, ptr {v.Slot}")
-        Retained(e, Value(v.Type, held, false))
+        if !ActorState(e, v.Type) {
+            Retained(e, Value(v.Type, held, false))
+        }
+
         Line(e, "  store {Ir(v.Type)} {held}, ptr {place}")
         if !IsInteger(v.Type) && !IsReal(v.Type) && v.Type != BoolType() && v.Type != CharType() && !IsClass(e, v.Type) && !IsFunction(v.Type) {
             // M7: a value of another type is no copy, and the lambda holds it
@@ -552,6 +577,7 @@ Waits Aside(Emit e) {
     mut from = List<int>()
     mut places = Map<string, int>()
     mut slots = Map<string, string>()
+    mut ended = List<string>()
     for i in 0..<e.Vars.Count {
         v = e.Vars[i]
         if !v.Live || v.Id == "" || Find(e, v.Id) != i {
@@ -565,12 +591,22 @@ Waits Aside(Emit e) {
         } else {
             e.Slots = e.Slots + 1
             slots[v.Slot] = "%v{e.Slots}"
+            if HasMoves(e) {
+                for site in Marks(e, ">m {v.Slot} ") {
+                    ended.Add(">m %v{e.Slots} {site}")
+                }
+            }
+
             // V5: read before where the variable is, or is one that needs no read (HeldUnread)
             inner.Add(Var(v.Id, v.Type, false, 6, v.Line, 0, "%v{e.Slots}", v.Read || (v.Kind != 0 && !IsTaken(v)), true))
         }
     }
 
     mut known = Map<string, int>()
+    for k in ended {
+        known[k] = 1 // U12: what a `move` ended where the lambda is made
+    }
+
     for k, kind in e.Known {
         root = k.Split(".")[0]
         slot = slots[root] ?? ""
@@ -718,6 +754,19 @@ void | Fail LambdaBody(Emit e, Lambda l, Type expected) {
     }
 
     Pop(e)
+    if l.Decides && Flow(body) != 1 {
+        if Flow(body) == 0 {
+            return Fail(l.Line, "missing-return", "a path of the block of `on crash` ends with no decision, `restart`, `stop` or `escalate` (U29, F3)")
+        }
+
+        return Unsupported(l.Line, "a block of `on crash` whose end this compiler does not know to be reached or not, which missing-return may refuse")
+    }
+
+    if l.Decides {
+        Line(e, "  unreachable")
+        return
+    }
+
     if e.Returns == VoidType() {
         Line(e, "  ret void")
         return
@@ -780,6 +829,7 @@ void | Fail ExpressionBody(Emit e, int line, Expr x, Type expected) {
 
     Enter(e)
     At(e, line)
+    ArmMoves(e, x)
     value = Given(e, x, e.Returns)
     if e.Returns == NoType() {
         e.Returns = Inferred(e, value.Type, line)

@@ -101,6 +101,18 @@ bool IsReference(Type type) {
     return found
 }
 
+// U3: whether a value of the type is the state of an actor, the `this` of its own code: its block holds no count, and ends with the actor's
+// heap, which holds every lambda that reads it too, so that the lambda takes its address alone (F15).
+bool ActorState(Emit e, Type type) {
+    mut found = false
+    match type {
+        DataOf d => found = IsActor(e, d.Name)
+        else => found = false
+    }
+
+    return found
+}
+
 // U3: the primary constructor of an actor, the only one it can have, a function of the file (IsPrimary): its parameters put into the
 // fields of the state, then the fields of the body their values (StateFields).
 Function ActorMaker(Record r) {
@@ -115,6 +127,10 @@ Function ActorMaker(Record r) {
     items.Add(Run(r.Line, Call(r.Line, ": own", List<Expr>())))
     return Function(r.Line, VoidType(), "{r.Id}.new own", parameters, Block(items), true, false)
 }
+
+// Whether a function is the constructor stage 1 makes for an actor (ActorMaker). The C# emitter has no such function, its `spawn` stores the
+// arguments itself, so no frame of a trace names it.
+bool MakesActor(Emit e, Function f) => IsPrimary(f) && RunsByMessage(e, f)
 
 // U3, K7: the fields of an actor's state, over the zero the state starts as: each of the constructor's holds its parameter once more, then
 // those of the body.
@@ -375,11 +391,16 @@ void | Fail CrossingArguments(Emit e, Function f, List<Expr> args, string callee
         }
 
         mut subject = "the argument {i + 1} of `{callee}`"
-        if NameOf(Uncopied(bare)) != "" {
-            subject = "the argument `{NameOf(Uncopied(bare))}` of `{callee}`"
+        if NameOf(Unsent(Uncopied(bare))) != "" {
+            subject = "the argument `{NameOf(Unsent(Uncopied(bare)))}` of `{callee}`"
         }
 
-        wrong = Uncrossed(e, f.Params[k].Type, subject, false, IsCopy(bare), LineOf(args[i]))
+        worded = IsCopy(bare) || IsMove(bare)
+        mut wrong = Uncrossed(e, f.Params[k].Type, subject, false, worded, LineOf(args[i]))
+        if wrong.Line == 0 && f.Params[k].Moves && !worded {
+            wrong = Fail(LineOf(args[i]), "move-at-call", "{subject} is given to a parameter written `move`, and is written `move` too, or `copy` for a copy (U12)")
+        }
+
         if wrong.Line != 0 && wrong.Id != "" && limit.Line == 0 {
             return wrong
         }
@@ -405,7 +426,7 @@ void | Fail CrossingArguments(Emit e, Function f, List<Expr> args, string callee
 // message where another one reaches an instance too, which the C# emitter copies in one session with it, is not read.
 List<Value> | Fail Handovers(Emit e, Function f, List<Expr> args, bool later, int line) {
     handed = Unworded(e, args, later)
-    placed = Arranged(e, f, handed, 1, line)
+    placed = Arranged(e, f, MovesSent(handed), 1, line)
     mut worded = false
     for a in handed {
         worded = worded || IsCopy(Nameless(a))
@@ -476,15 +497,29 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
         return Fail(c.Line, "type-mismatch", "`{id}` is no actor, and `spawn` makes an actor (U2, U14)")
     }
 
+    if PerNode(e, id) {
+        return Fail(c.Line, "type-mismatch", "`{id}` is declared `per node`: its one actor stands per process and starts at its first message, `{id}.M(...)`, and `spawn` makes none (U51, U14)")
+    }
+
     e.Whole = false
     f = e.Functions[PrimaryOf(e, id)]
     values = Handovers(e, f, c.Args, false, c.Line)
     CrossingArguments(e, f, c.Args, id, "", c.Line)
     policy = PolicyOf(e, id, written)
     CheckPolicy(e, policy)
+    blocked = policy.Callee == "on block"
+    mut decides = ""
+    if blocked {
+        decides = Decider(e, id, policy, written.Callee != "")
+    }
+
+    if blocked || policy.Callee == "on escalate" {
+        PassesOn(e, id)
+    }
+
     At(e, c.Line)
     types = StateArguments(f)
-    restarts = policy.Callee == "on restart"
+    restarts = policy.Callee == "on restart" || blocked // U29: a block can restart its child
     count = CountedAmong(e, types)
     state = BlockIr(id)
     size = StructSize(e, state)
@@ -524,10 +559,14 @@ Value | Fail SpawnCall(Emit e, Call c, Call written) {
             for k in 0..<types.Count {
                 Line(e, "  store {Ir(types[k])} {kept[k]}, ptr {Got(e, "getelementptr {side}, ptr {block}, i32 0, i32 8, i32 {k}")}")
             }
+
+            if blocked {
+                Deciding(e, id, decides, block, spawner, policy.Line)
+            }
         }
     }
 
-    made = Got(e, "call ptr {Fn(e, "rt.common.ActorNew.")}(ptr {heap}, i64 {size}, i64 2097152, ptr {block}, ptr {ActorName(e, id)})")
+    made = Got(e, "call ptr {Fn(e, "rt.common.ActorNew.")}(ptr {heap}, i64 {size}, i64 {StackSize(e, id)}, ptr {block}, ptr {ActorName(e, id)})")
     building = Got(e, "call ptr {Fn(e, "rt.common.Building.")}(ptr {made})")
     Got(e, "call ptr {Fn(e, "std.HeapUse.")}(ptr {heap})")
     StateMade(e, f, made, given)
@@ -760,20 +799,26 @@ Value Messaged(Emit e, Function f, string reference, List<Value> values, bool se
 
     place = MessageField(e, answer, reply, 11)
     if Counted(e, f.Type) {
-        own = Got(e, "call ptr {Fn(e, "rt.common.ResultOwn.")}(ptr {reply})")
-        apart = Label(e)
-        here = Label(e)
-        Line(e, "  br i1 {Got(e, "icmp ne ptr {own}, null")}, label %{apart}, label %{here}")
-        Open(e, apart)
-        into = Session(e, Got(e, "load ptr, ptr {MessageField(e, answer, reply, 10)}"), 1)
-        came = Value(f.Type, Got(e, "load {Ir(f.Type)}, ptr {place}"), false)
-        Line(e, "  store {Ir(f.Type)} {Crossed(e, came, into)}, ptr {place}")
-        Line(e, "  call void {Fn(e, "std.HeapFree.")}(ptr {own})")
-        Line(e, "  br label %{here}")
-        Open(e, here)
+        ReplyBrought(e, f.Type, place, reply, MessageField(e, answer, reply, 10))
     }
 
     return Value(f.Type, Got(e, "load {Ir(f.Type)}, ptr {place}"), false)
+}
+
+// U12, U35: a result that holds a block, at the place in the reply: one that came in a heap of its own is copied into the heap of the code that
+// waits, which `heap` holds, and that heap freed.
+void ReplyBrought(Emit e, Type type, string place, string reply, string heap) {
+    own = Got(e, "call ptr {Fn(e, "rt.common.ResultOwn.")}(ptr {reply})")
+    apart = Label(e)
+    here = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ne ptr {own}, null")}, label %{apart}, label %{here}")
+    Open(e, apart)
+    into = Session(e, Got(e, "load ptr, ptr {heap}"), 1)
+    came = Value(type, Got(e, "load {Ir(type)}, ptr {place}"), false)
+    Line(e, "  store {Ir(type)} {Crossed(e, came, into)}, ptr {place}")
+    Line(e, "  call void {Fn(e, "std.HeapFree.")}(ptr {own})")
+    Line(e, "  br label %{here}")
+    Open(e, here)
 }
 
 // U6: `send` before a call: one through a reference, or one of the actor's own methods, by its name alone or on `this`, a message to itself.
@@ -839,11 +884,15 @@ Value | Fail SendCall(Emit e, Call c) {
         return NotSent(e, call, c.Line)
     }
 
-    if !IsReference(ArgumentType(e, call.Args[0])) {
+    mut target = Value(NoType(), "", false)
+    if NamesPerNode(e, call.Args[0]) {
+        target = PerReference(e, NameOf(call.Args[0]), call.Line)
+    } else if IsReference(ArgumentType(e, call.Args[0])) {
+        target = Evaluate(e, call.Args[0], NoType())
+    } else {
         return NotSent(e, call, c.Line)
     }
 
-    target = Evaluate(e, call.Args[0], NoType())
     args.RemoveAt(0)
     mut written = After(call.Callee, 1)
     if NameOf(call.Args[0]) != "" {
@@ -948,16 +997,7 @@ void MessageBody(Emit e, string key) {
     mut into = "%a0"
     if parts[1] == "copy" {
         into = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr %a1, i64 {StructSize(e, ir)})")
-        Line(e, "  store ptr null, ptr {MessageField(e, ir, into, 0)}")
-        for i in 1..6 {
-            mut word = "i64"
-            if i < 3 {
-                word = "ptr"
-            }
-
-            held = Got(e, "load {word}, ptr {MessageField(e, ir, "%a0", i)}")
-            Line(e, "  store {word} {held}, ptr {MessageField(e, ir, into, i)}")
-        }
+        MessageWords(e, ir, into)
     }
 
     count = CountedAmong(e, types)
@@ -979,6 +1019,20 @@ void MessageBody(Emit e, string key) {
 
     Line(e, "  ret void")
     Close(e, "define internal void {name}(ptr %a0, ptr %a1) \{")
+}
+
+// The seven words of the message `%a0` in the new one `into`, which stands in no queue.
+void MessageWords(Emit e, string ir, string into) {
+    Line(e, "  store ptr null, ptr {MessageField(e, ir, into, 0)}")
+    for i in 1..6 {
+        mut word = "i64"
+        if i < 3 {
+            word = "ptr"
+        }
+
+        held = Got(e, "load {word}, ptr {MessageField(e, ir, "%a0", i)}")
+        Line(e, "  store {word} {held}, ptr {MessageField(e, ir, into, i)}")
+    }
 }
 
 // The arguments a message holds.
@@ -1135,12 +1189,9 @@ void | Fail ActorMembers(Emit e) {
             continue
         }
 
+        CheckClauses(e, r)
         if r.Clause.Count > 0 {
             return Fail(r.Line, "syntax", "`equal by` on an actor, whose `==` is that of the actor its reference names, is text no rule gives a meaning (U2, E4)")
-        }
-
-        for policy in r.Kin.Policy {
-            CheckPolicy(e, CallIn(policy))
         }
 
         mut first = Fail(0, "", "")
@@ -1217,7 +1268,7 @@ void | Fail Loops(Emit e) {
     mut to = List<int>()
     mut line = List<int>()
     for key, at in e.CountAt {
-        if key.StartsWith("calls ") || key.StartsWith("waits ") {
+        if key.StartsWith("calls ") || key.StartsWith("waits ") || key.StartsWith("attempts ") {
             parts = key.Split(" ")
             from.Add(NodeOf(parts[1]))
             to.Add(NodeOf(parts[2]))
@@ -1238,6 +1289,10 @@ void | Fail Loops(Emit e) {
                 entered[f.Line] = 1
                 own[f.Line] = 1
             }
+        }
+
+        if PerNode(e, r.Id) {
+            entered[e.Functions[PrimaryOf(e, r.Id)].Line] = 1 // U52: a message to its name waits for its start
         }
 
         entered[-1] = 1

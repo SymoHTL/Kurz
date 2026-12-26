@@ -1,0 +1,677 @@
+// ---- `attempt { ... }` (U46 to U50) ------------------------------------------------------------------------------------------------------
+
+// U46: whether a call is the block of an `attempt` (ParseAttempt).
+bool IsAttempt(string callee) => callee.StartsWith("attempt ")
+
+// U46: whether the program holds an `attempt { ... }`, whose crash is a `Crashed` of the library.
+bool NamesAttempt(List<Token> program) {
+    for i in 0..<program.Count {
+        if i > 0 && IsSign(program[i], "\{") && IsWord(program[i - 1], "attempt") {
+            return true
+        }
+    }
+
+    return false
+}
+
+// U46: `attempt { ... }`, the `{` at the cursor: a call whose name holds the place of the block among the file's tokens, so that no two on one
+// line have one name, and whose arguments are the block as a lambda of no parameter, and the names written in it (NamesWritten).
+Call | Fail ParseAttempt(Cursor c, int line) {
+    if c.Deep > 0 {
+        return Unsupported(line, "an `attempt` in the template of a keyword (J4)")
+    }
+
+    from = c.Pos
+    Take(c)
+    alone = c.NoLambda
+    headers = c.Headers
+    labels = c.Labels
+    around = c.Deciding
+    c.NoLambda = false
+    c.Headers = 0
+    c.Labels = List<string>()
+    c.Deciding = false
+    body = AttemptBlock(c, line)
+    c.NoLambda = alone
+    c.Headers = headers
+    c.Labels = labels
+    c.Deciding = around
+    mut named = List<string>()
+    NamesWritten(c.Tokens, from, c.Pos, mut named)
+    return Call(line, "attempt {from}", [body, Str(line, string.Join("\n", named))])
+}
+
+// U48: the block of an `attempt` after its `{`: one that is an expression alone gives its value, as the body of a lambda after `=>` does; any
+// other is read as statements, whose `return` gives it.
+Expr | Fail AttemptBlock(Cursor c, int line) {
+    SkipNewlines(c)
+    start = c.Pos
+    last = c.Last
+    if OpensExpression(Peek(c)) {
+        mut alone = true
+        mut Expr value = Truth(line, false)
+        value = ParseExpr(c) else {
+            Fail => {
+                alone = false
+                Truth(line, false)
+            }
+        }
+        SkipNewlines(c)
+        if alone && IsSign(Peek(c), "}") {
+            Take(c)
+            mut items = List<Stmt>()
+            items.Add(Return(line, true, value))
+            return Lambda(line, List<Param>(), false, items)
+        }
+
+        c.Pos = start
+        c.Last = last
+    }
+
+    body = ParseBlockBody(c)
+    return Lambda(line, List<Param>(), true, body.Items)
+}
+
+// Whether a token may open an expression that is a block's one statement: none that opens a statement of its own (E4).
+bool OpensExpression(Token t) => !(t.Kind == Tk.Word && Has(["match", "loop", "send", "raw", "asm", "naked", "spawn", "mut", "return", "throw", "if", "while", "for", "break", "continue", "within", "use", "const"], t.Text)) && !IsSign(t, "\{") && !IsSign(t, "}")
+
+// U47: the names the tokens hold, each with its line, those in the holes of a string among them (L6): `!` stands before one after `copy`, `?`
+// before one after `move`, each where nothing of it is read. One after a `.` names a member, and one before a `:` a parameter.
+void | Fail NamesWritten(List<Token> tokens, int from, int to, mut List<string> named) {
+    for i in from..<to {
+        t = tokens[i]
+        if t.Kind == Tk.Template {
+            quoted = LexString(t.Text.Bytes, 0, t.Line)
+            for p in quoted.Parts {
+                if p.Hole {
+                    inner = Lex(p.Text, p.Line)
+                    NamesWritten(inner, 0, inner.Count, mut named)
+                }
+            }
+        }
+
+        if t.Kind != Tk.Word || !IsName(t) {
+            continue
+        }
+
+        mut before = t
+        if i > 0 {
+            before = tokens[i - 1]
+        }
+
+        mut after = t
+        if i + 1 < tokens.Count {
+            after = tokens[i + 1]
+        }
+
+        if IsSign(before, ".") || IsSign(before, "?.") || (IsSign(after, ":") && (IsSign(before, "(") || IsSign(before, ","))) {
+            continue
+        }
+
+        mut word = ""
+        if !IsSign(after, ".") && !IsSign(after, "?.") && !IsSign(after, "[") {
+            if IsWord(before, "copy") {
+                word = "!"
+            } else if IsWord(before, "move") {
+                word = "?"
+            }
+        }
+
+        named.Add("{t.Line} {word}{t.Text}")
+    }
+}
+
+// The name an `attempt` has among the program's: its line and its place.
+string AttemptId(Call c) => "attempt {c.Line}.{After(c.Callee, 8)}"
+
+// The number the calls and the throws of an attempt's block are counted under (Runs), one no function has.
+int AttemptNode(Emit e) {
+    count = (e.CountAt["attempt count"] ?? 0) + 1
+    e.CountAt["attempt count"] = count
+    return -1000000 - count
+}
+
+// U46: whether the reading knows what the block of the `attempt` can throw, else its value stands for its success alone: at the first
+// reading of the program, and where the one before had an error at it (Generate).
+bool Settles(Emit e, int line) => e.CountAt.ContainsKey("reading") && !e.CountAt.ContainsKey("skipped {line}")
+
+// U46 to U50: the whole value of an `attempt`, the union of its block's value and `Crashed`, whose cases the code around it takes as those of
+// a call's result.
+Value | Fail AttemptCall(Emit e, Call c) {
+    if e.Drafting != "" || e.Bound.Count > 0 {
+        return Unsupported(c.Line, "an `attempt` in generic code (U46)")
+    }
+
+    if e.Outlined > 0 || NewGuards(e).Count > 0 || e.Raw > 0 || e.Building || e.Making || e.Initializing >= 0 {
+        return Unsupported(c.Line, "an `attempt` in a `raw` block, in code a test of a class of instructions guards, in a constructor or in the value of a field")
+    }
+
+    mut names = List<string>()
+    match c.Args[1] {
+        Str s => names = s.Value.Split("\n")
+        else => names = List<string>()
+    }
+
+    match c.Args[0] {
+        Lambda l => return AttemptMade(e, l, names, AttemptId(c), c.Line)
+        else => return Unsupported(c.Line, "an `attempt` with no block")
+    }
+}
+
+Value | Fail AttemptMade(Emit e, Lambda l, List<string> names, string id, int line) {
+    node = AttemptNode(e)
+    e.CountAt["attempt at {id}"] = line
+    e.CountAt["node {id}"] = node
+    Runs(e, "attempts", node, line)
+    Push(e)
+    moved = AttemptMoves(e, names)
+    FieldsTaken(e, names, line)
+    coded = LambdaCode(e, l, NoType(), List<Type>(), NoType(), 7, node, moved)
+    e.CountAt["attempt last"] = line
+    taken = AttemptTakes(e, coded, names, line)
+    result = coded.Result
+    AttemptGives(e, result, line)
+    AttemptEnds(e, names, moved)
+    if !Settles(e, line) {
+        Pop(e)
+        return Value(result, result == VoidType() ? "" : "zeroinitializer", false)
+    }
+
+    crashed = CrashedOf(e, id, line)
+    made = AttemptRun(e, coded, taken, moved, result, crashed, line)
+    Pop(e)
+    return made
+}
+
+// U47: each field of the instance whose method runs the `attempt` that a name of the block means, as a variable of that name, which the block
+// takes by value as one of the code around it.
+void | Fail FieldsTaken(Emit e, List<string> names, int line) {
+    if e.Class == "" || Find(e, "this") < 0 {
+        return
+    }
+
+    r = TheRecord(e, e.Class)
+    for f in r.Fields {
+        mut named = false
+        for n in names {
+            named = named || NameWritten(n) == f.Id
+        }
+
+        if !named || Find(e, f.Id) >= 0 {
+            continue
+        }
+
+        if !r.Class && !r.Kin.Actor {
+            return Unsupported(line, "an `attempt` whose block names a field of a `data` type (U47)")
+        }
+
+        if IsNullable(e, f.Type) {
+            return Unsupported(line, "an `attempt` whose block names a field that may be `null` (U47)")
+        }
+
+        held = Evaluate(e, Name(line, f.Id), NoType())
+        slot = Declared(e, f.Id, f.Type, false, 1, line)
+        Line(e, "  store {Ir(f.Type)} {held.Ir}, ptr {slot}")
+    }
+}
+
+// Whether the code read is the block of an `attempt`, which runs where it stands.
+bool InAttempt(Emit e) => (e.CountAt["in function"] ?? 0) < -1000000
+
+// U47: the variables from around the block that it takes with `move`, a block of an `attempt` inside it among those that name one.
+List<string> | Fail AttemptMoves(Emit e, List<string> names) {
+    mut moved = List<string>()
+    for n in names {
+        id = NameWritten(n)
+        if !n.EndsWith("?{id}") || moved.Contains(id) {
+            continue
+        }
+
+        line = NodeOf(n.Split(" ")[0])
+        at = Find(e, id)
+        if at < 0 {
+            if e.Class != "" {
+                r = TheRecord(e, e.Class)
+                for f in r.Fields {
+                    if f.Id == id {
+                        return Unsupported(line, "`move` in the block of an `attempt` of a field of the instance whose method runs it (U47)")
+                    }
+                }
+            }
+
+            continue
+        }
+
+        v = e.Vars[at]
+        if v.Kind == 2 || IsWeak(v.Type) || IsState(v) {
+            return Unsupported(line, "`move` in the block of an `attempt` of the variable of a loop, whose list holds the instance too, of a `weak` variable or of state outside a function (U47, U12)")
+        }
+
+        for m in names {
+            if NameWritten(m) == id {
+                Unended(e, v, NodeOf(m.Split(" ")[0]))
+            }
+        }
+
+        moved.Add(id)
+    }
+
+    return moved
+}
+
+// U47: each variable the block takes with `move` ends where the block starts, with every one its region reaches, as at a `move` before an
+// argument, each held to that before the first of them ends.
+void | Fail AttemptEnds(Emit e, List<string> names, List<string> moved) {
+    mut ends = List<List<string>>()
+    mut lines = List<int>()
+    for id in moved {
+        mut line = 0
+        for n in names {
+            if line == 0 && n.EndsWith(" ?{id}") {
+                line = NodeOf(n.Split(" ")[0])
+            }
+        }
+
+        lines.Add(line)
+        ends.Add(RegionsEnded(e, Name(line, id), e.Vars[Find(e, id)].Type, line, id))
+    }
+
+    for i in 0..<moved.Count {
+        MovesEnd(e, Find(e, moved[i]), ends[i], lines[i], moved[i])
+    }
+}
+
+// A name of NamesWritten without its line and its word.
+string NameWritten(string written) {
+    parts = written.Split(" ")
+    if parts.Count < 2 {
+        return ""
+    }
+
+    name = parts[1]
+    if name.StartsWith("!") || name.StartsWith("?") {
+        return After(name, 1)
+    }
+
+    return name
+}
+
+// U47, U12: the variables the block takes, by their places among those around it, held to what crosses into its child, in the order they are
+// first read: a pointer or a view is `pointer-crosses`, an instance with a `mut` field `capture-needs-word` at its first read with no
+// word before it, and a type no copy crosses is not read, after the errors of the others.
+List<Var> | Fail AttemptTakes(Emit e, Coded coded, List<string> names, int line) {
+    mut taken = List<Var>()
+    for i in coded.Taken {
+        v = coded.Around.Inner[i]
+        if v.Id == "this" {
+            return Unsupported(line, "an `attempt` whose block names `this`, a method or a property of `{e.Class}` (U47)")
+        }
+
+        taken.Add(v)
+    }
+
+    mut limit = Fail(0, "", "")
+    mut seen = Map<string, int>()
+    for n in names {
+        id = NameWritten(n)
+        for v in taken {
+            if v.Id != id || seen.ContainsKey(id) {
+                continue
+            }
+
+            seen[id] = 1
+            wrong = Untaken(e, v, names)
+            if wrong.Id == "not supported" {
+                if limit.Line == 0 {
+                    limit = wrong
+                }
+            } else if wrong.Line != 0 {
+                return wrong
+            }
+        }
+    }
+
+    if limit.Line != 0 {
+        return limit
+    }
+
+    if seen.Count < taken.Count {
+        return Unsupported(line, "an `attempt` whose block takes a variable this compiler finds no name of (U47)")
+    }
+
+    return taken
+}
+
+// U47: what keeps the variable from the block, an error of line 0 where it crosses.
+Fail Untaken(Emit e, Var v, List<string> names) {
+    mut first = 0
+    mut bare = 0
+    for n in names {
+        if NameWritten(n) != v.Id {
+            continue
+        }
+
+        at = NodeOf(n.Split(" ")[0])
+        if first == 0 {
+            first = at
+        }
+
+        if !n.EndsWith("?{v.Id}") && !n.EndsWith("!{v.Id}") && bare == 0 {
+            bare = at
+        }
+    }
+
+    mut walked = Map<string, int>()
+    mut found = List<string>()
+    Crossing(e, v.Type, mut walked, mut found)
+    for kind in ["pointer", "word", "never", "limit"] {
+        for part in found {
+            if !part.StartsWith(kind) || (kind == "word" && bare == 0) {
+                continue
+            }
+
+            if kind == "pointer" {
+                return Fail(first, "pointer-crosses", "the block of `attempt` takes `{v.Id}`, which reaches a pointer or a view, and none crosses into an actor, with a word or with none: it stands on memory the language does not follow (U47, U12, R19)")
+            }
+
+            if kind == "word" {
+                return Fail(bare, "capture-needs-word", "the block of `attempt` takes `{v.Id}`, which reaches an instance of{After(part, 4)}, only with `copy` before it, for a deep copy, or `move` (U47, U12)")
+            }
+
+            return Unsupported(first, "`{v.Id}`, with{After(part, kind.Bytes.Count)} in it, taken by the block of an `attempt` (U47, U12)")
+        }
+    }
+
+    return Fail(0, "", "")
+}
+
+// U46, U47: the value of the block held to what crosses back.
+void | Fail AttemptGives(Emit e, Type result, int line) {
+    if result == VoidType() {
+        return
+    }
+
+    if IsUnion(result) || IsNullable(e, result) {
+        return Unsupported(line, "an `attempt` whose block gives {Article(result)}, a union, which the union of its value does not keep apart from `Crashed` (U46)")
+    }
+
+    mut walked = Map<string, int>()
+    mut found = List<string>()
+    Crossing(e, result, mut walked, mut found)
+    for part in found {
+        if part == "pointer" {
+            return Fail(line, "pointer-crosses", "the block of `attempt` gives {Article(result)}, which reaches a pointer or a view, and none crosses back to the code that waits (U47, U12, R19)")
+        }
+    }
+
+    for part in found {
+        if !part.StartsWith("word") {
+            return Unsupported(line, "an `attempt` whose block gives {Article(result)}, which does not cross back to the code that waits (U47, U12)")
+        }
+    }
+}
+
+// The message of an `attempt`, a message's seven words (MessageIr) and the variables the block takes, which its code reads there.
+string AttemptIr(List<Type> types) {
+    mut parts = ["ptr", "ptr", "ptr", "i64", "i64", "i64", "i64"]
+    for type in types {
+        parts.Add(Ir(type))
+    }
+
+    return "\{ {string.Join(", ", parts)} }"
+}
+
+// U46, U50: the reply of an `attempt`: a call's ten words (ReplyIr), the heap of the code that waits, the message of the crash, and the
+// block's value where it gives one.
+string AttemptReply(Type result) {
+    if result == VoidType() {
+        return "\{ i32, ptr, i64, ptr, ptr, i64, ptr, i64, i64, ptr, ptr, ptr }"
+    }
+
+    return "\{ i32, ptr, i64, ptr, ptr, i64, ptr, i64, i64, ptr, ptr, ptr, {Ir(result)} }"
+}
+
+// U46, U49: the child made and the block run in it, as the C# emitter's `EmitAttemptValue` writes it: what the block takes is copied into the
+// child's heap, in the message itself, which is queued with the deadline of the chain and no bound of its own; the code waits for the
+// reply and takes the block's value out of it, or makes the crash of its message. The place of a variable the block takes with `move` is
+// emptied, and its instance let go of with what the statement holds, but in the block of another `attempt`, whose message holds it (U47).
+Value | Fail AttemptRun(Emit e, Coded coded, List<Var> taken, List<string> moved, Type result, Type crashed, int line) {
+    At(e, line)
+    mut types = List<Type>()
+    mut values = List<Value>()
+    mut kinds = ""
+    for i in 0..<taken.Count {
+        v = coded.Around.Vars[coded.Around.From[coded.Taken[i]]]
+        types.Add(v.Type)
+        values.Add(Value(v.Type, Got(e, "load {Ir(v.Type)}, ptr {v.Slot}"), false))
+        kinds = "{kinds}\n{TypeName(v.Type)}"
+    }
+
+    ir = AttemptIr(types)
+    Global(e, "%\"stage1.env.{coded.Number}\" = type {ir}\n")
+    if !e.CountAt.ContainsKey("attempt name") {
+        e.CountAt["attempt name"] = 1
+        Global(e, "@\"stage1.attempt.name\" = private unnamed_addr constant %kz.str {Constant(e, "attempt")}\n")
+    }
+
+    child = Got(e, "call ptr {Fn(e, "rt.common.AttemptNew.")}(ptr @\"stage1.attempt.name\")")
+    words = ReferenceWords(e, ReferenceTo(e, NoType(), child).Ir)
+    heap = Got(e, "load ptr, ptr {Got(e, "getelementptr i8, ptr {child}, i64 -64")}")
+    count = CountedAmong(e, types)
+    mut session = ""
+    if count > 0 {
+        session = Session(e, heap, count)
+    }
+
+    given = CrossedAll(e, values, session)
+    message = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr {heap}, i64 {StructSize(e, ir)})")
+    Global(e, "@\"stage1.attempt.table.{coded.Number}\" = private unnamed_addr constant [3 x ptr] [ptr {AttemptHelper(e, "run", coded, result, kinds)}, ptr {AttemptHelper(e, "copy", coded, result, kinds)}, ptr {AttemptHelper(e, "drop", coded, result, kinds)}]\n")
+    Line(e, "  store ptr @\"stage1.attempt.table.{coded.Number}\", ptr {MessageField(e, ir, message, 1)}")
+    Line(e, "  store ptr null, ptr {MessageField(e, ir, message, 6)}")
+    for k in 0..<types.Count {
+        Line(e, "  store {Ir(types[k])} {given[k].Ir}, ptr {MessageField(e, ir, message, 7 + k)}")
+        v = coded.Around.Vars[coded.Around.From[coded.Taken[k]]]
+        if moved.Contains(v.Id) {
+            Emptied(e, v, values[k], line)
+        }
+    }
+
+    answer = AttemptReply(result)
+    reply = NewSlot(e, answer)
+    Line(e, "  store i32 0, ptr {reply}")
+    Line(e, "  store ptr {Got(e, "call ptr {Fn(e, "std.HeapCurrent.")}()")}, ptr {MessageField(e, answer, reply, 10)}")
+    Line(e, "  store ptr null, ptr {MessageField(e, answer, reply, 11)}")
+    Line(e, "  call void {Fn(e, "rt.common.ReplyWaiter.")}(ptr {reply})")
+    Line(e, "  store ptr {reply}, ptr {MessageField(e, ir, message, 2)}")
+    site = Site(e, line)
+    Line(e, "  call void {Fn(e, "rt.common.Enqueue.")}({words}, ptr {message}, i1 true, i64 9223372036854775807, {site})")
+    crash = Got(e, "call ptr {Fn(e, "rt.common.Attempted.")}(ptr {reply}, ptr {message}, {site})")
+    either = UnionType(e, [result, crashed])
+    slot = NewSlot(e, Ir(either))
+    held = Label(e)
+    fell = Label(e)
+    done = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp eq ptr {crash}, null")}, label %{held}, label %{fell}")
+    Open(e, held)
+    mut value = ""
+    if result != VoidType() {
+        place = MessageField(e, answer, reply, 12)
+        if Counted(e, result) {
+            ReplyBrought(e, result, place, reply, MessageField(e, answer, reply, 10))
+        }
+
+        value = Got(e, "load {Ir(result)}, ptr {place}")
+    }
+
+    Line(e, "  store {Ir(either)} {MakeUnion(e, either, result, value)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, fell)
+    made = Got(e, "call {Ir(crashed)} {OtherHelper(e, "attempt.crash", crashed)}(ptr null, ptr {crash})")
+    Line(e, "  call void {Fn(e, "rt.common.PendingLeft.")}(ptr {crash})")
+    Line(e, "  store {Ir(either)} {MakeUnion(e, either, crashed, made)}, ptr {slot}")
+    Line(e, "  br label %{done}")
+    Open(e, done)
+    return Value(either, Got(e, "load {Ir(either)}, ptr {slot}"), false)
+}
+
+// The function of the kind for one `attempt`, by the number of its block's code, whose key holds the name of that code, the type of its value and
+// those of what it takes, each on a line of its own.
+string AttemptHelper(Emit e, string kind, Coded coded, Type result, string kinds) {
+    key = "attempt.{kind}.{coded.Number}\n{coded.Key}\n{TypeName(result)}{kinds}"
+    e.CountAt[key] = e.Others.Count
+    e.Others.Add(key)
+    return "@\"stage1.attempt.{kind}.{coded.Number}\""
+}
+
+// The body of a function of AttemptHelper: `run` calls the block in the child, ends the children of the child (U13), and answers with the
+// value, a copy in the heap of the code that waits or in one of its own (U12, U35); a value nobody waits for is let go of, and so is what
+// the message held, and the message freed. `copy` makes the message again in the heap `%a1`, and `drop` lets go of one unrun (U37).
+void AttemptBody(Emit e, string key) {
+    parts = key.Split("\n")
+    name = "@\"stage1.{parts[0]}\""
+    result = KeyType(e, parts[2])
+    mut types = List<Type>()
+    for i in 3..<parts.Count {
+        types.Add(KeyType(e, parts[i]))
+    }
+
+    ir = AttemptIr(types)
+    if key.StartsWith("attempt.copy.") {
+        into = Got(e, "call ptr {Fn(e, "rt.common.AllocateIn.")}(ptr %a1, i64 {StructSize(e, ir)})")
+        MessageWords(e, ir, into)
+        count = CountedAmong(e, types)
+        mut session = ""
+        if count > 0 {
+            session = Session(e, "%a1", count)
+        }
+
+        crossed = CrossedAll(e, AttemptHeld(e, types, ir, "%a0"), session)
+        for i in 0..<crossed.Count {
+            Line(e, "  store {Ir(types[i])} {crossed[i].Ir}, ptr {MessageField(e, ir, into, 7 + i)}")
+        }
+
+        Line(e, "  ret ptr {into}")
+        Close(e, "define internal ptr {name}(ptr %a0, ptr %a1) \{")
+        return
+    }
+
+    mut message = "%a0"
+    if key.StartsWith("attempt.run.") {
+        message = "%a1"
+        AttemptAnswer(e, parts[1], result)
+    }
+
+    for v in AttemptHeld(e, types, ir, message) {
+        Released(e, v)
+    }
+
+    Line(e, "  call void {Fn(e, "std.Free.")}(ptr {message}, i64 {StructSize(e, ir)})")
+    Line(e, "  ret void")
+    if key.StartsWith("attempt.run.") {
+        Close(e, "define internal void {name}(ptr %a0, ptr %a1) \{")
+    } else {
+        Close(e, "define internal void {name}(ptr %a0) \{")
+    }
+}
+
+// What the message of an `attempt` holds of what its block takes.
+List<Value> AttemptHeld(Emit e, List<Type> types, string ir, string message) {
+    mut values = List<Value>()
+    for i in 0..<types.Count {
+        values.Add(Value(types[i], Got(e, "load {Ir(types[i])}, ptr {MessageField(e, ir, message, 7 + i)}"), false))
+    }
+
+    return values
+}
+
+// U46: the block's code run on the message `%a1` in the child of the state `%a0`, and its value given to the reply.
+void AttemptAnswer(Emit e, string code, Type result) {
+    mut value = Value(result, "", false)
+    if result == VoidType() {
+        Line(e, "  call void @\"{code}\"(ptr %a1)")
+    } else {
+        value = Value(result, Got(e, "call {Ir(result)} @\"{code}\"(ptr %a1)"), false)
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.ChildrenEnded.")}(ptr %a0)")
+    reply = Got(e, "call ptr {Fn(e, "rt.common.ReplyTaken.")}(ptr %a1)")
+    answered = Label(e)
+    dropped = Label(e)
+    joined = Label(e)
+    Line(e, "  br i1 {Got(e, "icmp ne ptr {reply}, null")}, label %{answered}, label %{dropped}")
+    Open(e, answered)
+    if result != VoidType() {
+        answer = AttemptReply(result)
+        mut given = value.Ir
+        if Counted(e, result) {
+            heap = Got(e, "call ptr {Fn(e, "rt.common.ResultHeap.")}(ptr {reply}, ptr {MessageField(e, answer, reply, 10)})")
+            given = Crossed(e, value, Session(e, heap, 1))
+            Released(e, value)
+        }
+
+        Line(e, "  store {Ir(result)} {given}, ptr {MessageField(e, answer, reply, 12)}")
+    }
+
+    Line(e, "  call void {Fn(e, "rt.common.Replied.")}(ptr {reply})")
+    Line(e, "  br label %{joined}")
+    Open(e, dropped)
+    if result != VoidType() {
+        Released(e, value)
+    }
+
+    Line(e, "  br label %{joined}")
+    Open(e, joined)
+}
+
+// U46: whether the call before the `else` is the block of an `attempt`.
+bool AttemptOf(Rescue r) => IsAttempt(r.Target.Callee)
+
+// U46, O5: the arms after an `attempt`, in which `Crashed` with no type arguments names its case. They are read where the `Reason` is known
+// (Settles), and an error in one is kept with the place of the `attempt`, as one in a block of `on crash` is (BlockRead): until then every
+// variable in sight counts as read there.
+Value | Fail AttemptArms(Emit e, Rescue r, Value v, bool statement, bool whole, string exit, string again) {
+    line = r.Target.Line
+    if !Settles(e, line) {
+        for x in e.Vars {
+            if x.Live {
+                x.Read = true
+            }
+        }
+
+        return v
+    }
+
+    cases = CasesOf(e, v.Type)
+    mut arms = List<MatchArm>()
+    for arm in r.Arms {
+        if arm.Kind == 0 && TypeName(arm.Type) == "Crashed" {
+            arms.Add(arm with { Type = cases[1] })
+        } else {
+            arms.Add(arm)
+        }
+    }
+
+    taken = ArmsTaken(e, arms, r.Line, v, RegionOf(e, r.Target), statement, whole, exit, again) else {
+        Fail f => {
+            if !e.CountAt.ContainsKey("erring") {
+                e.CountAt["erring"] = line
+            }
+
+            return f
+        }
+    }
+    return taken
+}
+
+// U30, U46: the `Reason`s a reading found, of each `attempt` it met, as Reasons gives those of the actors.
+void | Fail AttemptReasons(Emit e, mut List<string> found) {
+    for key, line in e.CountAt {
+        if key.StartsWith("attempt at ") {
+            id = After(key, 11)
+            names = ReasonOf(e, id, line)
+            for i in 0..<names.Count {
+                found.Add("{id}\n{i}\n{names[i]}")
+            }
+        }
+    }
+}

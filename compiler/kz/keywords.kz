@@ -911,7 +911,7 @@ string | Fail RenamedHoles(string text, Map<string, string> renames, int line) {
     return "{made}{rest}"
 }
 
-Cursor TemplateCursor(Cursor c, List<Token> tokens, Map<string, int> fills, List<Block> given, int deep) => Cursor(tokens, 0, tokens[0].Line, false, List<string>(), 0, c.Words, deep, fills, given)
+Cursor TemplateCursor(Cursor c, List<Token> tokens, Map<string, int> fills, List<Block> given, int deep) => Cursor(tokens, 0, tokens[0].Line, false, List<string>(), 0, c.Words, deep, fills, given, c.Deciding)
 
 // The statements of a template from its tokens, read in the file of the cursor, `deep` templates inside each other (TemplateStatement for `mode`).
 Block | Fail TemplateBlock(Cursor c, List<Token> tokens, Map<string, int> fills, List<Block> given, int deep, int mode) {

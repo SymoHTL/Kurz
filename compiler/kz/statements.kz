@@ -516,7 +516,7 @@ void | Fail EmitAssign(Emit e, Assign a) {
     if !EmitAppend(e, a.Value, a.Id, v) && !CommandInPlace(e, a.Value, a.Id, v) {
         value = Owned(e, Given(e, a.Value, v.Type))
         given = Coerce(e, value, v.Type, a.Line)
-        StoreOver(e, given, v.Slot)
+        StoreMoved(e, given, v.Slot)
         stored = value.Type
     }
 
@@ -791,6 +791,11 @@ void | Fail EmitDeclare(Emit e, Declare d) {
 }
 
 void | Fail EmitReturn(Emit e, Return r) {
+    if r.Valued && IsDecision(r.Value) {
+        EmitDecision(e, After(CallIn(r.Value).Callee, 7))
+        return
+    }
+
     if e.InFunction && e.Returns == NoType() {
         // F7: the first `return` of a lambda whose result no type around it gives
         return FirstReturn(e, r)
@@ -852,8 +857,8 @@ void | Fail EmitReturn(Emit e, Return r) {
 }
 
 // O6, O7: a `throw`: the text of its value (ThrownText), or of the case its arm of `else` took where it is bare (BareCase), with its file
-// and its line, to the runtime's `Throw`, which writes them and the trace and ends the process, as the C# emitter's `EmitThrow` does where
-// no block of `on crash` reads a `Reason`. A value of a call with a `void` success is `syntax` (O10), and a bare `throw` where its arm took
+// and its line, to the runtime's `Throw`, which writes them and the trace and ends the process, as the C# emitter's `EmitThrow` does, after
+// the value where a block of `on crash` reads a `Reason` with its type (ThrownTold; U30). A value of a call with a `void` success is `syntax` (O10), and a bare `throw` where its arm took
 // no case with a value, or outside every arm, `throw-needs-value`, at the throw's line, as the C# checker reads them. Nothing runs after
 // it, so it lets go of nothing and takes no count: what it reads is kept to the end of the process by its variable, by a loose value of
 // the statement's region, by the arm's name or by the hold of the call's result (Hold).
@@ -878,10 +883,17 @@ void | Fail EmitThrow(Emit e, Throw t) {
             return Fail(t.Line, "throw-needs-value", "a bare `throw` throws the case its arm took, and `else` here takes the `void` case, which holds none (O7)")
         }
 
+        if HasMoves(e) {
+            // O7, U12: it throws the case its arm took, a use of the arm's name
+            UseEnded(e, b.Named, t.Line)
+        }
+
         v = BareValue(e, b)
     }
 
     text = ThrownText(e, v, t.Line)
+    Threw(e, v.Type, t.Line)
+    ThrownTold(e, v)
     Line(e, "  call void {Fn(e, "rt.common.Throw.")}(%kz.str {text}, {Site(e, t.Line)})")
     Line(e, "  unreachable")
     Ended(e)
@@ -998,6 +1010,10 @@ Value | Fail Kept(Emit e, Expr x, Type want) {
 
             if c.Callee.StartsWith("copy ") {
                 return CopiedApart(e, c, want)
+            }
+
+            if c.Callee == "moved " {
+                return MovedApart(e, c, want)
             }
 
             whole = EmitCall(e, c)

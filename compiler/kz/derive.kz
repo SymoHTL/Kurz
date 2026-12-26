@@ -531,8 +531,8 @@ void | Fail DataOverriding(Emit e, Record r, Function f) {
     }
 
     for k in 1..<f.Params.Count {
-        if f.Params[k].Mut != b.Params[k].Mut {
-            return Unsupported(f.Line, "an override whose `mut` parameters are not those of the method it overrides (K7, M7)")
+        if f.Params[k].Mut != b.Params[k].Mut || f.Params[k].Moves != b.Params[k].Moves {
+            return Unsupported(f.Line, "an override whose `mut` and `move` parameters are not those of the method it overrides (K7, M7, U12)")
         }
     }
 }

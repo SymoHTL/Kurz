@@ -25,6 +25,10 @@ test "a program takes the types of the library it names and what those name, and
     check(Takes(library, "print(x.Uri)\n") == "")
     // no type at all, and a type of the library that is none of the prelude
     check(Takes(library, "print(1)\n") == "")
+    // a file without a token, and one of a single word
+    check(Takes(library, "") == "")
+    check(Takes(library, "x") == "")
+    check(StdVerdict("", library, "") == "ok")
     check(Takes("pub class Regex \{\n    pub int Port => 1\n}\n", "u = Regex()\n") == "")
     // state of the library, a call of the system and a name the program declares too
     check(Takes(library, "d = HttpDate()\n") == "a type of `std/` that reaches state of the library, `kept`")

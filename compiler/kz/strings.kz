@@ -368,6 +368,10 @@ Value | Fail EmitMemberCall(Emit e, Call m) {
         return Unsupported(m.Line, StaticAsType())
     }
 
+    if NamesPerNode(e, m.Args[0]) {
+        return MemberCallOn(e, m, PerReference(e, named, m.Line))
+    }
+
     if named != "" && IsClass(e, RecordType(named)) {
         return ClassCall(e, m, named)
     }

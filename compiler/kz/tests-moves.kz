@@ -1,0 +1,96 @@
+// ---- the tests of `move` (U12, U16, section 6) ------------------------------------------------------------------------------
+
+// A class with a `mut` field on line 1 and a function whose parameter is written `move` on line 2; the body starts on line 3.
+string Moving(string body) => "class Node(string Name, mut int Count)\nint Eat(move Node it) => it.Count\n{body}"
+
+// The same with an actor on lines 3 to 5 and its reference on line 6; the body starts on line 7.
+string Sending(string body) => Moving("actor Pool(int start) \{\n    pub int Add(Node got) => got.Count + start\n}\npool = spawn Pool(0)\n{body}")
+
+test "`move` before an argument ends the variable it names (U12)" {
+    check(Verdict(Moving("node = Node(\"a\", 1)\nprint(Eat(move node))\n")) == "ok true")
+    check(Verdict(Moving("node = Node(\"a\", 1)\nprint(Eat(move node))\nprint(node.Count)\n")) == "5 used-after-move")
+    check(Verdict(Moving("mut node = Node(\"a\", 1)\nprint(Eat(move node))\nnode = Node(\"b\", 2)\nprint(node.Count)\n")) == "ok true")
+    check(Verdict(Sending("node = Node(\"a\", 1)\nprint(pool.Add(move node))\nprint(node.Count)\n")) == "9 used-after-move")
+    check(Verdict(Sending("node = Node(\"a\", 1)\nprint(pool.Add(move node))\n")) == "ok true")
+    // a value that crosses with no word ends by its name alone
+    check(Verdict("int Size(move string s) => s.Bytes.Count\nword = \"a\"\nprint(Size(move word))\nprint(word)\n") == "4 used-after-move")
+    check(Verdict("int Size(move string s) => s.Bytes.Count\nword = \"a\"\nother = word\nprint(Size(move word))\nprint(other)\n") == "ok true")
+    // a branch that moves it ends it after both
+    check(Verdict(Moving("node = Node(\"a\", 1)\nif node.Count > 0 \{\n    print(Eat(move node))\n}\nprint(node.Count)\n")) == "7 used-after-move")
+    check(Verdict(Moving("node = Node(\"a\", 1)\nif node.Count > 0 \{\n    print(Eat(move node))\n} else \{\n    print(node.Count)\n}\n")) == "ok true")
+}
+
+test "`move` ends every variable whose region its value reaches (U12, section 6)" {
+    two = "left = Node(\"a\", 1)\nright = Node(\"b\", 2)\n"
+    check(Verdict(Moving("{two}print(Eat(move left))\nprint(right.Count)\n")) == "ok true")
+    // a call that takes both joins them, a field's assignment, a list and another name
+    check(Verdict(Moving("int Both(Node one, Node other) => one.Count + other.Count\n{two}print(Both(left, right))\nprint(Eat(move left))\nprint(right.Count)\n")) == "8 used-after-move")
+    check(Verdict(Moving("int Both(Node one, Node other) => one.Count + other.Count\n{two}print(Both(copy left, right))\nprint(Eat(move left))\nprint(right.Count)\n")) == "ok true")
+    check(Verdict(Moving("class Pair(mut Node First)\n{two}pair = Pair(left)\npair.First = right\nprint(Eat(move right))\nprint(pair.First.Count)\n")) == "9 used-after-move")
+    check(Verdict(Moving("{two}all = [left]\nprint(Eat(move left))\nprint(all.Count)\nprint(right.Count)\n")) == "7 used-after-move")
+    check(Verdict(Moving("{two}same = left\nprint(Eat(move left))\nprint(right.Count)\nprint(same.Count)\n")) == "8 used-after-move")
+    // the call in an arm's value joins them too
+    arms = "int | Node Find(int id) \{\n    if id == 0 \{\n        return 7\n    }\n\n    return Node(\"n\", id)\n}\nint Both(Node one, Node other) => one.Count + other.Count\n"
+    check(Verdict(Moving("{arms}{two}found = Find(3) else \{\n    Node n => Both(left, right)\n}\nprint(found)\nprint(Eat(move left))\nprint(right.Count)\n")) == "18 used-after-move")
+}
+
+test "a write joins the value to the place that holds it (U12)" {
+    two = "left = Node(\"a\", 1)\nright = Node(\"b\", 2)\n"
+    // an item of a list or a map, by a variable's name and by a path
+    check(Verdict(Moving("{two}mut all = [left]\nall[0] = right\nprint(Eat(move right))\nprint(all.Count)\n")) == "8 used-after-move")
+    check(Verdict(Moving("{two}mut all = Map<string, Node>()\nall[\"k\"] = right\nprint(Eat(move right))\nprint(all.Count)\nprint(left.Count)\n")) == "8 used-after-move")
+    check(Verdict(Moving("int Both(mut Node one, move Node other) => one.Count + other.Count\nmut node = Node(\"a\", 1)\nn = Both(mut node, move node)\nprint(n)\n")) == "5 not supported")
+    // a field of the instance by its name alone, and an item of one
+    shelf = "class Shelf(mut Node Top, mut List<Node> All) \{\n    pub int Put() \{\n        one = Node(\"b\", 2)\n"
+    end = "        return Eat(move one)\n    }\n}\nprint(Shelf(Node(\"a\", 1), List<Node>()).Put())\n"
+    check(Verdict(Moving("{shelf}{end}")) == "ok true")
+    check(Verdict(Moving("{shelf}        Top = one\n{end}")) == "7 move-reachable")
+    check(Verdict(Moving("{shelf}        All[0] = one\n{end}")) == "7 move-reachable")
+    // what a loop's variable joined is not known after the loop
+    check(Verdict(Moving("int Size(move List<Node> l) => l.Count\nall = [Node(\"a\", 1)]\nmut kept = List<Node>()\nfor node in all \{\n    kept.Add(node)\n}\nprint(Size(move all))\nprint(kept.Count)\n")) == "9 not supported")
+}
+
+test "`move` of what the function did not make is `move-reachable` (U12)" {
+    check(Verdict(Moving("int Lend(Node lent) => Eat(move lent)\nprint(Lend(Node(\"a\", 1)))\n")) == "3 move-reachable")
+    check(Verdict(Moving("int Give(move Node given) => Eat(move given)\nprint(Give(move Node(\"a\", 1)))\n")) == "ok true")
+    check(Verdict(Moving("class Shelf(mut Node Top) \{\n    pub int Give() => Eat(move Top)\n}\nprint(Shelf(Node(\"a\", 1)).Give())\n")) == "4 move-reachable")
+    check(Verdict("int Size(move string s) => s.Bytes.Count\nint Lend(string lent) => Size(move lent)\nprint(Lend(\"a\"))\n") == "2 move-reachable")
+}
+
+test "a parameter written `move` and its argument carry the word (U12)" {
+    check(Verdict(Moving("node = Node(\"a\", 1)\nprint(Eat(node))\n")) == "4 move-at-call")
+    check(Verdict(Moving("node = Node(\"a\", 1)\nprint(Eat(copy node))\nprint(node.Count)\n")) == "ok true")
+    check(Verdict(Moving("int See(Node seen) => seen.Count\nnode = Node(\"a\", 1)\nprint(See(move node))\n")) == "5 move-at-call")
+    check(Verdict(Moving("int Two(int more, move Node last) => last.Count + more\nprint(Two(last: move Node(\"a\", 1), more: 2))\n")) == "ok true")
+    check(Verdict("int Bad(mut move string s) => 1\nprint(1)\n") == "1 syntax")
+    // a message takes `move` before any argument, and a parameter written `move` asks for a word there too
+    check(Verdict("actor A(int start) \{\n    pub int Put(move string s, int n) => s.Bytes.Count + n + start\n}\npool = spawn A(1)\nprint(pool.Put(move \"a\", move 2))\nprint(pool.Put(\"a\", 2))\n") == "6 move-at-call")
+    // a name stays one where the word could not stand
+    check(Verdict("int One(int n) => n\nmove = 4\nprint(One(move))\nprint(One(move - 1))\n") == "ok true")
+}
+
+test "a bare `throw` uses the name its arm took (O7, U12)" {
+    program = "data Gone\nint | List<int> | Gone Plain(int id) \{\n    if id == 1 \{\n        return [id]\n    }\n\n    return id\n}\nint Size(move List<int> l) => l.Count\nint Again(int id) \{\n    v = Plain(id) else \{\n        List<int> n => \{\n"
+    end = "            throw\n        }\n        Gone => 0\n    }\n\n    return v\n}\nprint(Again(3))\n"
+    check(Verdict("{program}            print(Size(move n))\n{end}") == "14 used-after-move")
+    check(Verdict("{program}            print(Size(copy n))\n{end}") == "ok true")
+}
+
+test "a moved variable's place is emptied and tested where it is let go of (U12, R1)" {
+    program = Moving("int Way(bool give) \{\n    node = Node(\"a\", 1)\n    if give \{\n        return Eat(move node)\n    }\n\n    return node.Count\n}\nprint(Way(true))\n")
+    check(WritesWithin(program, "define internal i32 @\"f.Way.3\"(i1 %p0)", "  store %\"stage1.d.Node\" null, ptr %"))
+    // the callee lets go of the parameter written `move`, and of no other
+    head = "define internal i32 @\"f.Eat.2\"(%\"stage1.d.Node\" %p0)"
+    let_go = "  call void @\"stage1.release.Node\"("
+    lent = "class Node(string Name, mut int Count)\nint Eat(Node it) => it.Count\nprint(Eat(Node(\"a\", 1)))\n"
+    check(WritesWithin(program, head, let_go))
+    check(WritesWithin(lent, head, "ret i32"))
+    check(!WritesWithin(lent, head, let_go))
+}
+
+test "the forms of `move` that are not read (U11, U12, K14)" {
+    check(Verdict(Moving("for node in [Node(\"a\", 1)] \{\n    print(Eat(move node))\n}\n")) == "4 not supported")
+    check(Verdict("class Node(string Name, mut int Count)\nclass Holder \{\n    mut int total = 0\n\n    pub Holder(move Node n) \{\n        total = n.Count\n    }\n}\nprint(Holder(move Node(\"a\", 1)) == Holder(move Node(\"a\", 1)))\n") == "5 not supported")
+    check(Verdict(Moving("int Run(() => int work) => work()\nnode = Node(\"a\", 3)\nprint(Run(() => Eat(copy node)))\n")) == "5 not supported")
+    check(Verdict("actor A(int start) \{\n    int Own(move string s) => s.Bytes.Count + start\n    pub int Go() => Own(move \"a\")\n}\nprint((spawn A(1)).Go())\n") == "3 not supported")
+}
