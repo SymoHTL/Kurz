@@ -183,6 +183,14 @@ test "a call that could wait on itself in a loop is not read (U56)" {
     check(Verdict("actor P(int n) \{\n    pub int Ask(P other) => other.Ask(other) + n\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "2 not supported")
     // through a function, and through an actor of another type
     check(Verdict("actor P(int n) \{\n    pub int Ask(P other) => F(other) + n\n}\nint F(P p) => p.Ask(p)\nq = spawn P(1)\nprint(q.Ask(q))\n") == "4 not supported")
+    // in a function a query runs, written there or held by a variable; the top-level code waits in one as anywhere
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n    pub bool Ask(P other) => [1].Any(x => other.One() > x)\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "3 not supported")
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n    pub bool Ask(P other) => [1].All(x => other.One() > x)\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "3 not supported")
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n    pub int Ask(P other) => [1].Where(x => other.One() > x).Count\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "3 not supported")
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n    pub int Ask(P other) => [1].Aggregate(0, (x, y) => other.One() + x + y)\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "3 not supported")
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n    pub bool Ask(P other) \{\n        f = (int x) => other.One() > x\n        return [1].Any(f)\n    }\n}\np = spawn P(1)\nprint(p.Ask(p))\n") == "4 not supported")
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n    pub bool Ask() => [1].Any(x => n > x)\n}\np = spawn P(1)\nprint(p.Ask())\n") == "ok true")
+    check(Verdict("actor P(int n) \{\n    pub int One() => n\n}\np = spawn P(1)\nprint([1].Any(x => p.One() > x))\n") == "ok true")
     // a send waits for nothing, and code no actor runs waits for each
     check(Verdict("actor P(int n) \{\n    pub void Tell(P other) \{\n        send other.Tell(this)\n    }\n\n    pub int One() => n\n}\nint F(P p) => p.One()\nq = spawn P(1)\nprint(F(q))\n") == "ok true")
 }

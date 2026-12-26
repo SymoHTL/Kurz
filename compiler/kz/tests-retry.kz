@@ -53,6 +53,10 @@ test "a message or a call of a function value that the body of a retry can run i
     check(Retrying("{through}x = retry 2 \{ Go(a) } else \{ 0 }\nprint(x)\n") == "a.kz 8 not supported")
     check(Retrying("{through}x = retry 2 \{ 1 } else \{ 0 }\nprint(x + Go(a))\n") == "ok")
     check(Retrying("int Twice(() => int f) => f() * 2\nx = retry 2 \{ Twice(() => 4) } else \{ 0 }\nprint(x)\n") == "a.kz 2 not supported")
+    // in a function a query of the body runs
+    check(Retrying("{asking}x = retry 2 \{ [1].Any(n => a.Ask() > n) } else \{ false }\nprint(x)\n") == "a.kz 6 not supported")
+    check(Retrying("{asking}x = retry 2 \{ [1].Where(n => a.Ask() > n).Count } else \{ 0 }\nprint(x)\n") == "a.kz 6 not supported")
+    check(Retrying("{asking}x = retry 2 \{ [1].Any(n => n > 0) } else \{ false }\nprint(\"\{x} \{a.Ask()}\")\n") == "ok")
 }
 
 test "retry is not read where no use of it starts, nor without the library's source (J9, J14)" {

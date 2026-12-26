@@ -1669,6 +1669,154 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
         """;
 
     /// <summary>
+    /// J16, U12, Z1 to Z14: a program stage 1 builds reads and writes no block after it is freed and none twice, under the fenced allocator,
+    /// and lets go of what the statements of its <c>parallel</c> blocks, the bodies of its views, its caches and the lambdas that cross into
+    /// an actor took, held and gave, behind the count: strings, lists, a <c>data</c> value and instances that a statement takes as they are,
+    /// after <c>copy</c> and after <c>move</c>, a block in a statement, a case that leaves a block, views whose bodies keep a string of the
+    /// code around them, sorted, folded and walked by a loop, caches of strings and of lists that fill, hit, drop and are cleared, one whose
+    /// body propagates a case, and lambdas in a call that waits and in a <c>send</c>. Thirty rounds under the fence and three hundred behind
+    /// the count, and this compiler's program of it prints the same line.
+    /// </summary>
+    [Fact]
+    public void A_program_stage_1_builds_lets_go_of_what_its_parallel_blocks_views_and_caches_held_once()
+    {
+        foreach (var (name, runtime, rounds, kept) in new[] { ("beside-fenced", ListTests.Fenced, 30, 13499), ("beside-counted", ListTests.Bytes(), 300, 135026) })
+        {
+            Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Beside(rounds), name, runtime, Std));
+        }
+
+        var compilation = Builder.Compile(SourceText.FromString("beside.kz", Beside(300)), [], ListTests.Bytes(), testBuild: true);
+        Assert.Equal(["exit 0", "out: 135026"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-beside"))));
+    }
+
+    private static string Beside(int rounds) => $$"""
+        data Row(int N, List<string> Names)
+
+        data Missing(string Why)
+
+        class Basket(mut List<string> Items)
+
+        class Rate(string Name)
+
+        cache texts<int, string> for 60s max 3
+
+        cache rows<string, List<string>> for 60s max 2
+
+        string Grown(string seed) => "{seed}{seed}{seed}{seed}"
+
+        List<string> Rows(int id) => [Grown("r{id}"), "s", Grown("t{id}")]
+
+        int Sized(List<string> of) {
+            mut all = 0
+            for one in of {
+                all = all + one.Bytes.Count
+            }
+
+            return all
+        }
+
+        int Filled(Basket b, string more) {
+            b.Items.Add(more)
+            b.Items.Add(Grown(more))
+            return Sized(b.Items)
+        }
+
+        string | Missing Found(int id) {
+            if id % 3 == 0 {
+                return Missing(Grown("m{id}"))
+            }
+
+            return Grown("f{id}")
+        }
+
+        string | Missing Kept(int id) {
+            return cached texts[id] { Found(id) }
+        }
+
+        int | Missing Both(int id, string text) {
+            parallel {
+                a = Kept(id)
+                b = Rows(id)
+                c = Found(id + 1)
+            }
+            return a.Bytes.Count + Sized(b) + c.Bytes.Count + text.Bytes.Count
+        }
+
+        actor Worker(string name) {
+            mut List<string> seen = [name]
+
+            pub string Run(() => string job) {
+                seen.Add(job())
+                if seen.Count > 4 {
+                    seen = [Grown(name)]
+                }
+
+                return "{seen[0]}{seen.Count}"
+            }
+
+            pub void Note(() => List<string> job) {
+                seen = job()
+            }
+        }
+
+        int Round(Worker w, int id) {
+            text = Grown("g{id}")
+            list = Rows(id)
+            basket = Basket(Rows(id + 1))
+            rate = Rate(Grown("k{id}"))
+            parallel {
+                a = Filled(copy basket, text)
+                b = "{text}{list.Count}"
+                c = Row(id, list)
+            }
+            mut sum = a + b.Bytes.Count + Sized(c.Names) + basket.Items.Count
+            parallel {
+                d = Filled(move basket, b)
+                parallel {
+                    e = Grown(b)
+                    f = [b, text]
+                }
+            }
+            sum = sum + d + e.Bytes.Count + Sized(f)
+            sum = sum + (Both(id, text) else { Missing m => m.Why.Bytes.Count })
+
+            sum = sum + Sized(list.Parallel().Where(x => x != "s").Select(x => "{x}{text}").OrderBy(x => x).ToList())
+            sum = sum + list.Parallel().Sum(x => x.Bytes.Count + text.Bytes.Count)
+            sum = sum + (list.Parallel().Max() ?? "").Bytes.Count
+            sum = sum + list.Parallel().Aggregate(text, (x, y) => "{x}{y}").Bytes.Count
+            for one in list.Parallel().Select(x => Row(id, [x, text])) {
+                sum = sum + one.N + Sized(one.Names)
+            }
+
+            held = cached rows[text] { Rows(id) }
+            again = cached rows[text] { [text] }
+            sum = sum + Sized(held) + Sized(again)
+            if id % 4 == 0 {
+                rows.Clear()
+            }
+
+            if id % 5 == 0 && rows.Remove(text) {
+                sum = sum + 1
+            }
+
+            sum = sum + w.Run(() => "{text}{rate.Name}{list.Count}").Bytes.Count
+            send w.Note(() => [text, rate.Name])
+            got = w.Run(() => rate.Name)
+            return sum + got.Bytes.Count + Sized(held)
+        }
+
+        worker = spawn Worker(Grown("w"))
+        mut total = 0
+        mut round = 0
+        while round < {{rounds}} {
+            total = total + Round(worker, round % 10)
+            round = round + 1
+        }
+
+        print(total)
+        """;
+
+    /// <summary>
     /// U1 to U14, U12, R1: a program with actors stage 1 builds reads and writes no block after it is freed and none twice, under the fenced
     /// allocator, and lets go of what its messages, replies and states held, behind the count: strings, lists, a <c>data</c> value and a union
     /// cross as arguments of a call that waits and of a <c>send</c>, and as results, a value that may be <c>null</c> among them, instances cross

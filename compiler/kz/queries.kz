@@ -22,6 +22,11 @@ Value | Fail EmitRead(Emit e, Call m, Queried q, Type item) {
         Borrowed(e, m, list)
     }
 
+    if count > 0 {
+        // U56, J14: the query runs the function it is given, whose code can hold a call that waits
+        Runs(e, "calls", LambdaNode(), m.Line)
+    }
+
     if id == "Sum" {
         return EmitSum(e, m, q, item)
     }
