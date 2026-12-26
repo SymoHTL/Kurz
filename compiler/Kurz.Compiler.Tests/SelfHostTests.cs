@@ -1359,21 +1359,22 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
     /// <summary>
     /// U1 to U14, U12, R1: a program with actors stage 1 builds reads and writes no block after it is freed and none twice, under the fenced
     /// allocator, and lets go of what its messages, replies and states held, behind the count: strings, lists, a <c>data</c> value and a union
-    /// cross as arguments of a call that waits and of a <c>send</c>, and as results, a value that may be <c>null</c> among them, an actor sends
-    /// itself a message, and one crashes in none of its calls while its state grows. Thirty rounds under the fence and three hundred behind the
+    /// cross as arguments of a call that waits and of a <c>send</c>, and as results, a value that may be <c>null</c> among them, instances cross
+    /// after <c>copy</c>, one before a property that changes it is read, and one that a <c>weak</c> reference of another argument names, an actor
+    /// sends itself a message, and the state of another grows with each call. Thirty rounds under the fence and three hundred behind the
     /// count, and this compiler's program of it prints the same line. The call of <c>Names</c> whose result nothing takes ends the race of the
     /// message <c>Clear</c> sends its own actor with the next call: it is answered after <c>Clear</c> ran, so that message stands in the inbox first.
     /// </summary>
     [Fact]
     public void A_program_with_actors_stage_1_builds_lets_go_of_every_block_that_crossed_once()
     {
-        foreach (var (name, runtime, rounds, kept) in new[] { ("actors-fenced", ListTests.Fenced, 30, 2349), ("actors-counted", ListTests.Bytes(), 300, 23598) })
+        foreach (var (name, runtime, rounds, kept) in new[] { ("actors-fenced", ListTests.Fenced, 30, 16074), ("actors-counted", ListTests.Bytes(), 300, 160848) })
         {
             Assert.Equal(["exit 0", $"out: {kept}"], BuiltByStage1(Actors(rounds), name, runtime));
         }
 
         var compilation = Builder.Compile(SourceText.FromString("actors.kz", Actors(300)), [], ListTests.Bytes(), testBuild: true);
-        Assert.Equal(["exit 0", "out: 23598"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-actors"))));
+        Assert.Equal(["exit 0", "out: 160848"], Ran(Toolchain.Run(stage1.Toolchain.Build(compilation.Program!, "kurz-actors"))));
     }
 
     private static string Actors(int rounds) => $$"""
@@ -1437,8 +1438,38 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
             pub string Name() => held[held.Count - 1]
         }
 
-        int Round(Store s, Fragile f, int n) {
+        class Box(mut int V, string Name)
+
+        data Held(weak Box? Seen, List<Box> Beside)
+
+        int Raised(Box x) {
+            x.V = x.V + 1
+            return x.V
+        }
+
+        class Reader(Box B) {
+            pub int Up => Raised(B)
+        }
+
+        actor Taker(int s) {
+            pub int Shown(Box shown, int n) => shown.V * 100 + n + s
+
+            pub int Sees(Held given, Box other) {
+                seen = given.Seen
+                if seen != null && seen == other && given.Beside[0] == other {
+                    return s
+                }
+
+                return 1000
+            }
+        }
+
+        int Round(Store s, Fragile f, Taker t, int n) {
             mut kept = 0
+            box = Box(n, Grown("box{n}"))
+            reader = Reader(box)
+            kept = kept + t.Shown(copy box, reader.Up)
+            kept = kept + t.Sees(copy Held(box, [box]), copy box)
             note = Note(Grown("note{n}"), ["a{n}", Grown("b{n}")])
             s.Put("k{n}", note)
             send s.Put(Grown("sent{n}"), Note("m{n}", [note.Text]))
@@ -1474,10 +1505,11 @@ public sealed class SelfHostTests(Stage1 stage1, ITestOutputHelper output) : ICl
 
         store = spawn Store(Grown("s"), Note("n", ["p{1}"]))
         fragile = spawn Fragile(Grown("f"))
+        taker = spawn Taker(1)
         mut total = 0
         mut round = 0
         while round < {{rounds}} {
-            total = total + Round(store, fragile, round % 10)
+            total = total + Round(store, fragile, taker, round % 10)
             round = round + 1
         }
 

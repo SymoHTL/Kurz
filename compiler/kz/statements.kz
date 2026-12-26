@@ -586,7 +586,7 @@ void | Fail EmitSetField(Emit e, SetField s) {
     }
 
     if IsReference(v.Type) {
-        return Fail(s.Line, "not-visible", "`\{s.Path[0]}` of the actor `\{TypeName(v.Type)}` is no one's outside it (U8)")
+        return Fail(s.Line, "not-visible", "`{s.Path[0]}` of the actor `{TypeName(v.Type)}` is no one's outside it (U8)")
     }
 
     self = s.Root == "this"

@@ -1068,6 +1068,30 @@ bool Calls(Expr x) {
     return found
 }
 
+// K7: whether an expression runs code of the program, or may: it holds a call (Calls), or reads a property, whose body runs, or a member of a
+// value whose type is not known before it is read.
+bool RunsCode(Emit e, Expr x) => Calls(x) || ReadsProperty(e, x)
+
+bool ReadsProperty(Emit e, Expr x) {
+    mut found = PropertyOf(e, x) >= 0
+    match x {
+        Call c => {
+            for a in c.Args {
+                if !found && ReadsProperty(e, a) {
+                    found = true
+                }
+            }
+        }
+        Unary u => found = ReadsProperty(e, u.Operand)
+        Binary b => found = ReadsProperty(e, b.Left) || ReadsProperty(e, b.Right)
+        Member m => found = found || ArgumentType(e, m.Target) == NoType() || ReadsProperty(e, m.Target)
+        Either c => found = ReadsProperty(e, c.Condition) || ReadsProperty(e, c.Then) || ReadsProperty(e, c.Else)
+        else => found = found
+    }
+
+    return found
+}
+
 // The Mentions of a hole's expression, parsed again as the emitter parses it (`ParseHole`), as HoleBreaks reads one.
 bool HoleMentions(Part p, string id) {
     hole = ParseHole(p) else {

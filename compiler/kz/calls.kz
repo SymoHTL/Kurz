@@ -968,7 +968,7 @@ Value CalledWith(Emit e, Call c, Function f, string first, List<string> before) 
 Value | Fail EmitRecord(Emit e, Call c) {
     r = TheRecord(e, c.Callee)
     if r.Kin.Actor {
-        return Fail(c.Line, "spawn-required", "`\{r.Id}` is an actor; make it with `spawn \{r.Id}(...)` (U2)")
+        return Fail(c.Line, "spawn-required", "`{r.Id}` is an actor; make it with `spawn {r.Id}(...)` (U2)")
     }
 
     if r.Fields.Count == 0 && !r.Class {

@@ -177,7 +177,7 @@ string | Fail MessageBound(Emit e, Function f, List<Expr> clause, List<Value> va
         return Unsupported(LineOf(bound), "a bound of `within` that changes a variable (U39, M7)")
     }
 
-    if Calls(bound) && !UnitOnly(bound) {
+    if RunsCode(e, bound) && !UnitOnly(bound) {
         for v in values {
             Loose(e, Owned(e, v))
         }

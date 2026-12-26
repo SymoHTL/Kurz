@@ -61,6 +61,7 @@ test "what stands in no message: a private method, a field, a result a send drop
     check(Verdict(Acting("print((spawn A(1)).Inner())\n")) == "11 not-visible")
     check(Verdict(Acting("print((spawn A(1)).total)\n")) == "11 not-visible" && Verdict(Acting("print((spawn A(1)).start)\n")) == "11 not-visible")
     check(Verdict(Acting("mut c = spawn A(1)\nc.total = 2\nprint(c.Get())\n")) == "12 not-visible")
+    check(ErrorText(Acting("mut c = spawn A(1)\nc.total = 2\nprint(c.Get())\n")) == "`total` of the actor `A` is no one's outside it (U8)")
     check(Verdict(Acting("print((spawn A(1)).Nope())\n")) == "11 unknown-name" && Verdict(Acting("print((spawn A(1)).Nope)\n")) == "11 unknown-name")
     check(Verdict(Acting("c = spawn A(1)\nsend c.Get()\n")) == "12 send-result")
     check(ErrorText(Acting("c = spawn A(1)\nsend c.Get()\n")) == "`c.Get` gives a result that a `send` would drop; call it, or have `Get` give nothing (U6)")
@@ -71,6 +72,7 @@ test "what stands in no message: a private method, a field, a result a send drop
 
 test "spawn makes an actor alone, and an actor is made by spawn alone (U2)" {
     check(Verdict(Acting("print(A(1) == A(1))\n")) == "11 spawn-required")
+    check(ErrorText(Acting("print(A(1) == A(1))\n")) == "`A` is an actor; make it with `spawn A(...)` (U2)")
     check(Verdict("data D(int X)\nprint(spawn D(1))\n") == "2 type-mismatch" && Verdict("print(spawn Nothing(1))\n") == "1 unknown-name")
     check(Verdict(Acting("print(spawn A(\"x\"))\n")) == "11 not supported")
     check(Verdict(Acting("print(spawn A())\n")) == "11 argument-mismatch")
@@ -109,6 +111,12 @@ test "an instance crosses as a copy, with `copy` before it where a field is `mut
     check(WritesWithin("{box}print(a.Put(copy b))\n", "define internal ptr @\"stage1.cross.block.Box\"(ptr %a0)", "@\"rt.common.CopyFind.\"(ptr %a0)"))
     // a call after the word could change what it copies, so that the copy is made in its place
     check(Verdict("{box}int Next(Box x) \{\n    x.Value = x.Value + 1\n    return x.Value\n}\nactor B(int s) \{\n    pub int Two(Box x, int n) => x.Value + n\n}\nprint((spawn B(1)).Two(copy b, Next(b)) + a.Put(copy b))\n") == "ok true")
+    // a property's body is such a call and a field's read is none; two instances are then copied in one session, which is not read
+    pair = "{box}int Up(Box x) \{\n    x.Value = x.Value + 1\n    return x.Value\n}\nclass P(Box B) \{\n    pub int Raised => Up(B)\n}\nactor B(int s) \{\n    pub int Both(Box x, Box y, int n) => x.Value + y.Value + n\n}\np = P(b)\nc = spawn B(1)\nprint(a.Put(copy b))\n"
+    check(Verdict("{pair}print(c.Both(copy b, copy b, p.B.Value))\n") == "ok true")
+    check(Verdict("{pair}print(c.Both(copy b, copy b, p.Raised))\n") == "21 not supported")
+    check(Verdict("{pair}print(c.Both(copy b, copy b, p.Raised + 1))\n") == "21 not supported")
+    check(Verdict("{pair}print(c.Both(copy b, copy b, Up(b)))\n") == "21 not supported")
     // the error of the pointer stands before the word, and no word takes it away
     check(Verdict("class Q(int* P, mut int N)\nactor A(int s) \{\n    pub int Put(Q q) => q.N + s\n}\nmut n = 1\nq = Q(Ptr<int>(&n), 1)\nprint((spawn A(1)).Put(copy q))\n") == "7 pointer-crosses")
     // a result needs no word or does not cross
