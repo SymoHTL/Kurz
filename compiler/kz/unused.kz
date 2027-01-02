@@ -56,18 +56,14 @@ void LoneClosed(Emit e, int before) {
     }
 }
 
-// The call of the statement gives a value of the type, or an outcome, whose success is its first case (O2).
-void LoneGives(Emit e, Type type) {
+// The call of the statement gives the value, or an outcome, whose success counts (O2).
+void LoneGives(Emit e, Value given) {
     a = e.Graph.Alone
-    if a.Open.Count == 0 || type == NoType() {
+    if a.Open.Count == 0 || given.Type == NoType() {
         return
     }
 
-    mut success = type
-    if IsUnnamed(e, type) && !IsNullable(e, type) {
-        success = CasesOf(e, type)[0]
-    }
-
+    success = HasOutcomes(e, given.Type, given.Success) ? SuccessIn(e, given.Type, given.Success) : given.Type
     if success != VoidType() {
         a.Valued[LoneUnit(a.Open[a.Open.Count - 1])] = 1
     }

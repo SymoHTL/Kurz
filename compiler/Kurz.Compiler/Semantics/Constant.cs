@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Numerics;
 
 namespace Kurz.Compiler.Semantics;
@@ -40,6 +41,9 @@ public sealed record FlagsConstant(int Bits) : Constant;
 
 /// <summary><c>null</c>, which F12 counts as a constant; the checker types it as a pointer alone (R10).</summary>
 public sealed record NullConstant : Constant;
+
+/// <summary>T37: a list that a function made while the program compiles. No expression the emitter reads holds one: what runs there gives a <c>bool</c> or a text.</summary>
+public sealed record ListConstant(ImmutableList<Typed> Items) : Constant;
 
 /// <summary>What the checker knows about an expression: its type, and its value where it is a constant.</summary>
 public readonly record struct Typed(KurzType Type, Constant? Constant = null)

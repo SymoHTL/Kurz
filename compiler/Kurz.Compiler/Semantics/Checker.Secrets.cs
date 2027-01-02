@@ -323,7 +323,7 @@ public sealed partial class Checker
 
     /// <summary> H8, T33: whether a copy of generic code walks the fields or the cases of a secret, or of a type that holds one anywhere, makes one from its fields or names a
     /// part of it: a library that writes JSON among them, which refuses a secret alone and inside a value alike, whatever its code does with the field; reported at the call that
-    /// made the copy.
+    /// made the copy, once for that call, whose library may ask the type for its fields at many places (issue 22).
     /// </summary>
     private bool SecretInCopy(Copy copy, KurzType bound, string parameter, string member)
     {
@@ -334,6 +334,11 @@ public sealed partial class Checker
         }
 
         var outermost = copy.Outermost;
+        if (!secretSaid.Add(outermost))
+        {
+            return true;
+        }
+
         Report(
             ErrorIds.SecretLogged,
             outermost.Origin.Line,

@@ -1,0 +1,460 @@
+// ---- where a read stands in a document ---------------------------------------------------------------------------------------------
+
+// Why a read ended and at which byte; no kind where the value breaks a constraint of its type.
+data Stop(JsonKind? Kind, int At)
+
+// The read of a document: of a text, or of bytes whose UTF-8 is checked where a text stands.
+class Reader(string? Text, Bytes Source, string Tag) {
+    pub mut int At = 0
+    pub mut int Depth = 0
+    pub mut bool Notes = false // whether the way to the place is noted, which a read that found an error does once more
+
+    // Where the places of the fields of the object under way begin in `Places`, whose keys stood in another order than its fields; -1 in every other one.
+    pub mut int Table = -1
+    pub mut List<int> Places = List<int>()
+    pub mut int Field = 0 // the place among the fields of that object of the one that is read next
+    pub mut int TagAt = -1 // where the key stands that named that object's type, -1 where its type had no need of one
+    mut List<string> steps = List<string>()
+
+    pub Bytes All => Source
+
+    pub string TagKey => Tag
+
+    pub Stop Wrong(JsonKind kind) => Stop(kind, At)
+
+    pub Stop WrongAt(JsonKind kind, int at) => Stop(kind, at)
+
+    pub void Into(string field) {
+        if Notes {
+            steps.Add(".{field}")
+        }
+    }
+
+    pub void Into(int place) {
+        if Notes {
+            steps.Add("[{place}]")
+        }
+    }
+
+    pub void OutOf() {
+        if Notes {
+            steps.RemoveAt(steps.Count - 1)
+        }
+    }
+
+    pub string Way() => "${string.Join("", steps)}"
+
+    // Past the whitespace: none in a document on one line, one space, or the start of a line with its indent.
+    pub void Blank() {
+        if At < Source.Count && IsBlank(Source[At]) {
+            At += 1
+            if At < Source.Count && IsBlank(Source[At]) {
+                At = BlankEnd(Source, At + 1)
+            }
+        }
+    }
+
+    // The byte at the read's place, 0 at the end, which no document holds.
+    pub byte Now() => At < Source.Count ? Source[At] : 0
+
+    // Past the sign, which has to stand here, and past the whitespace behind it.
+    pub void | Stop Sign(byte sign) {
+        if Now() != sign {
+            return Wrong(JsonKind.NotJson)
+        }
+
+        At += 1
+        Blank()
+    }
+
+    // Into an array or an object, past its first sign.
+    pub void | Stop Opens() {
+        if Depth == 128 {
+            return Wrong(JsonKind.TooDeep)
+        }
+
+        Depth += 1
+        At += 1
+        Blank()
+    }
+
+    // Out of it, past its last sign.
+    pub void Closes() {
+        Depth -= 1
+        At += 1
+    }
+
+    // Behind an item or an entry: past the comma to the one that follows, or to the sign that ends the array or the object.
+    pub void | Stop Follows(byte end) {
+        Blank()
+        if Now() == end {
+            return
+        }
+
+        if Now() != 44 {
+            return Wrong(JsonKind.NotJson)
+        }
+
+        At += 1
+        Blank()
+        if Now() == end {
+            return Wrong(JsonKind.NotJson) // a comma with nothing behind it
+        }
+    }
+
+    // Past the word, which has to stand here.
+    pub void | Stop Word(string word) {
+        bytes = word.Bytes
+        if Source.Count - At < bytes.Count || !SameBytes(Source, At, bytes) {
+            return Wrong(JsonKind.NotJson)
+        }
+
+        At += bytes.Count
+    }
+
+    // The text that begins at the read's place with its quote, without its escapes.
+    pub string | Stop String() {
+        from = At + 1
+        end = PlainEnd(Source, from)
+        if end < Source.Count && Source[end] == 34 {
+            At = end + 1
+            return Part(from, end)
+        }
+
+        return Escaped(from, end)
+    }
+
+    // The text between two places that hold no escape.
+    string | Stop Part(int from, int end) => match Text {
+        string text => text.Substring(from, end - from)
+        null => string.FromUtf8(Source[from..<end]) else { InvalidUtf8 e => return WrongAt(JsonKind.NotUtf8, from + e.At) }
+    }
+
+    // The text from `from`, whose first byte that stands for no text of its own is the one at `first`.
+    string | Stop Escaped(int from, int first) {
+        mut into = TextBuilder()
+        mut begun = from
+        mut at = first
+        while true {
+            if at >= Source.Count {
+                return WrongAt(JsonKind.NotJson, at)
+            }
+
+            into.Append(Part(begun, at))
+            sign = Source[at]
+            if sign == 34 {
+                At = at + 1
+                return into.ToString()
+            }
+
+            if sign != 92 {
+                return WrongAt(JsonKind.NotJson, at) // a control character
+            }
+
+            At = at
+            into.Append(Escape())
+            begun = At
+            at = PlainEnd(Source, begun)
+        }
+    }
+
+    // The text of the escape at the read's place, and past it.
+    string | Stop Escape() {
+        start = At
+        At += 2
+        if At > Source.Count {
+            return WrongAt(JsonKind.NotJson, start)
+        }
+
+        match Source[start + 1] {
+            34 => return "\""
+            92 => return "\\"
+            47 => return "/"
+            98 => return "\b"
+            102 => return "\f"
+            110 => return "\n"
+            114 => return "\r"
+            116 => return "\t"
+            117 => { }
+            else => return WrongAt(JsonKind.NotJson, start)
+        }
+
+        unit = Hexadecimal()
+        if unit >= 56320 && unit <= 57343 {
+            return WrongAt(JsonKind.NotJson, start) // the second half of a pair alone
+        }
+
+        if unit < 55296 || unit > 57343 {
+            return TextOf(unit)
+        }
+
+        if Now() != 92 || At + 1 >= Source.Count || Source[At + 1] != 117 {
+            return WrongAt(JsonKind.NotJson, start)
+        }
+
+        At += 2
+        low = Hexadecimal()
+        if low < 56320 || low > 57343 {
+            return WrongAt(JsonKind.NotJson, start)
+        }
+
+        return TextOf(65536 + (unit - 55296) * 1024 + (low - 56320))
+    }
+
+    // The number that the four digits behind `\u` write.
+    int | Stop Hexadecimal() {
+        mut unit = 0
+        for i in 0..<4 {
+            digit = HexValue(Now())
+            if digit < 0 {
+                return Wrong(JsonKind.NotJson)
+            }
+
+            unit = unit * 16 + digit
+            At += 1
+        }
+
+        return unit
+    }
+
+    // Past a whole value that no field takes, which is read as JSON all the same.
+    pub void | Stop Skip() {
+        match Now() {
+            34 => SkipString()
+            123 => {
+                Opens()
+                while Now() != 125 {
+                    SkipString()
+                    Blank()
+                    Sign(58)
+                    Skip()
+                    Follows(125)
+                }
+
+                Closes()
+            }
+            91 => {
+                Opens()
+                while Now() != 93 {
+                    Skip()
+                    Follows(93)
+                }
+
+                Closes()
+            }
+            116 => Word("true")
+            102 => Word("false")
+            110 => Word("null")
+            else => NumberEnd()
+        }
+    }
+
+    // Past a text, whose escapes are read and whose UTF-8 is checked where the document is given as bytes.
+    pub void | Stop SkipString() {
+        if Now() != 34 {
+            return Wrong(JsonKind.NotJson)
+        }
+
+        from = At + 1
+        end = PlainEnd(Source, from)
+        if end < Source.Count && Source[end] == 34 && (Text != null || IsAscii(Source, from, end)) {
+            At = end + 1
+            return
+        }
+
+        String()
+    }
+
+    // Past a number of the grammar, whose text begins at the read's place.
+    pub void | Stop NumberEnd() {
+        start = At
+        if Now() == 45 {
+            At += 1
+        }
+
+        if Now() == 48 {
+            At += 1
+        } else {
+            Digits(start)
+        }
+
+        if Now() == 46 {
+            At += 1
+            Digits(start)
+        }
+
+        if Now() == 101 || Now() == 69 {
+            At += 1
+            if Now() == 43 || Now() == 45 {
+                At += 1
+            }
+
+            Digits(start)
+        }
+    }
+
+    // Past the digits that have to stand here.
+    void | Stop Digits(int start) {
+        if !IsDigit(Now()) {
+            return WrongAt(JsonKind.NotJson, At == start ? start : At)
+        }
+
+        while IsDigit(Now()) {
+            At += 1
+        }
+    }
+}
+
+// The text of one code point.
+string TextOf(int point) {
+    mut bytes = Bytes()
+    if point < 128 {
+        bytes.Add(byte(point))
+    } else {
+        if point < 2048 {
+            bytes.Add(byte(192 + (point >> 6)))
+        } else {
+            if point < 65536 {
+                bytes.Add(byte(224 + (point >> 12)))
+            } else {
+                bytes.Add(byte(240 + (point >> 18)))
+                bytes.Add(byte(128 + (point >> 12 & 63)))
+            }
+
+            bytes.Add(byte(128 + (point >> 6 & 63)))
+        }
+
+        bytes.Add(byte(128 + (point & 63)))
+    }
+
+    return string.FromUtf8Lossy(bytes)
+}
+
+int HexValue(byte b) {
+    small = Small(b)
+    return IsDigit(b) ? int(b) - 48 : small >= 97 && small <= 102 ? small - 87 : -1
+}
+
+// The first place from `from` whose byte ends a run of a text: a quote, a backslash or a control character; the count of the bytes where none does.
+int PlainEnd(Bytes all, int from) {
+    mut at = from
+    if X86.Sse2.IsSupported {
+        while at + 16 <= all.Count {
+            run = Vector128.Create(ulong.FromLittleEndian(all, at), ulong.FromLittleEndian(all, at + 8)).AsByte()
+            plain = X86.Sse2.Xor(X86.Sse2.CompareEqual(run, Vector128.Create(byte(34))), X86.Sse2.CompareEqual(run, Vector128.Create(byte(92))))
+            low = X86.Sse2.CompareEqual(X86.Sse2.And(run, Vector128.Create(byte(224))), Vector128.Create(byte(0)))
+            mask = X86.Sse2.MoveMask(X86.Sse2.Xor(plain, low))
+            if mask != 0 {
+                return at + int.TrailingZeroCount(mask)
+            }
+
+            at += 16
+        }
+    }
+
+    if Arm.AdvSimd.IsSupported {
+        while at + 16 <= all.Count {
+            run = Vector128.Create(ulong.FromLittleEndian(all, at), ulong.FromLittleEndian(all, at + 8)).AsByte()
+            plain = Arm.AdvSimd.Or(Arm.AdvSimd.CompareEqual(run, Vector128.Create(byte(34))), Arm.AdvSimd.CompareEqual(run, Vector128.Create(byte(92))))
+            low = Arm.AdvSimd.CompareEqual(Arm.AdvSimd.And(run, Vector128.Create(byte(224))), Vector128.Create(byte(0)))
+            ends = Arm.AdvSimd.Or(plain, low)
+            first = ends.AsUInt64().GetElement(0)
+            if first != 0uL {
+                return at + ulong.TrailingZeroCount(first) / 8
+            }
+
+            second = ends.AsUInt64().GetElement(1)
+            if second != 0uL {
+                return at + 8 + ulong.TrailingZeroCount(second) / 8
+            }
+
+            at += 16
+        }
+    }
+
+    while at + 8 <= all.Count {
+        // a byte's high bit is set in `ends` where it is a quote, a backslash or a control character, and the lowest one set is no other's
+        word = ulong.FromLittleEndian(all, at)
+        quote = word ^ 0x2222_2222_2222_2222uL
+        slash = word ^ 0x5C5C_5C5C_5C5C_5C5CuL
+        ends = (((quote -% 0x0101_0101_0101_0101uL) & ~quote) | ((slash -% 0x0101_0101_0101_0101uL) & ~slash) | ((word -% 0x2020_2020_2020_2020uL) & ~word)) & 0x8080_8080_8080_8080uL
+        if ends != 0uL {
+            return at + ulong.TrailingZeroCount(ends) / 8
+        }
+
+        at += 8
+    }
+
+    while at < all.Count && all[at] != 34 && all[at] != 92 && all[at] >= 32 {
+        at += 1
+    }
+
+    return at
+}
+
+bool IsBlank(byte b) => b <= 32 && (b == 32 || b == 10 || b == 13 || b == 9)
+
+// The first place from `from` that holds no whitespace, the count of the bytes where each one does.
+int BlankEnd(Bytes all, int from) {
+    mut at = from
+    if X86.Sse2.IsSupported {
+        while at + 16 <= all.Count {
+            run = Vector128.Create(ulong.FromLittleEndian(all, at), ulong.FromLittleEndian(all, at + 8)).AsByte()
+            inLine = X86.Sse2.Xor(X86.Sse2.CompareEqual(run, Vector128.Create(byte(32))), X86.Sse2.CompareEqual(run, Vector128.Create(byte(9))))
+            ofLine = X86.Sse2.Xor(X86.Sse2.CompareEqual(run, Vector128.Create(byte(10))), X86.Sse2.CompareEqual(run, Vector128.Create(byte(13))))
+            others = X86.Sse2.MoveMask(X86.Sse2.Xor(inLine, ofLine)) ^ 65535
+            if others != 0 {
+                return at + int.TrailingZeroCount(others)
+            }
+
+            at += 16
+        }
+    }
+
+    if Arm.AdvSimd.IsSupported {
+        while at + 16 <= all.Count {
+            run = Vector128.Create(ulong.FromLittleEndian(all, at), ulong.FromLittleEndian(all, at + 8)).AsByte()
+            inLine = Arm.AdvSimd.Or(Arm.AdvSimd.CompareEqual(run, Vector128.Create(byte(32))), Arm.AdvSimd.CompareEqual(run, Vector128.Create(byte(9))))
+            ofLine = Arm.AdvSimd.Or(Arm.AdvSimd.CompareEqual(run, Vector128.Create(byte(10))), Arm.AdvSimd.CompareEqual(run, Vector128.Create(byte(13))))
+            blank = Arm.AdvSimd.Or(inLine, ofLine).AsUInt64()
+            first = blank.GetElement(0) ^ ulong.MaxValue
+            if first != 0uL {
+                return at + ulong.TrailingZeroCount(first) / 8
+            }
+
+            second = blank.GetElement(1) ^ ulong.MaxValue
+            if second != 0uL {
+                return at + 8 + ulong.TrailingZeroCount(second) / 8
+            }
+
+            at += 16
+        }
+    }
+
+    while at < all.Count && IsBlank(all[at]) {
+        at += 1
+    }
+
+    return at
+}
+
+bool IsAscii(Bytes all, int from, int end) {
+    mut at = from
+    while at + 8 <= end {
+        if (ulong.FromLittleEndian(all, at) & 0x8080_8080_8080_8080uL) != 0uL {
+            return false
+        }
+
+        at += 8
+    }
+
+    while at < end {
+        if all[at] >= 128 {
+            return false
+        }
+
+        at += 1
+    }
+
+    return true
+}

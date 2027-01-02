@@ -1177,6 +1177,103 @@ d = 1500ms
 print(d.Seconds)
 ```
 
+### T46 (decided, §4) The time a text names
+
+`timestamp.Parse(s)` gives the instant that the text `s` names, `2026-10-28T09:30:00Z`, whatever offset the text has, since a `timestamp` is
+an instant and keeps none (§4). *(assumed, §4: the result is a `timestamp | ParseError` (O1), as a number
+type's `Parse` gives (X7), and `longtimestamp.Parse(s)` gives a `longtimestamp | ParseError`; the text is a `date-time` of RFC 3339,
+`2026-10-28T09:30:00Z`, the date, the time of day to the second, a fraction of a second with one digit or more, and `Z` or an offset from
+`-23:59` to `+23:59`; `t` and `z` are read as well, and a space in the place of the `T`, which the RFC leaves to an application, as Rust's
+`chrono` reads them in `parse_from_rfc3339`. Digits past the ninth of a fraction are dropped, as `chrono` drops them. What the type shows
+(A16) reads back as the same instant, so that a year may stand with its sign and four digits or more, `+10000-01-01T00:00:00Z`; one without a
+sign has four. A second of 60 is the first of the minute behind it, as Unix time counts a leap second. Whitespace around the text is dropped,
+as around a number. Nothing but whitespace is `Empty`. `InvalidDigit` is every other text that is no such `date-time`: one without an offset
+and a date alone, which name no instant, where C#'s `DateTimeOffset.Parse` takes the offset of the machine's time zone; a day that its month
+does not have; an hour past 23, a minute past 59, a second past 60; an offset whose hours are past 23 or whose minutes are past 59. An
+instant past the last of the type is `TooLarge` and one before its first `TooSmall` (T13, T29), which is decided once the whole text was
+read, as with a number. No argument names another form, and a `duration` has no `Parse`: the name is `unknown-name` (V10).)*
+
+Case: [types/timestamp-parse.kz](../corpus/types/timestamp-parse.kz)
+```kurz
+timestamp Read(string s) => timestamp.Parse(s) else {
+    ParseError => timestamp.FromUnixSeconds(0)
+}
+
+// one instant in UTC and with two offsets
+print(Read("2026-10-28T09:30:00Z"))
+print(Read("2026-10-28T11:30:00+02:00"))
+print(Read("2026-10-28T02:30:00-07:00"))
+
+// the digits of a second past the ninth are dropped
+print(Read("2026-10-28T09:30:01.5Z"))
+print(Read("2026-10-28T09:30:01.12345678999Z"))
+
+// what RFC 3339 leaves open: lower case, and a space for the `T`
+print(Read(" 2026-10-28 09:30:00z\n"))
+
+// a leap second is the first of the minute behind it
+print(Read("2016-12-31T23:59:60Z"))
+
+// what a timestamp shows reads back as itself
+before = timestamp.FromUnixSeconds(-1)
+print(Read("{before}"))
+print(Read("{before}") == before)
+```
+
+Case: [types/timestamp-parse-refused.kz](../corpus/types/timestamp-parse-refused.kz)
+```kurz
+void Show(string s) {
+    match timestamp.Parse(s) {
+        timestamp t => print(t)
+        ParseError e => print(e)
+    }
+}
+
+Show(" ")
+
+// neither a place nor a time says which instant it is
+Show("2026-10-28T09:30:00")
+Show("2026-10-28")
+
+// another order and another form
+Show("28/10/2026 09:30:00Z")
+Show("20261028T093000Z")
+Show("2026-10-28T9:30:00Z")
+
+// a day, an hour and an offset that do not exist
+Show("2026-02-29T00:00:00Z")
+Show("2026-10-28T24:00:00Z")
+Show("2026-10-28T09:30:00+24:00")
+
+// outside the years a `timestamp` holds, which is told once the whole text was read
+Show("2262-04-12T00:00:00Z")
+Show("1677-09-21T00:00:00Z")
+Show("2262-04-12T00:00:00")
+```
+
+Case: [types/longtimestamp-parse.kz](../corpus/types/longtimestamp-parse.kz)
+```kurz
+// what a text says hangs on nothing but the text
+pure longtimestamp | ParseError Read(string s) => longtimestamp.Parse(s)
+
+void Show(string s) {
+    match Read(s) {
+        longtimestamp t => print(t)
+        ParseError e => print(e)
+    }
+}
+
+Show("9999-12-31T23:59:59Z")
+
+// a year with its sign and four digits or more, as the type shows it
+Show("+10000-01-01T00:00:00Z")
+Show("-0001-12-31T23:59:59Z")
+Show("0000-02-29T00:00:00Z")
+Show("10000-01-01T00:00:00Z")
+Show("+999-01-01T00:00:00Z")
+Show("+99999999999999999999999-01-01T00:00:00Z")
+```
+
 ### T41 (decided, §4) The bits of a number
 
 `d.Bits` is the bits of the `double` `d` as a `ulong`, and `double.FromBits(n)` the `double` of the
@@ -2253,15 +2350,15 @@ print(fs.Count + names.Count)
 
 ### T19 (decided, §4) Declaring generic functions and types
 
-A generic function or type lists its type parameters between `<` and `>` after its name. A type
-parameter is limited to the types that implement an interface by naming the interface after a
-colon: `T Max<T: Comparable>(T a, T b)`. `where` keeps its one meaning, the constraint on a value
-(record, section 13). A use names the type arguments, or leaves them to be inferred (T27). An
-argument whose type does not meet the limit is the compile error `type-mismatch`. An interface may
-take type parameters too, and each list of type arguments gives each class that implements it a
-table of its own (§4, against a compile error). Whether one class may implement such an interface
-with two lists of type arguments, whether a generic class may implement it with its own type
-parameter, and what a class that names it without type arguments is stand open (§14).
+A generic function or type lists its type parameters between `<` and `>` after its name. A type parameter is limited to
+the types that implement an interface by naming the interface after a colon: `T Max<T: Comparable>(T a, T b)`. `where`
+keeps its one meaning, the constraint on a value (record, section 13). A use names the type arguments, or leaves them to
+be inferred (T27). A call of a function that writes a type parameter as the first case of its result gives the type
+argument whole, a union too (O1). An argument whose type does not meet the limit is the compile error `type-mismatch`. An
+interface may take type parameters too, and each list of type arguments gives each class that implements it a table of
+its own (§4, against a compile error). Whether one class may implement such an interface with two lists of type
+arguments, whether a generic class may implement it with its own type parameter, and what a class that names it without
+type arguments is stand open (§14).
 
 Issue K605 holds the questions behind the rest of this rule (§4), each part named by its question there, Qn, or as one of the six defaults the issue
 states. Several limits are joined by `+`: `T: Shape + Named` limits `T` to the types that implement both, and `&` there is `syntax`, as any other token
@@ -2410,9 +2507,10 @@ type parameter of its type is open (V9, §14), and the build refuses it as `rede
 *(assumed, §14: the build's reading)*. A method of a named union has none (D24). The build says `not supported` to a
 method of an interface with type parameters of its own, "a method of an interface with type parameters of its own
 (section 4, T19)", to a `virtual` or `override` one, "a method with `virtual` and type parameters of its own (section
-4, K7, T19)", to one that holds a constant, "a type parameter of a method that holds a constant (T35, T19)", and to a
+4, K7, T19)", and to a
 method of a generic class that reads one, "a method of the generic class `Box` that reads a type parameter of its own
-(section 4, T19, T33)" *(assumed, §4: the build's reading)*, a method of a generic actor among them. A message of an
+(section 4, T19, T33)", or takes a constant (T35), "a method of the generic class `Box` that takes a constant among its type
+arguments (section 4, T19, T35)" *(assumed, §4: the build's reading)*, a method of a generic actor among them. A message of an
 actor has type parameters of its own too, with the limit `Crosses` on each that the message carries (U1) *(assumed, §4: that
 limit read for a message's own, #K1154)*.
 
@@ -5627,7 +5725,7 @@ print(Last(1, n => "b"))
 ### T33 (decided, §4) Reading a type in generic code
 
 A generic function (T19) reads the type each of its copies is made for, while the program compiles, through members of a type parameter, as Zig's `@typeInfo` reads a type. `T.Kind` is the kind of the type: a number type, `string`,
-`bool`, a list, a map, a nullable form, a `data` type, an `enum` or a union, and a `match` on it tells the kinds apart; a `flags` type is of the kind `TypeKind.Enum`, as C#'s `[Flags]` type is an enum (§4). A `TextBuilder` is of
+`bool`, a list, a map, a nullable form, a `data` type, an `enum` or a union, and a `match` on it tells the kinds apart; a `flags` type is of the kind `TypeKind.Enum`, as C#'s `[Flags]` type is an enum (§4). `T.IsFlags` tells the two apart: a constant `bool`, true in a copy for a flags type and false in every other, and a `match` on it reads its one arm in each copy, as one on `T.Kind` does *(assumed, §4, issue 71)*. A `TextBuilder` is of
 the kind `TypeKind.List`, the kind of its layout, a block as a `Bytes` (M9, X15) (§12), so that a `match` on `T.Kind` takes its list arm in a copy for a builder; that arm is checked with the builder's own members, as any arm of a
 copy is checked with its type's, so that an index of the value there is `string-index`, its `Count` `unknown-name` and a `for` over it `type-mismatch`, a builder being no list, range or map (C6), at the arm's line, and `T.Fields`
 there `kind-not-read`, as in every copy whose type is no `data` type, while an arm that reads what a builder has, `value.Bytes` or a hole `{value}`, builds *(assumed, §12: the build's reading of the cost, a builder
@@ -5673,7 +5771,7 @@ copy, as `T.Fields` in a copy for no `data` type is, a `TextBuilder`, of the kin
 text is read once for every type. No type argument is found through one (T27). A loop over `T.Cases` is unrolled as one over `T.Fields` is, once for each case: `c.Name` is the name of the case's type, `c.Type` that type, so that
 `match value { c.Type held => ...  else => { } }` reads the value where it is of the case, and `c.Has<A>()`, `c.Attribute<A>()` and `c.Is<V>()` ask the case what they ask a field; `c` in any other place is `syntax`.
 `T.Cases.Count(c => ...)` is a constant as `T.Fields.Count(f => ...)` is. The cases of a named union come in the order of its declaration (D22), those of a union written with `|` the first and then the others by their names, since
-the order of these is no part of the type (D9); a nullable type is of the kind `TypeKind.Nullable` and has no `T.Cases`, its `T.Inner` has them)* `f.Attribute<A>()` is the attribute `A` that the field carries, or `null`, of the
+the order of these is no part of the type (D9); a nullable type is of the kind `TypeKind.Nullable` and has no `T.Cases`, its `T.Inner` has them)* The values of an `enum` are `T.Values` (§4; *(assumed, §4: the name)*). *(assumed, §4, with the build: the names of a flags type are its `T.Values` too; a loop over it is unrolled as one over `T.Fields` is, once for each value of an `enum` in the order of its declaration, and once for each name of a flags type, neither for `None` nor for a set of several (D17): `v.Name` is the name, a constant `string`, `v.Value` the value itself, of the type `T`, so that `v.Value == value` asks for it and `return v.Value` gives it, as .NET's `Enum.GetValues<T>()` has them, and `v.Number` its number (D18, D19), a constant `int`, which is `enum-number` in a copy for an `enum` that numbers none of its values (D20); `v.Has<A>()` and `v.Attribute<A>()` ask the value what they ask a field, and `T.Values.Count(v => ...)` is a constant as `T.Fields.Count(f => ...)` is; `v` in any other place is `syntax`, `v.Type` and `v.Is<A>()` among them, since the type of each value is `T`; and a copy for a type of another kind is `kind-not-read`)* `f.Attribute<A>()` is the attribute `A` that the field carries, or `null`, of the
 type `A?` and known while the program compiles (§4), where C#'s `GetCustomAttribute<A>()` reads it as the program runs. *(assumed, §4, with the build: an attribute derived from `A` is given too, two of them before one field are
 `type-mismatch`, as C#'s throws for two, and so is an `A` that is no attribute, and it takes one type and no value, else `syntax`; each read makes the value anew, and what `== null`, `?.` and `??` give of it is known while the
 program compiles too, so that a condition of `T.Fields.Count` and a `const assert` take it (T37), and a `match` on such a condition reads its one arm, as one on `f.Has<A>()` does; one on the value itself is a `match` as any other,
@@ -5681,7 +5779,7 @@ of which every arm is checked)* *(assumed, §4, with the build of attributes (D2
 type is `A`; each is a constant `bool`, takes one type and no value, else `syntax`, and `f.Has` of a type that is no attribute is `type-mismatch`; a `match` on one of them reads its one arm in each pass, as a `match` on `T.Kind`
 does in each copy, and is `match-not-exhaustive` where it has no arm for the answer of a pass, while an `if` on one narrows nothing, so that `match f.Has<KeyAttribute>() { true => ..., false => ... }` reads a key's field in a form
 that no other field's type has to take; `T.Fields.Count(f => ...)` is a constant `int`, how many of the fields a loop over `T.Fields` walks the condition holds for, the lambda's body being read once for each field: a `bool` that
-the build knows while the program compiles, from `f.Name`, `f.HasDefault`, `f.InConstructor`, the two questions, `T.Kind`, a count of its own, literals and the operators on them; a body of another type is `type-mismatch`, a call
+the build knows while the program compiles, from `f.Name`, `f.HasDefault`, `f.InConstructor`, the two questions, `T.Kind`, a count of its own, literals, the operators on them and the functions that T37 runs; a body of another type is `type-mismatch`, a call
 with anything but one lambda of one parameter with no type is `syntax`, and the build says `not supported` to a body that reads what is known only as the program runs; and a `const assert` takes all three (T37), so that a package
 stops the build at the call that gives it a type with no key, or with two)* *(assumed, §4, issue K1190: `T.FieldType<A>` is a type, that of the one field of `T` that has the attribute `A` or one derived from it, as Zig's
 `@FieldType` is the type of a field, so that `data Ref<V>(V.FieldType<KeyAttribute> Key)` holds what a `V` has as its key; it stands in the signatures of generic code and in its bodies, but in no generic class or actor, whose text
@@ -6592,6 +6690,134 @@ string Names<T>() {
 print(Names<int?>()) // a nullable type is of a kind of its own
 ```
 
+Case: [types/type-is-flags.kz](../corpus/types/type-is-flags.kz)
+```kurz
+enum Plan { Free, Pro, Team }
+flags Rights { Read, Write, Run }
+
+// the names of a value: one for an enum, each of its parts for a flags type
+List<string> NamesOf<T>(T value) {
+    mut names = List<string>()
+    for v in T.Values {
+        match T.IsFlags {
+            true => {
+                if value.Has(v.Value) {
+                    names.Add(v.Name)
+                }
+            }
+            false => {
+                if value == v.Value {
+                    names.Add(v.Name)
+                }
+            }
+        }
+    }
+
+    return names
+}
+
+string Said<T>() {
+    const assert(T.Kind == TypeKind.Enum, "`{T}` has no values to name")
+    return T.IsFlags ? "a set of {T.Values.Count(v => true)}" : "one of {T.Values.Count(v => true)}"
+}
+
+// each arm is read in its own copies alone, so that `|` stands where a flags type is given
+T Joined<T>(T a, T b) {
+    match T.IsFlags {
+        true => return a | b
+        false => return a
+    }
+}
+
+print("Plan: {NamesOf(Plan.Pro)}")
+print("Rights: {NamesOf(Rights.Read | Rights.Run)}")
+print(Said<Plan>())
+print(Said<Rights>())
+print(Joined(Rights.Read, Rights.Run))
+print(Joined(1, 2))
+```
+
+Case: [types/type-values.kz](../corpus/types/type-values.kz)
+```kurz
+data NoteAttribute(string Text) : Attribute
+
+enum State { Open, [DataId(Name: "in_progress")] InProgress, Closed }
+flags Rights { Read, [Note("may destroy")] Write, Admin }
+
+string TextOf<T>(T value) {
+    for v in T.Values {
+        if v.Value == value {
+            return v.Attribute<DataIdAttribute>()?.Name ?? v.Name
+        }
+    }
+    return "none"
+}
+
+T? Named<T>(string text) {
+    for v in T.Values {
+        if (v.Attribute<DataIdAttribute>()?.Name ?? v.Name) == text {
+            return v.Value
+        }
+    }
+    return null
+}
+
+void Describe<T>() {
+    const assert(T.Values.Count(v => v.Has<NoteAttribute>()) > 0, "no value of {T} has a note")
+    for v in T.Values {
+        print("{v.Name} = {v.Number} ({v.Attribute<NoteAttribute>()?.Text ?? "no note"})")
+    }
+    print("{T.Values.Count(v => true)} values, {T.Values.Count(v => v.Has<NoteAttribute>())} with a note")
+}
+
+print(TextOf(State.InProgress))
+print(TextOf(State.Open))
+print(Named<State>("in_progress") == State.InProgress)
+print(Named<State>("InProgress") == null)
+Describe<Rights>()
+```
+
+Case: [types/type-values-kind-not-read.kz](../corpus/types/type-values-kind-not-read.kz)
+```kurz
+string Names<T>() {
+    mut names = ""
+    for v in T.Values {
+        names = "{names}{v.Name} "
+    }
+    return names
+}
+
+print(Names<string>()) // no `enum` and no flags type
+```
+
+Case: [types/type-values-no-number.kz](../corpus/types/type-values-no-number.kz)
+```kurz
+enum Plan { Free, Pro }
+
+int Sum<T>() {
+    mut sum = 0
+    for v in T.Values {
+        sum += v.Number // `Plan` writes no number for its values
+    }
+    return sum
+}
+
+print(Sum<Plan>())
+```
+
+Case: [types/type-values-form.kz](../corpus/types/type-values-form.kz)
+```kurz
+enum Plan { Free, Pro }
+
+void Show<T>() {
+    for v in T.Values {
+        print(v) // the value is `v.Value`
+    }
+}
+
+Show<Plan>()
+```
+
 Case: [types/type-part-kind-not-read.kz](../corpus/types/type-part-kind-not-read.kz)
 ```kurz
 int Count<T>() {
@@ -7186,6 +7412,8 @@ the comparisons, since no such parameter holds one (§4).
 *(proposed, issue K938)* The name of such a parameter is no place: after `mut` at a call, `Add(mut N)`, it is `mut-required`, as
 an immutable variable is (M7).
 
+*(assumed, §4, issue 75)* A method with type parameters of its own (T19), of a class, of a `data` type and of an actor, `static` or not, takes such a
+parameter as a function does, `buffer.At<4>()`, and is checked in each copy a call makes; a trace and an error name that copy, `Buffer.At<4>`.
 Case: [types/const-parameter.kz](../corpus/types/const-parameter.kz)
 ```kurz
 enum Mode { Plain, Loud }
@@ -7216,6 +7444,83 @@ Say<Mode.Loud>("a")
 Twice(1)
 Twice<string, Mode.Loud>("b")
 Report<Mode.Loud>()
+```
+
+Case: [types/const-parameter-of-a-method.kz](../corpus/types/const-parameter-of-a-method.kz)
+```kurz
+enum Case { Plain, Upper, Lower }
+data User(int UserId, string Name)
+
+class Json {
+    pub static string Keys<T, const Case K = Case.Plain>(T row) {
+        mut text = ""
+        for f in T.Fields {
+            match K {
+                Case.Plain => text = "{text}{f.Name};"
+                Case.Upper => text = "{text}{f.Name.ToUpperAscii()};"
+                Case.Lower => text = "{text}{f.Name.ToLowerAscii()};"
+            }
+        }
+
+        return text
+    }
+}
+
+class Counter(mut int n) {
+    pub int Add<const int N>() {
+        n += N
+        return n
+    }
+
+    pub int Twice<const int N>() => Add<N>() + this.Add<N>()
+
+    pub List<T> Many<T, const int N>(T item) {
+        mut made = List<T>()
+        for i in 0..<N {
+            made.Add(item)
+        }
+
+        return made
+    }
+}
+
+class Loud(int k) : Counter {
+    pub int Louder() => Add<5>() + k
+}
+
+data Vec(int X, int Y) {
+    pub Vec Turned<const bool Left>() => Left ? Vec(Y, X) : Vec(X, Y)
+    pub static Vec Of<const int N, const char C>() => Vec(N, "{C}".Bytes.Count)
+}
+
+ann = User(1, "ann")
+print(Json.Keys(ann))
+print(Json.Keys<User, Case.Upper>(ann))
+print(Json.Keys<User, Case.Lower>(ann))
+c = Counter(1)
+print(c.Add<4>())
+print(c.Twice<10>())
+print(c.Many<string, 3>("x"))
+print(Loud(1, 2).Louder())
+print(Vec(6, 2).Turned<true>())
+print(Vec.Of<3, 'é'>())
+```
+
+Case: [types/const-parameter-of-a-message.kz](../corpus/types/const-parameter-of-a-message.kz)
+```kurz
+actor Store(mut int n) {
+    pub int Grow<const int N>() {
+        n += N
+        return n
+    }
+
+    int Times<const int N>() => n * N
+    pub int Both() => Times<3>() + Times<4>()
+}
+
+s = spawn Store(1)
+print(s.Grow<4>())
+print(s.Both())
 ```
 
 Case: [types/const-parameter-char-copies.kz](../corpus/types/const-parameter-char-copies.kz)
@@ -7453,21 +7758,170 @@ for what the evaluation of a `const assert` refuses, a condition that is not a `
 their own ids (below); the spelling `const assert(condition, text)`, a statement; the text interpolates values known while the program compiles as a string literal
 interpolates values, a type giving its name and an `enum` value its name; the compiler evaluates literals, constants, operators, a copy's reading of its type, its
 constant type arguments, the standard library's functions on strings, and a function of the program or of a package whose body uses nothing else besides its own
-variables, loops and branches, while a call of anything else in a `const assert` is `const-assert-failed`, naming that call; an evaluation that has not ended after a
-fixed count of steps is the same error)* *(assumed, §4: `const` followed by the name `assert` and `(` at the start of a statement starts it, unless a function's body
-follows (below), and both are names everywhere else (L18); a line break may stand inside its parentheses, as inside a call's; the statement stands where any statement
-stands, and outside a generic function it is checked once where it stands, the build stopping at the statement where it is false; a generic function that holds one is
-checked in each copy a call makes, as one that reads its type is (T33); its condition is a `bool` (C3); the text is a string literal, and a text of another kind is
-`syntax`; a hole that names a type parameter gives the name of the type the copy binds, and any other hole the text of its value (A2, A4); a variable or a parameter in
-the condition or in a hole is that error at its name; what a `const assert` names counts as read, so that a variable read there alone is no `unused-variable` (V5); the
-error names the copy the call made and the function that holds the `const assert`, as `kind-not-read` does)*. Where a copy is made inside another copy, the call the
-build stops at is the one that made the outermost copy, and the error names that copy (§4). Where the `)` that closes the `(` after `const assert` is followed by `=>`
-or `{`, the shape of a function's body, the line declares a function named `assert` whose type is named `const`, as before the statement existed (L18); an `=>` inside
-the parentheses decides nothing (§4). *(assumed, §4: read as the token after the `)` on its line, which L2 makes the line's end, so that an `=>` or a `{` on the next
-line decides nothing either, and such a line is a `const assert` and its `syntax`)* *(assumed, §4: no path goes on after a `const assert` that is false, so that a
-function whose last arm holds one has no `missing-return` beside it (F3))* What no path of a copy reaches because of one is not checked, so that the copy has no error
-of a type its author refused and makes no copy of what is called there; an error that stands before it stays, and in a function that is not generic the code behind it
-is checked as behind a `return` (§4).
+variables, loops and branches, while a call that has no result while the program compiles is `const-assert-failed`, naming that call; an evaluation that has not ended
+after a fixed count of steps is the same error)* *(assumed, §4: `const` followed by the name `assert` and `(` at the start of a statement starts it, unless a
+function's body follows (below), and both are names everywhere else (L18); a line break may stand inside its parentheses, as inside a call's; the statement stands
+where any statement stands, and outside a generic function it is checked once where it stands, the build stopping at the statement where it is false; a generic
+function that holds one is checked in each copy a call makes, as one that reads its type is (T33); its condition is a `bool` (C3); the text is a string literal, and a
+text of another kind is `syntax`; a hole that names a type parameter gives the name of the type the copy binds, and any other hole the text of its value (A2, A4); a
+variable or a parameter in the condition or in a hole is that error at its name; what a `const assert` names counts as read, so that a variable read there alone is no
+`unused-variable` (V5); the error names the copy the call made and the function that holds the `const assert`, as `kind-not-read` does)*. Where a copy is made inside
+another copy, the call the build stops at is the one that made the outermost copy, and the error names that copy (§4). Where the `)` that closes the `(` after `const
+assert` is followed by `=>` or `{`, the shape of a function's body, the line declares a function named `assert` whose type is named `const`, as before the statement
+existed (L18); an `=>` inside the parentheses decides nothing (§4). *(assumed, §4: read as the token after the `)` on its line, which L2 makes the line's end, so that
+an `=>` or a `{` on the next line decides nothing either, and such a line is a `const assert` and its `syntax`)* *(assumed, §4: no path goes on after a `const assert`
+that is false, so that a function whose last arm holds one has no `missing-return` beside it (F3))* What no path of a copy reaches because of one is not checked, so
+that the copy has no error of a type its author refused and makes no copy of what is called there; an error that stands before it stays, and in a function that is not
+generic the code behind it is checked as behind a `return` (§4).
+
+*(assumed, §4, issue 67, with the build of the evaluation: a function that a `const assert` calls runs while the program compiles, and
+what the run comes to counts, not what the body holds: one that prints on a way the run does not take gives its value. A run works with
+whole numbers of every width, `bool`, `char`, `string`, the values of an `enum`, the sets of a `flags` type, `null` and lists of these. It runs the functions at the top
+of a file, those of a folder of the project (F10) and the `static` ones of a class, a generic one as the copy of its types (T19, T33); their declarations,
+assignments, conditions, loops, `match`es and interpolations; the functions of chapter 15 on strings but those that take a pattern or a
+format; and the methods of a list that add, remove, reverse and find items. What else it meets in a body, a `double`, a `decimal`, a time and a
+read of the clock, a value of a `data` type, a map, a `static` field or a call with more than one case, as
+those on a file are, among it, the build says `not supported` to. `const-assert-failed` is a call that prints or asks for the program's
+arguments, a `raw` block (R7), in which a body calls C and reads state (R16, R13), and the error names it, its function and its line; a run that ends with an error that would end the program (E2), or with a value thrown, whose error names it; one of
+more than 1,000,000 steps, a statement, a round of a loop and a call being one step each, 16 bytes of a text and 16 items of a list that are
+read one more, and 16 bytes of a text and an item of a list that are made one more; and one with more than 128 calls inside one another.
+Each condition and each hole is a run of its own. The error stands where that of a false condition does, in a copy at the call that made the
+outermost one. The condition behind a case (O12) and that of `Count` over the fields, the cases and the uses of a type (T33) run functions in
+the same way)*
+
+Case: [types/const-assert-function.kz](../corpus/types/const-assert-function.kz)
+```kurz
+// a `const assert` calls functions of the program: what they make of texts, lists and loops is known while the program compiles
+data User(int Id, string UserName, string Mail)
+
+string Plain(string name) {
+    mut plain = ""
+    for c in name.ToLowerAscii().Chars {
+        if c != '_' {
+            plain = "{plain}{c}"
+        }
+    }
+
+    return plain
+}
+
+int Longest(List<string> words) {
+    mut longest = 0
+    for w in words {
+        if w.Bytes.Count > longest {
+            longest = w.Bytes.Count
+        }
+    }
+
+    return longest
+}
+
+bool IsDigit(char c) => c >= '0' && c <= '9' || c >= 'a' && c <= 'f'
+// a name like `x1f`: an `x` and two digits
+bool IsCode(string name) => name.Bytes.Count == 3 && name.StartsWith('x') && IsDigit(name.Chars[1]) && IsDigit(name.Chars[2])
+
+void Named<T>(T row, string name) {
+    const assert(T.Fields.Count(f => Plain(f.Name) == "username") == 1, "`{T}` has no user name")
+    for f in T.Fields {
+        const assert(f.Name.Bytes.Count <= Longest(["Id", "UserName"]), "`{f.Name}` is longer than {Longest(["Id", "UserName"])} bytes")
+    }
+
+    print(name)
+}
+
+const assert(Longest(["a", "abcde", "abc"]) == 5, "the longest of them has {Longest(["a", "abcde", "abc"])} bytes")
+const assert(IsCode("x1f") && !IsCode("aacute") && !IsCode("x1g"), "a name that is no code")
+print("{Longest(["a", "abcde"])} {Plain("A_b_C").Bytes.Count}")
+Named(User(1, "a", "b"), "aacute x1f")
+```
+
+Case: [types/const-assert-function-copy.kz](../corpus/types/const-assert-function-copy.kz)
+```kurz
+// two fields that one key names stop the build at the call that gives the type, with what the functions make of their names
+data User(int Id, string UserId, string Name)
+data Twice(int UserId, string User_Id)
+
+string Plain(string name) {
+    mut plain = ""
+    for c in name.ToLowerAscii().Chars {
+        if c != '_' {
+            plain = "{plain}{c}"
+        }
+    }
+
+    return plain
+}
+
+string Keys<T>(T row) {
+    mut keys = ""
+    for f in T.Fields {
+        const assert(T.Fields.Count(g => Plain(g.Name) == Plain(f.Name)) == 1, "two fields of `{T}` have the key `{Plain(f.Name)}`")
+        keys = "{keys}{Plain(f.Name)} "
+    }
+
+    return keys
+}
+
+print(Keys(User(1, "a", "b")))
+print("a type with one key for two fields:")
+print(Keys(Twice(1, "a")))
+```
+
+Case: [types/const-assert-function-prints.kz](../corpus/types/const-assert-function-prints.kz)
+```kurz
+// what a function does counts where the run of it comes there: `Half(6)` prints nothing, and `Half(7)` would print
+int Half(int n) {
+    if n % 2 == 1 {
+        print("{n} has no half")
+        return n / 2
+    }
+
+    return n / 2
+}
+
+const assert(Half(6) == 3, "half of 6 is {Half(6)}")
+print(Half(7))
+
+const assert(Half(7) == 3, "half of 7 is 3")
+```
+
+Case: [types/const-assert-function-ends.kz](../corpus/types/const-assert-function-ends.kz)
+```kurz
+// an error that would end the program ends the build, at the `const assert`
+int Last(List<int> of, int count) {
+    mut sum = 0
+    for i in 1..count {
+        sum += of[of.Count - i]
+    }
+
+    return sum
+}
+
+const assert(Last([1, 2, 3], 2) == 5, "the sum is {Last([1, 2, 3], 2)}")
+const assert(Last([1, 2, 3], 4) == 6, "there are three")
+print(Last([1, 2, 3], 3))
+```
+
+Case: [types/const-assert-function-steps.kz](../corpus/types/const-assert-function-steps.kz)
+```kurz
+// the steps of the sequence from `n` to 1, and a loop that never comes there: the build stops after a count of steps
+int Steps(int from) {
+    mut n = from
+    mut steps = 0
+    while n != 1 {
+        n = n % 2 == 0 ? n / 2 : 3 * n + 1
+        steps += 1
+    }
+
+    return steps
+}
+
+const assert(Steps(27) == 111, "27 takes {Steps(27)} steps")
+print(Steps(27))
+
+// from 0 on it stays at 0
+const assert(Steps(0) == 0, "0 takes no step")
+```
 
 Case: [types/const-assert-stops-copy.kz](../corpus/types/const-assert-stops-copy.kz)
 ```kurz
@@ -7565,6 +8019,19 @@ void Need<T>(T value) {
 
 Need(Point(1, 2))
 Need(1)
+```
+
+Case: [types/const-parameter-of-a-method-assert.kz](../corpus/types/const-parameter-of-a-method-assert.kz)
+```kurz
+class Buffer(List<byte> bytes) {
+    pub byte At<const int N>() {
+        const assert(N >= 0, "no byte stands at {N}")
+        return bytes[N]
+    }
+}
+
+print(Buffer([1, 2]).At<1>())
+print(Buffer([1, 2]).At<-1>())
 ```
 
 Case: [types/const-assert-variable.kz](../corpus/types/const-assert-variable.kz)

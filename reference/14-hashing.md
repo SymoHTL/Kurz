@@ -1557,7 +1557,7 @@ varint is a number of at most 32 bits with 7 bits to a byte, the lowest first, e
 | A value of | is |
 |---|---|
 | a number type, `bool`, `char`, `duration`, `timestamp`, `longduration`, `longtimestamp` | the bytes of its type: a `bool` 0 or 1, a `char` the 4 bytes of its code point, a `decimal` the four `uint` of its `DecimalBits` (T41), `Low` first, so that its scale is kept and 3.5 and 3.50 are different bytes, a time its nanoseconds, a `timestamp` and a `longtimestamp` from 1970 on |
-| an `enum` and a `flags` type | its number, 4 bytes, so that an `enum` that numbers none of its values is `enum-number` (D20) at the call |
+| an `enum` and a `flags` type | its number, 4 bytes, so that an `enum` that numbers none of its values is `enum-number` (D20) at the call, and one with a `DataId` before a value that gives a number is `const-assert-failed` there, since the bytes hold the number of the declaration (D26) |
 | `string` | its UTF-8 |
 | `List<V>` and `Bytes` | a byte with the width of an item, 1 to 6 as in a key, then its items one after another, with no count before them |
 | `Map<K, V>` | a byte with the width of a key times 8 and that of a value, then its keys and values in turns, in no order (M9) |
@@ -2100,6 +2100,16 @@ enum Plan { Free, Pro }
 data Order([DataId(Number: 1)] Plan Plan)
 
 print(Binary.Write(Order(Plan.Pro)))
+```
+
+Case: [hashing/binary-enum-data-id.kz](../corpus/hashing/binary-enum-data-id.kz)
+```kurz
+enum State {
+    Open = 1,
+    [DataId(Number: 7)] Closed = 2 // the bytes hold the 2 of the declaration
+}
+
+print(Hex.Encode(Binary.Write(State.Closed)))
 ```
 
 Case: [hashing/binary-secret.kz](../corpus/hashing/binary-secret.kz)

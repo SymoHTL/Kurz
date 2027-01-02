@@ -12,6 +12,19 @@ test "a number type's `Parse` calls the standard library within the type's limit
     check(!Writes(Parsing("double", "\"1\""), "std.ParseInteger") && Verdict(Parsing("float", "\"1\"")) == "ok true")
 }
 
+test "a timestamp of either width is read from a string, and a duration is not (T46)" {
+    narrow = Parsing("timestamp", "\"2026-10-28T09:30:00Z\"")
+    check(Verdict(narrow) == "ok true" && Writes(narrow, "@\"std.ParseTimestamp.") && Writes(narrow, ", i1 false, ptr ") && Writes(narrow, " = trunc i128 "))
+    far = Parsing("longtimestamp", "\"2026-10-28T09:30:00Z\"")
+    check(Verdict(far) == "ok true" && Writes(far, ", i1 true, ptr "))
+    check(Verdict("t = timestamp.Parse(\"1\")\nprint(t)\n") == "1 unlisted-case")
+    check(Verdict("t = timestamp.Parse(5) else \{ ParseError => timestamp.Now }\nprint(t)\n") == "1 type-mismatch")
+    check(Verdict("t = timestamp.Parse() else \{ ParseError => timestamp.Now }\nprint(t)\n") == "1 argument-mismatch")
+    check(Verdict("print(duration.Parse(\"1s\"))\n") == "1 unknown-name" && Verdict("print(longduration.Parse(\"1s\"))\n") == "1 unknown-name")
+    check(Verdict("print(longtimestamp.Nope)\n") == "1 unknown-name" && Verdict("print(longduration.Nope(1))\n") == "1 unknown-name") // V10
+    check(PureMakesOf("timestamp", "Parse") && PureMakesOf("longtimestamp", "Parse") && !PureMakesOf("duration", "Parse"))
+}
+
 test "the case of a string that holds no number is taken or passed on (X7, O3, O9)" {
     check(Verdict("n = int.Parse(\"1\")\nprint(n)\n") == "1 unlisted-case")
     check(Verdict("n = int.Parse(\"1\") else \{ ParseError e => 0 }\nprint(n + 1)\n") == "ok true")

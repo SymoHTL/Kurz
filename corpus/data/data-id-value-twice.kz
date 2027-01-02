@@ -1,0 +1,11 @@
+// expect: error data-id at 8
+// rules: D26
+
+enum State {
+    Open,
+    [DataId("in_progress")] InProgress,
+    Closed,
+    [DataId("in_progress")] Waiting
+}
+
+print(State.Open)

@@ -907,7 +907,11 @@ public sealed record ActorClause(int Line, string Word, UnitLiteral? Size = null
 public sealed record BaseSpecifier(int Line, TypeSyntax Type, IReadOnlyList<Argument>? Arguments);
 
 /// <summary>A value of an <c>enum</c> or a name of a <c>flags</c> type, with its number where written (D18, D19).</summary>
-public sealed record EnumMember(int Line, string Name, Expression? Number);
+public sealed record EnumMember(int Line, string Name, Expression? Number)
+{
+    /// <summary>D25: the attributes before the value, <c>[DataId(Name: "in_progress")] InProgress</c>.</summary>
+    public IReadOnlyList<AttributeSyntax> Attributes { get; init; } = [];
+}
 
 /// <summary>
 /// <c>data</c>, <c>class</c>, <c>interface</c>, <c>enum</c>, <c>flags</c>, <c>actor</c> or <c>union</c>. The primary constructor is

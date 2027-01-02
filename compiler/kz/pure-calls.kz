@@ -39,6 +39,10 @@ bool PureMakesOf(string type, string id) {
         return true // R18: a lane operation and an instruction; one that reads or writes memory stands in a `raw` block, which reaches outside by itself
     }
 
+    if IsStampWord(type) && id == "Parse" {
+        return true // T46
+    }
+
     if type == "duration" || type == "timestamp" {
         return id.StartsWith("From")
     }

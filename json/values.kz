@@ -1,0 +1,664 @@
+// ---- a value of a program's type out of a document ------------------------------------------------------------------------------------
+
+Taken<T> | Stop TakeValue<T, const JsonKeys K>(Reader reader) {
+    match T.Kind {
+        TypeKind.Bool => return Taken<T>(TakeBool(reader))
+        TypeKind.SByte => return Taken<T>(sbyte(TakeWhole(reader, -128L, 127L)))
+        TypeKind.Byte => return Taken<T>(byte(TakeWhole(reader, 0L, 255L)))
+        TypeKind.Short => return Taken<T>(short(TakeWhole(reader, -32768L, 32767L)))
+        TypeKind.UShort => return Taken<T>(ushort(TakeWhole(reader, 0L, 65535L)))
+        TypeKind.Int => return Taken<T>(int(TakeWhole(reader, -2147483648L, 2147483647L)))
+        TypeKind.UInt => return Taken<T>(uint(TakeWhole(reader, 0L, 4294967295L)))
+        TypeKind.Long => return Taken<T>(TakeWhole(reader, long.MinValue, long.MaxValue))
+        TypeKind.ULong => return Taken<T>(TakeCount(reader))
+        TypeKind.Float => return Taken<T>(TakeFloat(reader))
+        TypeKind.Double => return Taken<T>(TakeDouble(reader))
+        TypeKind.Decimal => return Taken<T>(TakeDecimal(reader))
+        TypeKind.String => {
+            if reader.Now() != 34 {
+                return Other(reader)
+            }
+
+            return Taken<T>(reader.String())
+        }
+        TypeKind.Char => return Taken<T>(TakeChar(reader))
+        TypeKind.Enum => match T.IsFlags {
+            true => return Taken<T>(TakeSet<T>(reader))
+            false => return Taken<T>(TakeNamed<T>(reader))
+        }
+        TypeKind.Duration => return Taken<T>(duration.FromNanoseconds(TakeNanoseconds(reader)))
+        TypeKind.Timestamp => return Taken<T>(TakeTime(reader))
+        TypeKind.LongTimestamp => return Taken<T>(TakeWideTime(reader))
+        TypeKind.List => return Taken<T>(TakeItems<T.Item, K>(reader))
+        TypeKind.Map => return Taken<T>(TakeEntries<T.Key, T.Value, K>(reader))
+        TypeKind.Nullable => {
+            if reader.Now() == 110 {
+                reader.Word("null")
+                return Taken<T>(null)
+            }
+
+            return Taken<T>(TakeValue<T.Inner, K>(reader).Value)
+        }
+        TypeKind.Data => return TakeData<T, Taken<T>, K>(reader)
+        TypeKind.Union => return TakeCase<T, K>(reader)
+        else => {
+            NoForm<T>()
+            throw "no form"
+        }
+    }
+}
+
+// Refuses a type that a document has no form for: a class, an actor, a function, a pointer, an `instant`, which names no time outside its process, and a
+// `longduration`.
+void NoForm<T>() {
+    const assert(false, "a document has no form for the type `{T}`")
+}
+
+// A `data` type by what it is written as: an id, the value of its one field, or an object. Whether the type is `Uuid` only a field's type answers, and `W`
+// is `Taken<T>`, whose one field has it.
+W | Stop TakeData<T, W, const JsonKeys K>(Reader reader) {
+    match T.Fields.Count(f => f.Has<DataValueAttribute>()) > 0 {
+        true => return W.Make(f => TakeOne<T, K>(reader) else { Invalid => return Stop(null, reader.At) })
+        false => match W.Fields.Count(f => f.Is<Uuid>()) > 0 {
+            true => return W.Make(f => TakeUuid(reader))
+            false => return W.Make(f => TakeFields<T, K>(reader, -1) else { Invalid => return Stop(null, reader.At) })
+        }
+    }
+}
+
+bool | Stop TakeBool(Reader reader) {
+    if reader.Now() == 116 {
+        reader.Word("true")
+        return true
+    }
+
+    if reader.Now() != 102 {
+        return Other(reader)
+    }
+
+    reader.Word("false")
+    return false
+}
+
+// What stands at the read's place where the type is written as a value of another kind: that, or no JSON.
+Stop Other(Reader reader) {
+    at = reader.At
+    reader.Skip() else { Stop stop => return stop }
+    return reader.WrongAt(JsonKind.WrongKind, at)
+}
+
+// ---- lists and maps
+
+List<V> | Stop TakeItems<V, const JsonKeys K>(Reader reader) {
+    match V.Kind {
+        TypeKind.Byte => return TakeBase64(reader)
+        else => { }
+    }
+
+    if reader.Now() != 91 {
+        return Other(reader)
+    }
+
+    mut items = List<V>()
+    reader.Opens()
+    while reader.Now() != 93 {
+        reader.Into(items.Count)
+        items.Add(TakeValue<V, K>(reader).Value)
+        reader.OutOf()
+        reader.Follows(93)
+    }
+
+    reader.Closes()
+    return items
+}
+
+Map<N, V> | Stop TakeEntries<N: Key, V, const JsonKeys K>(Reader reader) {
+    if reader.Now() != 123 {
+        return Other(reader)
+    }
+
+    mut entries = Map<N, V>()
+    reader.Opens()
+    while reader.Now() != 125 {
+        reader.Into(entries.Count)
+        at = reader.At
+        if reader.Now() != 34 {
+            return reader.Wrong(JsonKind.NotJson)
+        }
+
+        key = TakeKey<N>(reader, reader.String(), at)
+        reader.Blank()
+        reader.Sign(58)
+        count = entries.Count
+        value = TakeValue<V, K>(reader) else { Stop stop => return entries.ContainsKey(key) ? reader.WrongAt(JsonKind.DuplicateKey, at) : stop }
+        entries[key] = value.Value
+        if entries.Count == count {
+            return reader.WrongAt(JsonKind.DuplicateKey, at) // one search for the key, not one before the value and one after it
+        }
+
+        reader.OutOf()
+        reader.Follows(125)
+    }
+
+    reader.Closes()
+    return entries
+}
+
+// The key of a map, whose text stands in the document at a place.
+N | Stop TakeKey<N>(Reader reader, string text, int at) {
+    match N.Kind {
+        TypeKind.String => return text
+        TypeKind.Enum => {
+            for v in N.Values {
+                if text == (v.Attribute<DataIdAttribute>()?.Name ?? v.Name) {
+                    return v.Value
+                }
+            }
+
+            return reader.WrongAt(JsonKind.UnknownName, at)
+        }
+        TypeKind.Data => match N.Fields.Count(f => f.Has<DataValueAttribute>()) > 0 {
+            true => return TakeKeyOfOne<N>(reader, text, at) else { Invalid => return Stop(null, at) }
+            false => {
+                IsKey<N>()
+                own = Reader("\"{text}\"", "\"{text}\"".Bytes, "")
+                value = TakeValue<N, JsonKeys.AsWritten>(own) else { Stop => return reader.WrongAt(JsonKind.DoesNotFit, at) }
+                return own.At == own.All.Count ? value.Value : reader.WrongAt(JsonKind.DoesNotFit, at)
+            }
+        }
+        else => {
+            IsKey<N>()
+            own = Reader(text, text.Bytes, "")
+            value = TakeValue<N, JsonKeys.AsWritten>(own) else { Stop => return reader.WrongAt(JsonKind.DoesNotFit, at) }
+            return own.At == own.All.Count ? value.Value : reader.WrongAt(JsonKind.DoesNotFit, at)
+        }
+    }
+}
+
+// Whether the values of the type are whole numbers, which a key writes as a document writes the value.
+bool IsWhole<N>() => match N.Kind {
+    TypeKind.SByte => true
+    TypeKind.Byte => true
+    TypeKind.Short => true
+    TypeKind.UShort => true
+    TypeKind.Int => true
+    TypeKind.UInt => true
+    TypeKind.Long => true
+    TypeKind.ULong => true
+    else => false
+}
+
+N | Stop | Invalid TakeKeyOfOne<N>(Reader reader, string text, int at) {
+    StandsForOne<N>()
+    return N.Make(f => TakeKey<f.Type>(reader, text, at))
+}
+
+void IsKey<N>() {
+    const assert(IsWhole<N>() || IsId<Taken<N>>(), "the type `{N}` is no key of an object: a key is a `string`, a whole number, an `enum`, a `Uuid`, or a type that stands for one of them")
+}
+
+// ---- data types
+
+// D27: a value that stands for its one field.
+T | Stop | Invalid TakeOne<T, const JsonKeys K>(Reader reader) {
+    StandsForOne<T>()
+    return T.Make(f => TakeStanding<T, f.Type, K>(reader))
+}
+
+// The value of the one field, whose type may not be a nullable one (D27).
+F | Stop TakeStanding<T, F, const JsonKeys K>(Reader reader) {
+    HasNoNull<T, F>()
+    return TakeValue<F, K>(reader).Value
+}
+
+void HasNoNull<T, F>() {
+    const assert(F.Kind != TypeKind.Nullable, "the field of `{T}` with `[DataValue]` has the type `{F}`, whose `null` would be no other than that of a `{T}?`: write the field without the `?` (D27)")
+}
+
+void StandsForOne<T>() {
+    const assert(T.Fields.Count(f => f.Has<DataValueAttribute>()) == 1 && T.Fields.Count(f => !f.Has<DataValueAttribute>()) == 0, "`{T}` has another field beside the one with `[DataValue]`, and a type stands for its one field (D27)")
+}
+
+// An object as the value of a type with fields; `tagAt` is where the key stands that named the type among the cases of a union, -1 where none did.
+T | Stop | Invalid TakeFields<T, const JsonKeys K>(Reader reader, int tagAt) {
+    const assert(T.Fields.Count(f => !f.InConstructor) == 0, "`{T}` has a field in its body, which a read cannot give back: write it among the fields in the type's head")
+    Apart<T, K>()
+    if reader.Now() != 123 {
+        return Other(reader)
+    }
+
+    table = reader.Table
+    field = reader.Field
+    tag = reader.TagAt
+    reader.Opens()
+    reader.Table = -1
+    reader.Field = 0
+    reader.TagAt = tagAt
+    value = T.Make(f => Finds<T, K>(reader, f.Name, f.Attribute<DataIdAttribute>()?.Name) ? TakeField<f.Type, K>(reader, f.Name, f.Attribute<DataIdAttribute>()?.Name).Value : (f.HasDefault ? f.Default : Absent<f.Type, K>(reader, f.Name, f.Attribute<DataIdAttribute>()?.Name).Value))
+    Ends<T, K>(reader)
+    reader.Table = table
+    reader.Field = field
+    reader.TagAt = tag
+    return value
+}
+
+// Whether the object has the key of the next field: the read then stands before its value. The keys of a document mostly stand in the order of the
+// fields, with some between them that no field has, and then each is read once. At the first that belongs to a later field the rest of the object is
+// passed over, and the place of each field's value noted (`Lays`).
+bool | Stop Finds<T, const JsonKeys K>(Reader reader, string name, string? given) {
+    place = reader.Field
+    reader.Field = place + 1
+    while reader.Table < 0 {
+        if reader.Now() == 125 {
+            return false
+        }
+
+        at = reader.At
+        end = reader.Now() == 34 ? KeyEnd<K>(reader.All, at + 1, name, given) : -1
+        if end >= 0 {
+            reader.At = end + 1
+            reader.Blank()
+            reader.Sign(58)
+            return true
+        }
+
+        which = Which<T, K>(reader)
+        if which == place {
+            return true // its key is written with an escape
+        }
+
+        if which >= 0 && which < place {
+            return SecondKey<T, K>(reader, which, at)
+        }
+
+        if which > place {
+            reader.At = at
+            Lays<T, K>(reader, place)
+        } else {
+            reader.Skip()
+            reader.Follows(125)
+        }
+    }
+
+    at = reader.Places[reader.Table + place]
+    if at == 0 {
+        return false
+    }
+
+    reader.At = at
+    return true
+}
+
+// The place among the fields of the one whose key stands at the read's place, -1 where no field has it; the read is then past the key and its colon.
+int | Stop Which<T, const JsonKeys K>(Reader reader) {
+    at = reader.At
+    if reader.Now() != 34 {
+        return reader.Wrong(JsonKind.NotJson)
+    }
+
+    mut place = -1
+    mut i = 0
+    for f in T.Fields {
+        if place < 0 {
+            end = KeyEnd<K>(reader.All, at + 1, f.Name, f.Attribute<DataIdAttribute>()?.Name)
+            if end >= 0 {
+                place = i
+                reader.At = end + 1
+            }
+        }
+
+        i += 1
+    }
+
+    if place < 0 {
+        end = PlainEnd(reader.All, at + 1)
+        mut again = false
+        if end < reader.All.Count && reader.All[end] == 92 {
+            key = reader.String()
+            again = key == reader.TagKey
+            i = 0
+            for f in T.Fields {
+                if key == KeyText<K>(f.Name, f.Attribute<DataIdAttribute>()?.Name) {
+                    place = i
+                }
+
+                i += 1
+            }
+        } else {
+            reader.SkipString()
+            again = reader.TagAt >= 0 && end - at - 1 == reader.TagKey.Bytes.Count && SameBytes(reader.All, at + 1, reader.TagKey.Bytes)
+        }
+
+        if again && place < 0 && reader.TagAt >= 0 && reader.TagAt != at {
+            reader.Into(reader.TagKey)
+            return reader.WrongAt(JsonKind.DuplicateKey, at) // a second key that names a case
+        }
+    }
+
+    reader.Blank()
+    reader.Sign(58)
+    return place
+}
+
+// The key of a field that one object holds two times, the second of them at a place.
+Stop SecondKey<T, const JsonKeys K>(Reader reader, int which, int at) {
+    mut i = 0
+    for f in T.Fields {
+        if i == which && reader.Notes {
+            reader.Into(KeyText<K>(f.Name, f.Attribute<DataIdAttribute>()?.Name))
+        }
+
+        i += 1
+    }
+
+    return reader.WrongAt(JsonKind.DuplicateKey, at)
+}
+
+// Notes where the value of each field from `place` on stands, and behind them the place of the object's end. The fields before it were read.
+void | Stop Lays<T, const JsonKeys K>(Reader reader, int place) {
+    table = reader.Places.Count
+    mut i = 0
+    for f in T.Fields {
+        reader.Places.Add(i < place ? -1 : 0)
+        i += 1
+    }
+
+    reader.Places.Add(0)
+    while reader.Now() != 125 {
+        at = reader.At
+        which = Which<T, K>(reader)
+        if which >= 0 {
+            if reader.Places[table + which] != 0 {
+                return SecondKey<T, K>(reader, which, at)
+            }
+
+            reader.Places[table + which] = reader.At
+        }
+
+        reader.Skip()
+        reader.Follows(125)
+    }
+
+    reader.Places[table + i] = reader.At
+    reader.Table = table
+}
+
+// Past what stands behind the value of the last field: no field's key, since each was read.
+void | Stop Ends<T, const JsonKeys K>(Reader reader) {
+    if reader.Table >= 0 {
+        reader.At = reader.Places[reader.Places.Count - 1]
+        while reader.Places.Count > reader.Table {
+            reader.Places.RemoveAt(reader.Places.Count - 1)
+        }
+
+        reader.Closes()
+        return
+    }
+
+    while reader.Now() != 125 {
+        at = reader.At
+        which = Which<T, K>(reader)
+        if which >= 0 {
+            return SecondKey<T, K>(reader, which, at)
+        }
+
+        reader.Skip()
+        reader.Follows(125)
+    }
+
+    reader.Closes()
+}
+
+Taken<T> | Stop TakeField<T, const JsonKeys K>(Reader reader, string name, string? given) {
+    if reader.Notes {
+        reader.Into(KeyText<K>(name, given))
+    }
+
+    value = TakeValue<T, K>(reader)
+    reader.OutOf()
+    if reader.Table < 0 {
+        reader.Follows(125)
+    }
+
+    return value
+}
+
+// A field without a default value whose key is not there: `null` where it may be that.
+Taken<V> | Stop Absent<V, const JsonKeys K>(Reader reader, string name, string? given) {
+    match V.Kind {
+        TypeKind.Nullable => return Taken<V>(null)
+        else => {
+            if reader.Notes {
+                reader.Into(KeyText<K>(name, given))
+            }
+
+            return reader.WrongAt(JsonKind.MissingKey, reader.Table < 0 ? reader.At : reader.Places[reader.Places.Count - 1])
+        }
+    }
+}
+
+// ---- unions
+
+// What a value of the type is written as: 1 a number, 2 a text, 3 `true` or `false`, 4 an array, 5 an object; 0 where no union tells it by that.
+int FormOf<T>() => match T.Kind {
+    TypeKind.Bool => 3
+    TypeKind.SByte => 1
+    TypeKind.Byte => 1
+    TypeKind.Short => 1
+    TypeKind.UShort => 1
+    TypeKind.Int => 1
+    TypeKind.UInt => 1
+    TypeKind.Long => 1
+    TypeKind.ULong => 1
+    TypeKind.Float => 1
+    TypeKind.Double => 1
+    TypeKind.Decimal => 1
+    TypeKind.Duration => 1
+    TypeKind.String => 2
+    TypeKind.Char => 2
+    TypeKind.Timestamp => 2
+    TypeKind.LongTimestamp => 2
+    TypeKind.Enum => T.IsFlags ? 4 : 2
+    TypeKind.List => FormOfItems<T.Item>()
+    TypeKind.Map => 5
+    TypeKind.Data => match T.Fields.Count(f => f.Has<DataValueAttribute>()) > 0 {
+        true => FormOfField<T>()
+        false => IsId<Taken<T>>() ? 2 : 5
+    }
+    else => 0
+}
+
+bool IsId<W>() => W.Fields.Count(f => f.Is<Uuid>()) > 0
+
+int FormOfItems<V>() => match V.Kind {
+    TypeKind.Byte => 2
+    else => 4
+}
+
+int FormOfField<T>() {
+    mut form = 0
+    for f in T.Fields {
+        form = FormOf<f.Type>()
+    }
+
+    return form
+}
+
+// Whether the type is written as an object of its fields, which a tag can name.
+bool IsTagged<T>() => match T.Kind {
+    TypeKind.Data => FormOf<T>() == 5
+    else => false
+}
+
+int TaggedCases<T>() {
+    mut count = 0
+    for c in T.Cases {
+        count += IsTagged<c.Type>() ? 1 : 0
+    }
+
+    return count
+}
+
+// How many cases of the union are written as a value of the form, those that a tag names counted once.
+int CasesOf<T>(int form) {
+    mut count = 0
+    mut tagged = 0
+    for c in T.Cases {
+        if FormOf<c.Type>() == form {
+            if IsTagged<c.Type>() {
+                tagged = 1
+            } else {
+                count += 1
+            }
+        }
+    }
+
+    return count + tagged
+}
+
+void CasesApart<T>() {
+    TagsApart<T>()
+    const assert(CasesOf<T>(0) == 0, "a document has no form of its own for a case of `{T}`")
+    const assert(CasesOf<T>(1) < 2 && CasesOf<T>(2) < 2 && CasesOf<T>(3) < 2 && CasesOf<T>(4) < 2 && CasesOf<T>(5) < 2, "two cases of `{T}` are written as the same kind of value, as two numbers or two texts are, and a document does not say which one it holds")
+}
+
+Taken<T> | Stop TakeCase<T, const JsonKeys K>(Reader reader) {
+    CasesApart<T>()
+    b = reader.Now()
+    form = b == 34 ? 2 : b == 123 ? 5 : b == 91 ? 4 : b == 116 || b == 102 ? 3 : b == 45 || IsDigit(b) ? 1 : 0
+    if form == 5 && TaggedCases<T>() > 1 {
+        return TakeTagged<T, K>(reader)
+    }
+
+    for c in T.Cases {
+        if FormOf<c.Type>() == form {
+            return Taken<T>(TakeValue<c.Type, K>(reader).Value)
+        }
+    }
+
+    return Other(reader)
+}
+
+// Refuses a union two of whose objects have one tag, by a `DataId` or as types of two folders with one name.
+void TagsApart<T>() {
+    const assert(TaggedCases<T>() < 2 || T.Cases.Count(c => T.Cases.Count(d => (d.Attribute<DataIdAttribute>()?.Name ?? d.Name) == (c.Attribute<DataIdAttribute>()?.Name ?? c.Name)) > 1) == 0, "two cases of `{T}` have one tag in a document: give one of them another, `[DataId(Name: \"...\")]` before it in the union's declaration")
+}
+
+Taken<T> | Stop TakeTagged<T, const JsonKeys K>(Reader reader) {
+    start = reader.At
+    depth = reader.Depth
+    tag = TagOf(reader)
+    reader.At = start
+    reader.Depth = depth
+    for c in T.Cases {
+        if tag.Text == (c.Attribute<DataIdAttribute>()?.Name ?? c.Name) {
+            match IsTagged<c.Type>() {
+                true => return Taken<T>(TakeNamedCase<c.Type, K>(reader, tag.Key).Value)
+                false => { }
+            }
+        }
+    }
+
+    return reader.WrongAt(JsonKind.UnknownTag, tag.At)
+}
+
+// The case that a tag names, whose key stands at a place. Both sides of the question above are read in each pass, and a case of another kind has no fields.
+Taken<T> | Stop TakeNamedCase<T, const JsonKeys K>(Reader reader, int tagAt) {
+    match T.Kind {
+        TypeKind.Data => {
+            value = TakeFields<T, K>(reader, tagAt) else { Invalid => return Stop(null, reader.At) }
+            return Taken<T>(value)
+        }
+        else => throw "no fields"
+    }
+}
+
+// The tag of an object: its text, and where it and its key stand.
+data Tag(string Text, int At, int Key)
+
+// The tag that stands in the object at the read's place.
+Tag | Stop TagOf(Reader reader) {
+    start = reader.At
+    reader.Opens()
+    while reader.Now() != 125 {
+        if reader.Now() != 34 {
+            return reader.Wrong(JsonKind.NotJson)
+        }
+
+        place = reader.At
+        key = reader.String()
+        reader.Blank()
+        reader.Sign(58)
+        if key == reader.TagKey {
+            at = reader.At
+            if reader.Now() != 34 {
+                return Other(reader)
+            }
+
+            return Tag(reader.String(), at, place)
+        }
+
+        reader.Skip()
+        reader.Follows(125)
+    }
+
+    return reader.WrongAt(JsonKind.MissingTag, start)
+}
+
+// ---- names
+
+// Refuses an `enum` in which a value has the name of another one by its `DataId`: a read would give one of them alone. Each value has an assert of its
+// own, whose steps (T37) grow with the count of the values and not with its square.
+void NamesApart<T>() {
+    for v in T.Values {
+        const assert(v.Attribute<DataIdAttribute>()?.Name == null || T.Values.Count(w => w.Name == v.Attribute<DataIdAttribute>()?.Name && w.Attribute<DataIdAttribute>()?.Name == null) == 0, "two values of `{T}` have one name in a document: the `DataId` of one gives the other's")
+    }
+}
+
+// A set of a flags type, an array of the names of its parts.
+T | Stop TakeSet<T>(Reader reader) {
+    if reader.Now() != 91 {
+        return Other(reader)
+    }
+
+    mut all = Empty<T>()
+    mut count = 0
+    reader.Opens()
+    while reader.Now() != 93 {
+        reader.Into(count)
+        all = all | TakeNamed<T>(reader)
+        reader.OutOf()
+        count += 1
+        reader.Follows(93)
+    }
+
+    reader.Closes()
+    return all
+}
+
+T Empty<T>() {
+    const assert(T.Values.Count(v => true) > 0, "`{T}` has no names")
+    for v in T.Values {
+        return v.Value ^ v.Value
+    }
+
+    throw "no name"
+}
+
+// A value of an `enum`, or one part of a set, by its name.
+T | Stop TakeNamed<T>(Reader reader) {
+    NamesApart<T>()
+    if reader.Now() != 34 {
+        return Other(reader)
+    }
+
+    at = reader.At
+    name = reader.String()
+    for v in T.Values {
+        if name == (v.Attribute<DataIdAttribute>()?.Name ?? v.Name) {
+            return v.Value
+        }
+    }
+
+    return reader.WrongAt(JsonKind.UnknownName, at)
+}

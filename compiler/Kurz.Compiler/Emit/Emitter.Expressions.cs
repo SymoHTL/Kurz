@@ -388,7 +388,7 @@ public sealed partial class Emitter
         return pieces switch
         {
             [] => StringValue(string.Empty),
-            [{ Signed: null } text] => AloneAt(s, text),
+            [{ Signed: null, Here: false } text] => AloneAt(s, text),
             _ => Temp(InBlockAt(s, pieces), Types.String),
         };
     }
@@ -457,7 +457,7 @@ public sealed partial class Emitter
         var alone = fn.Value($"icmp eq i64 {fn.Value($"load i64, ptr {block}")}, {(counted ? 2 : 1)}");
         var same = fn.Value($"icmp eq ptr {fn.Value($"extractvalue %kz.str {fn.Value($"load %kz.str, ptr {place}")}, 0")}, {bytes}"); // the block the variable holds
         var test = fn.Value($"and i1 {alone}, {same}");
-        foreach (var piece in tail.Where(p => p.Signed is null && !IsLiteral(p.Value)))
+        foreach (var piece in tail.Where(p => p is { Signed: null, Here: false } && !IsLiteral(p.Value)))
         {
             test = fn.Value($"and i1 {test}, {fn.Value($"icmp ne ptr {fn.Value($"extractvalue %kz.str {piece.Value}, 0")}, {bytes}")}"); // `s = "{s}{s}"`
         }
@@ -493,10 +493,11 @@ public sealed partial class Emitter
     /// <summary>
     /// A piece of an interpolation, or of a text the emitted code joins in one block: a text, or an integer whose digits the block takes
     /// without a text of their own, as a 64-bit value and whether it is signed; <paramref name="Bytes"/> says whether it holds a byte
-    /// whatever the program does, as a literal that is not empty and an integer's digits do, and <paramref name="Held"/> whether the
-    /// caller holds a count of the text, which it lets go of after the block is written (<see cref="Joined"/>).
+    /// whatever the program does, as a literal that is not empty and an integer's digits do, <paramref name="Held"/> whether the
+    /// caller holds a count of the text, which it lets go of after the block is written (<see cref="Joined"/>), and <paramref name="Here"/>
+    /// whether it is a <c>char</c>, whose bytes may stand in room of this function, so that it is read here and is the text of no value.
     /// </summary>
-    private sealed record InterpolationPiece(string Value, bool? Signed, bool Bytes, bool Held = false);
+    private sealed record InterpolationPiece(string Value, bool? Signed, bool Bytes, bool Held = false, bool Here = false);
 
     /// <summary>
     /// The piece of a hole (<see cref="PieceOf"/>), or of a hole with a format that of <see cref="FormattedPiece"/> (X13); a text it made
@@ -574,8 +575,9 @@ public sealed partial class Emitter
     }
 
     /// <summary>
-    /// The piece of a value: an integer as its 64-bit value, every other value as its text (<see cref="TextOf"/>), held where the
-    /// caller holds a count of it (<see cref="MakesText"/>).
+    /// The piece of a value: an integer as its 64-bit value, a <c>char</c> as its bytes, a literal's where the program is built with the
+    /// character known and else in room of this function, copied as any text's are, with no block made for them (issue 81), and every other value as its
+    /// text (<see cref="TextOf"/>), held where the caller holds a count of it (<see cref="MakesText"/>).
     /// </summary>
     private InterpolationPiece PieceOf(string value, KurzType type, int line)
     {
@@ -583,6 +585,17 @@ public sealed partial class Emitter
         {
             var signed = Types.IsSigned(type);
             return NumberPiece(Resize(value, type, signed ? Types.Long : Types.ULong), signed);
+        }
+
+        if (type is PrimitiveType { Kind: Primitive.Char })
+        {
+            if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var point))
+            {
+                return new InterpolationPiece(StringValue(char.ConvertFromUtf32(point)), null, true, Here: true);
+            }
+
+            var (bytes, count) = Needle(value, type);
+            return new InterpolationPiece(MakeString(bytes, count), null, true, Here: true);
         }
 
         return new InterpolationPiece(TextOf(value, type, line), null, false, MakesText(type));

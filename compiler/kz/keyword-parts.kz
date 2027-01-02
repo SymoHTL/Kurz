@@ -521,6 +521,7 @@ void | Fail EmitTemplates(Emit e, Block main) {
     e.InFunction = false
     e.Class = ""
     e.Returns = VoidType()
+    e.Succeeds = NoType()
 }
 
 // J7: the variables of the file, which no template reads and of which its error speaks (Unseen): the code that declares them is read behind the templates.

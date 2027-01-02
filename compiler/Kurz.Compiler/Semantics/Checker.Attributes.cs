@@ -72,7 +72,7 @@ public sealed partial class Checker
     private Typed? AttributeOfText(CallExpression c)
     {
         if (c is not { Callee: MemberAccess { Target: NameExpression target, Member: "Attribute", Conditional: false }, TypeArguments: [var asked], Arguments.Count: 0 }
-            || Lookup(target.Name, capture: false).Variable is not { } variable || !textFieldTypes.ContainsKey(variable))
+            || Lookup(target.Name, capture: false).Variable is not { } variable || !(textFieldTypes.ContainsKey(variable) || textValueTypes.ContainsKey(variable)))
         {
             return null;
         }

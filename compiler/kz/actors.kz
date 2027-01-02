@@ -986,6 +986,10 @@ Value | Fail MessageCall(Emit e, Call m, Value target, List<Expr> handed, bool s
     }
 
     f = MessageMethod(e, m, TypeName(target.Type), After(m.Callee, 1), args)
+    if f.Twice != NoType() {
+        return HeldTwice(e, SuccessOfCall(e, f), f.Twice, m.Line)
+    }
+
     if !sent {
         WaitsHere(e, m.Line, "waits for the actor `{Stem(TypeName(target.Type))}` in `{CalledName(m)}`")
     }
@@ -1119,7 +1123,7 @@ Value Messaged(Emit e, Function f, string reference, List<Value> values, bool se
         ReplyBrought(e, f.Type, spot, reply, MessageField(e, answer, reply, 10))
     }
 
-    return Value(f.Type, Got(e, "load {Ir(f.Type)}, ptr {spot}"), false)
+    return Value(f.Type, Got(e, "load {Ir(f.Type)}, ptr {spot}"), false, f.Success)
 }
 
 // U12, U35: a result that holds a block, at the place in the reply: one that came in a heap of its own is copied into the heap of the code that

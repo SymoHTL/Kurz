@@ -383,7 +383,7 @@ public sealed partial class Checker
 
     /// <summary>
     /// T33: the subject <c>T.Kind</c> in a copy, with the copy, the type it binds to <c>T</c> and the constant of its kind, or a question to a
-    /// pass's field, <c>f.Has&lt;A&gt;()</c> or <c>f.Is&lt;A&gt;()</c> (D25), or a condition made of these and of the counts, <c>T.Fields.Count(...) > 0</c>,
+    /// pass's field, <c>f.Has&lt;A&gt;()</c> or <c>f.Is&lt;A&gt;()</c> (D25), or a condition made of these, of <c>T.IsFlags</c> and of the counts, <c>T.Fields.Count(...) > 0</c>,
     /// with no type and the constant of its answer; null for any other subject.
     /// </summary>
     private (Copy Copy, string Name, KurzType? Type, Constant Constant)? KindMatch(Expression subject, Typed typed) => Unwrap(subject) switch
@@ -396,11 +396,11 @@ public sealed partial class Checker
         _ => null,
     };
 
-    /// <summary>T33: whether an expression holds a question to a field, a read of its attribute or a count of fields or of uses, whose answer a copy's types give.</summary>
-    private static bool AsksTypes(Expression e)
+    /// <summary>T33: whether an expression holds a question to a field, <c>T.IsFlags</c>, a read of an attribute or a count of fields or of uses, whose answer a copy's types give.</summary>
+    private bool AsksTypes(Expression e)
     {
         var asks = false;
-        SyntaxCopy.Walk(new ExpressionStatement(e.Line, e), x => asks |= x is AttributeRead || (x is CallExpression c && (c.TypeArguments.Count > 0 || c.Callee is MemberAccess { Member: "Count" }) && ReadsFields(c)));
+        SyntaxCopy.Walk(new ExpressionStatement(e.Line, e), x => asks |= x is AttributeRead || (x is MemberAccess { Target: NameExpression n, Member: "IsFlags" } && BoundType(n.Name) is not null) || (x is CallExpression c && (c.TypeArguments.Count > 0 || c.Callee is MemberAccess { Member: "Count" }) && ReadsFields(c)));
         return asks;
     }
 
@@ -795,10 +795,9 @@ public sealed partial class Checker
             return Typed.Error;
         }
 
-        var cases = result.Type is UnionType { Named: null } u && Types.NonNull(u) is null ? u.Cases.ToList() : [result.Type]; // N8: a `T?` is no outcome list; D23: nor is a named union
-        var success = cases[0];
-        var rest = cases.Skip(1).ToList();
-        CheckElseArms(e.Arms, success, rest, e.Line, e.Line, "a call with no case beside its success (O5, C4)", "the call can return beside its success (O5, T1)", e.Call); // `e.Line` is the `else` keyword's
+        var outcomes = Types.Outcomes(result.Type); // N8: a `T?` is no outcome list; D23: nor is a named union
+        var success = outcomes?.Success ?? result.Type;
+        CheckElseArms(e.Arms, success, [.. outcomes?.Others ?? []], e.Line, e.Line, "a call with no case beside its success (O5, C4)", "the call can return beside its success (O5, T1)", e.Call); // `e.Line` is the `else` keyword's
 
         if (!isStatement && Types.IsVoid(success))
         {

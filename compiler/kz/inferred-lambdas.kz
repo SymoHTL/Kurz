@@ -646,9 +646,10 @@ void | Fail Gave(Emit e, Expr x) {
 
     mut type = NoType()
     if IsWholeCall(e, x) {
-        type = EmitCall(e, CallIn(x)).Type
-        if IsUnnamed(e, type) && !IsNullable(e, type) && !ReadsItem(CallIn(x)) {
-            type = CasesOf(e, type)[0]
+        whole = EmitCall(e, CallIn(x))
+        type = whole.Type
+        if HasOutcomes(e, type, whole.Success) && !ReadsItem(CallIn(x)) {
+            type = SuccessIn(e, type, whole.Success)
         }
 
         type = ReadType(e, type)

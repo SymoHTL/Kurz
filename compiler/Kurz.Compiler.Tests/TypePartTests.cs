@@ -6,7 +6,7 @@ using Xunit;
 namespace Kurz.Compiler.Tests;
 
 /// <summary>
-/// The parts of a type in generic code, <c>T.Item</c>, <c>T.Key</c>, <c>T.Value</c> and <c>T.Inner</c>, and the cases of a union, <c>T.Cases</c> (T33), with the
+/// The parts of a type in generic code, <c>T.Item</c>, <c>T.Key</c>, <c>T.Value</c> and <c>T.Inner</c>, the cases of a union, <c>T.Cases</c>, and the values of an <c>enum</c>, <c>T.Values</c> (T33), with the
 /// attributes before a case of a named one (D22, D25, D26), each program checked with the types of <c>std/</c> (W1).
 /// </summary>
 public sealed class TypePartTests
@@ -124,6 +124,70 @@ public sealed class TypePartTests
     public void A_case_of_a_named_union_takes_attributes(string union, string expected)
     {
         var said = Said($"data NoteAttribute(string Text) : Attribute\ndata A\ndata B\n{union}\nU one = A\nprint(one)\n");
+        Assert.Equal(expected, expected.EndsWith(": ", StringComparison.Ordinal) ? said[..Math.Min(expected.Length, said.Length)] : said);
+    }
+
+    private static string OverValues(string body, string type = "Plan") =>
+        $"data NoteAttribute(string Text) : Attribute\nenum Plan {{ Free, [Note(\"x\")] Pro }}\nenum Code {{ Ok = 200, Low = -3 }}\nflags Rights {{ Read, [Note(\"x\")] Write }}\nvoid Show<T>(T value) {{\n    for v in T.Values {{\n        {body}\n    }}\n}}\nShow({type})\n";
+
+    [Theory]
+    [InlineData("print(\"{v.Name} {v.Value} {v.Has<NoteAttribute>()}\")", "Plan.Free", "")]
+    [InlineData("print(v.Value == value)", "Rights.Read", "")]
+    [InlineData("print(v.Number + 1)", "Code.Ok", "")]
+    [InlineData("print(v.Number)", "Rights.Read", "")]
+    [InlineData("print(v.Number)", "Plan.Free", "7 enum-number: `Plan` numbers none of its values, so a value of it has no `Number` (D20)")]
+    [InlineData("print(v.Attribute<NoteAttribute>()?.Text ?? \"none\")", "Plan.Free", "")]
+    [InlineData("match v.Has<NoteAttribute>() {\n            true => print(1)\n            false => { }\n        }", "Plan.Free", "")]
+    [InlineData("print(v)", "Plan.Free", "7 syntax: `v` walks the values of `T`, and stands only in `v.Name`, `v.Value`, `v.Number`, `v.Has<A>()` and `v.Attribute<A>()` (T33)")]
+    [InlineData("print(v.Get(value))", "Plan.Free", "7 syntax: ")]
+    [InlineData("print(v.HasDefault)", "Plan.Free", "7 syntax: ")]
+    [InlineData("print(v.Is<int>())", "Plan.Free", "7 syntax: ")]
+    [InlineData("print(List<v.Type>().Count)", "Plan.Free", "7 syntax: ")]
+    [InlineData("v.Value = value", "Plan.Free", "7 assign-immutable: ")]
+    public void A_loop_over_the_values_of_an_enum_gives_each_with_its_name_and_its_number(string body, string value, string expected)
+    {
+        var said = Said(OverValues(body, value));
+        Assert.Equal(expected, expected.EndsWith(": ", StringComparison.Ordinal) ? said[..Math.Min(expected.Length, said.Length)] : said);
+    }
+
+    [Theory]
+    [InlineData("for v in T.Values { print(v.Name) }", "int", "5 kind-not-read: `Say<int>`: `int` is of the kind `TypeKind.Int`, and `T.Values` in `Say` walks the values of an `enum` or the names of a `flags` type alone (T33)")]
+    [InlineData("for v in T.Values { print(v.Name) }", "TypeKind?", "5 kind-not-read: `Say<TypeKind?>`: `TypeKind?` is of the kind `TypeKind.Nullable`, and `T.Values` in `Say` walks the values of an `enum` or the names of a `flags` type alone (T33)")]
+    [InlineData("for a, b in T.Values { print(a) }", "TypeKind", "2 type-mismatch: two names walk the entries of a map, not the values of `T` (C6, T33)")]
+    [InlineData("print(T.Values.Count(v => v.Name == \"Int\"))", "TypeKind", "")]
+    [InlineData("print(T.Values.Count())", "TypeKind", "2 syntax: `T.Values.Count` takes one lambda of one parameter with no type, whose body is a condition, `T.Values.Count(v => ...)` (T33)")]
+    [InlineData("const assert(T.Values.Count(v => v.Value == MidpointRounding.ToEven) == 1, \"none\")", "MidpointRounding", "")]
+    [InlineData("const assert(T.Values.Count(v => v.Name == \"Int\") == 2, \"{T} has one\")", "TypeKind", "5 const-assert-failed: `Say<TypeKind>`: TypeKind has one (the `const assert` in `Say`, T37)")]
+    public void The_values_are_those_of_an_enum_or_of_a_flags_type_alone(string body, string type, string expected) => Assert.Equal(expected, Said(OfPart(body, type)));
+
+    [Theory]
+    [InlineData("const assert(T.IsFlags, \"{T} is none\")", "Rights", "")]
+    [InlineData("const assert(T.IsFlags, \"{T} is none\")", "TypeKind", "5 const-assert-failed: `Say<TypeKind>`: TypeKind is none (the `const assert` in `Say`, T37)")]
+    [InlineData("const assert(!T.IsFlags && T.Kind == TypeKind.Int, \"{T}\")", "int", "")]
+    [InlineData("match T.IsFlags { true => print(T.Values.Count(v => true))\n        false => print(1) }", "int", "")]
+    [InlineData("T.IsFlags = true", "TypeKind", "2 unknown-name: no `T` is visible here (V10)")]
+    [InlineData("print(TypeKind.IsFlags)", "TypeKind", "2 unknown-name: ")]
+    public void A_flags_type_is_told_from_an_enum(string body, string type, string expected)
+    {
+        var said = Said(OfPart(body, type) + "flags Rights { Read, Write }\n");
+        Assert.Equal(expected, expected.EndsWith(": ", StringComparison.Ordinal) ? said[..Math.Min(expected.Length, said.Length)] : said);
+    }
+
+    [Theory]
+    [InlineData("enum U { [Note(\"x\")] A, B }", "")]
+    [InlineData("flags U { [Note(\"x\")] A = 2, B = 1 }", "")]
+    [InlineData("enum U {\n    [Note(\"x\")] A,\n    [Note(\"x\")]\n    [Note(\"y\")] B\n}", "5 redeclared: the value `B` has the attribute `[Note]` already (D25, V9)")]
+    [InlineData("flags U { [Note(\"x\")] [Note(\"y\")] A, B }", "2 redeclared: the value `A` has the attribute `[Note]` already (D25, V9)")]
+    [InlineData("enum U { [Note] A, B }", "2 argument-mismatch: ")]
+    [InlineData("string Made() => \"a\"\nenum U { A, [Note(Made())] B }", "3 default-not-constant: what `[Note(...)]` holds is constant, as a default value is: a literal, a value of an `enum`, a `data` value of constants, or literals that T6 folds (D25, F12)")]
+    [InlineData("enum U { [Nothing] A, B }", "2 unknown-name: no attribute `[Nothing]` is visible here: it names a type `data NothingAttribute : Attribute` (D25, V10)")]
+    [InlineData("enum U { [DataId(Number: 1)] A,\n    [DataId(Number: 1)] B }", "3 data-id: `B` has the number 1 that `A` of `U` has (D26)")]
+    [InlineData("flags U { [DataId(\"x\")] A,\n    [DataId(\"x\")] B }", "3 data-id: `B` has the name \"x\" that `A` of `U` has (D26)")]
+    [InlineData("enum U { [DataId(\"B\")] A, [DataId(\"A\")] B }", "")]
+    [InlineData("enum U { [DataId] A, B }", "2 data-id: `[DataId]` before `A` says nothing: it gives the value a name, a number or both, `[DataId(\"A\", 1)]` (D26)")]
+    public void A_value_of_an_enum_and_a_name_of_a_flags_type_take_attributes(string declared, string expected)
+    {
+        var said = Said($"data NoteAttribute(string Text) : Attribute\n{declared}\nprint(U.A)\n");
         Assert.Equal(expected, expected.EndsWith(": ", StringComparison.Ordinal) ? said[..Math.Min(expected.Length, said.Length)] : said);
     }
 

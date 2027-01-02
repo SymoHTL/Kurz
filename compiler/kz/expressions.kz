@@ -8,6 +8,13 @@ Value | Fail WayRead(Emit e, Expr x, Type want) {
 // The value of the expression, kept from the changes of the calls that run where it is read through an instance (KeptRead), but on the way to
 // a part of it (WayRead). A chain of expressions keeps a frame of this function for each of its levels.
 Value | Fail Evaluate(Emit e, Expr x, Type want) {
+    asked = InCopy(e, want)
+    if asked != want {
+        // T33, T19: `null`, `[]` or a literal where a `T` stands is one of the type the copy binds, and a `T` to the code around it
+        given = Evaluate(e, x, asked)
+        return given.Type == asked ? Value(want, given.Ir, given.Fixed) : given
+    }
+
     way = e.OnWay
     e.OnWay = false
     FieldRead(e, x)
@@ -50,6 +57,7 @@ Value | Fail Evaluate(Emit e, Expr x, Type want) {
 // The value of an expression as the one around it takes it, whose line the instructions after it have again: kept, where `held` is no -1, from
 // the changes of the calls that run where it is read through an instance (KeptRead). `opened` is what PureBegins gave.
 Value Finished(Emit e, Expr x, Value given, int taken, int around, int held, int opened) {
+    TypeNoted(e, x, given.Type)
     // M7: a value that can hold no function keeps no lambda, as a borrow of Rust's closure ends with a call whose result does not hold it
     if e.Takes.Count > taken && !CanKeep(e, given.Type) {
         Dropped(e, taken)
@@ -120,7 +128,7 @@ Fail OfFunction(Emit e, Expr named, string member, bool called, int line, Type w
     held = Find(e, id) >= 0 || InReach(e, id) >= 0 || (e.Class != "" && PropertyIn(e, DataOf(e.Class), id) >= 0)
     counted = met.Id == "" && met.Text.Contains(".Uses` outside ") // T33: neither compiler reads the uses of a type there
     if (met.Id == "" || met.Id == "syntax") && !counted && member != "" && !member.StartsWith("?") && !held &&
-        (Has(["Bytes", "Entry", "Fence", "List", "Map", "NotExchanged", "TextBuilder", "instant"], id) || (e.GenericAt.ContainsKey(id) && e.Generics[e.GenericAt[id] ?? 0].Data)) {
+        (Has(["Bytes", "Entry", "Fence", "List", "Map", "NotExchanged", "TextBuilder", "instant", "longduration", "longtimestamp"], id) || (e.GenericAt.ContainsKey(id) && e.Generics[e.GenericAt[id] ?? 0].Data)) {
         // M10: an `Entry` is a `data` type
         return Fail(line, "unknown-name", id == "Entry" && !called ? "`Entry` is a type and has no member `{member}` (D1, V10)" : "`{id}` has no member `{member}` (V10)")
     }
@@ -443,6 +451,10 @@ Value | Fail Load(Emit e, Name n) {
 Value | Fail EmitMember(Emit e, Member m) {
     if IsFieldDefault(e, m) {
         return FieldDefault(e, m)
+    }
+
+    if IsTextValue(e, m) {
+        return ValueOnText(e, m)
     }
 
     if InChain(m) {

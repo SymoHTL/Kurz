@@ -344,7 +344,8 @@ build of the compiler embeds. `std/` holds the standard library's Kurz code, the
 at any depth and the compiler refuses or says `not supported` to a place it does not read, and which the build of the compiler embeds too and a build compiles with every
 program, as it compiles the runtime. `kurzdb/` holds the package of that name, a store in one file (design record, section 12), where the tree gate admits `.kz` files at
 any depth; its tests stand in its own `tests-*.kz` files as `test` blocks, and `PackageTests` of the compiler's suite runs them with `kurz test` and holds their count, to
-which `SelfHostTestsBeside` holds the compiler written in Kurz too. The map of every gate is [knowledge/diagram-gate-map.md](knowledge/diagram-gate-map.md).
+which `SelfHostTestsBeside` holds the compiler written in Kurz too. `json/` holds the package `json`, which reads and writes JSON (design record, section 12: issue 22),
+admitted, tested and counted as `kurzdb/` is. The map of every gate is [knowledge/diagram-gate-map.md](knowledge/diagram-gate-map.md).
 
 ## Critical Rules
 

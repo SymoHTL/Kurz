@@ -180,6 +180,7 @@ void | Fail RunsRead(Emit e, Program program, bool emits, ulong seed, bool recov
     start = emits ? RunsBegun(e, seed) : RunStart("", "", "", "")
     e.InFunction = true
     e.Returns = VoidType()
+    e.Succeeds = NoType()
     for r in program.Runs {
         if (e.CountAt[RunMark(r.Id)] ?? 0) != r.Line {
             continue // its name is another's

@@ -20,7 +20,7 @@ public sealed class PackageTests : IDisposable
     internal static readonly TimeSpan PackageLimit = TimeSpan.FromMinutes(20);
 
     /// <summary>Each package with the number of its tests, which this command and the compiler written in Kurz both have to run.</summary>
-    public static TheoryData<string, int> Packages() => new() { { "kurzdb", 423 } };
+    public static TheoryData<string, int> Packages() => new() { { "kurzdb", 423 }, { "json", 30 } };
 
     [Theory]
     [MemberData(nameof(Packages))]
@@ -302,13 +302,19 @@ public sealed class PackageTests : IDisposable
     }
 
     /// <summary>The one line the command writes of a program beside the package that does not build.</summary>
-    private string SaidOf(string program)
+    private string SaidOf(string program, string package = "kurzdb")
     {
-        CopyKurzdb();
+        var (code, lines) = BuiltBeside(program, package);
+        Assert.Equal(1, code);
+        return Assert.Single(lines);
+    }
+
+    private (int Code, string[] Lines) BuiltBeside(string program, string package)
+    {
+        CopyPackage(package, root);
         File.WriteAllText(Path.Combine(root, "start.kz"), program);
         var (code, _, error) = Processes.Capture(CommandTests.Host, [CommandTests.Dll, "build", root], root, TimeSpan.FromMinutes(1));
-        Assert.Equal(1, code);
-        return Assert.Single(error.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        return (code, error.Split('\n', StringSplitOptions.RemoveEmptyEntries));
     }
 
     /// <summary>
@@ -849,15 +855,143 @@ public sealed class PackageTests : IDisposable
         Assert.Contains(named, line, StringComparison.Ordinal);
     }
 
-    /// <summary>The package without its tests, in the folder of the test, for a program that uses it.</summary>
+    /// <summary>
+    /// What the package <c>json</c> refuses while the program compiles (design record, section 12, issue 22): a type that a document has no form for, one that a read could not
+    /// give back, and one whose document would say two things at one place. Each at the call, which is the last line of the program, and each once.
+    /// </summary>
+    [Theory]
+    [InlineData("class Box(int N)", "print(Json.Write(Box(1)))", "Json.Write<Box, JsonKeys.AsWritten>", "a document has no form for the type `Box`")]
+    [InlineData("class Box(int N)\ndata Held(List<Box?> All)", "Json.Parse<Held>(\"1\") else { else => throw \"a\" }", "Json.Parse<Held, JsonKeys.AsWritten>", "a document has no form for the type `Box`")]
+    [InlineData("data Calls((int) => int Of)", "print(Json.Write(Calls(n => n)))", "Json.Write<Calls, JsonKeys.AsWritten>", "a document has no form for the type `(int) => int`")]
+    [InlineData("", "print(Json.Write(instant.Now))", "Json.Write<instant, JsonKeys.AsWritten>", "a document has no form for the type `instant`")]
+    [InlineData("data Held(int* Of)", "Json.Parse<Held>(\"1\") else { else => throw \"a\" }", "Json.Parse<Held, JsonKeys.AsWritten>", "a document has no form for the type `int*`")]
+    [InlineData("data Held(File Of)", "Json.Parse<Held>(\"1\") else { else => throw \"a\" }", "Json.Parse<Held, JsonKeys.AsWritten>", "a document has no form for the type `File`")]
+    [InlineData("data Long(longduration Of)", "print(Json.Write(Long(1s)))", "Json.Write<Long, JsonKeys.AsWritten>", "a document has no form for the type `longduration`")]
+    [InlineData("data Seen(int N) {\n    pub int Twice = N * 2\n}", "print(Json.Write(Seen(1)))", "Json.Write<Seen, JsonKeys.AsWritten>", "`Seen` has a field in its body, ")]
+    [InlineData("data Seen(int N) {\n    pub int Twice = N * 2\n}", "Json.Parse<Seen>(\"1\") else { else => throw \"a\" }", "Json.Parse<Seen, JsonKeys.AsWritten>", "`Seen` has a field in its body, ")]
+    [InlineData("data Wide([DataValue] int N, int M)", "print(Json.Write(Wide(1, 2)))", "Json.Write<Wide, JsonKeys.AsWritten>", "`Wide` has another field beside the one with `[DataValue]`, ")]
+    [InlineData("data Maybe([DataValue] int? N)", "print(Json.Write(Maybe(1)))", "Json.Write<Maybe, JsonKeys.AsWritten>", "the field of `Maybe` with `[DataValue]` has the type `int?`, ")]
+    [InlineData("data Maybe([DataValue] int? N)", "Json.Parse<Maybe>(\"1\") else { else => throw \"a\" }", "Json.Parse<Maybe, JsonKeys.AsWritten>", "the field of `Maybe` with `[DataValue]` has the type `int?`, ")]
+    [InlineData("data U(int UserId, int UserID)", "print(Json.Write<U, JsonKeys.SnakeCase>(U(1, 2)))", "Json.Write<U, JsonKeys.SnakeCase>", "`U.UserID` and `U.UserId` both read the key `user_id` under `SnakeCase`")]
+    [InlineData("data U(int UserId, [DataId(Name: \"user_id\")] int Other)", "Json.Parse<U, JsonKeys.SnakeCase>(\"1\") else { else => throw \"a\" }", "Json.Parse<U, JsonKeys.SnakeCase>", "`U.Other` and `U.UserId` both read the key `user_id` under `SnakeCase`")]
+    [InlineData("union Both(int, double)\nBoth both = 1", "print(Json.Write(both))", "Json.Write<Both, JsonKeys.AsWritten>", "two cases of `Both` are written as the same kind of value, ")]
+    [InlineData("union Few(int, string)\nunion More(Few, bool)", "Json.Parse<More>(\"1\") else { else => throw \"a\" }", "Json.Parse<More, JsonKeys.AsWritten>", "a document has no form of its own for a case of `More`")]
+    [InlineData("", "Json.Parse<Map<double, int>>(\"1\") else { else => throw \"a\" }", "Json.Parse<Map<double, int>, JsonKeys.AsWritten>", "the type `double` is no key of an object: ")]
+    [InlineData("data Point(int X, int Y)", "print(Json.Write(Map<Point, int>()))", "Json.Write<Map<Point, int>, JsonKeys.AsWritten>", "the type `Point` is no key of an object: ")]
+    [InlineData("enum E { A, [DataId(Name: \"A\")] B }", "print(Json.Write(E.A))", "Json.Write<E, JsonKeys.AsWritten>", "two values of `E` have one name in a document: ")]
+    [InlineData("data A(int X)\ndata B(int X)\nunion U(A, [DataId(Name: \"A\")] B)", "Json.Parse<U>(\"1\") else { else => throw \"a\" }", "Json.Parse<U, JsonKeys.AsWritten>", "two cases of `U` have one tag in a document: ")]
+    public void A_type_that_a_document_has_no_form_for_is_refused_where_the_program_is_built(string types, string call, string copy, string said)
+    {
+        var (program, wanted) = Refused(types, call, copy, said);
+        Assert.Contains(wanted, SaidOf(program, "json"), StringComparison.Ordinal);
+    }
+
+    private static (string Program, string Said) Refused(string types, string call, string copy, string said)
+    {
+        var program = types.Length == 0 ? call : $"{types}\n{call}";
+        return (program + "\n", $"start.kz:{program.Count(c => c == '\n') + 1}: const-assert-failed: `{copy}`: {said}");
+    }
+
+    /// <summary>The programs of the two tests around this line, with what both compilers say: a secret is refused by the compiler written in Kurz too.</summary>
+    internal static List<(string Program, string Said)> RefusedBesideJson()
+    {
+        static IEnumerable<string[]> Rows(string test) =>
+            typeof(PackageTests).GetMethod(test)!.GetCustomAttributes(typeof(InlineDataAttribute), false).Cast<InlineDataAttribute>().Select(a => a.GetData(null!).Single().Cast<string>().ToArray());
+
+        return [
+            .. Rows(nameof(A_type_that_a_document_has_no_form_for_is_refused_where_the_program_is_built)).Select(r => Refused(r[0], r[1], r[2], r[3])),
+            .. Rows(nameof(A_secret_and_the_error_of_the_read_itself_stand_in_no_document)).Select(r => (r[0] + "\n", r[1]))];
+    }
+
+    /// <summary>T33 names no kind for an actor and a vector, so that the package's own lines are <c>not supported</c> for them beside the error at the call.</summary>
+    [Theory]
+    [InlineData("actor Counter(int N) {\n    pub int Get() => N\n}\ndata Held(Counter Of)\nJson.Parse<Held>(\"1\") else { else => throw \"a\" }\n", "start.kz:5: const-assert-failed: `Json.Parse<Held, JsonKeys.AsWritten>`: a document has no form for the type `Counter` ")]
+    [InlineData("print(Json.Write(Vector128.Create(1, 2, 3, 4)))\n", "start.kz:1: const-assert-failed: `Json.Write<Vector128<int>, JsonKeys.AsWritten>`: a document has no form for the type `Vector128<int>` ")]
+    public void A_type_that_has_no_kind_is_refused_at_the_call_too(string program, string said)
+    {
+        var (code, lines) = BuiltBeside(program, "json");
+        Assert.Equal(1, code);
+        Assert.Single(lines, line => line.Contains(said, StringComparison.Ordinal));
+    }
+
+    /// <summary>The names of an <c>enum</c> have an assert for each value, whose steps (T37) grow with the count of the values and not with its square.</summary>
+    [Fact]
+    public void The_names_of_an_enum_of_400_values_are_held_apart()
+    {
+        static string Program(string last) =>
+            $"enum E {{ {string.Join(", ", Enumerable.Range(0, 400).Select(i => i % 2 == 0 ? $"Value{i}" : $"[DataId(Name: \"{(i == 399 ? last : $"name_{i}")}\")] Value{i}"))} }}\nprint(Json.Write(E.Value1))\n";
+
+        Assert.Contains("start.kz:2: const-assert-failed: `Json.Write<E, JsonKeys.AsWritten>`: two values of `E` have one name in a document: ", SaidOf(Program("Value0"), "json"), StringComparison.Ordinal);
+        Assert.Equal(0, BuiltBeside(Program("name_399"), "json").Code);
+    }
+
+    [Theory]
+    [InlineData("data User(string Name, Secret<string> Key)\nprint(Json.Write(User(\"a\", Secret(\"b\"))))", "start.kz:2: secret-logged: `Json.Write<User, JsonKeys.AsWritten>`: `User` holds a secret, ")]
+    [InlineData("data User(string Name, Secret<string> Key)\nJson.Parse<User>(\"1\") else { else => throw \"a\" }", "start.kz:2: secret-logged: `Json.Parse<User, JsonKeys.AsWritten>`: `User` holds a secret, ")]
+    [InlineData("print(Json.Write(Secret(\"b\")))", "start.kz:1: secret-logged: `Json.Write<Secret<string>, JsonKeys.AsWritten>`: `Secret<string>` is a secret, ")]
+    [InlineData("Json.Parse<int | JsonError>(\"1\") else { else => throw \"a\" }", "start.kz:1: type-mismatch: `JsonError` is a case of this call's success, ")]
+    public void A_secret_and_the_error_of_the_read_itself_stand_in_no_document(string program, string said) =>
+        Assert.Contains(said, SaidOf(program + "\n", "json"), StringComparison.Ordinal); // one line: each of the package's functions that asks a secret's type for its fields would be refused
+
+    /// <summary>A program in another folder than <c>json</c>, with what it prints. Both compilers build and run it.</summary>
+    internal static readonly (string Text, string Prints) BesideJson = (""""
+        use json
+
+        enum State { Open, [DataId(Name: "in_progress")] InProgress, Done }
+        data UserId([DataValue] long Value)
+        data Issue(int Number, string Title, State State, UserId Author, timestamp CreatedAt, List<string> Labels, string? Body)
+        data Opened(Issue Issue, string Action)
+        data Closed(Issue Issue, timestamp At)
+        union Event(Opened, Closed)
+
+        text = "\{'number': 7, 'title': 'A text', 'state': 'in_progress', 'author': 5, 'created_at': '2026-10-28T11:30:00+02:00', 'labels': ['a', 'b']}".Replace("'", "\"")
+        issue = Json.Parse<Issue, JsonKeys.SnakeCase>(text) else {
+            JsonError e => throw e.Text()
+            Invalid => throw "invalid"
+        }
+        print(issue)
+        Event event = Opened(issue, "opened")
+        print(Json.Write<Event, JsonKeys.SnakeCase>(event))
+        match Json.Parse<Issue, JsonKeys.SnakeCase>(text.Replace("\"title\": \"A text\", ", "")) {
+            JsonError e => print(e.Text())
+            Invalid => print("invalid")
+            Issue read => print(read)
+        }
+
+        """",
+        "Issue { Number = 7, Title = A text, State = InProgress, Author = UserId { Value = 5 }, CreatedAt = 2026-10-28T09:30:00Z, Labels = [a, b], Body = null }\n"
+        + "{\"$type\":\"Opened\",\"issue\":{\"number\":7,\"title\":\"A text\",\"state\":\"in_progress\",\"author\":5,\"created_at\":\"2026-10-28T09:30:00Z\",\"labels\":[\"a\",\"b\"],\"body\":null},\"action\":\"opened\"}\n"
+        + "missing key: $.title at 114\n");
+
+    /// <summary>Writes the program above into a folder with the files of <c>json</c> in a folder of their own beside it, without its tests.</summary>
+    internal static void WriteBesideJson(string folder)
+    {
+        var package = Directory.CreateDirectory(Path.Combine(folder, "json")).FullName;
+        CopyPackage("json", package);
+        File.Move(Path.Combine(package, "project.kz"), Path.Combine(folder, "project.kz")); // a folder with one is a program of its own
+        File.WriteAllText(Path.Combine(folder, "start.kz"), BesideJson.Text);
+    }
+
+    [Fact]
+    public void A_program_in_another_folder_reads_and_writes_its_own_types_by_json()
+    {
+        WriteBesideJson(root);
+        var (code, output, error) = Processes.Capture(CommandTests.Host, [CommandTests.Dll, "run", root], root, TimeSpan.FromMinutes(2));
+        Assert.True(code == 0, output + error);
+        Assert.Equal(BesideJson.Prints, output.Replace("\r\n", "\n", StringComparison.Ordinal));
+    }
+
+    /// <summary>A package without its tests, in the folder of the test, for a program that uses it.</summary>
     private void CopyKurzdb(string? folder = null) => CopyKurzdbTo(folder ?? root);
 
-    private static void CopyKurzdbTo(string folder)
+    private static void CopyKurzdbTo(string folder) => CopyPackage("kurzdb", folder);
+
+    internal static void CopyPackage(string name, string folder)
     {
-        var package = Directory.EnumerateFiles(Path.Combine(CorpusTests.Root, "kurzdb")).Where(f => !Path.GetFileName(f).StartsWith("tests-", StringComparison.Ordinal));
+        var package = Directory.EnumerateFiles(Path.Combine(CorpusTests.Root, name)).Where(f => !Path.GetFileName(f).StartsWith("tests-", StringComparison.Ordinal));
         foreach (var file in package)
         {
-            File.Copy(file, Path.Combine(folder, Path.GetFileName(file)));
+            File.Copy(file, Path.Combine(folder, Path.GetFileName(file)), overwrite: true);
         }
     }
 }

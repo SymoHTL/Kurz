@@ -128,8 +128,8 @@ CaseWhen WhenOf(Emit e, string key) {
 }
 
 // What the text of a condition names: its names but those of the parameters of a lambda in its body, which are in `Inner` while it is read, the
-// types its questions write, and the line of its first call that reads no type (IsQuestion, IsCounting), 0 for none.
-class ConditionRead(mut List<Name> Names, mut List<string> Types, mut List<string> Inner, mut int Call)
+// types its questions write.
+class ConditionRead(mut List<Name> Names, mut List<string> Types, mut List<string> Inner)
 
 void ReadCondition(Expr x, ConditionRead r) {
     match x {
@@ -157,7 +157,7 @@ void ReadCondition(Expr x, ConditionRead r) {
             for s in l.Body {
                 match s {
                     Return v => ReadCondition(v.Value, r)
-                    else => r.Call = r.Call == 0 ? l.Line : r.Call
+                    else => { }
                 }
             }
 
@@ -166,10 +166,6 @@ void ReadCondition(Expr x, ConditionRead r) {
             }
         }
         Call c => {
-            if r.Call == 0 && !IsQuestion(c) && !ReadsAttribute(c) && !IsCounting(c) {
-                r.Call = c.Line
-            }
-
             if c.Callee.Contains("<") {
                 r.Types.AddRange(WrittenTypes(c.Callee))
             }
@@ -182,8 +178,8 @@ void ReadCondition(Expr x, ConditionRead r) {
     }
 }
 
-// O12: what the text of each condition shows before any call: the methods whose cases have none in the build, a condition that calls a function,
-// one that reads a parameter, and one that reads no type parameter.
+// O12: what the text of each condition shows before any call: the methods whose cases have none in the build, a condition that reads a parameter, and one
+// that reads no type parameter.
 void | Fail CaseConditions(Emit e) {
     if e.Asides.Whens.Count == 0 {
         return
@@ -223,12 +219,8 @@ void | Fail ConditionsOf(Emit e, Function f, List<string> types, bool inClass) {
             return Unsupported(w.Line, "a condition on a case of {where} (O12)")
         }
 
-        r = ConditionRead(List<Name>(), List<string>(), List<string>(), 0)
+        r = ConditionRead(List<Name>(), List<string>(), List<string>())
         ReadCondition(w.Condition, r)
-        if r.Call > 0 {
-            return Unsupported(r.Call, "a call in the condition of a case, which the build does not evaluate while the program compiles (O12, T37)")
-        }
-
         mut reads = false
         for n in r.Names {
             for p in f.Params {
@@ -343,7 +335,7 @@ bool | Fail CaseHolds(Emit e, Generic g, string id, string key) {
     asked.Bound["0 copy"] = id
     asked.CopyAt[id] = asked.Copies.Count
     asked.Copies.Add(Copy(g.Of with { Id = id }, e.Bound, line, -1, 0, true))
-    Condition(asked, w.Condition) else {
+    value = KnownOrRun(asked, w.Condition, true, "the condition of the case `{w.Case}`", w.Line) else {
         Fail x => {
             // T33: what is wrong with the types is said once, at the first call that leads to the copy
             told = e.Asides.Read["told {read}"] ?? line
@@ -354,7 +346,6 @@ bool | Fail CaseHolds(Emit e, Generic g, string id, string key) {
             return x
         }
     }
-    value = KnownOf(asked, w.Condition)
     if value.Type != BoolType() {
         return Unsupported(w.Line, "a condition of the case `{w.Case}` beyond what stage 1 evaluates while the program compiles (O12, T37)")
     }

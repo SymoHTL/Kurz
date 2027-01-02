@@ -1,0 +1,68 @@
+// expect: output
+// | UserId;Name;
+// | USERID;NAME;
+// | userid;name;
+// | 5
+// | 40
+// | [x, x, x]
+// | 8
+// | Vec { X = 2, Y = 6 }
+// | Vec { X = 3, Y = 2 }
+// rules: T35
+
+enum Case { Plain, Upper, Lower }
+data User(int UserId, string Name)
+
+class Json {
+    pub static string Keys<T, const Case K = Case.Plain>(T row) {
+        mut text = ""
+        for f in T.Fields {
+            match K {
+                Case.Plain => text = "{text}{f.Name};"
+                Case.Upper => text = "{text}{f.Name.ToUpperAscii()};"
+                Case.Lower => text = "{text}{f.Name.ToLowerAscii()};"
+            }
+        }
+
+        return text
+    }
+}
+
+class Counter(mut int n) {
+    pub int Add<const int N>() {
+        n += N
+        return n
+    }
+
+    pub int Twice<const int N>() => Add<N>() + this.Add<N>()
+
+    pub List<T> Many<T, const int N>(T item) {
+        mut made = List<T>()
+        for i in 0..<N {
+            made.Add(item)
+        }
+
+        return made
+    }
+}
+
+class Loud(int k) : Counter {
+    pub int Louder() => Add<5>() + k
+}
+
+data Vec(int X, int Y) {
+    pub Vec Turned<const bool Left>() => Left ? Vec(Y, X) : Vec(X, Y)
+    pub static Vec Of<const int N, const char C>() => Vec(N, "{C}".Bytes.Count)
+}
+
+ann = User(1, "ann")
+print(Json.Keys(ann))
+print(Json.Keys<User, Case.Upper>(ann))
+print(Json.Keys<User, Case.Lower>(ann))
+c = Counter(1)
+print(c.Add<4>())
+print(c.Twice<10>())
+print(c.Many<string, 3>("x"))
+print(Loud(1, 2).Louder())
+print(Vec(6, 2).Turned<true>())
+print(Vec.Of<3, 'é'>())

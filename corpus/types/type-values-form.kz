@@ -1,0 +1,12 @@
+// expect: error syntax at 8
+// rules: T33
+
+enum Plan { Free, Pro }
+
+void Show<T>() {
+    for v in T.Values {
+        print(v) // the value is `v.Value`
+    }
+}
+
+Show<Plan>()

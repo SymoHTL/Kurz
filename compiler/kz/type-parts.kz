@@ -99,20 +99,36 @@ void | Fail NoPart(Generic g, Type type, int line) {
 
 // ---- the passes of a loop and of a count -------------------------------------------------------------------------------------------------------
 
-// T33: what a loop or a count over a type parameter walks, `Fields` or `Cases`, and the empty string for any other expression.
+// T33: what a loop or a count over a type parameter walks, `Fields`, `Cases` or `Values`, and the empty string for any other expression.
 string WalkedMember(Expr x) => match x {
-    Member m => m.Id == "Fields" || m.Id == "Cases" ? m.Id : ""
+    Member m => IsWalked(m.Id) ? m.Id : ""
     else => ""
 }
 
+// T33: the members of a type parameter that a loop walks, one pass for each part.
+bool IsWalked(string member) => member == "Fields" || member == "Cases" || member == "Values"
+
+// T33: what such a member holds, as a message names its parts.
+string PartsWord(string member) => member == "Fields" ? "fields" : (member == "Cases" ? "cases" : "values")
+
 // T33: the fields that `T.Fields` walks, the primary constructor's (D14), then each `pub` field of the body (D16), or the cases of `T.Cases`, each as a field
 // of the name of its type: those of a named union in the order of its declaration (D22), those of one written with `|` the first and then the others by
-// their names, since the order of these is no part of the type (D9).
+// their names, since the order of these is no part of the type (D9); or the values of `T.Values`, those of an enum and the names of a flags type in the
+// order of the declaration, each as a field of its name and of the type itself, on a function's text of the type parameter.
 List<Field> | Fail Walked(Emit e, string name, string member, int line) {
     bound = TypeOfCopy(e, name)
     type = KeyType(e, bound)
     if NoKind(e, bound) != "" {
         return Unsupported(line, "`{name}.{member}` where `{name}` is {NoKind(e, bound)} (T33)")
+    }
+
+    if member == "Values" {
+        if !IsSecret(type) && KindName(e, type) != "Enum" {
+            return NotRead(e, name, "and `{name}.Values` in `{CopiedName(e)}` walks the values of an `enum` or the names of a `flags` type alone")
+        }
+
+        NoSecretFields(e, type, name, member)
+        return ValuesOf(e, e.Drafting == "" ? type : KeyType(e, name), bound, line)
     }
 
     cases = member == "Cases"
@@ -147,14 +163,58 @@ List<Field> | Fail Walked(Emit e, string name, string member, int line) {
     return walked
 }
 
+List<Field> ValuesOf(Emit e, Type type, string owner, int line) {
+    mut walked = List<Field>()
+    for v in TheEnum(e, owner).Values {
+        walked.Add(Field(line, type, v.Id, false, false, true))
+    }
+
+    return walked
+}
+
 // T33: whether a name is the variable of a pass over the cases of a union, which has no value and no default (BindField).
 bool IsCaseName(Emit e, string id) => e.Bound.ContainsKey("{id}.Case")
 
+// T33: whether a name is the variable of a pass over the values of an enum or the names of a flags type (BindField).
+bool IsValueName(Emit e, string id) => e.Bound.ContainsKey("{id}.Value")
+
 // T33: whether a name is the variable of a pass over the fields of a `data` type.
-bool IsDataField(Emit e, string id) => IsFieldName(e, id) && !IsCaseName(e, id)
+bool IsDataField(Emit e, string id) => IsFieldName(e, id) && !IsCaseName(e, id) && !IsValueName(e, id)
+
+// T33: whether a member is `v.Value` or `v.Number` of a pass over values.
+bool IsValuePart(Emit e, Member m) => (m.Id == "Value" || m.Id == "Number") && IsValueName(e, Root(m.Target))
+
+// T33: what such a member stands for: the value by its name, and its number, a literal (D18, D19). None for a number that the declaration does not write
+// (FieldRead), and for a value on a function's text, which is one of the type parameter (ValueOnText).
+Expr? PassValue(Emit e, Member m) {
+    if !IsValuePart(e, m) {
+        return null
+    }
+
+    f = Root(m.Target)
+    owner = e.Bound["{f}.Of"] ?? ""
+    id = e.Bound["{f}.Name"] ?? ""
+    if m.Id == "Value" {
+        return e.Drafting == "" ? Member(m.Line, Name(m.Line, owner), id) : null
+    }
+
+    for v in TheEnum(e, owner).Values {
+        if v.Id == id && v.Numbered {
+            return v.Number < 0 ? Unary(m.Line, "-", Num(m.Line, -v.Number, "", "", "")) : Num(m.Line, v.Number, "", "", "")
+        }
+    }
+
+    return null
+}
+
+// T33: whether a member is `v.Value` where a function's body is checked on its text for the kinds of one copy (DraftOfReader), and its value there, which
+// no copy holds.
+bool IsTextValue(Emit e, Member m) => m.Id == "Value" && e.Drafting != "" && IsValueName(e, Root(m.Target))
+
+Value ValueOnText(Emit e, Member m) => Value(PassField(e, Root(m.Target)).Type, "zeroinitializer", false)
 
 // D6: the base of a `data` type, whose fields have their attributes there; none for a union.
 string BaseAbove(Emit e, string id) => e.RecordAt.ContainsKey(id) ? TheRecord(e, id).Kin.Base : ""
 
 // D25, D26: what an attribute stands before, by the word a message takes.
-string MemberWord(Emit e, string owner) => e.UnionAt.ContainsKey(owner) ? "case" : "field"
+string MemberWord(Emit e, string owner) => e.UnionAt.ContainsKey(owner) ? "case" : (e.EnumAt.ContainsKey(owner) ? "value" : "field")

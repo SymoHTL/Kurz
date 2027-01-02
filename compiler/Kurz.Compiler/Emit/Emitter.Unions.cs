@@ -424,18 +424,26 @@ public sealed partial class Emitter
     {
         var success = fn.Label("success");
         var leave = fn.Label("leave");
-        fn.CondBranch(IsCase(Tag(value, union), union, union.Cases[0]), success, leave);
+        fn.CondBranch(IsSuccess(Tag(value, union), union), success, leave);
         fn.Block(leave);
-        Leave(value, union, union.Cases.Skip(1).ToList(), line);
+        Leave(value, union, union.Others, line);
         fn.Block(success);
-        return union.Cases[0] is VoidType ? null : Payload(value, union, union.Cases[0]);
+        return SuccessOf(value, union);
     }
+
+    /// <summary>O1: whether the value with this tag is the success of a call: its first case, or one of those a type argument gave for it (issue 76).</summary>
+    private string IsSuccess(string tag, UnionType union) =>
+        union.Cases.Take(union.Successes).Select(c => IsCase(tag, union, c)).Aggregate((a, b) => fn.Value($"or i1 {a}, {b}"));
+
+    /// <summary>O1: the success of a call, read from its whole value where the tag says it is that; null for a <c>void</c>.</summary>
+    private string? SuccessOf(string value, UnionType union) =>
+        union.Cases[0] is VoidType ? null : Reached(value, union, Tag(value, union), [.. union.Cases.Take(union.Successes)]).Value;
 
     /// <summary>O3: returns from the function being emitted with the union's value, whose case is one of <paramref name="cases"/>, as the one case after the first of the function's result it is, widens into or derives from.</summary>
     private void Leave(string value, UnionType union, IReadOnlyList<KurzType> cases, int line)
     {
         var result = returnType as UnionType ?? throw new InvalidOperationException($"a case leaves a function whose result is no union at line {line}: the checker reports it (O3)");
-        var rest = result.Cases.Skip(1).ToList();
+        var rest = result.Others;
         Leaving(0, 0); // the case's value goes to the result, which holds it
         ByCase(Tag(value, union), union, cases, c =>
         {
@@ -466,21 +474,21 @@ public sealed partial class Emitter
         }
 
         LetGoOfReads(union, value, first);
-        var success = union.Cases[0];
+        var success = union.Success;
         var tag = Tag(value, union);
         var slot = asValue && success is not VoidType ? fn.Alloca(Ir(success), "recovered") : null;
         var done = fn.Label("recovered");
         var ok = fn.Label("success");
         var cases = fn.Label("cases");
-        fn.CondBranch(IsCase(tag, union, success), ok, cases);
+        fn.CondBranch(IsSuccess(tag, union), ok, cases);
         fn.Block(ok);
         if (slot is not null)
         {
-            fn.Emit($"store {Ir(success)} {Payload(value, union, success)}, ptr {slot}");
+            fn.Emit($"store {Ir(success)} {SuccessOf(value, union)}, ptr {slot}");
         }
         else if (success is not VoidType && Counted(success))
         {
-            Release(Payload(value, union, success), success); // a success nothing holds
+            Release(SuccessOf(value, union)!, success); // a success nothing holds
         }
 
         fn.Branch(done);
@@ -498,8 +506,8 @@ public sealed partial class Emitter
     /// </summary>
     private void ElseArms(IReadOnlyList<MatchArm> arms, string value, UnionType union, string? slot, string done, int line)
     {
-        var success = union.Cases[0];
-        var rest = union.Cases.Skip(1).ToList();
+        var success = union.Success;
+        var rest = union.Others.ToList();
         var tag = Tag(value, union);
         var taken = new List<KurzType>();
         var hasElse = false;

@@ -36,14 +36,15 @@ Weighed | Fail Weigh(Emit e, Expr a, int line) {
                 return WeighList(e, k, line)
             }
 
-            given = CallGives(e, k)
+            mut success = NoType()
+            given = CallGives(e, k, mut success)
             if IsUnnamed(e, given) && !ReadsItem(k) && !k.Callee.StartsWith("on ") && k.Callee != "within " && k.Callee != "vouch " {
-                if IsNullable(e, given) {
-                    type = given
-                } else {
+                if HasOutcomes(e, given, success) {
                     // O10: a `void` success too, which a parameter that keeps the call's cases takes and no other does
                     whole = given
-                    type = CasesOf(e, given)[0]
+                    type = SuccessIn(e, given, success)
+                } else {
+                    type = given
                 }
             }
         }
@@ -221,7 +222,7 @@ Type ListAmong(Emit e, Type want) {
 // list that stands there.
 bool KeepsAt(Emit e, Weighed w, Type to) {
     if !w.Listed {
-        return w.Whole != NoType() && KeepsCases(e, to, w.Whole)
+        return w.Whole != NoType() && KeepsCases(e, to, w.Whole, w.Own)
     }
 
     list = ListAmong(e, to)
@@ -394,7 +395,7 @@ bool | Fail ItemFits(Emit e, Weighed w, Expr x, Type item) {
 
     if !Literal(x) {
         fits = FitsAt(e, w, item)
-        return fits && (w.Whole == NoType() || KeepsAt(e, w, item) || CasesLeave(e, w.Whole))
+        return fits && (w.Whole == NoType() || KeepsAt(e, w, item) || CasesLeave(e, w.Whole, w.Own))
     }
 
     return match Evaluate(e, x, item) {
@@ -459,10 +460,7 @@ bool FitsExactly(Emit e, Weighed w, Type to) {
 List<Type> OutcomesListed(Emit e) {
     mut listed = List<Type>()
     if IsUnnamed(e, e.Returns) {
-        returned = CasesOf(e, e.Returns)
-        for i in 1..<returned.Count {
-            listed.Add(returned[i])
-        }
+        listed = OthersIn(e, e.Returns, e.Succeeds)
     }
 
     return listed
@@ -470,11 +468,10 @@ List<Type> OutcomesListed(Emit e) {
 
 // O3, O9: whether every case beside the success of a call's result can leave the code around the call, a function whose result lists it
 // (OutcomesListed), as Unwrap lets it.
-bool CasesLeave(Emit e, Type whole) {
-    cases = CasesOf(e, whole)
+bool CasesLeave(Emit e, Type whole, Type success) {
     listed = OutcomesListed(e)
-    for i in 1..<cases.Count {
-        if CasesFor(e, cases[i], listed).Count != 1 {
+    for c in OthersIn(e, whole, success) {
+        if CasesFor(e, c, listed).Count != 1 {
             return false
         }
     }
@@ -482,15 +479,17 @@ bool CasesLeave(Emit e, Type whole) {
     return e.InFunction
 }
 
-// F13: the one result that functions of one name have, `NoType()` where they have several.
-Type OneResult(List<Function> among) {
+// F13: the one result that functions of one name have, with its success (SuccessIn), `NoType()` where they have several.
+Type OneResult(List<Function> among, mut Type success) {
     mut given = NoType()
     for f in among {
-        if given != NoType() && f.Type != given {
+        if given != NoType() && (f.Type != given || f.Success != success) {
+            success = NoType()
             return NoType()
         }
 
         given = f.Type
+        success = f.Success
     }
 
     return given
@@ -499,7 +498,7 @@ Type OneResult(List<Function> among) {
 // F13: the result of a call of a name with several functions, found before the call is read: that of the one its arguments pick (Overload), which is
 // asked for where the functions have several results. `NoType()` for a `void`, where one of them is generic, whose copy the call itself makes,
 // and where none fits, which the call itself tells.
-Type OverloadGives(Emit e, Call c) {
+Type OverloadGives(Emit e, Call c, mut Type success) {
     name = Stem(c.Callee)
     if IsGeneric(e, name) {
         return NoType()
@@ -512,10 +511,13 @@ Type OverloadGives(Emit e, Call c) {
         }
     }
 
-    mut given = OneResult(among)
+    mut given = OneResult(among, mut success)
     if given == NoType() {
         match Fitting(e, c, among, 0) {
-            Function f => given = f.Type
+            Function f => {
+                given = f.Type
+                success = f.Success
+            }
             Fail => given = NoType()
         }
     }
@@ -525,23 +527,24 @@ Type OverloadGives(Emit e, Call c) {
 
 // F12, F13, K7: the same of a method of the type around the code by its name alone, of the kind that the code sees; `NoType()` where the two kinds
 // have several results, of which the call itself picks one (BarePlace).
-Type BareGives(Emit e, Call c, string id) {
+Type BareGives(Emit e, Call c, string id, mut Type success) {
     fixed = KindPlace(e, id, true)
     if InStatic(e) {
-        return MethodsGive(e, c, e.Class, fixed, c.Args)
+        return MethodsGive(e, c, e.Class, fixed, c.Args, mut success)
     }
 
     other = KindPlace(e, id, false)
     if fixed < 0 || other < 0 {
-        return MethodsGive(e, c, e.Class, fixed < 0 ? other : fixed, c.Args)
+        return MethodsGive(e, c, e.Class, fixed < 0 ? other : fixed, c.Args, mut success)
     }
 
-    given = MethodsGive(e, c, e.Class, fixed, c.Args)
-    return given == MethodsGive(e, c, e.Class, other, c.Args) ? given : NoType()
+    given = MethodsGive(e, c, e.Class, fixed, c.Args, mut success)
+    mut beside = NoType()
+    return given == MethodsGive(e, c, e.Class, other, c.Args, mut beside) && beside == success ? given : NoType()
 }
 
 // F12, F13: the same of the methods of a type that have the name and the kind, `static` or not, of the one at `at` (PickOf).
-Type MethodsGive(Emit e, Call c, string owner, int at, List<Expr> args) {
+Type MethodsGive(Emit e, Call c, string owner, int at, List<Expr> args, mut Type success) {
     if at < 0 {
         return NoType()
     }
@@ -557,10 +560,13 @@ Type MethodsGive(Emit e, Call c, string owner, int at, List<Expr> args) {
         }
     }
 
-    mut given = OneResult(among)
+    mut given = OneResult(among, mut success)
     if given == NoType() && among.Count > 0 {
         match PickOf(e, c, among, args, IsStatic(e.Functions[at]) ? 0 : 1) {
-            Function f => given = f.Type
+            Function f => {
+                given = f.Type
+                success = f.Success
+            }
             Fail => given = NoType()
         }
     }
@@ -572,14 +578,14 @@ Type MethodsGive(Emit e, Call c, string owner, int at, List<Expr> args) {
 // `FromLittleEndian`, `FromBigEndian` and the functions of mathematics of a number type, a method of an instance or of a
 // `data` value, and a `static` method by the name of its type, each the one of its name; `NoType()` for another member. `receiver` is the
 // type of what the member is called on (ArgumentType).
-Type MemberGives(Emit e, Call c, Type receiver) {
+Type MemberGives(Emit e, Call c, Type receiver, mut Type success) {
     if !c.Callee.StartsWith(".") || c.Args.Count == 0 {
         return NoType()
     }
 
     id = After(c.Callee, 1)
     named = NamedBefore(e, NameOf(c.Args[0]), id, c.Line)
-    if id == "Parse" && IsNumberWord(named) {
+    if id == "Parse" && (IsNumberWord(named) || IsStampWord(named)) {
         return UnionType(e, [Prim(named), RecordType("ParseError")])
     }
 
@@ -600,7 +606,7 @@ Type MemberGives(Emit e, Call c, Type receiver) {
     }
 
     if NamesGenericData(e, named) {
-        return StaticGives(e, c, named)
+        return StaticGives(e, c, named, mut success)
     }
 
     mut owner = ""
@@ -618,12 +624,12 @@ Type MemberGives(Emit e, Call c, Type receiver) {
     }
 
     if owner != "" && !fixed && CalledProperty(e, RecordType(owner), id) >= 0 {
-        return ResultHeld(e, e.Functions[CalledProperty(e, RecordType(owner), id)].Type) // F11
+        return ResultHeld(e, e.Functions[CalledProperty(e, RecordType(owner), id)].Type, mut success) // F11
     }
 
     at = FindFunction(e, "{owner}.{id}")
     if owner != "" && at >= 0 && e.Overloaded.ContainsKey("{owner}.{id}") {
-        return MethodsGive(e, c, owner, KindPlace(e, "{owner}.{id}", fixed), Behind(c))
+        return MethodsGive(e, c, owner, KindPlace(e, "{owner}.{id}", fixed), Behind(c), mut success)
     }
 
     if owner == "" || at < 0 || e.Functions[at].Property || IsStatic(e.Functions[at]) != fixed || e.Functions[at].Type == VoidType() {
@@ -633,8 +639,9 @@ Type MemberGives(Emit e, Call c, Type receiver) {
     if e.Functions[at].Own > 0 {
         mut rest = c.Args
         rest.RemoveAt(0)
-        return OwnGives(e, c, e.Functions[at], rest, fixed ? 0 : 1)
+        return OwnGives(e, c, e.Functions[at], rest, fixed ? 0 : 1, mut success)
     }
 
+    success = e.Functions[at].Success
     return e.Functions[at].Type
 }

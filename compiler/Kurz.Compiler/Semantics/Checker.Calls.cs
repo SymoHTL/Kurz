@@ -88,6 +88,8 @@ public sealed partial class Checker
 
         public bool KeepsAny => Keeps.Contains(true);
 
+        /// <summary>H14: whether the call has an error of its own where its success holds a case that its signature writes beside it (<see cref="CheckSameBuildFunction"/>).</summary>
+        public bool RefusesTwice { get; init; }
         public string? BindingError { get; set; }
 
         /// <summary>The id the binding error carries: <c>argument-mismatch</c> (D11), or <c>syntax</c> for a count of type arguments no rule gives a meaning (T19, E4).</summary>
@@ -178,8 +180,12 @@ public sealed partial class Checker
         }
 
         var result = CallResult(c, expected);
-        Ran(c);
-        if (result.IsError || result.Type is not UnionType { Named: null } u || Types.NonNull(u) is not null || keepCases && (expected is null || Types.KeepsCases(expected, u)))
+        if (result.Constant is null || !ReadsFields(c))
+        {
+            Ran(c); // N9; a question to a type or a field is answered while the program compiles (T33)
+        }
+
+        if (result.IsError || Types.Outcomes(result.Type) is not { } u || keepCases && (expected is null || Types.KeepsCases(expected, u)))
         {
             return result; // N8: a `T?` is no outcome list, and a call that returns one yields it whole; D23: so does a named union, one value
         }
@@ -190,8 +196,8 @@ public sealed partial class Checker
         }
 
         // O2: the success case is the value; every other case leaves the calling function (O3, O9)
-        Propagate(u.Cases.Skip(1), c.Line);
-        return new Typed(u.Cases[0]);
+        Propagate(u.Others, c.Line);
+        return new Typed(u.Success);
     }
 
     private Typed CallResult(CallExpression c, KurzType? expected)
@@ -2022,9 +2028,9 @@ public sealed partial class Checker
                 return CheckStringJoin(c);
             }
 
-            if (m.Member == "Parse" && Types.ByName.TryGetValue(n.Name, out var parsed) && Types.IsNumber(parsed))
+            if (m.Member == "Parse" && Types.ByName.TryGetValue(n.Name, out var parsed) && (Types.IsNumber(parsed) || Types.IsTimestamp(parsed)))
             {
-                return CheckParse(c, n.Name, parsed); // X7
+                return CheckParse(c, n.Name, parsed); // X7, T46
             }
 
             if (m.Member == "FromBits" && Types.ByName.TryGetValue(n.Name, out var ofBits) && BitsOf(ofBits) is { } bits)
@@ -3270,7 +3276,11 @@ public sealed partial class Checker
             NotSupported(c.Line, late);
             picked = null;
         }
-
+        else if (picked is { RefusesTwice: false } && ResultOf(picked) is UnionType { Twice: { } twice } both)
+        {
+            HeldTwice(c.Line, both, twice);
+            picked = null;
+        }
         if (picked is null)
         {
             foreach (var pre in pres)
@@ -3389,6 +3399,21 @@ public sealed partial class Checker
     /// <summary>D9: what the build says where a type argument gives a parameter of the call or its result a union with a nullable case after the first (<see cref="Types.LateNullable"/>), null for none.</summary>
     private static string? LateNullable(Candidate candidate) =>
         candidate.Slots.Select(s => Types.Substitute(s.Type, candidate.Map)).Append(ResultOf(candidate)).Select(Types.LateNullable).FirstOrDefault(t => t is not null);
+
+    /// <summary> O1 (section 5): a call whose success, the whole union a type argument gives, holds a case that the signature writes beside it,
+    /// so that the function's own could not be told from it: <c>type-mismatch</c> (assumed: the id), and <c>not supported</c>
+    /// in a copy, whose text the caller may not have written.
+    /// </summary>
+    private void HeldTwice(int line, UnionType result, KurzType twice)
+    {
+        if (CurrentCopy() is null)
+        {
+            Report(ErrorIds.TypeMismatch, line, $"`{twice}` is a case of this call's success, {Types.A(Types.Given(result))}, and one its signature writes beside it, so no value tells the two apart (O1, T19)");
+            return;
+        }
+
+        NotSupported(line, Types.HeldTwice(result, twice));
+    }
 
     /// <summary>The result of a call of the candidate, with its type arguments put in and without the cases whose conditions do not hold for them (O12).</summary>
     private static KurzType ResultOf(Candidate candidate) => Types.Substitute(Types.CasesOf(candidate.Result, candidate.Map), candidate.Map);
@@ -3636,7 +3661,7 @@ public sealed partial class Checker
             var slot = candidate.Slots[candidate.Binding[i]].Type;
             // O4: a call whose cases a union with a type parameter keeps fills the type parameter with its success alone, and a case the
             // union does not name is the fit's misfit
-            var read = pre.Whole is { } whole && candidate.Keeps[i] && slot is UnionType ? whole.Cases[0] : ArgumentType(candidate, pres, i);
+            var read = pre.Whole is { } whole && candidate.Keeps[i] && slot is UnionType ? whole.Success : ArgumentType(candidate, pres, i);
             if (slot is TypeParameterType tp && direct.TryGetValue(tp.Symbol, out var types) && !(pre.Sides is not null && pre.Typed.IsError)) // T40: what the others give it types such an argument
             {
                 types.Add(ArgumentType(candidate, pres, i));
@@ -4099,7 +4124,7 @@ public sealed partial class Checker
 
         var call = Unwrap(value) is CallExpression;
         var typed = CheckExpression(value, null, keepCases: call);
-        var type = call && typed.Type is UnionType { Named: null } u && Types.NonNull(u) is null ? u.Cases[0] : typed.Type;
+        var type = call && Types.Outcomes(typed.Type) is { } u ? u.Success : typed.Type;
         if (!typed.IsError && !Types.IsVoid(type))
         {
             results.Given.Add((type, IsLiteralOnly(value)));
@@ -4540,7 +4565,7 @@ public sealed partial class Checker
         errors = Pop(commit: false).FindAll(Fails);
         var fits = errors.Count == 0 && !typed.IsError && Types.Assignable(typed.Type, type);
         pickReads = null;
-        var success = type.Result is UnionType { Named: null } u && Types.NonNull(u) is null ? u.Cases[0] : type.Result;
+        var success = Types.Outcomes(type.Result)?.Success ?? type.Result;
         return (fits, body.Given.All(g => Types.Same(g.Type, success) || Types.Same(g.Type, type.Result)) ? 2 : body.Given.All(g => Types.Assignable(g.Type, type.Result)) ? 1 : 0);
     }
 

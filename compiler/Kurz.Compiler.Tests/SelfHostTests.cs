@@ -112,7 +112,7 @@ public sealed partial class SelfHostTests(Stage1 stage1, ITestOutputHelper outpu
     /// 64-bit Arm and on Windows too, since every system checks the corpus out with LF line ends (<c>.gitattributes</c>, <c>eol=lf</c>) and
     /// stage 1's check of a case reads no machine (assumed) but for the intrinsics (<see cref="FloorHere"/>).
     /// </summary>
-    private static readonly int Floor = 3024;
+    private static readonly int Floor = 3050;
 
     /// <summary>
     /// R18: the floor on this machine, on 64-bit Arm one less: one case calls an intrinsic of x86-64's baseline outside a test, to which both

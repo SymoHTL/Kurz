@@ -1,0 +1,12 @@
+// expect: error redeclared at 9
+// rules: D25
+
+data NoteAttribute(string Text) : Attribute
+
+enum State {
+    Open,
+    [Note("for good")]
+    [Note("for a day")] Closed
+}
+
+print(State.Open)

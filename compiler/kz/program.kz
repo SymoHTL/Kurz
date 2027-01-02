@@ -6,8 +6,9 @@
 class Var(string Id, Type Type, bool Mut, int Kind, int Line, int Depth, string Slot, mut bool Read, mut bool Live, mut int Flow = 0)
 
 // A value of the subset: its type and its IR, a constant where Fixed holds, and among the loose values of a region (`Emit.Held`), a list, a map, a
-// builder or a value that holds one, read of a place that other code reaches (ReadLoose).
-data Value(Type Type, string Ir, bool Fixed)
+// builder or a value that holds one, read of a place that other code reaches (ReadLoose). What a call gave has its success in `Success` where that is
+// not the first case of its union alone (O1, SuccessIn).
+data Value(Type Type, string Ir, bool Fixed, Type Success = Prim(""))
 
 // A union (D9, D22): its key, the name of a named union or the empty string, the line of its declaration and its cases. A named
 // union's key is its name; an unnamed union's, its first case and the others in the order of their names, joined by `|`, so that
@@ -216,7 +217,9 @@ class Emit(
     // Y26: the numbered texts of a build that counts what of the program runs, null for any other
     CountedTexts? Counting = null,
     // F20: where the function read stood, of one that a block declares, null for any other
-    mut BlockPlace? Amid = null)
+    mut BlockPlace? Amid = null,
+    // O1: the success of the function read, where that is not the first case of `Returns` alone (GivenSuccess)
+    mut Type Succeeds = Prim(""))
 
 // O7: what a bare `throw` throws where the emitter reads, as the C# checker's `inElseArm`, `elseArmVoid` and `elseArmTakesVoid` and the C#
 // emitter's `elseCase` give it: outside every arm of `else` and in the statements of an arm's block before its last, nothing (`Kind` 0);
@@ -329,16 +332,18 @@ List<List<Token>> | Fail OwnTokens(List<Source> sources, List<FilePart> parts, F
     return texts
 }
 
-// F5, J12: the line of the first statement of a file's top-level code, 0 where it has none; a list that the uses of keywords fill is no code.
+// F5, J12, T37: the line of the first statement of a file's top-level code, 0 where it has none; a list that the uses of keywords fill is no code,
+// nor is a `const assert`, which the build reads and no run.
 int CodeLine(Program program) {
     for s in program.Main.Items {
-        mut filled = false
+        mut still = false
         match s {
-            Declare d => filled = IsEntries(d.Value)
-            else => filled = false
+            Declare d => still = IsEntries(d.Value)
+            Run r => still = r.Target.Callee == "const assert"
+            else => still = false
         }
 
-        if !filled {
+        if !still {
             return StatementLine(s)
         }
     }

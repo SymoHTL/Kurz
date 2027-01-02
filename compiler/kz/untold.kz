@@ -116,9 +116,12 @@ bool ArmsDiffer(Emit e, List<MatchArm> arms) {
 }
 
 // The type of an arm value, that of a call as it is, which may be `null` or one of several.
-Type ArmGives(Emit e, Expr value) => match value {
-    Call c => CallGives(e, c)
-    else => WeighedType(e, value)
+Type ArmGives(Emit e, Expr value) {
+    mut success = NoType()
+    return match value {
+        Call c => CallGives(e, c, mut success)
+        else => WeighedType(e, value)
+    }
 }
 
 // The type that an arm names.

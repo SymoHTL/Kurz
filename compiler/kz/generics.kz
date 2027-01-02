@@ -894,8 +894,10 @@ Function | Fail Typed(Emit e, Generic g) {
     }
 
     id = CopyTitle(e, g)
-    result = Resolve(e, HeldCases(e, g, id), f.Line)
-    return Function(f.Line, result, id, parameters, f.Body, f.Pub, false, f.Bound, Declared: f.Declared, Place: PlaceOfCopy(e, f.Place))
+    held = HeldCases(e, g, id)
+    result = Resolve(e, held, f.Line)
+    success = GivenSuccess(e, held)
+    return Function(f.Line, result, id, parameters, f.Body, f.Pub, false, f.Bound, Declared: f.Declared, Place: PlaceOfCopy(e, f.Place), Success: success, Twice: GivenTwice(e, held, f.Line))
 }
 
 // How many of the types whose fields are being read are of the generic type `stem`.
@@ -1276,11 +1278,12 @@ Map<string, string> | Fail Bindings(Emit e, Call c, Generic g, bool direct = fal
             // T33: `f.Get(value)` in a copy is the value's field
             match read {
                 Call inner => {
-                    type = CallGives(e, inner)
-                    if IsUnnamed(e, type) && !IsNullable(e, type) {
+                    mut success = NoType()
+                    type = CallGives(e, inner, mut success)
+                    if HasOutcomes(e, type, success) {
                         // O4: the success alone, whether the parameter keeps the call's cases or not; a case the union does not name is
                         // the misfit of the argument
-                        type = CasesOf(e, type)[0]
+                        type = SuccessIn(e, type, success)
                     }
                 }
                 else => type = type == NoType() ? SidesGive(e, x) : type
@@ -1871,7 +1874,7 @@ bool Unify(Emit e, List<string> names, mut Map<string, string> bound, string wri
 
     if Has(names, written) {
         if bound.ContainsKey(written) {
-            return bound[written] == TypeName(type)
+            return bound[written] == TypeName(type) || Unsplit(e, KeyType(e, bound[written] ?? "")) == Unsplit(e, type)
         }
 
         bound[written] = TypeName(type)
@@ -2083,6 +2086,10 @@ void | Fail Draft(Emit e, Generic g, bool passing = false) {
     Limited(draft, g)
     ConstantTypes(e, g)
     HoldConstants(g, mut bound)
+    if passing {
+        bound[HandsOnReading()] = ""
+    }
+
     f = OnText(draft, g, bound)
     made = draft.Copies.Count // those of the methods of its own class, which the text makes, are none of the body's
     if g.Reads {
@@ -2235,8 +2242,13 @@ void | Fail DraftOfReader(Emit e, Generic g, Copy copy) {
     mut bound = Map<string, string>()
     mut key = "draft {g.Of.Id}"
     for name in g.Types {
-        kind = KindName(e, KeyType(e, copy.Bound[name] ?? ""))
         bound[name] = name
+        if ConstantNamed(g, name).Line > 0 {
+            bound[name] = copy.Bound[name] ?? "" // T35: a constant has the copy's value there, in which an expression on it is folded
+            continue
+        }
+
+        kind = KindName(e, KeyType(e, copy.Bound[name] ?? ""))
         bound["{name}.Kind"] = kind
         bound["{name} copy"] = copy.Bound[name] ?? "" // the type a member of a value of it is one of (AsInCopy)
         key = "{key} {kind}"
@@ -2248,13 +2260,11 @@ void | Fail DraftOfReader(Emit e, Generic g, Copy copy) {
 
     e.CountAt[key] = 1
     bound["0 copy"] = copy.Of.Id
-    if g.Constants.Count > 0 {
-        return Unsupported(g.Of.Line, "a constant type parameter of a function that may read its type, with a limit (T19, T35)")
-    }
-
+    HoldConstants(g, mut bound)
     mut told = OnCopyText(e, g, bound)
-    if told.Id == "type-mismatch" {
-        // what an operator gives from a value of a type parameter has the type of the copy, which the first reading does not say
+    if told.Line > 0 && (told.Id == "type-mismatch" || told.Id == "") {
+        // what an operator gives from a value of a type parameter has the type of the copy, and `null` and `[]` stand where a `T` does as in the copy,
+        // which the first reading does not say
         bound[SecondReading()] = ""
         told = OnCopyText(e, g, bound)
     }
@@ -2287,7 +2297,8 @@ Fail OnCopyText(Emit e, Generic g, Map<string, string> bound) {
             copied = (x.Id == "unknown-name" || x.Id == "nullable-unchecked") && draft.CountAt["0 copied"] == x.Line
             if x.Id == "" || x.Id == "kind-not-read" || x.Id == "type-mismatch" || ByLimit(g, x) {
                 told = x
-            } else if !copied {
+            } else if !copied && x.Id != "secret-logged" {
+                // a secret the text shows or walks is one in the copy too, whose own code refuses it (H8)
                 told = NotOnText(x)
             }
         }

@@ -1,0 +1,12 @@
+// expect: error kind-not-read at 12
+// rules: T33
+
+string Names<T>() {
+    mut names = ""
+    for v in T.Values {
+        names = "{names}{v.Name} "
+    }
+    return names
+}
+
+print(Names<string>()) // no `enum` and no flags type

@@ -1,0 +1,31 @@
+// expect: error const-assert-failed at 31
+// rules: T37
+
+// two fields that one key names stop the build at the call that gives the type, with what the functions make of their names
+data User(int Id, string UserId, string Name)
+data Twice(int UserId, string User_Id)
+
+string Plain(string name) {
+    mut plain = ""
+    for c in name.ToLowerAscii().Chars {
+        if c != '_' {
+            plain = "{plain}{c}"
+        }
+    }
+
+    return plain
+}
+
+string Keys<T>(T row) {
+    mut keys = ""
+    for f in T.Fields {
+        const assert(T.Fields.Count(g => Plain(g.Name) == Plain(f.Name)) == 1, "two fields of `{T}` have the key `{Plain(f.Name)}`")
+        keys = "{keys}{Plain(f.Name)} "
+    }
+
+    return keys
+}
+
+print(Keys(User(1, "a", "b")))
+print("a type with one key for two fields:")
+print(Keys(Twice(1, "a")))

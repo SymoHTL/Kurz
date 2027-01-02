@@ -35,6 +35,11 @@ public sealed partial class Emitter
             RequireSupported(result, c.Line); // T19, T34: before the walks of what lets go of the result, which have no end over a type that grows
         }
 
+        if (result is UnionType { Twice: { } twice } both)
+        {
+            throw Unsupported(c.Line, Types.HeldTwice(both, twice)); // O1, issue 76: a copy alone shows it, where the text was read for a type parameter
+        }
+
         ShareCopies(c);
         var changed = Model.ChangesReceiver(c) && Unwrap(c.Callee) is MemberAccess { Target: var before } ? before : null;
         if (changed is not null)

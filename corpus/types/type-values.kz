@@ -1,0 +1,47 @@
+// expect: output
+// | in_progress
+// | Open
+// | true
+// | true
+// | Read = 1 (no note)
+// | Write = 2 (may destroy)
+// | Admin = 4 (no note)
+// | 3 values, 1 with a note
+// rules: T33
+
+data NoteAttribute(string Text) : Attribute
+
+enum State { Open, [DataId(Name: "in_progress")] InProgress, Closed }
+flags Rights { Read, [Note("may destroy")] Write, Admin }
+
+string TextOf<T>(T value) {
+    for v in T.Values {
+        if v.Value == value {
+            return v.Attribute<DataIdAttribute>()?.Name ?? v.Name
+        }
+    }
+    return "none"
+}
+
+T? Named<T>(string text) {
+    for v in T.Values {
+        if (v.Attribute<DataIdAttribute>()?.Name ?? v.Name) == text {
+            return v.Value
+        }
+    }
+    return null
+}
+
+void Describe<T>() {
+    const assert(T.Values.Count(v => v.Has<NoteAttribute>()) > 0, "no value of {T} has a note")
+    for v in T.Values {
+        print("{v.Name} = {v.Number} ({v.Attribute<NoteAttribute>()?.Text ?? "no note"})")
+    }
+    print("{T.Values.Count(v => true)} values, {T.Values.Count(v => v.Has<NoteAttribute>())} with a note")
+}
+
+print(TextOf(State.InProgress))
+print(TextOf(State.Open))
+print(Named<State>("in_progress") == State.InProgress)
+print(Named<State>("InProgress") == null)
+Describe<Rights>()

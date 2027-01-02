@@ -150,6 +150,9 @@ public sealed partial class DiagnosticBag
     /// <summary>The number of diagnostics added so far, from which <see cref="OnceFrom"/> starts.</summary>
     internal int Count => items.Count;
 
+    /// <summary>Whether one added from <paramref name="start"/> on keeps the code it names from running: an error, or a form the build does not read.</summary>
+    internal bool FaultSince(int start) => items.Skip(start).Any(d => d.IsError || d.IsNotSupported);
+
     /// <summary>Takes back each diagnostic from <paramref name="start"/> on that says what one before it from there on says.</summary>
     internal void OnceFrom(int start)
     {

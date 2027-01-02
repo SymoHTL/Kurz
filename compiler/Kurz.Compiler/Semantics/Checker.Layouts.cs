@@ -32,6 +32,7 @@ public sealed partial class Checker
                 TypeParameters = [parameter],
                 Result = new UnionType([value, new DataType(dataTypes["OtherBuild"], []), new DataType(dataTypes["Invalid"], [])]),
                 Form = "T | OtherBuild | Invalid Read<T>(Bytes bytes)",
+                RefusesTwice = true,
             };
         if (c.TypeArguments.Count == 1)
         {

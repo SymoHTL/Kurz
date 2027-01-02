@@ -223,6 +223,42 @@ print("{count} items")
 print("next {count + 1}")
 ```
 
+Case: [strings/char-in-texts.kz](../corpus/strings/char-in-texts.kz)
+```kurz
+// a `char` in a text stands there as its bytes in UTF-8, one to four, and the text keeps them when the variable has another character
+data Mark(char Sign, int Count)
+
+mut c = '€'
+alone = "{c}"
+c = 'a'
+print(alone)
+
+signs = "aé€😀"
+mut all = ""
+mut texts = List<string>()
+mut into = TextBuilder()
+for sign in signs.Chars {
+    all = "{all}{sign}"
+    texts.Add("{sign}")
+    into.Append(sign)
+}
+
+print("{texts[0]} {texts[1]} {texts[2]} {texts[3]} {c}")
+print(all)
+into.AppendLine(", done")
+print(into.ToString().TrimEnd())
+
+mut around = TextBuilder("xy")
+around.Insert(1, '😀')
+print(around)
+print(Mark('€', 2))
+
+mut counts = Map<char, int>()
+counts['€'] = 1
+print(counts)
+print(texts)
+```
+
 Case: [source/block-hole-literal-brace.kz](../corpus/source/block-hole-literal-brace.kz)
 ```kurz
 // a brace in a literal inside a hole of a `"""` block is text of that literal and closes nothing

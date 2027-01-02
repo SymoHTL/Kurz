@@ -489,16 +489,12 @@ Value | Fail SideRead(Emit e, Expr side, Type want) {
                 }
 
                 bodies.Values.Add(whole.Type)
-                if !IsUnnamed(e, whole.Type) || IsNullable(e, whole.Type) {
-                    return Strong(e, Loose(e, whole))
+                if !HasOutcomes(e, whole.Type, whole.Success) {
+                    return Strong(e, Loose(e, whole with { Success = NoType() }))
                 }
 
-                cases = CasesOf(e, whole.Type)
-                for i in 1..<cases.Count {
-                    bodies.Others.Add(cases[i])
-                }
-
-                return Payload(e, whole, cases[0])
+                bodies.Others.AddRange(OthersIn(e, whole.Type, whole.Success))
+                return Succeeded(e, whole)
             }
         }
         else => { }

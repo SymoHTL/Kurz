@@ -147,6 +147,13 @@ public sealed partial class TraceTests(Toolchain toolchain) : IClassFixture<Tool
         Assert.Equal(
             (1, Expected("error: index-out-of-range at program.kz:3\n", "  at Box.At<bool> in program.kz:3", "  at Pair<int, string>.Later<bool> in program.kz:10", "  at main in program.kz:15")),
             (run.Code, run.Error));
+
+        // T35, issue 75: a constant among them by its value
+        run = Toolchain.Run(Build("class Buffer(List<byte> bytes) {\n    pub byte At<const int N>() => bytes[N]\n}\n\nb = Buffer([1, 2])\nprint(b.At<1>())\nprint(b.At<4>())\n", "trace-own-constant"), null);
+        Assert.Equal(["2"], run.Output);
+        Assert.Equal(
+            (1, Expected("error: index-out-of-range at program.kz:2\n", "  at Buffer.At<4> in program.kz:2", "  at main in program.kz:7")),
+            (run.Code, run.Error));
     }
 
     [Fact]

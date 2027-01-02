@@ -17,7 +17,7 @@ flowchart TD
         W1["write-time hook, tree_gate.py --hook:
         denies a Write or Edit to a path the allowlist does not hold (under compiler/, since pull request K29 retired the
         design-phase rule: .cs, .csproj, .sln, .props, .targets, .json, .md and .editorconfig files outside bin/, obj/
-        and dot-directories, .kz files in compiler/kz/, compiler/programs/NN.txt, compiler/runs/NN.txt and compiler/sessions/NN.txt; under runtime/, .kz files in its directories; under std/ and under kurzdb/, .kz
+        and dot-directories, .kz files in compiler/kz/, compiler/programs/NN.txt, compiler/runs/NN.txt and compiler/sessions/NN.txt; under runtime/, .kz files in its directories; under std/, kurzdb/ and json/, .kz
         files at any depth), and every call
         the gate could not judge; inside or outside the repository is decided by the file system's
         identity of directories, so a path spelled in another case is inside where case is ignored.
@@ -182,9 +182,9 @@ flowchart TD
         command written in Kurz says, leaves or ends with another thing than a session of compiler/sessions/ holds, where a session
         does not run, or where fewer of them ran than `SessionsFloor` names
         (`The_command_written_in_Kurz_answers_the_sessions`); PackageTests, red where a test block of the
-        package kurzdb fails under kurz test in the release build, where kurz test runs another number of them than the suite
-        names, or where they leave a file, where a type that is no key or no row of kurzdb is built or refused with another error
-        or at another line, or where its actors on several threads take a block twice or not at all, or give blocks that end together a force each, and SelfHostTestsBeside
+        package kurzdb or json fails under kurz test in the release build, where kurz test runs another number of them than the suite
+        names, or where they leave a file, where a type that is no key or no row of kurzdb, or that a document of json has no form
+        for, is built or refused with another error or at another line, or where its actors on several threads take a block twice or not at all, or give blocks that end together a force each, and SelfHostTestsBeside
         where stage 1 runs another number of those tests or one of them fails; TraceTests, red on a trace
         other than the one each Linux program pins: its frames, names and lines, the cut and its count, the
         switch KURZ_TRACE=0, the release build with and without --lines, an executable stripped of its symbols
@@ -432,6 +432,8 @@ flowchart TD
         the section the package kurzdb, which reads a page or a head written over a state that an opening can take, a number of
         the file used before it is held against the file, an error of the disk that no caller gets, and a test of a crash
         or of damage with no floor,
+        the section the package json, which reads a place in the document used before it is held against its end, an error that
+        shows something of the document, a document taken that RFC 8259 does not read, and a value written in another form than before,
         the section design record, which reads a change to the record whose description neither names the research
         finding it meets nor says it meets none (node B4 of the design playbook; the citations are G3's).
         Red: a finding above low that is left unresolved, or resolved without its edit (G8, pr-findings).

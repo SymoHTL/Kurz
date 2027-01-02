@@ -132,7 +132,7 @@ public sealed partial class Emitter
     private readonly Coverage? coverage; // Y26: the counters of the build of `kurz test --coverage`, none in any other build
     private readonly SortedSet<string> libraries = new(StringComparer.Ordinal);
     private readonly Dictionary<DataSymbol, Unit> dataOwners = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<TypeDeclaration, Unit> typeOwners = new(ReferenceEqualityComparer.Instance); // D25: the file of each `data` type and each named union, whose attributes it writes
+    private readonly Dictionary<TypeDeclaration, Unit> typeOwners = new(ReferenceEqualityComparer.Instance); // D25: the file of each `data` type, each named union, each `enum` and each flags type, whose attributes it writes
     private readonly List<(Unit Unit, VariableDeclaration Declaration)> state = [];
     private readonly HashSet<string> helpers = new(StringComparer.Ordinal);
     private readonly Layout layout;
@@ -555,6 +555,9 @@ public sealed partial class Emitter
                         break;
                     }
 
+                case TypeDeclaration { Kind: TypeDeclarationKind.Enum or TypeDeclarationKind.Flags } t:
+                    typeOwners[t] = u;
+                    break;
                 case TypeDeclaration { Kind: TypeDeclarationKind.Union } t:
                     typeOwners[t] = u;
                     foreach (var method in u.Model.UnionOf(t).Methods.Values.SelectMany(m => m))

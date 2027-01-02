@@ -52,6 +52,7 @@ Value | Fail EmitMatch(Emit e, int line, Expr subject, List<MatchArm> arms, bool
         else => v = HasSides(subject) ? SubjectSides(e, subject) : Evaluate(e, subject, NoType())
     }
 
+    v = Computed(e, v)
     SeenHere(e, subject, v.Type)
     PureSubject(e, subject, valued)
     if v.Type == VoidType() {
@@ -461,13 +462,13 @@ Value | Fail EmitRescue(Emit e, Rescue r, bool statement) {
     }
 
     if statement {
-        LoneGives(e, v.Type)
+        LoneGives(e, v)
     }
 
-    if !IsUnnamed(e, v.Type) || InChain(r.Target) {
+    if !IsUnnamed(e, v.Type) || v.Success == v.Type || InChain(r.Target) {
         // N5: the call that ends a chain of `?.` keeps no case an arm could take
         ArmsOfNone(e, r.Arms, r.Line, "a call with no case beside its success", "the call can return beside its success", "O5")
-        return v
+        return v with { Success = NoType() }
     }
 
     if r.Arms.Count == 0 {
@@ -542,16 +543,11 @@ bool HoldsRescue(Expr x, int line) {
     return found
 }
 
-// O5, S16: the arms of an `else` on `line`, which take the cases of the outcome `v` after its first: a call's (EmitRescue) or a loop's
+// O5, S16: the arms of an `else` on `line`, which take the cases of the outcome `v` beside its success: a call's (EmitRescue) or a loop's
 // over the lines of a file (EmitForLines); `made` is the region of the call's result (U12, BindArm).
 Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, List<string> made, bool statement, bool whole, string exit, string again) {
-    cases = CasesOf(e, v.Type)
-    success = cases[0]
-    mut rest = List<Type>()
-    for i in 1..<cases.Count {
-        rest.Add(cases[i])
-    }
-
+    success = SuccessIn(e, v.Type, v.Success)
+    rest = OthersIn(e, v.Type, v.Success)
     if !statement && success == VoidType() {
         return Fail(line, "syntax", "a call with a `void` success used as a value (O10)")
     }
@@ -567,12 +563,17 @@ Value | Fail ArmsTaken(Emit e, List<MatchArm> arms, int line, Value v, List<stri
     done = Label(e)
     ok = Label(e)
     mut skip = Label(e)
-    hit = Temp(e)
-    Line(e, "  {hit} = icmp eq {TagIr(e, v.Type)} {tag}, {TagOf(e, success)}")
+    mut hit = ""
+    if v.Success == NoType() {
+        hit = Got(e, "icmp eq {TagIr(e, v.Type)} {tag}, {TagOf(e, success)}")
+    } else {
+        hit = IsSucceeded(e, v)
+    }
+
     Line(e, "  br i1 {hit}, label %{ok}, label %{skip}")
     Open(e, ok)
     if success != VoidType() {
-        Line(e, "  store {Ir(success)} {Payload(e, v, success).Ir}, ptr {slot}")
+        Line(e, "  store {Ir(success)} {Succeeded(e, v).Ir}, ptr {slot}")
     }
 
     Line(e, "  br label %{done}")
@@ -945,14 +946,7 @@ void | Fail Pass(Emit e, Value v, List<Type> cases, int line) {
         return Fail(line, "unlisted-case", "top-level code has no caller to pass `{CaseName(cases[0])}` to: handle every case at the call (O9)")
     }
 
-    mut listed = List<Type>()
-    if IsUnnamed(e, e.Returns) {
-        returned = CasesOf(e, e.Returns)
-        for i in 1..<returned.Count {
-            listed.Add(returned[i])
-        }
-    }
-
+    listed = OutcomesListed(e)
     for c in cases {
         if CasesFor(e, c, listed).Count != 1 {
             return Fail(line, "unlisted-case", Unlisted(e, c, listed))

@@ -73,6 +73,50 @@ test "a loop over the cases of a union reads each as a type (T33, D22)" {
     check(Verdict(OfPart("const assert(T.Cases.Count(c => true) == 3, \"two\")", "int | string")) == "5 const-assert-failed")
 }
 
+test "a loop over the values of an enum gives each with its name and its number (T33, D18, D19)" {
+    declared = "data NoteAttribute(string Text) : Attribute\nenum Plan \{ Free, [Note(\"x\")] Pro }\nenum Code \{ Ok = 200, Low = -3 }\nflags Rights \{ Read, [Note(\"x\")] Write }\n"
+    over = (string body, string value) => Tagging("{declared}void Show<T>(T value) \{\n    for v in T.Values \{\n        {body}\n    }\n}\nShow({value})\n")
+    check(over("print(\"\{v.Name} \{v.Value} \{v.Has<NoteAttribute>()}\")", "Plan.Free") == "ok true")
+    check(over("print(v.Value == value)", "Rights.Read") == "ok true")
+    check(over("print(v.Number + 1)", "Code.Ok") == "ok true" && over("print(v.Number)", "Rights.Read") == "ok true")
+    check(over("print(v.Number)", "Plan.Free") == "7 enum-number")
+    check(over("print(v.Attribute<NoteAttribute>()?.Text ?? \"none\")", "Plan.Free") == "ok true")
+    check(over("match v.Has<NoteAttribute>() \{\n            true => print(1)\n            false => \{ }\n        }", "Plan.Free") == "ok true")
+    for body in ["print(v)", "print(v.Get(value))", "print(v.HasDefault)", "print(v.Is<int>())", "print(List<v.Type>().Count)"] {
+        check(over(body, "Plan.Free") == "7 syntax")
+    }
+
+    check(over("v.Value = value", "Plan.Free") == "7 assign-immutable")
+}
+
+test "the values are those of an enum or of a flags type alone (T33)" {
+    check(Verdict(OfPart("for v in T.Values \{ print(v.Name) }", "int")) == "5 kind-not-read" && Verdict(OfPart("for v in T.Values \{ print(v.Name) }", "TypeKind?")) == "5 kind-not-read")
+    check(Verdict(OfPart("for a, b in T.Values \{ print(a) }", "TypeKind")) == "2 type-mismatch")
+    check(Verdict(OfPart("print(T.Values.Count(v => v.Name == \"Int\"))", "TypeKind")) == "ok true")
+    check(Verdict(OfPart("print(T.Values.Count())", "TypeKind")) == "2 syntax")
+    check(Verdict(OfPart("const assert(T.Values.Count(v => v.Value == MidpointRounding.ToEven) == 1, \"none\")", "MidpointRounding")) == "ok true")
+    check(Verdict(OfPart("const assert(T.Values.Count(v => v.Name == \"Int\") == 2, \"two\")", "TypeKind")) == "5 const-assert-failed")
+}
+
+test "a flags type is told from an enum (T33, issue 71)" {
+    told = (string body, string type) => Verdict("{OfPart(body, type)}flags Rights \{ Read, Write }\n")
+    check(told("const assert(T.IsFlags, \"none\")", "Rights") == "ok true" && told("const assert(T.IsFlags, \"none\")", "TypeKind") == "5 const-assert-failed")
+    check(told("const assert(!T.IsFlags && T.Kind == TypeKind.Int, \"none\")", "int") == "ok true")
+    check(told("match T.IsFlags \{\n        true => print(T.Values.Count(v => true))\n        false => print(1)\n    }", "int") == "ok true")
+    check(told("T.IsFlags = true", "TypeKind") == "2 unknown-name" && told("print(TypeKind.IsFlags)", "TypeKind") == "2 unknown-name")
+}
+
+test "a value of an enum and a name of a flags type take attributes (D12, D13, D25, D26)" {
+    marked = (string declared) => Tagging("data NoteAttribute(string Text) : Attribute\n{declared}\nprint(U.A)\n")
+    check(marked("enum U \{ [Note(\"x\")] A, B }") == "ok true" && marked("flags U \{ [Note(\"x\")] A = 2, B = 1 }") == "ok true")
+    check(marked("enum U \{\n    [Note(\"x\")] A,\n    [Note(\"x\")]\n    [Note(\"y\")] B\n}") == "5 redeclared")
+    check(marked("flags U \{ [Note(\"x\")] [Note(\"y\")] A, B }") == "2 redeclared")
+    check(marked("enum U \{ [Note] A, B }") == "2 argument-mismatch" && marked("enum U \{ [Nothing] A, B }") == "2 unknown-name")
+    check(marked("string Made() => \"a\"\nenum U \{ A, [Note(Made())] B }") == "3 default-not-constant")
+    check(marked("enum U \{ [DataId(Number: 1)] A,\n    [DataId(Number: 1)] B }") == "3 data-id" && marked("flags U \{ [DataId(\"x\")] A,\n    [DataId(\"x\")] B }") == "3 data-id")
+    check(marked("enum U \{ [DataId(\"B\")] A, [DataId(\"A\")] B }") == "ok true" && marked("enum U \{ [DataId] A, B }") == "2 data-id")
+}
+
 test "a case of a named union takes attributes (D22, D25, D26)" {
     note = "data NoteAttribute(string Text) : Attribute\ndata A\ndata B\n"
     show = "void Show<T>() \{\n    for c in T.Cases \{\n        print(c.Attribute<NoteAttribute>()?.Text ?? \"\{c.Has<NoteAttribute>()}\")\n    }\n}\nShow<U>()\n"

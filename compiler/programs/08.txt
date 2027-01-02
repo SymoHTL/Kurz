@@ -6657,7 +6657,7 @@ long | NotFound r = Find(1)
 print(r)
 //// ok
 print("first")
-//// 8 const-assert-failed, 9 const-assert-failed | kz: 8 not supported
+//// 8 const-assert-failed, 9 const-assert-failed | kz: 8 const-assert-failed
 enum Mode { Plain, Loud }
 enum Color { Red }
 

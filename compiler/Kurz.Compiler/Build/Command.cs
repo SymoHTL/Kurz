@@ -1347,6 +1347,7 @@ public static partial class Command
         + "d = n / 2.0\nf = float(d)\nprint(d)\nprint(f)\nprint(\"{d:F1}{f:F1}\")\n"
         + "exact = decimal(d)\nprint(exact + exact * exact / exact % exact)\nprint(\"{exact:F1}\")\nprint(exact < n)\nprint(double(exact))\nprint(int(exact))\n"
         + "match decimal.Parse(s) {\n    decimal r => print(r)\n    ParseError x => print(x)\n}\n"
+        + "match timestamp.Parse(s) {\n    timestamp r => print(r)\n    ParseError x => print(x)\n}\n"
         + "match File.WriteAll(s, b) {\n    IoError x => print(x.Code)\n    else => print(0)\n}\n"
         + "match Command.New(s).Args(ys).Input(b).Input(s).Stdout(Stdio.Null).Timeout(1s).Output() {\n    ProcessOutput o => print(o.Status.Code)\n    IoError x => print(x.Code)\n    ExitError x => print(x.Program)\n}\n"
         + "Command.New(s).Arg(s).Status() else {\n    IoError x => print(x.Code)\n    ExitError x => print(x.Program)\n}\n"

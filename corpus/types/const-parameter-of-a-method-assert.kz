@@ -1,0 +1,12 @@
+// expect: error const-assert-failed at 12
+// rules: T37
+
+class Buffer(List<byte> bytes) {
+    pub byte At<const int N>() {
+        const assert(N >= 0, "no byte stands at {N}")
+        return bytes[N]
+    }
+}
+
+print(Buffer([1, 2]).At<1>())
+print(Buffer([1, 2]).At<-1>())

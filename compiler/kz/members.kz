@@ -901,7 +901,7 @@ void | Fail Showable(Emit e, Type type, int line, string purpose = "to print") =
 // The checks of Showable, and those of the text of a thrown value where `thrown` says so, whose instances ThrownTexts read and whose
 // `Text()` counts with `pub` or not (O7).
 void | Fail Told(Emit e, Type type, int line, bool thrown, string purpose) {
-    if thrown && IsClass(e, type) {
+    if (thrown && IsClass(e, type)) || TextOfCopy(e, type) {
         return
     }
 

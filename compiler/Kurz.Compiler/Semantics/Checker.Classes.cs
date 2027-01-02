@@ -235,8 +235,6 @@ public sealed partial class Checker
     {
         { TypeParameters.Count: 0 } => null,
         _ when (f.Modifiers & (Modifiers.Virtual | Modifiers.Override)) != 0 => $"a method with `{((f.Modifiers & Modifiers.Virtual) != 0 ? "virtual" : "override")}` and type parameters of its own (section 4, K7, T19)",
-
-        _ when f.TypeParameters.Any(p => p.Constant is not null) => "a type parameter of a method that holds a constant (T35, T19)",
         _ => null,
     };
 
@@ -1160,8 +1158,13 @@ public sealed partial class Checker
                 foreach (var (p, parameter) in d.TypeParameters.Zip(method.TypeParameters))
                 {
                     ResolveLimits(p, parameter);
+                    if (p.Constant is not null)
+                    {
+                        parameter.Constant = ResolveConstantParameter(method, p);
+                    }
                 }
 
+                DefaultsStandLast(d);
                 ResolveTypes(method, d);
                 typeContext = null;
                 if (method.IsProperty && (Types.IsVoid(method.ReturnType) || method.ReturnType is UnionType { Named: null } u && Types.NonNull(u) is null))
@@ -1536,7 +1539,7 @@ public sealed partial class Checker
     {
         foreach (var s in classDeclared.SelectMany(c => c.StaticFields).Where(s => s.First is not null))
         {
-            CheckMethodBody(s.First!); // K20: the initial value a first read computes
+            ReadBody(s.First!, () => CheckMethodBody(s.First!)); // K20: the initial value a first read computes
         }
         foreach (var method in classDeclared.SelectMany(c => c.Methods.Values.SelectMany(list => list)))
         {
@@ -1546,7 +1549,7 @@ public sealed partial class Checker
             }
             else
             {
-                CheckMethodBody(method);
+                ReadBody(method, () => CheckMethodBody(method));
             }
         }
     }

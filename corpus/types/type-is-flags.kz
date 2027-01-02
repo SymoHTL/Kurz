@@ -1,0 +1,52 @@
+// expect: output
+// | Plan: [Pro]
+// | Rights: [Read, Run]
+// | one of 3
+// | a set of 3
+// | Read | Run
+// | 1
+// rules: T33
+
+enum Plan { Free, Pro, Team }
+flags Rights { Read, Write, Run }
+
+// the names of a value: one for an enum, each of its parts for a flags type
+List<string> NamesOf<T>(T value) {
+    mut names = List<string>()
+    for v in T.Values {
+        match T.IsFlags {
+            true => {
+                if value.Has(v.Value) {
+                    names.Add(v.Name)
+                }
+            }
+            false => {
+                if value == v.Value {
+                    names.Add(v.Name)
+                }
+            }
+        }
+    }
+
+    return names
+}
+
+string Said<T>() {
+    const assert(T.Kind == TypeKind.Enum, "`{T}` has no values to name")
+    return T.IsFlags ? "a set of {T.Values.Count(v => true)}" : "one of {T.Values.Count(v => true)}"
+}
+
+// each arm is read in its own copies alone, so that `|` stands where a flags type is given
+T Joined<T>(T a, T b) {
+    match T.IsFlags {
+        true => return a | b
+        false => return a
+    }
+}
+
+print("Plan: {NamesOf(Plan.Pro)}")
+print("Rights: {NamesOf(Rights.Read | Rights.Run)}")
+print(Said<Plan>())
+print(Said<Rights>())
+print(Joined(Rights.Read, Rights.Run))
+print(Joined(1, 2))

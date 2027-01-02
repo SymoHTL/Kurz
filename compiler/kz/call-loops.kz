@@ -8,15 +8,15 @@
 // the code is a copy of generic code whose text tells what it throws (StandFor); and `Alone` the calls whose value nobody takes, with what each
 // unit of code reaches (E9, `unused.kz`), and `Waits` what each waits for, in a program with a field computed at its first read (K20, WaitsHere).
 class CallGraph(mut string At, mut bool Inside, mut bool Chained, mut List<string> Given, mut string Last, mut Map<string, string> Origins, mut List<Passage> Passages, mut List<Hail> Hails, mut List<LambdaUnit> Lambdas, mut List<string> Tests, mut Map<string, int> Noted, mut bool Asks, mut List<Deed> Deeds, Purity Pure, PureCount Counted, mut List<ThrowNote> Throws, mut bool Copied, mut List<Deed> Waits,
-    mut Map<string, int> Mocked, mut List<MockLine> Mocks, mut int Mocking, mut List<MockUse> Uses, mut Loners Alone, mut Map<string, string> Stands, mut string Holder)
+    mut Map<string, int> Mocked, mut List<MockLine> Mocks, mut int Mocking, mut List<MockUse> Uses, mut Loners Alone, mut Map<string, string> Stands, mut string Holder, ConstRuns Runs)
 
 CallGraph NoGraph() => CallGraph("", false, false, List<string>(), "", Map<string, string>(), List<Passage>(), List<Hail>(), List<LambdaUnit>(), List<string>(), Map<string, int>(), false, List<Deed>(), NoPurity(), PureCounted(NoPurity()), List<ThrowNote>(), false, List<Deed>(),
-    Map<string, int>(), List<MockLine>(), 0, List<MockUse>(), NoLoners(), Map<string, string>(), "")
+    Map<string, int>(), List<MockLine>(), 0, List<MockUse>(), NoLoners(), Map<string, string>(), "", NoRuns())
 
 // T27: what the graph holds before a lambda is read for its type alone (BodyGifts), and the graph put back to it. That reading counts the lambda
 // under a number that another lambda of the call has in the code that stands (LambdaCode), and its calls would be noted as that one's.
 CallGraph Graphed(CallGraph graph) => CallGraph(graph.At, graph.Inside, graph.Chained, graph.Given, graph.Last, graph.Origins, graph.Passages, graph.Hails, graph.Lambdas, graph.Tests, graph.Noted, graph.Asks, graph.Deeds, graph.Pure, PureCounted(graph.Pure), graph.Throws, graph.Copied, graph.Waits,
-    graph.Mocked, graph.Mocks, graph.Mocking, graph.Uses, LonersNow(graph.Alone), graph.Stands, graph.Holder)
+    graph.Mocked, graph.Mocks, graph.Mocking, graph.Uses, LonersNow(graph.Alone), graph.Stands, graph.Holder, graph.Runs)
 
 void Regraphed(CallGraph graph, CallGraph before) {
     graph.At = before.At

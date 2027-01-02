@@ -1,0 +1,1692 @@
+// ---- functions that run while the program compiles (T37, issue 67) ---------------------------------------------------------
+
+// A function that a `const assert`, the condition of a case (O12) or the condition of a count over the fields or the uses of a type (T33) calls runs
+// here, over the tree of the program, as the C# compiler's `Checker.Evaluation` runs it. The expression and each body it reaches are read first as
+// code that runs, on a copy of the emitter's state of which the module keeps nothing, so that an error in one stands before any run, and that
+// reading notes what the tree alone does not say: the types of its operators and of its variables, and the function each call picks (BodyNotes).
+
+// A value of such a run: an integer, a `bool` (0 or 1) and a `char` (its code point) in `Number`, the lowest 64 bits of a `ulong` as a `long` holds
+// them; a string and the name of a value of an enum in `Text`; a set of a `flags` type by its bits in `Number` and its text in `Text`; the items of a
+// list in `Items`; `null` by its type alone.
+data ConstValue(Type Type, long Number, string Text, List<ConstValue> Items)
+
+// The function a call picks, the types its type parameters stand for, and how many of what the call writes stand before its arguments; `Differs` where
+// two calls of one line that look alike picked two functions.
+data CallNote(Function Of, Map<string, string> Bound, int Skip, bool Differs)
+
+// What the reading of a body asked for, which its run starts with: the copies of generic functions, and the types that no other code names, as
+// `Pair<T, int>` and `T | Missing` are in the copy for one `T`.
+data AskedFor(List<Copy> Copies, Map<string, int> CopyAt, List<Record> Records, Map<string, int> RecordAt, Map<string, int> Blocks, List<Shape> Unions, Map<string, int> UnionAt)
+
+// What the reading of a body noted, each by the pass over a type's fields it stands in, its line and its look (NoteKey); and what it asked for, `null`
+// for an expression outside of every body.
+class BodyNotes(mut Map<string, Type> Types, mut Map<string, CallNote> Calls, mut AskedFor? Asked)
+
+// The runs of one program: the steps of the one under way, `Counting` while there is one; how many calls stand inside one another; the notes of the
+// body being read, `null` outside of every one, and its pass; the bodies being read and the ones that were; and what the one under way is.
+class ConstRuns(mut long Steps, mut bool Counting, mut int Depth, mut BodyNotes? Now, mut string Pass, mut List<string> Reading, mut Map<string, BodyNotes> Bodies, mut RunWhole Whole)
+
+// What a run's errors say of it: what runs, its own line, and the line they stand at with what stands before them, in a copy the call outside every copy
+// that leads to it (Outermost).
+data RunWhole(string Text, int Line, int At, string Front)
+
+// A call that runs: its function, `null` for the expression itself, a copy of the emitter's state with the types its type parameters stand for, its
+// notes, its variables with their values and their types, and the pass over a type's fields it is in.
+class Running(Function? Of, Emit At, BodyNotes Notes, mut Map<string, ConstValue> Values, mut Map<string, Type> Kinds, mut string Pass)
+
+// What leaves a statement before its end: a `break` (1), a `continue` (2) or a `return` (3), with the label of the loop it names (C12) and the value it
+// gives, one of no type where it gives none.
+data LeftBy(int Way, string Label, ConstValue Value)
+
+// A variable, or an item of the list it holds, by the positions behind it, each with its line (M4, M9).
+data ConstPlace(string Id, List<long> Path, List<int> Lines)
+
+// T37: the steps one run takes at most: a statement, a round of a loop and a call is each one, and what makes or reads a text or a list takes one more
+// for each 16 bytes or items it reads, for each 16 bytes of a text and each item of a list it makes; and the calls that stand inside one another at most.
+long MostSteps() => 1000000L
+int MostCalls() => 128
+
+ConstRuns NoRuns() => ConstRuns(0L, false, 0, null, "", List<string>(), Map<string, BodyNotes>(), RunWhole("", 0, 0, ""))
+
+BodyNotes NoNotes() => BodyNotes(Map<string, Type>(), Map<string, CallNote>(), null)
+
+ConstValue OfKind(Type type) => ConstValue(type, 0L, "", List<ConstValue>())
+ConstValue NoConst() => OfKind(VoidType())
+ConstValue NumberConst(Type type, long number) => ConstValue(type, number, "", List<ConstValue>())
+ConstValue BoolConst(bool holds) => NumberConst(BoolType(), holds ? 1L : 0L)
+ConstValue TextConst(string text) => ConstValue(StringType(), 0L, text, List<ConstValue>())
+ConstValue ListConst(Type type, List<ConstValue> items) => ConstValue(type, 0L, "", items)
+
+// A set of a `flags` type (D13), whose text is the names it holds in the order of the declaration, or `None` (A13).
+ConstValue SetConst(Emit e, Type type, long bits) {
+    mut names = List<string>()
+    for v in TheEnum(e, TypeName(type)).Values {
+        if (bits & v.Number) != 0L {
+            names.Add(v.Id)
+        }
+    }
+
+    return ConstValue(type, bits, names.Count == 0 ? "None" : string.Join(" | ", names), List<ConstValue>())
+}
+
+// D13, D17: `Access.Read`, the set of that name alone, and `Access.None`, the set that holds nothing; `null` for any other expression.
+ConstValue? NamedSet(Emit e, Expr x) {
+    match x {
+        Member m => {
+            owner = Root(m.Target)
+            if !e.EnumAt.ContainsKey(owner) || !IsFlags(e, EnumType(owner)) {
+                return null
+            }
+
+            for v in TheEnum(e, owner).Values {
+                if v.Id == m.Id {
+                    return SetConst(e, EnumType(owner), v.Number)
+                }
+            }
+
+            return m.Id == "None" ? SetConst(e, EnumType(owner), 0L) : null
+        }
+        else => return null
+    }
+}
+
+// ---- what the reading of a body notes ------------------------------------------------------------------------------------------------
+
+string NoteKey(string pass, int line, string look) => "{pass}{line} {look}"
+
+// The type of an operator, a conditional, a `match`, a `loop` or a list's literal in a body whose notes are taken. A literal and what has sides can be
+// read more than once, with and without the type that stands around it, of which the last is the one that stands; a value goes on into that type
+// (ConstInto), so that two of one line that look alike differ in nothing. An operator is of no type where two such have two.
+void TypeNoted(Emit e, Expr x, Type type) {
+    notes = e.Graph.Runs.Now
+    if notes == null {
+        return
+    }
+
+    kind = match x {
+        Infix => 1
+        Unary => 1
+        Either => 2
+        MatchExpr => 2
+        Endless => 2
+        Call c => c.Callee == "[" ? 2 : 0
+        else => 0
+    }
+    if kind > 0 {
+        NoteType(notes, NoteKey(e.Graph.Runs.Pass, LineOf(x), Looks(x)), type, kind == 2)
+    }
+}
+
+// The type of a variable where it is declared.
+void VariableNoted(Emit e, string id, Type type, int line) {
+    notes = e.Graph.Runs.Now
+    if notes != null {
+        NoteType(notes, NoteKey(e.Graph.Runs.Pass, line, "var {id}"), type, false)
+    }
+}
+
+void NoteType(BodyNotes notes, string key, Type type, bool last) {
+    notes.Types[key] = last || (notes.Types[key] ?? type) == type ? type : NoType()
+}
+
+// The function that a call picks, whose arguments are `args`.
+void CallNoted(Emit e, Call c, Function f, List<Expr> args) {
+    notes = e.Graph.Runs.Now
+    if notes == null {
+        return
+    }
+
+    key = NoteKey(e.Graph.Runs.Pass, c.Line, Looks(c))
+    place = e.CopyAt[f.Id] ?? -1
+    bound = place < 0 ? Map<string, string>() : e.Copies[place].Bound
+    mut differs = false
+    match notes.Calls[key] {
+        null => differs = false
+        CallNote held => differs = held.Differs || held.Of.Line != f.Line || held.Of.Id != f.Id
+    }
+    notes.Calls[key] = CallNote(f, bound, c.Args.Count - args.Count, differs)
+}
+
+// ---- a run --------------------------------------------------------------------------------------------------------------------------
+
+// T37: the value of an expression in the state `e`, a copy of the emitter's that the caller gives up: read as code that runs, a condition where
+// `condition` stands, then from the constants alone (KnownOf), then by a run of the functions it calls. Of no type where it is known by neither, which
+// the caller says in its own words. `whole` is what the errors of the run name, at `line`.
+Value | Fail KnownOrRun(Emit e, Expr x, bool condition, string whole, int line) {
+    runs = e.Graph.Runs
+    notes = NoNotes()
+    NotedReading(e, x, condition, notes)
+    known = KnownOf(e, x)
+    if known.Type != NoType() {
+        return known
+    }
+
+    if e.Drafting != "" {
+        return Value(BoolType(), "open", false) // the text of generic code, whose copies ask again with their types
+    }
+
+    outer = runs.Whole
+    counting = runs.Counting
+    if !counting {
+        runs.Counting = true
+        runs.Steps = 0L
+    }
+
+    if e.Bound.ContainsKey("0 copy") {
+        copy = ThisCopy(e)
+        runs.Whole = RunWhole("{whole} in `{WrittenCopy(copy.Of.Id)}`", line, copy.Line, "`{WrittenCopy(Outermost(e, copy).Of.Id)}`: ")
+    } else {
+        runs.Whole = RunWhole(whole, line, line, "")
+    }
+
+    mut made = Value(NoType(), "", false)
+    mut wrong = false
+    mut met = Fail(line, BeyondRun(), "")
+    match RunExpr(Running(null, e, notes, Map<string, ConstValue>(), Map<string, Type>(), ""), x, NoType()) {
+        ConstValue v => {
+            made = Value(v.Type, ConstIr(v), true)
+        }
+        LeftBy => { }
+        Fail f => {
+            met = f
+            wrong = f.Id != BeyondRun()
+        }
+    }
+    runs.Counting = counting
+    runs.Whole = outer
+    if wrong {
+        return met
+    }
+
+    return made
+}
+
+// The mark of a part of the expression itself that no run reads.
+string BeyondRun() => "0 beyond"
+
+// Reads the expression as code that runs, whose notes go to `notes`; the calls it holds are none of the code around it (U56, E9).
+void | Fail NotedReading(Emit e, Expr x, bool condition, BodyNotes notes) {
+    runs = e.Graph.Runs
+    before = Graphed(e.Graph)
+    outer = runs.Now
+    pass = runs.Pass
+    runs.Now = notes
+    runs.Pass = ""
+    mut wrong = false // a mistake of a type has no line before the call that leads to it is known (Faulty)
+    mut met = Fail(0, "", "")
+    if condition {
+        match Condition(e, x) {
+            Fail f => {
+                met = f
+                wrong = true
+            }
+            else => { }
+        }
+    } else {
+        match Evaluate(e, x, NoType()) {
+            Fail f => {
+                met = f
+                wrong = true
+            }
+            else => { }
+        }
+    }
+
+    runs.Now = outer
+    runs.Pass = pass
+    Regraphed(e.Graph, before)
+    if wrong {
+        return met
+    }
+}
+
+// The notes of a function's body, read at the first call of it. A mistake in it is the error, and nothing runs (E1).
+BodyNotes | Fail NotesOfBody(Running r, CallNote n, int line) {
+    runs = r.At.Graph.Runs
+    key = "{n.Of.Line} {n.Of.Id}"
+    kept = runs.Bodies[key]
+    if kept != null {
+        return kept
+    }
+
+    if Has(runs.Reading, key) {
+        return RunRefused(r, "`{Unnumbered(n.Of.Id)}`, whose body holds the code that asks", line)
+    }
+
+    draft = Drafted(r.At)
+    StartsAnew(draft)
+    BindRun(draft, n)
+    notes = NoNotes()
+    before = Graphed(draft.Graph)
+    outer = runs.Now
+    pass = runs.Pass
+    steps = runs.Steps
+    counting = runs.Counting
+    runs.Now = notes
+    runs.Pass = ""
+    runs.Counting = false // what the body itself asks for is a run of its own
+    runs.Reading.Add(key)
+    mut wrong = false
+    mut met = Fail(0, "", "")
+    match EmitFunction(draft, n.Of) {
+        Fail f => {
+            met = f
+            wrong = true
+        }
+        else => { }
+    }
+    runs.Reading.RemoveAt(runs.Reading.Count - 1)
+    runs.Steps = steps
+    runs.Counting = counting
+    runs.Now = outer
+    runs.Pass = pass
+    Regraphed(draft.Graph, before)
+    if wrong {
+        return met
+    }
+
+    notes.Asked = AskedFor(draft.Copies, draft.CopyAt, draft.Records, draft.RecordAt, draft.Blocks, draft.Unions, draft.UnionAt)
+    runs.Bodies[key] = notes
+    return notes
+}
+
+// What the emitter knows of the code it stands in, taken out of a copy of its state in which a function's body is read from its start.
+void StartsAnew(Emit draft) {
+    draft.Body = ""
+    draft.Allocas = ""
+    draft.Exit = ""
+    draft.Again = ""
+    draft.Held = List<Value>()
+    draft.Regions = List<int>()
+    draft.Loops = List<Loop>()
+    draft.Gift = Gift(NoType(), "", false, List<Value>())
+    draft.Kept = 0
+    draft.Takes = List<string>()
+    draft.InTest = false
+    draft.Whole = false
+    draft.Quiet = false
+    draft.WhenTrue = Map<string, int>()
+    draft.WhenFalse = Map<string, int>()
+    draft.Head = Map<string, int>()
+    draft.HeadAt = 0
+    draft.LoopNext = Map<string, int>()
+    draft.Bare = NoBare()
+    draft.Raw = 0
+    draft.Sets = List<string>()
+    draft.Outlined = 0
+    draft.Stated = Truth(0, false)
+    draft.Owed = List<Duty>()
+    draft.Sided = false
+    draft.Sides = List<Value>()
+    draft.Within = List<Expr>()
+    draft.Gives = List<Value>()
+    draft.Query = NoQuerying()
+    draft.Instances = Map<string, Expr>()
+    draft.Wrote = Map<string, string>()
+    draft.EndedBy = null
+    draft.WeakBy = null
+    draft.Handed = false
+    draft.OnWay = false
+    draft.Borrows = false
+}
+
+// The state in which the body of the function a call picked is read and runs.
+void BindRun(Emit draft, CallNote n) {
+    draft.Drafting = ""
+    draft.Recovers = 0
+    draft.Bound = n.Bound
+    if n.Bound.Count > 0 {
+        draft.Bound["0 copy"] = n.Of.Id
+    }
+}
+
+// ---- how a run ends without a value -------------------------------------------------------------------------------------------------
+
+string InFunction(Running r, int line) {
+    of = r.Of
+    return of == null ? "" : " in `{WrittenCopy(of.Id)}` at {Lined(r.At.Files, line)}"
+}
+
+// What only a program that runs has: a call that prints, a file, state, a C function.
+Fail RunRefused(Running r, string text, int line) {
+    whole = r.At.Graph.Runs.Whole
+    return Fail(whole.At, "const-assert-failed", "{whole.Front}{whole.Text} runs {text}{InFunction(r, line)}, which has no result while the program compiles (T37)")
+}
+
+// What could run while the program compiles and is not evaluated; in the expression itself the caller says it.
+Fail Unrun(Running r, string text, int line) {
+    whole = r.At.Graph.Runs.Whole
+    if r.Of == null {
+        return Fail(line, BeyondRun(), "")
+    }
+
+    return Unsupported(whole.Line, "{text}{InFunction(r, line)}, which {whole.Text} runs: the build does not evaluate it while the program compiles (T37)")
+}
+
+// The same of an expression, by its source, and of one whose value is of a type that no run reads.
+Fail UnreadRun(Running r, Expr x) => Unrun(r, r.Of == null ? "" : NamedSource(r, x), LineOf(x))
+Fail UnreadType(Running r, Expr x, Type type) => Unrun(r, r.Of == null ? "" : "{Article(type)}, {NamedSource(r, x)}", LineOf(x))
+
+// An expression as its source writes it, in backticks, or what it is where that is not written (SourcesOf), as the C# compiler's `Named` says it.
+string NamedSource(Running r, Expr x) {
+    said = SourcesOf(r.At, x, "", null).Path
+    if said != "" {
+        return "`{said}`"
+    }
+
+    return match x {
+        Lambda => "a lambda"
+        Rescue => "an `else` after a call"
+        MatchExpr => "a `match`"
+        Call => "a call"
+        else => "an expression"
+    }
+}
+
+// A run-time error, or a value thrown.
+Fail Faulted(Running r, string text, int line) {
+    whole = r.At.Graph.Runs.Whole
+    return Fail(whole.At, "const-assert-failed", "{whole.Front}{whole.Text} ends with {text}{InFunction(r, line)} (T37)")
+}
+
+Fail RaisedRun(Running r, string id, int line) => Faulted(r, "`{id}`", line)
+
+Fail PastBound(Running r, string text, int line) {
+    whole = r.At.Graph.Runs.Whole
+    return Fail(whole.At, "const-assert-failed", "{whole.Front}{whole.Text} takes {text}{InFunction(r, line)} while the program compiles (T37)")
+}
+
+// The error of a fold of two constants, which a program that runs raises (T6, T25).
+Fail FoldRaised(Running r, Fail met, int line) => match met.Id {
+    "constant-overflow" => RaisedRun(r, "overflow", line)
+    "constant-divide-by-zero" => RaisedRun(r, "divide-by-zero", line)
+    else => met
+}
+
+void | Fail StepOn(Running r, long count, int line) {
+    runs = r.At.Graph.Runs
+    runs.Steps = runs.Steps + count
+    if runs.Steps > MostSteps() {
+        return PastBound(r, "more than {MostSteps()} steps", line)
+    }
+}
+
+// The items or the bytes that what runs reads, 16 of them as one step.
+void | Fail StepRead(Running r, ConstValue v, int line) {
+    StepOn(r, long(v.Text.Bytes.Count / 16 + v.Items.Count / 16), line)
+}
+
+// The value a call or an expression made, whose bytes, 16 of them as one, or whose items count as steps.
+ConstValue | Fail StepMade(Running r, ConstValue v, int line) {
+    StepOn(r, long(v.Text.Bytes.Count / 16 + v.Items.Count), line)
+    return v
+}
+
+// ---- values --------------------------------------------------------------------------------------------------------------------------
+
+// The IR's text of a value, as KnownOf gives one.
+string ConstIr(ConstValue v) {
+    if v.Type == BoolType() {
+        return v.Number == 1L ? "true" : "false"
+    }
+
+    return IsList(v.Type) ? ConstText(v) : v.Type == NullType() ? "null" : IsInteger(v.Type) || v.Type == CharType() ? NumberText(v) : v.Text
+}
+
+// A value that KnownOf gave; `null` for one of a type that no run reads, a time among them.
+ConstValue? ConstFrom(Value v) {
+    if IsInteger(v.Type) || v.Type == CharType() {
+        return NumberConst(v.Type, LowBits(WideOf(v.Ir)))
+    }
+
+    if v.Type == BoolType() {
+        return BoolConst(v.Ir == "true")
+    }
+
+    if v.Type == StringType() || IsEnum(v.Type) {
+        return ConstValue(v.Type, 0L, v.Ir, List<ConstValue>())
+    }
+
+    return v.Type == NullType() ? OfKind(v.Type) : null
+}
+
+// The text of a value in a string (A2, A4): of a list its items' between brackets.
+string ConstText(ConstValue v) {
+    if v.Type == CharType() {
+        return string.FromUtf8Lossy(Utf8Of(v.Number))
+    }
+
+    if !IsList(v.Type) {
+        return ConstIr(v)
+    }
+
+    mut texts = List<string>()
+    for item in v.Items {
+        texts.Add(ConstText(item))
+    }
+
+    return "[{string.Join(", ", texts)}]"
+}
+
+// The decimal digits of an integer.
+string NumberText(ConstValue v) => v.Number < 0L && v.Type == ULongType() ? WideText(WideNumber(v)) : "{v.Number}"
+
+Wide WideNumber(ConstValue v) {
+    held = WideOf("{v.Number}")
+    return v.Number < 0L && v.Type == ULongType() ? Wrapped(held, ULongType()) : held
+}
+
+// The lowest 64 bits of an integer of any size, as a `long` holds them.
+long LowBits(Wide w) => long.Parse(WideText(Wrapped(w, LongType()))) else { ParseError => 0L }
+
+// Whether a number lies in the small range in which the sum, the difference and the product of two never leave a `long`.
+bool IsSmall(long n) => n >= -2147483648L && n <= 2147483647L
+
+// Two integers by their values, whatever their types (T9).
+int ConstOrder(ConstValue a, ConstValue b) {
+    if (a.Number < 0L) != (b.Number < 0L) {
+        // the one without a sign that no `long` holds is the larger one
+        above = a.Number < 0L ? a.Type == ULongType() : b.Type != ULongType()
+        return above ? 1 : -1
+    }
+
+    return a.Number == b.Number ? 0 : (a.Number < b.Number ? -1 : 1)
+}
+
+// `==` on two values (T18, N3): `null` equals `null` alone, and two lists are equal by their counts and their items (M9).
+bool ConstSame(ConstValue a, ConstValue b) {
+    if a.Type == NullType() || b.Type == NullType() {
+        return a.Type == b.Type
+    }
+
+    if !IsList(a.Type) {
+        return a.Number == b.Number && a.Text == b.Text
+    }
+
+    if a.Items.Count != b.Items.Count {
+        return false
+    }
+
+    for i in 0..<a.Items.Count {
+        if !ConstSame(a.Items[i], b.Items[i]) {
+            return false
+        }
+    }
+
+    return true
+}
+
+// A value where one of a type is wanted: an integer widens (T28), a nullable or a union holds the value of its case, and a list the same of its items.
+ConstValue | Fail ConstInto(Running r, ConstValue v, Type want, int line) {
+    if v.Type == want || want == NoType() || want == ApartType() || v.Type == NullType() {
+        return v
+    }
+
+    e = r.At
+    if IsUnion(want) {
+        cases = CasesOf(e, want)
+        for case in cases {
+            if case == v.Type {
+                return v
+            }
+        }
+
+        for case in cases {
+            if IsInteger(case) && IsInteger(v.Type) && InRange(v.Number, case) {
+                return ConstInto(r, v, case, line)
+            }
+        }
+    } else if IsInteger(want) && IsInteger(v.Type) {
+        if (v.Type == ULongType() && v.Number < 0L) || !InRange(v.Number, want) {
+            return RaisedRun(r, "overflow", line)
+        }
+
+        return v with { Type = want }
+    } else if IsList(want) && IsList(v.Type) {
+        item = ItemType(e, want)
+        mut items = List<ConstValue>()
+        for held in v.Items {
+            items.Add(ConstInto(r, held, item, line))
+        }
+
+        return ListConst(want, items)
+    }
+
+    return Unrun(r, "{Article(v.Type)} as {Article(want)}", line)
+}
+
+// ---- expressions ---------------------------------------------------------------------------------------------------------------------
+
+// The type the reading of the body noted for an expression, none where it noted none or two.
+Type TypeOfRun(Running r, Expr x) => r.Notes.Types[NoteKey(r.Pass, LineOf(x), Looks(x))] ?? NoType()
+
+ConstValue | LeftBy | Fail RunExpr(Running r, Expr x, Type want) {
+    if Literal(x) {
+        reach = Reach(r.At, want)
+        if HasReal(x) || IsFraction(reach) {
+            return UnreadType(r, x, IsFraction(reach) ? reach : DoubleType())
+        }
+
+        f = FoldIn(x, reach)
+        return NumberConst(f.Type, LowBits(f.Value))
+    }
+
+    match x {
+        Str s => return TextConst(s.Value)
+        Truth t => return BoolConst(t.Value)
+        Letter l => return NumberConst(CharType(), Digits(l.Point))
+        Interp s => return InterpRun(r, s)
+        Name n => return RunName(r, n)
+        Unary u => return RunUnary(r, u)
+        Infix b => return RunInfix(r, b)
+        Either c => {
+            if RunCondition(r, c.Condition) {
+                return ConstInto(r, RunExpr(r, c.Then, want), TypeOfRun(r, x), c.Line)
+            }
+
+            return ConstInto(r, RunExpr(r, c.Else, want), TypeOfRun(r, x), c.Line)
+        }
+        Member m => return RunMember(r, m)
+        Call c => return RunCall(r, c, want)
+        MatchExpr m => return RunMatchValue(r, m, want)
+        Endless l => return RunEndless(r, l)
+        else => return UnreadRun(r, x)
+    }
+}
+
+bool | LeftBy | Fail RunCondition(Running r, Expr x) {
+    v = RunExpr(r, x, BoolType())
+    return v.Type == BoolType() ? v.Number == 1L : UnreadRun(r, x)
+}
+
+// What the constants alone give for a part of the tree, a value of an enum, a limit of a number type, `T.Kind`, `f.Name` or a question to a field
+// among them; `null` where they give nothing that a run reads.
+ConstValue? | Fail AskedRun(Running r, Expr x) {
+    v = KnownOf(r.At, x)
+    if v.Type == NoType() {
+        return AttributeSet(r.At, x)
+    }
+
+    held = ConstFrom(v)
+    return held == null ? UnreadType(r, x, v.Type) : held
+}
+
+// T33, D25: the set of a `flags` type that an attribute of a pass's field holds, `f.Attribute<A>()?.Marks`; `null` for any other expression.
+ConstValue? | Fail AttributeSet(Emit e, Expr x) {
+    part = e.Bound.Count > 0 ? AttributePart(e, x) : null
+    if part == null {
+        return null
+    }
+
+    return FoldsToSet(e, part) ? SetConst(e, SetType(e, part), SetBits(e, part)) : NamedSet(e, part)
+}
+
+ConstValue | Fail RunName(Running r, Name n) {
+    match r.Values[n.Id] {
+        ConstValue v => return v
+        null => { }
+    }
+
+    asked = AskedRun(r, n)
+    if asked != null {
+        return asked
+    }
+
+    // R13: state, which the program that runs holds
+    return r.Of == null ? UnreadRun(r, n) : RunRefused(r, "a read of `{n.Id}`", n.Line)
+}
+
+// L6: a string with holes, each the text of its value; a format is written when the program runs (X13).
+ConstValue | LeftBy | Fail InterpRun(Running r, Interp s) {
+    mut parts = List<string>()
+    for p in s.Parts {
+        if !p.Hole {
+            parts.Add(string.FromUtf8Lossy(p.Text))
+            continue
+        }
+
+        if p.Formatted {
+            return Unrun(r, "the format `{p.Format}` of a hole", p.Line)
+        }
+
+        parts.Add(ConstText(RunExpr(r, ParseHole(p), NoType())))
+    }
+
+    return StepMade(r, TextConst(string.Join("", parts)), s.Line)
+}
+
+ConstValue | LeftBy | Fail RunUnary(Running r, Unary u) {
+    if u.Op != "!" && u.Op != "-" && u.Op != "~" {
+        return UnreadRun(r, u)
+    }
+
+    v = RunExpr(r, u.Operand, NoType())
+    if u.Op == "!" {
+        return BoolConst(v.Number == 0L)
+    }
+
+    if u.Op == "~" && IsFlags(r.At, v.Type) {
+        return SetConst(r.At, v.Type, AllBits(TheEnum(r.At, TypeName(v.Type))) & ~v.Number) // D17
+    }
+
+    type = TypeOfRun(r, u)
+    if !IsInteger(type) || !IsInteger(v.Type) {
+        return UnreadRun(r, u)
+    }
+
+    if u.Op == "~" {
+        return NumberConst(type, LowBits(Flipped(WideNumber(v), type)))
+    }
+
+    return RunArithmetic(r, "-", NumberConst(type, 0L), v, type, u.Line)
+}
+
+ConstValue | LeftBy | Fail RunInfix(Running r, Infix b) {
+    if b.Op == "&&" || b.Op == "||" {
+        left = RunCondition(r, b.Left)
+        if left == (b.Op == "||") {
+            return BoolConst(left)
+        }
+
+        return BoolConst(RunCondition(r, b.Right))
+    }
+
+    first = RunExpr(r, b.Left, NoType())
+    if b.Op == "??" {
+        if first.Type != NullType() {
+            return ConstInto(r, first, TypeOfRun(r, b), b.Line) // N4
+        }
+
+        return ConstInto(r, RunExpr(r, b.Right, TypeOfRun(r, b)), TypeOfRun(r, b), b.Line)
+    }
+
+    second = RunExpr(r, b.Right, NoType())
+    if Has(["==", "!=", "<", "<=", ">", ">="], b.Op) {
+        return RunComparison(r, b, first, second)
+    }
+
+    if IsFlags(r.At, first.Type) && first.Type == second.Type {
+        // D17: the names of both sets, those they share, and those one of them holds
+        joined = b.Op == "|" ? first.Number | second.Number : (b.Op == "&" ? first.Number & second.Number : first.Number ^ second.Number)
+        return SetConst(r.At, first.Type, joined)
+    }
+
+    type = TypeOfRun(r, b)
+    if !IsInteger(type) || !IsInteger(first.Type) || !IsInteger(second.Type) {
+        return UnreadRun(r, b)
+    }
+
+    return RunArithmetic(r, b.Op, first, second, type, b.Line)
+}
+
+ConstValue | Fail RunComparison(Running r, Infix b, ConstValue first, ConstValue second) {
+    StepRead(r, first, b.Line)
+    if b.Op == "==" || b.Op == "!=" {
+        return BoolConst(ConstSame(first, second) == (b.Op == "=="))
+    }
+
+    mut order = 0
+    if first.Type == StringType() {
+        order = first.Text == second.Text ? 0 : (first.Text < second.Text ? -1 : 1) // T32: two strings by their bytes
+    } else if (IsInteger(first.Type) && IsInteger(second.Type)) || first.Type == CharType() {
+        order = ConstOrder(first, second)
+    } else {
+        return UnreadRun(r, b)
+    }
+
+    return BoolConst(match b.Op {
+        "<" => order < 0
+        "<=" => order <= 0
+        ">" => order > 0
+        else => order >= 0
+    })
+}
+
+// An operator on two integers in the type of its result, as Fold and FoldBits fold it, by the numbers of a `long` where no step of it leaves one.
+ConstValue | Fail RunArithmetic(Running r, string op, ConstValue a, ConstValue b, Type type, int line) {
+    x = a.Number
+    y = b.Number
+    if IsSmall(x) && IsSmall(y) {
+        mut long made = 0L
+        mut plain = true
+        if op == "+" || op == "+%" {
+            made = x + y
+        } else if op == "-" || op == "-%" {
+            made = x - y
+        } else if op == "*" || op == "*%" {
+            made = x * y
+        } else if (op == "/" || op == "%") && y != 0L {
+            made = op == "/" ? x / y : x % y
+        } else if (op == "&" || op == "|" || op == "^") && x >= 0L && y >= 0L {
+            made = op == "&" ? x & y : (op == "|" ? x | y : x ^ y)
+        } else {
+            plain = false
+        }
+
+        if plain && InRange(made, type) {
+            return NumberConst(type, made)
+        }
+    }
+
+    folded = Fold(op, WideNumber(a), WideNumber(b), type, line) else { Fail f => return FoldRaised(r, f, line) }
+    return NumberConst(type, LowBits(folded))
+}
+
+// The text whose bytes or characters an expression names, `s.Bytes` or `s.Chars` (T15, T16), which a loop, a count and an index read in place, by the
+// name of the member, "" for any other expression.
+data TextParts(string Text, string Member)
+
+TextParts | LeftBy | Fail PartsOfText(Running r, Expr x) {
+    match x {
+        Member m => {
+            if m.Id == "Bytes" || m.Id == "Chars" {
+                v = RunExpr(r, m.Target, NoType())
+                return v.Type == StringType() ? TextParts(v.Text, m.Id) : UnreadRun(r, m)
+            }
+        }
+        else => { }
+    }
+
+    return TextParts("", "")
+}
+
+// The bytes or the code points of a text as the items of a list.
+List<ConstValue> ItemsOfText(TextParts t) {
+    mut items = List<ConstValue>()
+    if t.Member == "Bytes" {
+        for b in t.Text.Bytes {
+            items.Add(NumberConst(ByteType(), long(b)))
+        }
+
+        return items
+    }
+
+    for point in CodePointsOf(t.Text) {
+        items.Add(NumberConst(CharType(), point))
+    }
+
+    return items
+}
+
+// The code points of a text, read from its bytes.
+List<long> CodePointsOf(string text) {
+    mut points = List<long>()
+    for b in text.Bytes {
+        n = long(b)
+        if n < 128L {
+            points.Add(n)
+        } else if n < 192L {
+            points[points.Count - 1] = points[points.Count - 1] * 64L + n - 128L
+        } else {
+            points.Add(n < 224L ? n - 192L : (n < 240L ? n - 224L : n - 240L))
+        }
+    }
+
+    return points
+}
+
+ConstValue | LeftBy | Fail RunMember(Running r, Member m) {
+    if m.Id == "Count" {
+        parts = PartsOfText(r, m.Target)
+        if parts.Member == "Bytes" {
+            return NumberConst(IntType(), long(parts.Text.Bytes.Count))
+        }
+
+        if parts.Member == "Chars" {
+            StepRead(r, TextConst(parts.Text), m.Line)
+            return NumberConst(IntType(), long(CodePointsOf(parts.Text).Count))
+        }
+    }
+
+    if !r.Values.ContainsKey(Root(m.Target)) {
+        asked = AskedRun(r, m)
+        if asked != null {
+            return asked
+        }
+
+        set = NamedSet(r.At, Lowered(r.At, m))
+        if set != null {
+            return set
+        }
+    }
+
+    whole = PartsOfText(r, m)
+    if whole.Member != "" {
+        return StepMade(r, ListConst(whole.Member == "Bytes" ? BytesType() : ListOf("char"), ItemsOfText(whole)), m.Line)
+    }
+
+    if m.Id == "Count" {
+        v = RunExpr(r, m.Target, NoType())
+        if IsList(v.Type) {
+            return NumberConst(IntType(), long(v.Items.Count))
+        }
+    }
+
+    if m.Id == "Number" {
+        // D19, D20: the number of a set of a flags type, and of a value of an enum
+        v = RunExpr(r, m.Target, NoType())
+        if IsFlags(r.At, v.Type) {
+            return NumberConst(IntType(), v.Number)
+        }
+
+        if IsEnum(v.Type) {
+            for c in TheEnum(r.At, TypeName(v.Type)).Values {
+                if c.Id == v.Text && c.Numbered {
+                    return NumberConst(IntType(), c.Number)
+                }
+            }
+        }
+    }
+
+    return UnreadRun(r, m)
+}
+
+// ---- calls ---------------------------------------------------------------------------------------------------------------------------
+
+ConstValue | LeftBy | Fail RunCall(Running r, Call c, Type want) {
+    if c.Callee == "( " {
+        return RunExpr(r, c.Args[0], want)
+    }
+
+    if c.Callee == "[" {
+        return RunList(r, c)
+    }
+
+    if c.Callee == "[]" {
+        return RunItem(r, c)
+    }
+
+    if IsPart(c) {
+        return RunPart(r, c)
+    }
+
+    if c.Callee == "duration" {
+        return UnreadType(r, c, DurationType())
+    }
+
+    StepOn(r, 1L, c.Line)
+    if (IsQuestion(c) && !r.Values.ContainsKey(Root(c.Args[0]))) || ReadsAttribute(c) || IsCounting(c) {
+        asked = AskedRun(r, c)
+        return asked == null ? UnreadRun(r, c) : asked
+    }
+
+    match r.Notes.Calls[NoteKey(r.Pass, c.Line, Looks(c))] {
+        CallNote n => return RunFunction(r, c, n)
+        null => { }
+    }
+
+    if c.Callee == ".Join" && c.Args.Count == 3 && NameOf(c.Args[0]) == "string" {
+        return RunJoin(r, c)
+    }
+
+    if c.Callee.StartsWith(".") {
+        return RunMethod(r, c)
+    }
+
+    if IsIntegerWord(c.Callee) {
+        v = RunExpr(r, c.Args[0], NoType())
+        return IsInteger(v.Type) ? ConstInto(r, v, Prim(c.Callee), c.Line) : UnreadRun(r, c)
+    }
+
+    if c.Callee == "Bytes" || c.Callee.StartsWith("List<") {
+        for a in c.Args {
+            RunExpr(r, a, IntType()) // M9: the room of a list, which holds no item
+        }
+
+        return ListConst(Resolve(r.At, WordType(c.Callee), c.Line), List<ConstValue>())
+    }
+
+    return Uncalled(r, c, c.Callee)
+}
+
+// A call that no run makes, of `callee`: what reaches past the program has no result while it compiles, and any other is not evaluated.
+Fail Uncalled(Running r, Call c, string callee) {
+    if r.At.CAt.ContainsKey(callee) || PureOfType(callee.Split(".")[0]) != "" {
+        return RunRefused(r, NamedSource(r, c), c.Line)
+    }
+
+    return IsNumberWord(callee) ? Unrun(r, "a `{callee}`, {NamedSource(r, c)}", c.Line) : UnreadRun(r, c)
+}
+
+ConstValue | LeftBy | Fail RunFunction(Running r, Call c, CallNote n) {
+    f = n.Of
+    e = r.At
+    if n.Differs || (f.Params.Count > 0 && f.Params[0].Id == "this") || InStd(e.Files, f.Line) {
+        return UnreadRun(r, c)
+    }
+
+    if IsOwnC(e, f) {
+        return RunRefused(r, NamedSource(r, c), c.Line) // R16
+    }
+
+    for s in f.Body.Items {
+        match s {
+            Run x => {
+                if IsSignatureWord(x.Target.Callee) {
+                    return Unrun(r, "{NamedSource(r, c)}, a function with contracts", c.Line)
+                }
+            }
+            else => { }
+        }
+    }
+
+    notes = NotesOfBody(r, n, c.Line)
+    runs = e.Graph.Runs
+    if runs.Depth == MostCalls() {
+        return PastBound(r, "more than {MostCalls()} calls inside one another, the last of `{Unnumbered(f.Id)}`,", c.Line)
+    }
+
+    at = Saved(e)
+    BindRun(at, n)
+    asked = notes.Asked
+    if asked != null {
+        at.Copies = asked.Copies
+        at.CopyAt = asked.CopyAt
+        at.Records = asked.Records
+        at.RecordAt = asked.RecordAt
+        at.Blocks = asked.Blocks
+        at.Unions = asked.Unions
+        at.UnionAt = asked.UnionAt
+    }
+
+    running = Running(f, at, notes, Map<string, ConstValue>(), Map<string, Type>(), "")
+    mut args = List<Expr>()
+    for i in n.Skip..<c.Args.Count {
+        args.Add(c.Args[i])
+    }
+
+    found = Matched(c.Line, args, f.Params, 0)
+    mut places = List<ConstPlace>()
+    mut changed = List<string>()
+    for k in 0..<found.Args.Count {
+        p = f.Params[found.Places[k]]
+        mut v = NoConst()
+        if k >= args.Count {
+            v = RunExpr(running, found.Args[k], p.Type) // F12: a default is read outside the code of the call
+        } else if p.Mut {
+            place = PlaceRun(r, PastMut(found.Args[k]))
+            places.Add(place)
+            changed.Add(p.Id)
+            v = ReadPlace(r, place)
+        } else {
+            v = RunExpr(r, found.Args[k], p.Type)
+        }
+
+        running.Values[p.Id] = ConstInto(running, v, p.Type, c.Line)
+        running.Kinds[p.Id] = p.Type
+    }
+
+    runs.Depth = runs.Depth + 1
+    mut given = NoConst()
+    mut wrong = false
+    mut met = Fail(0, "", "")
+    RunBlock(running, f.Body) else {
+        LeftBy l => given = l.Value
+        Fail x => {
+            met = x
+            wrong = true
+        }
+    }
+    runs.Depth = runs.Depth - 1
+    if wrong {
+        return met
+    }
+
+    for i in 0..<places.Count {
+        WritePlace(r, places[i], running.Values[changed[i]] ?? NoConst()) // M7: what a `mut` parameter names is the caller's
+    }
+
+    return f.Type == VoidType() ? NoConst() : ConstInto(running, given, f.Type, c.Line)
+}
+
+// The place that stands after `mut` in an argument (M7).
+Expr PastMut(Expr x) => match x {
+    Unary u => u.Op == "mut" ? u.Operand : x
+    else => x
+}
+
+// ---- texts ---------------------------------------------------------------------------------------------------------------------------
+
+// A method of a string or of a list.
+ConstValue | LeftBy | Fail RunMethod(Running r, Call c) {
+    name = After(c.Callee, 1)
+    if Has(["Add", "AddRange", "Insert", "RemoveAt", "Reverse", "Clear"], name) {
+        return RunChange(r, c, name)
+    }
+
+    target = NameOf(c.Args[0])
+    if target != "" && !r.Values.ContainsKey(target) && !IsNull(c.Args[0]) {
+        return Uncalled(r, c, "{target}{c.Callee}")
+    }
+
+    held = RunExpr(r, c.Args[0], NoType())
+    mut given = List<ConstValue>()
+    for i in 1..<c.Args.Count {
+        given.Add(RunExpr(r, c.Args[i], NoType()))
+    }
+
+    StepRead(r, held, c.Line)
+    for v in given {
+        StepRead(r, v, c.Line)
+    }
+
+    if IsList(held.Type) && (name == "Contains" || name == "IndexOf") && given.Count == 1 {
+        return RunFind(r, held, given[0], name == "Contains", c.Line)
+    }
+
+    if name == "Has" && given.Count == 1 && IsFlags(r.At, held.Type) {
+        return BoolConst((held.Number & given[0].Number) == given[0].Number) // D17
+    }
+
+    if held.Type != StringType() {
+        return UnreadRun(r, c)
+    }
+
+    return StepMade(r, TextCall(r, c, held.Text, name, given), c.Line)
+}
+
+// X1 to X5: the methods of a string, by the same methods of this compiler's own strings.
+ConstValue | Fail TextCall(Running r, Call c, string text, string name, List<ConstValue> given) {
+    first = given.Count > 0 && (given[0].Type == StringType() || given[0].Type == CharType()) ? ConstText(given[0]) : ""
+    if given.Count == 0 {
+        match name {
+            "ToLower" => return TextConst(text.ToLower())
+            "ToUpper" => return TextConst(text.ToUpper())
+            "ToLowerAscii" => return TextConst(text.ToLowerAscii())
+            "ToUpperAscii" => return TextConst(text.ToUpperAscii())
+            "Trim" => return TextConst(text.Trim())
+            "TrimStart" => return TextConst(text.TrimStart())
+            "TrimEnd" => return TextConst(text.TrimEnd())
+            "TrimAscii" => return TextConst(text.TrimAscii())
+            "TrimStartAscii" => return TextConst(text.TrimStartAscii())
+            "TrimEndAscii" => return TextConst(text.TrimEndAscii())
+            else => return UnreadRun(r, c)
+        }
+    }
+
+    match name {
+        "StartsWith" => return BoolConst(text.StartsWith(first))
+        "EndsWith" => return BoolConst(text.EndsWith(first))
+        "Contains" => return BoolConst(text.Contains(first))
+        "IndexOf" => {
+            at = text.IndexOf(first)
+            return at == null ? OfKind(NullType()) : NumberConst(IntType(), long(at))
+        }
+        "Split" => {
+            mut parts = List<ConstValue>()
+            for part in first == "" ? [text] : text.Split(first) {
+                parts.Add(TextConst(part))
+            }
+
+            return ListConst(TextsType(), parts)
+        }
+        "Replace" => return given.Count == 2 ? RunReplace(r, c, text, first, ConstText(given[1])) : UnreadRun(r, c)
+        "Substring" => return given.Count == 2 ? RunSubstring(r, c, text, given[0].Number, given[1].Number) : UnreadRun(r, c)
+        "Trim" => return TextConst(TrimmedText(text, first, true, true))
+        "TrimStart" => return TextConst(TrimmedText(text, first, true, false))
+        "TrimEnd" => return TextConst(TrimmedText(text, first, false, true))
+        else => return UnreadRun(r, c)
+    }
+}
+
+// X4: a text without the repeats of a character at its start, its end or both.
+string TrimmedText(string text, string repeated, bool start, bool end) {
+    size = repeated.Bytes.Count
+    mut from = 0
+    mut to = text.Bytes.Count
+    while start && size > 0 && to - from >= size && text.Substring(from, size) == repeated {
+        from = from + size
+    }
+
+    while end && size > 0 && to - from >= size && text.Substring(0, to).EndsWith(repeated) {
+        to = to - size
+    }
+
+    return text.Substring(from, to - from)
+}
+
+// X5: the text with each place of `old` taken by another; the size of a large one counts before it is made.
+ConstValue | Fail RunReplace(Running r, Call c, string text, string old, string taken) {
+    if old == "" {
+        return TextConst(text)
+    }
+
+    places = text.Split(old).Count - 1
+    StepOn(r, (long(text.Bytes.Count) + long(places) * long(taken.Bytes.Count - old.Bytes.Count)) / 16L, c.Line)
+    return TextConst(text.Replace(old, taken))
+}
+
+// X2: the part of `length` bytes from the byte `start` on, whose ends cut no character.
+ConstValue | Fail RunSubstring(Running r, Call c, string text, long start, long length) {
+    count = long(text.Bytes.Count)
+    if start < 0L || length < 0L || start > count || length > count - start {
+        return RaisedRun(r, "index-out-of-range", c.Line)
+    }
+
+    for at in [int(start), int(start + length)] {
+        if at < text.Bytes.Count && text.Bytes[at] >= 128 && text.Bytes[at] < 192 {
+            return RaisedRun(r, "not-char-boundary", c.Line)
+        }
+    }
+
+    return TextConst(text.Substring(int(start), int(length)))
+}
+
+// X6: the texts of a list's items with the separator between them; their size counts before the text is made.
+ConstValue | LeftBy | Fail RunJoin(Running r, Call c) {
+    separator = RunExpr(r, c.Args[1], StringType())
+    list = RunExpr(r, c.Args[2], NoType())
+    if (separator.Type != StringType() && separator.Type != CharType()) || !IsList(list.Type) {
+        return UnreadRun(r, c)
+    }
+
+    between = ConstText(separator)
+    mut texts = List<string>()
+    mut size = 0L
+    for item in list.Items {
+        text = ConstText(item)
+        size = size + long(text.Bytes.Count + between.Bytes.Count)
+        texts.Add(text)
+    }
+
+    StepOn(r, size / 16L, c.Line)
+    return TextConst(string.Join(between, texts))
+}
+
+// ---- lists ---------------------------------------------------------------------------------------------------------------------------
+
+ConstValue | LeftBy | Fail RunList(Running r, Call c) {
+    type = TypeOfRun(r, c)
+    if !IsList(type) {
+        return UnreadRun(r, c)
+    }
+
+    item = ItemType(r.At, type)
+    mut items = List<ConstValue>()
+    for a in c.Args {
+        items.Add(ConstInto(r, RunExpr(r, a, item), item, LineOf(a)))
+    }
+
+    return StepMade(r, ListConst(type, items), c.Line)
+}
+
+long | LeftBy | Fail RunPosition(Running r, Expr x) {
+    v = RunExpr(r, x, NoType())
+    if !IsInteger(v.Type) {
+        return UnreadRun(r, x)
+    }
+
+    return v.Type == ULongType() && v.Number < 0L ? -1L : v.Number
+}
+
+ConstValue | LeftBy | Fail RunItem(Running r, Call c) {
+    parts = PartsOfText(r, c.Args[0])
+    if parts.Member == "Bytes" {
+        at = RunPosition(r, c.Args[1])
+        return at >= 0L && at < long(parts.Text.Bytes.Count) ? NumberConst(ByteType(), long(parts.Text.Bytes[int(at)])) : RaisedRun(r, "index-out-of-range", c.Line)
+    }
+
+    if parts.Member == "Chars" {
+        StepRead(r, TextConst(parts.Text), c.Line)
+        points = CodePointsOf(parts.Text)
+        at = RunPosition(r, c.Args[1])
+        return at >= 0L && at < long(points.Count) ? NumberConst(CharType(), points[int(at)]) : RaisedRun(r, "index-out-of-range", c.Line)
+    }
+
+    held = RunExpr(r, c.Args[0], NoType())
+    if !IsList(held.Type) {
+        return UnreadRun(r, c)
+    }
+
+    at = RunPosition(r, c.Args[1])
+    return at >= 0L && at < long(held.Items.Count) ? held.Items[int(at)] : RaisedRun(r, "index-out-of-range", c.Line)
+}
+
+// M9: `xs[a..b]` and `xs[a..<b]`, whose open ends are the list's own.
+ConstValue | LeftBy | Fail RunPart(Running r, Call c) {
+    held = RunExpr(r, c.Args[0], NoType())
+    if !IsList(held.Type) {
+        return UnreadRun(r, c)
+    }
+
+    count = long(held.Items.Count)
+    opens = c.Callee == "[..<b]" || c.Callee == "[..b]"
+    mut from = 0L
+    if !opens {
+        from = RunPosition(r, c.Args[1])
+    }
+
+    mut to = count
+    if c.Callee != "[a..]" {
+        to = RunPosition(r, c.Args[opens ? 1 : 2])
+        if !opens && to < from {
+            return RaisedRun(r, "reversed-range-at-run-time", c.Line)
+        }
+
+        if to >= 0L && (c.Callee == "[..]" || c.Callee == "[..b]") {
+            to = to >= count ? count + 1L : to + 1L
+        }
+    }
+
+    if from < 0L || from > count || to < 0L || to > count {
+        return RaisedRun(r, "index-out-of-range", c.Line)
+    }
+
+    mut items = List<ConstValue>()
+    for i in int(from)..<int(to) {
+        items.Add(held.Items[i])
+    }
+
+    return StepMade(r, ListConst(held.Type, items), c.Line)
+}
+
+// X9, X14: `Contains`, and `IndexOf` of an item or of a run of items, by `==`.
+ConstValue | Fail RunFind(Running r, ConstValue held, ConstValue wanted, bool asks, int line) {
+    run = wanted.Type == held.Type ? wanted.Items : [wanted]
+    mut found = -1
+    mut at = 0
+    while found < 0 && at + run.Count <= held.Items.Count {
+        mut same = true
+        for k in 0..<run.Count {
+            same = same && ConstSame(held.Items[at + k], run[k])
+        }
+
+        found = same ? at : -1
+        at = at + 1
+    }
+
+    if asks {
+        return BoolConst(found >= 0)
+    }
+
+    return found < 0 ? OfKind(NullType()) : NumberConst(IntType(), long(found))
+}
+
+// M5: a method that changes the list it is called on, a variable's or an item's of one.
+ConstValue | LeftBy | Fail RunChange(Running r, Call c, string name) {
+    place = PlaceRun(r, c.Args[0])
+    mut given = List<ConstValue>()
+    for i in 1..<c.Args.Count {
+        given.Add(RunExpr(r, c.Args[i], NoType()))
+    }
+
+    mut list = TakePlace(r, place)
+    if !IsList(list.Type) {
+        return UnreadRun(r, c)
+    }
+
+    item = ItemType(r.At, list.Type)
+    if name != "Add" {
+        StepRead(r, list, c.Line)
+    }
+
+    mut gone = NoConst()
+    match name {
+        "Add" => list.Items.Add(ConstInto(r, given[0], item, c.Line))
+        "AddRange" => {
+            StepOn(r, long(given[0].Items.Count), c.Line)
+            for x in given[0].Items {
+                list.Items.Add(ConstInto(r, x, item, c.Line))
+            }
+        }
+        "Insert" => {
+            if given[0].Number < 0L || given[0].Number > long(list.Items.Count) {
+                return RaisedRun(r, "index-out-of-range", c.Line)
+            }
+
+            list.Items.Insert(int(given[0].Number), ConstInto(r, given[1], item, c.Line))
+        }
+        "RemoveAt" => {
+            if given[0].Number < 0L || given[0].Number >= long(list.Items.Count) {
+                return RaisedRun(r, "index-out-of-range", c.Line)
+            }
+
+            gone = list.Items[int(given[0].Number)]
+            list.Items.RemoveAt(int(given[0].Number))
+        }
+        "Reverse" => list.Items.Reverse()
+        else => list.Items.Clear()
+    }
+
+    WritePlace(r, place, list)
+    return gone
+}
+
+// The place an expression names, a variable or an item behind it, whose positions run once.
+ConstPlace | LeftBy | Fail PlaceRun(Running r, Expr x) {
+    match x {
+        Name n => {
+            RunName(r, n) // a name without a value is refused as a read of it
+            return ConstPlace(n.Id, List<long>(), List<int>())
+        }
+        Call c => {
+            if c.Callee == "[]" {
+                mut around = PlaceRun(r, c.Args[0])
+                around.Path.Add(RunPosition(r, c.Args[1]))
+                around.Lines.Add(c.Line)
+                return around
+            }
+        }
+        else => { }
+    }
+
+    return UnreadRun(r, x)
+}
+
+ConstValue | Fail ReadPlace(Running r, ConstPlace p) {
+    mut held = r.Values[p.Id] ?? NoConst()
+    for i in 0..<p.Path.Count {
+        if p.Path[i] < 0L || p.Path[i] >= long(held.Items.Count) {
+            return RaisedRun(r, "index-out-of-range", p.Lines[i])
+        }
+
+        held = held.Items[int(p.Path[i])]
+    }
+
+    return held
+}
+
+// The value of a place that is written next: a variable's own is taken out, so that a change of it copies no list.
+ConstValue | Fail TakePlace(Running r, ConstPlace p) {
+    held = ReadPlace(r, p)
+    if p.Path.Count == 0 {
+        r.Values[p.Id] = NoConst()
+    }
+
+    return held
+}
+
+void | Fail WritePlace(Running r, ConstPlace p, ConstValue v) {
+    if p.Path.Count == 0 {
+        r.Values[p.Id] = v
+        return
+    }
+
+    mut held = r.Values[p.Id] ?? NoConst()
+    r.Values[p.Id] = NoConst()
+    r.Values[p.Id] = Rewritten(r, held, p, 0, v)
+}
+
+// A value with the item behind the positions from the one at `from` on replaced.
+ConstValue | Fail Rewritten(Running r, ConstValue held, ConstPlace p, int from, ConstValue v) {
+    if from == p.Path.Count {
+        return v
+    }
+
+    if p.Path[from] < 0L || p.Path[from] >= long(held.Items.Count) {
+        return RaisedRun(r, "index-out-of-range", p.Lines[from])
+    }
+
+    at = int(p.Path[from])
+    mut made = held
+    made.Items[at] = Rewritten(r, held.Items[at], p, from + 1, v)
+    return made
+}
+
+// ---- statements ----------------------------------------------------------------------------------------------------------------------
+
+void | LeftBy | Fail RunBlock(Running r, Block b) {
+    for s in b.Items {
+        RunStatement(r, s)
+    }
+}
+
+// Whether a statement is one that `target += right` made in front of its write (CompoundWrite), or the `if` around these, which count no step.
+bool IsHiddenStep(Stmt s) => match s {
+    Declare d => d.Slot
+    If x => x.Then.Items.Count > 1 && IsHiddenStep(x.Then.Items[0])
+    else => false
+}
+
+void | LeftBy | Fail RunStatement(Running r, Stmt s) {
+    line = StatementLine(s)
+    if !IsHiddenStep(s) {
+        StepOn(r, 1L, line)
+    }
+
+    match s {
+        Print p => return RunRefused(r, NamedSource(r, Call(p.Line, p.Fd == 1 ? "print" : "eprint", [p.Value])), p.Line)
+        Run x => RunAlone(r, x)
+        Assign a => {
+            declared = r.Notes.Types[NoteKey(r.Pass, a.Line, "var {a.Id}")]
+            if declared != null {
+                r.Kinds[a.Id] = declared // V8: `x = e` declares where no variable of the name is in sight
+            } else if !r.Kinds.ContainsKey(a.Id) {
+                return RunRefused(r, "a write of `{a.Id}`", a.Line)
+            }
+
+            type = r.Kinds[a.Id] ?? NoType()
+            r.Values[a.Id] = ConstInto(r, RunExpr(r, a.Value, type), type, a.Line)
+        }
+        Declare d => {
+            type = r.Notes.Types[NoteKey(r.Pass, d.Line, "var {d.Id}")] ?? NoType()
+            r.Kinds[d.Id] = type
+            r.Values[d.Id] = ConstInto(r, RunExpr(r, d.Value, type), type, d.Line)
+        }
+        If x => {
+            if RunCondition(r, x.Condition) {
+                RunBlock(r, x.Then)
+            } else {
+                RunBlock(r, x.Else)
+            }
+        }
+        While w => RunWhile(r, w)
+        For f => RunFor(r, f)
+        Break b => {
+            if !b.Valued {
+                return LeftBy(1, b.Label, NoConst())
+            }
+
+            return LeftBy(1, b.Label, RunExpr(r, b.Value, NoType()))
+        }
+        Continue k => return LeftBy(2, k.Label, NoConst())
+        Return x => {
+            if !x.Valued {
+                return LeftBy(3, "", NoConst())
+            }
+
+            of = r.Of
+            return LeftBy(3, "", RunExpr(r, x.Value, of == null ? NoType() : of.Type))
+        }
+        MatchStmt m => {
+            arm = ArmRun(r, m.Subject, m.Arms)
+            RunBlock(r, arm.Body)
+        }
+        Throw t => return IsFail(t.Value) ? RunRefused(r, "a `fail`", line) : Faulted(r, "a `throw`", line)
+        RawBlock => return RunRefused(r, "a `raw`", line)
+        Asm => return RunRefused(r, "an `asm`", line)
+        Deadline => return RunRefused(r, "a `within`", line)
+        else => return Unrun(r, "a statement", line)
+    }
+}
+
+// Whether what a `throw` throws is the crash that a `fail` makes (U72).
+bool IsFail(Expr x) => match x {
+    Call c => c.Callee == "fail "
+    else => false
+}
+
+// A call that is a statement.
+void | LeftBy | Fail RunAlone(Running r, Run x) {
+    callee = x.Target.Callee
+    if callee == "const assert" {
+        return // the reading of the body held it (T37)
+    }
+
+    if callee == "[]=" {
+        // M4: the value, then the positions of its place
+        v = RunExpr(r, x.Target.Args[2], NoType())
+        place = PlaceRun(r, Call(x.Line, "[]", [x.Target.Args[0], x.Target.Args[1]]))
+        held = ReadPlace(r, place)
+        WritePlace(r, place, ConstInto(r, v, held.Type == NullType() ? NoType() : held.Type, x.Line))
+        return
+    }
+
+    if callee == "send" || callee == "advance " || callee == MockWord() {
+        return RunRefused(r, "{(callee == "advance " ? "an" : "a")} `{callee.TrimEndAscii()}`", x.Line)
+    }
+
+    if callee.EndsWith("$") || callee.Contains("$ ") || Has(["check", SnapshotWord(), "[.]="], callee) || callee.StartsWith("*=") {
+        return Unrun(r, "a statement", x.Line)
+    }
+
+    RunExpr(r, x.Target, NoType())
+}
+
+// A round of a loop: `null` where the next one follows, else what the `break` that ends the loop gives (C12). What leads past the loop goes on, and
+// the pass over a type's fields around the loop stands again where a round of its own ended inside one.
+ConstValue? | LeftBy | Fail RunRound(Running r, Block body, string label, int line) {
+    bound = r.At.Bound
+    pass = r.Pass
+    StepOn(r, 1L, line)
+    RunBlock(r, body) else {
+        LeftBy l => {
+            if l.Way == 3 || (l.Label != "" && l.Label != label) {
+                return l
+            }
+
+            r.At.Bound = bound
+            r.Pass = pass
+            return l.Way == 1 ? l.Value : null
+        }
+    }
+
+    return null
+}
+
+void | LeftBy | Fail RunWhile(Running r, While w) {
+    while RunCondition(r, w.Condition) {
+        if RunRound(r, w.Body, w.Label, w.Line) != null {
+            return
+        }
+    }
+}
+
+// C11: a `loop` as a value, which its `break` gives.
+ConstValue | LeftBy | Fail RunEndless(Running r, Endless l) {
+    while true {
+        ended = RunRound(r, Block(l.Body), l.Label, l.Line)
+        if ended != null {
+            return ConstInto(r, ended, TypeOfRun(r, l), l.Line)
+        }
+    }
+}
+
+// C6, C8: a loop over a range, a list, the characters or the bytes of a text, and the passes of one over the fields or the cases of a type (T33).
+void | LeftBy | Fail RunFor(Running r, For f) {
+    name = FieldsOf(r.At, f)
+    if name != "" {
+        RunPasses(r, f, name)
+        return
+    }
+
+    if f.Second != "" || f.Arms.Count > 0 {
+        return Unrun(r, "a statement", f.Line)
+    }
+
+    if f.RangeLine > 0 {
+        first = RunExpr(r, f.From, NoType())
+        last = RunExpr(r, f.To, NoType())
+        if !IsInteger(first.Type) || !IsInteger(last.Type) {
+            return UnreadRun(r, IsInteger(first.Type) ? f.To : f.From)
+        }
+
+        if ConstOrder(last, first) < 0 {
+            return RaisedRun(r, "reversed-range-at-run-time", f.RangeLine)
+        }
+
+        type = r.Notes.Types[NoteKey(r.Pass, f.Line, "var {f.Id}")] ?? IntType()
+        r.Kinds[f.Id] = type
+        mut at = first with { Type = type }
+        while ConstOrder(at, last) < (f.Inclusive ? 1 : 0) {
+            r.Values[f.Id] = at
+            if RunRound(r, f.Body, f.Label, f.Line) != null || at.Number == 9223372036854775807L {
+                return
+            }
+
+            at = NumberConst(type, at.Number + 1L)
+        }
+
+        return
+    }
+
+    parts = PartsOfText(r, f.From)
+    mut items = List<ConstValue>()
+    if parts.Member != "" {
+        items = ItemsOfText(parts)
+    } else {
+        held = RunExpr(r, f.From, NoType())
+        if !IsList(held.Type) {
+            return UnreadRun(r, f.From)
+        }
+
+        items = held.Items
+    }
+
+    for item in items {
+        r.Kinds[f.Id] = item.Type
+        r.Values[f.Id] = item
+        if RunRound(r, f.Body, f.Label, f.Line) != null {
+            return
+        }
+    }
+}
+
+// T33: a pass for each field or case, in which the name of the loop stands for it, as EmitFields writes them.
+void | LeftBy | Fail RunPasses(Running r, For f, string name) {
+    e = r.At
+    bound = TypeOfCopy(e, name)
+    outer = e.Bound
+    pass = r.Pass
+    for field in Walked(e, name, WalkedMember(f.From), f.Line) {
+        OfField(e, f.Id, bound, field)
+        r.Pass = PassOf(pass, f.Id, field)
+        ended = RunRound(r, f.Body, f.Label, f.Line)
+        e.Bound = outer
+        r.Pass = pass
+        if ended != null {
+            return
+        }
+    }
+}
+
+// What the keys of the notes begin with in a pass.
+string PassOf(string around, string id, Field field) => "{around}{id}={field.Id} "
+
+// ---- match ---------------------------------------------------------------------------------------------------------------------------
+
+// The first arm that takes the value of the subject (C9), whose name for it stands for it from here on.
+MatchArm | LeftBy | Fail ArmRun(Running r, Expr subject, List<MatchArm> arms) {
+    v = RunExpr(r, subject, NoType())
+    for arm in arms {
+        mut takes = arm.Kind == 2
+        if arm.Kind == 0 {
+            takes = Resolve(r.At, arm.Type, arm.Line) == v.Type
+        } else if arm.Kind == 1 && v.Type != NullType() {
+            takes = ConstSame(v, RunExpr(r, arm.Value, v.Type))
+        }
+
+        if takes {
+            if arm.Bind != "" {
+                r.Values[arm.Bind] = v
+                r.Kinds[arm.Bind] = v.Type
+            }
+
+            return arm
+        }
+    }
+
+    return Unrun(r, "a `match` none of whose arms takes the value", LineOf(subject))
+}
+
+ConstValue | LeftBy | Fail RunMatchValue(Running r, MatchExpr m, Type want) {
+    arm = ArmRun(r, m.Subject, m.Arms)
+    type = TypeOfRun(r, m)
+    if !arm.Braced {
+        StepOn(r, 1L, arm.Line)
+        return ConstInto(r, RunExpr(r, arm.Result, type == NoType() ? want : type), type, arm.Line)
+    }
+
+    RunBlock(r, arm.Body)
+    return Unrun(r, "an arm without a value", arm.Line)
+}

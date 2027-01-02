@@ -1,0 +1,47 @@
+// expect: output
+// | 5 3
+// | aacute x1f
+// rules: T37
+
+// a `const assert` calls functions of the program: what they make of texts, lists and loops is known while the program compiles
+data User(int Id, string UserName, string Mail)
+
+string Plain(string name) {
+    mut plain = ""
+    for c in name.ToLowerAscii().Chars {
+        if c != '_' {
+            plain = "{plain}{c}"
+        }
+    }
+
+    return plain
+}
+
+int Longest(List<string> words) {
+    mut longest = 0
+    for w in words {
+        if w.Bytes.Count > longest {
+            longest = w.Bytes.Count
+        }
+    }
+
+    return longest
+}
+
+bool IsDigit(char c) => c >= '0' && c <= '9' || c >= 'a' && c <= 'f'
+// a name like `x1f`: an `x` and two digits
+bool IsCode(string name) => name.Bytes.Count == 3 && name.StartsWith('x') && IsDigit(name.Chars[1]) && IsDigit(name.Chars[2])
+
+void Named<T>(T row, string name) {
+    const assert(T.Fields.Count(f => Plain(f.Name) == "username") == 1, "`{T}` has no user name")
+    for f in T.Fields {
+        const assert(f.Name.Bytes.Count <= Longest(["Id", "UserName"]), "`{f.Name}` is longer than {Longest(["Id", "UserName"])} bytes")
+    }
+
+    print(name)
+}
+
+const assert(Longest(["a", "abcde", "abc"]) == 5, "the longest of them has {Longest(["a", "abcde", "abc"])} bytes")
+const assert(IsCode("x1f") && !IsCode("aacute") && !IsCode("x1g"), "a name that is no code")
+print("{Longest(["a", "abcde"])} {Plain("A_b_C").Bytes.Count}")
+Named(User(1, "a", "b"), "aacute x1f")

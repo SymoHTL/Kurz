@@ -124,7 +124,7 @@ Value | Fail Conversion(Emit e, Call c) {
         // L17, T26: the conversion reaches the integer literals inside it, and a real literal keeps its own type
         v = RealLiteral(e, x, target, true)
     } else {
-        v = Evaluate(e, x, NoType())
+        v = Computed(e, Evaluate(e, x, NoType()))
     }
 
     if v.Type == VoidType() {

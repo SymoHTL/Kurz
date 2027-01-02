@@ -1,0 +1,42 @@
+// expect: output
+// | empty
+// | invalid digit
+// | invalid digit
+// | invalid digit
+// | invalid digit
+// | invalid digit
+// | invalid digit
+// | invalid digit
+// | invalid digit
+// | too large
+// | too small
+// | invalid digit
+// rules: T46
+
+void Show(string s) {
+    match timestamp.Parse(s) {
+        timestamp t => print(t)
+        ParseError e => print(e)
+    }
+}
+
+Show(" ")
+
+// neither a place nor a time says which instant it is
+Show("2026-10-28T09:30:00")
+Show("2026-10-28")
+
+// another order and another form
+Show("28/10/2026 09:30:00Z")
+Show("20261028T093000Z")
+Show("2026-10-28T9:30:00Z")
+
+// a day, an hour and an offset that do not exist
+Show("2026-02-29T00:00:00Z")
+Show("2026-10-28T24:00:00Z")
+Show("2026-10-28T09:30:00+24:00")
+
+// outside the years a `timestamp` holds, which is told once the whole text was read
+Show("2262-04-12T00:00:00Z")
+Show("1677-09-21T00:00:00Z")
+Show("2262-04-12T00:00:00")

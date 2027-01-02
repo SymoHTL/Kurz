@@ -44,6 +44,20 @@ test "a char stands where a value stands: an arm, a default, a static field, a l
     check(Verdict("void Up(mut char c) \{\n    c = 'Z'\n}\nmut x = 'a'\nUp(mut x)\nprint(x)\n") == "ok true" && Verdict("char? c = null\nprint(c ?? 'x')\n") == "ok true")
 }
 
+test "a char in a text is copied from four bytes of the function, with no string made of it (issue 81, L6, X15, X16, A3, Y6)" {
+    for line in ["mut tb = TextBuilder()\ntb.Append(c)", "mut tb = TextBuilder(\"ab\")\ntb.Insert(1, c)\ntb.AppendLine(c)", "print(\"\{c}\{c}\")", "mut s = \"a\"\ns = \"\{s}\{c}\"\nprint(s)",
+                "print(\"\{c}\")", "check(c != 'b')", "data P(char C)\nprint(P(c))", "mut m = Map<char, char>()\nm[c] = c\nprint(m)"] {
+        program = "c = \"a€\".Chars[1]\n{line}\n"
+        check(Verdict(program) == "ok true" && Writes(program, " = call i64 @\"std.Utf8.\"(i32 %") && !Writes(program, "TextOfChar"))
+    }
+
+    // a character known while the program is built is a literal's bytes
+    known = "mut tb = TextBuilder()\ntb.Append('€')\nprint(\"\{'\"'}-\{tb}\")\n"
+    check(Verdict(known) == "ok true" && Writes(known, "c\"\\E2\\82\\AC\"") && !Writes(known, "std.Utf8.\"(") && !Writes(known, "TextOfChar"))
+    // `print(c)` alone makes the string it prints
+    check(Writes("c = \"a€\".Chars[1]\nprint(c)\n", "TextOfChar.\"(i32 %"))
+}
+
 test "the members of a string and string.Join take a char as its bytes in UTF-8 (X1, X4 to X6)" {
     for call in ["Contains('-')", "StartsWith('-')", "EndsWith('-')", "IndexOf('-') ?? 0", "Split('-')", "Replace('-', '+')", "Replace('-', \"\")", "Trim('-')", "TrimStart('-')", "TrimEnd('-')"] {
         check(Writes("print(\"a-b\".{call})\n", " = call i64 @\"std.Utf8.\"(i32 45, ptr "))

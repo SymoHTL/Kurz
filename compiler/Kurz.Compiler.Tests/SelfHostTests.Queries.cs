@@ -42,16 +42,45 @@ public sealed partial class SelfHostTests
 
     /// <summary>Section 13 (issue K1276): a program in another folder than <c>kurzdb</c>, as the package stands in this repository, prints what this compiler's build of it does.</summary>
     [Fact]
-    public void Stage_1_builds_a_program_in_another_folder_than_kurzdb()
+    public void Stage_1_builds_a_program_in_another_folder_than_kurzdb() => RunsBeside(PackageTests.WriteBesideKurzdb, PackageTests.BesideKurzdb.Prints);
+
+    /// <summary>F10 (issue 22): the same of a program in another folder than <c>json</c>, whose <c>Reader</c> has members named as types of the package (K7).</summary>
+    [Fact]
+    public void Stage_1_builds_a_program_in_another_folder_than_json() => RunsBeside(PackageTests.WriteBesideJson, PackageTests.BesideJson.Prints);
+
+    /// <summary>Issue 22: what no document holds, a secret among it, in the words of this compiler at the call. A pointer is <c>not supported</c> as a type argument.</summary>
+    [Fact]
+    public void Stage_1_says_of_each_type_without_a_form_in_json_what_this_compiler_says()
+    {
+        var folder = Directory.CreateTempSubdirectory("kurz-stage1-json-").FullName;
+        try
+        {
+            PackageTests.CopyPackage("json", folder);
+            var programs = PackageTests.RefusedBesideJson().Where(p => !p.Program.Contains("int*", StringComparison.Ordinal)).ToList();
+            Assert.True(programs.Count(p => p.Program.Contains("Secret", StringComparison.Ordinal)) >= 3 && programs.Count >= 20, $"{programs.Count} programs");
+            foreach (var (program, said) in programs)
+            {
+                File.WriteAllText(Path.Combine(folder, "start.kz"), program);
+                var (code, _, error) = Processes.Capture(stage1.Executable, ["check", .. Std, "--runtime", stage1.TestIr, folder], folder, CheckLimit);
+                Assert.True(code == 1 && error.Contains(said, StringComparison.Ordinal), $"{program}{error}");
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private void RunsBeside(Action<string> write, string prints)
     {
         var folder = Directory.CreateTempSubdirectory("kurz-stage1-beside-").FullName;
         try
         {
-            PackageTests.WriteBesideKurzdb(folder);
+            write(folder);
             var variables = new Dictionary<string, string?> { [OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "XDG_CACHE_HOME"] = Path.Combine(folder, ".cache"), ["HOME"] = "" };
             var (code, written, error) = Processes.Capture(stage1.Executable, ["run", .. Std, "--runtime", stage1.TestIr, folder], folder, BuildLimit, variables);
             Assert.True(code == 0, written + error);
-            Assert.Equal(PackageTests.BesideKurzdb.Prints, written.Replace("\r\n", "\n", StringComparison.Ordinal));
+            Assert.Equal(prints, written.Replace("\r\n", "\n", StringComparison.Ordinal));
         }
         finally
         {

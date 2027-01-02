@@ -1,0 +1,115 @@
+// What a write makes of a value, and that a read gives it back.
+data Row(int Number, List<string> Words, Map<string, double> Shares, Row? Next)
+
+Map<string, double> SharesOf(List<string> names, List<double> shares) {
+    mut made = Map<string, double>()
+    for i in 0..<names.Count {
+        made[names[i]] = shares[i]
+    }
+
+    return made
+}
+
+test "a value is written on one line, its numbers as short as they read back" {
+    check(Json.Write(5) == "5" && Json.Write(-1.5) == "-1.5" && Json.Write(0.1) == "0.1" && Json.Write(1.50m) == "1.50" && Json.Write(true) == "true")
+    none = 0.0 / 0.0
+    check(Json.Write(none) == "null" && Json.Write(1.0 / 0.0) == "null" && Json.Write([1.0, none]) == "[1,null]")
+    check(Json.Write("a\"b\\c\n\u0001é😀") == "\"a\\\"b\\\\c\\n\\u0001é😀\"")
+    check(Json.Write('"') == "\"\\\"\"")
+    check(Json.Write([1, 2]) == "[1,2]" && Json.Write(List<int>()) == "[]" && Json.Write(Map<string, int>()) == Doc("()"))
+    check(Json.Write(Level.Middle) == "\"in_between\"" && Json.Write(Rights.Read | Rights.Write) == "[\"Read\",\"write_all\"]" && Json.Write(Rights.None) == "[]")
+    check(Json.Write(OrderId(5L)) == "5")
+    check(Json.Write("hello".Bytes) == "\"aGVsbG8=\"" && Json.Write(1500ms) == "1.5" && Json.Write(-1ns) == "-0.000000001")
+}
+
+Map<K, int> Alone<K: Key>(K key) {
+    mut made = Map<K, int>()
+    made[key] = 1
+    return made
+}
+
+test "a key of an object that is no text is written as its value's text" {
+    check(Json.Write(Alone(-5)) == Doc("('-5':1)") && Json.Write(Alone(7uL)) == Doc("('7':1)") && Json.Write(Alone(Level.Middle)) == Doc("('in_between':1)"))
+    id = Uuid.Parse("0190a5a4-7e3c-7c1a-9a52-3d4f5a6b7c8d") else { ParseError => throw "no id" }
+    check(Json.Write(id) == "\"0190a5a4-7e3c-7c1a-9a52-3d4f5a6b7c8d\"" && Json.Write(Alone(id)) == Doc("('0190a5a4-7e3c-7c1a-9a52-3d4f5a6b7c8d':1)"))
+    check(Json.Write(Alone(OrderId(5L))) == Doc("('5':1)"))
+}
+
+test "an indented text has two spaces for each level" {
+    line = Row(1, ["a", "b"], SharesOf(["x"], [0.5]), null)
+    check(Json.Write(line, indented: true) == Doc("(\n  'Number': 1,\n  'Words': [\n    'a',\n    'b'\n  ],\n  'Shares': (\n    'x': 0.5\n  ),\n  'Next': null\n)"))
+    check(Json.Write(Row(1, List<string>(), Map<string, double>(), null), indented: true) == Doc("(\n  'Number': 1,\n  'Words': [],\n  'Shares': (),\n  'Next': null\n)"))
+}
+
+test "a case of a union has its tag first where the union has several objects" {
+    Shape shape = Circle(1.5)
+    check(Json.Write(shape) == Doc("('$type':'Circle','Radius':1.5)") && Json.Write(Circle(1.5)) == Doc("('Radius':1.5)"))
+    Code code = "x"
+    check(Json.Write(code) == "\"x\"")
+}
+
+data Nest(Nest? Under)
+
+Nest Nested(int levels) {
+    mut nest = Nest(null)
+    for i in 1..<levels {
+        nest = Nest(nest)
+    }
+
+    return nest
+}
+
+test "a write has no limit of levels, and a read takes 128" {
+    check(ReadAs<Nest>(Json.Write(Nested(128))).StartsWith("Nest") && ReadAs<Nest>(Json.Write(Nested(129))).StartsWith("more than 128 levels"))
+    check(Json.Write(Nested(1000)).Bytes.Count == 1000 * 10 + 4 && ReadAs<Nest>(Json.Write(Nested(129), indented: true)).StartsWith("more than 128 levels"))
+}
+
+test "a tag that is a field's key too is refused by a write, since a read finds the key two times" {
+    refused = attempt {
+        Shape shape = Circle(1.5)
+        return Json.Write(shape, tag: "Radius")
+    } else {
+        Crashed crash => "{crash.Reason}"
+    }
+    check(refused.StartsWith("the tag `Radius` is the key of a field too"))
+    check(Json.Write(Circle(1.5), tag: "Radius") == Doc("('Radius':1.5)"))
+}
+
+test "what a write makes a read gives back" {
+    line = Row(-7, ["", "é\"\\\n", "plain"], SharesOf(["a b", "", "c"], [0.1, 1E+300, -0.0]), Row(1, [], Map<string, double>(), null))
+    for indented in [false, true] {
+        back = Json.Parse<Row>(Json.Write(line, indented: indented)) else {
+            JsonError e => throw "{e}"
+            Invalid => throw "invalid"
+        }
+        check("{back}" == "{line}")
+    }
+}
+
+test "a document with one byte changed is read or refused, and nothing else" {
+    document = Doc("('Number':-1,'Words':['a\\n','é'],'Shares':('x':1.5e1),'Next':('Number':2,'Words':[],'Shares':(),'Next':null))").Bytes
+    mut read = 0
+    for at in 0..<document.Count {
+        for b in [0, 9, 32, 34, 44, 45, 48, 58, 91, 92, 93, 110, 123, 125, 128, 195, 255] {
+            mut changed = document
+            changed[at] = byte(b)
+            value = Json.Parse<Row>(changed) else {
+                JsonError e => {
+                    check(e.At >= 0 && e.At <= document.Count)
+                    continue
+                }
+                Invalid => throw "invalid"
+            }
+            read += 1
+            again = Json.Parse<Row>(Json.Write(value)) else {
+                JsonError e => throw "{e}"
+                Invalid => throw "invalid"
+            }
+            check("{again}" == "{value}")
+        }
+
+        check(ReadBytes<Row>(document[0..<at]).StartsWith("not JSON") || at == 0)
+    }
+
+    check(read > document.Count) // each byte put back in its own place among them
+}

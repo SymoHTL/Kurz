@@ -1,0 +1,16 @@
+// expect: error const-assert-failed at 15
+// rules: T37
+
+// an error that would end the program ends the build, at the `const assert`
+int Last(List<int> of, int count) {
+    mut sum = 0
+    for i in 1..count {
+        sum += of[of.Count - i]
+    }
+
+    return sum
+}
+
+const assert(Last([1, 2, 3], 2) == 5, "the sum is {Last([1, 2, 3], 2)}")
+const assert(Last([1, 2, 3], 4) == 6, "there are three")
+print(Last([1, 2, 3], 3))

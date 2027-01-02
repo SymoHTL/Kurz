@@ -1673,7 +1673,7 @@ public sealed partial class ThrowSets
                     case ElsePattern:
                         if (result is not null && !sets.reach)
                         {
-                            cases = result.Cases.Skip(1).Where(c => !taken.Any(t => Types.Same(t, c))).ToList();
+                            cases = result.Others.Where(c => !taken.Any(t => Types.Same(t, c))).ToList();
                         }
 
                         break;

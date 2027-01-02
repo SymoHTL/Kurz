@@ -768,7 +768,7 @@ Value | Fail EmitListForm(Emit e, Call c) {
         return ByteAt(e, c)
     }
 
-    list = c.Callee == "[]" ? WayRead(e, c.Args[0], NoType()) : Evaluate(e, c.Args[0], NoType())
+    list = Computed(e, c.Callee == "[]" ? WayRead(e, c.Args[0], NoType()) : Evaluate(e, c.Args[0], NoType()))
     if IsMap(list.Type) && c.Callee == "[]" {
         return MapRead(e, c, list)
     }

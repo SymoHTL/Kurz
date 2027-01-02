@@ -1,0 +1,182 @@
+// What a read gives for each kind of value, and what it says of a text that holds none. In the texts of the tests `(`, `)` and `'` stand for a brace and a
+// quote (`Doc`).
+string Doc(string text) => text.Replace("(", "\{").Replace(")", "\}").Replace("'", "\"")
+
+// The value as a text, or what the read says.
+string Read<T>(string text) => ReadAs<T>(Doc(text))
+
+string ReadAs<T>(string text) {
+    value = Json.Parse<T>(text) else {
+        JsonError e => return "{e}"
+        Invalid => return "invalid"
+    }
+    return "{value}"
+}
+
+string ReadBytes<T>(Bytes given) {
+    value = Json.Parse<T>(given) else {
+        JsonError e => return "{e}"
+        Invalid => return "invalid"
+    }
+    return "{value}"
+}
+
+enum Level { Low, [DataId(Name: "in_between")] Middle, High }
+flags Rights { Read, [DataId(Name: "write_all")] Write, Run }
+union Code(int, string)
+data OrderId([DataValue] long Value)
+data Money([DataValue] decimal Amount)
+
+test "a whole number is read where its type holds it" {
+    check(Read<int>("2147483647") == "2147483647" && Read<int>("-2147483648") == "-2147483648" && Read<int>("-0") == "0")
+    check(Read<int>("2147483648") == "value that does not fit: $ at 0" && Read<int>("-2147483649") == "value that does not fit: $ at 0")
+    check(Read<byte>("255") == "255" && Read<byte>("256") == "value that does not fit: $ at 0" && Read<byte>("-1") == "value that does not fit: $ at 0")
+    check(Read<sbyte>("-128") == "-128" && Read<sbyte>("128") == "value that does not fit: $ at 0")
+    check(Read<short>("32767") == "32767" && Read<short>("32768") == "value that does not fit: $ at 0")
+    check(Read<ushort>("65535") == "65535" && Read<ushort>("65536") == "value that does not fit: $ at 0")
+    check(Read<uint>("4294967295") == "4294967295" && Read<uint>("4294967296") == "value that does not fit: $ at 0")
+    check(Read<long>("9223372036854775807") == "9223372036854775807" && Read<long>("-9223372036854775808") == "-9223372036854775808")
+    check(Read<long>("9223372036854775808") == "value that does not fit: $ at 0" && Read<long>("99999999999999999999999") == "value that does not fit: $ at 0")
+    check(Read<ulong>("18446744073709551615") == "18446744073709551615" && Read<ulong>("18446744073709551616") == "value that does not fit: $ at 0")
+    check(Read<int>("1.0") == "value that does not fit: $ at 0" && Read<int>("1e2") == "value that does not fit: $ at 0")
+}
+
+test "a number with a point or an exponent is the nearest of its type" {
+    check(Read<double>("0.1") == "0.1" && Read<double>("-2.50") == "-2.5" && Read<double>("1e5") == "100000" && Read<double>("5E-1") == "0.5")
+    check(Read<double>("1E+2") == "100" && Read<double>("12345678901234567890") == "12345678901234567000" || Read<double>("12345678901234567890") == "1.2345678901234567E+19")
+    check(Read<double>("1e400") == "value that does not fit: $ at 0" && Read<double>("1e-400") == "0")
+    for text in ["0", "-0", "0.0", "9007199254740992", "9007199254740993", "-9007199254740995", "0.30000000000000004", "1234567890123456789.25", "18446744073709551617",
+        "0.0000000000000000000001", "0.00000000000000000000001", "179769313486231570000000000000000000000.5"] {
+        nearest = double.Parse(text) else { ParseError => 0.5 }
+        check(Read<double>(text) == "{nearest}" && Read<List<double>>("[{text}, {text}]") == "[{nearest}, {nearest}]")
+    }
+    check(Read<float>("0.1") == "0.1" && Read<float>("1e39") == "value that does not fit: $ at 0")
+    check(Read<decimal>("1.50") == "1.50" && Read<decimal>("-2.5E1") == "-25" && Read<decimal>("1e30") == "value that does not fit: $ at 0")
+}
+
+test "a text that is no number of JSON is refused" {
+    for text in ["01", "-", "+1", ".5", "1.", "1.e1", "1e", "1e+", "-01", "0x1", "1_000", "NaN", "Infinity", "--1", "1 2"] {
+        check(Read<double>(text) != "1" && (Read<double>(text).StartsWith("not JSON") || Read<double>(text).StartsWith("text behind")))
+        check(Read<List<double>>("[{text}]").StartsWith("not JSON"))
+    }
+}
+
+test "a text is read without its escapes" {
+    check(Read<string>("'abc'") == "abc" && Read<string>("''") == "")
+    check(ReadAs<string>("\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"") == "\"\\/\b\f\n\r\t")
+    check(ReadAs<string>("\"\\u0041\\u00e9\\u20AC\\ud83d\\ude00\"") == "Aé€😀")
+    for wrong in ["\\ud83d", "\\ude00", "\\ud83d\\u0041", "\\ud83dx", "\\u12", "\\u12g4", "\\x41", "\\", "\\u"] {
+        check(ReadAs<string>("\"{wrong}\"").StartsWith("not JSON"))
+    }
+
+    check(Read<string>("'a\tb'") == "not JSON: $ at 2" && Read<string>("'a\nb'") == "not JSON: $ at 2" && Read<string>("'ab") == "not JSON: $ at 3")
+    check(Read<char>("'é'") == "é" && Read<char>("'ab'") == "value that does not fit: $ at 0" && Read<char>("''") == "value that does not fit: $ at 0")
+}
+
+test "a long text is read to its quote at every length" {
+    for n in 0..70 {
+        text = string.Join("", from i in 0..<n select "{i % 10}")
+        check(Read<string>("'{text}'") == text)
+        check(Read<List<string>>("['{text}', 'é{text}']") == "[{text}, é{text}]")
+        check(ReadAs<string>("\"{text}\\n{text}\"") == "{text}\n{text}")
+        for sign in ["\n", "\u001f", "\"", "\\", " ", "!", "é"] {
+            given = "{text}{sign}{text}"
+            check(ReadAs<string>(Json.Write(given)) == given && (Json.Write(given) == "\"{given}\"") == (sign == " " || sign == "!" || sign == "é"))
+        }
+    }
+}
+
+test "whitespace of each length and kind stands between the signs, and no other byte" {
+    for n in 0..40 {
+        for blank in [" ", "\n", "\t", "\r"] {
+            run = string.Join("", from i in 0..<n select (i % 3 == 0 ? blank : " "))
+            check(ReadAs<List<int>>("{run}[{run}1{run},{run}2{run}]{run}") == "[1, 2]")
+            check(ReadAs<List<int>>("[{run}\v1]") == "not JSON: $[0] at {n + 1}" && ReadAs<int>("1{run}\u00a0") == "text behind the value: $ at {n + 1}")
+        }
+    }
+}
+
+test "true, false and null are the three words" {
+    check(Read<bool>("true") == "true" && Read<bool>("false") == "false" && Read<bool?>("null") == "null" && Read<bool?>("true") == "true")
+    for text in ["tru", "TRUE", "nul", "falsee", "nulll"] {
+        check(Read<bool?>(text).StartsWith("not JSON") || Read<bool?>(text).StartsWith("text behind"))
+    }
+
+    check(Read<int>("null") == "wrong kind: $ at 0" && Read<bool>("1") == "wrong kind: $ at 0" && Read<string>("true") == "wrong kind: $ at 0")
+}
+
+test "lists and maps hold values of their types" {
+    check(Read<List<int>>("[]") == "[]" && Read<List<int>>(" [ 1 , 2 ] ") == "[1, 2]" && Read<List<int?>>("[1,null]") == "[1, null]")
+    check(Read<List<List<string>>>("[['a'],[],['b','c']]") == "[[a], [], [b, c]]")
+    for text in ["[1,]", "[,1]", "[1 2]", "[1", "[", "[1,", "]", "[1]]", "(1)"] {
+        check(Read<List<int>>(text) != "[1]" && !Read<List<int>>(text).StartsWith("["))
+    }
+
+    check(Read<Map<string, int>>("('a':1, 'b' : 2)") == "[a: 1, b: 2]" && Read<Map<string, int>>("( )") == "[]")
+    check(Read<Map<int, bool>>("('1':true,'-5':false)") == "[1: true, -5: false]" && Read<Map<int, bool>>("('x':true)") == "value that does not fit: $[0] at 1")
+    check(Read<Map<Level, int>>("('in_between':1)") == "[Middle: 1]" && Read<Map<OrderId, int>>("('5':1)") == "[OrderId \{ Value = 5 \}: 1]")
+    check(Read<Map<string, int>>("('a':1,'a':2)") == "duplicate key: $[1] at 7" && Read<Map<string, int>>("('a':1,'a':'b')") == "duplicate key: $[1] at 7")
+    for text in ["('a')", "('a':)", "('a':1,)", "(a:1)", "('a' 1)", "(1:1)", "('a':1"] {
+        check(Read<Map<string, int>>(text).StartsWith("not JSON"))
+    }
+}
+
+test "names, sets and types that stand for their one field" {
+    check(Read<Level>("'High'") == "High" && Read<Level>("'in_between'") == "Middle" && Read<Level>("'Middle'") == "unknown name: $ at 0")
+    check(Read<Level>("1") == "wrong kind: $ at 0")
+    check(Read<Rights>("['Run','write_all']") == "Write | Run" && Read<Rights>("[]") == "None" && Read<Rights>("['Write']") == "unknown name: $[0] at 1")
+    check(Read<OrderId>("5") == "OrderId \{ Value = 5 \}" && Read<Money>("1.50") == "Money \{ Amount = 1.50 \}" && Read<OrderId>("'5'") == "wrong kind: $ at 0")
+    check(Read<Uuid>("'0190a5a4-7e3c-7c1a-9a52-3d4f5a6b7c8d'") == "0190a5a4-7e3c-7c1a-9a52-3d4f5a6b7c8d" && Read<Uuid>("'0190'") == "value that does not fit: $ at 0")
+    check(Read<duration>("1.5") == "1s 500ms" && Read<duration>("-0.000000001") == "-1ns" && Read<duration>("1e99") == "value that does not fit: $ at 0")
+    check(Json.Write(duration.FromNanoseconds(long.MinValue)) == "-9223372036.854775808" && Read<duration>("-9223372036.854775809") == "value that does not fit: $ at 0")
+    check(Read<duration>("0.30000000000000004") == "300ms" && Read<duration>("1e-10") == "{0ms}" && Read<duration>("-1.9999999999") == "-1s 999ms 999us 999ns")
+    check(Read<List<byte>>("'aGVsbG8='") == "[104, 101, 108, 108, 111]" && Read<List<byte>>("''") == "[]")
+    for text in ["'aGVsbG8'", "'a==='", "'aGVsbG9='", "'aGVs bG8='", "'aGVsbG8=='", "'_-_-'"] {
+        check(Read<List<byte>>(text) == "value that does not fit: $ at 0")
+    }
+}
+
+union Moment(timestamp, int)
+data Visit(timestamp At, longtimestamp? Seen)
+
+test "a time is the text of RFC 3339, and a read takes every offset" {
+    check(Read<timestamp>("'2026-10-28T09:30:00Z'") == "2026-10-28T09:30:00Z" && Read<timestamp>("'2026-10-28T11:30:00.5+02:00'") == "2026-10-28T09:30:00.500Z")
+    check(Read<longtimestamp>("'0001-01-01T00:00:00Z'") == "0001-01-01T00:00:00Z" && Read<timestamp>("'0001-01-01T00:00:00Z'") == "value that does not fit: $ at 0")
+    for text in ["'2026-10-28'", "'2026-10-28T09:30:00'", "'2026-13-28T09:30:00Z'", "''"] {
+        check(Read<timestamp>(text) == "value that does not fit: $ at 0" && Read<longtimestamp>(text) == "value that does not fit: $ at 0")
+    }
+
+    check(Read<timestamp>("1793179800") == "wrong kind: $ at 0" && Read<Visit>("('At':'x','Seen':null)") == "value that does not fit: $.At at 6")
+    check(Read<Moment>("'2026-10-28T09:30:00Z'") == "2026-10-28T09:30:00Z" && Read<Moment>("5") == "5")
+    entry = Visit(timestamp.FromUnixSeconds(1793179800), null)
+    check(Json.Write(entry) == Doc("('At':'{entry.At}','Seen':null)") && Read<Visit>("('At':'{entry.At}')") == "{entry}")
+    wide = longtimestamp.Parse("0001-01-01T00:00:00Z") else { ParseError => throw "no time" }
+    check(Json.Write(wide) == "\"0001-01-01T00:00:00Z\"" && Json.Write(Visit(entry.At, wide)) == Doc("('At':'{entry.At}','Seen':'0001-01-01T00:00:00Z')"))
+}
+
+test "a union written in place stands for the document's type" {
+    value = Json.Parse<int | string>("[1]") else {
+        JsonError e => 0
+        Invalid => throw "invalid"
+    }
+    check("{value}" == "0" && Read<int | string>("5") == "5" && Read<int | string>("'x'") == "x" && Read<int | string>("true") == "wrong kind: $ at 0")
+    check(Read<List<int | string>>("[1,'x']") == "[1, x]" && Read<(int | string)?>("null") == "null" && Read<(int | string)?>("7") == "7")
+}
+
+test "bytes are read as the text they hold, and no others" {
+    check(ReadBytes<string>("\"é€😀\"".Bytes) == "é€😀" && ReadBytes<List<int>>("[1]".Bytes) == "[1]")
+    mut broken = "\"ab\"".Bytes
+    broken[2] = 200
+    check(ReadBytes<string>(broken) == "bytes that are not UTF-8: $ at 2")
+    mut inside = "[1, \"ab\"]".Bytes
+    inside[5] = 255
+    check(ReadBytes<List<Code>>(inside) == "bytes that are not UTF-8: $[1] at 5")
+}
+
+test "nothing stands behind the value, and no more than 128 levels inside one another" {
+    check(Read<int>("7 8") == "text behind the value: $ at 2" && Read<int>("") == "not JSON: $ at 0" && Read<int>("  ") == "not JSON: $ at 2")
+    deep = (int levels) => "{string.Join("", from i in 0..<levels select "[")}{string.Join("", from i in 0..<levels select "]")}"
+    check(Read<Holder>("('Any':{deep(127)})") == "Holder" && Read<Holder>("('Any':{deep(128)})") == "more than 128 levels: $ at 134")
+}
+
+data Holder

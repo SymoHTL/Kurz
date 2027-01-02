@@ -375,6 +375,15 @@ test "the text of a `const assert` keeps the character that stands before a fold
     }
 }
 
+test "a `const assert` at the top of a file gives no folder a name, and a function that it calls reads its own folder (T37, F10)" {
+    used = "use text\n\nint Half(int n) => n\n\nconst assert(Half(4) == 4 && text.Two() == 2, \"main\")\nprint(text.Few<int>())\n"
+    shared = "int Half(int n) => n / 2\nconst assert(Half(4) == 2, \"text\")\npub int Two() => Half(4)\npub int Few<T>() \{\n    const assert(Two() == 2 && T.Kind == TypeKind.Int, \"few\")\n    return 1\n}\n"
+    check(InFolders(["main.kz", used, "text/a.kz", shared, "text/b.kz", "const assert(Two() == 2, \"b\")\n"]) == "ok")
+    check(InFolders(["a.kz", "const assert(1 == 1, \"a\")\n", "b.kz", "print(1)\n", "c.kz", "const assert(1 == 2, \"c\")\n"]) == "c.kz 1 const-assert-failed")
+    check(InFolders(["main.kz", used.Replace("text.Two() == 2", "text.Two() == 4"), "text/a.kz", shared]) == "main.kz 5 const-assert-failed")
+    check(InFolders(["main.kz", used, "text/a.kz", shared.Replace("Two() == 2 &&", "Two() == 4 &&")]) == "main.kz 6 const-assert-failed")
+}
+
 test "the line tables name a function of a folder without the folder, as a trace on Windows does (F10)" {
     match ReadRuntime("{TestRuntime("List")}!llvm.dbg.cu = !\{!0}\n!0 = distinct !DICompileUnit()\n!12 = !\{}\n".Bytes) {
         Runtime tables => {
@@ -395,6 +404,15 @@ test "the name of a union's case that a folder declares has no folder in it (T33
     marked = (string of) => SeenWith(["main.kz", "{of}data NoteAttribute : Attribute\n", "text/words.kz", WordsFile()], Unbuilt(), "pub data Attribute\n")
     check(marked(asked) == "ok" && marked(asked.Replace("[Note] text.Word, int", "text.Word, [Note] int")) == "main.kz 8 const-assert-failed")
     check(InFolders(["main.kz", main.Replace("\"Word\"", "\"Text\""), "text/words.kz", WordsFile()]) == "main.kz 8 const-assert-failed")
+}
+
+test "an attribute of a folder stands before a value of an enum, and the loop over the values asks for it (T33, D25, F10)" {
+    main = "use text\nenum Plan \{ Free, [Note] Pro }\nvoid Named<T>() \{\n    const assert(T.Values.Count(v => v.Has<NoteAttribute>() && v.Name == \"Pro\") == 1, \"none\")\n}\nNamed<Plan>()\n"
+    words = "pub data NoteAttribute : Attribute\npub enum State \{ [Note] Open, Closed }\n"
+    marked = (string of) => SeenWith(["main.kz", of, "text/words.kz", words], Unbuilt(), "pub data Attribute\n")
+    check(marked(main.Replace("[Note]", "[text.Note]").Replace("<NoteAttribute>", "<text.NoteAttribute>")) == "ok")
+    check(marked(main.Replace("[Note] ", "").Replace("<NoteAttribute>", "<text.NoteAttribute>")) == "main.kz 6 const-assert-failed")
+    check(marked(main.Replace("[Note] ", "").Replace("<NoteAttribute>", "<text.NoteAttribute>").Replace("\"Pro\"", "\"Open\"").Replace("<Plan>", "<text.State>")) == "ok")
 }
 
 test "a value of an enum of another folder is a constant in a condition, as one of the project's own (F10, D18)" {

@@ -60,8 +60,7 @@ test "a generic function that passes its type parameter on to one that reads its
     named = "string NameOf<T>(T x) => match T.Kind \{\n    TypeKind.Int => \"int\"\n    else => \"other\"\n}\n"
     check(Verdict("{named}string Both<T>(T x) => \"\{x} \{NameOf(x)}\"\nprint(Both(1))\n") == "ok true")
     check(Verdict("{named}string First<T>(List<T> xs) \{\n    x = xs[0]\n    return \"\{x} \{NameOf(x)}\"\n}\nprint(First([1]))\n") == "ok true")
-    // the text shows the type of a field, of a method's result, of an item, of an entry of a map and of a `??`, and none for a `match`, where
-    // the caller is left unread
+    // the text shows the type of a field, of a method's result, of an item, of an entry of a map, of a `??` and of a `match`
     row = "{named}data Row<T>(T V, List<T> Vs) \{\n    pub T Get() => V\n}\n"
     check(Verdict("{row}string Of<T>(Row<T> r) => \"\{r.V} \{NameOf(r.V)}\"\nprint(Of(Row(1, [2])))\n") == "ok true")
     check(Verdict("{row}string Of<T>(Row<T> r) => \"\{r.V} \{NameOf(r.Get())}\"\nprint(Of(Row(1, [2])))\n") == "ok true")
@@ -69,7 +68,7 @@ test "a generic function that passes its type parameter on to one that reads its
     check(Verdict("{row}data W<T>(Row<T> R) \{\n    pub string Of() => \"\{R.V} \{NameOf(R.V)}\"\n}\nprint(W(Row(1, [2])).Of())\n") == "ok true")
     check(Verdict("{named}string Of<T>(T x, Map<string, T> m) => \"\{x} \{NameOf(m[\"a\"])}\"\nprint(Of(1, Map<string, int>()))\n") == "ok true")
     check(Verdict("{named}string Of<T>(T x, T? y) => \"\{x} \{NameOf(y ?? x)}\"\nprint(Of(1, null))\n") == "ok true")
-    check(Verdict("{named}string Of<T>(T x, int n) \{\n    y = match n \{\n        0 => x\n        else => x\n    }\n    return \"\{y} \{NameOf(y)}\"\n}\nprint(Of(1, 2))\n") == "10 not supported")
+    check(Verdict("{named}string Of<T>(T x, int n) \{\n    y = match n \{\n        0 => x\n        else => x\n    }\n    return \"\{y} \{NameOf(y)}\"\n}\nprint(Of(1, 2))\n") == "ok true")
     // a type argument that is none of the caller's type parameters makes it no reader: its text has the error of a value with no text, which stage 1 leaves unread
     check(Verdict("{named}string Both<T>(T x) => \"\{x} \{NameOf(1)}\"\nprint(Both(1))\n") == "5 not supported")
 }

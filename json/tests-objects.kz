@@ -1,0 +1,95 @@
+// An object and the fields it fills: the order of its keys, the keys no field has, the defaults, the spellings and the cases of a union.
+data Item(string Name, int Count = 1, decimal? Price)
+data Box(Item First, List<Item> Rest, string Note = "none")
+data Keyed(int CreatedAt, string HTMLUrl, bool IsIt2, [DataId(Name: "_id")] int Number)
+data Odd([DataId(Name: "a\"b\\")] int A, [DataId(Name: "é")] int B)
+
+data Circle(double Radius)
+data Square(double Side)
+union Shape(Circle, Square)
+union Any(bool, double, string, List<Any>, Map<string, Any>)
+data Drawing(Shape Main, List<Shape> Others, int | string Mark, Any? Extra)
+
+test "the keys of an object stand in any order" {
+    wanted = "Item \{ Name = a, Count = 2, Price = 1.5 \}"
+    check(Read<Item>("('Name':'a','Count':2,'Price':1.5)") == wanted && Read<Item>("('Price':1.5,'Count':2,'Name':'a')") == wanted)
+    check(Read<Item>("('Count':2,'Name':'a','Price':1.5)") == wanted && Read<Item>(" ( 'Count' : 2 , 'Price' : 1.5 , 'Name' : 'a' ) ") == wanted)
+}
+
+test "a key no field has is passed over, and its value is read as JSON" {
+    wanted = "Item \{ Name = a, Count = 2, Price = null \}"
+    for more in ["1", "-1.5e3", "'x'", "null", "true", "[]", "()", "[1,['a',()],('b':[null])]", "'\\u0041'"] {
+        check(Read<Item>("('More':{more},'Name':'a','Count':2)") == wanted && Read<Item>("('Count':2,'More':{more},'Name':'a')") == wanted)
+        check(Read<Item>("('Name':'a','Count':2,'More':{more})") == wanted && Read<Item>("('Name':'a','More':{more},'Count':2)") == wanted)
+    }
+
+    for wrong in ["01", "tru", "[1,]", "('a')", "'\\x'", "[", "nul", "'\n'"] {
+        check(Read<Item>("('More':{wrong},'Name':'a')").StartsWith("not JSON") && Read<Item>("('Name':'a','More':{wrong})").StartsWith("not JSON"))
+    }
+}
+
+test "a field that is not there has its default, or null, or is an error" {
+    check(Read<Item>("('Name':'a')") == "Item \{ Name = a, Count = 1, Price = null \}")
+    check(Read<Item>("('Count':3)") == "missing key: $.Name at 10" && Read<Item>("()") == "missing key: $.Name at 1")
+    check(Read<Box>("('First':('Name':'a'),'Rest':[('Name':'b'),('Count':1)])") == "missing key: $.Rest[1].Name at 53")
+    check(Read<Item>("('Name':null)") == "wrong kind: $.Name at 8" && Read<Item>("('Name':'a','Price':null,'Count':null)") == "wrong kind: $.Count at 33")
+}
+
+test "one key two times is an error wherever the second stands" {
+    check(Read<Item>("('Name':'a','Name':'b')") == "duplicate key: $.Name at 12" && Read<Item>("('Count':1,'Name':'b','Count':2)") == "duplicate key: $.Count at 22")
+    check(Read<Item>("('Name':'a','Count':1,'Price':1,'Name':'b')") == "duplicate key: $.Name at 32")
+    check(Read<Item>("('Price':1,'Name':'a','Price':2)") == "duplicate key: $.Price at 22" && Read<Item>("('Name':'a','\\u004eame':'b')") == "duplicate key: $.Name at 12")
+}
+
+test "a key may be written with escapes" {
+    check(Read<Item>("('\\u004eame':'a','C\\u006funt':2)") == "Item \{ Name = a, Count = 2, Price = null \}")
+    check(Read<Item>("('C\\u006funt':2,'\\u004eame':'a')") == "Item \{ Name = a, Count = 2, Price = null \}")
+    check(Read<Odd>("('a\\\"b\\\\':1,'é':2)") == "Odd \{ A = 1, B = 2 \}" && Json.Write(Odd(1, 2)) == Doc("('a\\\"b\\\\':1,'é':2)"))
+}
+
+void SpelledAs<const JsonKeys K>(string wanted) {
+    text = Json.Write<Keyed, K>(Keyed(1, "h", true, 4))
+    check(text == Doc(wanted))
+    back = Json.Parse<Keyed, K>(text) else {
+        JsonError e => throw "{e}"
+        Invalid => throw "invalid"
+    }
+    check(back == Keyed(1, "h", true, 4))
+}
+
+test "each spelling writes the keys that it reads" {
+    SpelledAs<JsonKeys.AsWritten>("('CreatedAt':1,'HTMLUrl':'h','IsIt2':true,'_id':4)")
+    SpelledAs<JsonKeys.CamelCase>("('createdAt':1,'htmlUrl':'h','isIt2':true,'_id':4)")
+    SpelledAs<JsonKeys.PascalCase>("('CreatedAt':1,'HTMLUrl':'h','IsIt2':true,'_id':4)")
+    SpelledAs<JsonKeys.SnakeCase>("('created_at':1,'html_url':'h','is_it2':true,'_id':4)")
+    SpelledAs<JsonKeys.UpperSnakeCase>("('CREATED_AT':1,'HTML_URL':'h','IS_IT2':true,'_id':4)")
+    SpelledAs<JsonKeys.KebabCase>("('created-at':1,'html-url':'h','is-it2':true,'_id':4)")
+    SpelledAs<JsonKeys.UpperKebabCase>("('CREATED-AT':1,'HTML-URL':'h','IS-IT2':true,'_id':4)")
+    SpelledAs<JsonKeys.LowerCase>("('createdat':1,'htmlurl':'h','isit2':true,'_id':4)")
+    SpelledAs<JsonKeys.UpperCase>("('CREATEDAT':1,'HTMLURL':'h','ISIT2':true,'_id':4)")
+}
+
+test "a case of a union is told by the kind of the value, and by the tag among several objects" {
+    check(Read<Code>("5") == "5" && Read<Code>("'5'") == "5" && Read<Code>("true") == "wrong kind: $ at 0")
+    check(Read<Shape>("('$type':'Circle','Radius':1.5)") == "Circle \{ Radius = 1.5 \}" && Read<Shape>("('Side':2,'$type':'Square')") == "Square \{ Side = 2 \}")
+    check(Read<Shape>("('Radius':1.5)") == "missing tag: $ at 0" && Read<Shape>("('$type':'Line')") == "unknown tag: $ at 9" && Read<Shape>("('$type':5)") == "wrong kind: $ at 9")
+    check(Read<Drawing>("('Main':('$type':'Square','Side':1),'Others':[('$type':'Circle','Radius':2)],'Mark':'x','Extra':('a':[1,true,'b',()]))")
+        == "Drawing \{ Main = Square \{ Side = 1 \}, Others = [Circle \{ Radius = 2 \}], Mark = x, Extra = [a: [1, true, b, []]] \}")
+    check(Read<Any>("null") == "wrong kind: $ at 0" && Read<Any?>("null") == "null")
+}
+
+test "a second key that names a case is an error, as any key that stands two times" {
+    check(Read<Shape>("('$type':'Circle','$type':'Square','Radius':1)") == "duplicate key: $.$type at 18")
+    check(Read<Shape>("('$type':'Circle','Radius':1,'$type':'Circle')") == "duplicate key: $.$type at 29")
+    check(Read<Shape>("('Radius':1,'$type':'Circle','More':('$type':1,'$type':2),'\\u0024type':'Square')") == "duplicate key: $.$type at 58")
+    check(Read<Shape>("('Radius':1,'$type':'Circle','More':('$type':1,'$type':2))") == "Circle \{ Radius = 1 \}")
+    check(Read<Circle>("('$type':'Square','$type':5,'Radius':1)") == "Circle \{ Radius = 1 \}")
+}
+
+test "another tag at the call" {
+    shape = Json.Parse<Shape>(Doc("('kind':'Circle','Radius':1)"), tag: "kind") else {
+        JsonError e => throw "{e}"
+        Invalid => throw "invalid"
+    }
+    check("{shape}" == "Circle \{ Radius = 1 \}" && Json.Write(shape, tag: "kind") == Doc("('kind':'Circle','Radius':1)"))
+}

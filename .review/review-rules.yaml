@@ -184,6 +184,21 @@ sections:
         with a state that is neither the one before the call nor the one after it.
       - A test of a crash, of damage or of a refused request that passes where the runs it counts never met one, with no floor for how many did.
 
+  - name: the package json
+    files: ["json/*"]
+    rules:
+      - >-
+        A place in the document (a byte read ahead, the end of a run, a place noted for a field) used before this batch holds it
+        against the count of the document's bytes, so that a document cut short ends the program, or a read that goes on past
+        a failure without giving it.
+      - >-
+        An error, its way or a text made of it that holds something of the document, a key of a map among them: the record lets a
+        `JsonError` name the program's own fields, places and bytes alone, since a document can hold a token.
+      - >-
+        A document taken that RFC 8259 does not read, in a value that no field takes too, or nesting that the count of 128 levels
+        does not see.
+      - A change of the text that a value is written as, which another program or an earlier release reads, with no decision on it in the record.
+
   - name: knowledge and guides
     files: ["knowledge/*", "guides/*", "INDEX.md"]
     rules:

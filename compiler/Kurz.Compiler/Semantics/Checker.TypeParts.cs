@@ -115,7 +115,8 @@ public sealed partial class Checker
     }
 
     /// <summary> T33: a pass for each field that a loop over <c>T.Fields</c> walks, the primary constructor's, then the <c>pub</c> fields of the body
-    /// (section 4), or for each case that one over <c>T.Cases</c> does; null, and reported, for a type of another kind.
+    /// (section 4), or for each case that one over <c>T.Cases</c> does, or each value that one over <c>T.Values</c> does; null, and reported, for a type of
+    /// another kind.
     /// </summary>
     private List<FieldPass>? PassesOver(string variable, string name, string member, KurzType bound, Copy copy, int line)
     {
@@ -124,6 +125,11 @@ public sealed partial class Checker
             return WalkedBy(name, bound, copy, line) is { } walked
                 ? [.. walked.Symbol.Fields.Where(f => f.IsPub).Select(f => new FieldPass(variable, name, walked, f, SubstituteData(walked, f.Type)))]
                 : null;
+        }
+
+        if (member == "Values")
+        {
+            return ValuesWalked(variable, name, bound, copy, line);
         }
 
         var union = Types.NonNull(bound) is null ? bound as UnionType : null;
@@ -155,5 +161,55 @@ public sealed partial class Checker
             read.Attributes.AddRange(union.Named?.CaseAttributes[i] ?? []);
             return read;
         });
+    }
+
+    /// <summary>T33: the members of a type parameter that a loop walks, one pass for each part, and that <c>Count</c> counts.</summary>
+    private static bool IsWalked(string member) => member is "Fields" or "Cases" or "Values";
+
+    /// <summary> T33: a pass for each value of an <c>enum</c> and each name of a flags type, in the order of the declaration (section 4: "<c>T.Values</c> with a
+    /// <c>Name</c> and a <c>Number</c> for each value"; the pass, assumed); null, and reported, for a type of another kind.
+    /// </summary>
+    private List<FieldPass>? ValuesWalked(string variable, string name, KurzType bound, Copy copy, int line)
+    {
+        if (HasNoKind(name, "Values", bound, line) || (Types.SecretOf(bound) is not null && SecretInCopy(copy, bound, name, "Values")))
+        {
+            return null;
+        }
+
+        var (names, marks, declaration) = bound switch
+        {
+            EnumType { Symbol: var e } => (e.Values, e.Attributes, e.Declaration),
+            FlagsType { Symbol: var f } => (f.Names, f.Attributes, f.Declaration),
+            _ => (null, null, null),
+        };
+        if (names is null)
+        {
+            ReportOtherKind(copy, bound, $"`{name}.Values` in `{copy.Original.FullName}` walks the values of an `enum` or the names of a `flags` type");
+            return null;
+        }
+
+        return [.. names.Select((of, i) =>
+        {
+            var read = new FieldSymbol(of, bound, false, false, declaration!.Line);
+            read.Attributes.AddRange(marks!.ElementAtOrDefault(i) ?? []);
+            return new FieldPass(variable, name, null, read, bound, i);
+        })];
+    }
+
+    /// <summary>
+    /// T33: <c>v.Value</c> of a pass over values, a constant of the copy's type, and <c>v.Number</c>, its number, a constant <c>int</c> (D18, D19), which is
+    /// <c>enum-number</c> where the declaration writes none, as <c>value.Number</c> is (D20).
+    /// </summary>
+    private Typed ValueMember(FieldPass pass, MemberAccess m)
+    {
+        if (pass.Type is FlagsType { Symbol: var flags })
+        {
+            var bit = flags.Bits.ElementAtOrDefault(pass.At); // the numbers of a declaration that breaks D19 are not read, and its error was reported
+            return m.Member == "Value" ? new Typed(pass.Type, new FlagsConstant(bit)) : new Typed(Types.Int, new IntegerConstant(bit));
+        }
+
+        return m.Member == "Value" ? new Typed(pass.Type, new EnumConstant(pass.At))
+            : pass.Type is EnumType { Symbol: { Numbered: true, Refused: false } numbered } ? new Typed(Types.Int, new IntegerConstant(numbered.Numbers[pass.At]))
+            : MemberOf(pass.Type, "Number", m.Line);
     }
 }

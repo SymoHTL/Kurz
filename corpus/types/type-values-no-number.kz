@@ -1,0 +1,14 @@
+// expect: error enum-number at 9
+// rules: T33
+
+enum Plan { Free, Pro }
+
+int Sum<T>() {
+    mut sum = 0
+    for v in T.Values {
+        sum += v.Number // `Plan` writes no number for its values
+    }
+    return sum
+}
+
+print(Sum<Plan>())
